@@ -1,0 +1,7 @@
+{
+  "cp-resident": "ec27fef71a544eedc5b914a20198e91cafa6df03083c9cb884d47101e3b82e0f",
+  "predictor.tflite": "6d848ba6a1b6397e55e0717c5b99b8d4092df7435d129e39b2cc78e1e8a07680",
+  "inputs.f32": "ba2fa6861d7bde8ffdd290334f92b0180e9c6e81d06129124c9a7005bdbbf2f7",
+  "libLiteRt.so": "e5b7e3413a8b428b1a1b669f368cf613058868bc7b63e10d0b9c2e6ba55c97d8",
+  "libLiteRtClGlAccelerator.so": "c200369269a3994b646a8d0ac56ff29127c6ce742abcfd345a7d478eab3b6c6d"
+}

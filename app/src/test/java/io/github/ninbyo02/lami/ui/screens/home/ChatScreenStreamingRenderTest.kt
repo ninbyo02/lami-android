@@ -25,8 +25,8 @@ class ChatScreenStreamingRenderTest {
     }
 
     @Test
-    fun shouldRefreshRender_shortDeltaWithoutNewline_returnsFalse() {
-        assertFalse(
+    fun shouldRefreshRender_shortDeltaWithoutNewline_returnsTrue() {
+        assertTrue(
             shouldRefreshRender(
                 prev = "hello",
                 next = "hello world",
@@ -36,8 +36,8 @@ class ChatScreenStreamingRenderTest {
     }
 
     @Test
-    fun shouldRefreshRender_shortJapaneseConversationDelta_returnsFalse() {
-        assertFalse(
+    fun shouldRefreshRender_shortJapaneseConversationDelta_returnsTrue() {
+        assertTrue(
             shouldRefreshRender(
                 prev = "こんにちは！",
                 next = "こんにちは！何かお手伝いできますか？",
@@ -91,5 +91,10 @@ class ChatScreenStreamingRenderTest {
                 isStreaming = true,
             )
         )
+    }
+
+    @Test fun unchangedStreamingTextDoesNotTriggerAnotherRender() {
+        assertFalse(shouldRefreshRender("こんにちは", "こんにちは", isStreaming = true))
+        assertTrue(shouldRefreshRender("こ", "こん", isStreaming = true))
     }
 }

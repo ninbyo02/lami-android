@@ -1,115 +1,56 @@
 package io.github.ninbyo02.lami.ui.startup
 
-import io.github.ninbyo02.lami.ui.screens.settings.LocalBackendRuntimeEvidence
-
-enum class StartupBackend(val displayName: String) {
-    NPU("NPU"),
-    GPU("GPU"),
-    CPU("CPU"),
+internal enum class StartupBackend {
+    CPU,
+    GPU,
+    NPU,
+    SET,
 }
 
-enum class StartupBackendStatus(val label: String) {
+internal enum class StartupBackendStatus(val accessibilityLabel: String) {
     CHECKING("確認中"),
-    AVAILABLE("利用可能"),
-    UNAVAILABLE("利用不可"),
+    AVAILABLE("簡易確認済み"),
+    UNAVAILABLE("この構成では利用できません"),
 }
 
-internal const val STARTUP_READY_LABEL = "LAMI READY"
-internal const val STARTUP_SETUP_REQUIRED_LABEL = "SETUP REQUIRED"
+internal class StartupCheckPlan private constructor(
+    val title: String,
+    val rows: List<Pair<StartupBackend, Boolean>>,
+) {
+    companion object {
+        fun local(
+            title: String,
+            cpuAvailable: Boolean,
+            gpuAvailable: Boolean,
+            npuAvailable: Boolean,
+        ): StartupCheckPlan = StartupCheckPlan(
+            title = title,
+            rows = listOf(
+                StartupBackend.CPU to cpuAvailable,
+                StartupBackend.GPU to gpuAvailable,
+                StartupBackend.NPU to npuAvailable,
+            ),
+        )
 
-data class StartupBackendCheckItem(
+        fun server(title: String, configured: Boolean): StartupCheckPlan = StartupCheckPlan(
+            title = title,
+            rows = listOf(StartupBackend.SET to configured),
+        )
+    }
+}
+
+internal data class StartupBackendCheckItem(
     val backend: StartupBackend,
-    val status: StartupBackendStatus,
+    val status: StartupBackendStatus = StartupBackendStatus.CHECKING,
 )
 
-data class StartupBackendCheckSequence(
-    val items: List<StartupBackendCheckItem>,
-    val timedOut: Boolean = false,
+internal data class StartupBackendCheckSequence(
+    val title: String? = null,
+    val items: List<StartupBackendCheckItem> = emptyList(),
+    val visibleCount: Int = 0,
 ) {
-    val canContinue: Boolean
-        get() = items.none { it.status == StartupBackendStatus.CHECKING }
-
-    fun item(backend: StartupBackend): StartupBackendCheckItem =
-        requireNotNull(items.firstOrNull { it.backend == backend }) {
-            "Missing startup backend item: $backend"
-        }
-
-    fun resolve(
-        backend: StartupBackend,
-        available: Boolean,
-    ): StartupBackendCheckSequence = copy(
-        items = items.map { item ->
-            if (item.backend != backend) {
-                item
-            } else {
-                item.copy(
-                    status = if (available) {
-                        StartupBackendStatus.AVAILABLE
-                    } else {
-                        StartupBackendStatus.UNAVAILABLE
-                    },
-                )
-            }
-        },
-    )
-
-    fun timeout(): StartupBackendCheckSequence = copy(
-        items = items.map { item ->
-            if (item.status == StartupBackendStatus.CHECKING) {
-                item.copy(status = StartupBackendStatus.UNAVAILABLE)
-            } else {
-                item
-            }
-        },
-        timedOut = true,
-    )
-
-    companion object {
-        fun initial(): StartupBackendCheckSequence = StartupBackendCheckSequence(
-            items = StartupBackend.entries.map { backend ->
-                StartupBackendCheckItem(
-                    backend = backend,
-                    status = StartupBackendStatus.CHECKING,
-                )
-            },
-        )
+    fun resolve(backend: StartupBackend, available: Boolean): StartupBackendCheckSequence {
+        val status = if (available) StartupBackendStatus.AVAILABLE else StartupBackendStatus.UNAVAILABLE
+        return copy(items = items.map { if (it.backend == backend) it.copy(status = status) else it })
     }
 }
-
-internal fun startupCompletionLabelFor(sequence: StartupBackendCheckSequence): String =
-    if (sequence.items.any { it.status == StartupBackendStatus.AVAILABLE }) {
-        STARTUP_READY_LABEL
-    } else {
-        STARTUP_SETUP_REQUIRED_LABEL
-    }
-
-enum class StartupPresentation { BACKEND_CHECK_SPLASH, APP_CONTENT }
-
-internal fun initialStartupPresentation(isActivityRecreation: Boolean): StartupPresentation =
-    if (isActivityRecreation) StartupPresentation.APP_CONTENT else StartupPresentation.BACKEND_CHECK_SPLASH
-
-data class StartupSplashContract(
-    val presentation: StartupPresentation,
-    val sequence: StartupBackendCheckSequence,
-) {
-    fun timeout(): StartupSplashContract = copy(sequence = sequence.timeout())
-    fun finish(): StartupSplashContract = copy(presentation = StartupPresentation.APP_CONTENT)
-
-    companion object {
-        fun initial(isActivityRecreation: Boolean): StartupSplashContract = StartupSplashContract(
-            presentation = initialStartupPresentation(isActivityRecreation),
-            sequence = StartupBackendCheckSequence.initial(),
-        )
-    }
-}
-
-internal fun startupBackendAvailability(
-    evidence: LocalBackendRuntimeEvidence,
-    npuModelConfigured: Boolean,
-    genericModelConfigured: Boolean,
-): List<Pair<StartupBackend, Boolean>> =
-    listOf(
-        StartupBackend.NPU to npuModelConfigured,
-        StartupBackend.GPU to (genericModelConfigured && evidence.gpuSupported && evidence.gpuHealthy),
-        StartupBackend.CPU to (genericModelConfigured && evidence.cpuSupported && evidence.cpuHealthy),
-    )

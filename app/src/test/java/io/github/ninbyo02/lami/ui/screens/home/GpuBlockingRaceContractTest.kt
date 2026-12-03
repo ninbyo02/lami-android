@@ -450,7 +450,8 @@ class GpuBlockingRaceContractTest {
         )
         assertTrue(
             "NPU exception fallback evidence must persist the actual fallback backend.",
-            npuExceptionBlock.contains("npu_standard_route_fallback_backend="),
+            npuExceptionBlock.contains("buildNpuExceptionFallbackSummary(") &&
+                source.substringAfter("private fun buildNpuExceptionFallbackSummary(").contains("npu_standard_route_fallback_backend="),
         )
         assertTrue(
             "Cancellation must be rethrown by the preceding catch before ordinary failure fallback.",
@@ -743,7 +744,7 @@ class GpuBlockingRaceContractTest {
             )
             assertTrue(
                 "Only the policy-approved partial may reach the UI.",
-                fallbackBlock.contains("localStreamingUiState = localStreamingUiState.copy(responseText = safePartial)"),
+                fallbackBlock.contains("localStreamingResponseText = safePartial"),
             )
             assertFalse(
                 "Streaming fallback partials must not write Room on every native update.",
@@ -751,7 +752,7 @@ class GpuBlockingRaceContractTest {
             )
             assertTrue(
                 "Fallback display must continue to publish approved text through the in-memory stream source.",
-                fallbackBlock.contains("localStreamingUiState = localStreamingUiState.copy(responseText = safePartial)"),
+                fallbackBlock.contains("localStreamingResponseText = safePartial"),
             )
             assertFalse(
                 "Native fallback callbacks must not bypass render throttling.",

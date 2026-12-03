@@ -1,0 +1,445 @@
+{
+  "checkpoint": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model/model.safetensors",
+  "checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "output": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/weights.bin",
+  "bytes": 157336912,
+  "sha256": "6b303e0d5462507c293ee94763a8a8ccb44eddcb7426e4c7d30689a70e109e11",
+  "weights_losslessly_represented": true,
+  "blocks": [
+    {
+      "name": "layers.0.input_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 16,
+      "bytes": 4096,
+      "sha256": "2c810afd953a1badf57c510992de33c048b2c468a9f2780f51e638bce68ca31c"
+    },
+    {
+      "name": "layers.0.qkv",
+      "shape": [
+        4096,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 4120,
+      "bytes": 8388608,
+      "sha256": "12a4127cbd3d0e237457a0a8af9d65505e4b7a630009aa8232f795d255001b8b"
+    },
+    {
+      "name": "layers.0.q_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 8392736,
+      "bytes": 512,
+      "sha256": "caa57c8dcca36bd32e76d3813d688c8c3b45892941577a9058b9ccb12e96d22a"
+    },
+    {
+      "name": "layers.0.k_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 8393256,
+      "bytes": 512,
+      "sha256": "103a773690948c2698e260e54e9b16a1d727573c24a03d718f82eb21bf46f4e7"
+    },
+    {
+      "name": "layers.0.out",
+      "shape": [
+        1024,
+        2048
+      ],
+      "storage": "bf16",
+      "offset": 8393776,
+      "bytes": 4194304,
+      "sha256": "b44d438f4f9be80cc20657dd3f941c065b749ad0d0016253a951f55d344cec77"
+    },
+    {
+      "name": "layers.0.ffn_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 12588088,
+      "bytes": 4096,
+      "sha256": "a5335f3a33e9bd6f45bc212d34f4ff5227fb45afeaf8550adf32c8a77287229b"
+    },
+    {
+      "name": "layers.0.gate_up",
+      "shape": [
+        3072,
+        2,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 12592192,
+      "bytes": 12582912,
+      "sha256": "091041678d30990c1aa72bf643e48d5c2b5e47fc83c5faffe176e917368a52c3"
+    },
+    {
+      "name": "layers.0.down",
+      "shape": [
+        1024,
+        3072
+      ],
+      "storage": "bf16",
+      "offset": 25175112,
+      "bytes": 6291456,
+      "sha256": "dd635f9aaef5246b420b4bf6b75ea5f067fc1f421f8b6c510f0900d43eadedb4"
+    },
+    {
+      "name": "layers.1.input_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 31466576,
+      "bytes": 4096,
+      "sha256": "062f619fbc5b70450fe95ad2017ded13054b738b9116f25ea9147cba89be8172"
+    },
+    {
+      "name": "layers.1.qkv",
+      "shape": [
+        4096,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 31470680,
+      "bytes": 8388608,
+      "sha256": "ef192fdab936cce70a70dc2046f8ac0ab90db80486c83ec7bdec4d36c5527074"
+    },
+    {
+      "name": "layers.1.q_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 39859296,
+      "bytes": 512,
+      "sha256": "bf643b0ce12f7b073e9d1379da425062fc83e76e14443770af22e6f2147e1972"
+    },
+    {
+      "name": "layers.1.k_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 39859816,
+      "bytes": 512,
+      "sha256": "d3733400c9ac8c1eb7a48feb7a0f6144ea3bd434019a8c421d7c83d6e68bcf3c"
+    },
+    {
+      "name": "layers.1.out",
+      "shape": [
+        1024,
+        2048
+      ],
+      "storage": "bf16",
+      "offset": 39860336,
+      "bytes": 4194304,
+      "sha256": "56392e0accfc455e8be318024ed8092afffb38e76acc829905cb9e6e87634e08"
+    },
+    {
+      "name": "layers.1.ffn_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 44054648,
+      "bytes": 4096,
+      "sha256": "9d56ef5c69c9b9246882d90435e348548c6096ad5fe2d2b521e24a98799c5659"
+    },
+    {
+      "name": "layers.1.gate_up",
+      "shape": [
+        3072,
+        2,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 44058752,
+      "bytes": 12582912,
+      "sha256": "9f3f853683e6640243252e550d8ee5266e9267a0c6b111b8f80f1ee1a5c86bc7"
+    },
+    {
+      "name": "layers.1.down",
+      "shape": [
+        1024,
+        3072
+      ],
+      "storage": "bf16",
+      "offset": 56641672,
+      "bytes": 6291456,
+      "sha256": "bedb590340f4759190831085a97d23d8292ccadab233c4aadf94175314235da5"
+    },
+    {
+      "name": "layers.2.input_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 62933136,
+      "bytes": 4096,
+      "sha256": "f681c4a03520fc82c1fa4a347beae6549dfadc7af8948e596ba0af562f81d09a"
+    },
+    {
+      "name": "layers.2.qkv",
+      "shape": [
+        4096,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 62937240,
+      "bytes": 8388608,
+      "sha256": "91d7ce800210de7ea575e0e532c8bb359867e81b066034c4c4bbe62bda77a2b5"
+    },
+    {
+      "name": "layers.2.q_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 71325856,
+      "bytes": 512,
+      "sha256": "f9ee7878b0a7b6ff3eea0e227d669d49459d83964835752ecba66e2704ba24cb"
+    },
+    {
+      "name": "layers.2.k_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 71326376,
+      "bytes": 512,
+      "sha256": "d2e9f8e05e12a0767082081823a7a9b074aad4d076d9c57388c7235babf735ef"
+    },
+    {
+      "name": "layers.2.out",
+      "shape": [
+        1024,
+        2048
+      ],
+      "storage": "bf16",
+      "offset": 71326896,
+      "bytes": 4194304,
+      "sha256": "84858d1e1ce676eeed757678262af8af06eca6c3959f80b54c22a8abb3c441a3"
+    },
+    {
+      "name": "layers.2.ffn_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 75521208,
+      "bytes": 4096,
+      "sha256": "8f7c5dfe190686203628a0398a08df8c5fc9e585d47f0faf06b04af13c3af827"
+    },
+    {
+      "name": "layers.2.gate_up",
+      "shape": [
+        3072,
+        2,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 75525312,
+      "bytes": 12582912,
+      "sha256": "b9df850794d6dd5d0ba97088a126603e47c83f1fea047038669ca237872b1963"
+    },
+    {
+      "name": "layers.2.down",
+      "shape": [
+        1024,
+        3072
+      ],
+      "storage": "bf16",
+      "offset": 88108232,
+      "bytes": 6291456,
+      "sha256": "57d411dbc2f6befa21a73c98ef9ce21662ca6cfa72e290223e4e43869c56f79e"
+    },
+    {
+      "name": "layers.3.input_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 94399696,
+      "bytes": 4096,
+      "sha256": "e63dd2e1dc4585c1dbd0c54d915dff9b35a6dbb3f0bca6803979947ff3caccf9"
+    },
+    {
+      "name": "layers.3.qkv",
+      "shape": [
+        4096,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 94403800,
+      "bytes": 8388608,
+      "sha256": "75b545b52a1646b895aad60ac65c7350731288f251c02d064732e863c7e2ccbe"
+    },
+    {
+      "name": "layers.3.q_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 102792416,
+      "bytes": 512,
+      "sha256": "53c44beb062e1fe2ca918be811a4caef14520ef0439cc23ac8c2e26e4e6de677"
+    },
+    {
+      "name": "layers.3.k_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 102792936,
+      "bytes": 512,
+      "sha256": "7b15ae61b13a61d88c62fb280aae81d2cfd51907a7f72ea29a55f68457652fba"
+    },
+    {
+      "name": "layers.3.out",
+      "shape": [
+        1024,
+        2048
+      ],
+      "storage": "bf16",
+      "offset": 102793456,
+      "bytes": 4194304,
+      "sha256": "d14bbae84c5f20060ad53d65d4c9e95137074704c1eb58fcd97c1e464ea4806f"
+    },
+    {
+      "name": "layers.3.ffn_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 106987768,
+      "bytes": 4096,
+      "sha256": "1ff3363f198c740ec8e2c0ed689fadca75f0d281889f4a82fee10f0362364eb6"
+    },
+    {
+      "name": "layers.3.gate_up",
+      "shape": [
+        3072,
+        2,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 106991872,
+      "bytes": 12582912,
+      "sha256": "7a3154f51945e4e8d6daf763345c565188a8c3545755bf12536cf3b447d73dce"
+    },
+    {
+      "name": "layers.3.down",
+      "shape": [
+        1024,
+        3072
+      ],
+      "storage": "bf16",
+      "offset": 119574792,
+      "bytes": 6291456,
+      "sha256": "e73dcd120f4e28f3764efed5122d744c6f206e743e7851538bd37b5cb835b421"
+    },
+    {
+      "name": "layers.4.input_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 125866256,
+      "bytes": 4096,
+      "sha256": "5a1d4623a93d847a48ce79d99c1deace241ac113ce4647e5b32778086ed42e4b"
+    },
+    {
+      "name": "layers.4.qkv",
+      "shape": [
+        4096,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 125870360,
+      "bytes": 8388608,
+      "sha256": "5fd92e31a8c3a2052180d0fb8b5907c947b5bed79488282af02dc93f2dbeadf2"
+    },
+    {
+      "name": "layers.4.q_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 134258976,
+      "bytes": 512,
+      "sha256": "cfce104add31ab4413d9025653d98556e9d5603625387dc1f98198e614f7f980"
+    },
+    {
+      "name": "layers.4.k_norm",
+      "shape": [
+        128
+      ],
+      "storage": "fp32",
+      "offset": 134259496,
+      "bytes": 512,
+      "sha256": "0821aaae7497f132ea324e203281457f2aad5ec2d88d06f256c6836f810667b4"
+    },
+    {
+      "name": "layers.4.out",
+      "shape": [
+        1024,
+        2048
+      ],
+      "storage": "bf16",
+      "offset": 134260016,
+      "bytes": 4194304,
+      "sha256": "7523160a28a1a65dd09500381f90519ac7d4b735fae83f35ddfa646e13803b20"
+    },
+    {
+      "name": "layers.4.ffn_norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 138454328,
+      "bytes": 4096,
+      "sha256": "e38badedac9a24280696a653e501812c98d5baf9d64c00126abb23d839ebf6f9"
+    },
+    {
+      "name": "layers.4.gate_up",
+      "shape": [
+        3072,
+        2,
+        1024
+      ],
+      "storage": "bf16",
+      "offset": 138458432,
+      "bytes": 12582912,
+      "sha256": "56d344140596409432d9acfeef88df561a37600a2f049f4a1adc2db627f3a572"
+    },
+    {
+      "name": "layers.4.down",
+      "shape": [
+        1024,
+        3072
+      ],
+      "storage": "bf16",
+      "offset": 151041352,
+      "bytes": 6291456,
+      "sha256": "ab9d97259f0e56e9052dbd25a6f0dfa88e08b8065093680cad15d34ef4db063c"
+    },
+    {
+      "name": "norm",
+      "shape": [
+        1024
+      ],
+      "storage": "fp32",
+      "offset": 157332816,
+      "bytes": 4096,
+      "sha256": "b3db59d4462bd59c4e3625ae1d12504d80e568e195dba455b707f9571cad1807"
+    }
+  ]
+}

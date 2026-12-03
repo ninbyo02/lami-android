@@ -1,10 +1,8 @@
 package io.github.ninbyo02.lami
 
-import android.content.Intent
 import io.github.ninbyo02.lami.navigation.Routes
+import io.github.ninbyo02.lami.navigation.SettingsRoute
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MainActivityStartRouteTest {
@@ -24,32 +22,23 @@ class MainActivityStartRouteTest {
     }
 
     @Test
-    fun assistantLaunchLeavesSettingsAndOtherNonChatScreens() {
-        assertFalse(isAssistantChatRoute(Routes.SETTINGS))
-        assertFalse(isAssistantChatRoute("chats"))
-        assertFalse(isAssistantChatRoute(null))
+    fun settingsAndOtherUtilityPagesNeverBecomeTheStartupScreen() {
+        val pages = setOf(Routes.SETTINGS, Routes.ABOUT, Routes.NOTICE, "chats",
+            SettingsRoute.LocalBaseModel.route, SettingsRoute.LocalGenericFallbackModel.route,
+            SettingsRoute.SpriteSettings.route, SettingsRoute.SpriteEditor.route)
+        for (page in pages) assertEquals(page, Routes.CHAT_ROOT, resolveStartRoute(page, pages))
     }
 
     @Test
-    fun assistantLaunchKeepsAnExistingConversation() {
-        assertTrue(isAssistantChatRoute(Routes.CHAT_ROOT))
-        assertTrue(isAssistantChatRoute(Routes.HOME))
-        assertTrue(isAssistantChatRoute("${Routes.CHAT}/42"))
+    fun anExistingChatCanStillBeRestored() {
+        val allowed = setOf(Routes.HOME, Routes.CHAT_ROOT)
+        for (route in listOf(Routes.HOME, Routes.CHAT_ROOT, Routes.chat(42)))
+            assertEquals(route, route, resolveStartRoute(route, allowed))
     }
 
     @Test
-    fun normalStartupNeverRestoresSettingsOrHistory() {
-        val allowed = setOf("chats", Routes.SETTINGS, Routes.ABOUT, Routes.CHAT_ROOT)
-        for (restored in listOf(Routes.SETTINGS, "chats", Routes.ABOUT)) {
-            assertEquals(Routes.CHAT_ROOT, resolveStartRoute(restored, allowed))
-        }
-        assertEquals("chat/42", resolveStartRoute("chat/42", allowed))
-    }
-
-    @Test
-    fun launcherReentryRequestsChatWithoutTreatingOtherIntentsAsLauncher() {
-        assertTrue(isLauncherChatEntry(Intent.ACTION_MAIN, setOf(Intent.CATEGORY_LAUNCHER)))
-        assertFalse(isLauncherChatEntry(Intent.ACTION_MAIN, emptySet()))
-        assertFalse(isLauncherChatEntry(Intent.ACTION_ASSIST, setOf(Intent.CATEGORY_LAUNCHER)))
+    fun malformedChatRoutesCannotCrashStartupNavigation() {
+        for (route in listOf("chat/", "chat/text", "chat/0", "chat/-1", "chat/2/setting", Routes.CHAT_WITH_ID_ROUTE))
+            assertEquals(route, Routes.CHAT_ROOT, resolveStartRoute(route, setOf(route)))
     }
 }

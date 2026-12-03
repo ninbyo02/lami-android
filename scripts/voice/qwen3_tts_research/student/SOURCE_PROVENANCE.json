@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "source_root": "/mnt/cache/lami-qwen-next-20261116/student",
+  "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student",
+  "files": [
+    {
+      "file": "student_model.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/student_model.py",
+      "source_sha256": "2ecf21ab15fbd78c08e0cf947137fd35a2a63b42fa851ea151802e6ea329f262",
+      "promoted_sha256": "2ecf21ab15fbd78c08e0cf947137fd35a2a63b42fa851ea151802e6ea329f262",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "TailMLP",
+        "SmallResidualGRU",
+        "TailGRU"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "collect_teacher.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/collect_teacher.py",
+      "source_sha256": "e6ededc27a73659466d009c96d6fe11ebec1caa71b5d87e810bb270613de96c6",
+      "promoted_sha256": "de3390adb5f96c33abf67ce3c3f9496ffdbf8064eb96208746fc62fb2cc73a6e",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "hook",
+        "capture"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "prepare_codes.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/prepare_codes.py",
+      "source_sha256": "bdbc2f6259b9d46c4025f3d390ab38e6fba957354c844fd4c4f2010ff1687581",
+      "promoted_sha256": "f5a8713c51f62d9887c8a46510476b564fc879017366695b5baed2ccc88ffea0",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "train_student.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/train_student.py",
+      "source_sha256": "3fc7071c6f825a5476c0af8ac792314c9e51b675a84e0e680086603dfe1bdf10",
+      "promoted_sha256": "dc93ec7f932d58ea464097e43120ce16d38de8ce5909a7cd6fdca35ba4f53b20",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "norm",
+        "loss",
+        "evaluate"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "evaluate_closed_loop.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/evaluate_closed_loop.py",
+      "source_sha256": "554e771be4c955b8c3654595d6cb051d3b36558b4b68d2156291376cca2b59a2",
+      "promoted_sha256": "2a9f439d17d5a2f16cb032ff11c26c75d2d3ce3898212a7dfab1d164951941a7",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "talker_capture",
+        "prefix_or_teacher"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "generate_variation_control.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/generate_variation_control.py",
+      "source_sha256": "4766eebe03015d44bb0af4ec9312a1820d746d3b48d4e59ddc5eb6dd0c85fe38",
+      "promoted_sha256": "7fd04e8bc0555a2b0092a8bbd50b910912b5ed64fee010e9de11a66a043f8c2d",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "hook"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "export_student.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/export_student.py",
+      "source_sha256": "ba5e7deea3fa8e86841a2f9d975aab371a653e29bc52dd6f72ec0fa2d662f85c",
+      "promoted_sha256": "8cc39341c02cee62ab86046103d4c394fe82380d19f6a8c664a19f82bf24fc11",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    },
+    {
+      "file": "export_tail_gru.py",
+      "source_path": "/mnt/cache/lami-qwen-next-20261116/student/export_tail_gru.py",
+      "source_sha256": "8b11b4b3686cd04855686fe066f75580a6d4ccbc952558092f239ded9828d35c",
+      "promoted_sha256": "e13299787ea146c2c9a247f2c498409bb3a836c901fd1aefc6c3018e1eb00b0b",
+      "function_class_AST_unchanged": true,
+      "checked_definitions": [
+        "Init",
+        "Step"
+      ],
+      "change_scope": "Explicit external input/output CLI paths only; model, training, export, and sampling computations preserved"
+    }
+  ],
+  "scope": "Only source, documentation and small evidence; no corpus manifest/texts, weights, traces, audio, PTEs or SDK binaries copied",
+  "license_provenance": "Original local LAMI checkpoint model-card declares Apache-2.0; weights are not bundled; see evidence/provenance.json",
+  "validation": "All promoted Python parsed; every top-level function/class AST matches its executed source; CLI paths made explicit."
+}

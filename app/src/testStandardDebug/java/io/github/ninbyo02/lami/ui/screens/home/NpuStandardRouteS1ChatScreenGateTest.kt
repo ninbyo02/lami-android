@@ -17,7 +17,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterNpuStandardRouteS1(
                 enabled = false,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "こんにちは",
             ),
         )
@@ -29,7 +29,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterNpuStandardRouteS1(
                 enabled = true,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "こんにちは",
             ),
         )
@@ -37,7 +37,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterNpuStandardRouteS1(
                 enabled = true,
                 selectedInferenceTarget = InferenceTarget.SERVER,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "こんにちは",
             ),
         )
@@ -45,7 +45,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterNpuStandardRouteS1(
                 enabled = true,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = true,
+                hasMediaInput = true,
                 requestPrompt = "こんにちは",
             ),
         )
@@ -53,7 +53,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterNpuStandardRouteS1(
                 enabled = true,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "",
             ),
         )
@@ -71,7 +71,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             val shouldEnterNpuS1 = shouldEnterNpuStandardRouteS1(
                 enabled = effectiveNpuRequested,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "こんにちは",
             )
             val trace = buildLocalRouteDiagnosticTrace(
@@ -1642,13 +1642,13 @@ class NpuStandardRouteS1ChatScreenGateTest {
         val shouldEnterNpuS1 = shouldEnterNpuStandardRouteS1(
             enabled = false,
             selectedInferenceTarget = InferenceTarget.LOCAL,
-            hasImageInput = false,
+            hasMediaInput = false,
             requestPrompt = "こんにちは",
         )
         val shouldEnterLocalRoute = shouldEnterLocalLiteRtRouteAfterNpuS1Decision(
             shouldEnterNpuS1 = shouldEnterNpuS1,
             selectedInferenceTarget = InferenceTarget.LOCAL,
-            hasImageInput = false,
+            hasMediaInput = false,
             requestPrompt = "こんにちは",
         )
         val diagnosticContext = buildLocalRouteDiagnosticContext(
@@ -3094,7 +3094,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
         val shouldEnterNpuS1 = shouldEnterNpuStandardRouteS1(
             enabled = true,
             selectedInferenceTarget = InferenceTarget.LOCAL,
-            hasImageInput = false,
+            hasMediaInput = false,
             requestPrompt = "こんにちは",
         )
         val eligibility = resolveNpuStandardRouteS1ModelEligibility(
@@ -3108,7 +3108,7 @@ class NpuStandardRouteS1ChatScreenGateTest {
             shouldEnterLocalLiteRtRouteAfterNpuS1Decision(
                 shouldEnterNpuS1 = shouldEnterNpuS1,
                 selectedInferenceTarget = InferenceTarget.LOCAL,
-                hasImageInput = false,
+                hasMediaInput = false,
                 requestPrompt = "こんにちは",
             ),
         )

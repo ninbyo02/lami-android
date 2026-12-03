@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "scope": "Child-owned graph/priority sources and evidence; root-owned adapter and final integrations validated separately",
+  "files": [
+    {
+      "path": "graph_books.py",
+      "bytes": 5664,
+      "sha256": "ab999942e0a7e83094f7f0f747991b94f9b5bbd8179dac8ab79713760792d056"
+    },
+    {
+      "path": "fixed_books_graphsafe.py",
+      "bytes": 4436,
+      "sha256": "65fcfba632f5dae9217d78e555dc0efb1c6743576eacfb9e517d9483ea703680"
+    },
+    {
+      "path": "benchmark.py",
+      "bytes": 7706,
+      "sha256": "09cfdbb0c5068923eeb6a331ad5a6cc00ef3803e8393dc81d43fba41537139fe"
+    },
+    {
+      "path": "validation_executed.py",
+      "bytes": 10520,
+      "sha256": "00a2c068a192044b6f5775cf8c6b487d2fd24d8eed1f4563bf2a736cbe0205ae"
+    },
+    {
+      "path": "README.md",
+      "bytes": 7016,
+      "sha256": "e78d13c6d863f95f9c01de841a5ea514fb48c7597fa3cd4b81d013bbf57ed09a"
+    },
+    {
+      "path": "evidence.json",
+      "bytes": 48470,
+      "sha256": "10c7056034a9b67e3aeee661dbe3f420968c6846e2ab7ed10f1c3002a0b3ff60"
+    },
+    {
+      "path": "priority_stream.py",
+      "bytes": 6469,
+      "sha256": "db009c7785b54b4af5992c380977d9f77571f9dad0477b5472fd6fd372bca262"
+    },
+    {
+      "path": "priority-evidence.json",
+      "bytes": 4476,
+      "sha256": "0aae764c10883ff1c3e6c5bf503e5af35f61f8e3649b28e115bdb431a9ff91ed"
+    }
+  ],
+  "total_bytes": 94757
+}

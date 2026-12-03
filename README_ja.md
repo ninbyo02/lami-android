@@ -269,6 +269,7 @@ Androidローカル推論、LiteRT / MediaPipe挙動、アクセラレータ診�
 ## 開発
 
 Android Studioでプロジェクトを開くか、リポジトリルートからGradle wrapperを使ってください。
+GenieX のネイティブライブラリをビルドするには、Android NDK 28.2.13676358、CMake 3.22 以降、Ninja、Python 3.9 以降、Git、tar が必要です。初回は固定バージョンのソースを取得します。
 
 現在のAndroid設定:
 
@@ -302,6 +303,7 @@ debug APKをビルド:
 
 ## ドキュメント
 
+- [ADK Kotlin 導入評価と実装計画](docs/adk_kotlin_adoption_plan_ja.md): 実装済み範囲、Spark / Tool / Memoryとの接続契約、互換性ゲート、段階的な実装バックログ。
 - `docs/update_sh_local_workflow.md`: ローカル `update.sh` の dirty worktree 方針。
 - `docs/ui/LAMI_STANDARD_LAYOUT.md`: LAMI UIの密度、余白、inset設計ガイド。
 - `docs/qualcomm-qnn-npu-setup.md`: 現在のQNN / NPUセットアップメモと制限事項。

@@ -53,7 +53,9 @@ class AssistantEntryActivity : Activity() {
             putExtra(EXTRA_ASSISTANT_START_LISTENING, true)
             putExtra(
                 EXTRA_ASSISTANT_AUTO_SUBMIT,
-                request.getBooleanExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, false),
+                // OS assistant buttons supply ACTION_ASSIST without app-specific extras.
+                // An explicit false still selects dictation without sending.
+                request.getBooleanExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, request.action == Intent.ACTION_ASSIST),
             )
         }
         startActivity(launch)

@@ -5,6 +5,16 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import com.android.build.api.variant.BuildConfigField
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.google.devtools.ksp")
@@ -13,6 +23,69 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     id("kotlin-parcelize")
+}
+
+abstract class StageBundledAgentSkills : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectory: DirectoryProperty
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        project.sync {
+            from(sourceDirectory) {
+                include("SKILL.md", "references/**")
+                into("skills/web-search")
+            }
+            into(outputDirectory)
+            includeEmptyDirs = false
+        }
+    }
+}
+
+/** Native-library elements from runtime AARs are not matched by manifest merger keys. */
+abstract class StripStandardReleaseFastRpcManifest : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputManifest: RegularFileProperty
+
+    @TaskAction
+    fun strip() {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+        val document = factory.newDocumentBuilder().parse(mergedManifest.get().asFile)
+        val libraries = document.getElementsByTagName("uses-native-library")
+        var removed = 0
+        for (index in libraries.length - 1 downTo 0) {
+            val library = libraries.item(index) as org.w3c.dom.Element
+            if (library.parentNode.nodeName == "application" &&
+                library.getAttributeNS("http://schemas.android.com/apk/res/android", "name") == "libcdsprpc.so") {
+                library.parentNode.removeChild(library)
+                removed++
+            }
+        }
+        val output = outputManifest.get().asFile
+        output.parentFile.mkdirs()
+        javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(
+            javax.xml.transform.dom.DOMSource(document),
+            javax.xml.transform.stream.StreamResult(output),
+        )
+        logger.lifecycle("standard_release_fast_rpc_declarations_removed=$removed")
+    }
+}
+
+val stageBundledAgentSkills = tasks.register<StageBundledAgentSkills>("stageBundledAgentSkills") {
+    sourceDirectory.set(rootProject.layout.projectDirectory.dir("skills/web-search"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/bundled-agent-skills/assets"))
 }
 
 room {
@@ -45,6 +118,7 @@ fun resolveBuildPrNumber(): String {
 }
 
 val liteRtLmAndroidReleaseVersion = "0.11.0"
+val liteRtLmAndroidDebugVersion = "0.11.0"
 val liteRtLmAndroidNpuExperimentDebugVersion = "0.10.0"
 val liteRtLmAndroidGalleryStackExperimentDebugVersion = "0.11.0"
 val liteRtLmAndroidGalleryStackGpuProbeDebugVersion = "0.11.0"
@@ -55,16 +129,15 @@ val liteRtLmAndroidStandardGpuNoConstraintProviderDebugVersion = "0.11.0"
 val liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion = "0.11.0"
 val liteRtLmAndroidCustomBuildExperimentDebugVersion = "0.11.0"
 val liteRtLmAndroidTrueEngineNpuProbeDebugVersion = "0.11.0"
-val voiceIntegrationTrial = providers.gradleProperty("lami.voiceIntegrationTrial")
+val genieXAndroidNdkVersion = "28.2.13676358"
+val standardNpuRuntimeEnabled = providers.gradleProperty("lami.standardNpuRuntimeEnabled")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
+
+val gpuIdlePrewarmDiagnostic = providers.gradleProperty("lami.gpuIdlePrewarmDiagnostic")
     .map { it.toBooleanStrict() }.orElse(false)
-val standardGpuOpenClEnabled = providers.gradleProperty("lami.standardGpuOpenClEnabled")
-    .map { it.toBooleanStrict() }.orElse(true)
-val pinnedDebugRuntimeRequired = !voiceIntegrationTrial.get() &&
-    !providers.gradleProperty("lami.allowMissingQairt244Jni").map { it.toBooleanStrict() }.orElse(false).get()
-val standardGpuOpenClDebugEnabled = pinnedDebugRuntimeRequired && standardGpuOpenClEnabled.get()
-// The pinned device JNI is built from v0.11.0. Keep its Java API and native ABI
-// together; the newer stock runtime is only used by isolated smoke/trial builds.
-val liteRtLmAndroidDebugVersion = if (pinnedDebugRuntimeRequired) "0.11.0" else "0.17.0"
+val imageBenchmark = providers.gradleProperty("lami.imageBenchmark")
+    .map { it.toBooleanStrict() }.orElse(false)
 
 val tokenizerOnlyDiagnostic = providers.gradleProperty("lami.tokenizerOnlyDiagnostic")
     .map { it.toBooleanStrict() }.orElse(false)
@@ -73,21 +146,15 @@ val tokenizerOnlyGpuEnabled = providers.gradleProperty("lami.tokenizerOnlyGpuEna
 val tokenizerOnlyForceFallback = providers.gradleProperty("lami.tokenizerOnlyForceFallback").map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyPackaged = tokenizerOnlyDiagnostic.get() || (tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent)
 
-val standardNpuRuntimeEnabled = providers.gradleProperty("lami.standardNpuRuntimeEnabled")
-    .map { it.toBooleanStrict() }
-    .orElse(false)
-val gpuIdlePrewarmDiagnostic = providers.gradleProperty("lami.gpuIdlePrewarmDiagnostic")
-    .map { it.toBooleanStrict() }
-    .orElse(false)
-val imageBenchmark = providers.gradleProperty("lami.imageBenchmark")
-    .map { it.toBooleanStrict() }
-    .orElse(false)
 
 android {
 
     namespace = "io.github.ninbyo02.lami"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
+    ndkVersion = genieXAndroidNdkVersion
+    androidResources.noCompress += "tflite"
+    packaging.resources.merges += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md", "META-INF/NOTICE.md", "META-INF/NOTICE")
 
     defaultConfig {
         applicationId = "io.github.ninbyo02.lami"
@@ -99,8 +166,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val gitSha = gitShaShort()
         val buildPrNumber = resolveBuildPrNumber()
+        buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
+        buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
+        val speechQualityDigest = MessageDigest.getInstance("SHA-256")
+        listOf("LamiSupertonicJapaneseText", "LamiSupertonicProsody", "LamiUniDicPronunciation", "JapaneseSpeechStream",
+            "LamiSupertonicAudition", "SpeechTextBuilder", "ChatReplyPcm", "ChatReplyPacing", "SpeechQualityPolicy",
+            "SpeechQualityAuditor", "SpeechQualityUserReadings", "SpeechQualityUserAssessment", "SpeechQualityPhonemes").forEach { name ->
+            speechQualityDigest.update(providers.fileContents(layout.projectDirectory.file(
+                "src/main/java/io/github/ninbyo02/lami/tts/$name.kt")).asBytes.get())
+        }
+        speechQualityDigest.update(providers.fileContents(layout.projectDirectory.file(
+            "src/main/assets/speech_quality/phonemes/manifest.json")).asBytes.get())
+        val speechQualityHash = speechQualityDigest.digest().joinToString("") { "%02x".format(it) }
+        buildConfigField("String", "SPEECH_QUALITY_FRONTEND_SHA", "\"$speechQualityHash\"")
         buildConfigField("String", "APP_SUBTITLE", "\"LAMI — Lightweight AI for Memory & Interaction\"")
         buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidReleaseVersion\"")
         buildConfigField("String", "CURRENT_FLAVOR", "\"standard\"")
@@ -121,14 +201,13 @@ android {
         buildConfigField("Boolean", "TRUE_ENGINE_NPU_PROBE_MODEL_ASSETS_ONLY_ENABLED", "false")
         buildConfigField("Boolean", "TRUE_ENGINE_NPU_PROBE_HELD_RUN_ONCE_ENABLED", "false")
         buildConfigField("Boolean", "TRUE_ENGINE_NPU_PROBE_NATIVE_EXECUTION_ENABLED", "false")
-        buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
     }
 
     flavorDimensions += "dispatchExperiment"
     productFlavors {
         create("standard") {
             dimension = "dispatchExperiment"
-            if (standardNpuRuntimeEnabled.get() && !gpuIdlePrewarmDiagnostic.get()) {
+            if (standardNpuRuntimeEnabled.get()) {
                 applicationIdSuffix = ".npuvalidation"
             }
             buildConfigField("String", "CURRENT_FLAVOR", "\"standard\"")
@@ -330,19 +409,11 @@ android {
 
     buildTypes {
         debug {
-            // Isolated assistant verification APK: never overwrite the main LAMI/TTS app.
-            applicationIdSuffix = if (providers.gradleProperty("lami.residentCpDiagnosticPackaging").orNull == "true") {
-                ".cpdiagnostic"
-            } else {
-                ".assistantprobe"
-            }
-            if (voiceIntegrationTrial.get()) {
-                require(providers.gradleProperty("lami.residentCpDiagnosticPackaging").orNull != "true" &&
-                    !gpuIdlePrewarmDiagnostic.get() && !imageBenchmark.get() &&
-                    !standardNpuRuntimeEnabled.get()) {
-                    "Voice integration trial cannot be combined with other diagnostic package modes"
-                }
-                applicationIdSuffix = ".voiceintegrationtrial"
+
+            // Optional isolated validation APK; the normal debug application ID is unchanged.
+            providers.gradleProperty("lami.debugApplicationIdSuffix").orNull?.let { suffix ->
+                require(Regex("\\.[a-z][a-z0-9_]*").matches(suffix)) { "Invalid debug application ID suffix" }
+                applicationIdSuffix = suffix
             }
             buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidDebugVersion\"")
             if (gpuIdlePrewarmDiagnostic.get()) {
@@ -355,11 +426,12 @@ android {
             }
         }
         release {
-            buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidReleaseVersion\"")
             if (imageBenchmark.get()) {
                 applicationIdSuffix = ".imagebench"
                 versionNameSuffix = "-imageBenchmarkRelease"
             }
+
+            buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidReleaseVersion\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -373,6 +445,7 @@ android {
     }
     buildFeatures {
         compose = true
+        aidl = true
         buildConfig = true
     }
     testOptions {
@@ -380,11 +453,7 @@ android {
     }
     sourceSets {
         maybeCreate("standardDebug").apply {
-            // The trial uses the verified QAIRT 2.47 packager after assembly.
-            // Never consume a stale 2.44 staging directory from another build.
-            if (!voiceIntegrationTrial.get()) {
-                jniLibs.srcDir(layout.buildDirectory.dir("generated/qairt244StandardDebugJniLibs"))
-            }
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/qairt244StandardDebugJniLibs"))
         }
         maybeCreate("standardRelease").apply {
             jniLibs.srcDir(layout.buildDirectory.dir("generated/qairt244StandardReleaseJniLibs"))
@@ -443,11 +512,7 @@ androidComponents {
         }
     }
     onVariants { variant ->
-        if (variant.buildType == "debug") {
-            // Kuromoji IPADIC and core carry byte-identical copies.
-            variant.packaging.resources.pickFirsts.add("META-INF/CONTRIBUTORS.md")
-            variant.packaging.resources.pickFirsts.add("META-INF/LICENSE.md")
-        }
+        variant.sources.assets?.addGeneratedSourceDirectory(stageBundledAgentSkills, StageBundledAgentSkills::outputDirectory)
         val flavor = variant.productFlavors.firstOrNull { it.first == "dispatchExperiment" }?.second
         val gpuPrewarmDiagnosticVariant =
             flavor == "standard" && variant.buildType == "debug" && gpuIdlePrewarmDiagnostic.get()
@@ -455,12 +520,15 @@ androidComponents {
             "GPU_IDLE_PREWARM_DIAGNOSTIC",
             BuildConfigField("boolean", gpuPrewarmDiagnosticVariant.toString(), "Isolated debug-only GPU idle-prewarm diagnostic"),
         )
+
         val tokenizerComparison = flavor == "standard" && variant.buildType == "debug" && tokenizerOnlyDiagnostic.get()
-        variant.buildConfigFields?.put("TOKENIZER_ONLY_DIAGNOSTIC", BuildConfigField("boolean", tokenizerComparison.toString(), "Diagnostic comparison only; never replaces counts"))
+        // Keep these packaging switches out of Kotlin's inlined constant ABI so
+        // the enabled/disabled/re-enabled verification can reuse compiled code.
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_DIAGNOSTIC", BuildConfigField("Boolean", tokenizerComparison.toString(), "Diagnostic comparison only; never replaces counts"))
         val tokenizerGpu = flavor == "standard" && variant.buildType == "debug" &&
             !tokenizerComparison && tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent
-        variant.buildConfigFields?.put("TOKENIZER_ONLY_GPU_ENABLED", BuildConfigField("boolean", tokenizerGpu.toString(), "Validated GPU recount with legacy fallback"))
-        variant.buildConfigFields?.put("TOKENIZER_ONLY_FORCE_FALLBACK", BuildConfigField("boolean", (tokenizerGpu && tokenizerOnlyForceFallback.get()).toString(), "Debug validation only"))
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_GPU_ENABLED", BuildConfigField("Boolean", tokenizerGpu.toString(), "Validated GPU recount with legacy fallback"))
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_FORCE_FALLBACK", BuildConfigField("Boolean", (tokenizerGpu && tokenizerOnlyForceFallback.get()).toString(), "Debug validation only"))
         if (tokenizerComparison || tokenizerGpu) {
             val artifact = file(tokenizerOnlyArtifactDir.orNull ?: error("Set lami.tokenizerOnlyArtifactDir to the verified tokenizer build output"))
             require(File(artifact, "jniLibs/arm64-v8a/liblami_tokenizer_only.so").isFile) { "Build tokenizer-only JNI first" }
@@ -469,47 +537,21 @@ androidComponents {
         } else {
             variant.packaging.jniLibs.excludes.add("**/liblami_tokenizer_only.so")
         }
-        val combinedGpuRuntime = flavor == "standard" && standardGpuOpenClEnabled.get() &&
-            (if (variant.buildType == "debug") standardGpuOpenClDebugEnabled else standardNpuRuntimeEnabled.get())
-        variant.buildConfigFields?.put("STANDARD_GPU_OPENCL_RUNTIME", BuildConfigField("boolean", combinedGpuRuntime.toString(), "Pinned combined GPU/NPU runtime"))
-        if (combinedGpuRuntime) {
-            variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
-            variant.packaging.jniLibs.excludes.add("**/arm64-v8a/libLiteRtClGlAccelerator.so")
-            variant.packaging.jniLibs.excludes.add("**/arm64-v8a/libLiteRtGpuAccelerator.so")
-        }
-        if (
-            variant.buildType == "debug" &&
-            flavor == "standard" &&
-            (providers.gradleProperty("lami.residentCpDiagnosticPackaging").orNull == "true" ||
-                voiceIntegrationTrial.get())
-        ) {
-            // Isolated diagnostic/trial APK only. Never enable on the production release.
-            // Diagnostic JNI/QNN payload is not silently added by this flag.
-            variant.packaging.jniLibs.useLegacyPackaging.set(true)
-        }
-        if (voiceIntegrationTrial.get() && variant.name == "standardDebug") {
-            // Dependencies also carry QNN 2.34. Supply QNN only through the
-            // separately pinned 2.47 staging/signing gate, while keeping the
-            // ordinary LiteRT-LM GPU implementation and app payload intact.
-            listOf(
-                "**/libQnn*.so", "**/libqnn*.so", "**/*qairt244*.so",
-                "**/libLiteRtDispatch_Qualcomm.so", "**/libLiteRtCompilerPlugin_Qualcomm.so",
-            ).forEach { variant.packaging.jniLibs.excludes.add(it) }
-        }
-        if (
-            variant.buildType == "release" &&
-            flavor == "standard" &&
-            standardNpuRuntimeEnabled.get()
-        ) {
-            // LiteRT-LM receives ApplicationInfo.nativeLibraryDir, so the explicit
-            // local validation candidate must expose real filesystem entries.
-            variant.packaging.jniLibs.useLegacyPackaging.set(true)
-        }
+
+        // GenieX opens its plugins and the Hexagon skel from nativeLibraryDir.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
         if (
             variant.buildType == "release" &&
             flavor == "standard" &&
             !standardNpuRuntimeEnabled.get()
         ) {
+            val withoutFastRpc = tasks.register<StripStandardReleaseFastRpcManifest>(
+                "stripStandardReleaseFastRpcManifest",
+            )
+            variant.artifacts.use(withoutFastRpc).wiredWithFiles(
+                StripStandardReleaseFastRpcManifest::mergedManifest,
+                StripStandardReleaseFastRpcManifest::outputManifest,
+            ).toTransform(SingleArtifact.MERGED_MANIFEST)
             listOf(
                 "**/libLiteRtDispatch_Qualcomm.so",
                 "**/libLiteRtCompilerPlugin_Qualcomm.so",
@@ -531,17 +573,29 @@ androidComponents {
             listOf(
                 "**/libLiteRtDispatch_Qualcomm.so",
                 "**/libLiteRtCompilerPlugin_Qualcomm.so",
+                "**/libGemmaModelConstraintProvider.so",
                 "**/libQnn*.so",
                 "**/libqnn_*.so",
-                // Isolation probe: force the working CLI's LITERT_CL implementation.
-                "**/libLiteRtGpuAccelerator.so",
-                "**/libLiteRtClGlAccelerator.so",
             ).forEach { pattern ->
                 variant.packaging.jniLibs.excludes.add(pattern)
             }
         }
         if (variant.buildType == "debug" && flavor == "standardGpuNoConstraintProvider") {
             variant.packaging.jniLibs.excludes.add("**/libGemmaModelConstraintProvider.so")
+        }
+        if (variant.buildType == "debug" && flavor == "customBuildExperiment") {
+            // The custom experiment stages an explicit QAIRT runtime in the app
+            // source set. Prefer those files over duplicate QNN AAR entries so
+            // host-AOT and device runtime can be tested with the same QAIRT build.
+            listOf(
+                "**/libQnnSystem.so",
+                "**/libQnnHtp.so",
+                "**/libQnnHtpPrepare.so",
+                "**/libQnnHtpV79Stub.so",
+                "**/libQnnHtpV79Skel.so",
+            ).forEach { pattern ->
+                variant.packaging.jniLibs.pickFirsts.add(pattern)
+            }
         }
         val liteRtLmVersion = when {
             variant.buildType == "debug" && flavor == "customBuildExperiment" -> liteRtLmAndroidCustomBuildExperimentDebugVersion
@@ -568,6 +622,15 @@ configurations.matching { configuration ->
     configuration.name.startsWith("standardRelease")
 }.configureEach {
     resolutionStrategy.force("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
+}
+
+// customBuildExperiment stages an explicit QAIRT runtime under its source set.
+// Keep the global QNN dependency for normal variants, but remove its native
+// runtime from this isolated experiment so the staged QAIRT version is exact.
+configurations.matching { configuration ->
+    configuration.name.startsWith("customBuildExperiment")
+}.configureEach {
+    exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
 }
 
 val qnnNpuArm64LibDir = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
@@ -713,13 +776,6 @@ val allowMissingQairt244Jni =
     providers.gradleProperty("lami.allowMissingQairt244Jni")
         .map { it.toBooleanStrict() }
         .orElse(false)
-
-fun verifyStandardGpuOpenClInputs(nativeDir: File) {
-    exec {
-        commandLine("python3", rootProject.file("scripts/stage_standard_gpu_opencl.py").absolutePath,
-            "--native-dir", nativeDir.absolutePath)
-    }
-}
 
 fun prepareQairt244StandardDebugBuildOutputForCopy(
     outputFile: File,
@@ -1154,9 +1210,6 @@ tasks.register("stageQairt244StandardDebugNativeLibs") {
     outputs.dir(qairt244StandardDebugGeneratedJniOutputDir)
     inputs.property("allowMissingQairt244Jni", allowMissingQairt244Jni)
 
-    inputs.property("standardGpuOpenClEnabled", standardGpuOpenClDebugEnabled)
-    inputs.file(rootProject.file("config/standard_gpu_npu_runtime.json"))
-    inputs.file(rootProject.file("scripts/stage_standard_gpu_opencl.py"))
     doLast {
         val outputDir = qairt244StandardDebugGeneratedJniOutputDir.get().asFile
         prepareQairt244StandardDebugBuildOutputsForCopy(
@@ -1165,17 +1218,11 @@ tasks.register("stageQairt244StandardDebugNativeLibs") {
             allowedOutputRoots = listOf(qairt244StandardDebugGeneratedJniOutputDir.get().asFile),
             taskName = name,
         )
-        // Remove providers left by an earlier configuration before staging this variant.
-        listOf("libLiteRtOpenClAccelerator.so", "libLiteRtClGlAccelerator.so").forEach { provider ->
-            prepareQairt244StandardDebugBuildOutputForCopy(File(outputDir, provider), listOf(outputDir), name)
-        }
-        if (standardGpuOpenClDebugEnabled) verifyStandardGpuOpenClInputs(qairt244StandardDebugNativeSourceDir.asFile)
         outputDir.mkdirs()
         copy {
             from(qairt244StandardDebugNativeSourceDir) {
                 include("*.so")
                 exclude("liblami_qairt244_smoke.so")
-                if (!(standardGpuOpenClDebugEnabled)) exclude("libLiteRtOpenClAccelerator.so")
                 }
             into(outputDir)
         }
@@ -1239,9 +1286,6 @@ tasks.register("stageQairt244StandardReleaseNativeLibs") {
     inputs.property("standardNpuRuntimeEnabled", standardNpuRuntimeEnabled)
     outputs.dir(qairt244StandardReleaseGeneratedJniOutputDir)
 
-    inputs.property("standardGpuOpenClEnabled", standardGpuOpenClEnabled.get() && standardNpuRuntimeEnabled.get())
-    inputs.file(rootProject.file("config/standard_gpu_npu_runtime.json"))
-    inputs.file(rootProject.file("scripts/stage_standard_gpu_opencl.py"))
     doLast {
         val sourceDir = qairt244StandardDebugNativeSourceDir.asFile
         val outputDir = qairt244StandardReleaseGeneratedJniOutputDir.get().asFile
@@ -1251,11 +1295,6 @@ tasks.register("stageQairt244StandardReleaseNativeLibs") {
             allowedOutputRoots = listOf(qairt244StandardReleaseGeneratedJniOutputDir.get().asFile),
             taskName = name,
         )
-        // Remove providers left by an earlier configuration before staging this variant.
-        listOf("libLiteRtOpenClAccelerator.so", "libLiteRtClGlAccelerator.so").forEach { provider ->
-            prepareQairt244StandardDebugBuildOutputForCopy(File(outputDir, provider), listOf(outputDir), name)
-        }
-        if (standardGpuOpenClEnabled.get() && standardNpuRuntimeEnabled.get()) verifyStandardGpuOpenClInputs(qairt244StandardDebugNativeSourceDir.asFile)
         outputDir.mkdirs()
         if (!standardNpuRuntimeEnabled.get()) {
             logger.lifecycle("Standard Release NPU runtime disabled; generated vendor runtime directory is clean.")
@@ -1265,7 +1304,6 @@ tasks.register("stageQairt244StandardReleaseNativeLibs") {
             from(sourceDir) {
                 include("*.so")
                 exclude("liblami_qairt244_smoke.so")
-                if (!(standardGpuOpenClEnabled.get() && standardNpuRuntimeEnabled.get())) exclude("libLiteRtOpenClAccelerator.so")
                 }
             into(outputDir)
         }
@@ -1345,20 +1383,12 @@ tasks.register("overlayQairt244StandardDebugStrippedNativeLibs") {
 }
 
 tasks.matching { it.name == "packageStandardDebug" }.configureEach {
-    if (!voiceIntegrationTrial.get()) {
-        dependsOn("overlayQairt244StandardDebugNativeLibs")
-        dependsOn("overlayQairt244StandardDebugStrippedNativeLibs")
-    }
+    dependsOn("overlayQairt244StandardDebugNativeLibs")
+    dependsOn("overlayQairt244StandardDebugStrippedNativeLibs")
 }
 
 tasks.matching { it.name == "mergeStandardDebugJniLibFolders" }.configureEach {
-    inputs.property("voiceIntegrationTrial", voiceIntegrationTrial)
-    if (!voiceIntegrationTrial.get()) {
-        dependsOn("stageQairt244StandardDebugNativeLibs")
-    }
-    // The source directory list changes between trial and normal builds. Force
-    // re-merging to discard native files previously overlaid outside AGP.
-    outputs.upToDateWhen { false }
+    dependsOn("stageQairt244StandardDebugNativeLibs")
 }
 
 tasks.matching { it.name == "mergeDebugJniLibFolders" }.configureEach {
@@ -1607,98 +1637,49 @@ kotlin {
 }
 
 
-dependencies {
-    implementation(project(":geniex-bridge"))
-
-    //Variables
-    val navVersion = "2.8.6"
-    val roomVersion = "2.7.1"
-    val markdown = "0.5.6"
-
-    //Markdown
-    implementation("com.github.jeziellago:compose-markdown:$markdown")
-    // Reproducible opt-in JNI rebuild; the original ORT and Java classes are retained.
-    val streamingSherpaRuntime = file("libs/sherpa-onnx-1.13.6-lami-stream.aar")
-    implementation(files(if (streamingSherpaRuntime.isFile) streamingSherpaRuntime else file("libs/sherpa-onnx-1.13.6.aar")))
-
-    //implemented
-    //noinspection UseTomlInstead
-    implementation("androidx.navigation:navigation-compose:$navVersion")
-    implementation("androidx.room:room-runtime:$roomVersion")
-
-    // See Add the KSP plugin to your project
-    ksp("androidx.room:room-compiler:$roomVersion")
-
-    // If this project only uses Java source, use the Java annotationProcessor
-    // No additional plugins are necessary
-//    annotationProcessor("androidx.room:room-compiler:$roomVersion")
-
-    // optional - Kotlin Extensions and Coroutines support for Room
-    implementation("androidx.room:room-ktx:$roomVersion")
-
-    // For APIs
-    implementation("com.squareup.retrofit2:retrofit:2.9.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.9.0")
-    implementation("com.squareup.okhttp3:okhttp:4.9.3")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-    add("standardImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidDebugVersion")
-    add("npuExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidNpuExperimentDebugVersion")
-    add("galleryStackExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackExperimentDebugVersion")
-    add("galleryStackGpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackGpuProbeDebugVersion")
-    add("gpuRuntimeAlignmentProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGpuRuntimeAlignmentProbeDebugVersion")
-    add("standardGpuRuntimeMinimalProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuRuntimeMinimalProbeDebugVersion")
-    add("standardGpuMinimalRuntimeCandidateImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuMinimalRuntimeCandidateDebugVersion")
-    add("standardGpuNoConstraintProviderImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuNoConstraintProviderDebugVersion")
-    add("galleryAlignedNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion")
-    add("customBuildExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidCustomBuildExperimentDebugVersion")
-    add("trueEngineNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidTrueEngineNpuProbeDebugVersion")
-    releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
-    implementation("com.qualcomm.qti:qnn-runtime:2.34.0")
-    implementation("com.qualcomm.qti:qnn-litert-delegate:2.34.0")
-    debugImplementation(if (providers.gradleProperty("lami.voiceVulkan").orNull == "true") "org.pytorch:executorch-android-vulkan:1.4.0" else "org.pytorch:executorch-android:1.4.0")
-    implementation("com.google.mediapipe:tasks-genai:0.10.33")
-    debugImplementation("com.google.mediapipe:tasks-audio:1.2.2")
-    debugImplementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
-    
-
-    //Generated
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.androidx.material3)
-    implementation(libs.androidx.material.icons.extended)
-    testImplementation(libs.junit)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("org.robolectric:robolectric:4.12.2")
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.test.rules)
-    androidTestImplementation(libs.androidx.test.monitor)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+// Keep the pinned GenieX runtime and device libraries, and rebuild its projector
+// scheduler and llama.cpp plugin with the OpenCL fallback.
+val genieXAndroidAar by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
 }
-
-// Verify the final APK, not just the inputs: another dependency must not reintroduce ClGl.
-tasks.register("verifyStandardGpuOpenClApk") {
-    dependsOn("packageStandardDebug")
-    onlyIf { standardGpuOpenClDebugEnabled }
-    doLast {
-        exec {
-            commandLine("python3", rootProject.file("scripts/stage_standard_gpu_opencl.py").absolutePath,
-                "--apk", layout.buildDirectory.file("outputs/apk/standard/debug/app-standard-debug.apk").get().asFile.absolutePath)
-        }
+val genieXNativeBuildScript = rootProject.layout.projectDirectory.file("scripts/build_geniex_android_replacements.py")
+val genieXNativePatches = rootProject.layout.projectDirectory.dir("patches/geniex-0.10.0")
+val genieXNativeSourceCache = layout.buildDirectory.dir("intermediates/geniex/source-archives")
+val genieXPatchedLibraries = layout.buildDirectory.dir("generated/geniex-native/arm64-v8a")
+val genieXNativeReplacements = listOf("libgeniex_plugin_llama_cpp.so", "libmtmd.so")
+val genieXAndroidNdk = androidComponents.sdkComponents.ndkDirectory
+val genieXBuildJobs = gradle.startParameter.maxWorkerCount.coerceIn(1, 8)
+val buildGenieXNative by tasks.registering(Exec::class) {
+    inputs.files(genieXAndroidAar)
+    inputs.file(genieXNativeBuildScript)
+    inputs.dir(genieXNativePatches)
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.files(genieXPatchedLibraries.map { dir -> genieXNativeReplacements.map { dir.file(it) } })
+    doFirst {
+        commandLine(
+            "python3", genieXNativeBuildScript.asFile.absolutePath,
+            "--aar", genieXAndroidAar.singleFile.absolutePath,
+            "--ndk", genieXAndroidNdk.get().asFile.absolutePath,
+            "--source-cache", genieXNativeSourceCache.get().asFile.absolutePath,
+            "--output", genieXPatchedLibraries.get().asFile.absolutePath,
+            "--jobs", genieXBuildJobs.toString(),
+        )
     }
 }
-tasks.matching { it.name == "assembleStandardDebug" }.configureEach {
-    dependsOn("verifyStandardGpuOpenClApk")
+val packageGenieXAndroid by tasks.registering(Zip::class) {
+    dependsOn(buildGenieXNative)
+    archiveFileName.set("geniex-android-llama.aar")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/geniex"))
+    from({ zipTree(genieXAndroidAar.singleFile) }) {
+        // LiteRT owns the app's libQnn* libraries.
+        exclude("jni/**/libQnn*.so")
+        exclude(genieXNativeReplacements.map { "jni/arm64-v8a/$it" })
+    }
+    from(genieXPatchedLibraries) {
+        into("jni/arm64-v8a")
+        include(genieXNativeReplacements)
+    }
 }
 
 val verifyTokenizerOnlyDiagnosticArtifact by tasks.registering {
@@ -1731,63 +1712,388 @@ tasks.matching { it.name == "mergeStandardDebugJniLibFolders" || it.name == "mer
     }
 }
 
-
-// Debug-only voice heads. Preserve sequential FP32 accumulation across JVM/ARM/x86.
-val voiceMatrixJniRoot = layout.buildDirectory.dir("generated/lamiVoiceMatrixDebugJniLibs")
-android.sourceSets.getByName("debug").jniLibs.srcDir(voiceMatrixJniRoot)
-tasks.register("buildLamiVoiceMatrixDebugJni") {
-    inputs.file(layout.projectDirectory.file("src/debug/cpp/lami_voice_matrix.cpp"))
-    outputs.file(voiceMatrixJniRoot.map { it.file("arm64-v8a/liblami_voice_matrix.so") })
-    outputs.file(voiceMatrixJniRoot.map { it.file("x86_64/liblami_voice_matrix.so") })
-    doLast {
-        val armCompiler = requireNotNull(findAndroidNdkClang()) { "Android NDK compiler required for debug voice matrix kernels" }
-        val compilers = listOf(
-            "arm64-v8a" to armCompiler,
-            "x86_64" to armCompiler.parentFile.resolve("x86_64-linux-android34-clang++"),
+val voiceAuditionRuntimeScript = rootProject.layout.projectDirectory.file("scripts/prepare_voice_audition_runtime.py")
+val localStreamingSherpa = rootProject.layout.projectDirectory
+    .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream.aar").asFile
+val voiceAuditionSherpaOverride = providers.gradleProperty("lami.voiceAuditionSherpaAar").map { rootProject.file(it) }
+    .orElse(providers.provider { localStreamingSherpa.takeIf { it.isFile } })
+val voiceAuditionSherpaAar = layout.buildDirectory.file("generated/voice-audition/sherpa-onnx-1.13.6.aar")
+val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
+    inputs.file(voiceAuditionRuntimeScript)
+    inputs.files(voiceAuditionSherpaOverride.map { listOf(it) }.orElse(emptyList()))
+    outputs.file(voiceAuditionSherpaAar)
+    doFirst {
+        val args = mutableListOf(
+            "python3", voiceAuditionRuntimeScript.asFile.absolutePath,
+            "--output", voiceAuditionSherpaAar.get().asFile.absolutePath,
         )
-        for ((abi, compiler) in compilers) {
-            require(compiler.isFile) { "Android NDK compiler missing for $abi: $compiler" }
-            val output = voiceMatrixJniRoot.get().file("$abi/liblami_voice_matrix.so").asFile
-            output.parentFile.mkdirs()
-            exec {
-                commandLine(compiler.absolutePath, "-shared", "-fPIC", "-std=c++17", "-O3", "-ffp-contract=off", "-fno-fast-math", "-fno-exceptions", "-fno-rtti", "-nostdlib++", "-Wl,--build-id=sha1",
-                    layout.projectDirectory.file("src/debug/cpp/lami_voice_matrix.cpp").asFile.absolutePath, "-o", output.absolutePath)
-            }
-        }
+        voiceAuditionSherpaOverride.orNull?.let { args.addAll(listOf("--override", it.absolutePath)) }
+        commandLine(args)
     }
 }
-tasks.matching { it.name.endsWith("DebugJniLibFolders") || it.name.endsWith("DebugNativeLibs") }.configureEach {
-    dependsOn("buildLamiVoiceMatrixDebugJni")
-}
 
-// The Kokoro bridge uses the ONNX Runtime already supplied by Sherpa's AAR.
-val kokoroScratchJniRoot = layout.buildDirectory.dir("generated/lamiKokoroScratchDebugJniLibs")
-android.sourceSets.getByName("debug").jniLibs.srcDir(kokoroScratchJniRoot)
-tasks.register("buildLamiKokoroScratchDebugJni") {
-    val source = layout.projectDirectory.file("src/debug/cpp/lami_kokoro_scratch_ort.cpp")
-    inputs.file(source)
-    inputs.dir(layout.projectDirectory.dir("src/debug/cpp/ort27"))
-    outputs.file(kokoroScratchJniRoot.map { it.file("arm64-v8a/liblami_kokoro_scratch.so") })
-    outputs.file(kokoroScratchJniRoot.map { it.file("x86_64/liblami_kokoro_scratch.so") })
+val voiceAuditionJniRoot = layout.buildDirectory.dir("generated/voiceAuditionJniLibs")
+val speechQualityAssets = layout.buildDirectory.dir("generated/speechQualityAssets")
+val speechQualityManifest = layout.projectDirectory.file("src/main/assets/speech_quality/asr/manifest.json")
+val speechQualityAssetScript = rootProject.layout.projectDirectory.file("scripts/prepare_speech_quality_assets.py")
+val speechQualityOfflineBuild = gradle.startParameter.isOffline
+val prepareSpeechQualityAssets by tasks.registering(Exec::class) {
+    inputs.files(speechQualityManifest, speechQualityAssetScript)
+    outputs.dir(speechQualityAssets)
+    doFirst {
+        val args = mutableListOf("python3", speechQualityAssetScript.asFile.absolutePath,
+            "--manifest", speechQualityManifest.asFile.absolutePath,
+            "--cache", rootProject.layout.projectDirectory.dir("artifacts/speech-quality-asr").asFile.absolutePath,
+            "--output", speechQualityAssets.get().dir("speech_quality/asr").asFile.absolutePath)
+        if (speechQualityOfflineBuild) args += "--offline"
+        commandLine(args)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(speechQualityAssets)
+tasks.named("preBuild").configure { dependsOn(prepareSpeechQualityAssets) }
+val speechPhonemeAssets = layout.buildDirectory.dir("generated/speechPhonemeAssets")
+val prepareSpeechPhonemeAssets by tasks.registering(Exec::class) {
+    val manifest = layout.projectDirectory.file("src/main/assets/speech_quality/phonemes/manifest.json")
+    inputs.files(manifest, speechQualityAssetScript)
+    outputs.dir(speechPhonemeAssets)
+    doFirst {
+        val args = mutableListOf("python3", speechQualityAssetScript.asFile.absolutePath,
+            "--manifest", manifest.asFile.absolutePath,
+            "--cache", rootProject.layout.projectDirectory.dir("artifacts/speech-quality-phonemes").asFile.absolutePath,
+            "--output", speechPhonemeAssets.get().dir("speech_quality/phonemes").asFile.absolutePath)
+        if (speechQualityOfflineBuild) args += "--offline"
+        commandLine(args)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(speechPhonemeAssets)
+tasks.named("preBuild").configure { dependsOn(prepareSpeechPhonemeAssets) }
+android.sourceSets.getByName("main").jniLibs.srcDir(voiceAuditionJniRoot)
+val buildVoiceAuditionJni by tasks.registering {
+    val kokoroSource = layout.projectDirectory.file("src/main/cpp/lami_kokoro_scratch_ort.cpp")
+    val matrixSource = layout.projectDirectory.file("src/main/cpp/lami_voice_matrix.cpp")
+    val qwenLiteRtSource = layout.projectDirectory.file("src/main/cpp/lami_qwen_litert_decoder.cpp")
+    val qwenStatefulLiteRtSource = layout.projectDirectory.file("src/main/cpp/lami_qwen_litert_stateful_decoder.cpp")
+    val speechPhonemeSource = layout.projectDirectory.file("src/main/cpp/lami_speech_phonemes.cpp")
+    inputs.files(kokoroSource, matrixSource, qwenLiteRtSource, qwenStatefulLiteRtSource, speechPhonemeSource)
+    inputs.dir(layout.projectDirectory.dir("src/main/cpp/ort27"))
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    val targets = mapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
+    outputs.files(voiceAuditionJniRoot.map { directory ->
+        targets.keys.flatMap { abi ->
+            listOf("lami_kokoro_scratch", "lami_voice_matrix", "lami_qwen_litert_decoder", "lami_qwen_litert_stateful_decoder", "lami_speech_phonemes")
+                .map { directory.file("$abi/lib$it.so") }
+        }
+    })
     doLast {
-        val armCompiler = requireNotNull(findAndroidNdkClang()) { "Android NDK compiler required for Kokoro" }
-        val compilers = listOf(
-            "arm64-v8a" to armCompiler,
-            "x86_64" to armCompiler.parentFile.resolve("x86_64-linux-android34-clang++"),
-        )
-        for ((abi, compiler) in compilers) {
-            require(compiler.isFile) { "Android NDK compiler missing for $abi: $compiler" }
-            val output = kokoroScratchJniRoot.get().file("$abi/liblami_kokoro_scratch.so").asFile
-            output.parentFile.mkdirs()
+        val ndk = genieXAndroidNdk.get().asFile
+        val compiler = ndk.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty()
+            .flatMap { listOf(it.resolve("bin/clang++"), it.resolve("bin/clang++.exe")) }
+            .firstOrNull { it.isFile }
+            ?: error("Android NDK C++ compiler required for voice audition")
+        for ((abi, target) in targets) {
+            val outputDir = voiceAuditionJniRoot.get().dir(abi).asFile
+            outputDir.mkdirs()
             exec {
-                commandLine(compiler.absolutePath, "-shared", "-fPIC", "-std=c++17", "-O2",
+                commandLine(compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
                     "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
                     "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl",
-                    source.asFile.absolutePath, "-o", output.absolutePath)
+                    speechPhonemeSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_speech_phonemes.so").absolutePath)
+            }
+            exec {
+                commandLine(
+                    compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
+                    "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl",
+                    kokoroSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_kokoro_scratch.so").absolutePath,
+                )
+            }
+            exec {
+                commandLine(
+                    compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O3",
+                    "-ffp-contract=off", "-fno-fast-math", "-fno-exceptions", "-fno-rtti", "-nostdlib++",
+                    "-Wl,--build-id=sha1", "-Wl,-z,max-page-size=16384",
+                    matrixSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_voice_matrix.so").absolutePath,
+                )
+            }
+            exec {
+                commandLine(
+                    compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
+                    "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl",
+                    qwenLiteRtSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_qwen_litert_decoder.so").absolutePath,
+                )
+            }
+            exec {
+                commandLine(
+                    compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
+                    "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl",
+                    qwenStatefulLiteRtSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_qwen_litert_stateful_decoder.so").absolutePath,
+                )
+            }
+        }
+    }
+}
+tasks.matching { it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs") }.configureEach {
+    dependsOn(buildVoiceAuditionJni)
+}
+
+val qwenBf16Builder = rootProject.layout.projectDirectory.file("scripts/voice/build_qwen3_tts_bf16_android.py")
+val qwenBf16Sources = rootProject.layout.projectDirectory.dir("scripts/voice/qwen3_tts_bf16_runner")
+val qwenBf16Linear = rootProject.layout.projectDirectory.file("scripts/voice/qwen3_tts_bf16_linear.h")
+val qwenBf16Prebuilt = providers.gradleProperty("lami.qwenBf16RuntimeSo").map { rootProject.file(it) }
+val qwenBf16PrebuiltSha = providers.gradleProperty("lami.qwenBf16RuntimeSha256").orElse("")
+val qwenBf16Checkout = providers.gradleProperty("lami.qwenBf16ExecuTorchSource").map { rootProject.file(it) }
+val qwenBf16Fetch = providers.gradleProperty("lami.qwenBf16FetchSource").map(String::toBooleanStrict).orElse(false)
+val qwenBf16CodegenPython = providers.gradleProperty("lami.qwenBf16Python").orElse("python3")
+val qwenBf16Work = layout.buildDirectory.dir("intermediates/qwen-bf16-native")
+val qwenBf16JniRoot = layout.buildDirectory.dir("generated/qwenBf16JniLibs")
+android.sourceSets.getByName("main").jniLibs.srcDir(qwenBf16JniRoot)
+
+val prepareQwenBf16Runtime by tasks.registering(Exec::class) {
+    description = "Builds or verifies the isolated arm64 Qwen BF16 Code Predictor JNI library."
+    inputs.file(qwenBf16Builder)
+    inputs.files(qwenBf16Linear, qwenBf16Sources.file("CMakeLists.txt"), qwenBf16Sources.file("runner.cpp"))
+    inputs.files(qwenBf16Prebuilt.map { listOf(it) }.orElse(emptyList()))
+    inputs.property("prebuiltSha256", qwenBf16PrebuiltSha)
+    inputs.property("checkoutPath", qwenBf16Checkout.map { it.absolutePath }.orElse(""))
+    inputs.property("fetchSource", qwenBf16Fetch)
+    inputs.property("codegenPython", qwenBf16CodegenPython)
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.dir(qwenBf16JniRoot)
+    localState.register(qwenBf16Work)
+    doFirst {
+        val args = mutableListOf(
+            "python3", qwenBf16Builder.asFile.absolutePath,
+            "--work", qwenBf16Work.get().asFile.absolutePath,
+            "--output", qwenBf16JniRoot.get().asFile.absolutePath,
+        )
+        qwenBf16Prebuilt.orNull?.let { args.addAll(listOf("--prebuilt", it.absolutePath)) }
+        qwenBf16PrebuiltSha.get().takeIf { it.isNotEmpty() }?.let { args.addAll(listOf("--prebuilt-sha256", it)) }
+        qwenBf16Checkout.orNull?.let { args.addAll(listOf("--executorch-source", it.absolutePath)) }
+        if (qwenBf16Fetch.get()) args.add("--fetch-source")
+        if (qwenBf16Prebuilt.isPresent || qwenBf16Checkout.isPresent || qwenBf16Fetch.get()) {
+            args.addAll(listOf("--ndk", genieXAndroidNdk.get().asFile.absolutePath))
+        }
+        args.addAll(listOf("--codegen-python", qwenBf16CodegenPython.get(), "--jobs", genieXBuildJobs.toString()))
+        commandLine(args)
+    }
+}
+tasks.matching { it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(prepareQwenBf16Runtime)
+}
+
+// Optional, hash-pinned realtime Qwen runtime; legacy exact/GPU libraries are unchanged.
+val qwenRealtimeBuilder = rootProject.layout.projectDirectory.file("scripts/voice/prepare_qwen_realtime_android.py")
+val qwenRealtimeBundle = providers.gradleProperty("lami.qwenRealtimeBundle").map { rootProject.file(it) }
+val qwenRealtimeManifestSha = providers.gradleProperty("lami.qwenRealtimeManifestSha256").orElse("")
+val qwenRealtimeJniRoot = layout.buildDirectory.dir("generated/qwenRealtimeJniLibs")
+android.sourceSets.getByName("main").jniLibs.srcDir(qwenRealtimeJniRoot)
+val prepareQwenRealtimeRuntime by tasks.registering(Exec::class) {
+    description = "Verifies and stages optional ARM64 Qwen realtime Talker and Q4 predictor libraries."
+    inputs.file(qwenRealtimeBuilder)
+    inputs.files(qwenRealtimeBundle.map { listOf(it) }.orElse(emptyList()))
+    inputs.property("manifestSha256", qwenRealtimeManifestSha)
+    outputs.dir(qwenRealtimeJniRoot)
+    doFirst {
+        val args = mutableListOf("python3", qwenRealtimeBuilder.asFile.absolutePath,
+            "--output", qwenRealtimeJniRoot.get().asFile.absolutePath)
+        qwenRealtimeBundle.orNull?.let { args.addAll(listOf("--bundle", it.absolutePath)) }
+        qwenRealtimeManifestSha.get().takeIf { it.isNotEmpty() }?.let {
+            args.addAll(listOf("--manifest-sha256", it))
+        }
+        commandLine(args)
+    }
+}
+tasks.matching { it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(prepareQwenRealtimeRuntime)
+}
+
+val qwenBenchmarkJniRoot = layout.buildDirectory.dir("generated/qwenOrtBenchmarkJniLibs")
+android.sourceSets.getByName("debug").jniLibs.srcDir(qwenBenchmarkJniRoot)
+
+// Reuse only the tokenizer bridge. Build the HTP JNI from source against the
+// pinned QAIRT SDK so an old staged 2.47 bridge cannot enter a new APK.
+// Model/tokenizer data and the complete QAIRT bundle remain in private files.
+val layaJniOverride = providers.gradleProperty("lami.layaJniDir").map { rootProject.file(it) }.orNull
+val defaultLayaJniDir = rootProject.file("artifacts/laya-tokenizer-native")
+val layaTokenizerJniPath = "arm64-v8a/liblami_laya_tokenizer.so"
+fun hasLayaTokenizerJni(directory: File): Boolean =
+    directory.resolve(layaTokenizerJniPath).let { it.isFile && it.length() > 0 }
+val layaJniInput = layaJniOverride ?: defaultLayaJniDir.takeIf(::hasLayaTokenizerJni)
+if (layaJniInput != null) {
+    require(hasLayaTokenizerJni(layaJniInput)) { "The lami.layaJniDir directory must contain the arm64 Laya tokenizer JNI library." }
+    val layaQairtSdk = providers.gradleProperty("lami.layaQairtSdkDir")
+        .orElse(providers.environmentVariable("QAIRT_SDK_ROOT"))
+        .orElse("${System.getProperty("user.home")}/compose/qairt/workspace/sdk/qairt/2.50.40.260831")
+    val layaHtpJniOutput = layout.buildDirectory.dir("generated/layaHtpJniLibs")
+    val layaBuildScript = rootProject.file("scripts/build_laya_htp_jni.sh")
+    val buildLayaHtpJni by tasks.registering(Exec::class) {
+        inputs.file(layaBuildScript)
+        inputs.file(layout.projectDirectory.file("src/main/cpp/lami_laya_htp.cpp"))
+        inputs.dir(layaQairtSdk.map { File(it, "include/QNN") })
+        inputs.property("ndkVersion", genieXAndroidNdkVersion)
+        outputs.file(layaHtpJniOutput.map { it.file("arm64-v8a/liblami_laya_htp_jni.so") })
+        doFirst {
+            environment("QAIRT_SDK_ROOT", layaQairtSdk.get())
+            environment("ANDROID_NDK_ROOT", genieXAndroidNdk.get().asFile.absolutePath)
+            commandLine("bash", layaBuildScript.absolutePath,
+                layaHtpJniOutput.get().file("arm64-v8a/liblami_laya_htp_jni.so").asFile.absolutePath)
+        }
+    }
+    val layaJniOutput = layout.buildDirectory.dir("generated/layaQairt250JniLibs")
+    val stageLayaJniLibs by tasks.registering(Sync::class) {
+        dependsOn(buildLayaHtpJni)
+        from(layaJniInput) { include(layaTokenizerJniPath) }
+        from(layaHtpJniOutput) { include("arm64-v8a/liblami_laya_htp_jni.so") }
+        into(layaJniOutput)
+    }
+    android.sourceSets.getByName(if (layaJniOverride == null) "standardDebug" else "debug")
+        .jniLibs.srcDir(layaJniOutput)
+    tasks.matching {
+        it.name == "mergeStandardDebugJniLibFolders" ||
+            (layaJniOverride != null && it.name.endsWith("DebugJniLibFolders"))
+    }.configureEach { dependsOn(stageLayaJniLibs) }
+
+    // A successful incremental merge can still retain an old bridge in a reused
+    // build directory. Verify the actual APK, including when packaging is up-to-date.
+    val verifyLayaQairt250StandardDebugApk by tasks.registering {
+        group = "verification"
+        dependsOn("packageStandardDebug")
+        doLast {
+            val apk = layout.buildDirectory.file("outputs/apk/standard/debug/app-standard-debug.apk").get().asFile
+            ZipFile(apk).use { archive ->
+                val entry = requireNotNull(archive.getEntry("lib/arm64-v8a/liblami_laya_htp_jni.so")) {
+                    "The Standard Debug APK is missing the Laya HTP JNI bridge"
+                }
+                val contents = archive.getInputStream(entry).use { it.readBytes() }.toString(Charsets.ISO_8859_1)
+                require(contents.contains("v2.50.40.260831140417") && !contents.contains("QAIRT 2.47")) {
+                    "The packaged Laya HTP JNI is stale; rebuild the native merge outputs before deployment"
+                }
+            }
+        }
+    }
+    tasks.matching { it.name == "assembleStandardDebug" }.configureEach {
+        dependsOn(verifyLayaQairt250StandardDebugApk)
+    }
+}
+
+val buildQwenBenchmarkJni by tasks.registering {
+    val source = layout.projectDirectory.file("src/debug/cpp/lami_qwen_ort_decoder.cpp")
+    val sourceDir = layout.projectDirectory.dir("src/debug/cpp")
+    val headers = layout.projectDirectory.dir("src/main/cpp")
+    val targets = mapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
+    inputs.file(source)
+    inputs.files(fileTree(sourceDir.asFile) { include("*qwen*.h") })
+    inputs.dir(headers.dir("ort27"))
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.files(qwenBenchmarkJniRoot.map { output ->
+        targets.keys.map { abi -> output.file("$abi/liblami_qwen_ort_decoder.so") }
+    })
+    doLast {
+        val compiler = genieXAndroidNdk.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty()
+            .flatMap { listOf(it.resolve("bin/clang++"), it.resolve("bin/clang++.exe")) }
+            .firstOrNull { it.isFile } ?: error("Android NDK C++ compiler required for Qwen benchmark")
+        for ((abi, target) in targets) {
+            val directory = qwenBenchmarkJniRoot.get().dir(abi).asFile
+            directory.mkdirs()
+            exec {
+                commandLine(
+                    compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL", "-static-libstdc++",
+                    "-Wl,-z,max-page-size=16384", "-ldl", "-I${headers.asFile.absolutePath}",
+                    source.asFile.absolutePath, "-o", directory.resolve("liblami_qwen_ort_decoder.so").absolutePath,
+                )
             }
         }
     }
 }
 tasks.matching { it.name.endsWith("DebugJniLibFolders") || it.name.endsWith("DebugNativeLibs") }.configureEach {
-    dependsOn("buildLamiKokoroScratchDebugJni")
+    dependsOn(buildQwenBenchmarkJni)
+}
+
+dependencies {
+    genieXAndroidAar("com.qualcomm.qti:geniex-android:0.10.0@aar")
+    implementation(files(packageGenieXAndroid.flatMap { it.archiveFile }).builtBy(packageGenieXAndroid))
+    implementation(files(voiceAuditionSherpaAar).builtBy(prepareVoiceAuditionRuntime))
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    implementation(project(":geniex-bridge"))
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(project(":infrared"))
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.mediapipe:tasks-vision:1.2.2")
+    //Variables
+    val navVersion = "2.8.6"
+    val roomVersion = "2.7.1"
+    val markdown = "0.5.6"
+
+    //Markdown
+    implementation("com.github.jeziellago:compose-markdown:$markdown")
+
+    //implemented
+    //noinspection UseTomlInstead
+    implementation("androidx.navigation:navigation-compose:$navVersion")
+    implementation("androidx.room:room-runtime:$roomVersion")
+
+    // See Add the KSP plugin to your project
+    ksp("androidx.room:room-compiler:$roomVersion")
+
+    // If this project only uses Java source, use the Java annotationProcessor
+    // No additional plugins are necessary
+//    annotationProcessor("androidx.room:room-compiler:$roomVersion")
+
+    // optional - Kotlin Extensions and Coroutines support for Room
+    implementation("androidx.room:room-ktx:$roomVersion")
+
+    // For APIs
+    implementation("com.squareup.retrofit2:retrofit:2.9.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("org.yaml:snakeyaml:2.7")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    add("standardImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidDebugVersion")
+    add("npuExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidNpuExperimentDebugVersion")
+    add("galleryStackExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackExperimentDebugVersion")
+    add("galleryStackGpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackGpuProbeDebugVersion")
+    add("gpuRuntimeAlignmentProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGpuRuntimeAlignmentProbeDebugVersion")
+    add("standardGpuRuntimeMinimalProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuRuntimeMinimalProbeDebugVersion")
+    add("standardGpuMinimalRuntimeCandidateImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuMinimalRuntimeCandidateDebugVersion")
+    add("standardGpuNoConstraintProviderImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidStandardGpuNoConstraintProviderDebugVersion")
+    add("galleryAlignedNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion")
+    add("customBuildExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidCustomBuildExperimentDebugVersion")
+    add("trueEngineNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidTrueEngineNpuProbeDebugVersion")
+    releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
+    implementation("com.qualcomm.qti:qnn-runtime:2.34.0")
+    implementation("com.qualcomm.qti:qnn-litert-delegate:2.34.0")
+    implementation("com.google.mediapipe:tasks-genai:0.10.33")
+    implementation("com.google.mediapipe:tasks-audio:1.2.2")
+    implementation("org.pytorch:executorch-android:1.4.0")
+    
+
+    //Generated
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.ui)
+    implementation(libs.androidx.ui.graphics)
+    implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.extended)
+    testImplementation(libs.junit)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.robolectric:robolectric:4.12.2")
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.monitor)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

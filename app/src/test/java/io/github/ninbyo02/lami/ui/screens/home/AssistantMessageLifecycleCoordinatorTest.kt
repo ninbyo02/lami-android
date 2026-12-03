@@ -3,12 +3,6 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -22,75 +16,119 @@ import org.junit.Test
 
 class AssistantMessageLifecycleCoordinatorTest {
     @Test
-    fun `stop after insert commits but before id returns cancels exact row`() = runBlocking {
-        val committed = CompletableDeferred<Unit>()
-        val returnId = CompletableDeferred<Unit>()
-        val store = FakeAssistantMessageLifecycleStore().apply {
-            afterInsert = { committed.complete(Unit); returnId.await() }
-        }
-        val coordinator = AssistantMessageLifecycleCoordinator(store)
-        val job = launch { coordinator.upsertPlaceholder(null, message(text = ""), 200L) }
-        committed.await()
-        job.cancel()
-        returnId.complete(Unit)
-        job.join()
-        assertTrue(job.isCancelled)
-        assertEquals(MessageStatus.CANCELLED, store.messages[100]?.status)
-        assertEquals(MessageErrorCode.USER_CANCELLED, store.messages[100]?.errorCode)
-        assertFalse(store.calls.contains("mark-generating:100"))
-        // A late checkpoint cannot resurrect the cancelled request; a new request can start.
-        assertFalse(coordinator.checkpoint(100, "late"))
-        store.afterInsert = {}
-        val next = coordinator.upsertPlaceholder(null, message(text = ""), 201L)
-        assertEquals(101, next.messageId)
-        assertEquals(MessageStatus.GENERATING, store.messages[101]?.status)
-    }
-
-    @Test
-    fun `stop during promotion also clears pending row`() = runBlocking {
-        val promotionStarted = CompletableDeferred<Unit>()
-        val store = FakeAssistantMessageLifecycleStore().apply {
-            beforePromotion = { promotionStarted.complete(Unit); CompletableDeferred<Unit>().await() }
-        }
-        val coordinator = AssistantMessageLifecycleCoordinator(store)
-        val job = launch { coordinator.upsertPlaceholder(null, message(text = ""), 200L) }
-        promotionStarted.await()
-        job.cancelAndJoin()
-        assertEquals(MessageStatus.CANCELLED, store.messages[100]?.status)
-    }
-
-    @Test
-    fun `already cancelled request cannot create placeholder`() = runBlocking {
+    fun `server requests after native completion keep separate preparation failures streaming and final answers`() = runBlocking {
         val store = FakeAssistantMessageLifecycleStore()
         val coordinator = AssistantMessageLifecycleCoordinator(store)
-        val job = launch(start = CoroutineStart.UNDISPATCHED) {
-            currentCoroutineContext().cancel()
-            coordinator.upsertPlaceholder(null, message(text = ""), 200L)
-        }
-        job.cancelAndJoin()
-        assertTrue(store.messages.isEmpty())
+        val controller = AssistantGenerationSessionController()
+        controller.start(100L, 1)
+        controller.setStreamingOwner(AssistantGenerationSession.StreamingOwner.NPU_NATIVE)
+        val nativeInitial = coordinator.upsertPlaceholder(null, message(text = ""), nowEpochMs = 200L)
+        val nativeId = requireNotNull(nativeInitial.messageId)
+        controller.claimMessage(nativeId)
+        controller.beginFinalizing()
+        coordinator.complete(nativeId, message(text = "native answer").copy(completionTokens = 27))
+        controller.complete(nativeId)
+        val nativeSaved = requireNotNull(store.messages[nativeId])
+
+        // A server failure can occur before its placeholder has been prepared. It must not
+        // resolve to the previous NPU request's completed row merely because the chat is shared.
+        controller.start(101L, 1)
+        assertTrue(controller.session?.genericUiOwnsPersistence == true)
+        assertTrue(controller.acceptsStreamingUpdate(101L))
+        assertNull(controller.messageIdForFinalization(1, null))
+        val failed = coordinator.fail(controller.messageIdForFinalization(1, null),
+            message(text = "server preparation failed"), nowEpochMs = 300L)
+        val failedId = requireNotNull(failed.messageId)
+        assertTrue(failedId != nativeId)
+        assertEquals(MessageStatus.FAILED, store.messages[failedId]?.status)
+        assertEquals(nativeSaved, store.messages[nativeId])
+
+        // The following server request claims its own placeholder and can persist streaming
+        // updates through the ordinary GENERIC_UI owner before completing that same new row.
+        controller.start(102L, 1)
+        val prepared = coordinator.upsertPlaceholder(null, message(text = ""), nowEpochMs = 400L)
+        val serverId = requireNotNull(prepared.messageId)
+        controller.claimMessage(serverId)
+        assertTrue(controller.session?.genericUiOwnsPersistence == true)
+        assertTrue(controller.acceptsStreamingUpdate(102L))
+        val partial = coordinator.upsertPlaceholder(serverId, message(text = "server partial"), nowEpochMs = 500L)
+        assertTrue(partial.placeholderOwnershipReady)
+        val answer = coordinator.complete(controller.messageIdForFinalization(1, serverId),
+            message(text = "server answer").copy(completionTokens = 5))
+        assertEquals(serverId, answer.messageId)
+        assertEquals("server answer", store.messages[serverId]?.message)
+        assertEquals(5, store.messages[serverId]?.completionTokens)
+        assertEquals(nativeSaved, store.messages[nativeId])
+        assertEquals("server preparation failed", store.messages[failedId]?.message)
+        assertEquals(3, store.messages.size)
+        assertEquals(3, store.calls.count { it == "insert" })
     }
 
     @Test
-    fun `checkpoint queued behind completion cannot recreate or overwrite answer`() = runBlocking {
-        val store = FakeAssistantMessageLifecycleStore().apply {
-            messages[20] = message(id = 20, text = "partial", status = MessageStatus.GENERATING)
-            terminalTransitionDelayMs = 40L
-        }
+    fun `native completion keeps one row and original statistics after UI ownership release and later finalizers`() = runBlocking {
+        val store = FakeAssistantMessageLifecycleStore()
         val coordinator = AssistantMessageLifecycleCoordinator(store)
-        assertTrue(coordinator.checkpoint(20, "new partial"))
-        val completion = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            coordinator.complete(20, message(text = "fallback notice\nfinal answer"))
+        val controller = AssistantGenerationSessionController()
+        controller.start(requestId = 90L, chatId = 1)
+        controller.setStreamingOwner(AssistantGenerationSession.StreamingOwner.NPU_NATIVE)
+        val placeholder = coordinator.upsertPlaceholder(null, message(text = ""), nowEpochMs = 200L)
+        val id = requireNotNull(placeholder.messageId)
+        controller.claimMessage(id)
+        assertFalse(controller.session?.genericUiOwnsPersistence == true)
+        controller.beginFinalizing()
+        val native = coordinator.complete(
+            controller.messageIdForFinalization(1, id),
+            message(text = "native answer").copy(completionTokens = 27, generationTimeMs = 1_200L,
+                tokensPerSecond = 2.25, localSourceSummary = "native source"),
+        )
+        controller.complete(requireNotNull(native.messageId))
+        val saved = requireNotNull(store.messages[id])
+        assertEquals(27, saved.completionTokens)
+        assertEquals(1_200L, saved.generationTimeMs)
+        assertEquals(2.25, requireNotNull(saved.tokensPerSecond), 0.0)
+
+        // The streaming UI has released its ID, but the generation still owns the completed row.
+        val legacy = coordinator.complete(controller.messageIdForFinalization(1, null),
+            message(text = "native answer").copy(completionTokens = 99))
+        val cleanupFailure = coordinator.fail(controller.messageIdForFinalization(1, null),
+            message(text = "cleanup failed"), nowEpochMs = 300L)
+        assertEquals(AssistantMessageLifecycleExecutionOutcome.KEPT_EXISTING, legacy.outcome)
+        assertEquals(AssistantMessageLifecycleExecutionOutcome.KEPT_EXISTING, cleanupFailure.outcome)
+        assertEquals(saved, store.messages[id])
+        assertEquals(1, store.messages.size)
+        assertEquals(1, store.calls.count { it == "insert" })
+        assertEquals(1, store.calls.count { it == "complete:$id" })
+        assertFalse(controller.acceptsStreamingUpdate(90L))
+        val late = coordinator.upsertPlaceholder(controller.messageIdForFinalization(1, null),
+            message(text = "late partial"), nowEpochMs = 400L)
+        assertFalse(late.placeholderOwnershipReady)
+        assertEquals(saved, store.messages[id])
+        assertEquals(1, store.messages.size)
+    }
+
+    @Test
+    fun `new native request can persist the same answer while other chats never inherit its completed row`() = runBlocking {
+        val store = FakeAssistantMessageLifecycleStore()
+        val coordinator = AssistantMessageLifecycleCoordinator(store)
+        val controller = AssistantGenerationSessionController()
+        val ids = mutableListOf<Int>()
+        repeat(2) { request ->
+            controller.start(requestId = request.toLong(), chatId = 1)
+            controller.setStreamingOwner(AssistantGenerationSession.StreamingOwner.NPU_NATIVE)
+            assertNull(controller.messageIdForFinalization(1, null))
+            val initial = coordinator.upsertPlaceholder(null, message(text = ""), nowEpochMs = 200L + request)
+            val id = requireNotNull(initial.messageId)
+            controller.claimMessage(id)
+            controller.beginFinalizing()
+            val complete = coordinator.complete(controller.messageIdForFinalization(1, id), message(text = "same answer"))
+            controller.complete(requireNotNull(complete.messageId))
+            ids += id
         }
-        val checkpoint = async { coordinator.checkpoint(20, "final answer") }
-        completion.await()
-        assertFalse(checkpoint.await())
-        assertEquals(1, store.messages.size)
-        assertEquals("fallback notice\nfinal answer", store.messages[20]?.message)
-        assertEquals(MessageStatus.COMPLETED, store.messages[20]?.status)
-        assertFalse(store.calls.contains("insert"))
-        assertFalse(coordinator.checkpoint(999, "orphan partial"))
-        assertEquals(1, store.messages.size)
+        assertEquals(2, ids.distinct().size)
+        assertEquals(2, store.messages.size)
+        assertTrue(store.messages.values.all { it.message == "same answer" && it.status == MessageStatus.COMPLETED })
+        assertNull(controller.messageIdForFinalization(2, null))
+        assertEquals(99, controller.messageIdForFinalization(2, 99))
     }
 
     @Test
@@ -372,8 +410,6 @@ class AssistantMessageLifecycleCoordinatorTest {
     private class FakeAssistantMessageLifecycleStore : AssistantMessageLifecycleStore {
         val messages = linkedMapOf<Int, Message>()
         val calls = mutableListOf<String>()
-        var afterInsert: suspend () -> Unit = {}
-        var beforePromotion: suspend () -> Unit = {}
         var nextId = 100
         var markGeneratingResult = true
         var updateGeneratingResult = true
@@ -394,13 +430,11 @@ class AssistantMessageLifecycleCoordinatorTest {
             calls += "insert"
             val id = if (message.messageID > 0) message.messageID else nextId++
             messages[id] = message.copy(messageID = id)
-            afterInsert()
             return id
         }
 
         override suspend fun markAssistantMessageGenerating(messageId: Int): Boolean {
             calls += "mark-generating:$messageId"
-            beforePromotion()
             if (!markGeneratingResult) return false
             val existing = messages[messageId] ?: return false
             if (existing.status !in MessageStatus.IN_FLIGHT) return false

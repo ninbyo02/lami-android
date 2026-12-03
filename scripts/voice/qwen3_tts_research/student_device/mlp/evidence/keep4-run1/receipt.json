@@ -1,0 +1,52 @@
+{
+  "scope": "CLI only; no APK, preferences or UI changes; not audio/model quality",
+  "serial": "192.168.52.52:40453",
+  "inputs": {
+    "runner": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student-device/student-benchmark-arm64",
+      "bytes": 5888272,
+      "sha256": "12d04133246e17478c62facdfcaf32d3898aae79e0f64d1f56976f0b65e8315b"
+    },
+    "model": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/student-tail.pte",
+      "bytes": 32113152,
+      "sha256": "2bcd264c9c204007dae86fcc310501c9f48a3e19ec2c02d04e4511382dd2b841"
+    },
+    "inputs": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/fixture-inputs.f32",
+      "bytes": 196608,
+      "sha256": "bbb2727c6fa93a3f5fe4f7d6bf37023f62fe04da6abda959412c3a71dc15aa98"
+    },
+    "expected": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/fixture-reference.f32",
+      "bytes": 1572864,
+      "sha256": "6bb25d4be904d7436029522ccdbe1f4df04d215be751adaeceeb2fdd90265262"
+    }
+  },
+  "runs": [
+    {
+      "threads": 1,
+      "exit_code": 0,
+      "elapsed_seconds": 0.21386338799493387,
+      "outputs-1.f32_collected": true,
+      "report-1.json_collected": true
+    },
+    {
+      "threads": 2,
+      "exit_code": 0,
+      "elapsed_seconds": 0.16373467998346314,
+      "outputs-2.f32_collected": true,
+      "report-2.json_collected": true
+    },
+    {
+      "threads": 4,
+      "exit_code": 0,
+      "elapsed_seconds": 0.16361004899954423,
+      "outputs-4.f32_collected": true,
+      "report-4.json_collected": true
+    }
+  ],
+  "remote_owned": "/data/local/tmp/lami-student-probe.6pzUK5",
+  "temporary_files_removed": true,
+  "passed": true
+}

@@ -1,0 +1,1186 @@
+{
+  "schema": 1,
+  "passed": true,
+  "cases": [
+    {
+      "id": "boundary-01",
+      "kind": "sentence_boundary",
+      "seed": 1300,
+      "text": "\nさらに、動きやすい服装を選び、タオルやウェットティッシュも用意しておくと便利です。",
+      "split": "dev",
+      "variants": {
+        "current": {
+          "text": "\nさらに、動きやすい服装を選び、タオルやウェットティッシュも用意しておくと便利です。",
+          "phrases": [
+            {
+              "text": "\nさらに、動きやすい服装を選び、タオルやウェットティッシュも用意しておくと便利で",
+              "start": 0,
+              "end": 40,
+              "received_ns": 39,
+              "reason": "max_chars",
+              "samples": 170880,
+              "frames": 89,
+              "elapsed_ms": 3933.377772,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 126.743263,
+              "codes_sha256": "8796fc0bd1bc4f48d159deea494b54dbce332e81c6abe63cf798ec15bf198b44",
+              "pcm_f32_sha256": "6e9411f1ed20c0d57b444f58ac7705e2981458774d7cfe402ee6b861b3029126"
+            },
+            {
+              "text": "す。",
+              "start": 40,
+              "end": 42,
+              "received_ns": 42,
+              "reason": "terminal_tail",
+              "samples": 38400,
+              "frames": 20,
+              "elapsed_ms": 1023.833439,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 126.653286,
+              "codes_sha256": "75a462ba3b194a19b2f8c9c270c33aaa98b31efa9e9a1c9eed32e8ce6c128b58",
+              "pcm_f32_sha256": "cddc1af7d1302f7922e57953118f75f9333b450010270144bb30a1ef16ca883b"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/boundary-01/current/speech.wav",
+          "wav_sha256": "8e8068541cb625313e37e30f1243083c4e85a8a39881c675efdc98ee61d5f2a4",
+          "pcm_f32_sha256": "982eb768c06b861140e850548747e443c34e958379ab0403aa60add01101d840",
+          "sample_rate": 24000,
+          "samples": 209280,
+          "audio_seconds": 8.72,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.4773477613925934,
+          "rms": 0.05595081299543381,
+          "generation_ms": 4957.211211,
+          "generation_rtf": 0.5684875241972477,
+          "first_tts_pcm_ms": 126.743263,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "sentence_first_v2/max40"
+        },
+        "candidate": {
+          "text": "\nさらに、動きやすい服装を選び、タオルやウェットティッシュも用意しておくと便利です。",
+          "phrases": [
+            {
+              "text": "\nさらに、動きやすい服装を選び、タオルやウェットティッシュも用意しておくと便利です。",
+              "start": 0,
+              "end": 42,
+              "received_ns": 41,
+              "reason": "sentence",
+              "samples": 168960,
+              "frames": 88,
+              "elapsed_ms": 3385.434422,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 130.365775,
+              "codes_sha256": "6eab7968bf0d151928e2e7029b84a159e7d2c96c0ff8f8882445d3c54b6ca2d3",
+              "pcm_f32_sha256": "163f05cf10c7d71c136629ab05a5550ff2e364b5fa2c4db5a5117c80d86874d0"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/boundary-01/candidate/speech.wav",
+          "wav_sha256": "9c33d18ec4578df451ced69d4ccadf837fb78e46bb426a61d215da1aa58775df",
+          "pcm_f32_sha256": "163f05cf10c7d71c136629ab05a5550ff2e364b5fa2c4db5a5117c80d86874d0",
+          "sample_rate": 24000,
+          "samples": 168960,
+          "audio_seconds": 7.04,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.40335342288017273,
+          "rms": 0.0658084973692894,
+          "generation_ms": 3385.434422,
+          "generation_rtf": 0.48088557130681814,
+          "first_tts_pcm_ms": 130.365775,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "natural_sentence_v1/max48"
+        }
+      }
+    },
+    {
+      "id": "boundary-02",
+      "kind": "sentence_boundary",
+      "seed": 1301,
+      "text": "今日は少し疲れているみたいだから、予定を詰め込みすぎずに、温かいお茶でも飲みながらゆっくりお話ししようか。",
+      "split": "dev",
+      "variants": {
+        "current": {
+          "text": "今日は少し疲れているみたいだから、予定を詰め込みすぎずに、温かいお茶でも飲みながらゆっくりお話ししようか。",
+          "phrases": [
+            {
+              "text": "今日は少し疲れているみたいだから、予定を詰め込みすぎずに、",
+              "start": 0,
+              "end": 29,
+              "received_ns": 28,
+              "reason": "clause",
+              "samples": 126720,
+              "frames": 66,
+              "elapsed_ms": 2695.07022,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 123.942447,
+              "codes_sha256": "4c6f71736d7e6ff17a2d2792fa896d9656630ba406ef655938c2ed3ed328fdcf",
+              "pcm_f32_sha256": "46be0ee95eaf1315a67248678ed2a15322abfc9ea74041de851adca689087a78"
+            },
+            {
+              "text": "温かいお茶でも飲みながらゆっくりお話ししようか。",
+              "start": 29,
+              "end": 53,
+              "received_ns": 52,
+              "reason": "sentence",
+              "samples": 99840,
+              "frames": 52,
+              "elapsed_ms": 2234.830729,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 125.166122,
+              "codes_sha256": "34c8202afe7a75136825e478b1858c453eb7d319113b5b3c3a525c95eff75b87",
+              "pcm_f32_sha256": "62c8cd27e3608613cb592ded85d5ba40138f7e6b7d070660fe2c818825802e17"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/boundary-02/current/speech.wav",
+          "wav_sha256": "92c339f26cdb0a070d86920be3f57e48923aafbfd5e9546dcb5be44840fccf74",
+          "pcm_f32_sha256": "e3ea6b4f76cbc9681d49aa29a518f58f737edb13e8c557c1db8af33dc78fa2db",
+          "sample_rate": 24000,
+          "samples": 226560,
+          "audio_seconds": 9.44,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.4642077386379242,
+          "rms": 0.06693440675735474,
+          "generation_ms": 4929.900949,
+          "generation_rtf": 0.5222352700211864,
+          "first_tts_pcm_ms": 123.942447,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "sentence_first_v2/max40"
+        },
+        "candidate": {
+          "text": "今日は少し疲れているみたいだから、予定を詰め込みすぎずに、温かいお茶でも飲みながらゆっくりお話ししようか。",
+          "phrases": [
+            {
+              "text": "今日は少し疲れているみたいだから、予定を詰め込みすぎずに、",
+              "start": 0,
+              "end": 29,
+              "received_ns": 47,
+              "reason": "clause",
+              "samples": 126720,
+              "frames": 66,
+              "elapsed_ms": 2738.322276,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 123.38825,
+              "codes_sha256": "4c6f71736d7e6ff17a2d2792fa896d9656630ba406ef655938c2ed3ed328fdcf",
+              "pcm_f32_sha256": "46be0ee95eaf1315a67248678ed2a15322abfc9ea74041de851adca689087a78"
+            },
+            {
+              "text": "温かいお茶でも飲みながらゆっくりお話ししようか。",
+              "start": 29,
+              "end": 53,
+              "received_ns": 52,
+              "reason": "sentence",
+              "samples": 99840,
+              "frames": 52,
+              "elapsed_ms": 2160.825426,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 122.911201,
+              "codes_sha256": "34c8202afe7a75136825e478b1858c453eb7d319113b5b3c3a525c95eff75b87",
+              "pcm_f32_sha256": "62c8cd27e3608613cb592ded85d5ba40138f7e6b7d070660fe2c818825802e17"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/boundary-02/candidate/speech.wav",
+          "wav_sha256": "92c339f26cdb0a070d86920be3f57e48923aafbfd5e9546dcb5be44840fccf74",
+          "pcm_f32_sha256": "e3ea6b4f76cbc9681d49aa29a518f58f737edb13e8c557c1db8af33dc78fa2db",
+          "sample_rate": 24000,
+          "samples": 226560,
+          "audio_seconds": 9.44,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.4642077386379242,
+          "rms": 0.06693440675735474,
+          "generation_ms": 4899.147702,
+          "generation_rtf": 0.5189775108050848,
+          "first_tts_pcm_ms": 123.38825,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "natural_sentence_v1/max48"
+        }
+      }
+    },
+    {
+      "id": "greeting-01",
+      "kind": "explicit_punctuation_audition",
+      "seed": 42,
+      "text": "こんにちは。",
+      "candidate_text": "こんにちは！",
+      "split": "dev",
+      "variants": {
+        "current": {
+          "text": "こんにちは。",
+          "phrases": [
+            {
+              "text": "こんにちは。",
+              "start": 0,
+              "end": 6,
+              "received_ns": 5,
+              "reason": "sentence",
+              "samples": 42240,
+              "frames": 22,
+              "elapsed_ms": 1062.389477,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 119.207781,
+              "codes_sha256": "11264543917a4e495302278f02f3bc82d4e830f00ce5d1aeaa2dd2fcda4b6ada",
+              "pcm_f32_sha256": "d1ca8b735644e8b6f6c7f98e14082642bedd0ca7c09270178388106330089ff0"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/greeting-01/current/speech.wav",
+          "wav_sha256": "3e676e59dc7a1886b1a67deefe0d6eb504ae1e6219e151d97980296130d5cbbb",
+          "pcm_f32_sha256": "d1ca8b735644e8b6f6c7f98e14082642bedd0ca7c09270178388106330089ff0",
+          "sample_rate": 24000,
+          "samples": 42240,
+          "audio_seconds": 1.76,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.3484433889389038,
+          "rms": 0.04451780021190643,
+          "generation_ms": 1062.389477,
+          "generation_rtf": 0.6036303846590909,
+          "first_tts_pcm_ms": 119.207781,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "sentence_first_v2/max40"
+        },
+        "candidate": {
+          "text": "こんにちは！",
+          "phrases": [
+            {
+              "text": "こんにちは！",
+              "start": 0,
+              "end": 6,
+              "received_ns": 5,
+              "reason": "sentence",
+              "samples": 44160,
+              "frames": 23,
+              "elapsed_ms": 1162.142264,
+              "eos_reached": true,
+              "pcm_before_eos": true,
+              "full_decode_pcm16_max_units": 1,
+              "first_pcm_ms": 122.689265,
+              "codes_sha256": "cbb957e2fc644bcef1900eb4b87af2e9054f0d8ab46ac4808c459b50c4cc753f",
+              "pcm_f32_sha256": "a0d989e8fab31394c572769904c460d7b8a628e30e2514a30d68d8a3b8ab0a40"
+            }
+          ],
+          "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/greeting-01/candidate/speech.wav",
+          "wav_sha256": "eabfa3c1a186b7a5956d5b0867917e312fe467b77050f980b703b115d04e345d",
+          "pcm_f32_sha256": "a0d989e8fab31394c572769904c460d7b8a628e30e2514a30d68d8a3b8ab0a40",
+          "sample_rate": 24000,
+          "samples": 44160,
+          "audio_seconds": 1.84,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "finite": true,
+          "clipped_samples": 0,
+          "peak": 0.5021490454673767,
+          "rms": 0.058037418872117996,
+          "generation_ms": 1162.142264,
+          "generation_rtf": 0.6315990565217392,
+          "first_tts_pcm_ms": 122.689265,
+          "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+          "text_policy": "natural_sentence_v1/max48"
+        }
+      }
+    }
+  ],
+  "config": {
+    "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+    "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+    "mode": "student",
+    "device": "cuda:0",
+    "torch_threads": 2,
+    "max_frames": 256,
+    "decoder_batch_frames": 4,
+    "first_decoder_batch_frames": 1,
+    "codec_queue_batches": 4,
+    "decoder_kind": "packed",
+    "seed": 42,
+    "join_timeout": 10.0
+  },
+  "scope": "PC warm solo incremental TTS. Authored development sentences; subjective naturalness pending. No concurrent LLM or acoustic-onset measurement.",
+  "source_sha256": {
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/pc_prosody/run_prosody_comparison.py": "1096772d4a445f571f39151b31fb13cfa8ea4ebf99ffeb7a020bca94f5a2b327",
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_streaming/llm/llm_stream.py": "0330df539b847e94159d586428753cabcf3e38a328966e9bf0081955f7893a44",
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/pc_stream/pc_streaming_tts.py": "cd5c683ad5f4cfa333e1282ba4b56f41bf48c16578560f4891f4bafa3db946bd"
+  },
+  "automatic_text_rewriting": false,
+  "waveform_postprocessing": false,
+  "natural_max_chars": 48,
+  "rejected_experiment": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison/report.json",
+  "load_ms": 1736.7981,
+  "warmup": {
+    "text": "準備ができたよ。",
+    "effective_config": {
+      "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+      "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+      "mode": "student",
+      "device": "cuda:0",
+      "torch_threads": 2,
+      "max_frames": 256,
+      "decoder_batch_frames": 4,
+      "first_decoder_batch_frames": 1,
+      "codec_queue_batches": 4,
+      "decoder_kind": "packed",
+      "seed": 42,
+      "join_timeout": 10.0
+    },
+    "mode": "student",
+    "codebooks": 16,
+    "codec_frames": 22,
+    "started_ns": 253999597668930,
+    "codec_eos_ns": 254001465024790,
+    "completed_ns": 254001540396724,
+    "elapsed_ms": 1942.727794,
+    "pcm_before_eos": true,
+    "cp_calls": 22,
+    "cp_host_ms": 266.136457,
+    "cp_gpu_ms": 302.99747371673584,
+    "decoder_state": {
+      "decoded_frames": 22,
+      "kv_frames_by_layer": [
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22
+      ],
+      "state_payload_bytes": 2007680,
+      "finished": true,
+      "failed": false,
+      "codebooks": 16,
+      "samples_per_frame": 1920,
+      "packed_convolutions": {
+        "packed_geometries": 70,
+        "packed_weight_logical_bytes": 464934144,
+        "fallback_calls": 0,
+        "max_geometries_per_module": 2
+      }
+    },
+    "teacher_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+    "student_sha256": "0f7b8c194886b0b3c659cbd2863459b2b7e3f00ef10f06869f12348a24063812",
+    "sampling": "Original Torch top50/temperature0.9; repeat1.05; all16 embeddings fed back",
+    "backend": "PC ROCm FP32 producer + original CPU FP32 incremental waveform decoder",
+    "eos_reached": true,
+    "last_token": 2150,
+    "sequence_tokens": 23,
+    "pcm_samples": 42240,
+    "pcm_chunks": 7,
+    "duration_seconds": 1.76,
+    "first_pcm_ns": 254000662977072,
+    "first_pcm_ready_ns": 254000662948192,
+    "first_pcm_emitted_ns": 254000662977072,
+    "first_audible_pcm_ns": 254000662977072,
+    "first_audible_pcm_ready_ns": 254000662948192,
+    "first_audible_pcm_emitted_ns": 254000662977072,
+    "last_pcm_ns": 254001540081540,
+    "codec_queue_wait_ms": 0.126182,
+    "codec_queue_high_water": 2,
+    "waveform_append_calls": 7,
+    "waveform_append_ms": 745.798597,
+    "waveform_reset_ms": 0.00533,
+    "waveform_finish_ms": 0.0069,
+    "pcm_sink_ms": 0.00505
+  },
+  "long_sentence_fallback_control_equal": true,
+  "unchanged_short_control": {
+    "passed": true,
+    "current": {
+      "text": "準備ができたよ。",
+      "phrases": [
+        {
+          "text": "準備ができたよ。",
+          "start": 0,
+          "end": 8,
+          "received_ns": 7,
+          "reason": "sentence",
+          "samples": 42240,
+          "frames": 22,
+          "elapsed_ms": 1060.998522,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "full_decode_pcm16_max_units": 1,
+          "first_pcm_ms": 119.409926,
+          "codes_sha256": "05762c8ab55f0f2cd8970c648bf078cdfca4ab734964988bf9ab410d78edb776",
+          "pcm_f32_sha256": "98d2586280cba506a22bc3be39ac08c552e3adf6364b38bc410032187d686d07"
+        }
+      ],
+      "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/unchanged-control/current/speech.wav",
+      "wav_sha256": "aa8f8395d2a7ba13e4885f7fc3538ac2de4ee9eb9dbe70690e69c365dade1ca0",
+      "pcm_f32_sha256": "98d2586280cba506a22bc3be39ac08c552e3adf6364b38bc410032187d686d07",
+      "sample_rate": 24000,
+      "samples": 42240,
+      "audio_seconds": 1.76,
+      "eos_reached": true,
+      "pcm_before_eos": true,
+      "finite": true,
+      "clipped_samples": 0,
+      "peak": 0.49063241481781006,
+      "rms": 0.06005322188138962,
+      "generation_ms": 1060.998522,
+      "generation_rtf": 0.6028400693181818,
+      "first_tts_pcm_ms": 119.409926,
+      "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+      "text_policy": "sentence_first_v2/max40"
+    },
+    "candidate": {
+      "text": "準備ができたよ。",
+      "phrases": [
+        {
+          "text": "準備ができたよ。",
+          "start": 0,
+          "end": 8,
+          "received_ns": 7,
+          "reason": "sentence",
+          "samples": 42240,
+          "frames": 22,
+          "elapsed_ms": 1074.534012,
+          "eos_reached": true,
+          "pcm_before_eos": true,
+          "full_decode_pcm16_max_units": 1,
+          "first_pcm_ms": 116.935088,
+          "codes_sha256": "05762c8ab55f0f2cd8970c648bf078cdfca4ab734964988bf9ab410d78edb776",
+          "pcm_f32_sha256": "98d2586280cba506a22bc3be39ac08c552e3adf6364b38bc410032187d686d07"
+        }
+      ],
+      "wav": "/mnt/cache/lami-qwen-pc-prosody-20261117/comparison-48/unchanged-control/candidate/speech.wav",
+      "wav_sha256": "aa8f8395d2a7ba13e4885f7fc3538ac2de4ee9eb9dbe70690e69c365dade1ca0",
+      "pcm_f32_sha256": "98d2586280cba506a22bc3be39ac08c552e3adf6364b38bc410032187d686d07",
+      "sample_rate": 24000,
+      "samples": 42240,
+      "audio_seconds": 1.76,
+      "eos_reached": true,
+      "pcm_before_eos": true,
+      "finite": true,
+      "clipped_samples": 0,
+      "peak": 0.49063241481781006,
+      "rms": 0.06005322188138962,
+      "generation_ms": 1074.534012,
+      "generation_rtf": 0.6105306886363636,
+      "first_tts_pcm_ms": 116.935088,
+      "assembled_audio_note": "Complete generated phrase PCM concatenated without silence insertion, gain, pitch shift or crossfade. Not a speaker recording or a measurement of boundary scheduling gaps.",
+      "text_policy": "natural_sentence_v1/max48"
+    }
+  },
+  "recorded_llm_resegmentation": [
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/student-cpu/concurrent-1/report.json",
+      "source_sha256": "3da613d37cb3842c3fded9e7051a3393a1804d6d406a9d7fd68c87649b50c1a5",
+      "variants": {
+        "current": [
+          {
+            "text": "公園へ散歩に行くには、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 28,
+            "received_ns": 211376843128419,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに持参してください。",
+            "start": 28,
+            "end": 62,
+            "received_ns": 211378532471721,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n自然の中でゆっくりと歩き、鳥のさえずりや花の香りを楽しみましょう。",
+            "start": 62,
+            "end": 96,
+            "received_ns": 211380132747015,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n安全に配慮し、無理のない範囲で、心ゆくまでお散歩をお楽しみください。",
+            "start": 96,
+            "end": 131,
+            "received_ns": 211381838384415,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "公園へ散歩に行くには、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 28,
+            "received_ns": 211376843128419,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに持参してください。",
+            "start": 28,
+            "end": 62,
+            "received_ns": 211378532471721,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n自然の中でゆっくりと歩き、鳥のさえずりや花の香りを楽しみましょう。",
+            "start": 62,
+            "end": 96,
+            "received_ns": 211380132747015,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n安全に配慮し、無理のない範囲で、心ゆくまでお散歩をお楽しみください。",
+            "start": 96,
+            "end": 131,
+            "received_ns": 211381838384415,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/student-cpu-long-160/concurrent-1/report.json",
+      "source_sha256": "db0cdf6ca50ffc57334c887b51e224cd12013c67ed0b6809b33978cd00a50384",
+      "variants": {
+        "current": [
+          {
+            "text": "公園へ散歩に行くには、まず天気を確認しましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211845497008657,
+            "reason": "sentence"
+          },
+          {
+            "text": "晴れの日には日焼け止めを塗り、雨の日にはレインコートや傘を持参してください。",
+            "start": 24,
+            "end": 62,
+            "received_ns": 211848514266843,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n歩きやすい靴を選びましょう。",
+            "start": 62,
+            "end": 78,
+            "received_ns": 211849798641975,
+            "reason": "sentence"
+          },
+          {
+            "text": "運動靴やスニーカーがおすすめです。",
+            "start": 78,
+            "end": 95,
+            "received_ns": 211850920018777,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n水筒とタオルも忘れずに用意しましょう。",
+            "start": 95,
+            "end": 116,
+            "received_ns": 211852458585357,
+            "reason": "sentence"
+          },
+          {
+            "text": "水分補給と汗を拭くために役立ちます。",
+            "start": 116,
+            "end": 134,
+            "received_ns": 211854256569306,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n軽食をいくつか用意すると、途中で休憩する際に便利です。",
+            "start": 134,
+            "end": 163,
+            "received_ns": 211856514685500,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園のマップや案内板をチェックして、コースを選びましょう。",
+            "start": 163,
+            "end": 194,
+            "received_ns": 211858754012892,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nゆっくりと、自然の中で深呼吸をしましょう。",
+            "start": 194,
+            "end": 217,
+            "received_ns": 211860307634816,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n鳥のさえずりや風の音に耳を澄ませてみましょう。",
+            "start": 217,
+            "end": 242,
+            "received_ns": 211863009315746,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n景色を楽しみながら、のんびりと散歩しましょう。",
+            "start": 242,
+            "end": 267,
+            "received_ns": 211864988885115,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nベンチや芝生に座って、休憩するのも良いでしょう。",
+            "start": 267,
+            "end": 293,
+            "received_ns": 211867292898836,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園には、子供たちが遊んでいる様子が見られるかもしれません。",
+            "start": 293,
+            "end": 325,
+            "received_ns": 211869131939015,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n犬を連れて散歩に行く人もいます。",
+            "start": 325,
+            "end": 343,
+            "received_ns": 211870732184842,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n静かに、自然を満喫する時間を過ごしましょう。",
+            "start": 343,
+            "end": 367,
+            "received_ns": 211872475775155,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n散歩の途中で、写真を撮って思い出を残しましょう。",
+            "start": 367,
+            "end": 393,
+            "received_ns": 211874472885801,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n夕暮れ時には、公園がさらに美しくなります。",
+            "start": 393,
+            "end": 416,
+            "received_ns": 211876357919258,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n夕日を眺めながら、一日を振り返りましょう。",
+            "start": 416,
+            "end": 439,
+            "received_ns": 211878401036828,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園での散歩は、心身のリフレッシュに最適です。",
+            "start": 439,
+            "end": 464,
+            "received_ns": 211880719621096,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nぜひ、お近くの公園へ足を運んでみてください。",
+            "start": 464,
+            "end": 488,
+            "received_ns": 211882782709105,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "公園へ散歩に行くには、まず天気を確認しましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211845497008657,
+            "reason": "sentence"
+          },
+          {
+            "text": "晴れの日には日焼け止めを塗り、雨の日にはレインコートや傘を持参してください。",
+            "start": 24,
+            "end": 62,
+            "received_ns": 211848514266843,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n歩きやすい靴を選びましょう。",
+            "start": 62,
+            "end": 78,
+            "received_ns": 211849798641975,
+            "reason": "sentence"
+          },
+          {
+            "text": "運動靴やスニーカーがおすすめです。",
+            "start": 78,
+            "end": 95,
+            "received_ns": 211850920018777,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n水筒とタオルも忘れずに用意しましょう。",
+            "start": 95,
+            "end": 116,
+            "received_ns": 211852458585357,
+            "reason": "sentence"
+          },
+          {
+            "text": "水分補給と汗を拭くために役立ちます。",
+            "start": 116,
+            "end": 134,
+            "received_ns": 211854256569306,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n軽食をいくつか用意すると、途中で休憩する際に便利です。",
+            "start": 134,
+            "end": 163,
+            "received_ns": 211856514685500,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園のマップや案内板をチェックして、コースを選びましょう。",
+            "start": 163,
+            "end": 194,
+            "received_ns": 211858754012892,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nゆっくりと、自然の中で深呼吸をしましょう。",
+            "start": 194,
+            "end": 217,
+            "received_ns": 211860307634816,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n鳥のさえずりや風の音に耳を澄ませてみましょう。",
+            "start": 217,
+            "end": 242,
+            "received_ns": 211863009315746,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n景色を楽しみながら、のんびりと散歩しましょう。",
+            "start": 242,
+            "end": 267,
+            "received_ns": 211864988885115,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nベンチや芝生に座って、休憩するのも良いでしょう。",
+            "start": 267,
+            "end": 293,
+            "received_ns": 211867292898836,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園には、子供たちが遊んでいる様子が見られるかもしれません。",
+            "start": 293,
+            "end": 325,
+            "received_ns": 211869131939015,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n犬を連れて散歩に行く人もいます。",
+            "start": 325,
+            "end": 343,
+            "received_ns": 211870732184842,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n静かに、自然を満喫する時間を過ごしましょう。",
+            "start": 343,
+            "end": 367,
+            "received_ns": 211872475775155,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n散歩の途中で、写真を撮って思い出を残しましょう。",
+            "start": 367,
+            "end": 393,
+            "received_ns": 211874472885801,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n夕暮れ時には、公園がさらに美しくなります。",
+            "start": 393,
+            "end": 416,
+            "received_ns": 211876357919258,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n夕日を眺めながら、一日を振り返りましょう。",
+            "start": 416,
+            "end": 439,
+            "received_ns": 211878401036828,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\n公園での散歩は、心身のリフレッシュに最適です。",
+            "start": 439,
+            "end": 464,
+            "received_ns": 211880719621096,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n\nぜひ、お近くの公園へ足を運んでみてください。",
+            "start": 464,
+            "end": 488,
+            "received_ns": 211882782709105,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/student-gpu-160/concurrent-1/report.json",
+      "source_sha256": "040567902343685819c666f8415924c348f57eec52a86a4e2f3bf8646c8f945e",
+      "variants": {
+        "current": [
+          {
+            "text": "まず、歩きやすい靴と動きやすい服装を選びましょう。",
+            "start": 0,
+            "end": 25,
+            "received_ns": 211778506648890,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに用意してください。",
+            "start": 25,
+            "end": 59,
+            "received_ns": 211778709986377,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくり散策し、自然を満喫してください。",
+            "start": 59,
+            "end": 84,
+            "received_ns": 211778848469960,
+            "reason": "sentence"
+          },
+          {
+            "text": "\nベンチで休憩したり、鳥の観察をしたり、リラックスして過ごしましょう。",
+            "start": 84,
+            "end": 119,
+            "received_ns": 211779035103073,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "まず、歩きやすい靴と動きやすい服装を選びましょう。",
+            "start": 0,
+            "end": 25,
+            "received_ns": 211778506648890,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに用意してください。",
+            "start": 25,
+            "end": 59,
+            "received_ns": 211778709986377,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくり散策し、自然を満喫してください。",
+            "start": 59,
+            "end": 84,
+            "received_ns": 211778848469960,
+            "reason": "sentence"
+          },
+          {
+            "text": "\nベンチで休憩したり、鳥の観察をしたり、リラックスして過ごしましょう。",
+            "start": 84,
+            "end": 119,
+            "received_ns": 211779035103073,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/student-gpu-160/concurrent-2/report.json",
+      "source_sha256": "6ad9eea413599426e6dfb1e14c6674998f7e4a5016adaed4820b35ef244099b8",
+      "variants": {
+        "current": [
+          {
+            "text": "散歩に備えて、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211802911160900,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。",
+            "start": 24,
+            "end": 59,
+            "received_ns": 211803095724724,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園では、自然を楽しみながらゆっくりと歩きましょう。",
+            "start": 59,
+            "end": 86,
+            "received_ns": 211803222629755,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+            "start": 86,
+            "end": 122,
+            "received_ns": 211803417183964,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "散歩に備えて、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211802911160900,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。",
+            "start": 24,
+            "end": 59,
+            "received_ns": 211803095724724,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園では、自然を楽しみながらゆっくりと歩きましょう。",
+            "start": 59,
+            "end": 86,
+            "received_ns": 211803222629755,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+            "start": 86,
+            "end": 122,
+            "received_ns": 211803417183964,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/student-gpu-fresh/concurrent-1/report.json",
+      "source_sha256": "4d0c059fd51dc0a2f04d0eb5d4c933e852d210657465ca8cb9dccad6a36baebe",
+      "variants": {
+        "current": [
+          {
+            "text": "散歩に備えて、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211615384725528,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。",
+            "start": 24,
+            "end": 59,
+            "received_ns": 211615568042368,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園では、自然を楽しみながらゆっくりと歩きましょう。",
+            "start": 59,
+            "end": 86,
+            "received_ns": 211615694371193,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+            "start": 86,
+            "end": 122,
+            "received_ns": 211615888105817,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "散歩に備えて、動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 24,
+            "received_ns": 211615384725528,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。",
+            "start": 24,
+            "end": 59,
+            "received_ns": 211615568042368,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園では、自然を楽しみながらゆっくりと歩きましょう。",
+            "start": 59,
+            "end": 86,
+            "received_ns": 211615694371193,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+            "start": 86,
+            "end": 122,
+            "received_ns": 211615888105817,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/teacher-cpu/concurrent-1/report.json",
+      "source_sha256": "164f1d8d72ae729cadf4ca9ea03c5aad77f044d297655c0e62abb9b680ec92a3",
+      "variants": {
+        "current": [
+          {
+            "text": "公園へ散歩に行くには、まず動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 30,
+            "received_ns": 211337862621474,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに持参してください。",
+            "start": 30,
+            "end": 64,
+            "received_ns": 211339499450082,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくりと歩き、自然に触れ合い、景色を楽しみましょう。",
+            "start": 64,
+            "end": 96,
+            "received_ns": 211341012135634,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n心身のリフレッシュに、のんびりとした散歩をお過ごしください。",
+            "start": 96,
+            "end": 127,
+            "received_ns": 211342561696752,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "公園へ散歩に行くには、まず動きやすい服装と靴を選びましょう。",
+            "start": 0,
+            "end": 30,
+            "received_ns": 211337862621474,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに持参してください。",
+            "start": 30,
+            "end": 64,
+            "received_ns": 211339499450082,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくりと歩き、自然に触れ合い、景色を楽しみましょう。",
+            "start": 64,
+            "end": 96,
+            "received_ns": 211341012135634,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n心身のリフレッシュに、のんびりとした散歩をお過ごしください。",
+            "start": 96,
+            "end": 127,
+            "received_ns": 211342561696752,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-pc-realtime-20261116/matrix/teacher-gpu-fresh/concurrent-1/report.json",
+      "source_sha256": "5fece872007242e18b8af8aafc6e65e2e099fce17261e503d631ef68c7c85179",
+      "variants": {
+        "current": [
+          {
+            "text": "まず、歩きやすい靴と動きやすい服装を選びましょう。",
+            "start": 0,
+            "end": 25,
+            "received_ns": 211583570969206,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに用意してください。",
+            "start": 25,
+            "end": 59,
+            "received_ns": 211583778411286,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくり散策し、自然を満喫してください。",
+            "start": 59,
+            "end": 84,
+            "received_ns": 211583914181282,
+            "reason": "sentence"
+          },
+          {
+            "text": "\nベンチで休憩したり、鳥の観察をしたり、リラックスして過ごしましょう。",
+            "start": 84,
+            "end": 119,
+            "received_ns": 211584099823688,
+            "reason": "sentence"
+          }
+        ],
+        "natural": [
+          {
+            "text": "まず、歩きやすい靴と動きやすい服装を選びましょう。",
+            "start": 0,
+            "end": 25,
+            "received_ns": 211583570969206,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n日焼け止めや帽子、飲み物など、暑さ対策を忘れずに用意してください。",
+            "start": 25,
+            "end": 59,
+            "received_ns": 211583778411286,
+            "reason": "sentence"
+          },
+          {
+            "text": "\n公園内をゆっくり散策し、自然を満喫してください。",
+            "start": 59,
+            "end": 84,
+            "received_ns": 211583914181282,
+            "reason": "sentence"
+          },
+          {
+            "text": "\nベンチで休憩したり、鳥の観察をしたり、リラックスして過ごしましょう。",
+            "start": 84,
+            "end": 119,
+            "received_ns": 211584099823688,
+            "reason": "sentence"
+          }
+        ]
+      },
+      "first_phrase_extra_wait_ms": 0.0
+    }
+  ]
+}

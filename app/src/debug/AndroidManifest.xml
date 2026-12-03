@@ -3,92 +3,28 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <application android:extractNativeLibs="true">
-        <activity android:name=".KokoroBenchmarkActivity" android:exported="true"
-            android:permission="android.permission.DUMP" android:label="ローカルTTS比較（Debug）" />
-        <activity android:name="io.github.ninbyo02.lami.remote.EmulatorCpuReferenceActivity" android:exported="true" android:label="LAMI CPU Reference (Debug)" />
         <activity
-            android:name=".tts.ResidentCpContextProbeActivity"
-            android:process=":cp_context_probe"
-            android:exported="true"
-            android:noHistory="true"
-            android:excludeFromRecents="true" />
-        <activity
-            android:name=".tts.ResidentCpSingleStepProbeActivity"
-            android:process=":cp_single_step_probe"
-            android:permission="android.permission.DUMP"
-            android:exported="true"
-            android:noHistory="true"
-            android:excludeFromRecents="true" />
-        <activity
-            android:name=".tts.ResidentCpLibraryProbeActivity"
-            android:exported="true"
-            android:noHistory="true"
-            android:excludeFromRecents="true" />
-
-        <activity
-            android:name=".assistant.BluetoothAssistSetupActivity"
-            android:exported="true"
-            android:label="Bluetooth待機"
-            android:theme="@style/Theme.Ollama" />
-        <activity
-            android:name=".assistant.BluetoothMicSetupActivity"
+            android:name=".tts.LamiQwenForegroundBenchmarkActivity"
             android:exported="false"
-            android:label="Bluetoothマイク確認"
-            android:theme="@style/Theme.Ollama" />
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <service
-            android:name=".assistant.BluetoothAssistStandbyService"
+            android:name=".laya.LayaDecisionService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="debug_opt_in_bluetooth_assistant_standby_up_to_60_minutes_no_recording" />
-        </service>
+            android:process=":laya_htp" />
         <service
-            android:name=".assistant.JabraUsbButtonService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
-        <activity
-            android:name=".assistant.JabraUsbSetupActivity"
+            android:name=".tts.LamiQwenBenchmarkTtsService"
+            android:enabled="false"
             android:exported="true"
-            android:label="Jabra USB"
-            android:theme="@style/Theme.Ollama" />
-        <service
-            android:name=".assistant.JabraAssistKeyService"
-            android:exported="true"
-            android:label="@string/jabra_assist_service_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:label="LAMI Qwen3-TTS benchmark">
             <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/jabra_assist_key_service" />
-        </service>
-        <service
-            android:name="io.github.ninbyo02.lami.integration.CpuBackgroundIntegrationService"
-            android:exported="true"
-            android:foregroundServiceType="specialUse"
-            android:process=":cpu_integration"
-            android:stopWithTask="false">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="debug_cpu_background_integration_test" />
-        </service>
-        <service
-            android:name="io.github.ninbyo02.lami.integration.GenerationIntegrationTestService"
-            android:exported="true"
-            android:foregroundServiceType="specialUse"
-            android:stopWithTask="false">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="debug_background_generation_integration_test" />
         </service>
         <service
             android:name="io.github.ninbyo02.lami.gpu.LiteRtLmGpuBenchmarkService"

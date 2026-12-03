@@ -1,0 +1,46 @@
+{
+  "passed": true,
+  "train_utterances": 445,
+  "train_frames": 24205,
+  "represented_reference_audio_seconds": 1936.4,
+  "collection_seconds": 51.701745399012,
+  "trace_bytes": 6052230785,
+  "validation_traces_generated": 0,
+  "test_traces_generated": 0,
+  "gpu_released": true,
+  "teacher_checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "executed_source_sha256": "35c6fabe7ea1578199c521718df894bcd5b210788a95fe7043d4ed692ce3723f",
+  "portable_core_ast_identical": true,
+  "numerical_probe": {
+    "schema": 1,
+    "passed": true,
+    "scope": "Full causal teacher forcing versus saved autoregressive teacher trace, same generated train utterance",
+    "reference_id": "train-000",
+    "reference_sha256": "114bb8ab6f43c2d218e3b2d6876be86165677920fa7dca1d9e61beaeb68de6c9",
+    "frames": 42,
+    "seconds": 0.6116241999843623,
+    "frames_per_second": 68.66961771799387,
+    "comparison": {
+      "inputs": {
+        "max_abs": 9.393692016601562e-05,
+        "relative_l2": 2.290042698600631e-06,
+        "rms": 3.2729904035069122e-06
+      },
+      "hidden": {
+        "max_abs": 0.00113677978515625,
+        "relative_l2": 6.317695751003469e-06,
+        "rms": 2.2549980274610614e-05
+      },
+      "logits": {
+        "max_abs": 0.00028896331787109375,
+        "relative_l2": 2.5600556546498277e-06,
+        "rms": 3.4504501589962064e-05
+      }
+    },
+    "teacher_argmax_equal": 630,
+    "teacher_argmax_total": 630,
+    "prefill_positions": 22,
+    "cp_batch": 64
+  },
+  "scope": "Additional student-training traces only, no new voice quality or mobile latency claim"
+}

@@ -1,0 +1,32 @@
+import hashlib,json
+from pathlib import Path
+import numpy as np
+r=Path('/mnt/cache/lami-qwen-next-20261116/cp-gpu/fixtures')
+root=Path('/home/sato/project/lami-android-voice-dataset/qat/cp-int8-qat-pilot-20261006')
+def sha(p):
+ with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+rows=[];packed=[];expected=[];manifests=[]
+for subset in ['captures','later-captures','tail-captures']:
+ d=root/subset;m=json.loads((d/'manifest.json').read_text());b=Path(m['bundle'])
+ config=json.loads((b/'voice-text-bundle.json').read_text())
+ rec=m['records'];groups=[rec[i:i+16] for i in range(0,len(rec),16)]
+ chosen=sorted(set([0,len(groups)//2,len(groups)-1]))
+ manifests.append({'subset':subset,'manifest_sha256':sha(d/'manifest.json'),'selected_frame_indices':chosen,'total_frames':len(groups)})
+ for index in chosen:
+  group=groups[index];assert [x['position'] for x in group]==list(range(16))
+  frame=[]
+  for x in group:
+   p=d/x['file'];assert sha(p)==x['sha256']
+   with np.load(p,allow_pickle=False) as f:
+    assert np.all(np.isfinite(f['embeddings']))
+    packed.append(np.concatenate([f['embeddings'].reshape(1024),np.asarray(config['rope_cos'][x['position']],np.float32),np.asarray(config['rope_sin'][x['position']],np.float32)]))
+    expected.append(f['executorch_hidden'].reshape(1024))
+   row={k:x.get(k) for k in ['file','case','frame','position','selected_head','sampling_draw','selected_code','sha256']}
+   row['bundle']=str(b);row['subset']=subset;row['head_sha256']=m['sha256'].get('cp.head.'+str(x['selected_head'])+'.f32')
+   frame.append(row)
+  rows.append(frame)
+np.asarray(packed,dtype='<f4').tofile(r/'inputs.f32')
+np.asarray(expected,dtype='<f4').tofile(r/'expected-hidden.f32')
+report={'scope':'Real captured embeddings with recurrent candidate KV; teacher-forced embedding replay, not closed-loop speech generation','frames':len(rows),'steps':len(packed),'inputs_sha256':sha(r/'inputs.f32'),'expected_hidden_sha256':sha(r/'expected-hidden.f32'),'manifests':manifests,'rows':rows}
+(r/'manifest.json').write_text(json.dumps(report,indent=2)+'\n')
+print(json.dumps({k:v for k,v in report.items() if k!='rows'}))

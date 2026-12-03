@@ -14,10 +14,9 @@ class SpeechTextBuilder private constructor() {
         )
 
         private val fencedCodeRegex = Regex("```\\s*([^\\n`]*)\\n?[\\s\\S]*?```")
-        private val inlineCodeRegex = Regex("`([^`]+)`")
-        private val rawUrlRegex = Regex("(https?://\\S+|www\\.\\S+)")
-        private val inlineFunctionCallRegex = Regex("^[A-Za-z_][\\w.]*\\(\\)$")
+        private val functionCallRegex = Regex("^[A-Za-z_][\\w.]*\\(\\)$")
         private val inlineCommandRegex = Regex("^[a-zA-Z]{2,}(?:\\s+[\\w./:-]+){1,3}$")
+        private val rawUrlRegex = Regex("""(?:https?://|www\.)[^\s\p{Z}。、｡､！？…「」『』【】〈〉《》＜＞（）［］｛｝<>"“”]+""")
         private val markdownDecorationLineRegex = Regex("(?m)^\\s*([#=\\-*`_])\\1{2,}\\s*$")
         private val atxHeadingRegex = Regex("^(\\s{0,3})#{1,6}\\s+(.+?)\\s*$")
         private val terminalHeadingNoteRegex = Regex("^(.+?)（([^（）\\n]+)）(?:。)?$")
@@ -29,6 +28,10 @@ class SpeechTextBuilder private constructor() {
         private val boldUnderscoreRegex = Regex("(?<!\\w)__((?=[^\\n]*[^A-Za-z0-9_])[^_\\n]+)__(?!\\w)")
         private val italicAsteriskRegex = Regex("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)")
         private val italicUnderscoreRegex = Regex("(?<!\\w)_((?=[^\\n]*[^A-Za-z0-9_])[^_\\n]+)_(?!\\w)")
+        private val forecastAttributionRegex = Regex(
+            """(?:\A|\n(?:\h*\n)*|(?<=[。！？]))\h*出典[:：]\h*([^\n。！？「」『』:：\[\]]+?)\h*の予報を要約(?:[。.]|(?=\h*$))""",
+            RegexOption.MULTILINE,
+        )
         private val spacedDigitsBeforeJapaneseCounterRegex = Regex(
             "(?<![A-Za-z0-9])\\d(?:[ \\u3000]+\\d)+" +
                 "(?=(?:か月|ヶ月|カ月|年|月|日|時間|時|分|秒|人|個|回|円|歳|台|本|枚|件|階|度))"
@@ -52,12 +55,17 @@ class SpeechTextBuilder private constructor() {
                 classifyFencedCodeLanguage(match.groupValues[1])
             }
 
-            val inlineConverted = inlineCodeRegex.replace(fencedConverted) { match ->
-                convertInlineCode(match.groupValues[1])
-            }
+            val readJapaneseDates = SpeechIsoDateTime.usesJapaneseReading(displayText)
+            val linkLabels = readMarkdownLinkLabelsForSpeech(fencedConverted)
+            val inlineConverted = SpeechInlineCode.render(linkLabels, final = true, preserveIsoDates = readJapaneseDates)
 
-            val urlConverted = rawUrlRegex.replace(inlineConverted, "リンクがあります")
-            val lineBreakNormalized = urlConverted.replace("\r\n", "\n")
+            val urlConverted = rawUrlRegex.replace(inlineConverted) { match ->
+                "リンクがあります${trailingUrlPunctuation(match.value)}"
+            }
+            val unitConverted = SpeechUnits.render(readCelsiusForJapaneseSpeech(urlConverted),
+                normalizeDegrees = SpeechUnits.hasJapaneseContext(urlConverted))
+            val dateConverted = if (readJapaneseDates) SpeechIsoDateTime.readInJapanese(unitConverted) else unitConverted
+            val lineBreakNormalized = readCelsiusForJapaneseSpeech(dateConverted).replace("\r\n", "\n")
             val headingEmojiNormalized = removeLeadingDecorativeEmoji(lineBreakNormalized)
             val atxHeadingStripped = prepareHeadingsForSpeech(headingEmojiNormalized)
             val headingEmojiRenormalized = removeLeadingDecorativeEmoji(atxHeadingStripped)
@@ -72,12 +80,33 @@ class SpeechTextBuilder private constructor() {
             val blankCollapsed = symbolReduced
                 .replace(multiBlankLineRegex, "\n\n")
             val listMarkerNormalized = normalizeListMarkers(blankCollapsed)
-            val counterNumberNormalized = normalizeCounterNumbers(listMarkerNormalized)
-            val normalized = counterNumberNormalized
+            val normalized = normalizeCounterNumbers(listMarkerNormalized)
                 .trim()
             val trailingSmileNormalized = removeTrailingDecorativeSmile(normalized)
+            val attributionSpoken = forecastAttributionRegex.replace(trailingSmileNormalized) { match ->
+                val paragraphBreak = if (match.range.first == 0) "" else "\n\n"
+                "${paragraphBreak}出典は、${match.groupValues[1].trim()}です。\n\n予報を要約しました。"
+            }
 
-            return trailingSmileNormalized.ifEmpty { EMPTY_FALLBACK }
+            return SpeechJapaneseDateTime.render(attributionSpoken.replace("出典", "しゅってん"))
+                .ifEmpty { EMPTY_FALLBACK }
+        }
+
+        private fun trailingUrlPunctuation(url: String): String {
+            val openers = "([{"
+            val closers = ")]}"
+            val unmatchedClosers = IntArray(closers.length) { index ->
+                url.count { it == closers[index] } - url.count { it == openers[index] }
+            }
+            var end = url.length
+            while (end > 0) {
+                val char = url[end - 1]
+                val closer = closers.indexOf(char)
+                if (char !in ".,;:!?" && (closer < 0 || unmatchedClosers[closer] <= 0)) break
+                if (closer >= 0) unmatchedClosers[closer]--
+                end--
+            }
+            return url.substring(end)
         }
 
         fun normalizeCounterNumbers(text: String): String =
@@ -100,7 +129,7 @@ class SpeechTextBuilder private constructor() {
             }
         }
 
-        private fun convertInlineCode(rawInlineCode: String): String {
+        internal fun convertInlineCode(rawInlineCode: String): String {
             val inlineCode = rawInlineCode.trim()
             if (inlineCode.isEmpty()) {
                 return ""
@@ -111,7 +140,7 @@ class SpeechTextBuilder private constructor() {
             if (rawUrlRegex.matches(inlineCode)) {
                 return "リンク"
             }
-            if (inlineFunctionCallRegex.matches(inlineCode)) {
+            if (functionCallRegex.matches(inlineCode)) {
                 return "関数呼び出し"
             }
             if (inlineCommandRegex.matches(inlineCode)) {

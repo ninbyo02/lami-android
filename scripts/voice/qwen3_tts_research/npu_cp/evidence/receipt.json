@@ -1,0 +1,12 @@
+{
+  "serial": "192.168.52.52:40453",
+  "remote_owned": "/data/local/tmp/lami-cp-npu-next.KEBIKa",
+  "context_sha256": "04455195513d8f99eb17f93aec8af370f183ee823e3df1f9bbb0bab4e6213b50",
+  "runner_sha256": "f916335edf82f593b5ffa61c402942d3ac85a33ee6e2ca2ac0c0fb9e9b03f74e",
+  "sdk": "2.50.40.260831",
+  "precision_request": "FP32 converter; HTP graph may internally lower to FP16; measured output must determine quality",
+  "scope": "Resident CP body and KV update; held-out teacher input embeddings; CPU heads/sample selection excluded",
+  "exit_code": 0,
+  "elapsed_seconds": 3.3182228909863625,
+  "temporary_files_removed": true
+}

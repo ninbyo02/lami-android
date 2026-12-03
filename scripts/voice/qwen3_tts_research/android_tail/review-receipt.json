@@ -1,0 +1,119 @@
+{
+  "review_date": "2026-11-16",
+  "passed": true,
+  "scope": "Independent review of promoted Android student integration and wrapper; portable source control checks with fake native boundary",
+  "promoted_sources": {
+    "student": {
+      "path": "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenTailStudent.kt",
+      "sha256": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa"
+    },
+    "runtime": {
+      "path": "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenAuditionRuntime.kt",
+      "sha256": "3b44d312a40bc2b522a4cdf9fb3d009e5a8952be25a0d7c3dc2ddc80b438a916"
+    },
+    "wrapper": {
+      "path": "app/src/androidTest/java/io/github/ninbyo02/lami/tts/LamiQwenStudentInstrumentedTest.kt",
+      "sha256": "380d7de8c6e058bb94284b9c28c63ef4f9e13007ef8564c6f7b57f2e315c94a9"
+    }
+  },
+  "promotion_diff": "Adapter and wrapper byte-identical to frozen reviewed source. Runtime only adds the independent paragraph-splitting change; student frame body unchanged.",
+  "independent_android_dependency_compile": {
+    "adapter_exit_code": 0,
+    "wrapper_exit_code": 0,
+    "isolated_runtime_sha256": "b5f75d8fa2658faa299504b3ddfd526d65ed0b47d15d351f03d200e3f4eb7e30"
+  },
+  "portable_control_test": {
+    "passed": true,
+    "exit_code": 0,
+    "source_sha256": {
+      "LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+      "LamiVoiceCodecSampler.kt": "4c673799dadbaff9e2edfcd59cb94daed8bde21c2c2e897545186e18896dac30",
+      "FakeExecuTorch.kt": "ccee0c1df99b29b651205f1365d16bbdb9863a949203a2920921ae5e72d249c2",
+      "ControlMain.kt": "72837f0b40b36de7bf5f351cda76f92edcaddf650717d0a536ac246c039dd25b",
+      "BuildConfig.kt": "cd16ff779bbf8e569fdb9c04e41a7aae0069ac7ee31dcbc9afc10f9f2aaa35c8"
+    },
+    "runtime_source_sha256": "3b44d312a40bc2b522a4cdf9fb3d009e5a8952be25a0d7c3dc2ddc80b438a916",
+    "scope": "Actual stage and sampler plus source-extracted production frame body; fake ExecuTorch boundary and debug BuildConfig; no model, audio quality or device claim",
+    "results": {
+      "checks": 24,
+      "scope": "Actual stage and source-extracted runtime frame control with fake ET boundary; no model/voice-quality or device claim",
+      "passed": true
+    }
+  },
+  "contract": {
+    "teacher_codebooks_including_main": [
+      2,
+      4
+    ],
+    "teacher_body_calls_per_frame": [
+      2,
+      4
+    ],
+    "student_begin_inputs": "main hidden, normalized teacher hidden predicting last kept book, sampled embedding of that book",
+    "gru_init_state": [
+      1,
+      256
+    ],
+    "gru_step_inputs": [
+      [
+        1,
+        256
+      ],
+      [
+        1,
+        1024
+      ]
+    ],
+    "gru_outputs_in_order": [
+      [
+        1,
+        2048
+      ],
+      [
+        1,
+        256
+      ]
+    ],
+    "step_input_embedding": "Embedding from the immediately previous actually sampled code; no later teacher-forced embedding",
+    "sample_calls_per_frame": 15,
+    "feedback_embeddings_per_frame": 16,
+    "timing": "Student init and each student step counted in predictorForward; originalteacherheads remain predictorHeads",
+    "default": "Absent selector+manifest leaves original teacher path; no model loads"
+  },
+  "validated": {
+    "explicit_manifest_kind": true,
+    "all_payload_sha_and_canonical_paths_before_any_model_load": true,
+    "manifest_hash_and_parse_share_one_byte_snapshot": true,
+    "per_role_filename_order_and_arity_shapes": true,
+    "aggregate_model_bytes_bounded": true,
+    "partial_load_cleanup_and_cancellation": true,
+    "out_of_order_steps_rejected": true,
+    "failed_step_requires_new_begin_frame": true,
+    "frame_restart_resets_recurrent_state": true,
+    "close_idempotent_and_attempts_all_modules": true,
+    "source_extracted_control_body_not_hand_reimplemented_for_tests": true
+  },
+  "full_build_reported_by_parent": {
+    "jvm_tests": 251,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "candidate_apk_sha256": "02c087bc812391d020e99e69f01a51cd9efa07f6a6bfee42e68ce26ec47066b7",
+    "test_apk_sha256": "1c0cb1d83704178a729f1b01a0528789d944b2f4dd39cecce277f7aed8f00299",
+    "native_payloads_identical_to_installed_baseline": 132
+  },
+  "candidate_manifest_sha256": "1ef87578f9f06c85d937b8ef28d771e70d326365db9745f4de2982729d3a4e9c",
+  "limitations": [
+    "No student APK or model installation occurred before phone connectivity was lost.",
+    "Full on-phone TTS, concurrent NPU playback, underrun measurements and perceptual voice quality remain unverified.",
+    "Portable controls use deterministic fake ExecuTorch kernels and a debug BuildConfig stub, not trained model inference.",
+    "Teacher-forced training and export parity do not establish autoregressive audio quality or conditioning-domain generalization."
+  ],
+  "reviewer_app_or_test_file_edits": false,
+  "durable_reviewer_files": [
+    "README.md",
+    "create_control_test.py",
+    "run_control_test.py",
+    "review-receipt.json"
+  ]
+}

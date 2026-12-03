@@ -1,0 +1,12 @@
+diff --git a/sdk/plugins/llama_cpp/src/params.cpp b/sdk/plugins/llama_cpp/src/params.cpp
+--- a/sdk/plugins/llama_cpp/src/params.cpp
++++ b/sdk/plugins/llama_cpp/src/params.cpp
+@@ -51,7 +51,7 @@ llama_model_params build_model_params(const geniex_ModelConfig& config, Device de
+     static const bool mmap_matrix[3][3] = {
+         {true, false, false},   // Linux
+         {false, false, false},  // Windows
+-        {false, false, false}   // Android
++        {true, false, false}    // Android
+     };
+ 
+     bool use_mmap = mmap_matrix[static_cast<int>(kHostPlatform)][static_cast<int>(device)];

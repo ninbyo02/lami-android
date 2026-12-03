@@ -7,13 +7,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 internal object LamiKokoroScratchVoiceFactory {
-    private fun bundle(context: Context) =
-        LamiKokoroScratchBundle.read(context.filesDir.resolve(LamiKokoroScratchBundle.DIRECTORY))
+    private fun bundle(context: Context): LamiKokoroScratchBundle {
+        val directory = context.filesDir.resolve(LegacyKokoroScratchBundle.DIRECTORY)
+        LegacyKokoroScratchBundle.read(directory)
+        return LamiKokoroScratchBundle.read(directory)
+    }
 
     fun availability(context: Context): TtsEngineAvailability {
         val problem = runCatching {
             val model = bundle(context)
-            check(LamiKokoroScratchNative.available && LamiKokoroJapaneseFrontend.available) {
+            check(LamiKokoroScratchNative.available && runCatching { LamiKokoroJapaneseFrontend.phonemize("こんにちは") }.isSuccess) {
                 "このビルドでKokoroの読み上げを起動できません。"
             }
             model.verifyAndReadVocabulary()
@@ -26,7 +29,7 @@ internal object LamiKokoroScratchVoiceFactory {
         // Full asset hashing and native model load run on the session worker.
         // The selected voice actor must remain responsive to stop/switch events.
         val model = bundle(context)
-        check(LamiKokoroJapaneseFrontend.available) { "このビルドでKokoroの読み上げを起動できません。" }
+        check(runCatching { LamiKokoroJapaneseFrontend.phonemize("こんにちは") }.isSuccess) { "このビルドでKokoroの読み上げを起動できません。" }
         return LamiNeuralPcmVoiceEngine(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             session = LamiKokoroScratchSession(model),

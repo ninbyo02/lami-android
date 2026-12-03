@@ -42,11 +42,16 @@ internal object LocalConversationPolicy {
     fun conversationConfig(
         initialTurns: List<LocalConversationTurn> = emptyList(),
         samplerOverride: SamplerConfig? = null,
+        includeMediaInHistory: Boolean = false,
     ): ConversationConfig = ConversationConfig(
         systemInstruction = Contents.of(SYSTEM_INSTRUCTION),
         initialMessages = LocalConversationHistoryPolicy.bounded(initialTurns).map { turn ->
             when (turn.role) {
-                LocalConversationRole.USER -> Message.user(NpuImageInputPolicy.contents(turn.text, turn.imageFilePaths))
+                LocalConversationRole.USER -> Message.user(
+                    if (includeMediaInHistory) NpuImageInputPolicy.contents(turn.text, turn.imageFilePaths)
+                    else Contents.of(NpuImageInputPolicy.effectivePrompt(turn.text,
+                        hasImages = turn.imageFilePaths.isNotEmpty(), hasAudio = turn.audioFilePath != null)),
+                )
                 LocalConversationRole.MODEL -> Message.model(turn.text)
             }
         },

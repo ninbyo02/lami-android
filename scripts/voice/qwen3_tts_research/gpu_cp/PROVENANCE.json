@@ -1,0 +1,501 @@
+{
+  "source_root": "/mnt/cache/lami-qwen-next-20261116/cp-gpu",
+  "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/gpu_cp",
+  "original_sources": [
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/runner.cpp",
+      "target": "custom/runner.cpp",
+      "source_sha256": "44e12bf1385dd83c7d52d60cb8e1d09a80711b0bf1a6edfba2724a87e291743d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/predictor.cl",
+      "target": "custom/predictor.cl",
+      "source_sha256": "2bccd40bd71b084749f01ddf4446a6016c82e1ffea4d9569c2466f66624afcf0"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/predictor-mad.cl",
+      "target": "custom/predictor-mad.cl",
+      "source_sha256": "1e697c6945dbcf935fc9793f7c4d9306f99c03c718390f39b265786238b3066c"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/predictor-mad-fp16.cl",
+      "target": "custom/predictor-mad-fp16.cl",
+      "source_sha256": "342c6ae338df4a5fa2df5cff3019b680b0486a743af633c7a4f5d6acdec885f7"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/export_weights.py",
+      "target": "custom/export_weights.py",
+      "source_sha256": "490a96a67b12024256602182ae5f6a8c70e034632f1ac008f490035965e9e2ff"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/convert_fp16_weights.py",
+      "target": "custom/convert_fp16_weights.py",
+      "source_sha256": "e001c8b6f2c8251b076242e0de15bee5863c3316db23490c87611413229079ca"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/build.py",
+      "target": "custom/build.py",
+      "source_sha256": "1735c2c89af90fe9fe4399ef050b74f701777ec4d624c2230ea5619f3d0b8d18"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/cp_resident_runner.cpp",
+      "target": "litert_resident/cp_resident_runner.cpp",
+      "source_sha256": "59b0cf525f699604aeb85ad539d65ec231272d04da41cf54f7bcc2952f1ff280"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/build.py",
+      "target": "litert_resident/build.py",
+      "source_sha256": "e5329d163f441db59cd00433c2538e66b10289731fa91553c363ecc53b162e4d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_linear.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_linear.h",
+      "source_sha256": "160922376ddc838af1b5f9a599b988f81aa4a15bdf5bd36fba77f03e17b4835f"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/CMakeLists.txt",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/CMakeLists.txt",
+      "source_sha256": "2dd452ed569c60be2069891af3c2b3171ec6ba3012e33bbfeb6c8ffac33f0769"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/README.md",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/README.md",
+      "source_sha256": "da638c9410732f9eea010c1edee4640c3833cbc9e0bfd497a90aa6bbfb4b4447"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/VerifyFrameTrial.kt",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/VerifyFrameTrial.kt",
+      "source_sha256": "65b878094f842f4b073e709e20690df534c99da3ce7bd27d9e73d1a7e361f428"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/XXHASH_LICENSE.txt",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/XXHASH_LICENSE.txt",
+      "source_sha256": "242623d8bb96ff800d7c44122b0780371910f7c09380b3a2d331b73a1ff77646"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/bf16_dot_linear.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/bf16_dot_linear.h",
+      "source_sha256": "9435941f99c3cc4090805f6f2a7e82bf0272e6b59a6476780575f6661e542a72"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/bf16_dot_linear_test.cpp",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/bf16_dot_linear_test.cpp",
+      "source_sha256": "c58898b710510d8c4003fa0a2d82b2b6876d6a0d65afe2bbed1984b95ab745d5"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/bf16_dot_runtime.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/bf16_dot_runtime.h",
+      "source_sha256": "e68444641a2bd06222da5ce3f51c0118007e20af2a7d58160bae0a1453ce12ef"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/body_frame_trial.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/body_frame_trial.h",
+      "source_sha256": "31ebc5a8dcb5e467d86d7d3c8589f230b1a2735f522daf961cd2206ffdc81fbb"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/body_profile.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/body_profile.h",
+      "source_sha256": "4fe7da79eade5575012235a136427debdc49c2e38403f162a7367f0c755b5a1a"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/dual_frame_trial.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/dual_frame_trial.h",
+      "source_sha256": "4f93115a320e5ad814d97d4e851d8f6909f07a7b6932a9021a2a004847019cd8"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/frame_trial.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/frame_trial.h",
+      "source_sha256": "7c618df7f3fd778d3ada36ae227263e45daaaacac6769a8060b29f2d9ad7078f"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/ggml_quant_cache.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/ggml_quant_cache.h",
+      "source_sha256": "cf2580c6cbd5e8f257b24d6eddab671ac03962f84299063d76fdc1b81f2cfe2b"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/ggml_quant_cache_test.cpp",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/ggml_quant_cache_test.cpp",
+      "source_sha256": "7be91b24b5c37c5f44fec544d737ae3faab2d81b69f4a57916981cb067b38865"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/ggml_quant_linear.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/ggml_quant_linear.h",
+      "source_sha256": "5c1fb66b14a7ff45a4889312aa8d17cce95840dae3346d07b79032cd8e243ea3"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/ggml_quant_linear_test.cpp",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/ggml_quant_linear_test.cpp",
+      "source_sha256": "ed33629107bc3d548261a62305a8211e9cc2646dfec0fdede1098dc5e5d7ad8e"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/host_c_api.exports",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/host_c_api.exports",
+      "source_sha256": "cd6512dfbf5d0f7cac874ba1951d2e041ee7850214612dc458fbe63cc3002861"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/host_c_api.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/host_c_api.h",
+      "source_sha256": "734c89684426905a1264b1ce57640c4eb2f0e5ea223836013b9dd892116e0813"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/independent_pair.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/independent_pair.h",
+      "source_sha256": "ae7331b63a603a69fcf034563366362c31fc3d37dfa76967229205c0c2e4a5d3"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/packed_head.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/packed_head.h",
+      "source_sha256": "ed8bb83556345b89cfd1ce1d050618912bc9a4caf45ce3ee7be52844f1629b49"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/paired_q1_linear.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/paired_q1_linear.h",
+      "source_sha256": "6109c380fdfecba0cc77e7b5023f411286f0928233d2dc9029e63d5247584c89"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/runner.cpp",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/runner.cpp",
+      "source_sha256": "20d9a8ba7b152c091eec9d48a5b2a5eea221c8cabdc0f76b536654341ef845f2"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/speculative_frame.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/speculative_frame.h",
+      "source_sha256": "927d0ceb4de86ac97bcf75046408c45c014d2d8edd3ebaef4b7fd43836a89cdf"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/speculative_linear.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/speculative_linear.h",
+      "source_sha256": "8a4cfd2b70fc22cb3a4586c3e5bafafa3a65410b7d0449dc34cfae2070aa9b2f"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/test_ggml_quant_cache.py",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/test_ggml_quant_cache.py",
+      "source_sha256": "ddc354eb9076e6db1f5b6df03ca174e956d4ab7e982a3726e57d7df8a9e2d972"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/source/qwen3_tts_bf16_runner/thread_frame_trial.h",
+      "target": "bf16_body/source/qwen3_tts_bf16_runner/thread_frame_trial.h",
+      "source_sha256": "1f3edf381589654d8317715192725ab0a179ceb271323fbd5b3305024620b702"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/prepare_fixtures.py",
+      "target": "prepare_fixtures.py",
+      "source_sha256": "2ab68b7e2fd8859af021b677a6eddfa3e76b68880471a1854c5d2ade6bc87285"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/compare_replay.py",
+      "target": "compare_replay.py",
+      "source_sha256": "b60b514ae625aa88b8503f42af6915fa68ef75e48660a8826befb48ef90b11b4"
+    },
+    {
+      "source": "/home/sato/project/lami-android/LICENSE",
+      "target": "LICENSE",
+      "source_sha256": "2c3569fd98aa55d1ad8e44b302afd7c620b0bbbfdee97f391c3411593edd30e9"
+    },
+    {
+      "source": "/home/sato/llama.cpp/LICENSE",
+      "target": "licenses/GGML_LICENSE",
+      "source_sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/LICENSE",
+      "target": "licenses/EXECUTORCH_LICENSE",
+      "source_sha256": "c58707ea5d5c0ee17af7e16f1377e4d31ad1533492ab0bf9b87ebd9f718f9e7b"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/RESULTS.json",
+      "target": "evidence/RESULTS.json",
+      "source_sha256": "77bbb3ad09f048af6bf17d89bfcdee9bbbb538acb5b706f0bdb3db74be8e54df"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/fixtures/manifest.json",
+      "target": "evidence/fixtures__manifest.json",
+      "source_sha256": "cc7dc581d91ef72d3241be6a2137450bfa252501b3ae7bb128e2dc493df8b053"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/weights.json",
+      "target": "evidence/custom__weights.json",
+      "source_sha256": "0c5c487bc5a66c0242477ef425594338b8b10402e29418f326dddc782b1a0c94"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/weights-fp16-audit.json",
+      "target": "evidence/custom__weights-fp16-audit.json",
+      "source_sha256": "f3924381a67c8369efd0f079d82817cfc5c7f4528a2ed5732f523a273b2f24dd"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/build-receipt.json",
+      "target": "evidence/bf16-body__build-receipt.json",
+      "source_sha256": "fe7d8d0b2740bcdabeb720baa562dbba3cd8c1eb6d160bb11645972538570044"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/bf16-body/delivery.json",
+      "target": "evidence/bf16-body__delivery.json",
+      "source_sha256": "1b6d797a54523116ba5e85c66da68c81c661f4b3ecbb068d233294e60fe9d60e"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/host-code-parity.json",
+      "target": "evidence/litert-resident__host-code-parity.json",
+      "source_sha256": "7d8f03792bab3c8bc631270ca4e6867f101662e77174eb9528b7aec67bdb8360"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/context-after.txt",
+      "target": "evidence/litert-resident__device__context-after.txt",
+      "source_sha256": "658ff923c67fac4a974e061b89a759ee24e1dc320c77efa244b2f6a9cabb97ef"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/context-before.txt",
+      "target": "evidence/litert-resident__device__context-before.txt",
+      "source_sha256": "3c12424f441104e6362a29dae62b8c98ba7a861d9bb3a5d05ebb4c8ccc446720"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/resident-repeat.log",
+      "target": "evidence/litert-resident__device__resident-repeat.log",
+      "source_sha256": "49bf43d7ef56c36ab644c79d80a40c834cdb464289b99c7791fa62166ef34045"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/resident-repeat.parity.json",
+      "target": "evidence/litert-resident__device__resident-repeat.parity.json",
+      "source_sha256": "1a57d973aa5bef447f5a721f0686371b8e84e0e6af7198cc7ccdb22637bfe00b"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/resident.log",
+      "target": "evidence/litert-resident__device__resident.log",
+      "source_sha256": "b09312785a2833a391f6dfedfe35086959775cb260f50c0f0601244cee0bc117"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/resident.parity.json",
+      "target": "evidence/litert-resident__device__resident.parity.json",
+      "source_sha256": "14f8febc770af08a164c4b49c224e052091a475784b98d07741f2e276ce42e14"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/roundtrip.log",
+      "target": "evidence/litert-resident__device__roundtrip.log",
+      "source_sha256": "36c5d38a37a1e0ae18793d0f4f7fbd5523e5a8a5c427e43e567aff2c1f798309"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/roundtrip.parity.json",
+      "target": "evidence/litert-resident__device__roundtrip.parity.json",
+      "source_sha256": "80dc5ae9c70fee409098a660b148eebd3de3cf57f29f12d358e2c4d8f164661a"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/litert-resident/device/staged.json",
+      "target": "evidence/litert-resident__device__staged.json",
+      "source_sha256": "504e01ee18e1a6cff3c23a0fdd3ea2a21b20cbd48f073d242b8fae63cda7e4a2"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/battery-after.txt",
+      "target": "evidence/custom__device__battery-after.txt",
+      "source_sha256": "490e8050b96df417bd71e37fdc6cb645c54a0a95560be2c7442b4ed78073f993"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/battery-before.txt",
+      "target": "evidence/custom__device__battery-before.txt",
+      "source_sha256": "490e8050b96df417bd71e37fdc6cb645c54a0a95560be2c7442b4ed78073f993"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/battery-final.txt",
+      "target": "evidence/custom__device__battery-final.txt",
+      "source_sha256": "451e18ddc04ccc34c0db8d79e9e8f11582df5aff3b6c08eb8eaed3eb283a34a8"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/battery-last.txt",
+      "target": "evidence/custom__device__battery-last.txt",
+      "source_sha256": "bb45771a8a0082ec678a82e72afc6b30a5acfec9b984747432f7fd6f7b3c5c58"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/cpu-after.log",
+      "target": "evidence/custom__device__cpu-after.log",
+      "source_sha256": "cf149faf7a280aad24f224572c30d7cab4b7b96365a29b914178ffe12690d743"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/cpu-after.parity.json",
+      "target": "evidence/custom__device__cpu-after.parity.json",
+      "source_sha256": "8340db71f3ebade6fc4bbee98bb3ed709848abd16813a71f7d25896c03a0a4cc"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/cpu-before.log",
+      "target": "evidence/custom__device__cpu-before.log",
+      "source_sha256": "d0788060a4d6126eae286826be8bfa34bba38e954740b7a38477a9106c2bfadc"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/cpu-before.parity.json",
+      "target": "evidence/custom__device__cpu-before.parity.json",
+      "source_sha256": "7e1470ed3dddc88489a0681584e518f3ea1042c182176cbd90302b0374e44e26"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b1-l32.log",
+      "target": "evidence/custom__device__custom-b1-l32.log",
+      "source_sha256": "2d8edac61e1b8fa4eea973ae4b4f1770409d37c1ec836ecff3a66f6281110c0f"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b1-l32.parity.json",
+      "target": "evidence/custom__device__custom-b1-l32.parity.json",
+      "source_sha256": "a92927b7364f3de1687bb958615493498f60af1d912e391c3d2856cefe1803f4"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b1-l64.log",
+      "target": "evidence/custom__device__custom-b1-l64.log",
+      "source_sha256": "f69fa372269510c8452cf7a4854f8dce5d55984cd2be9af61a8ad6492834554b"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b1-l64.parity.json",
+      "target": "evidence/custom__device__custom-b1-l64.parity.json",
+      "source_sha256": "0e1c1c5072348af52967ed349dde0996348220c6d55edcefec079c120bd31b14"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b2-l32.log",
+      "target": "evidence/custom__device__custom-b2-l32.log",
+      "source_sha256": "145586912994b3945d40dfba00f3ec14ac5236149bcde93e0c52dd222866a945"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b2-l32.parity.json",
+      "target": "evidence/custom__device__custom-b2-l32.parity.json",
+      "source_sha256": "6c24091680db502c4c15cbe2a40028def9512c205a31c07d80c8e7e767dfc2a8"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b2-l64.log",
+      "target": "evidence/custom__device__custom-b2-l64.log",
+      "source_sha256": "590843bfb55d336562c9f2d3515fd721df71a506c855ffef148fdfcbd36c4208"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b2-l64.parity.json",
+      "target": "evidence/custom__device__custom-b2-l64.parity.json",
+      "source_sha256": "2d8b7bb9a76594455498576c944970ad4c8e2a0e5ecd1a0e05fbd7db6f3ef6c1"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-b1.log",
+      "target": "evidence/custom__device__custom-mad-b1.log",
+      "source_sha256": "cc7340580262c8ba0964858f6851cd2a8d1ca050caa5bf570a5c7dfc289bf456"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-b1.parity.json",
+      "target": "evidence/custom__device__custom-mad-b1.parity.json",
+      "source_sha256": "95519a333ca11ab7cfbc464b33ab63c30996e256c2b29c3227d4154306038224"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-b2.log",
+      "target": "evidence/custom__device__custom-mad-b2.log",
+      "source_sha256": "401d0bbcd0805402e464ec24611418711cae351307e5d30759ac9a8c491cd03d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-b2.parity.json",
+      "target": "evidence/custom__device__custom-mad-b2.parity.json",
+      "source_sha256": "534b45ccf6d7d933f87523bae9323966c651b97c036bc683d2eb8b5a796aa07b"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-fp16-b1.log",
+      "target": "evidence/custom__device__custom-mad-fp16-b1.log",
+      "source_sha256": "4b1bc87798e478d6f7259b57a93da8916a659ba71e0ff5fb0e805db60f53f81e"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-fp16-b1.parity.json",
+      "target": "evidence/custom__device__custom-mad-fp16-b1.parity.json",
+      "source_sha256": "0dfe9dcf1c8fb9bf56196c83871810c3c4519c53b929c36302fcb745c3aec508"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-fp16-b2.log",
+      "target": "evidence/custom__device__custom-mad-fp16-b2.log",
+      "source_sha256": "b7c52cfb48fca909158da4b1e9fcfdf1f5e5cffca416cde37dbf323186a4c9fe"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-fp16-b2.parity.json",
+      "target": "evidence/custom__device__custom-mad-fp16-b2.parity.json",
+      "source_sha256": "9dcf3eb74816ed902b4c246f4affa40bc47abcbe5a2d21207d7bfb1e13235096"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l16.log",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l16.log",
+      "source_sha256": "9ee91b5213ee47cab677e922762a08d6e2b1ab75bb910c9a4b7d6465516c5d6d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l16.parity.json",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l16.parity.json",
+      "source_sha256": "c8bc51822bb1139e4b1f64ecf8b8bc990f332fc1f3e1ede4a4273ff1ea48bd52"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l32.log",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l32.log",
+      "source_sha256": "7a119305025e8e98d64fde19b8d7356923278b6731e6af448add3c56c09ea3f5"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l32.parity.json",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l32.parity.json",
+      "source_sha256": "b9aca8a3e81d222a7365c2262138ed34462e9e2c4e5e3de5e70de4ce33059dd4"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l64.log",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l64.log",
+      "source_sha256": "c2ebd7fe3934b167306ba1516924bb25d372e1fe2edf3ef00d54978dfe2bacd0"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b1-l64.parity.json",
+      "target": "evidence/custom__device__custom-mad-ro-b1-l64.parity.json",
+      "source_sha256": "9345224522c192fc338a4b3fd449552807b7c2c75bfb0ce18e52ef37b2746b6c"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b2-l64.log",
+      "target": "evidence/custom__device__custom-mad-ro-b2-l64.log",
+      "source_sha256": "5ad642035e4780dddc455288b7bfd00b910ccfef0e4081d6079d9099c522f901"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-mad-ro-b2-l64.parity.json",
+      "target": "evidence/custom__device__custom-mad-ro-b2-l64.parity.json",
+      "source_sha256": "da91060b22d47641cca8e309bd13e2f31cd6e2dd2237f193f87dbd2af44d81cb"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-profile-b1-l32.log",
+      "target": "evidence/custom__device__custom-profile-b1-l32.log",
+      "source_sha256": "c259913ecb3ac47fd38aab2736580379001a3ced2fb37f5b84fe9fd33df9fc16"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-profile-b1-l32.parity.json",
+      "target": "evidence/custom__device__custom-profile-b1-l32.parity.json",
+      "source_sha256": "bb7c54f709fec4884f6e7c6e51c2d773cd622aee93ce672da357ab9a2bc1ce3d"
+    },
+    {
+      "source": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/staged.json",
+      "target": "evidence/custom__device__staged.json",
+      "source_sha256": "df4ccec05803c89f91b9c29040da453c400ed1af22ccfcbe6e6d7fb8d75c4bbd"
+    }
+  ],
+  "scope": "New research-only directory; no app/build/default files changed. Executable helpers are being made portable; native source and evidence remain byte-preserved.",
+  "portable_adaptations": [
+    {
+      "target": "custom/build.py",
+      "original_sha256": "1735c2c89af90fe9fe4399ef050b74f701777ec4d624c2230ea5619f3d0b8d18",
+      "promoted_sha256": "1fa07108e8fefce242000dc998c0cfa8be331b75d1745630040a04079f3f92ba",
+      "reason": "Explicit portable SDK, fixture or head arguments; no native arithmetic changes."
+    },
+    {
+      "target": "litert_resident/build.py",
+      "original_sha256": "e5329d163f441db59cd00433c2538e66b10289731fa91553c363ecc53b162e4d",
+      "promoted_sha256": "f158dcb9ed8088c465c9c2c76d8d621a61987625276d0dba9158c00da15584bc",
+      "reason": "Explicit portable SDK, fixture or head arguments; no native arithmetic changes."
+    },
+    {
+      "target": "prepare_fixtures.py",
+      "original_sha256": "2ab68b7e2fd8859af021b677a6eddfa3e76b68880471a1854c5d2ade6bc87285",
+      "promoted_sha256": "cec8611ee533c60fedfb7e418dbdc229136c6959ddd36cea9e4deb3c3b3d978f",
+      "reason": "Explicit portable SDK, fixture or head arguments; no native arithmetic changes."
+    },
+    {
+      "target": "compare_replay.py",
+      "original_sha256": "b60b514ae625aa88b8503f42af6915fa68ef75e48660a8826befb48ef90b11b4",
+      "promoted_sha256": "4495c306a24dbff695b63e2ac5f11af3b9c0902a27cda2c8ec7ea407a146309e",
+      "reason": "Explicit portable SDK, fixture or head arguments; no native arithmetic changes."
+    }
+  ],
+  "native_source_identity_verified": true,
+  "license_files": [
+    "LICENSE",
+    "licenses/GGML_LICENSE",
+    "licenses/EXECUTORCH_LICENSE",
+    "bf16_body/source/qwen3_tts_bf16_runner/XXHASH_LICENSE.txt"
+  ],
+  "not_modified": [
+    "Application source",
+    "Gradle/CMake production configuration",
+    "Voice defaults",
+    "Device application or preferences"
+  ]
+}

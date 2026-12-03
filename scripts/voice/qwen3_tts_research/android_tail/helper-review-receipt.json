@@ -1,0 +1,33 @@
+{
+  "review_date": "2026-11-16",
+  "passed": true,
+  "source_sha256": {
+    "run_case.py": "19065b79f953e1516b62087ac1fb77076b1cbba2f891d88338688b7ac6e06755",
+    "stage_model.py": "0ab44e4571aea591517b4db28ba73f31428302be07ace661b79c3bd10a8763ca"
+  },
+  "inspection": [
+    "run_case persists passed=false until instrumentation and retrieved report validation both succeed",
+    "Directory inventory fails on transport/run-as errors rather than treating them as an absent root",
+    "Optional continuity/overlap flags are forwarded and default measurement-only scope is explicit",
+    "stage_model verifies all app-private staging files before publishing the final selector directory",
+    "Staging cleanup is restricted to unique owned temporary paths; no saved voice preferences change"
+  ],
+  "retrieval_failure_check": {
+    "passed": true,
+    "fault": "ADB exec-out fails after successful instrumentation and discovering exactly one new report directory",
+    "observed": {
+      "instrumentation_passed": true,
+      "durable_receipt_passed": false,
+      "exception_propagated": true
+    },
+    "external_processes_run": 0,
+    "scope": "Actual run_case.main with all subprocess calls mocked; no device, APK or model writes",
+    "source_sha256": "19065b79f953e1516b62087ac1fb77076b1cbba2f891d88338688b7ac6e06755",
+    "mocked_process_calls": 10
+  },
+  "limitations": [
+    "ADB execution, Android run-as copy/rename and full instrumentation remain untested while the phone is offline."
+  ],
+  "app_or_test_source_edits": false,
+  "actual_device_commands_run": 0
+}

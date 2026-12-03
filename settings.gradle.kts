@@ -22,3 +22,5 @@ rootProject.name = "lami-android"
 include(":app")
 include(":geniex-bridge")
 include(":geniex-engine")
+include(":remo-test")
+include(":infrared")

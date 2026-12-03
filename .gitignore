@@ -90,3 +90,11 @@ __pycache__/
 # Rebuild the local Supertonic streaming overlay with the pinned source script.
 /app/libs/sherpa-onnx-1.13.6-lami-stream.aar
 /app/libs/sherpa-onnx-1.13.6-lami-stream.build.json
+
+# Local build products and private development captures
+**/build/
+**/__pycache__/
+*.pyc
+*.hprof
+.codex-attachments/
+*.so.bak*

@@ -27,7 +27,8 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
     private val lock = Any()
     private val failed = Channel<Unit>(Channel.CONFLATED)
     val failures: ReceiveChannel<Unit> get() = failed
-    private val usbDevice = if (BuildConfig.APPLICATION_ID.endsWith(".assistantprobe")) {
+    private val usbDevice = if (io.github.ninbyo02.lami.assistant.AssistantPackagePolicy.enabled(
+            BuildConfig.APPLICATION_ID, BuildConfig.DEBUG)) {
         audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).singleOrNull {
             (it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE) &&
                 it.productName.toString().contains("Jabra Evolve2 40 SE", ignoreCase = true)

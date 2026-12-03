@@ -33,8 +33,8 @@ class KokoroScratchPcmInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val path = InstrumentationRegistry.getArguments().getString("kokoroScratchBundle")
         assumeTrue("Supply a diagnostic Kokoro bundle with kokoroScratchBundle", path != null)
-        val bundle = LamiKokoroScratchBundle.read(File(checkNotNull(path)), diagnostic = true)
-        val session = LamiKokoroScratchSession(bundle)
+        val bundle = LegacyKokoroScratchBundle.read(File(checkNotNull(path)), diagnostic = true)
+        val session = LegacyKokoroScratchDiagnosticSession(bundle)
         val closed = CompletableDeferred<Unit>()
         val naturalCompletions = AtomicInteger()
         val starts = AtomicInteger()
@@ -112,7 +112,7 @@ class KokoroScratchPcmInstrumentedTest {
         val path = arguments.getString("kokoroScratchBundle")
         assumeTrue("Supply a diagnostic Kokoro bundle with kokoroScratchBundle", path != null)
         val directory = File(checkNotNull(path))
-        val bundle = LamiKokoroScratchBundle.read(directory, diagnostic = true)
+        val bundle = LegacyKokoroScratchBundle.read(directory, diagnostic = true)
         val manifest = JSONObject(directory.resolve("manifest.json").readText())
         val probe = manifest.getJSONArray("validation").getJSONObject(0)
         val ids = probe.getJSONArray("ids").let { values -> LongArray(values.length()) { values.getLong(it) } }
@@ -129,7 +129,7 @@ class KokoroScratchPcmInstrumentedTest {
         val summary = output.resolve("summary.json")
         fun save() = summary.writeText(result.toString(2))
 
-        val session = LamiKokoroScratchSession(bundle)
+        val session = LegacyKokoroScratchDiagnosticSession(bundle)
         try {
             withTimeout(600_000) {
                 assertTrue("The shared ORT 1.27.1 JNI bridge must load", LamiKokoroScratchNative.available)

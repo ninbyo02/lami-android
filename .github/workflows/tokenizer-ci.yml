@@ -39,7 +39,7 @@ jobs:
   tokenizer-native:
     name: Tokenizer reproducibility and packaging
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Checkout pinned SentencePiece

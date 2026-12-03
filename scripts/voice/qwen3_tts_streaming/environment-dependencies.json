@@ -1,0 +1,24 @@
+{
+  "recorded_at_utc": "2026-11-16T04:44:13.733828+00:00",
+  "python_executable": "/home/sato/.local/share/lami-executorch-1.4/bin/python",
+  "python_version": "3.12.3",
+  "platform": "Linux-6.14.0-34-generic-x86_64-with-glibc2.39",
+  "packages": {
+    "numpy": "2.5.3",
+    "torch": "2.14.0",
+    "executorch": "1.4.0",
+    "transformers": "4.57.3",
+    "tokenizers": "0.22.2",
+    "safetensors": "0.8.0",
+    "qwen-tts": "0.1.1"
+  },
+  "method": "importlib.metadata only; no Torch/model imports or inference",
+  "scope": "Observed PC environment metadata, not a portable dependency lockfile or a fresh-install validation.",
+  "external_service": {
+    "name": "Ollama",
+    "observed_version": "0.34.0",
+    "origin": "http://127.0.0.1:11434",
+    "model": "gemma3:4b",
+    "metadata_evidence": "llm/discovery.json"
+  }
+}

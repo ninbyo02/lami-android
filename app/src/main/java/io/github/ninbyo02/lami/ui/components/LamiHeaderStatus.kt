@@ -24,41 +24,31 @@ import io.github.ninbyo02.lami.ui.common.headerAvatarModifier
 import io.github.ninbyo02.lami.viewmodels.LamiState
 import io.github.ninbyo02.lami.viewmodels.LamiStatus
 import io.github.ninbyo02.lami.viewmodels.ModelInfo
-
-data class LamiHeaderStatusState(
-    val baseUrl: String,
-    val selectedModel: String?,
-    val lastError: String?,
-    val lamiStatus: LamiStatus,
-    val lamiState: LamiState,
-    val availableModels: List<ModelInfo>,
-    val selectedInferenceTarget: InferenceTarget = InferenceTarget.SERVER,
-    val localBaseModelDisplayName: String? = null,
-    val localInferenceEngineState: LocalInferenceEngineState = LocalInferenceEngineState.UNINITIALIZED,
-    val debugOverlayEnabled: Boolean = true,
-    val syncEpochMs: Long = 0L,
-    val statusTitleOverride: String? = null,
-)
-
-data class LamiHeaderStatusActions(
-    val onSelectModel: (String) -> Unit,
-    val onNavigateSettings: () -> Unit,
-    val onSelectInferenceTarget: (InferenceTarget) -> Unit = {},
-    val onOpenControl: () -> Unit = {},
-)
-
-data class LamiHeaderAvatarPresentation(
-    val initialAvatarSize: Dp = 64.dp,
-    val minAvatarSize: Dp = 48.dp,
-    val maxAvatarSize: Dp = 64.dp,
-    val showAvatar: Boolean = true,
-)
+import io.github.ninbyo02.lami.viewmodels.ModelInputCapabilities
 
 @Composable
 fun LamiHeaderStatus(
-    state: LamiHeaderStatusState,
-    actions: LamiHeaderStatusActions,
-    avatarPresentation: LamiHeaderAvatarPresentation = LamiHeaderAvatarPresentation(),
+    baseUrl: String,
+    selectedModel: String?,
+    lastError: String?,
+    lamiStatus: LamiStatus,
+    lamiState: LamiState,
+    availableModels: List<ModelInfo>,
+    onSelectModel: (String) -> Unit,
+    onNavigateSettings: () -> Unit,
+    selectedInferenceTarget: InferenceTarget = InferenceTarget.SERVER,
+    localBaseModelDisplayName: String? = null,
+    onSelectInferenceTarget: (InferenceTarget) -> Unit = {},
+    localInferenceAvailable: Boolean? = null,
+    localInferenceEngineState: LocalInferenceEngineState = LocalInferenceEngineState.UNINITIALIZED,
+    debugOverlayEnabled: Boolean = true,
+    syncEpochMs: Long = 0L,
+    initialAvatarSize: Dp = 64.dp,
+    minAvatarSize: Dp = 48.dp,
+    maxAvatarSize: Dp = 64.dp,
+    showAvatar: Boolean = true,
+    onOpenControl: () -> Unit = {},
+    statusTitleOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -68,33 +58,66 @@ fun LamiHeaderStatus(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (avatarPresentation.showAvatar) {
+        if (showAvatar) {
             HeaderAvatar(
-                state = state,
-                actions = actions,
-                avatarPresentation = avatarPresentation,
+                baseUrl = baseUrl,
+                selectedModel = selectedModel,
+                lastError = lastError,
+                lamiStatus = lamiStatus,
+                lamiState = lamiState,
+                availableModels = availableModels,
+                onSelectModel = onSelectModel,
+                onNavigateSettings = onNavigateSettings,
+                selectedInferenceTarget = selectedInferenceTarget,
+                onSelectInferenceTarget = onSelectInferenceTarget,
+                localInferenceAvailable = localInferenceAvailable,
+                localInferenceEngineState = localInferenceEngineState,
+                debugOverlayEnabled = debugOverlayEnabled,
+                syncEpochMs = syncEpochMs,
+                initialAvatarSize = initialAvatarSize,
+                minAvatarSize = minAvatarSize,
+                maxAvatarSize = maxAvatarSize,
+                localBaseModelDisplayName = localBaseModelDisplayName,
             )
         }
         HeaderStatusText(
-            selectedModel = state.selectedModel,
-            selectedInferenceTarget = state.selectedInferenceTarget,
-            localBaseModelDisplayName = state.localBaseModelDisplayName,
-            lamiStatus = state.lamiStatus,
-            lamiState = state.lamiState,
-            onOpenControl = actions.onOpenControl,
-            statusTitleOverride = state.statusTitleOverride,
+            selectedModel = selectedModel,
+            selectedInferenceTarget = selectedInferenceTarget,
+            localBaseModelDisplayName = localBaseModelDisplayName,
+            lamiStatus = lamiStatus,
+            lamiState = lamiState,
+            onOpenControl = onOpenControl,
+            statusTitleOverride = statusTitleOverride,
         )
     }
 }
 
 @Composable
 fun HeaderAvatar(
-    state: LamiHeaderStatusState,
-    actions: LamiHeaderStatusActions,
-    avatarPresentation: LamiHeaderAvatarPresentation = LamiHeaderAvatarPresentation(),
+    baseUrl: String,
+    selectedModel: String?,
+    lastError: String?,
+    lamiStatus: LamiStatus,
+    lamiState: LamiState,
+    availableModels: List<ModelInfo>,
+    onSelectModel: (String) -> Unit,
+    onNavigateSettings: () -> Unit,
+    selectedInferenceTarget: InferenceTarget = InferenceTarget.SERVER,
+    onSelectInferenceTarget: (InferenceTarget) -> Unit = {},
+    localInferenceAvailable: Boolean? = null,
+    localInferenceEngineState: LocalInferenceEngineState = LocalInferenceEngineState.UNINITIALIZED,
+    debugOverlayEnabled: Boolean = true,
+    syncEpochMs: Long = 0L,
+    initialAvatarSize: Dp = 64.dp,
+    minAvatarSize: Dp = 48.dp,
+    maxAvatarSize: Dp = 64.dp,
     applyHeaderAvatarModifier: Boolean = true,
     openControlRequestKey: Int = 0,
     modifier: Modifier = Modifier,
+    localBaseModelDisplayName: String? = null,
+    modelInputCapabilities: ModelInputCapabilities? = null,
+    videoCheck: VideoCheckUi? = null,
+    modelToolCheck: ModelToolCheckUi? = null,
 ) {
     val avatarModifier = if (applyHeaderAvatarModifier) {
         modifier.headerAvatarModifier()
@@ -103,10 +126,28 @@ fun HeaderAvatar(
     }
 
     LamiAvatar(
-        state = state,
-        actions = actions,
-        avatarPresentation = avatarPresentation,
+        baseUrl = baseUrl,
+        selectedModel = selectedModel,
+        lastError = lastError,
+        lamiStatus = lamiStatus,
+        lamiState = lamiState,
+        availableModels = availableModels,
+        initialAvatarSize = initialAvatarSize,
+        minAvatarSize = minAvatarSize,
+        maxAvatarSize = maxAvatarSize,
+        onSelectModel = onSelectModel,
+        onNavigateSettings = onNavigateSettings,
+        selectedInferenceTarget = selectedInferenceTarget,
+        onSelectInferenceTarget = onSelectInferenceTarget,
+        localInferenceAvailable = localInferenceAvailable,
+        localInferenceEngineState = localInferenceEngineState,
+        debugOverlayEnabled = debugOverlayEnabled,
+        syncEpochMs = syncEpochMs,
         openControlRequestKey = openControlRequestKey,
+        localBaseModelDisplayName = localBaseModelDisplayName,
+        modelInputCapabilities = modelInputCapabilities,
+        videoCheck = videoCheck,
+        modelToolCheck = modelToolCheck,
         modifier = avatarModifier
             // 上端見切れを抑えるため、アバター側で安全マージンを追加確保
             .padding(top = 3.dp),

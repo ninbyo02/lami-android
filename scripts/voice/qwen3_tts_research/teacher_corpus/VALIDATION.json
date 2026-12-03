@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "scope": "CPU-only promotion validation; historical GPU numerical evidence is retained separately",
+  "syntax_compile": true,
+  "manifest_only_counts": {
+    "train": 445,
+    "validation": 26,
+    "test": 29
+  },
+  "manifest_records_equal_to_executed_run": true,
+  "protected_texts_not_bundled": true,
+  "no_absolute_local_dependency_paths_in_source": true,
+  "all_four_artifact_paths_required": true,
+  "test_collection_argument_rejected": true,
+  "reference_sha_checked": true,
+  "restricted_reference_load_passed": true,
+  "known_metadata_allowlist": [
+    "torch.torch_version.TorchVersion"
+  ],
+  "numerical_core_ast_identical": [
+    "frontend",
+    "forced_trace",
+    "compare_tensor"
+  ],
+  "promoted_source_sha256": "0d5bdd5e93d4707960980a9dd9b134eaf571d42de4b412b508984a34588ab096",
+  "main_app_or_build_changed": false,
+  "gpu_used": false
+}

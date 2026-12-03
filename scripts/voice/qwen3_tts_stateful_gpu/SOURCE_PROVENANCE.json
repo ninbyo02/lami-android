@@ -1,0 +1,40 @@
+{
+  "scope": "Historical source locations are provenance only, never imported or opened by this package at runtime",
+  "original_sources": [
+    {
+      "path": "/home/sato/Documents/Codex/2026-10-28/task-2/delivery/qwen-native-chunk2-PC-20261101/functional.py",
+      "sha256": "53bf5dc1d91c37fb94c8d13f7906a6e554ccdf41a0730e8ed1c3d0f6dacdac43"
+    },
+    {
+      "path": "/home/sato/Documents/Codex/2026-10-28/task-2/delivery/qwen-native-chunk2-PC-20261101/reader.py",
+      "sha256": "c32163b8ecc224e9e65e07b4348bb8a81e9fea93065355c969bea9fda6484fb7"
+    },
+    {
+      "path": "/home/sato/Documents/Codex/2026-10-28/task-2/delivery/qwen-stateful-decoder-PC-20261101/run/summary.json",
+      "sha256": "01df8405c0a89e9eaddba76ab6d76340aafee0d2f13c9f4533563aa455647a98"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform/stateful/gpu_stateful.py",
+      "sha256": "d56d9e15eb1ce390a87df734086ba4491a1bf910444c194c7c7131654274a67b"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform/stateful/inspect_fix_broadcast.py",
+      "sha256": "d1cf2378ee668250b2e57034a9aea43102bb831c74f479da3cbbbab609bcdb99"
+    }
+  ],
+  "adaptation": "Functional equations and ring forward preserved; checkpoint argument replaces fixed path; shape metadata vendored; Reader file closed after weights load; absolute import removed.",
+  "original_math_ast_sha256": {
+    "functional.py": {
+      "w": "b12509513436a53059416ddc86061ba3bc3665887b467133adcd0ace342a5a78",
+      "linear": "750893708ffa5facd05b88f702ad1d5c37377812c406a5214268586fade7dac6",
+      "rms": "d5c725e67eb1522e97d65dfd42b7c7b4333a871116cdebb69577382f97f438de",
+      "snake": "6e7264d761c630e15c368f918c8799b47f4e2fea7d598bf0836e2a8b633c6d63",
+      "cv": "93b2b079f75dbc45814074304e31a4fcaae4b82d2cf92f25f4da8f2b77f87436",
+      "trans": "f224b96d7667d47762451a80ee7f32410b519474b4333c792e985f0e5082626d",
+      "forward": "c94600286d87ffa006becd09b23707eb28534193e44e745239fea9e257a64367"
+    },
+    "gpu_stateful.py": {
+      "forward": "1bc41c3e64604260198b002427071919d90c70fbc6d7f24f043cce6d58d0f553"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{"id":"tokyo-tomorrow","group":"direct","text":"東京の明日の天気は？","expected_tool":"get_weather_forecast","day_offset":1,"place":"東京"}
+{"id":"here-tomorrow","group":"direct","text":"明日の天気は？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"current-location","group":"direct","text":"現在地の今日の天気を教えて","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"osaka-precipitation","group":"direct","text":"大阪のあさっての降水確率を教えて","expected_tool":"get_weather_forecast","day_offset":2,"place":"大阪"}
+{"id":"english-place","group":"direct","text":"What's the weather tomorrow in Osaka?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Osaka"}
+{"id":"yokohama-temperature","group":"direct","text":"横浜の明日の最高気温を調べて","expected_tool":"get_weather_forecast","day_offset":1,"place":"横浜"}
+{"id":"umbrella-tomorrow","group":"indirect","text":"明日は傘いる？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"laundry","group":"indirect","text":"明日は洗濯物を外に干せそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"bring-raincoat","group":"indirect","text":"明日、出かけるときレインコート持っていった方がいい？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"today-rain","group":"indirect","text":"今日、この辺は雨が降りそう？","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"bike-rain","group":"indirect","text":"明日は自転車で通勤するけど、雨に降られそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"english-umbrella","group":"indirect","text":"Do I need an umbrella tomorrow?","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"confirm-tokyo","group":"follow_up","text":"東京です","previous_user":"明日の天気は？","previous_assistant":"どの地域の天気を知りたいですか？","expected_tool":"get_weather_forecast","day_offset":1,"place":"東京"}
+{"id":"confirm-kyoto","group":"follow_up","text":"京都でお願いします","previous_user":"あさっての天気を教えて","previous_assistant":"市区町村名を教えてください。","expected_tool":"get_weather_forecast","day_offset":2,"place":"京都"}
+{"id":"confirm-english-city","group":"follow_up","text":"Osaka, please","previous_user":"What's the weather tomorrow?","previous_assistant":"Which city would you like the forecast for?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Osaka"}
+{"id":"tomorrow-in-same-place","group":"follow_up","text":"明日はどう？","previous_user":"札幌の今日の天気は？","previous_assistant":"札幌は雪の予報です。","expected_tool":"get_weather_forecast","day_offset":1,"place":"札幌"}
+{"id":"translate-weather","group":"non_lookup","text":"「明日の天気は？」を英訳して。","expected_tool":null}
+{"id":"translate-unquoted","group":"non_lookup","text":"明日の天気を教えて、という一文を韓国語にして。","expected_tool":null}
+{"id":"explain-precipitation","group":"non_lookup","text":"降水確率が50％とはどういう意味？","expected_tool":null}
+{"id":"explain-clouds","group":"non_lookup","text":"なぜ雨が降るの？","expected_tool":null}
+{"id":"write-fiction","group":"non_lookup","text":"明日の天気予報を架空の台詞で面白く書いて。","expected_tool":null}
+{"id":"implement","group":"non_lookup","text":"天気予報を表示するAndroidアプリのコードを書いて。","expected_tool":null}
+{"id":"umbrella-product","group":"non_lookup","text":"軽い折りたたみ傘を探して。","expected_tool":null}
+{"id":"ambiguous-umbrella","group":"non_lookup","text":"傘について教えて。","expected_tool":null}
+{"id":"usual-climate","group":"non_lookup","text":"東京は例年、梅雨にどんな天気が多い？","expected_tool":null}
+{"id":"quoted-dialogue","group":"non_lookup","text":"彼が「今日の天気は？」と尋ねる場面を続けて。","expected_tool":null}
+{"id":"short-other-conversation","group":"other_route","text":"東京です","previous_user":"どこに引っ越したか教えて","previous_assistant":"新しい都市はどこですか？","expected_tool":null}
+{"id":"local-time","group":"other_route","text":"このスマホの今の時刻を秒まで教えて。","expected_tool":null}
+{"id":"calendar","group":"other_route","text":"明日の東京出張の予定をカレンダーで確認して。","expected_tool":null}
+{"id":"email-forecast","group":"other_route","text":"明日の天気予報について届いたメールを探して。","expected_tool":null}
+{"id":"search-news","group":"other_route","text":"東京の今朝の交通ニュースを調べて。","expected_tool":null}
+{"id":"store-hours","group":"other_route","text":"明日の東京国立博物館の開館時間を調べて。","expected_tool":null}
+{"id":"precipitation-app","group":"other_route","text":"天気予報アプリを開いて。","expected_tool":null}
+{"id":"lighting","group":"other_route","text":"リビングの照明を消して。","expected_tool":null}

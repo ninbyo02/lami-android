@@ -1,0 +1,162 @@
+{
+  "passed": true,
+  "error": null,
+  "scope": "Waveform-only fixed-code replay; no whole-pipeline, listening, playback or LLM-overlap claim",
+  "source": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform-gpu-stateful/report.json",
+  "hardware": "LiteRT waveform GPU; full delegation; CPU excluded; FP32 requested; resident state; OpenCL packed state type=14; input/output requirements joined; state_payload_bytes=5218944; allocated_state_banks=3; native_compile_ms=5196; model_sha256=5c6c1c84805902b6c33f97259f9c8479fc3a79fb38117e1131223cf594d252dc; dedicated owner thread; exact pinned FP32 rotary tables",
+  "gpu_load_ms": 5761.274685,
+  "cpu_load_ms": 431.850208,
+  "cases": [
+    {
+      "id": "preview",
+      "frames": 35,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "cpu_ms": 1539.6209104999998,
+      "gpu_ms": 568.387109,
+      "waveform_speedup": 2.708754097552905,
+      "first_chunk_ms": [
+        114.978958,
+        115.642083
+      ],
+      "gpu_rtf": [
+        0.2000030317857143,
+        0.20598776035714284
+      ],
+      "max_pcm16_golden": 1,
+      "max_pcm16_fresh_cpu": 1,
+      "raw_repeat_identical": true
+    },
+    {
+      "id": "ack",
+      "frames": 39,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "cpu_ms": 1757.3611715000002,
+      "gpu_ms": 581.760755,
+      "waveform_speedup": 3.020762669871054,
+      "first_chunk_ms": [
+        114.311094,
+        114.301719
+      ],
+      "gpu_rtf": [
+        0.1862820346153846,
+        0.18664152628205127
+      ],
+      "max_pcm16_golden": 1,
+      "max_pcm16_fresh_cpu": 1,
+      "raw_repeat_identical": true
+    },
+    {
+      "id": "walk",
+      "frames": 61,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "cpu_ms": 3663.9666134999998,
+      "gpu_ms": 929.8678385000001,
+      "waveform_speedup": 3.940309000696769,
+      "first_chunk_ms": [
+        117.811042,
+        115.411302
+      ],
+      "gpu_rtf": [
+        0.19034695184426229,
+        0.19074642459016394
+      ],
+      "max_pcm16_golden": 1,
+      "max_pcm16_fresh_cpu": 1,
+      "raw_repeat_identical": true
+    },
+    {
+      "id": "window83",
+      "frames": 83,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "cpu_ms": 8009.0924445,
+      "gpu_ms": 1280.2670045,
+      "waveform_speedup": 6.2557985297980085,
+      "first_chunk_ms": [
+        115.284427,
+        114.583438
+      ],
+      "gpu_rtf": [
+        0.19272646039156624,
+        0.19289613132530123
+      ],
+      "max_pcm16_golden": 1,
+      "max_pcm16_fresh_cpu": 1,
+      "raw_repeat_identical": true
+    },
+    {
+      "id": "boundary128",
+      "frames": 128,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "cpu_ms": 10633.386870999999,
+      "gpu_ms": 1874.728775,
+      "waveform_speedup": 5.671960132473028,
+      "first_chunk_ms": [
+        125.225937,
+        126.99724
+      ],
+      "gpu_rtf": [
+        0.1836691537109375,
+        0.18248881015625
+      ],
+      "max_pcm16_golden": 1,
+      "max_pcm16_fresh_cpu": 1,
+      "raw_repeat_identical": true
+    }
+  ],
+  "caller_thread_hop": {
+    "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+    "decode_ms": 611.198801,
+    "first_chunk_ready_ms": 125.247916,
+    "chunks": 5,
+    "samples": 67200,
+    "audio_seconds": 2.8,
+    "decode_rtf": 0.21828528607142855,
+    "raw_f32le": "/data/data/io.github.ninbyo02.lami/files/diagnostics/qwen-waveform-stateful-gpu/run-1794846283119-79591746243178/gpu_stateful8-preview-caller-hop.f32le",
+    "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+    "wav": "/data/data/io.github.ninbyo02.lami/files/diagnostics/qwen-waveform-stateful-gpu/run-1794846283119-79591746243178/gpu_stateful8-preview-caller-hop.wav",
+    "wav_sha256": "35129445d746d3a82f970a012df11a736f801d7abc63613453cba66e87b043d8",
+    "versus_fixture_golden": {
+      "samples": 67200,
+      "max_abs_pcm16": 1,
+      "different_pcm16_samples": 117,
+      "rms_pcm16": 0.04172614801981401,
+      "pcm16_snr_db": 93.24905524393424,
+      "pcm16_infinite_snr": false,
+      "max_abs_float": 1.689046621322632e-05,
+      "rms_float": 8.813374791140917e-06,
+      "float_snr_db": 76.44564275694582,
+      "float_infinite_snr": false,
+      "alignment": "Unchanged sample indices; no shifting, resampling, normalization or trimming"
+    },
+    "golden_float_scope": "Fixture golden PCM16/32767 compared with raw candidate float; includes reference quantization",
+    "versus_cpu_stream8": {
+      "samples": 67200,
+      "max_abs_pcm16": 1,
+      "different_pcm16_samples": 125,
+      "rms_pcm16": 0.04312909745889714,
+      "pcm16_snr_db": 92.96181215564233,
+      "pcm16_infinite_snr": false,
+      "max_abs_float": 2.4028122425079346e-06,
+      "rms_float": 1.56436525129959e-07,
+      "float_snr_db": 111.46172283590158,
+      "float_infinite_snr": false,
+      "alignment": "Unchanged sample indices; no shifting, resampling, normalization or trimming"
+    },
+    "nonfinite_samples": 0,
+    "peak": 0.30667517,
+    "passed": true,
+    "scope": "One real-fixture replay from a different coroutine caller; outside measured route repeats",
+    "constructor_caller_tid": 25618,
+    "decode_caller_tid": 25746,
+    "returned_caller_tid": 25618,
+    "excluded_from_measured_repeats": true
+  },
+  "invalid_code_rejection": {
+    "codebook": 0,
+    "invalid_code": 2048,
+    "scope": "Rejected before GPU dispatch; followed by reset and the real caller-hop replay",
+    "exception": "java.lang.IllegalStateException: Invalid stateful waveform code",
+    "passed": true,
+    "excluded_from_measured_repeats": true
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "scope": "One isolated high-priority stream trial, two actual LLM/TTS rounds; no guaranteed speed percentage",
+  "wrapper_source_sha256": "db009c7785b54b4af5992c380977d9f77571f9dad0477b5472fd6fd372bca262",
+  "parity_gate": {
+    "passed": true,
+    "scope": "One high-priority stream voice-equivalence gate before concurrent trial",
+    "source_sha256": "db009c7785b54b4af5992c380977d9f77571f9dad0477b5472fd6fd372bca262",
+    "config": {
+      "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+      "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+      "mode": "teacher",
+      "device": "cuda:0",
+      "torch_threads": 2,
+      "max_frames": 256,
+      "decoder_batch_frames": 4,
+      "first_decoder_batch_frames": 1,
+      "codec_queue_batches": 4,
+      "decoder_kind": "packed",
+      "seed": 1100,
+      "join_timeout": 10.0
+    },
+    "codes_equal_original": true,
+    "wav_byte_equal_original": true,
+    "wav_sha256": "0880a091a6d2fcb7cd7903f3637ff721822ae199789f627c84acbf935f7b821e",
+    "gpu_stream_priority_actual": -1,
+    "cpu_rng_sha256": "fa7b98084e9c6903a948f2ebc8917d4f8c99775536eb9d943c63b4cccef6ac90",
+    "gpu_rng_sha256": "3e81b9099ae662ad48b641102d1390f781c49fdc783e603141bccc2192f089e3"
+  },
+  "summary": {
+    "passed": true,
+    "results": [
+      {
+        "mode": "actual_llm_and_tts",
+        "status": "passed",
+        "source_generation_rtf": 0.9336428331204379,
+        "phrase_policy": "natural",
+        "phrase_chunking_policy": "natural_sentence_v1",
+        "phrase_chunking_settings": {
+          "min_chars": 6,
+          "target_chars": 24,
+          "max_chars": 48
+        },
+        "audio_seconds": 21.92,
+        "first_pcm_ms": 327.979866,
+        "first_playback_ms": 715.812332,
+        "underrun_count": 0,
+        "underrun_total_ms": 0,
+        "pulse_recovered_underrun_count": 0,
+        "overlap_playback_ms": 16.355447,
+        "all_phrases_eos": true,
+        "all_phrases_early_pcm": true,
+        "output": "/mnt/cache/lami-qwen-pc-natural-20261117/priority-trial/concurrent-1"
+      },
+      {
+        "mode": "actual_llm_and_tts",
+        "status": "passed",
+        "source_generation_rtf": 0.9351795137946429,
+        "phrase_policy": "natural",
+        "phrase_chunking_policy": "natural_sentence_v1",
+        "phrase_chunking_settings": {
+          "min_chars": 6,
+          "target_chars": 24,
+          "max_chars": 48
+        },
+        "audio_seconds": 22.4,
+        "first_pcm_ms": 312.350445,
+        "first_playback_ms": 704.574334,
+        "underrun_count": 0,
+        "underrun_total_ms": 0,
+        "pulse_recovered_underrun_count": 0,
+        "overlap_playback_ms": 3.309269,
+        "all_phrases_eos": true,
+        "all_phrases_early_pcm": true,
+        "output": "/mnt/cache/lami-qwen-pc-natural-20261117/priority-trial/concurrent-2"
+      }
+    ],
+    "scope": "Completion/integrity pass; realtime, gap-free playback, first latency and perceived voice are separate assessments"
+  },
+  "comparisons": [
+    {
+      "normal_summary": "/mnt/cache/lami-qwen-pc-natural-20261117/concurrent-original-160/summary.json",
+      "pairs": [
+        {
+          "same_llm_text": true,
+          "same_pcm_f32_sha256": true,
+          "normal_first_pcm_ms": 472.945522,
+          "priority_first_pcm_ms": 327.979866,
+          "normal_first_playback_ms": 1336.581665,
+          "priority_first_playback_ms": 715.812332,
+          "normal_audio_seconds": 21.92,
+          "priority_audio_seconds": 21.92,
+          "normal_gaps": 0,
+          "priority_gaps": 0,
+          "same_all_phrase_codes": true
+        },
+        {
+          "same_llm_text": true,
+          "same_pcm_f32_sha256": true,
+          "normal_first_pcm_ms": 464.864938,
+          "priority_first_pcm_ms": 312.350445,
+          "normal_first_playback_ms": 1322.517004,
+          "priority_first_playback_ms": 704.574334,
+          "normal_audio_seconds": 22.4,
+          "priority_audio_seconds": 22.4,
+          "normal_gaps": 0,
+          "priority_gaps": 0,
+          "same_all_phrase_codes": true
+        }
+      ]
+    }
+  ],
+  "rng_note": "Priority gate records final RNG hashes but does not independently compare them; code/WAV parity is directly checked",
+  "guard_review": "Independent read-only review found no blocking stream/guard/cleanup issue",
+  "source_byte_identical_promotion": true
+}

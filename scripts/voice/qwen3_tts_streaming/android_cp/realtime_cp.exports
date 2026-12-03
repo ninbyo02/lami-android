@@ -1,0 +1,4 @@
+{
+  global: Java_io_github_ninbyo02_lami_tts_LamiQwenRealtimePredictorStage_*;
+  local: *;
+};

@@ -1,0 +1,192 @@
+package io.github.ninbyo02.lami.tts
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SpeechQualityStoreTest {
+    private val fingerprint = "f".repeat(64)
+    private fun store() = SpeechQualityStore(Files.createTempDirectory("speech-quality-test").toFile()).also {
+        it.update { state -> state.fingerprint = fingerprint }
+    }
+    private fun task(n: Int = 0, created: Long = System.currentTimeMillis()) = SpeechQualityTask(
+        speechQualityHash("case:$n"), fingerprint, "検査項目$n", "てすと", 5, true, null,
+        "${speechQualityHash("case:$n")}.pcm", "context:$n", created)
+
+    @Test fun queueSurvivesRestartAndStaleOwnerCannotCommitAfterReclaim() {
+        val first = store(); first.enqueue(task(), FloatArray(4_800) { .1f })
+        val reopened = SpeechQualityStore(first.directory)
+        val claim = reopened.claim("old", now = 1000)!!
+        assertNull(first.claim("other", now = 1001))
+        val reclaimed = first.claim("new", now = 122_000)!!
+        reopened.finish(claim, "verified", "古い実行")
+        assertEquals(1, first.read().tasks.size)
+        first.finish(reclaimed, "verified", "新しい実行")
+        assertEquals(1, reopened.read().checked)
+        assertTrue(reopened.read().tasks.isEmpty())
+        assertTrue(first.audioDirectory.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun retentionCapacityAndDailyQuotaAreBounded() {
+        val store = store()
+        repeat(60) { store.enqueue(task(it), FloatArray(2_500) { .1f }) }
+        assertEquals(60, store.read().tasks.size)
+        assertTrue(store.audioDirectory.listFiles().orEmpty().sumOf(File::length) <= SpeechQualityPolicy.MAX_AUDIO_BYTES)
+        val one = store.claim("one", dailyLimit = 1)!!
+        store.finish(one, "verified", "検査済み")
+        assertNull(store.claim("two", dailyLimit = 1))
+        assertNotNull(store.claim("manual", dailyLimit = Int.MAX_VALUE))
+        store.enqueue(task(100, System.currentTimeMillis() - SpeechQualityPolicy.RETENTION_MS - 1), FloatArray(2_500))
+        assertTrue(store.read().tasks.any { it.id == task(100).id && it.pcm == null })
+    }
+
+    @Test fun disableModelChangeAndCorruptionFailClosed() {
+        val store = store(); store.enqueue(task(), FloatArray(2_500))
+        val claim = store.claim("worker")!!
+        store.update { it.enabled = false }
+        store.finish(claim, "verified", "未適用")
+        assertEquals(0, store.read().checked)
+        assertNull(store.claim("disabled"))
+        store.update { it.enabled = true; it.fingerprint = "new-model" }
+        store.finish(claim, "verified", "別モデル")
+        assertEquals(0, store.read().checked)
+        store.directory.resolve("state.json").writeText("{broken")
+        assertFalse(store.read().enabled)
+        assertNull(store.claim("corrupt"))
+    }
+
+    @Test fun uncertainRecognitionDoesNotRevokeButRepeatedKnownMismatchesDo() {
+        val store = store()
+        val rule = SpeechQualityRule("auto", fingerprint, "描写", "描写", SpeechQualityProfile("びょうしゃ", 7), "auto", 1)
+        store.update { it.rules += rule }
+        repeat(3) { index ->
+            val item = task(index).copy(pcm = null, appliedRule = rule.id)
+            store.enqueue(item)
+            val owned = store.claim("worker-$index")!!
+            store.finish(owned, if (index == 0) "uncertain" else "mismatch", "照合結果")
+            if (index < 2) assertTrue(store.read().rules.single().active)
+        }
+        assertFalse(store.read().rules.single().active)
+        assertEquals(1, store.read().rollbacks)
+    }
+
+    @Test fun allOccurrencesStayQueuedAndCapacityFailureDoesNotEvictOldWork() {
+        val store = store()
+        store.enqueue(task(), FloatArray(2_500))
+        store.enqueue(task(1).copy(source = task().source), FloatArray(2_500))
+        assertEquals(2, store.read().tasks.size)
+        store.update { state ->
+            state.tasks.clear()
+            state.tasks += (0 until SpeechQualityPolicy.MAX_TASKS).map { task(it).copy(pcm = null) }
+        }
+        assertFalse(store.enqueue(task(99_999)))
+        assertEquals(SpeechQualityPolicy.MAX_TASKS, store.read().tasks.size)
+        assertTrue(store.read().tasks.any { it.id == task().id })
+        assertEquals(1, store.read().notRecorded)
+        assertTrue(store.read().lastError.isNotBlank())
+    }
+
+    @Test fun explicitReadingsSurviveModelChangesButAutomaticProfilesMustBeRechecked() {
+        val store = store()
+        val id = store.addUserReading("描写", "びょうしゃ")
+        store.update { it.rules += SpeechQualityRule("old-auto", fingerprint, "科学", "科学", SpeechQualityProfile("かがく", 7), "auto", 1) }
+        val next = store.adoptFingerprint("next")
+        assertEquals("next", next.rules.single { it.id == id }.fingerprint)
+        val snapshot = SpeechQualitySnapshot(next.fingerprint, next.rules)
+        val source = LamiSupertonicJapaneseText.split("描写").single()
+        assertEquals("びょうしゃ", snapshot.decision(source, LamiSupertonicJapaneseText.nativeInput(source))?.nativeText)
+        assertNull(snapshot.decision("科学", "科学"))
+    }
+
+    @Test fun undoTombstonesDoNotExhaustManualDictionaryAndAtomicBackupRecovers() {
+        val store = store()
+        repeat(SpeechQualityPolicy.MAX_RULES + 2) { store.revoke(store.addUserReading("描写", "びょうしゃ")) }
+        val id = store.addUserReading("描写", "びょうしゃ")
+        assertTrue(store.read().rules.any { it.id == id && it.active })
+        val base = store.directory.resolve("state.json")
+        check(base.renameTo(store.directory.resolve("state.json.bak")))
+        assertTrue(SpeechQualityStore(store.directory).read().rules.any { it.id == id && it.active })
+    }
+    @Test fun stagedAudioCannotBeInspectedUntilPlaybackCompletesAndCrashRecoveryExcludesIt() {
+        val store = store()
+        val staged = task().copy(captureId = "reply", confirmed = false)
+        store.enqueue(staged, FloatArray(2_500))
+        assertNull(store.claim("too-soon"))
+        store.finishCapture("reply", true)
+        assertNotNull(store.claim("played"))
+        assertEquals(1, store.read().recorded)
+        val abandoned = task(1).copy(captureId = "abandoned", confirmed = false)
+        store.enqueue(abandoned, FloatArray(2_500))
+        SpeechQualityStore(store.directory).discardUnfinishedCaptures()
+        assertFalse(store.read().tasks.any { it.id == abandoned.id })
+        assertEquals(1, store.read().cancelled)
+    }
+
+    @Test fun audioDeletionAndExpiryKeepTheWholePendingTextAndItsCoverageStatus() {
+        val store = store()
+        val item = task().copy(captureId = "reply")
+        store.enqueue(item, FloatArray(24_000 * 8) { .1f })
+        assertTrue(store.read().tasks.single().pcm != null)
+        assertEquals(24_000 * 8, SpeechQualityAudio.read(store.audioDirectory.resolve(item.pcm!!)).size)
+        store.clearAudio()
+        assertEquals(item.source, store.read().tasks.single().source)
+        assertNull(store.read().tasks.single().pcm)
+        assertEquals(1, store.read().audioUnavailable)
+        val claimed = store.claim("replay")!!
+        store.finish(claimed, "verified", "再合成の一致")
+        assertEquals(0, store.read().originalChecked)
+        assertEquals(1, store.read().replayChecked)
+    }
+
+    @Test fun retryGoesToTheBackAndModelChangesDoNotEraseUninspectedRecordings() {
+        val store = store()
+        store.enqueue(task().copy(captureId = "first", evidenceFingerprint = fingerprint), FloatArray(2_500))
+        store.enqueue(task(1).copy(captureId = "second"), FloatArray(2_500))
+        store.finish(store.claim("first-try")!!, "retry", "候補の続き")
+        assertEquals(task(1).id, store.claim("second-try")!!.id)
+        val changed = store.adoptFingerprint("new-fingerprint")
+        assertEquals(2, changed.tasks.size)
+        assertTrue(changed.tasks.all { it.fingerprint == "new-fingerprint" })
+        assertEquals(fingerprint, changed.tasks.first { it.id == task().id }.evidenceFingerprint)
+    }
+
+    @Test fun legacyQueueMigratesToConfirmedWithoutLosingAudio() {
+        val store = store(); store.enqueue(task(), FloatArray(2_500))
+        val file = store.directory.resolve("state.json")
+        file.writeText(file.readText().replace("\"version\":2", "\"version\":1").replace("\"confirmed\":true", "\"confirmed\":false"))
+        val reopened = SpeechQualityStore(store.directory)
+        assertEquals(2, reopened.read().version)
+        assertTrue(reopened.read().tasks.single().confirmed)
+        reopened.finish(reopened.claim("migrated")!!, "verified", "旧版の実音声")
+        assertEquals(1, reopened.read().originalChecked)
+        assertEquals(0, reopened.read().replayChecked)
+    }
+
+    @Test fun confirmedPlaybackClippingRollsBackOnlyAutomaticRules() {
+        val store = store()
+        store.update { it.rules += SpeechQualityRule("auto", fingerprint, "科学", "科学", SpeechQualityProfile("かがく", 7), "auto", 1) }
+        val item = task().copy(captureId = "reply", confirmed = false, appliedRule = "auto", clipped = true)
+        store.enqueue(item, FloatArray(2_500))
+        assertTrue(store.read().rules.single().active)
+        store.finishCapture("reply", true)
+        assertFalse(store.read().rules.single().active)
+    }
+
+    @Test fun unfinishedAtomicAudioFilesDoNotLeakAndCommittedBackupsRecover() {
+        val store = store(); store.enqueue(task(), FloatArray(2_500) { .1f })
+        val file = store.audioDirectory.resolve(task().pcm!!)
+        check(file.renameTo(File(file.path + ".bak")))
+        store.audioDirectory.resolve("orphan.pcm.new").writeBytes(ByteArray(100))
+        store.update { store.prune(it) }
+        assertEquals(2_500, SpeechQualityAudio.read(file).size)
+        assertFalse(store.audioDirectory.resolve("orphan.pcm.new").exists())
+        assertNotNull(store.read().tasks.single().pcm)
+    }
+
+}

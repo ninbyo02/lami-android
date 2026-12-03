@@ -1,40 +1,47 @@
 package io.github.ninbyo02.lami.tts
 
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
  * Bridges synchronous sherpa JNI callbacks to a suspending PCM consumer. The
- * single waiting chunk bounds memory and applies backpressure to native decoding.
- * Cancellation discards callbacks but waits for JNI to finish before returning.
+ * first chunk is handed off before decoding resumes. Subsequent chunks can be
+ * decoded while the consumer resamples the current chunk, with one queued chunk.
+ * Cancellation discards callbacks and waits for JNI to finish before returning.
  */
 internal suspend fun <T> streamSupertonicNativePcm(
     nativeDispatcher: CoroutineDispatcher,
     generate: suspend (callback: (FloatArray) -> Unit) -> T,
     consume: suspend (FloatArray) -> Unit,
 ): T = coroutineScope {
-    data class Chunk(val samples: FloatArray, val consumed: CompletableDeferred<Unit>)
-    val chunks = Channel<Chunk>(capacity = 1, onUndeliveredElement = { it.consumed.cancel() })
+    data class Chunk(val samples: FloatArray, val firstHandoff: CompletableDeferred<Unit>?)
+    val chunks = Channel<Chunk>(capacity = 1, onUndeliveredElement = { it.firstHandoff?.cancel() })
     val producer = async(nativeDispatcher) {
+        var first = true
         try {
             generate { samples ->
-                if (samples.isNotEmpty()) {
+                if (samples.isNotEmpty() && isActive) {
                     // JNI owns the callback array only until return. Never throw
                     // through JNI, including when cancellation closes the channel.
                     runCatching {
-                        val chunk = Chunk(samples.copyOf(), CompletableDeferred())
-                        runBlocking {
-                            chunks.send(chunk)
-                            // The consumer acknowledges after its suspending emit.
-                            // Its first emit waits for AudioTrack.start, so native
-                            // decoding cannot finish before the first audio starts.
-                            chunk.consumed.await()
+                        val handoff = if (first) CompletableDeferred<Unit>() else null
+                        val chunk = Chunk(samples.copyOf(), handoff)
+                        first = false
+                        if (handoff != null) {
+                            runBlocking {
+                                chunks.send(chunk)
+                                // The audition's first emit waits for AudioTrack.start.
+                                handoff.await()
+                            }
+                        } else if (!chunks.trySend(chunk).isSuccess) {
+                            runBlocking { chunks.send(chunk) }
                         }
                     }
                 }
@@ -48,7 +55,7 @@ internal suspend fun <T> streamSupertonicNativePcm(
             try {
                 consume(chunk.samples)
             } finally {
-                chunk.consumed.complete(Unit)
+                chunk.firstHandoff?.complete(Unit)
             }
         }
         producer.await()

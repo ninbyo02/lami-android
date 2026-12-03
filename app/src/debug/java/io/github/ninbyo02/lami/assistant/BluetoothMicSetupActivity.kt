@@ -35,7 +35,7 @@ class BluetoothMicSetupActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!packageName.endsWith(".assistantprobe")) {
+        if (!AssistantPackagePolicy.enabled(packageName, io.github.ninbyo02.lami.BuildConfig.DEBUG)) {
             finish()
             return
         }

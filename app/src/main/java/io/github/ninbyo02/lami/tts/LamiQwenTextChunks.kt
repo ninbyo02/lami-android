@@ -15,45 +15,77 @@ internal object LamiQwenTextChunks {
     fun audioReserve(text: String): Int = maxOf(MINIMUM_AUDIO_FRAMES,
         text.codePointCount(0, text.length) * AUDIO_FRAMES_PER_CODE_POINT + EOS_MARGIN_FRAMES)
 
+    fun paragraphs(text: String): List<String> =
+        if ("\n\n" in text) text.split("\n\n").map(String::trim).filter(String::isNotEmpty) else listOf(text)
+
     /**
      * Only short candidates reach the real tokenizer, whose own input limit is
      * 4096 UTF-16 units. Each successful piece is measured independently: BPE
      * token counts need not be monotonic as a candidate becomes longer.
      * Whitespace remains in the plan so concatenation exactly restores input.
      */
-    suspend fun split(text: String, capacity: Int, prefillSize: (String) -> Int): List<String> {
+    suspend fun split(
+        text: String,
+        capacity: Int,
+        maxAudioFrames: Int = capacity,
+        prefillSize: (String) -> Int,
+    ): List<String> {
         require(capacity >= MINIMUM_AUDIO_FRAMES + 16) { "Qwen cache is too small for speech" }
+        require(maxAudioFrames >= MINIMUM_AUDIO_FRAMES) { "Qwen frame budget is too small for speech" }
         require(!text.contains("<|")) { "Special-token syntax is not spoken text" }
         if (text.isEmpty()) return emptyList()
+        val maxCodePoints = minOf(MAX_CODE_POINTS, (maxAudioFrames - EOS_MARGIN_FRAMES) / AUDIO_FRAMES_PER_CODE_POINT)
+        val context = currentCoroutineContext()
+        context.ensureActive()
         val boundaries = characterBoundaries(text)
         val chunks = mutableListOf<String>()
         var startIndex = 0
         while (startIndex < boundaries.lastIndex) {
-            currentCoroutineContext().ensureActive()
+            context.ensureActive()
             val start = boundaries[startIndex]
-            val fitting = mutableListOf<Int>()
-            var next = startIndex + 1
-            while (next <= boundaries.lastIndex &&
-                text.codePointCount(start, boundaries[next]) <= MAX_CODE_POINTS) {
-                currentCoroutineContext().ensureActive()
-                val candidate = text.substring(start, boundaries[next])
-                if (candidate.isBlank() || prefillSize(candidate) + audioReserve(candidate) <= capacity) fitting += next
-                next++
+            var lastCandidate = startIndex
+            var points = 0
+            while (lastCandidate < boundaries.lastIndex) {
+                points += text.codePointCount(boundaries[lastCandidate], boundaries[lastCandidate + 1])
+                if (points > maxCodePoints) break
+                lastCandidate++
             }
-            require(fitting.isNotEmpty()) { "A Qwen speech character does not fit the text/audio cache budget" }
-            val furthest = fitting.last()
-            val endIndex = if (boundaries[furthest] == text.length) furthest else {
-                fitting.lastOrNull { boundaryPriority(text, start, boundaries[it]) == 2 }
-                    ?: fitting.lastOrNull { boundaryPriority(text, start, boundaries[it]) == 1 }
-                    ?: furthest
+
+            fun fits(index: Int): Boolean {
+                context.ensureActive()
+                val candidate = text.substring(start, boundaries[index])
+                return candidate.isBlank() || prefillSize(candidate) + audioReserve(candidate) <= capacity
             }
+
+            // A complete remainder wins regardless of punctuation. Otherwise try every boundary
+            // in preference order until one fits; rejection cannot rule out any other prefix.
+            var endIndex = startIndex
+            if (lastCandidate == boundaries.lastIndex && fits(lastCandidate)) {
+                endIndex = lastCandidate
+            } else {
+                val candidateCount = minOf(lastCandidate, boundaries.lastIndex - 1) - startIndex
+                val priorities = IntArray(candidateCount) { offset ->
+                    boundaryPriority(text, start, boundaries[startIndex + 1 + offset])
+                }
+                choose@ for (priority in 2 downTo 0) {
+                    for (offset in priorities.lastIndex downTo 0) {
+                        val index = startIndex + 1 + offset
+                        if (priorities[offset] == priority && fits(index)) {
+                            endIndex = index
+                            break@choose
+                        }
+                    }
+                }
+            }
+            context.ensureActive()
+            require(endIndex > startIndex) { "A Qwen speech character does not fit the text/audio cache budget" }
             chunks += text.substring(start, boundaries[endIndex])
             startIndex = endIndex
         }
         return chunks
     }
 
-    private fun boundaryPriority(text: String, start: Int, end: Int): Int {
+    internal fun boundaryPriority(text: String, start: Int, end: Int): Int {
         var cursor = end
         val whitespaceBoundary = Character.isWhitespace(text.codePointBefore(end))
         while (cursor > start) {
@@ -72,7 +104,7 @@ internal object LamiQwenTextChunks {
         return if (whitespaceBoundary) 1 else 0
     }
 
-    private fun characterBoundaries(text: String): List<Int> {
+    internal fun characterBoundaries(text: String): List<Int> {
         val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
         iterator.setText(text)
         val result = mutableListOf(0)

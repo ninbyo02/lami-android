@@ -33,6 +33,9 @@ jobs:
     name: Standard debug verification
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Keep generated BuildConfig metadata stable across tests, lint and APK assembly.
+      GITHUB_EVENT_NUMBER: ${{ github.event_name == 'pull_request' && github.event.number || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -104,10 +107,10 @@ jobs:
           -v
 
       - name: Run standard debug unit tests
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
 
       - name: Run standard debug lint (non-NPU clean checkout)
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
 
       - name: Verify SDK-free Rust and JNI lifecycle
         run: |
@@ -116,7 +119,7 @@ jobs:
           python3 scripts/check_resident_cp_jni.py
 
       - name: Assemble standard debug smoke and GenieX companion APKs
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug :geniex-engine:assembleDebug --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug :geniex-engine:assembleDebug --stacktrace
 
       - name: Document standard debug native coverage
         run: |
@@ -182,19 +185,20 @@ jobs:
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
-            "build-tools;36.0.0"
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
 
       - name: Make Gradle executable
         run: chmod +x gradlew
 
       - name: Run standard release unit tests
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardReleaseUnitTest --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardReleaseUnitTest --stacktrace
 
       - name: Run standard release lint
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:lintStandardRelease --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:lintStandardRelease --stacktrace
 
       - name: Build standard release APK and AAB
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:assembleStandardRelease :app:bundleStandardRelease --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:assembleStandardRelease :app:bundleStandardRelease --stacktrace
 
       - name: Verify and inventory release artifacts
         run: |

@@ -9,11 +9,16 @@ class AssistantPackagePolicyTest {
         assertTrue(AssistantPackagePolicy.enabled("io.github.ninbyo02.lami.assistantprobe", true))
     }
 
-    @Test fun ordinaryAndOtherDiagnosticPackagesStayExcluded() {
-        for (name in listOf("io.github.ninbyo02.lami", "other.voiceintegrationtrial",
+    @Test fun otherDiagnosticPackagesStayExcluded() {
+        for (name in listOf("other.voiceintegrationtrial",
                 "io.github.ninbyo02.lami.pcmhybridfixedprobe", "io.github.ninbyo02.lami.npuvalidation")) {
             assertFalse(name, AssistantPackagePolicy.enabled(name, true))
         }
+    }
+
+    @Test fun ordinaryPackageSupportsIntegratedAssistantInDebugAndRelease() {
+        assertTrue(AssistantPackagePolicy.enabled("io.github.ninbyo02.lami", true))
+        assertTrue(AssistantPackagePolicy.enabled("io.github.ninbyo02.lami", false))
     }
 
     @Test fun releaseBuildCannotEnableHeadsetExperiment() {

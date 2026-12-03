@@ -1,0 +1,14 @@
+{
+  "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+  "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+  "device": "cuda:0",
+  "torch_threads": 2,
+  "max_frames": 256,
+  "decoder_batch_frames": 2,
+  "first_decoder_batch_frames": 1,
+  "codec_queue_batches": 4,
+  "decoder_kind": "packed",
+  "seed": 42,
+  "join_timeout": 10.0,
+  "mode": "teacher"
+}

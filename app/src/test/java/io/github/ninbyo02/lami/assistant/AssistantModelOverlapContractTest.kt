@@ -8,15 +8,16 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantModelOverlapContractTest {
-    @Test fun productionStartsOnlyModelPreparationBeforeWaitingForUnchangedChatSplash() {
+    @Test fun integratedCaptureWaitsForResumedChatAndPlaybackCleanup() {
         val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
-        val body = main.substringAfter("private fun startAssistantRecognition(").substringBefore("private fun pulseAssistantReady")
-        assertTrue(body.indexOf("assistantRecognizer.prepareModel()") < body.indexOf("lifecycle.withResumed"))
-        assertTrue(body.indexOf("snapshotFlow { chatEntryReadyVersion") < body.indexOf("assistantRecognizer.listenOnce"))
-        assertTrue(body.indexOf("AssistantVoiceEvents.prepareCapture()") < body.indexOf("assistantRecognizer.listenOnce"))
-        assertTrue(body.contains("preparation = preparation"))
+        assertTrue(main.contains("Lifecycle.State.RESUMED"))
+        assertTrue(main.contains("IntegratedAssistantRequests.markDestinationReady(request.id, destination.id)"))
         assertTrue(main.contains("StartupBackendSplash("))
         assertTrue(main.contains("onFinished = { showStartupSplash = false }"))
+        val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
+        assertTrue(capture.contains("requests.captureDestinationId == destinationId"))
+        assertTrue(capture.indexOf("if (!resumed) return@LaunchedEffect") < capture.indexOf("val owned = IntegratedAssistantRequests.claim"))
+        assertTrue(capture.indexOf("latestPrepareCapture()") < capture.indexOf("val result = captureOnce("))
     }
     @Test fun modelFactoryHasNoInputRouteRecorderOrRecognitionAndReleasesItsProbeSession() {
         val source = File("src/main/java/io/github/ninbyo02/lami/asr/LamiAssistantRecognizer.kt").readText()
@@ -27,13 +28,14 @@ class AssistantModelOverlapContractTest {
         assertFalse(owner.contains("recordUtterance()"))
         assertTrue(source.indexOf("beforeCapture()") < source.indexOf("recognize(controller, bluetooth)"))
     }
-    @Test fun activityMemoryAndDestructionInvalidateModelsWithoutChangingStartupOrCue() {
+    @Test fun activityStopCancelsCaptureAndTheAudioRouteIsAlwaysReleased() {
         val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
-        assertTrue(main.contains("assistantRecognizer.releasePreparedModel()"))
-        assertTrue(main.contains("assistantRecognizer.close()"))
-        assertTrue(main.contains("AssistantListeningCue(voice,"))
-        val cue = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantListeningCue.kt").readText()
-        assertTrue(cue.contains("どうしましたか。")); assertTrue(cue.contains("finished.await()"))
+        assertTrue(main.contains("IntegratedAssistantRequests.cancelLatest()"))
+        assertTrue(main.contains("heldEngineLifecycleBridge.onTrimMemory"))
+        val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
+        assertTrue(capture.contains("onDispose"))
+        assertTrue(capture.contains("IntegratedAssistantRequests::cancelIfInFlight"))
+        assertTrue(capture.contains("route.close()"))
     }
     @Test fun readyModelCannotStartCaptureBeforeSplashCleanupAndCueComplete() = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))

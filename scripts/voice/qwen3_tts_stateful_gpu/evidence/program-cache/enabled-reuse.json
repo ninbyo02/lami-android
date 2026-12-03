@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "passed": true,
+  "process_id": 31056,
+  "device": "NX733J",
+  "soc": "SM8750",
+  "build_fingerprint": "nubia\/PQ84A02-UN\/PQ84A02:16\/BQ2A.250705.001-BP2A.250605.031.A3\/20260428.185352:user\/release-keys",
+  "sdk": 36,
+  "cache_requested": true,
+  "trial_key": "stateful-cache-ab-root-v1",
+  "cache_directory": "\/data\/data\/io.github.ninbyo02.lami\/cache\/diagnostics\/qwen-waveform-gpu-cache\/stateful-cache-ab-root-v1",
+  "diagnostic_litert_verbose_logging": true,
+  "manifest_sha256": "98a558c7814f3570812805eb5c60e0026ba55ba7231f39e172365a8f4b248cf6",
+  "fixture_id": "preview",
+  "scope": "One GPU constructor and real35frame replay per process; no generation or playback",
+  "timing_scope": "GPU runtime\/artifact verification, model open and decode; Activity\/fixture setup excluded",
+  "os_page_cache_flushed": false,
+  "driver_cache_cleared": false,
+  "cache_hit_scope": "File presence is not a confirmed hit; retain LiteRT delegate load\/flush logs",
+  "foreground_scope": "Synthetic plain debug Activity only; the Activity does not load chat UI, history, settings or models",
+  "foreground_before": {
+    "class": "io.github.ninbyo02.lami.tts.LamiQwenForegroundBenchmarkActivity",
+    "resumed": true,
+    "window_focused": true,
+    "finishing": false
+  },
+  "scheduler_before": {
+    "thread_id": 31071,
+    "process_cpuset": "\/top-app",
+    "thread_cpuset": "\/top-app",
+    "cpus_allowed_list": "0-7"
+  },
+  "cache_before": {
+    "exists": true,
+    "file_count": 2,
+    "bytes": 668360,
+    "files": [
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/.lock",
+        "bytes": 0
+      },
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+        "bytes": 668360
+      }
+    ]
+  },
+  "runtime_verification_ms": 6.409323,
+  "gpu_constructor_ms": 2067.922343,
+  "verification_and_open_ms": 2074.344374,
+  "hardware": "LiteRT waveform GPU; full delegation; CPU excluded; FP32 requested; resident state; OpenCL packed state type=14; input\/output requirements joined; state_payload_bytes=5218944; allocated_state_banks=3; native_compile_ms=1797; native_environment_ms=1; native_model_load_ms=19; native_buffer_allocation_ms=11; native_open_ms=1830; program_cache=requested; program_cache_key=fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6; cache_hit=unobserved; diagnostic_cache_logging=verbose; compile_scope=graph_prepare+GPU_compile+weight_upload; model_sha256=5c6c1c84805902b6c33f97259f9c8479fc3a79fb38117e1131223cf594d252dc; artifact_verify_ms=234; dedicated owner thread; exact pinned FP32 rotary tables",
+  "program_cache_evidence": "program_cache=requested; cache_hit=unobserved; before=CacheSnapshot(directory=\/data\/data\/io.github.ninbyo02.lami\/cache\/diagnostics\/qwen-waveform-gpu-cache\/stateful-cache-ab-root-v1\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, key=fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, files=1, totalBytes=668360, compiledProgramBytes=668360); after_open=CacheSnapshot(directory=\/data\/data\/io.github.ninbyo02.lami\/cache\/diagnostics\/qwen-waveform-gpu-cache\/stateful-cache-ab-root-v1\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, key=fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, files=1, totalBytes=668360, compiledProgramBytes=668360)",
+  "cold_start_to_first_pcm_ms": 2200.611978,
+  "cold_start_to_wave_complete_ms": 2676.558176,
+  "steps": [
+    {
+      "real_frames": 8,
+      "decode_ms": 125.996406
+    },
+    {
+      "real_frames": 8,
+      "decode_ms": 121.76875
+    },
+    {
+      "real_frames": 8,
+      "decode_ms": 120.863645
+    },
+    {
+      "real_frames": 8,
+      "decode_ms": 119.458177
+    },
+    {
+      "real_frames": 3,
+      "decode_ms": 113.577135
+    }
+  ],
+  "waveform": {
+    "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+    "decode_ms": 602.122916,
+    "first_chunk_ready_ms": 126.177656,
+    "chunks": 5,
+    "samples": 67200,
+    "audio_seconds": 2.8,
+    "decode_rtf": 0.21504389857142858,
+    "raw_f32le": "\/data\/data\/io.github.ninbyo02.lami\/files\/diagnostics\/qwen-waveform-gpu-cold\/run-1794848788799-82097426158212\/gpu-preview.f32le",
+    "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+    "wav": "\/data\/data\/io.github.ninbyo02.lami\/files\/diagnostics\/qwen-waveform-gpu-cold\/run-1794848788799-82097426158212\/gpu-preview.wav",
+    "wav_sha256": "35129445d746d3a82f970a012df11a736f801d7abc63613453cba66e87b043d8",
+    "versus_fixture_golden": {
+      "samples": 67200,
+      "max_abs_pcm16": 1,
+      "different_pcm16_samples": 117,
+      "rms_pcm16": 0.04172614801981401,
+      "pcm16_snr_db": 93.24905524393424,
+      "pcm16_infinite_snr": false,
+      "max_abs_float": 1.689046621322632E-5,
+      "rms_float": 8.813374791140917E-6,
+      "float_snr_db": 76.44564275694582,
+      "float_infinite_snr": false,
+      "alignment": "Unchanged sample indices; no shifting, resampling, normalization or trimming"
+    },
+    "golden_float_scope": "Fixture golden PCM16\/32767 compared with raw candidate float; includes reference quantization",
+    "versus_cpu_stream8": null,
+    "nonfinite_samples": 0,
+    "peak": 0.30667517,
+    "passed": true
+  },
+  "cache_after_decode": {
+    "exists": true,
+    "file_count": 2,
+    "bytes": 668360,
+    "files": [
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/.lock",
+        "bytes": 0
+      },
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+        "bytes": 668360
+      }
+    ]
+  },
+  "foreground_after": {
+    "class": "io.github.ninbyo02.lami.tts.LamiQwenForegroundBenchmarkActivity",
+    "resumed": true,
+    "window_focused": true,
+    "finishing": false
+  },
+  "scheduler_after": {
+    "thread_id": 31071,
+    "process_cpuset": "\/top-app",
+    "thread_cpuset": "\/top-app",
+    "cpus_allowed_list": "0-7"
+  },
+  "close_ms": 169.218125,
+  "closed": true,
+  "cache_after_close": {
+    "exists": true,
+    "file_count": 2,
+    "bytes": 668360,
+    "files": [
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/.lock",
+        "bytes": 0
+      },
+      {
+        "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+        "bytes": 668360
+      }
+    ]
+  },
+  "program_cache_after_close": "CacheSnapshot(directory=\/data\/data\/io.github.ninbyo02.lami\/cache\/diagnostics\/qwen-waveform-gpu-cache\/stateful-cache-ab-root-v1\/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, key=fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6, files=1, totalBytes=668360, compiledProgramBytes=668360)"
+}

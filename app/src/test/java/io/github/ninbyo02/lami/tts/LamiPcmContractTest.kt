@@ -17,14 +17,14 @@ class LamiPcmContractTest {
         val error = assertThrows(IllegalArgumentException::class.java) {
             LamiPcmContract.validate(floatArrayOf(0.2f, Float.NaN))
         }
-        assertEquals("Invalid decoder PCM", error.message)
+        assertEquals("生成した音声データが不正です", error.message)
     }
 
     @Test fun rejectsFiniteNearZeroPcmAsSilence() {
         val error = assertThrows(IllegalArgumentException::class.java) {
             LamiPcmContract.validate(floatArrayOf(0.000001f, -0.000001f))
         }
-        assertEquals("Decoder returned silence", error.message)
+        assertEquals("音声モデルが無音を返しました", error.message)
     }
 
     @Test fun startupPrebufferUsesAboutFiftyMillisecondsOrPlatformMinimum() {

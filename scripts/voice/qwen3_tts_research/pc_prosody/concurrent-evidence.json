@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "results": [
+    {
+      "mode": "actual_llm_and_tts",
+      "status": "passed",
+      "source_generation_rtf": 0.9293833156565656,
+      "phrase_policy": "natural",
+      "phrase_chunking_policy": "natural_sentence_v1",
+      "phrase_chunking_settings": {
+        "min_chars": 6,
+        "target_chars": 24,
+        "max_chars": 48
+      },
+      "audio_seconds": 23.76,
+      "first_pcm_ms": 299.153073,
+      "first_playback_ms": 501.124126,
+      "underrun_count": 0,
+      "underrun_total_ms": 0,
+      "pulse_recovered_underrun_count": 0,
+      "overlap_playback_ms": 219.169019,
+      "all_phrases_eos": true,
+      "all_phrases_early_pcm": true,
+      "output": "/mnt/cache/lami-qwen-pc-prosody-20261117/concurrent-natural48/concurrent-1"
+    }
+  ],
+  "scope": "Completion/integrity pass; realtime, gap-free playback, first latency and perceived voice are separate assessments"
+}

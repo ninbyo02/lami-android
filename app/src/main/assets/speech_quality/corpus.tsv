@@ -1,0 +1,223 @@
+id	text
+history-bare	歴史
+history-period	歴史。
+history-parentheses	（歴史）
+history-ascii-parentheses	(歴史)
+history-sentence	日本の歴史についてお話しします。
+history-commas	対象は、歴史、以上です。
+history-example	（例：歴史、ほかの話など）
+history-markdown	項目はこちらです。\n\n* **歴史**\n\n以上です。
+science-bare	科学
+science-period	科学。
+science-parentheses	（科学）
+science-ascii-parentheses	(科学)
+science-sentence	身近な科学について調べます。
+science-commas	対象は、科学、以上です。
+science-example	（例：科学、ほかの話など）
+science-markdown	項目はこちらです。\n\n* **科学**\n\n以上です。
+gladly-bare	喜んで
+gladly-period	喜んで。
+gladly-parentheses	（喜んで）
+gladly-ascii-parentheses	(喜んで)
+gladly-sentence	はい、喜んでお手伝いします。
+gladly-commas	対象は、喜んで、以上です。
+gladly-example	（例：喜んで、ほかの話など）
+gladly-markdown	項目はこちらです。\n\n* **喜んで**\n\n以上です。
+movie-bare	映画
+movie-period	映画。
+movie-parentheses	（映画）
+movie-ascii-parentheses	(映画)
+movie-sentence	映画の話をしましょう。
+movie-commas	対象は、映画、以上です。
+movie-example	（例：映画、ほかの話など）
+movie-markdown	項目はこちらです。\n\n* **映画**\n\n以上です。
+music-bare	音楽
+music-period	音楽。
+music-parentheses	（音楽）
+music-ascii-parentheses	(音楽)
+music-sentence	音楽を楽しみましょう。
+music-commas	対象は、音楽、以上です。
+music-example	（例：音楽、ほかの話など）
+music-markdown	項目はこちらです。\n\n* **音楽**\n\n以上です。
+summary-bare	要約
+summary-period	要約。
+summary-parentheses	（要約）
+summary-ascii-parentheses	(要約)
+summary-sentence	この文章を要約します。
+summary-commas	対象は、要約、以上です。
+summary-example	（例：要約、ほかの話など）
+summary-markdown	項目はこちらです。\n\n* **要約**\n\n以上です。
+search-bare	情報検索
+search-period	情報検索。
+search-parentheses	（情報検索）
+search-ascii-parentheses	(情報検索)
+search-sentence	情報検索をお手伝いします。
+search-commas	対象は、情報検索、以上です。
+search-example	（例：情報検索、ほかの話など）
+search-markdown	項目はこちらです。\n\n* **情報検索**\n\n以上です。
+writing-bare	文章の作成
+writing-period	文章の作成。
+writing-parentheses	（文章の作成）
+writing-ascii-parentheses	(文章の作成)
+writing-sentence	文章の作成をお手伝いします。
+writing-commas	対象は、文章の作成、以上です。
+writing-example	（例：文章の作成、ほかの話など）
+writing-markdown	項目はこちらです。\n\n* **文章の作成**\n\n以上です。
+knowledge-bare	知識
+knowledge-period	知識。
+knowledge-parentheses	（知識）
+knowledge-ascii-parentheses	(知識)
+knowledge-sentence	知識の確認をお手伝いします。
+knowledge-commas	対象は、知識、以上です。
+knowledge-example	（例：知識、ほかの話など）
+knowledge-markdown	項目はこちらです。\n\n* **知識**\n\n以上です。
+mail-bare	メール
+mail-period	メール。
+mail-parentheses	（メール）
+mail-ascii-parentheses	(メール)
+mail-sentence	メールの作成をお手伝いします。
+mail-commas	対象は、メール、以上です。
+mail-example	（例：メール、ほかの話など）
+mail-markdown	項目はこちらです。\n\n* **メール**\n\n以上です。
+planning-bare	企画
+planning-period	企画。
+planning-parentheses	（企画）
+planning-ascii-parentheses	(企画)
+planning-sentence	企画のご相談をお手伝いします。
+planning-commas	対象は、企画、以上です。
+planning-example	（例：企画、ほかの話など）
+planning-markdown	項目はこちらです。\n\n* **企画**\n\n以上です。
+destination-bare	旅行先
+destination-period	旅行先。
+destination-parentheses	（旅行先）
+destination-ascii-parentheses	(旅行先)
+destination-sentence	旅行先のご相談をお手伝いします。
+destination-commas	対象は、旅行先、以上です。
+destination-example	（例：旅行先、ほかの話など）
+destination-markdown	項目はこちらです。\n\n* **旅行先**\n\n以上です。
+story-bare	短い物語
+story-period	短い物語。
+story-parentheses	（短い物語）
+story-ascii-parentheses	(短い物語)
+story-sentence	短い物語の作成をお手伝いします。
+story-commas	対象は、短い物語、以上です。
+story-example	（例：短い物語、ほかの話など）
+story-markdown	項目はこちらです。\n\n* **短い物語**\n\n以上です。
+fact-bare	事実
+fact-period	事実。
+fact-parentheses	（事実）
+fact-ascii-parentheses	(事実)
+fact-sentence	事実を確認します。
+fact-commas	対象は、事実、以上です。
+fact-example	（例：事実、ほかの話など）
+fact-markdown	項目はこちらです。\n\n* **事実**\n\n以上です。
+companion-bare	雑談相手
+companion-period	雑談相手。
+companion-parentheses	（雑談相手）
+companion-ascii-parentheses	(雑談相手)
+companion-sentence	雑談相手になれます。
+companion-commas	対象は、雑談相手、以上です。
+companion-example	（例：雑談相手、ほかの話など）
+companion-markdown	項目はこちらです。\n\n* **雑談相手**\n\n以上です。
+gloom-bare	憂鬱
+gloom-period	憂鬱。
+gloom-parentheses	（憂鬱）
+gloom-ascii-parentheses	(憂鬱)
+gloom-sentence	少し憂鬱な気分です。
+gloom-commas	対象は、憂鬱、以上です。
+gloom-example	（例：憂鬱、ほかの話など）
+gloom-markdown	項目はこちらです。\n\n* **憂鬱**\n\n以上です。
+polite-conditional-bare	よろしければ
+polite-conditional-period	よろしければ。
+polite-conditional-parentheses	（よろしければ）
+polite-conditional-ascii-parentheses	(よろしければ)
+polite-conditional-sentence	もしよろしければ、ご希望を教えてください。
+polite-conditional-commas	対象は、よろしければ、以上です。
+polite-conditional-example	（例：よろしければ、ほかの話など）
+polite-conditional-markdown	項目はこちらです。\n\n* **よろしければ**\n\n以上です。
+depiction-bare	描写
+depiction-period	描写。
+depiction-parentheses	（描写）
+depiction-ascii-parentheses	(描写)
+depiction-sentence	風景の描写をお手伝いします。
+depiction-commas	対象は、描写、以上です。
+depiction-example	（例：描写、ほかの話など）
+depiction-markdown	項目はこちらです。\n\n* **描写**\n\n以上です。
+adachi-bare	足立区
+adachi-period	足立区。
+adachi-parentheses	（足立区）
+adachi-ascii-parentheses	(足立区)
+adachi-sentence	足立区の予定を確認します。
+adachi-commas	対象は、足立区、以上です。
+adachi-example	（例：足立区、ほかの話など）
+adachi-markdown	項目はこちらです。\n\n* **足立区**\n\n以上です。
+seventeenth-bare	17日
+seventeenth-period	17日。
+seventeenth-parentheses	（17日）
+seventeenth-ascii-parentheses	(17日)
+seventeenth-sentence	予定は17日です。
+seventeenth-commas	対象は、17日、以上です。
+seventeenth-example	（例：17日、ほかの話など）
+seventeenth-markdown	項目はこちらです。\n\n* **17日**\n\n以上です。
+zero-minute-bare	00分
+zero-minute-period	00分。
+zero-minute-parentheses	（00分）
+zero-minute-ascii-parentheses	(00分)
+zero-minute-sentence	残りは00分です。
+zero-minute-commas	対象は、00分、以上です。
+zero-minute-example	（例：00分、ほかの話など）
+zero-minute-markdown	項目はこちらです。\n\n* **00分**\n\n以上です。
+reply-greeting	こんにちは。何かお手伝いできることはありますか？
+reply-information-search	こんにちは！😊 今日はいかがお過ごしですか？\n\n何かお手伝いできることはありますか？例えば…\n\n* **調べ物**（情報検索、定義の説明など）\n* **文章作成**（メール、ブログ記事、アイデア出しなど）\n* **翻訳**\n* **雑談相手**\n* **学習のお手伝い**（語学練習、知識の確認など）\n\nどうぞ、お気軽にご要望を教えてくださいね！✨
+reply-summary	こんにちは！今日はどのようなご用件でしょうか？😊\n\n* **何か知りたいこと**はありますか？（例：歴史、科学、最新ニュースなど）\n* **手伝ってほしい作業**はありますか？（例：文章の作成、要約、翻訳、アイデア出しなど）\n* **話したいこと**はありますか？（雑談、気分転換など）\n\nお気軽にご相談ください！✨
+reply-travel-story	はい、喜んでお手伝いします。\n\nご相談はありますか？（例：旅行先、短い物語）\n旅行先のご相談、短い物語の作成をお手伝いします。\n知識、メール、企画、文章の作成、要約、情報検索にも対応します。\n\n項目は、旅行先、短い物語。
+reply-fact	* **質問に答える** (事実、知識など)\n\n事実。\n（事実）\n(事実)\n\n事実を確認します。\nこれは事実です。\n事実上の変更はありません。\n\n確認は以上です。
+reply-polite-depiction	もしよろしければ、風景の描写や人物の描写をお手伝いします。\n\n詳しい説明や、設定に基づいた情報補完もできます。\nご希望を教えてください。
+atmosphere-bare	雰囲気
+atmosphere-context	雰囲気についてお話しします。
+greeting-bare	挨拶
+gloom-bare	憂鬱
+gloom-context	憂鬱についてお話しします。
+articulation-bare	滑舌
+detail-bare	詳しい
+detail-context	詳しい説明をお伝えします。
+soft-bare	柔らかい
+warm-bare	暖かい
+warm-context	暖かい部屋で休みましょう。
+happy-bare	嬉しい
+fun-bare	楽しい
+fun-context	楽しい時間を過ごしましょう。
+polite-bare	丁寧
+conversation-bare	会話
+conversation-context	会話についてお話しします。
+explanation-bare	説明
+survey-bare	調査
+survey-context	調査についてお話しします。
+confirmation-bare	確認
+answer-bare	回答
+answer-context	回答についてお話しします。
+contact-bare	連絡
+consultation-bare	相談
+consultation-context	相談についてお話しします。
+environment-bare	環境
+observation-bare	観察
+observation-context	観察についてお話しします。
+operation-bare	操作
+settings-bare	設定
+settings-context	設定についてお話しします。
+save-bare	保存
+share-bare	共有
+share-context	共有についてお話しします。
+practice-bare	練習
+verify-bare	確かめる
+verify-context	確かめることができます。
+count-bare	数える
+tell-bare	伝える
+tell-context	伝えることができます。
+arrange-bare	整える
+ask-bare	尋ねる
+ask-context	尋ねることができます。
+together-bare	一緒
+rest-bare	休憩
+rest-context	休憩についてお話しします。
+fluent-bare	流暢

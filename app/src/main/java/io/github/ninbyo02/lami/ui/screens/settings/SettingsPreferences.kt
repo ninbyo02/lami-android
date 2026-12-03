@@ -1,11 +1,17 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
+
+import io.github.ninbyo02.lami.tts.TtsEngineChoice
+
 import android.content.Context
 import android.os.Process
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -15,15 +21,20 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.geniex.isGgufModelName
+import io.github.ninbyo02.lami.geniex.isLiteRtModelName
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteMode
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRoutePreferences
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.resolveEffectiveMarkdownStreamingMode
+import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.AndroidTtsController
-import io.github.ninbyo02.lami.tts.TtsEngineChoice
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -31,8 +42,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.random.Random
 import java.io.File
-import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
-import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
 
 private const val SETTINGS_DATA_STORE_NAME = "ollama_settings"
 
@@ -128,6 +137,12 @@ enum class ErrorCause {
                 else -> UNKNOWN
             }
     }
+}
+
+internal enum class LiveConversationMicPreference(val displayName: String) {
+    AUTO("自動（ヘッドセットを優先）"),
+    PHONE("端末のマイク"),
+    HEADSET("ヘッドセットのマイク"),
 }
 
 // エラー原因と手動選択の優先度を統一するため、同じ正規化関数を使う
@@ -326,8 +341,35 @@ enum class SpriteState {
     OFFLINE,
 }
 
-class SettingsPreferences(private val context: Context) {
+internal data class GenieXModelSelection(
+    val shared: GenieXModel? = null,
+    val legacyNpu: GenieXModel? = null,
+    val legacyGeneric: GenieXModel? = null,
+    val sharedExplicit: Boolean = false,
+) {
+    val hasSelection: Boolean get() = shared != null || legacyNpu != null || legacyGeneric != null
+}
 
+internal enum class LocalModelEngine(val label: String) {
+    GENIEX("GenieX"),
+    LITERT_LM("LiteRT-LM"),
+}
+
+internal data class LocalModelRoutingSettings(
+    val genieX: GenieXModelSelection = GenieXModelSelection(),
+    val npuModelPath: String? = null,
+    val npuModelDisplayName: String? = null,
+    val genericModelPath: String? = null,
+    val genericModelDisplayName: String? = null,
+    val preferredBackend: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
+    val npuStandardRouteMode: NpuStandardRouteMode = NpuStandardRouteMode.OFF,
+    val npuStandardRouteSelectionSource: NpuStandardRouteSelectionSource = NpuStandardRouteSelectionSource.LEGACY_UNSPECIFIED,
+    val inferenceTarget: InferenceTarget = InferenceTarget.LOCAL,
+    val remoteProvider: RemoteProvider = RemoteProvider.OLLAMA,
+    val selectedEngine: LocalModelEngine? = null,
+)
+
+class SettingsPreferences(private val context: Context) {
     private val asrStableDetectionKey = booleanPreferencesKey("asr_stable_detection")
     private val asrStartThresholdKey = intPreferencesKey("asr_start_threshold_rms")
     private val asrEndSilenceKey = intPreferencesKey("asr_end_silence_millis")
@@ -374,6 +416,8 @@ class SettingsPreferences(private val context: Context) {
         WakeWordMatcher(value)
         context.dataStore.edit { preferences -> preferences[wakeWordPhraseKey] = value.trim() }
     }
+
+
 
     private val npuStandardRoutePreferences = NpuStandardRoutePreferences(context.dataStore)
     private val defaultSpriteSheetConfig = SpriteSheetConfig.default3x3()
@@ -427,20 +471,31 @@ class SettingsPreferences(private val context: Context) {
     private val lastRouteKey = stringPreferencesKey("last_route")
     private val ttsSpeechRateKey = floatPreferencesKey("tts_speech_rate")
     private val ttsPitchKey = floatPreferencesKey("tts_pitch")
-    private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
+    private val genieXComputeKey = stringPreferencesKey("geniex_compute")
     private val ttsEngineKey = stringPreferencesKey("tts_engine")
+    private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
+    private val ttsVoiceModelIdKey = stringPreferencesKey("tts_voice_model_id")
+    private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
+    private val liveConversationReadAloudKey = booleanPreferencesKey("live_conversation_read_aloud")
+    private val liveConversationEarlyPlaybackKey = booleanPreferencesKey("live_conversation_early_playback")
     private val devEnableStreamingSentenceTtsKey = booleanPreferencesKey("dev_enable_streaming_sentence_tts")
     private val chatLamiAvatarSizeDpKey = intPreferencesKey("chat_lami_avatar_size_dp")
     private val localBaseModelDisplayNameKey = stringPreferencesKey(LOCAL_BASE_MODEL_DISPLAY_NAME_DATASTORE_KEY)
     private val localBaseModelFilePathKey = stringPreferencesKey(LOCAL_BASE_MODEL_FILE_PATH_DATASTORE_KEY)
     private val localGenericModelDisplayNameKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_DISPLAY_NAME_DATASTORE_KEY)
     private val localGenericModelFilePathKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_FILE_PATH_DATASTORE_KEY)
+    private val genieXModelsKey = stringPreferencesKey("geniex_models")
+    private val genieXSelectedModelPathKey = stringPreferencesKey("geniex_selected_model_path")
+    private val legacyNpuGenieXPathKey = stringPreferencesKey("geniex_legacy_npu_model_path")
+    private val legacyGenericGenieXPathKey = stringPreferencesKey("geniex_legacy_generic_model_path")
+    private val localModelEngineKey = stringPreferencesKey("local_model_engine")
     private val inferenceTargetKey = stringPreferencesKey("inference_target")
-    private val genieXComputeKey = stringPreferencesKey("geniex_compute")
     private val inferenceStatsDisplayModeKey = stringPreferencesKey("inference_stats_display_mode")
     private val preferredBackendDryRunKey = stringPreferencesKey("lami_dev_preferred_backend_dry_run")
     private val markdownStreamingModeKey = stringPreferencesKey("dev_markdown_streaming_mode")
     private val remoteProviderKey = stringPreferencesKey("remote_provider")
+    private val strataBaseUrlKey = stringPreferencesKey("strata_base_url")
+    private val strataApiKey = stringPreferencesKey("strata_api_key")
     private val lemonadeAutoUnloadModeKey = stringPreferencesKey("lemonade_auto_unload_mode")
     private val pendingLemonadeAutoUnloadBaseUrlKey = stringPreferencesKey("pending_lemonade_auto_unload_base_url")
     private val pendingLemonadeAutoUnloadModelKey = stringPreferencesKey("pending_lemonade_auto_unload_model")
@@ -602,13 +657,46 @@ class SettingsPreferences(private val context: Context) {
             .coerceIn(AndroidTtsController.MIN_PITCH, AndroidTtsController.MAX_PITCH)
     }
 
+    // Retain the saved engine preference used by the existing comparison screen.
+    val ttsEngineFlow: Flow<TtsEngineChoice> = context.dataStore.data.map { preferences ->
+        TtsEngineChoice.fromStoredValue(preferences[ttsEngineKey])
+    }
+
+    suspend fun setTtsEngine(value: TtsEngineChoice) {
+        context.dataStore.edit { preferences -> preferences[ttsEngineKey] = value.storedValue }
+    }
+
+    val genieXCompute: Flow<String> = context.dataStore.data.map { preferences ->
+        GenieXComputeChoice.fromStoredValue(preferences[genieXComputeKey]).storedValue
+    }
+
+    suspend fun saveGenieXCompute(value: String) {
+        require(GenieXComputeChoice.entries.any { it.storedValue == value })
+        context.dataStore.edit { preferences ->
+            preferences[genieXComputeKey] = value
+        }
+    }
+
     val ttsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[ttsEnabledKey] ?: true
     }
 
-    val ttsEngineFlow: Flow<TtsEngineChoice> = context.dataStore.data.map { preferences ->
-        TtsEngineChoice.fromStoredValue(preferences[ttsEngineKey])
+    val ttsVoiceModelIdFlow: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[ttsVoiceModelIdKey]?.takeIf(String::isNotBlank) ?: ANDROID_VOICE_MODEL_ID
+    }.distinctUntilChanged()
+
+    internal val liveConversationMicPreferenceFlow: Flow<LiveConversationMicPreference> = context.dataStore.data.map { preferences ->
+        val stored = preferences[liveConversationMicPreferenceKey]
+        LiveConversationMicPreference.entries.firstOrNull { it.name == stored } ?: LiveConversationMicPreference.AUTO
     }
+
+    internal val liveConversationReadAloudFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationReadAloudKey] ?: true
+    }
+
+    internal val liveConversationEarlyPlaybackFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationEarlyPlaybackKey] ?: false
+    }.distinctUntilChanged()
 
     val devEnableStreamingSentenceTtsFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[devEnableStreamingSentenceTtsKey] ?: true
@@ -635,15 +723,38 @@ class SettingsPreferences(private val context: Context) {
         preferences[localGenericModelFilePathKey]
     }
 
-    val inferenceTargetFlow: Flow<InferenceTarget> = context.dataStore.data.map { preferences ->
-        val stored = preferences[inferenceTargetKey]
-        runCatching {
-            InferenceTarget.valueOf(stored.orEmpty())
-        }.getOrDefault(InferenceTarget.LOCAL)
-    }
+    internal val genieXModelsFlow: Flow<Map<String, GenieXModel>> =
+        context.dataStore.data.map(::readRegisteredGenieXModels).distinctUntilChanged()
 
-    val genieXCompute: Flow<String> = context.dataStore.data.map { preferences ->
-        GenieXComputeChoice.fromStoredValue(preferences[genieXComputeKey]).storedValue
+    internal val genieXModelSelectionFlow: Flow<GenieXModelSelection> =
+        context.dataStore.data.map(::readGenieXSelection).distinctUntilChanged()
+
+    internal val localModelRoutingSettingsFlow: Flow<LocalModelRoutingSettings> = context.dataStore.data.map { preferences ->
+        val npuPath = preferences[localBaseModelFilePathKey]?.takeIf(::isLiteRtModelName)
+        val genericPath = preferences[localGenericModelFilePathKey]?.takeIf(::isLiteRtModelName)
+        LocalModelRoutingSettings(
+            genieX = readGenieXSelection(preferences),
+            npuModelPath = npuPath,
+            npuModelDisplayName = npuPath?.let { preferences[localBaseModelDisplayNameKey] },
+            genericModelPath = genericPath,
+            genericModelDisplayName = genericPath?.let { preferences[localGenericModelDisplayNameKey] },
+            preferredBackend = PreferredBackendDryRunSetting.fromStorage(preferences[preferredBackendDryRunKey]),
+            npuStandardRouteMode = NpuStandardRoutePreferences.fromDataStoreValue(
+                preferences[NpuStandardRoutePreferences.npuStandardRouteModeKey],
+            ),
+            npuStandardRouteSelectionSource =
+                NpuStandardRouteSelectionSource.fromStorage(preferences[npuStandardRouteSelectionSourceKey]),
+            inferenceTarget = readInferenceTarget(preferences),
+            remoteProvider = RemoteProvider.fromStorage(preferences[remoteProviderKey]),
+            selectedEngine = LocalModelEngine.entries.firstOrNull { it.name == preferences[localModelEngineKey] },
+        )
+    }.distinctUntilChanged()
+
+    val inferenceTargetFlow: Flow<InferenceTarget> = context.dataStore.data.map(::readInferenceTarget)
+
+    private fun readInferenceTarget(preferences: Preferences): InferenceTarget {
+        val stored = preferences[inferenceTargetKey]
+        return InferenceTarget.entries.firstOrNull { it.name == stored } ?: InferenceTarget.LOCAL
     }
 
     val inferenceStatsDisplayModeFlow: Flow<InferenceStatsDisplayMode> = context.dataStore.data.map { preferences ->
@@ -670,14 +781,12 @@ class SettingsPreferences(private val context: Context) {
         RemoteProvider.fromStorage(preferences[remoteProviderKey])
     }
 
-    /** The last global choice is only a migration default for an unseen server. */
-    fun remoteProviderForBaseUrlFlow(baseUrl: String): Flow<RemoteProvider> = context.dataStore.data.map { preferences ->
-        val key = remoteProviderKeyForBaseUrl(baseUrl)
-        RemoteProvider.fromStorage(preferences[key] ?: preferences[remoteProviderKey])
-    }
-
-    private fun remoteProviderKeyForBaseUrl(baseUrl: String) =
-        stringPreferencesKey("remote_provider_url:${baseUrl.trim().trimEnd('/')}")
+    internal val strataConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
+        StrataConnectionSettings(
+            baseUrl = preferences[strataBaseUrlKey].orEmpty(),
+            apiKey = preferences[strataApiKey].orEmpty(),
+        )
+    }.distinctUntilChanged()
 
     val lemonadeAutoUnloadModeFlow: Flow<LemonadeAutoUnloadMode> = context.dataStore.data.map { preferences ->
         LemonadeAutoUnloadMode.fromStorage(preferences[lemonadeAutoUnloadModeKey])
@@ -898,10 +1007,19 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveLocalBaseModelInfo(displayName: String, filePath: String) {
+    internal suspend fun saveLocalBaseModelInfo(
+        displayName: String,
+        filePath: String,
+        genieXModel: GenieXModel? = null,
+    ) {
         context.dataStore.edit { preferences ->
+            preserveLegacyGenieXSelection(preferences, localBaseModelFilePathKey, legacyNpuGenieXPathKey, filePath)
             preferences[localBaseModelDisplayNameKey] = displayName
             preferences[localBaseModelFilePathKey] = filePath
+            if (genieXModel != null) {
+                preferences[genieXModelsKey] = readGenieXModels(preferences)
+                    .put(genieXModel.path, genieXModel.toJson()).toString()
+            }
         }
     }
 
@@ -917,13 +1035,25 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences.remove(localBaseModelDisplayNameKey)
             preferences.remove(localBaseModelFilePathKey)
+            if (!isLiteRtModelName(preferences[localGenericModelFilePathKey])) {
+                clearEngineOverride(preferences, LocalModelEngine.LITERT_LM)
+            }
         }
     }
 
-    suspend fun saveLocalGenericModelInfo(displayName: String, filePath: String) {
+    internal suspend fun saveLocalGenericModelInfo(
+        displayName: String,
+        filePath: String,
+        genieXModel: GenieXModel? = null,
+    ) {
         context.dataStore.edit { preferences ->
+            preserveLegacyGenieXSelection(preferences, localGenericModelFilePathKey, legacyGenericGenieXPathKey, filePath)
             preferences[localGenericModelDisplayNameKey] = displayName
             preferences[localGenericModelFilePathKey] = filePath
+            if (genieXModel != null) {
+                preferences[genieXModelsKey] = readGenieXModels(preferences)
+                    .put(genieXModel.path, genieXModel.toJson()).toString()
+            }
         }
     }
 
@@ -939,19 +1069,136 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences.remove(localGenericModelDisplayNameKey)
             preferences.remove(localGenericModelFilePathKey)
+            if (!isLiteRtModelName(preferences[localBaseModelFilePathKey])) {
+                clearEngineOverride(preferences, LocalModelEngine.LITERT_LM)
+            }
+        }
+    }
+
+    internal suspend fun saveSharedGenieXModel(path: String, model: GenieXModel? = null) {
+        context.dataStore.edit { preferences ->
+            require(isGgufModelName(path) && (model == null || model.path == path))
+            val models = readGenieXModels(preferences)
+            if (model != null) {
+                preferences[genieXModelsKey] = models.put(path, model.toJson()).toString()
+            } else {
+                check(models.has(path)) { "モデルが登録されていません" }
+            }
+            setSharedGenieXSelection(preferences, path)
+        }
+    }
+
+    internal suspend fun clearSharedGenieXModel() {
+        context.dataStore.edit { preferences ->
+            setSharedGenieXSelection(preferences, "")
+            clearEngineOverride(preferences, LocalModelEngine.GENIEX)
+        }
+    }
+
+    internal suspend fun saveLocalModelEngine(engine: LocalModelEngine?) {
+        context.dataStore.edit { preferences ->
+            if (engine == null) {
+                preferences.remove(localModelEngineKey)
+            } else {
+                preferences[localModelEngineKey] = engine.name
+            }
+        }
+    }
+
+    internal suspend fun updateGenieXModel(model: GenieXModel) {
+        context.dataStore.edit { preferences ->
+            val models = readGenieXModels(preferences)
+            check(models.has(model.path)) { "モデルが登録されていません" }
+            preferences[genieXModelsKey] = models.put(model.path, model.toJson()).toString()
+        }
+    }
+
+    internal suspend fun removeUnusedGenieXModel(path: String) {
+        context.dataStore.edit { preferences ->
+            check(
+                path != preferences[genieXSelectedModelPathKey] &&
+                    path != preferences[localBaseModelFilePathKey] &&
+                    path != preferences[localGenericModelFilePathKey] &&
+                    path != preferences[legacyNpuGenieXPathKey] &&
+                    path != preferences[legacyGenericGenieXPathKey],
+            ) {
+                "使用中のモデルです。モデルの選択を解除してから削除してください"
+            }
+            val models = readGenieXModels(preferences)
+            models.remove(path)
+            preferences[genieXModelsKey] = models.toString()
+        }
+    }
+
+    private fun readGenieXModels(preferences: Preferences): JSONObject =
+        runCatching { JSONObject(preferences[genieXModelsKey].orEmpty()) }.getOrElse { JSONObject() }
+
+    private fun readRegisteredGenieXModels(preferences: Preferences): Map<String, GenieXModel> {
+        val models = readGenieXModels(preferences)
+        return models.keys().asSequence().mapNotNull { path ->
+            readRegisteredGenieXModel(models, path)?.let { path to it }
+        }.toMap()
+    }
+
+    private fun readRegisteredGenieXModel(models: JSONObject, path: String?): GenieXModel? =
+        path?.let(models::optJSONObject)
+            ?.let { runCatching { GenieXModel.fromJson(it) }.getOrNull() }
+            ?.takeIf { it.path == path }
+
+    private fun readGenieXSelection(preferences: Preferences): GenieXModelSelection {
+        val models = readGenieXModels(preferences)
+        val sharedPath = preferences[genieXSelectedModelPathKey]
+        if (sharedPath != null) {
+            return GenieXModelSelection(shared = readRegisteredGenieXModel(models, sharedPath), sharedExplicit = true)
+        }
+        val legacyNpuPath =
+            preferences[localBaseModelFilePathKey]?.takeIf(::isGgufModelName) ?: preferences[legacyNpuGenieXPathKey]
+        val legacyGenericPath =
+            preferences[localGenericModelFilePathKey]?.takeIf(::isGgufModelName) ?: preferences[legacyGenericGenieXPathKey]
+        val legacyNpu = readRegisteredGenieXModel(models, legacyNpuPath)
+        val legacyGeneric = readRegisteredGenieXModel(models, legacyGenericPath)
+        return GenieXModelSelection(
+            shared = listOfNotNull(legacyNpu, legacyGeneric).distinctBy(GenieXModel::path).singleOrNull(),
+            legacyNpu = legacyNpu,
+            legacyGeneric = legacyGeneric,
+        )
+    }
+
+    private fun preserveLegacyGenieXSelection(
+        preferences: MutablePreferences,
+        pathKey: Preferences.Key<String>,
+        legacyPathKey: Preferences.Key<String>,
+        replacementPath: String,
+    ) {
+        if (isLiteRtModelName(replacementPath) && preferences[genieXSelectedModelPathKey] == null) {
+            // The LiteRT slot can be filled without changing a GGUF added by an older build.
+            preferences[pathKey]?.takeIf(::isGgufModelName)?.let { preferences[legacyPathKey] = it }
+        }
+    }
+
+    private fun setSharedGenieXSelection(preferences: MutablePreferences, path: String) {
+        preferences[genieXSelectedModelPathKey] = path
+        preferences.remove(legacyNpuGenieXPathKey)
+        preferences.remove(legacyGenericGenieXPathKey)
+        if (isGgufModelName(preferences[localBaseModelFilePathKey])) {
+            preferences.remove(localBaseModelDisplayNameKey)
+            preferences.remove(localBaseModelFilePathKey)
+        }
+        if (isGgufModelName(preferences[localGenericModelFilePathKey])) {
+            preferences.remove(localGenericModelDisplayNameKey)
+            preferences.remove(localGenericModelFilePathKey)
+        }
+    }
+
+    private fun clearEngineOverride(preferences: MutablePreferences, engine: LocalModelEngine) {
+        if (preferences[localModelEngineKey] == engine.name) {
+            preferences.remove(localModelEngineKey)
         }
     }
 
     suspend fun saveInferenceTarget(target: InferenceTarget) {
         context.dataStore.edit { preferences ->
             preferences[inferenceTargetKey] = target.name
-        }
-    }
-
-    suspend fun saveGenieXCompute(value: String) {
-        require(GenieXComputeChoice.entries.any { it.storedValue == value })
-        context.dataStore.edit { preferences ->
-            preferences[genieXComputeKey] = value
         }
     }
 
@@ -983,12 +1230,16 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveRemoteProvider(provider: RemoteProvider, baseUrl: String = "") {
+    suspend fun saveRemoteProvider(provider: RemoteProvider) {
         context.dataStore.edit { preferences ->
             preferences[remoteProviderKey] = provider.storageValue
-            if (baseUrl.isNotBlank()) {
-                preferences[remoteProviderKeyForBaseUrl(baseUrl)] = provider.storageValue
-            }
+        }
+    }
+
+    internal suspend fun saveStrataConnectionSettings(settings: StrataConnectionSettings) {
+        context.dataStore.edit { preferences ->
+            preferences[strataBaseUrlKey] = settings.baseUrl
+            preferences[strataApiKey] = settings.apiKey.trim()
         }
     }
 
@@ -1599,9 +1850,28 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setTtsEngine(value: TtsEngineChoice) {
+    suspend fun setTtsVoiceModelId(id: String) {
+        require(id.isNotBlank())
         context.dataStore.edit { preferences ->
-            preferences[ttsEngineKey] = value.storedValue
+            preferences[ttsVoiceModelIdKey] = id
+        }
+    }
+
+    internal suspend fun setLiveConversationMicPreference(value: LiveConversationMicPreference) {
+        context.dataStore.edit { preferences ->
+            preferences[liveConversationMicPreferenceKey] = value.name
+        }
+    }
+
+    internal suspend fun setLiveConversationReadAloud(value: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[liveConversationReadAloudKey] = value
+        }
+    }
+
+    internal suspend fun setLiveConversationEarlyPlayback(value: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[liveConversationEarlyPlaybackKey] = value
         }
     }
 

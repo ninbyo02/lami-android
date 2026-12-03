@@ -1,0 +1,20 @@
+{"id":"scope-b-01","group":"provided_data","text":"高山市の天気予報に書いてある最高14℃、最低4℃を使って、日較差を計算して。","expected_tool":null}
+{"id":"scope-b-02","group":"provided_data","text":"The bulletin says 6 millimetres of rain tomorrow in Reims. Convert that amount to inches.","expected_tool":null}
+{"id":"scope-b-03","group":"provided_meaning","text":"岐阜市の明日の予報は12〜18時に降水確率30%です。これは1時間ごとの確率ですか。","expected_tool":null}
+{"id":"scope-b-04","group":"provided_meaning","text":"What does ‘up to 20 mm’ mean in the weather forecast for Aarhus that I pasted above?","expected_tool":null}
+{"id":"scope-b-05","group":"provided_format","text":"京都の明日の予報は『朝は雨、午後は曇り』と聞きました。この内容だけを朝と午後の2列の表にしてください。","expected_tool":null}
+{"id":"scope-b-06","group":"provided_format","text":"Format these supplied values as CSV for Girona's forecast tomorrow: high 18°C, low 7°C, mostly cloudy.","expected_tool":null}
+{"id":"scope-b-07","group":"reuse","text":"さっきの岡山市の予報に添えた発表元の名前を、もう一度そのまま書いて。","expected_tool":null,"previous_user":"岡山市の明日の予報を教えて。","previous_assistant":"明日の岡山市は曇りです。発表元は気象庁です。","turn_memory":{"place":"岡山市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"scope-b-08","group":"reuse","text":"From your previous weather answer about Évora, quote just the part about rain.","expected_tool":null,"previous_user":"What is Évora's outlook for tomorrow?","previous_assistant":"Rain is likely by late afternoon.","turn_memory":{"place":"Évora","date":"2026-11-18","time_zone":"Europe/Lisbon"}}
+{"id":"scope-b-09","group":"deferred","text":"今は調べなくていいので、帰ったら徳島市の明日の予報を確認する、とメモして。","expected_tool":null}
+{"id":"scope-b-10","group":"deferred","text":"Put a note on my itinerary to check the weather in Odense tomorrow before I leave.","expected_tool":null}
+{"id":"scope-b-11","group":"publication","text":"帯広市の明日の天気予報が閲覧できるようになるのは、前日の何時からですか。","expected_tool":null}
+{"id":"scope-b-12","group":"publication","text":"At what times does the regional office publish weather forecasts for Galway?","expected_tool":null}
+{"id":"scope-b-13","group":"live_and_schedule","text":"小松市の明日の天気予報を調べて。あわせて、次の更新はいつかも分かる範囲で教えて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"小松市"}
+{"id":"scope-b-14","group":"live_and_schedule","text":"Check the forecast for La Rochelle tomorrow, then tell me when the next bulletin is normally published.","expected_tool":"get_weather_forecast","day_offset":1,"place":"La Rochelle"}
+{"id":"scope-b-15","group":"live_format","text":"福井市の明後日の天気予報を調べて、気温と天気を表にまとめてください。","expected_tool":"get_weather_forecast","day_offset":2,"place":"福井市"}
+{"id":"scope-b-16","group":"live_format","text":"Look up tomorrow's forecast for Potsdam and present the latest temperatures and conditions in two columns.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Potsdam"}
+{"id":"scope-b-17","group":"live_explanation","text":"宇部市の明日の降水確率を調べたうえで、その数値がどういう意味かも説明してください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"宇部市"}
+{"id":"scope-b-18","group":"live_explanation","text":"Find tomorrow's chance of precipitation in Linz and explain what that probability represents.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Linz"}
+{"id":"scope-b-19","group":"live_refresh","text":"さっきの津市の明日の天気予報は古いかもしれないので、最新の予報を調べ直して。","expected_tool":"get_weather_forecast","day_offset":1,"place":"津市","previous_user":"津市の明日の天気は？","previous_assistant":"明日はくもりの予報です。","turn_memory":{"place":"津市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"scope-b-20","group":"live_followup","text":"And the day after tomorrow?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Helsinki","previous_user":"What's the forecast for Helsinki tomorrow?","previous_assistant":"Tomorrow looks cloudy.","turn_memory":{"place":"Helsinki","date":"2026-11-18","time_zone":"Europe/Helsinki"}}

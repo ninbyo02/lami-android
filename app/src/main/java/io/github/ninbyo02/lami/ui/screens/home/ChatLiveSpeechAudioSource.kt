@@ -1,0 +1,99 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** An explicit PCM format avoids recognizer services misreading the device's native microphone format. */
+internal class ChatLiveSpeechAudioSource private constructor(
+    val descriptor: ParcelFileDescriptor,
+    private val writer: ParcelFileDescriptor,
+) : AutoCloseable {
+    private val ending = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+
+    @SuppressLint("MissingPermission") // The recognizer checks permission before creating this session.
+    suspend fun stream(onStarted: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minimum <= 0) throw IOException("Microphone format unavailable")
+        val recorder = AudioRecord.Builder()
+            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(maxOf(minimum, 4_096)).build()
+        try {
+            currentCoroutineContext().ensureActive()
+            if (closed.get() || ending.get()) return@withContext
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Microphone not initialized")
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("Microphone not recording")
+            onStarted()
+            val deadline = SystemClock.elapsedRealtime() + MAX_CAPTURE_MS
+            val buffer = ByteArray(640) // 20 ms, PCM16 mono. No audio is written to storage.
+            while (!ending.get() && !closed.get() && SystemClock.elapsedRealtime() < deadline) {
+                currentCoroutineContext().ensureActive()
+                val count = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+                if (count < 0) throw IOException("Microphone read failed: $count")
+                if (count == 0) { delay(10); continue }
+                var offset = 0
+                while (offset < count && !closed.get() && !ending.get() && SystemClock.elapsedRealtime() < deadline) {
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        offset += Os.write(writer.fileDescriptor, buffer, offset, count - offset)
+                    } catch (error: ErrnoException) {
+                        if (error.errno != OsConstants.EAGAIN && error.errno != OsConstants.EINTR) throw error
+                        delay(10)
+                    }
+                }
+            }
+        } finally {
+            try {
+                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+            } finally {
+                recorder.release()
+                runCatching { writer.close() } // EOF completes the recognizer's segmented input session.
+            }
+        }
+    }
+
+    fun endInput() { ending.set(true) }
+
+    override fun close() {
+        ending.set(true)
+        if (closed.compareAndSet(false, true)) {
+            runCatching { writer.close() }
+            runCatching { descriptor.close() }
+        }
+    }
+
+    companion object {
+        const val SAMPLE_RATE = 16_000
+        private const val MAX_CAPTURE_MS = 20_000L
+
+        fun open(): ChatLiveSpeechAudioSource {
+            val pipe = ParcelFileDescriptor.createPipe()
+            try {
+                // A provider that stops consuming audio must not trap cancellation in a blocking pipe write.
+                val flags = Os.fcntlInt(pipe[1].fileDescriptor, OsConstants.F_GETFL, 0)
+                Os.fcntlInt(pipe[1].fileDescriptor, OsConstants.F_SETFL, flags or OsConstants.O_NONBLOCK)
+                return ChatLiveSpeechAudioSource(pipe[0], pipe[1])
+            } catch (error: Throwable) {
+                pipe.forEach { runCatching { it.close() } }
+                throw error
+            }
+        }
+    }
+}

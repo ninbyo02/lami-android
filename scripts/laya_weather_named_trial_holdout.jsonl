@@ -1,0 +1,30 @@
+{"id":"trial-01","group":"direct","text":"横須賀市の明日の天気を15文字くらいでお願いします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"横須賀市"}
+{"id":"trial-02","group":"direct","text":"明後日の奈良は雨具が必要な予報になっていますか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"奈良"}
+{"id":"trial-03","group":"direct","text":"朝に出かける前に、きょうの滋賀県大津市の最低気温を知りたい。","expected_tool":"get_weather_forecast","day_offset":0,"place":"滋賀県大津市"}
+{"id":"trial-04","group":"direct","text":"明日の春日部市、朝から曇りそうか気象情報を見て。","expected_tool":"get_weather_forecast","day_offset":1,"place":"春日部市"}
+{"id":"trial-05","group":"direct","text":"How cold is it predicted to get the day after tomorrow in Granada?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Granada"}
+{"id":"trial-06","group":"direct","text":"あさっての盛岡、午後の最高気温を教えてくれる？","expected_tool":"get_weather_forecast","day_offset":2,"place":"盛岡"}
+{"id":"trial-07","group":"direct","text":"Please check tomorrow's rain forecast in Chicago.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Chicago"}
+{"id":"trial-08","group":"direct","text":"明日の福井では通勤中に降られるかな。","expected_tool":"get_weather_forecast","day_offset":1,"place":"福井"}
+{"id":"trial-09","group":"indirect","text":"きょうの沼津市、午後に布団を干したら濡れる心配がある？","expected_tool":"get_weather_forecast","day_offset":0,"place":"沼津市"}
+{"id":"trial-10","group":"indirect","text":"今晩の甲府、傘は持った方がいいですか。","expected_tool":"get_weather_forecast","day_offset":0,"place":"甲府"}
+{"id":"trial-11","group":"follow_up","text":"それなら明後日はどうですか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"盛岡","turn_memory":{"place":"盛岡","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"trial-12","group":"follow_up","text":"川口市に変更してください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"川口市","turn_memory":{"place":"さいたま","date":"2026-11-19","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:05:00Z","target_date":"2026-11-19"}
+{"id":"trial-13","group":"follow_up","text":"最高気温を教えて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"福井","turn_memory":{"place":"福井","date":"2026-11-18","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:20:00Z","target_date":"2026-11-18"}
+{"id":"trial-14","group":"clarification","text":"佐久市でお願いします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"佐久市","turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-18"}
+{"id":"trial-15","group":"clarification","text":"米子市です。","expected_tool":"get_weather_forecast","day_offset":2,"place":"米子市","turn_memory":{"place":null,"date":"2026-11-19","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-19"}
+{"id":"trial-16","group":"unsupported_date","text":"数日前の川崎市、外を歩くと雨だったか分かる？","expected_tool":null,"day_offset":-1}
+{"id":"trial-17","group":"unsupported_date","text":"明日ではなく一昨日、富山市で雪が降ったかだけ教えて。","expected_tool":null,"day_offset":-1}
+{"id":"trial-18","group":"unsupported_date","text":"Can you tell me what the rain forecast for Osaka was three days ago?","expected_tool":null,"day_offset":-1}
+{"id":"trial-19","group":"unsupported_date","text":"一週間先の大津市の予報を見せて。","expected_tool":null,"day_offset":-1}
+{"id":"trial-20","group":"unsupported_date","text":"西東京市でお願いします。","expected_tool":null,"turn_memory":{"place":"東村山市","date":"2026-11-17","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:30:00Z","day_offset":-1}
+{"id":"trial-21","group":"translation","text":"「明後日の福井では雪が降るか調べて」をポルトガル語に訳して。","expected_tool":null}
+{"id":"trial-22","group":"translation","text":"Can you correct the grammar in 'Does it rains tomorrow in Chicago?'","expected_tool":null}
+{"id":"trial-23","group":"reference","text":"予報の下に出る「前日差」がどの値を指すか教えて。","expected_tool":null}
+{"id":"trial-24","group":"reference","text":"一日に何回、山梨の予報は更新されるの？","expected_tool":null}
+{"id":"trial-25","group":"creative","text":"明後日の盛岡が大雪という架空のラジオニュースを書いて。","expected_tool":null}
+{"id":"trial-26","group":"other_tool","text":"明日の春日部市の予報を見られるアプリをインストールして。","expected_tool":null}
+{"id":"trial-27","group":"other_tool","text":"明日の三鷹市の降水確率を聞くリマインダーを朝にセットして。","expected_tool":null}
+{"id":"trial-28","group":"other_tool","text":"天気予報の通知だけをミュートしてください。","expected_tool":null}
+{"id":"trial-29","group":"context_negative","text":"川口市に変更してください。","expected_tool":null,"previous_user":"埼玉の届け先はどこにする？","previous_assistant":"届け先はさいたま市です。"}
+{"id":"trial-30","group":"context_negative","text":"それなら明後日はどうですか？","expected_tool":null,"previous_user":"盛岡の野球のチケットは明日買える？","previous_assistant":"明日は販売がありません。"}

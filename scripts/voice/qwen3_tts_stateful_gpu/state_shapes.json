@@ -1,0 +1,181 @@
+{
+  "conv_shapes": {
+    "pre_conv": [
+      1,
+      512,
+      2
+    ],
+    "upsample.0.1.dwconv": [
+      1,
+      1024,
+      6
+    ],
+    "upsample.1.1.dwconv": [
+      1,
+      1024,
+      6
+    ],
+    "decoder.0": [
+      1,
+      1024,
+      6
+    ],
+    "decoder.1.block.2.conv1": [
+      1,
+      768,
+      6
+    ],
+    "decoder.1.block.2.conv2": [
+      1,
+      768,
+      0
+    ],
+    "decoder.1.block.3.conv1": [
+      1,
+      768,
+      18
+    ],
+    "decoder.1.block.3.conv2": [
+      1,
+      768,
+      0
+    ],
+    "decoder.1.block.4.conv1": [
+      1,
+      768,
+      54
+    ],
+    "decoder.1.block.4.conv2": [
+      1,
+      768,
+      0
+    ],
+    "decoder.2.block.2.conv1": [
+      1,
+      384,
+      6
+    ],
+    "decoder.2.block.2.conv2": [
+      1,
+      384,
+      0
+    ],
+    "decoder.2.block.3.conv1": [
+      1,
+      384,
+      18
+    ],
+    "decoder.2.block.3.conv2": [
+      1,
+      384,
+      0
+    ],
+    "decoder.2.block.4.conv1": [
+      1,
+      384,
+      54
+    ],
+    "decoder.2.block.4.conv2": [
+      1,
+      384,
+      0
+    ],
+    "decoder.3.block.2.conv1": [
+      1,
+      192,
+      6
+    ],
+    "decoder.3.block.2.conv2": [
+      1,
+      192,
+      0
+    ],
+    "decoder.3.block.3.conv1": [
+      1,
+      192,
+      18
+    ],
+    "decoder.3.block.3.conv2": [
+      1,
+      192,
+      0
+    ],
+    "decoder.3.block.4.conv1": [
+      1,
+      192,
+      54
+    ],
+    "decoder.3.block.4.conv2": [
+      1,
+      192,
+      0
+    ],
+    "decoder.4.block.2.conv1": [
+      1,
+      96,
+      6
+    ],
+    "decoder.4.block.2.conv2": [
+      1,
+      96,
+      0
+    ],
+    "decoder.4.block.3.conv1": [
+      1,
+      96,
+      18
+    ],
+    "decoder.4.block.3.conv2": [
+      1,
+      96,
+      0
+    ],
+    "decoder.4.block.4.conv1": [
+      1,
+      96,
+      54
+    ],
+    "decoder.4.block.4.conv2": [
+      1,
+      96,
+      0
+    ],
+    "decoder.6": [
+      1,
+      96,
+      6
+    ]
+  },
+  "transpose_shapes": {
+    "upsample.0.0": [
+      1,
+      1024,
+      0
+    ],
+    "upsample.1.0": [
+      1,
+      1024,
+      0
+    ],
+    "decoder.1.block.1": [
+      1,
+      768,
+      8
+    ],
+    "decoder.2.block.1": [
+      1,
+      384,
+      5
+    ],
+    "decoder.3.block.1": [
+      1,
+      192,
+      4
+    ],
+    "decoder.4.block.1": [
+      1,
+      96,
+      3
+    ]
+  }
+}

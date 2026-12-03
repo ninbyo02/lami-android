@@ -1,30 +1,50 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.navigation.Routes
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 internal sealed class LocalModelSlot(
     val title: String,
     val description: String,
 ) {
-    abstract fun displayNameFlow(settingsPreferences: SettingsPreferences): Flow<String?>
     abstract fun filePathFlow(settingsPreferences: SettingsPreferences): Flow<String?>
     abstract suspend fun saveModelInfo(
         settingsPreferences: SettingsPreferences,
         displayName: String,
         filePath: String,
+        genieXModel: GenieXModel? = null,
     )
 
     abstract suspend fun clearModelInfo(settingsPreferences: SettingsPreferences)
 
-    data object NpuPreview : LocalModelSlot(
-        title = "Snapdragon NPU向けのLiteRTモデル",
-        description = "高速・省電力なローカル推論に使用します",
+    data object GenieXShared : LocalModelSlot(
+        title = "GenieXモデル",
+        description = "CPU・GPU・NPUで共用します",
     ) {
-        override fun displayNameFlow(settingsPreferences: SettingsPreferences): Flow<String?> {
-            return settingsPreferences.localBaseModelDisplayNameFlow
+        override fun filePathFlow(settingsPreferences: SettingsPreferences): Flow<String?> =
+            settingsPreferences.genieXModelSelectionFlow.map { it.shared?.path }
+
+        override suspend fun saveModelInfo(
+            settingsPreferences: SettingsPreferences,
+            displayName: String,
+            filePath: String,
+            genieXModel: GenieXModel?,
+        ) {
+            settingsPreferences.saveSharedGenieXModel(filePath, genieXModel)
         }
 
+        override suspend fun clearModelInfo(settingsPreferences: SettingsPreferences) {
+            settingsPreferences.clearSharedGenieXModel()
+        }
+    }
+
+    data object NpuPreview : LocalModelSlot(
+        title = "Snapdragon NPU向けモデル",
+        description = "高速・省電力なローカル推論に使用します",
+    ) {
         override fun filePathFlow(settingsPreferences: SettingsPreferences): Flow<String?> {
             return settingsPreferences.localBaseModelFilePathFlow
         }
@@ -33,8 +53,9 @@ internal sealed class LocalModelSlot(
             settingsPreferences: SettingsPreferences,
             displayName: String,
             filePath: String,
+            genieXModel: GenieXModel?,
         ) {
-            settingsPreferences.saveLocalBaseModelInfo(displayName = displayName, filePath = filePath)
+            settingsPreferences.saveLocalBaseModelInfo(displayName, filePath, genieXModel)
         }
 
         override suspend fun clearModelInfo(settingsPreferences: SettingsPreferences) {
@@ -43,13 +64,9 @@ internal sealed class LocalModelSlot(
     }
 
     data object GenericFallback : LocalModelSlot(
-        title = "GPU／CPU向けのLiteRTモデル",
+        title = "GPU／CPU向けモデル",
         description = "NPUを使用できない場合や長い処理に使用します",
     ) {
-        override fun displayNameFlow(settingsPreferences: SettingsPreferences): Flow<String?> {
-            return settingsPreferences.localGenericModelDisplayNameFlow
-        }
-
         override fun filePathFlow(settingsPreferences: SettingsPreferences): Flow<String?> {
             return settingsPreferences.localGenericModelFilePathFlow
         }
@@ -58,8 +75,9 @@ internal sealed class LocalModelSlot(
             settingsPreferences: SettingsPreferences,
             displayName: String,
             filePath: String,
+            genieXModel: GenieXModel?,
         ) {
-            settingsPreferences.saveLocalGenericModelInfo(displayName = displayName, filePath = filePath)
+            settingsPreferences.saveLocalGenericModelInfo(displayName, filePath, genieXModel)
         }
 
         override suspend fun clearModelInfo(settingsPreferences: SettingsPreferences) {
@@ -70,8 +88,9 @@ internal sealed class LocalModelSlot(
 
 internal fun localModelSlotActionLabel(hasModel: Boolean): String = if (hasModel) "変更" else "選択"
 internal fun localModelSlotStatusLabel(displayName: String?): String =
-    displayName?.takeIf { it.isNotBlank() } ?: "LiteRTモデルが選択されていません"
+    displayName?.takeIf { it.isNotBlank() } ?: "モデルが選択されていません"
 internal fun localModelCompatibilityWarning(slot: LocalModelSlot, displayName: String?): String? {
+    if (isGgufModelName(displayName)) return null
     val normalized = displayName?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
     val looksNpuSpecific = listOf("qualcomm", "qairt", "qnn", "sm8750", "snapdragon", "npu").any(normalized::contains)
     val looksGeneric = listOf("generic", "gpu", "cpu").any(normalized::contains)

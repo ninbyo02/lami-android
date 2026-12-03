@@ -1,0 +1,22 @@
+{
+  "name": "park_preparation_eight_sentences_cpu_overlap",
+  "model": "gemma3:4b",
+  "seed": 0,
+  "temperature": 0,
+  "num_predict": 512,
+  "num_ctx": 4096,
+  "num_thread": 1,
+  "num_gpu": 0,
+  "think": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "あなたは日本語で読み上げる案内係です。考察や前置きは書かず、回答本文だけを短く自然な日本語で返してください。箇条書き、記号、英語を使わないでください。"
+    },
+    {
+      "role": "user",
+      "content": "休日に近所の公園へ散歩に行く人に、準備と楽しみ方を案内してください。必ず八文で、合計二百四十字から三百字程度にしてください。一文は四十字以内にし、各文を句点で終えてください。箇条書きや見出しを使わず、自然につながる日本語の本文だけを書いてください。"
+    }
+  ],
+  "evaluation_scope": "Longer actual CPU-sharing and playback overlap stress; same model/seed/temp; no artificial token pacing."
+}
