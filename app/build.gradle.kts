@@ -97,6 +97,14 @@ val gpuIdlePrewarmDiagnostic = providers.gradleProperty("lami.gpuIdlePrewarmDiag
 val imageBenchmark = providers.gradleProperty("lami.imageBenchmark")
     .map { it.toBooleanStrict() }.orElse(false)
 
+val tokenizerOnlyDiagnostic = providers.gradleProperty("lami.tokenizerOnlyDiagnostic")
+    .map { it.toBooleanStrict() }.orElse(false)
+val tokenizerOnlyArtifactDir = providers.gradleProperty("lami.tokenizerOnlyArtifactDir")
+val tokenizerOnlyGpuEnabled = providers.gradleProperty("lami.tokenizerOnlyGpuEnabled").map { it.toBooleanStrict() }.orElse(true)
+val tokenizerOnlyForceFallback = providers.gradleProperty("lami.tokenizerOnlyForceFallback").map { it.toBooleanStrict() }.orElse(false)
+val tokenizerOnlyPackaged = tokenizerOnlyDiagnostic.get() || (tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent)
+
+
 android {
 
     namespace = "io.github.ninbyo02.lami"
@@ -117,9 +125,6 @@ android {
         val gitSha = gitShaShort()
         val buildPrNumber = resolveBuildPrNumber()
         buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
-        buildConfigField("Boolean", "TOKENIZER_ONLY_DIAGNOSTIC", "false")
-        buildConfigField("Boolean", "TOKENIZER_ONLY_GPU_ENABLED", "false")
-        buildConfigField("Boolean", "TOKENIZER_ONLY_FORCE_FALLBACK", "false")
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
@@ -473,6 +478,21 @@ androidComponents {
             "GPU_IDLE_PREWARM_DIAGNOSTIC",
             BuildConfigField("boolean", gpuPrewarmDiagnosticVariant.toString(), "Isolated debug-only GPU idle-prewarm diagnostic"),
         )
+
+        val tokenizerComparison = flavor == "standard" && variant.buildType == "debug" && tokenizerOnlyDiagnostic.get()
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_DIAGNOSTIC", BuildConfigField("boolean", tokenizerComparison.toString(), "Diagnostic comparison only; never replaces counts"))
+        val tokenizerGpu = flavor == "standard" && variant.buildType == "debug" &&
+            !tokenizerComparison && tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_GPU_ENABLED", BuildConfigField("boolean", tokenizerGpu.toString(), "Validated GPU recount with legacy fallback"))
+        variant.buildConfigFields?.put("TOKENIZER_ONLY_FORCE_FALLBACK", BuildConfigField("boolean", (tokenizerGpu && tokenizerOnlyForceFallback.get()).toString(), "Debug validation only"))
+        if (tokenizerComparison || tokenizerGpu) {
+            val artifact = file(tokenizerOnlyArtifactDir.orNull ?: error("Set lami.tokenizerOnlyArtifactDir to the verified tokenizer build output"))
+            require(File(artifact, "jniLibs/arm64-v8a/liblami_tokenizer_only.so").isFile) { "Build tokenizer-only JNI first" }
+            variant.sources.jniLibs?.addStaticSourceDirectory(File(artifact, "jniLibs").absolutePath)
+            variant.sources.assets?.addStaticSourceDirectory(File(artifact, "notices").absolutePath)
+        } else {
+            variant.packaging.jniLibs.excludes.add("**/liblami_tokenizer_only.so")
+        }
 
         // GenieX opens its plugins and the Hexagon skel from nativeLibraryDir.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
@@ -1608,6 +1628,36 @@ val packageGenieXAndroid by tasks.registering(Zip::class) {
     from(genieXPatchedLibraries) {
         into("jni/arm64-v8a")
         include(genieXNativeReplacements)
+    }
+}
+
+val verifyTokenizerOnlyDiagnosticArtifact by tasks.registering {
+    onlyIf { tokenizerOnlyPackaged }
+    doLast {
+        val artifact = file(tokenizerOnlyArtifactDir.get())
+        val manifestFile = File(artifact, "manifest.json")
+        val manifest = groovy.json.JsonSlurper().parse(manifestFile) as Map<*, *>
+        require(manifest["sentencepiece_commit"] == "31646a467d2051eb904e0b45de3a73e91fe1c1e3")
+        require(manifest["abi"] == "arm64-v8a")
+        val files = File(artifact, "jniLibs").walkTopDown().filter { it.isFile }.map { it.relativeTo(File(artifact, "jniLibs")).invariantSeparatorsPath }.toSet()
+        require(files == setOf("arm64-v8a/liblami_tokenizer_only.so")) { "Tokenizer artifact must contain only its own library" }
+        val library = File(artifact, "jniLibs/arm64-v8a/liblami_tokenizer_only.so")
+        val actual = MessageDigest.getInstance("SHA-256").digest(library.readBytes()).joinToString("") { "%02x".format(it) }
+        require(manifest["sha256"] == actual) { "Tokenizer JNI checksum mismatch" }
+        require(File(artifact, "notices/tokenizer_only/LICENSE").isFile) { "Tokenizer license missing" }
+    }
+}
+tasks.matching { it.name == "mergeStandardDebugNativeLibs" || it.name == "mergeStandardDebugAssets" }.configureEach {
+    dependsOn(verifyTokenizerOnlyDiagnosticArtifact)
+}
+
+// AGP's merged folder tasks must invalidate when this optional external input
+// is enabled/disabled, even when their conventional source-set paths are unchanged.
+tasks.matching { it.name == "mergeStandardDebugJniLibFolders" || it.name == "mergeStandardDebugAssets" }.configureEach {
+    inputs.property("tokenizerOnlyPackaged", tokenizerOnlyPackaged)
+    if (tokenizerOnlyPackaged) {
+        val subdirectory = if (name == "mergeStandardDebugAssets") "notices" else "jniLibs"
+        inputs.dir(file(tokenizerOnlyArtifactDir.get()).resolve(subdirectory))
     }
 }
 

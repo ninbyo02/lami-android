@@ -44,7 +44,7 @@ def main():
         raise ValueError('Android clean distributable artifacts differ')
     report={'two_android_builds_identical':True,'android_sha256':digest(first[0]),'elf':elf(one),'packages':{}}
     (out/'reproducibility.json').write_text(json.dumps(report,indent=2)+'\n')
-    gradle=[ROOT/'gradlew','--no-daemon','--max-workers=2','-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8',
+    gradle=[ROOT/'gradlew','--no-daemon','--max-workers=2','-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
             '-Pkotlin.compiler.execution.strategy=in-process','-Plami.allowMissingQairt244Jni=true','--console=plain']
     enabled=['-Plami.tokenizerOnlyArtifactDir='+str(one)]
     apk=ROOT/'app/build/outputs/apk/standard/debug/app-standard-debug.apk'
