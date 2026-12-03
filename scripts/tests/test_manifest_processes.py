@@ -1,0 +1,62 @@
+import sys
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verify_manifest_processes import verify_manifest
+
+
+def manifest(body, attributes=""):
+    return ET.fromstring(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+        'package="test.app"><application ' + attributes + '>' + body +
+        '</application></manifest>')
+
+
+class ManifestProcessesTest(unittest.TestCase):
+    def test_no_allowlist_keeps_android_default_behavior(self):
+        result = verify_manifest(manifest(
+            '<service android:name=".Worker" android:process=":worker"/>'))
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["enforced"])
+
+    def test_disabled_diagnostic_components_still_need_registration(self):
+        result = verify_manifest(manifest(
+            '<processes><process/></processes>'
+            '<activity android:name=".Prewarm" android:enabled="false" '
+            'android:process=":gpu_idle_prewarm"/>'
+            '<receiver android:name=".Benchmark" android:process=":generic_benchmark"/>'
+            '<service android:name=".Decoder" android:process=":voice_decoder"/>'
+            '<provider android:name=".Provider" android:process=":provider"/>'))
+        self.assertFalse(result["passed"])
+        self.assertEqual({"test.app:gpu_idle_prewarm", "test.app:generic_benchmark",
+                          "test.app:voice_decoder", "test.app:provider"},
+                         {row["process"] for row in result["undefined_components"]})
+
+    def test_local_global_and_inherited_process_names(self):
+        result = verify_manifest(manifest(
+            '<processes><process/><process android:process=":worker"/>'
+            '<process android:process="test.shared"/></processes>'
+            '<activity android:name=".Main"/>'
+            '<service android:name=".Worker" android:process=":worker"/>'
+            '<receiver android:name=".Receiver" android:process="test.shared"/>'))
+        self.assertTrue(result["passed"])
+
+    def test_custom_application_process_must_be_registered(self):
+        result = verify_manifest(manifest(
+            '<processes><process/></processes><activity android:name=".Main"/>',
+            'android:process=":ui"'))
+        self.assertEqual(["application", "activity"],
+                         [row["type"] for row in result["undefined_components"]])
+        self.assertTrue(verify_manifest(manifest(
+            '<processes><process android:process=":ui"/></processes>'
+            '<activity android:name=".Main"/>', 'android:process=":ui"'))["passed"])
+
+    def test_multiple_process_blocks_cannot_hide_missing_entries(self):
+        with self.assertRaises(ValueError):
+            verify_manifest(manifest('<processes><process/></processes><processes/>'))
+
+
+if __name__ == "__main__":
+    unittest.main()
