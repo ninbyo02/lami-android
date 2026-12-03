@@ -85,7 +85,7 @@ impl CpTensors {
         if position >= 16 { return Err(TensorError::PositionOutOfBounds); }
         self.input_ids[0] = position as i32;
         self.mask.fill(MASK_NEGATIVE);
-        for i in 0..=position { self.mask[i] = 0.0; }
+        self.mask[..=position].fill(0.0);
         Ok(())
     }
     pub fn accept_output_cache(&mut self) -> Result<(), TensorError> {
