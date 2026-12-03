@@ -176,7 +176,7 @@ class LocalMultiImageBenchmarkInstrumentedTest {
                 if (backend == PreferredBackendDryRunSetting.NPU) {
                     val attempt = NpuKotlinConversationProductRoute.run(
                         context, -200, prompt, history, capability.modelPath, 128,
-                        images, MarkdownStreamingMode.EDGE_GALLERY_COMPAT, partial, trace,
+                        images, markdownStreamingMode = MarkdownStreamingMode.EDGE_GALLERY_COMPAT, onPartial = partial, trace = trace,
                     )
                     response = attempt.result?.sanitizedOutput ?: response
                     accepted = attempt.succeeded

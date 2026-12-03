@@ -4,9 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Content
-import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -16,6 +15,7 @@ import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.local.buildLocalInferenceFailureDiagnosticsText
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
+import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +42,13 @@ private const val TOKENIZER_COUNT_UNAVAILABLE_NOTE =
 private const val MEDIAPIPE_TOKEN_COUNT_MODE = "mediapipe_tokenizer_recount"
 private const val LITERT_TOKEN_COUNT_MODE = "tokenizer_recount"
 private const val LOCAL_STREAMING_WHITESPACE_LOG_TAG = "LocalWsTrace"
+internal const val GPU_PREFILL_PROBE_DEFAULT_TIMEOUT_MS = 15_000L
+internal const val GPU_PREFILL_PROBE_DEFAULT_PROMPT = "こんにちは"
+internal const val GPU_PREFILL_PROBE_DEFAULT_MAX_TOKENS = 1
+internal const val GPU_PREFILL_PROBE_CACHE_DIR_NULL = "null"
+internal const val GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE = "app_cache"
+internal const val GPU_PREFILL_PROBE_SAMPLER_NONE = "no_sampler"
+internal const val GPU_PREFILL_PROBE_SAMPLER_GALLERY_DEFAULT = "gallery_default_sampler"
 internal const val GPU_GENERATE_PROBE_MODE_NORMAL = "normal"
 internal const val GPU_GENERATE_PROBE_MODE_ASCII_PROMPT = "ascii_prompt"
 internal const val GPU_GENERATE_PROBE_MODE_MAX_TOKENS_1 = "max_tokens_1"
@@ -60,6 +67,14 @@ internal const val STANDARD_GPU_RUNTIME_ALIGNMENT_CANDIDATE_RUNTIME_STACK = "sta
 internal const val STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_RUNTIME_STACK =
     "standardDebug_minimal_runtime_dev_gate"
 private const val NPU_DISABLED_NOT_SUPPORTED_REASON = "npu-disabled-vendor-fastrpc-namespace-blocked-recommended-gpu"
+private val STREAMING_NO_JOIN_PREVIOUS_CHARS = setOf(
+    '(', '[', '{', '"', '\'', '`', '/', '\\', '.', ',', ':', ';', '!', '?',
+)
+private val STREAMING_NO_JOIN_NEXT_CHARS = setOf(
+    ')', ']', '}', '"', '\'', '`', '.', ',', ':', ';', '!', '?', '/', '\\',
+)
+private val STREAMING_ISO_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+private val STREAMING_ISO_DATE_TIME = Regex("${STREAMING_ISO_DATE.pattern}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 
 internal interface LocalStreamingRunner<T> {
     suspend fun run(
@@ -113,6 +128,951 @@ internal class DefaultLocalStreamingRunner<T>(
 }
 
 
+internal data class ReusableLocalEngineCreateDiagnostic(
+    val engine: HeldLocalEngine?,
+    val stage: String?,
+    val className: String?,
+    val message: String?,
+    val preferredBackendApplyResult: PreferredBackendApplyResult? = null,
+    val failureDiagnosticsText: String? = null,
+)
+
+internal data class GpuPrefillProbeRequest(
+    val modelPath: String,
+    val cacheDirPath: String?,
+    val prompt: String = GPU_PREFILL_PROBE_DEFAULT_PROMPT,
+    val maxTokens: Int = GPU_PREFILL_PROBE_DEFAULT_MAX_TOKENS,
+    val samplerEnabled: Boolean = false,
+    val cacheDirMode: String = GPU_PREFILL_PROBE_CACHE_DIR_NULL,
+    val timeoutMs: Long = GPU_PREFILL_PROBE_DEFAULT_TIMEOUT_MS,
+    val skippedNormalGenerate: Boolean = true,
+    val isolatedEngineUsed: Boolean = true,
+    val sharedEngineUsed: Boolean = false,
+    val invalidatesHeldEngine: Boolean = true,
+    val usedHeldEngine: Boolean = false,
+    val heldEnginePresentBefore: Boolean = false,
+    val normalGpuLastKnownStage: String = "normal_generate_skipped_before_start",
+)
+
+internal data class StandardGpuRuntimeAlignmentCandidateEligibility(
+    val enabled: Boolean,
+    val eligible: Boolean,
+    val blockReason: String,
+    val modelSizeBytes: String,
+    val modelIdentityHint: String,
+    val runtimeStack: String = STANDARD_GPU_RUNTIME_ALIGNMENT_CANDIDATE_RUNTIME_STACK,
+)
+
+internal data class StandardGpuMinimalRuntimeCandidateEligibility(
+    val enabled: Boolean,
+    val eligible: Boolean,
+    val blockReason: String,
+    val modelSizeBytes: String,
+    val modelIdentityHint: String,
+    val runtimeStack: String = STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_RUNTIME_STACK,
+)
+
+internal data class GpuPrefillProbeState(
+    val request: GpuPrefillProbeRequest,
+    val startedAtMs: Long = SystemClock.elapsedRealtime(),
+    val elapsedOverrideMs: Long? = null,
+    val engineConfigStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val engineConfigFinished: AtomicReference<Boolean> = AtomicReference(false),
+    val engineInitializeStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val engineInitializeFinished: AtomicReference<Boolean> = AtomicReference(false),
+    val conversationCreateStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val conversationCreateFinished: AtomicReference<Boolean> = AtomicReference(false),
+    val generateStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val firstTokenReceived: AtomicReference<Boolean> = AtomicReference(false),
+    val generateStartedAtMs: AtomicReference<Long?> = AtomicReference(null),
+    val firstTokenReceivedAtMs: AtomicReference<Long?> = AtomicReference(null),
+    val exceptionClass: AtomicReference<String?> = AtomicReference(null),
+    val exceptionMessage: AtomicReference<String?> = AtomicReference(null),
+    val exceptionExpansion: AtomicReference<LocalFailureExceptionExpansion?> = AtomicReference(null),
+    val resultText: AtomicReference<String> = AtomicReference(""),
+    val staleCallbackIgnored: AtomicReference<Boolean> = AtomicReference(false),
+    val runStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val runFinished: AtomicReference<Boolean> = AtomicReference(false),
+    val runTimedOut: AtomicReference<Boolean> = AtomicReference(false),
+    val cleanupStarted: AtomicReference<Boolean> = AtomicReference(false),
+    val cleanupFinished: AtomicReference<Boolean> = AtomicReference(false),
+    val cleanupResult: AtomicReference<String> = AtomicReference("not_started"),
+) {
+    fun elapsedMs(): Long = elapsedOverrideMs ?: (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
+}
+
+internal fun resolveGpuPrefillProbeRequestForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    modelPath: String,
+    cacheDirPath: String?,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): GpuPrefillProbeRequest? {
+    if (!BuildConfig.DEBUG) return null
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return null
+    if (!isGpuPrefillProbeRequestedForDebug(preferredBackend, propertyReader)) return null
+    return buildGpuPrefillProbeRequestFromDebugProperties(
+        modelPath = modelPath,
+        cacheDirPath = cacheDirPath,
+        propertyReader = propertyReader,
+    )
+}
+
+internal fun resolveGpuHeldEnginePrefillProbeRequestForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    modelPath: String,
+    cacheDirPath: String?,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): GpuPrefillProbeRequest? {
+    if (!BuildConfig.DEBUG) return null
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return null
+    if (!isGpuHeldEnginePrefillProbeRequestedForDebug(preferredBackend, propertyReader)) return null
+    return buildGpuPrefillProbeRequestFromDebugProperties(
+        modelPath = modelPath,
+        cacheDirPath = cacheDirPath,
+        propertyReader = propertyReader,
+    ).copy(
+        isolatedEngineUsed = false,
+        sharedEngineUsed = true,
+        usedHeldEngine = true,
+        invalidatesHeldEngine = true,
+        normalGpuLastKnownStage = "held_engine_probe_normal_generate_skipped_before_start",
+    )
+}
+
+internal fun buildGpuPrefillProbeRequestFromDebugProperties(
+    modelPath: String,
+    cacheDirPath: String?,
+    propertyReader: (String) -> String?,
+): GpuPrefillProbeRequest {
+    val prompt = propertyReader("debug.lami.gpu_prefill_probe_prompt")
+        ?: propertyReader("lami.gpu_prefill_probe_prompt")
+        ?: GPU_PREFILL_PROBE_DEFAULT_PROMPT
+    val maxTokens = (propertyReader("debug.lami.gpu_prefill_probe_max_tokens")
+        ?: propertyReader("lami.gpu_prefill_probe_max_tokens"))
+        ?.toIntOrNull()
+        ?.coerceIn(1, 32)
+        ?: GPU_PREFILL_PROBE_DEFAULT_MAX_TOKENS
+    val samplerValue = propertyReader("debug.lami.gpu_prefill_probe_sampler")
+        ?: propertyReader("lami.gpu_prefill_probe_sampler")
+        ?: GPU_PREFILL_PROBE_SAMPLER_NONE
+    val cacheDirMode = (propertyReader("debug.lami.gpu_prefill_probe_cache_dir")
+        ?: propertyReader("lami.gpu_prefill_probe_cache_dir")
+        ?: GPU_PREFILL_PROBE_CACHE_DIR_NULL)
+        .lowercase(Locale.US)
+    val timeoutMs = (propertyReader("debug.lami.gpu_prefill_probe_timeout_ms")
+        ?: propertyReader("lami.gpu_prefill_probe_timeout_ms"))
+        ?.toLongOrNull()
+        ?.coerceIn(5_000L, 30_000L)
+        ?: GPU_PREFILL_PROBE_DEFAULT_TIMEOUT_MS
+    return GpuPrefillProbeRequest(
+        modelPath = modelPath,
+        cacheDirPath = cacheDirPath,
+        prompt = prompt,
+        maxTokens = maxTokens,
+        samplerEnabled = samplerValue.equals("gallery", ignoreCase = true) ||
+            samplerValue.equals(GPU_PREFILL_PROBE_SAMPLER_GALLERY_DEFAULT, ignoreCase = true) ||
+            samplerValue.equals("true", ignoreCase = true),
+        cacheDirMode = when (cacheDirMode) {
+            GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE, "app_files", "app" -> GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE
+            else -> GPU_PREFILL_PROBE_CACHE_DIR_NULL
+        },
+        timeoutMs = timeoutMs,
+    )
+}
+
+internal fun isGpuPrefillProbeRequestedForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return false
+    val enabled = propertyReader("debug.lami.gpu_prefill_probe")
+        ?: propertyReader("lami.gpu_prefill_probe")
+        ?: return false
+    return enabled.equals("true", ignoreCase = true) || enabled == "1"
+}
+
+internal fun isGpuHeldEnginePrefillProbeRequestedForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return false
+    val enabled = propertyReader("debug.lami.gpu_probe_use_held_engine")
+        ?: propertyReader("lami.gpu_probe_use_held_engine")
+        ?: return false
+    return enabled.equals("true", ignoreCase = true) || enabled == "1"
+}
+
+internal fun resolveGpuGenerateProbeModeForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): String {
+    if (!BuildConfig.DEBUG) return GPU_GENERATE_PROBE_MODE_NORMAL
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return GPU_GENERATE_PROBE_MODE_NORMAL
+    val requested = propertyReader("debug.lami.gpu_generate_probe_mode")
+        ?: propertyReader("lami.gpu_generate_probe_mode")
+        ?: return GPU_GENERATE_PROBE_MODE_NORMAL
+    return when (requested.trim().lowercase(Locale.US)) {
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT -> GPU_GENERATE_PROBE_MODE_ASCII_PROMPT
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_1 -> GPU_GENERATE_PROBE_MODE_MAX_TOKENS_1
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_MAX_TOKENS_32 -> GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_MAX_TOKENS_32
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_NO_SAMPLER -> GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_NO_SAMPLER
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_16 -> GPU_GENERATE_PROBE_MODE_MAX_TOKENS_16
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_32 -> GPU_GENERATE_PROBE_MODE_MAX_TOKENS_32
+        GPU_GENERATE_PROBE_MODE_CACHE_DIR_APP_FILES_NO_SAMPLER -> GPU_GENERATE_PROBE_MODE_CACHE_DIR_APP_FILES_NO_SAMPLER
+        GPU_GENERATE_PROBE_MODE_CACHE_DIR_NULL_NO_SAMPLER -> GPU_GENERATE_PROBE_MODE_CACHE_DIR_NULL_NO_SAMPLER
+        GPU_GENERATE_PROBE_MODE_NO_SAMPLER -> GPU_GENERATE_PROBE_MODE_NO_SAMPLER
+        GPU_GENERATE_PROBE_MODE_NO_STREAMING_UI -> GPU_GENERATE_PROBE_MODE_NO_STREAMING_UI
+        GPU_GENERATE_PROBE_MODE_RAW_CALLBACK_ONLY -> GPU_GENERATE_PROBE_MODE_RAW_CALLBACK_ONLY
+        GPU_GENERATE_PROBE_MODE_CALLBACK_TO_UI -> GPU_GENERATE_PROBE_MODE_CALLBACK_TO_UI
+        GPU_GENERATE_PROBE_MODE_NORMAL_CALLBACK_STREAMING -> GPU_GENERATE_PROBE_MODE_NORMAL_CALLBACK_STREAMING
+        else -> GPU_GENERATE_PROBE_MODE_NORMAL
+    }
+}
+
+internal fun isGpuNormalRouteUseCallbackStreamingRequestedForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return false
+    val enabled = propertyReader("debug.lami.gpu_normal_route_use_callback_streaming")
+        ?: propertyReader("lami.gpu_normal_route_use_callback_streaming")
+    if (enabled != null) {
+        return enabled.equals("true", ignoreCase = true) || enabled == "1"
+    }
+    return BuildConfig.CURRENT_FLAVOR == "standard"
+}
+
+internal fun isGpuCallbackRawPassthroughEnabledForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+    standardGpuMinimalRuntimeCandidateFlavor: Boolean = BuildConfig.STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_FLAVOR,
+): Boolean {
+    if (!BuildConfig.DEBUG || !standardGpuMinimalRuntimeCandidateFlavor) return false
+    if (preferredBackend != PreferredBackendDryRunSetting.GPU) return false
+    val enabled = propertyReader("debug.lami.gpu_callback_raw_passthrough")
+        ?: propertyReader("lami.gpu_callback_raw_passthrough")
+        ?: return false
+    return enabled.equals("true", ignoreCase = true) || enabled == "1"
+}
+
+internal fun isStandardGpuRuntimeAlignmentCandidateEnabledForDebug(
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    if (BuildConfig.CURRENT_FLAVOR != "standard") return false
+    val enabled = propertyReader("debug.lami.standard_gpu_runtime_alignment_candidate")
+        ?: propertyReader("lami.standard_gpu_runtime_alignment_candidate")
+        ?: return false
+    return enabled.equals("true", ignoreCase = true) || enabled == "1"
+}
+
+internal fun isStandardGpuMinimalRuntimeCandidateEnabledForDebug(
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    if (BuildConfig.CURRENT_FLAVOR != "standard") return false
+    val enabled = propertyReader("debug.lami.standard_gpu_minimal_runtime_candidate")
+        ?: propertyReader("lami.standard_gpu_minimal_runtime_candidate")
+        ?: return false
+    return enabled.equals("true", ignoreCase = true) || enabled == "1"
+}
+
+internal fun resolveStandardGpuRuntimeAlignmentCandidateEligibilityForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    modelPath: String?,
+    callbackStreamingGateEnabled: Boolean,
+    gpuGenerateProbeMode: String = GPU_GENERATE_PROBE_MODE_NORMAL,
+    activeGenerationAlreadyRunning: Boolean = false,
+    modelOrBackendSwitchInProgress: Boolean = false,
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): StandardGpuRuntimeAlignmentCandidateEligibility {
+    val enabled = isStandardGpuRuntimeAlignmentCandidateEnabledForDebug(propertyReader)
+    val modelFile = modelPath
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && it != "unknown" && it != "unavailable" }
+        ?.let(::File)
+    val sizeBytes = modelFile?.takeIf { it.isFile }?.length()
+    val sizeDiagnostic = sizeBytes?.toString() ?: "unavailable"
+    val pathText = listOfNotNull(modelPath, modelFile?.name)
+        .joinToString(" ")
+        .lowercase(Locale.US)
+    val nameLooksLikeEdgeGalleryE2b =
+        pathText.contains("gemma-4-e2b-it-edge-gallery.litertlm") ||
+            pathText.contains("gemma_4_e2b_it") ||
+            pathText.contains("litert-community/gemma-4-e2b-it-litert-lm") ||
+            pathText.endsWith("gemma-4-e2b-it.litertlm")
+    val sizeMatches = sizeBytes == STANDARD_GPU_PROBE_EDGE_GALLERY_E2B_MODEL_SIZE_BYTES
+    val modelIdentityHint = when {
+        !nameLooksLikeEdgeGalleryE2b -> "not_edge_gallery_e2b"
+        sizeBytes == STANDARD_GPU_PROBE_EDGE_GALLERY_E2B_MODEL_SIZE_BYTES -> "edge_gallery_e2b_expected"
+        sizeBytes == null -> "edge_gallery_e2b_expected_size_unavailable"
+        else -> "edge_gallery_e2b_size_mismatch"
+    }
+    val blockReason = when {
+        BuildConfig.CURRENT_FLAVOR != "standard" -> "not_standard_flavor"
+        !enabled -> "candidate_gate_disabled"
+        preferredBackend != PreferredBackendDryRunSetting.GPU -> "selected_backend_not_gpu"
+        !callbackStreamingGateEnabled -> "callback_streaming_gate_disabled"
+        gpuGenerateProbeMode !in STANDARD_GPU_RUNTIME_ALIGNMENT_CANDIDATE_ALLOWED_PROBE_MODES ->
+            "unsupported_gpu_generate_probe_mode"
+        activeGenerationAlreadyRunning -> "active_generation_already_running"
+        modelOrBackendSwitchInProgress -> "model_or_backend_switch_in_progress"
+        !nameLooksLikeEdgeGalleryE2b -> "model_identity_not_edge_gallery_e2b"
+        sizeBytes == null -> "model_size_unavailable"
+        !sizeMatches -> "model_size_mismatch"
+        else -> "none"
+    }
+    return StandardGpuRuntimeAlignmentCandidateEligibility(
+        enabled = enabled,
+        eligible = blockReason == "none",
+        blockReason = blockReason,
+        modelSizeBytes = sizeDiagnostic,
+        modelIdentityHint = modelIdentityHint,
+    )
+}
+
+internal fun resolveStandardGpuMinimalRuntimeCandidateEligibilityForDebug(
+    preferredBackend: PreferredBackendDryRunSetting,
+    modelPath: String?,
+    callbackStreamingGateEnabled: Boolean,
+    gpuGenerateProbeMode: String = GPU_GENERATE_PROBE_MODE_NORMAL,
+    libLiteRtSha256: String = "unavailable",
+    libLiteRtLmJniSha256: String = "unavailable",
+    dispatchPresent: String = "unavailable",
+    compilerPluginPresent: String = "unavailable",
+    constraintProviderPresent: String = "unavailable",
+    propertyReader: (String) -> String? = ::readGpuPrefillProbeDebugProperty,
+): StandardGpuMinimalRuntimeCandidateEligibility {
+    val enabled = isStandardGpuMinimalRuntimeCandidateEnabledForDebug(propertyReader)
+    val modelFile = modelPath
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && it != "unknown" && it != "unavailable" }
+        ?.let(::File)
+    val sizeBytes = modelFile?.takeIf { it.isFile }?.length()
+    val sizeDiagnostic = sizeBytes?.toString() ?: "unavailable"
+    val pathText = listOfNotNull(modelPath, modelFile?.name)
+        .joinToString(" ")
+        .lowercase(Locale.US)
+    val nameLooksLikeEdgeGalleryE2b =
+        pathText.contains("gemma-4-e2b-it-edge-gallery.litertlm") ||
+            pathText.contains("gemma_4_e2b_it") ||
+            pathText.contains("litert-community/gemma-4-e2b-it-litert-lm") ||
+            pathText.endsWith("gemma-4-e2b-it.litertlm")
+    val sizeMatches = sizeBytes == STANDARD_GPU_PROBE_EDGE_GALLERY_E2B_MODEL_SIZE_BYTES
+    val modelIdentityHint = when {
+        !nameLooksLikeEdgeGalleryE2b -> "not_edge_gallery_e2b"
+        sizeBytes == STANDARD_GPU_PROBE_EDGE_GALLERY_E2B_MODEL_SIZE_BYTES -> "edge_gallery_e2b_expected"
+        sizeBytes == null -> "edge_gallery_e2b_expected_size_unavailable"
+        else -> "edge_gallery_e2b_size_mismatch"
+    }
+    val blockReason = when {
+        BuildConfig.CURRENT_FLAVOR != "standard" -> "not_standard_flavor"
+        !enabled -> "candidate_gate_disabled"
+        preferredBackend != PreferredBackendDryRunSetting.GPU -> "selected_backend_not_gpu"
+        !callbackStreamingGateEnabled -> "callback_streaming_gate_disabled"
+        gpuGenerateProbeMode !in STANDARD_GPU_RUNTIME_ALIGNMENT_CANDIDATE_ALLOWED_PROBE_MODES ->
+            "unsupported_gpu_generate_probe_mode"
+        !nameLooksLikeEdgeGalleryE2b -> "model_identity_not_edge_gallery_e2b"
+        sizeBytes == null -> "model_size_unavailable"
+        !sizeMatches -> "model_size_mismatch"
+        libLiteRtSha256 == "unavailable" -> "liblitert_sha_unavailable"
+        !libLiteRtSha256.equals(STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERT_SHA256, ignoreCase = true) ->
+            "liblitert_sha_mismatch"
+        libLiteRtLmJniSha256 == "unavailable" -> "liblitertlm_jni_sha_unavailable"
+        !libLiteRtLmJniSha256.equals(STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERTLM_JNI_SHA256, ignoreCase = true) ->
+            "liblitertlm_jni_sha_mismatch"
+        dispatchPresent == "true" -> "dispatch_qualcomm_present"
+        compilerPluginPresent == "true" -> "compiler_plugin_qualcomm_present"
+        constraintProviderPresent == "true" -> "constraint_provider_present"
+        else -> "none"
+    }
+    return StandardGpuMinimalRuntimeCandidateEligibility(
+        enabled = enabled,
+        eligible = blockReason == "none",
+        blockReason = blockReason,
+        modelSizeBytes = sizeDiagnostic,
+        modelIdentityHint = modelIdentityHint,
+    )
+}
+
+internal val STANDARD_GPU_RUNTIME_ALIGNMENT_CANDIDATE_ALLOWED_PROBE_MODES = setOf(
+    GPU_GENERATE_PROBE_MODE_NORMAL,
+    GPU_GENERATE_PROBE_MODE_NORMAL_CALLBACK_STREAMING,
+)
+
+internal fun usesGpuCallbackStreamingPathForDebug(probeMode: String): Boolean =
+    probeMode == GPU_GENERATE_PROBE_MODE_CALLBACK_TO_UI ||
+        probeMode == GPU_GENERATE_PROBE_MODE_NORMAL_CALLBACK_STREAMING
+
+internal fun isGpuCallbackStreamingPathSelectedForDebug(
+    probeMode: String,
+    normalRouteUseCallbackStreaming: Boolean,
+): Boolean =
+    usesGpuCallbackStreamingPathForDebug(probeMode) ||
+        (probeMode == GPU_GENERATE_PROBE_MODE_NORMAL && normalRouteUseCallbackStreaming)
+
+internal fun resolveGpuCallbackStreamingPathReasonForDebug(
+    probeMode: String,
+    normalRouteUseCallbackStreaming: Boolean,
+): String =
+    when {
+        probeMode == GPU_GENERATE_PROBE_MODE_CALLBACK_TO_UI -> "probe_callback_to_ui"
+        probeMode == GPU_GENERATE_PROBE_MODE_NORMAL_CALLBACK_STREAMING -> "probe_normal_callback_streaming"
+        probeMode == GPU_GENERATE_PROBE_MODE_NORMAL && normalRouteUseCallbackStreaming -> "dev_gate_normal_route"
+        else -> "not_selected"
+    }
+
+internal fun usesDirectGpuCallbackAppendForDebug(
+    probeMode: String,
+    normalRouteUseCallbackStreaming: Boolean,
+): Boolean =
+    probeMode == GPU_GENERATE_PROBE_MODE_RAW_CALLBACK_ONLY ||
+        isGpuCallbackStreamingPathSelectedForDebug(
+            probeMode = probeMode,
+            normalRouteUseCallbackStreaming = normalRouteUseCallbackStreaming,
+        )
+
+internal fun suppressesGpuStreamingUiForDebug(probeMode: String): Boolean =
+    probeMode == GPU_GENERATE_PROBE_MODE_RAW_CALLBACK_ONLY ||
+        probeMode == GPU_GENERATE_PROBE_MODE_NO_STREAMING_UI
+
+internal fun resolveGpuExperimentOverrideForGenerateProbeMode(
+    probeMode: String,
+): String? =
+    when (probeMode) {
+        GPU_GENERATE_PROBE_MODE_NO_SAMPLER,
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_NO_SAMPLER -> GPU_EXPERIMENT_MODE_NO_SAMPLING_ACCELERATION
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_32,
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_MAX_TOKENS_32 -> GPU_EXPERIMENT_MODE_MAX_TOKENS_32
+        GPU_GENERATE_PROBE_MODE_CACHE_DIR_APP_FILES_NO_SAMPLER -> GPU_EXPERIMENT_MODE_CACHE_DIR_APP_FILES_NO_SAMPLER
+        GPU_GENERATE_PROBE_MODE_CACHE_DIR_NULL_NO_SAMPLER -> GPU_EXPERIMENT_MODE_CACHE_DIR_NULL_NO_SAMPLER
+        else -> null
+    }
+
+internal fun resolveGpuGenerateProbePromptForDebug(
+    originalPrompt: String,
+    probeMode: String,
+): String =
+    when (probeMode) {
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT,
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_MAX_TOKENS_32,
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_NO_SAMPLER -> "hi"
+        else -> originalPrompt
+    }
+
+internal fun overrideGpuConfigForGenerateProbeMode(
+    diagnostics: GpuRouteConfigDiagnostics,
+    probeMode: String,
+): GpuRouteConfigDiagnostics =
+    when (probeMode) {
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_1 -> diagnostics.copy(
+            maxTokens = "1",
+            outputQualityEffectiveMaxTokens = "1",
+            outputQualityProbeEffectiveMaxTokens = "1",
+        )
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_16 -> diagnostics.copy(
+            maxTokens = "16",
+            outputQualityEffectiveMaxTokens = "16",
+            outputQualityProbeEffectiveMaxTokens = "16",
+        )
+        GPU_GENERATE_PROBE_MODE_MAX_TOKENS_32,
+        GPU_GENERATE_PROBE_MODE_ASCII_PROMPT_MAX_TOKENS_32 -> diagnostics.copy(
+            maxTokens = "32",
+            outputQualityEffectiveMaxTokens = "32",
+            outputQualityProbeEffectiveMaxTokens = "32",
+        )
+        else -> diagnostics
+    }
+
+internal fun readGpuPrefillProbeDebugProperty(key: String): String? {
+    val jvmProperty = runCatching {
+        System.getProperty(key)?.trim()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+    if (jvmProperty != null) return jvmProperty
+    return runCatching {
+        val clazz = Class.forName("android.os.SystemProperties")
+        val method = clazz.getMethod("get", String::class.java, String::class.java)
+        (method.invoke(null, key, "") as? String)?.trim()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+}
+
+internal suspend fun runGpuPrefillProbe(
+    request: GpuPrefillProbeRequest,
+    appendTrace: (String) -> Unit = {},
+): String {
+    val state = GpuPrefillProbeState(request = request)
+    val deferred = CoroutineScope(Dispatchers.IO).async {
+        var engine: Any? = null
+        var conversation: Any? = null
+        try {
+            state.runStarted.set(true)
+            state.engineConfigStarted.set(true)
+            val engineConfig = EngineConfig(
+                modelPath = request.modelPath,
+                backend = Backend.GPU(),
+                visionBackend = null,
+                audioBackend = null,
+                maxNumTokens = request.maxTokens,
+                cacheDir = resolveGpuPrefillProbeCacheDir(request),
+            )
+            state.engineConfigFinished.set(true)
+            val createdEngine = Engine(engineConfig)
+            engine = createdEngine
+            state.engineInitializeStarted.set(true)
+            createdEngine.javaClass.methods.firstOrNull { method ->
+                method.name == "initialize" && method.parameterTypes.isEmpty()
+            }?.invoke(createdEngine)
+            state.engineInitializeFinished.set(true)
+            state.conversationCreateStarted.set(true)
+            conversation = createGpuPrefillProbeConversation(createdEngine, request)
+            state.conversationCreateFinished.set(conversation != null)
+            if (conversation == null) return@async
+            state.generateStarted.set(true)
+            state.generateStartedAtMs.set(state.elapsedMs())
+            runGpuPrefillProbeGenerate(
+                conversation = conversation,
+                request = request,
+                state = state,
+            )
+        } catch (throwable: Throwable) {
+            val exceptionClass = throwable.javaClass.name
+            val exceptionMessage = throwable.message ?: "none"
+            state.exceptionClass.set(exceptionClass)
+            state.exceptionMessage.set(exceptionMessage)
+            state.exceptionExpansion.set(
+                buildLocalFailureExceptionExpansion(
+                    throwable = throwable,
+                    parsed = emptyMap(),
+                    failureExceptionClass = exceptionClass,
+                    failureExceptionMessage = exceptionMessage,
+                ),
+            )
+        } finally {
+            state.cleanupStarted.set(true)
+            val conversationOutcome = runCatching { closeQuietly(conversation, appendTrace) }
+            val engineOutcome = runCatching { closeQuietly(engine, appendTrace) }
+            state.cleanupResult.set(
+                when {
+                    conversationOutcome.isSuccess && engineOutcome.isSuccess -> "closed_probe_conversation_and_engine"
+                    else -> "close_attempt_failed"
+                },
+            )
+            state.cleanupFinished.set(true)
+            state.runFinished.set(!state.staleCallbackIgnored.get())
+        }
+    }
+    while (!deferred.isCompleted) {
+        if (state.elapsedMs() >= request.timeoutMs) {
+            state.staleCallbackIgnored.set(true)
+            state.runTimedOut.set(true)
+            state.cleanupStarted.set(true)
+            state.cleanupResult.set("cancel_requested_native_generate_may_still_be_processing")
+            deferred.cancel()
+            break
+        }
+        delay(100L)
+    }
+    if (deferred.isCompleted) {
+        try {
+            deferred.await()
+        } catch (_: Throwable) {
+            // Diagnostic probe completion failures are already recorded in state.
+        }
+    }
+    val text = buildGpuPrefillProbeDiagnosticsText(state)
+    safeAppendTrace(appendTrace, text)
+    return text
+}
+
+internal suspend fun runGpuHeldEnginePrefillProbe(
+    heldEngine: HeldLocalEngine,
+    request: GpuPrefillProbeRequest,
+    appendTrace: (String) -> Unit = {},
+): String {
+    val heldRequest = request.copy(
+        isolatedEngineUsed = false,
+        sharedEngineUsed = true,
+        usedHeldEngine = true,
+        invalidatesHeldEngine = true,
+    )
+    val state = GpuPrefillProbeState(request = heldRequest)
+    val deferred = CoroutineScope(Dispatchers.IO).async {
+        var conversation: Any? = null
+        try {
+            state.runStarted.set(true)
+            state.engineConfigStarted.set(true)
+            state.engineConfigFinished.set(true)
+            state.engineInitializeStarted.set(true)
+            state.engineInitializeFinished.set(true)
+            state.conversationCreateStarted.set(true)
+            conversation = createGpuPrefillProbeConversation(heldEngine.engineInstance, heldRequest)
+            state.conversationCreateFinished.set(conversation != null)
+            if (conversation == null) {
+                state.exceptionClass.set("ConversationCreateReturnedNull")
+                state.exceptionMessage.set("createConversation returned null")
+                return@async
+            }
+            state.generateStarted.set(true)
+            state.generateStartedAtMs.set(state.elapsedMs())
+            runGpuPrefillProbeGenerate(
+                conversation = conversation,
+                request = heldRequest,
+                state = state,
+            )
+        } catch (throwable: Throwable) {
+            val exceptionClass = throwable.javaClass.name
+            val exceptionMessage = throwable.message ?: "none"
+            state.exceptionClass.set(exceptionClass)
+            state.exceptionMessage.set(exceptionMessage)
+            state.exceptionExpansion.set(
+                buildLocalFailureExceptionExpansion(
+                    throwable = throwable,
+                    parsed = emptyMap(),
+                    failureExceptionClass = exceptionClass,
+                    failureExceptionMessage = exceptionMessage,
+                ),
+            )
+        } finally {
+            state.cleanupStarted.set(true)
+            val conversationOutcome = runCatching { closeQuietly(conversation, appendTrace) }
+            state.cleanupResult.set(
+                if (conversationOutcome.isSuccess) {
+                    "closed_probe_conversation_held_engine_recreate_required"
+                } else {
+                    "close_probe_conversation_failed_held_engine_recreate_required"
+                },
+            )
+            state.cleanupFinished.set(true)
+            state.runFinished.set(!state.staleCallbackIgnored.get())
+        }
+    }
+    while (!deferred.isCompleted) {
+        if (state.elapsedMs() >= heldRequest.timeoutMs) {
+            state.staleCallbackIgnored.set(true)
+            state.runTimedOut.set(true)
+            state.cleanupStarted.set(true)
+            state.cleanupResult.set("cancel_requested_held_engine_recreate_required")
+            deferred.cancel()
+            break
+        }
+        delay(100L)
+    }
+    if (deferred.isCompleted) {
+        try {
+            deferred.await()
+        } catch (_: Throwable) {
+            // Diagnostic probe completion failures are already recorded in state.
+        }
+    }
+    val text = buildGpuPrefillProbeDiagnosticsText(state)
+    safeAppendTrace(appendTrace, text)
+    return text
+}
+
+internal class GpuPrefillProbeFirstToken : RuntimeException()
+
+internal suspend fun runGpuPrefillProbeGenerate(
+    conversation: Any,
+    request: GpuPrefillProbeRequest,
+    state: GpuPrefillProbeState,
+) {
+    val sendMessageAsync = findSendMessageAsyncMethod(
+        conversationClass = conversation.javaClass,
+        namespace = "com.google.ai.edge.litertlm",
+    )
+    if (sendMessageAsync != null) {
+        val flowValue = invokeSendMessageAsync(
+            conversation = conversation,
+            method = sendMessageAsync,
+            namespace = "com.google.ai.edge.litertlm",
+            prompt = request.prompt,
+        )
+        val flow = flowValue as? Flow<*> ?: return
+        try {
+            flow.collect { message ->
+                currentCoroutineContext().ensureActive()
+                val text = extractOfficialMessageTextWithTrace(
+                    path = "gpu-prefill-probe",
+                    value = message,
+                    appendTrace = {},
+                )?.trim().orEmpty()
+                if (text.isBlank()) return@collect
+                state.firstTokenReceived.set(true)
+                state.firstTokenReceivedAtMs.set(state.elapsedMs())
+                state.resultText.set(text)
+                throw GpuPrefillProbeFirstToken()
+            }
+        } catch (_: GpuPrefillProbeFirstToken) {
+            return
+        }
+        return
+    }
+    val blocking = findBlockingSendMethod(
+        conversationClass = conversation.javaClass,
+        namespace = "com.google.ai.edge.litertlm",
+    ) ?: return
+    val value = invokeBlockingSend(
+        conversation = conversation,
+        method = blocking,
+        namespace = "com.google.ai.edge.litertlm",
+        prompt = request.prompt,
+    ) ?: return
+    val text = extractOfficialMessageTextWithTrace(
+        path = "gpu-prefill-probe-blocking",
+        value = value,
+        appendTrace = {},
+    )?.trim().orEmpty()
+    if (text.isNotBlank()) {
+        state.firstTokenReceived.set(true)
+        state.firstTokenReceivedAtMs.set(state.elapsedMs())
+        state.resultText.set(text)
+    }
+}
+
+internal fun createGpuPrefillProbeConversation(
+    engine: Any,
+    request: GpuPrefillProbeRequest,
+): Any? {
+    val config = if (request.samplerEnabled) {
+        ConversationConfig(
+            samplerConfig = SamplerConfig(
+                topK = GPU_EDGE_GALLERY_LIKE_TOP_K,
+                topP = GPU_EDGE_GALLERY_LIKE_TOP_P.toDouble(),
+                temperature = GPU_EDGE_GALLERY_LIKE_TEMPERATURE.toDouble(),
+            ),
+        )
+    } else {
+        ConversationConfig()
+    }
+    val createConversationMethod = engine.javaClass.methods.firstOrNull { method ->
+        method.name == "createConversation" &&
+            method.parameterTypes.size == 1 &&
+            method.parameterTypes[0].name == "com.google.ai.edge.litertlm.ConversationConfig"
+    } ?: return null
+    return createConversationMethod.invoke(engine, config)
+}
+
+internal fun resolveGpuPrefillProbeCacheDir(request: GpuPrefillProbeRequest): String? =
+    if (request.cacheDirMode == GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE) request.cacheDirPath else null
+
+internal fun buildGpuPrefillProbeDiagnosticsText(state: GpuPrefillProbeState): String {
+    val elapsedMs = state.elapsedMs()
+    val timeoutStage = resolveGpuPrefillProbeTimeoutStage(
+        engineConfigStarted = state.engineConfigStarted.get(),
+        engineConfigFinished = state.engineConfigFinished.get(),
+        engineInitializeStarted = state.engineInitializeStarted.get(),
+        engineInitializeFinished = state.engineInitializeFinished.get(),
+        conversationCreateStarted = state.conversationCreateStarted.get(),
+        conversationCreateFinished = state.conversationCreateFinished.get(),
+        generateStarted = state.generateStarted.get(),
+        firstTokenReceived = state.firstTokenReceived.get(),
+    )
+    val timedOut = state.staleCallbackIgnored.get() && !state.firstTokenReceived.get() && state.exceptionClass.get() == null
+    val failureStage = when {
+        state.exceptionClass.get() != null -> resolveGpuPrefillProbeExceptionFailureStage(
+            timeoutStage = timeoutStage,
+            exceptionClass = state.exceptionClass.get(),
+        )
+        timedOut -> "gpu_prefill_probe_timeout_$timeoutStage"
+        else -> "none"
+    }
+    val generateBeforeFirstTokenElapsedMs =
+        if (state.generateStarted.get() && !state.firstTokenReceived.get()) {
+            state.generateStartedAtMs.get()?.let { (elapsedMs - it).coerceAtLeast(0L).toString() } ?: "unavailable"
+        } else {
+            "unavailable"
+        }
+    val resultText = state.resultText.get()
+    val exceptionExpansion = state.exceptionExpansion.get() ?: LocalFailureExceptionExpansion()
+    val causeMessageRaw = exceptionExpansion.failureCauseMessage
+    val classification = classifyGpuLiteRtFailure(
+        message = listOf(
+            causeMessageRaw,
+            exceptionExpansion.failureRootCauseMessage,
+            exceptionExpansion.reflectionTargetExceptionMessage,
+            exceptionExpansion.exceptionChain,
+        ).joinToString(" "),
+        failureStage = failureStage,
+        timeoutStage = timeoutStage,
+        generateStarted = state.generateStarted.get(),
+        firstTokenReceived = state.firstTokenReceived.get(),
+        engineInitializeFinished = state.engineInitializeFinished.get(),
+        conversationCreateFinished = state.conversationCreateFinished.get(),
+    )
+    val previousInvocationStillProcessing = state.exceptionMessage.get()
+        ?.let { isLiteRtLmPreviousInvocationStillProcessing(listOf(it)) }
+        ?: false
+    return listOf(
+        "[DEV診断: GPU prefill probe]",
+        "probe_requested=true",
+        "probe_enabled=true",
+        "probe_run_started=${state.runStarted.get()}",
+        "probe_run_finished=${state.runFinished.get()}",
+        "probe_run_timed_out=${state.runTimedOut.get()}",
+        "probe_skipped_normal_generate=${state.request.skippedNormalGenerate}",
+        "probe_isolated_engine_used=${state.request.isolatedEngineUsed}",
+        "probe_shared_engine_used=${state.request.sharedEngineUsed}",
+        "probe_prompt_variant=${resolveGpuPrefillProbePromptVariant(state.request.prompt)}",
+        "probe_prompt_length_chars=${state.request.prompt.length}",
+        "probe_max_tokens=${state.request.maxTokens}",
+        "probe_sampler_enabled=${state.request.samplerEnabled}",
+        "probe_cache_dir_mode=${state.request.cacheDirMode}",
+        "probe_engine_config_started=${state.engineConfigStarted.get()}",
+        "probe_engine_config_finished=${state.engineConfigFinished.get()}",
+        "probe_engine_initialize_started=${state.engineInitializeStarted.get()}",
+        "probe_engine_initialize_finished=${state.engineInitializeFinished.get()}",
+        "probe_conversation_create_started=${state.conversationCreateStarted.get()}",
+        "probe_conversation_create_finished=${state.conversationCreateFinished.get()}",
+        "probe_generate_started=${state.generateStarted.get()}",
+        "probe_first_token_received=${state.firstTokenReceived.get()}",
+        "probe_generate_before_first_token_elapsed_ms=$generateBeforeFirstTokenElapsedMs",
+        "probe_timeout_stage=$timeoutStage",
+        "probe_failure_stage=$failureStage",
+        "probe_exception_class=${state.exceptionClass.get() ?: "none"}",
+        "probe_exception_message=${escapeGpuPrefillProbeValue(state.exceptionMessage.get() ?: "none")}",
+        "probe_exception_cause_class=${exceptionExpansion.failureCauseClass}",
+        "probe_exception_cause_message=${escapeGpuPrefillProbeValue(causeMessageRaw)}",
+        "probe_exception_cause_message_raw=${escapeGpuPrefillProbeValue(causeMessageRaw)}",
+        "probe_exception_cause_message_sanitized=${sanitizeGpuLiteRtFailureMessage(causeMessageRaw)}",
+        "probe_exception_root_cause_class=${exceptionExpansion.failureRootCauseClass}",
+        "probe_exception_root_cause_message=${escapeGpuPrefillProbeValue(exceptionExpansion.failureRootCauseMessage)}",
+        "probe_exception_chain=${escapeGpuPrefillProbeValue(exceptionExpansion.exceptionChain)}",
+        "probe_reflection_target_exception_class=${exceptionExpansion.reflectionTargetExceptionClass}",
+        "probe_reflection_target_exception_message=${escapeGpuPrefillProbeValue(exceptionExpansion.reflectionTargetExceptionMessage)}",
+        "probe_reflection_target_exception_root_cause_class=${exceptionExpansion.reflectionTargetExceptionRootCauseClass}",
+        "probe_reflection_target_exception_root_cause_message=${escapeGpuPrefillProbeValue(exceptionExpansion.reflectionTargetExceptionRootCauseMessage)}",
+        "probe_result_text_length=${resultText.length}",
+        "probe_result_text_head=${escapeGpuPrefillProbeValue(resultText.take(80).ifBlank { "none" })}",
+        "probe_stale_callback_ignored=${state.staleCallbackIgnored.get()}",
+        "probe_cleanup_started=${state.cleanupStarted.get()}",
+        "probe_cleanup_finished=${state.cleanupFinished.get()}",
+        "probe_cleanup_result=${state.cleanupResult.get()}",
+        "probe_invalidated_held_engine=${state.request.invalidatesHeldEngine}",
+        "probe_normal_generate_blocked_reason=probe_opt_in_runs_without_normal_generate",
+        "previous_invocation_still_processing_detected=$previousInvocationStillProcessing",
+        "probe_use_held_engine_requested=${state.request.usedHeldEngine}",
+        "probe_used_held_engine=${state.request.usedHeldEngine}",
+        "probe_held_engine_present_before=${state.request.heldEnginePresentBefore}",
+        "probe_held_engine_acquire_result=${if (state.request.usedHeldEngine) "acquired" else "not_requested"}",
+        "probe_held_engine_generate_started=${state.generateStarted.get()}",
+        "probe_held_engine_first_token_received=${state.firstTokenReceived.get()}",
+        "probe_held_engine_failure_stage=${if (state.request.usedHeldEngine) failureStage else "not_requested"}",
+        "probe_held_engine_timeout_stage=${if (state.request.usedHeldEngine) timeoutStage else "not_requested"}",
+        "probe_held_engine_invalidated_after=${state.request.invalidatesHeldEngine}",
+        "normal_gpu_last_known_stage=${state.request.normalGpuLastKnownStage}",
+        "normal_gpu_can_initialize_with_held_engine_hint=${state.request.heldEnginePresentBefore}",
+        "isolated_gpu_engine_initialize_failed_hint=${timeoutStage == "engine_initialize" && state.exceptionClass.get() != null}",
+        "gpu_litert_executor_error_file=${classification.executorErrorFile}",
+        "gpu_litert_executor_error_line=${classification.executorErrorLine}",
+        "gpu_litert_compiled_model_error_file=${classification.compiledModelErrorFile}",
+        "gpu_litert_compiled_model_error_line=${classification.compiledModelErrorLine}",
+        "gpu_engine_initialize_internal_error_detected=${classification.engineInitializeInternalErrorDetected}",
+        "gpu_compiled_model_creation_failed=${classification.compiledModelCreationFailed}",
+        "gpu_failure_interpretation=${classification.interpretation}",
+        "probe_elapsed_ms=$elapsedMs",
+    ).joinToString("\n")
+}
+
+internal fun resolveGpuPrefillProbeExceptionFailureStage(
+    timeoutStage: String,
+    exceptionClass: String?,
+): String =
+    when {
+        timeoutStage == "engine_initialize" &&
+            exceptionClass == "java.lang.reflect.InvocationTargetException" ->
+            "gpu_prefill_probe_engine_initialize_invocation_target_exception"
+        timeoutStage == "engine_initialize" -> "gpu_prefill_probe_engine_initialize_exception"
+        else -> "gpu_prefill_probe_exception"
+    }
+
+internal fun buildGpuPrefillProbeDisabledDiagnosticsText(reason: String): String =
+    listOf(
+        "[DEV診断: GPU prefill probe]",
+        "probe_requested=false",
+        "probe_enabled=false",
+        "probe_disabled_reason=${escapeGpuPrefillProbeValue(reason)}",
+    ).joinToString("\n")
+
+internal fun buildGpuPrefillProbeStartBlockedDiagnosticsText(
+    reason: String,
+    useHeldEngineRequested: Boolean = false,
+    heldEnginePresentBefore: Boolean = false,
+    heldEngineAcquireResult: String = "not_attempted",
+): String =
+    listOf(
+        "[DEV診断: GPU prefill probe]",
+        "probe_requested=true",
+        "probe_enabled=true",
+        "probe_run_started=false",
+        "probe_run_finished=false",
+        "probe_run_timed_out=false",
+        "probe_skipped_normal_generate=true",
+        "probe_isolated_engine_used=false",
+        "probe_shared_engine_used=false",
+        "probe_timeout_stage=unknown",
+        "probe_failure_stage=gpu_prefill_probe_start_blocked",
+        "probe_stale_callback_ignored=false",
+        "probe_cleanup_started=false",
+        "probe_cleanup_finished=false",
+        "probe_cleanup_result=not_started",
+        "probe_invalidated_held_engine=false",
+        "probe_start_blocked_reason=${escapeGpuPrefillProbeValue(reason)}",
+        "probe_normal_generate_blocked_reason=${escapeGpuPrefillProbeValue(reason)}",
+        "previous_invocation_still_processing_detected=false",
+        "probe_use_held_engine_requested=$useHeldEngineRequested",
+        "probe_used_held_engine=false",
+        "probe_held_engine_present_before=$heldEnginePresentBefore",
+        "probe_held_engine_acquire_result=${escapeGpuPrefillProbeValue(heldEngineAcquireResult)}",
+        "probe_held_engine_generate_started=false",
+        "probe_held_engine_first_token_received=false",
+        "probe_held_engine_failure_stage=gpu_prefill_probe_start_blocked",
+        "probe_held_engine_timeout_stage=unknown",
+        "probe_held_engine_invalidated_after=false",
+        "normal_gpu_last_known_stage=normal_generate_skipped_before_start",
+        "normal_gpu_can_initialize_with_held_engine_hint=$heldEnginePresentBefore",
+        "isolated_gpu_engine_initialize_failed_hint=false",
+        "gpu_litert_executor_error_file=unavailable",
+        "gpu_litert_executor_error_line=unavailable",
+        "gpu_litert_compiled_model_error_file=unavailable",
+        "gpu_litert_compiled_model_error_line=unavailable",
+        "gpu_engine_initialize_internal_error_detected=false",
+        "gpu_compiled_model_creation_failed=false",
+        "gpu_failure_interpretation=unknown",
+        "probe_elapsed_ms=0",
+    ).joinToString("\n")
+
+internal fun resolveGpuPrefillProbeTimeoutStage(
+    engineConfigStarted: Boolean,
+    engineConfigFinished: Boolean,
+    engineInitializeStarted: Boolean,
+    engineInitializeFinished: Boolean,
+    conversationCreateStarted: Boolean,
+    conversationCreateFinished: Boolean,
+    generateStarted: Boolean,
+    firstTokenReceived: Boolean,
+): String =
+    when {
+        engineConfigStarted && !engineConfigFinished -> "engine_config_build"
+        engineConfigFinished && !engineInitializeStarted -> "engine_constructor"
+        engineInitializeStarted && !engineInitializeFinished -> "engine_initialize"
+        conversationCreateStarted && !conversationCreateFinished -> "conversation_create"
+        generateStarted && !firstTokenReceived -> "generate_before_first_token"
+        generateStarted && firstTokenReceived -> "generate_after_first_token"
+        else -> "unknown"
+    }
+
+internal fun resolveGpuPrefillProbePromptVariant(prompt: String): String =
+    when (prompt) {
+        "hi" -> "single_ascii"
+        "." -> "single_token_like"
+        else -> "empty_or_minimal"
+    }
+
+internal fun escapeGpuPrefillProbeValue(value: String): String =
+    value.replace('\n', ' ').replace('\r', ' ').trim().ifBlank { "none" }
 
 internal data class HeldEngineRunResult(
     val responseText: String,
@@ -154,6 +1114,25 @@ internal data class HeldEngineRunResult(
     val lastHeldEngineCreatePreferredBackendApplyBackendEnumCandidates: List<String> = emptyList(),
     val failureDiagnosticsText: String? = null,
     val memorySnapshots: List<MemorySnapshot> = emptyList(),
+)
+
+internal data class RunCloseTargetOutcome(
+    val label: String,
+    val targetClassName: String?,
+    val strategy: String?,
+    val status: String,
+    val errorClassName: String?,
+    val message: String?,
+)
+
+internal data class RunCloseLifecycleSummary(
+    val path: String,
+    val successReturned: Boolean,
+    val engineOutcome: RunCloseTargetOutcome? = null,
+    val conversationOutcome: RunCloseTargetOutcome? = null,
+    val sessionOutcome: RunCloseTargetOutcome? = null,
+    val inferenceOutcome: RunCloseTargetOutcome? = null,
+    val notes: String? = null,
 )
 
 private enum class FragmentationSegment {
@@ -2014,7 +2993,6 @@ internal suspend fun runWithHeldEngine(
     heldEngineAcquireResult: String? = null,
     heldEngineAcquireElapsedMs: Long? = null,
     previousTurnSuccess: String? = null,
-    localImageFilePaths: List<String> = emptyList(),
     onRouteDiagnosticStage: (String) -> Unit = {},
     onPartial: (String) -> Unit,
     appendTrace: (String) -> Unit = {},
@@ -2045,7 +3023,6 @@ internal suspend fun runWithHeldEngine(
     val generateProbeMode = resolveGpuGenerateProbeModeForDebug(heldEngine.preferredBackendDryRunSetting)
     val normalRouteUseCallbackStreamingRequested = isGpuNormalRouteUseCallbackStreamingRequestedForDebug(
         preferredBackend = heldEngine.preferredBackendDryRunSetting,
-        verifiedOpenClRuntime = isVerifiedStandardGpuOpenClRuntime(),
     )
     val standardCandidateEligibility = resolveStandardGpuRuntimeAlignmentCandidateEligibilityForDebug(
         preferredBackend = heldEngine.preferredBackendDryRunSetting,
@@ -2057,7 +3034,6 @@ internal suspend fun runWithHeldEngine(
         normalRouteUseCallbackStreamingRequested &&
             (
                 BuildConfig.CURRENT_FLAVOR != "standard" ||
-                    isVerifiedStandardGpuOpenClRuntime() ||
                     standardCandidateEligibility.eligible
                 )
     val callbackStreamingPathSelected = isGpuCallbackStreamingPathSelectedForDebug(
@@ -2171,18 +3147,11 @@ internal suspend fun runWithHeldEngine(
         )
     }
 
-    val progressDiagnosticSampler = if (heldEngine.preferredBackendDryRunSetting == PreferredBackendDryRunSetting.GPU) {
-        GpuProgressDiagnosticSampler()
-    } else null
-
     fun appendRouteStage(
         stage: String,
         flags: LocalRouteDiagnosticFlags,
     ) {
         onRouteDiagnosticStage(stage)
-        // Watchdog/UI progress above remains per-event; only expensive diagnostic serialization is sampled.
-        if (progressDiagnosticSampler?.shouldEmit(stage, SystemClock.elapsedRealtime()) == false) return
-
         buildRouteStageText(
             stage = stage,
             flags = flags,
@@ -2340,7 +3309,6 @@ internal suspend fun runWithHeldEngine(
         runnerWhitespaceTraceEntries += stage to text
     }
 
-    appendTrace("gpu_runtime_profile=${if (isVerifiedStandardGpuOpenClRuntime()) "pinned_opencl_npu_v1" else "legacy"}")
     val response = runCatching {
         runWithConversation(
             engine = heldEngine.engineInstance,
@@ -2366,7 +3334,6 @@ internal suspend fun runWithHeldEngine(
                         preferredBackend = heldEngine.preferredBackendDryRunSetting,
                         gpuGenerateProbeMode = generateProbeMode,
                         callbackStreamingDebugPropertyEnabled = normalRouteUseCallbackStreamingRequested,
-                        verifiedOpenClRuntime = isVerifiedStandardGpuOpenClRuntime(),
                     )
                 ) {
                     if (namespace != "com.google.ai.edge.litertlm") return@runCatching null
@@ -2428,7 +3395,6 @@ internal suspend fun runWithHeldEngine(
                 val sendMessageAsyncMethod = findSendMessageAsyncMethod(
                     conversationClass = conversation.javaClass,
                     namespace = namespace,
-                    useContentsInput = localImageFilePaths.isNotEmpty(),
                 ) ?: return@runCatching null
                 appendGenerateStarted()
                 callbackTracker.markGenerateCallEntered()
@@ -2441,7 +3407,6 @@ internal suspend fun runWithHeldEngine(
                     method = sendMessageAsyncMethod,
                     namespace = namespace,
                     prompt = effectivePrompt,
-                    localImageFilePaths = localImageFilePaths,
                 ) ?: run {
                     callbackTracker.markGenerateCallReturned()
                     appendRouteStage(
@@ -2704,7 +3669,6 @@ internal suspend fun runWithHeldEngine(
                 val sendMethod = findBlockingSendMethod(
                     conversationClass = conversation.javaClass,
                     namespace = namespace,
-                    useContentsInput = localImageFilePaths.isNotEmpty(),
                 ) ?: return@runCatching null
                 appendGenerateStarted()
                 callbackTracker.markGenerateCallEntered()
@@ -2717,7 +3681,6 @@ internal suspend fun runWithHeldEngine(
                     method = sendMethod,
                     namespace = namespace,
                     prompt = effectivePrompt,
-                    localImageFilePaths = localImageFilePaths,
                 ) ?: run {
                     callbackTracker.markGenerateCallReturned()
                     appendRouteStage(
@@ -3016,6 +3979,79 @@ internal suspend fun runWithHeldEngine(
         memorySnapshots = memorySnapshots,
     )
 }
+internal data class LocalOfficialConversationApiProbeResult(
+    val namespace: String?,
+    val conversationClassFound: Boolean,
+    val createConversationMethodFound: Boolean,
+    val sendMessageAsyncMethodFound: Boolean,
+    val sendMessageAsyncReturnsFlow: Boolean,
+    val messageClassFound: Boolean,
+    val fallbackNamespaceMatched: Boolean,
+) {
+    val isAvailable: Boolean
+        get() =
+            conversationClassFound &&
+                createConversationMethodFound &&
+                sendMessageAsyncMethodFound &&
+                messageClassFound
+}
+
+internal fun probeLocalOfficialConversationApi(): LocalOfficialConversationApiProbeResult {
+    val primary = probeSingleOfficialConversationNamespace(
+        namespace = "com.google.ai.edge.litertlm",
+        engineClassName = "com.google.ai.edge.litertlm.Engine",
+    )
+    if (primary.conversationClassFound ||
+        primary.createConversationMethodFound ||
+        primary.sendMessageAsyncMethodFound ||
+        primary.messageClassFound
+    ) {
+        return primary
+    }
+    val fallback = probeSingleOfficialConversationNamespace(
+        namespace = "com.google.mediapipe.tasks.genai.llminference",
+        engineClassName = "com.google.mediapipe.tasks.genai.llminference.LlmInference",
+    )
+    return fallback.copy(fallbackNamespaceMatched = fallback.isAvailable)
+}
+
+internal fun probeSingleOfficialConversationNamespace(
+    namespace: String,
+    engineClassName: String,
+): LocalOfficialConversationApiProbeResult {
+    val conversationClass = runCatching {
+        Class.forName("$namespace.Conversation")
+    }.getOrNull()
+    val messageClass = runCatching {
+        Class.forName("$namespace.Message")
+    }.getOrNull()
+    val engineClass = runCatching {
+        Class.forName(engineClassName)
+    }.getOrNull()
+    val createConversationMethodFound = engineClass?.methods?.any { it.name == "createConversation" } == true
+    val sendMessageAsyncMethod = conversationClass?.methods?.firstOrNull { it.name == "sendMessageAsync" }
+    val flowClass = runCatching { Class.forName("kotlinx.coroutines.flow.Flow") }.getOrNull()
+    val sendMessageAsyncReturnsFlow = runCatching {
+        val returnType = sendMessageAsyncMethod?.returnType ?: return@runCatching false
+        when {
+            flowClass != null && flowClass.isAssignableFrom(returnType) -> true
+            returnType.name == "kotlinx.coroutines.flow.Flow" -> true
+            returnType.interfaces.any { it.name == "kotlinx.coroutines.flow.Flow" } -> true
+            else -> false
+        }
+    }.getOrDefault(false)
+
+    return LocalOfficialConversationApiProbeResult(
+        namespace = namespace,
+        conversationClassFound = conversationClass != null,
+        createConversationMethodFound = createConversationMethodFound,
+        sendMessageAsyncMethodFound = sendMessageAsyncMethod != null,
+        sendMessageAsyncReturnsFlow = sendMessageAsyncReturnsFlow,
+        messageClassFound = messageClass != null,
+        fallbackNamespaceMatched = false,
+    )
+}
+
 internal data class LocalOfficialFlowStreamingResult(
     val response: String,
     val partialCount: Int,
@@ -3392,6 +4428,42 @@ private fun readTokenizerRecountSnapshotFromConversation(
             "UPSTREAM tokenizer-recount failed ${throwable.javaClass.simpleName}:${throwable.message}",
         )
     }.getOrNull()
+}
+
+internal suspend fun recountLocalInferenceTokensAfterCompletion(
+    context: Context,
+    modelPath: String?,
+    prompt: String,
+    response: String,
+    trace: LocalInferenceTrace,
+): LocalInferenceTrace = withContext(Dispatchers.IO) {
+    val startedAtMs = trace.localTraceStartElapsedRealtimeMs
+        ?: return@withContext trace
+    val endedAtMs = trace.localTraceCompletedElapsedRealtimeMs
+        ?: return@withContext trace
+    val existingSnapshot = trace.measuredTokenSnapshot
+    val recountedSnapshot = mergeTokenizerRecountSnapshot(
+        base = existingSnapshot,
+        conversation = null,
+        tokenizerSessionSource = null,
+        mediaPipeProbeModelPath = modelPath ?: trace.mediaPipeProbeModelPath,
+        mediaPipeProbeContext = context.applicationContext,
+        promptText = prompt,
+        fullResponseText = response,
+        timing = LocalLiteRtTimingSnapshot(
+            startedAtMs = startedAtMs,
+            firstNonEmptyChunkAtMs = trace.localTraceFirstResponseElapsedRealtimeMs,
+            lastChunkAtMs = endedAtMs,
+            endedAtMs = endedAtMs,
+        ),
+        appendTrace = { message ->
+            if (BuildConfig.DEBUG) Log.d("LocalTokenizerRecount", message)
+        },
+    ) ?: return@withContext trace
+    trace.copy(
+        mediaPipeProbeModelPath = modelPath ?: trace.mediaPipeProbeModelPath,
+        measuredTokenSnapshot = recountedSnapshot,
+    )
 }
 
 private data class TokenizerRecountResult(
@@ -5378,6 +6450,204 @@ private val OFFICIAL_TEXT_CANDIDATES = listOf(
     "toString",
 )
 
+internal suspend fun tryRunOfficialLiteRtFlowStreaming(
+    prompt: String,
+    modelPath: String,
+    cacheDirPath: String,
+    mediaPipeProbeContext: Context? = null,
+    preferredBackendDryRunSetting: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
+    markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT,
+    initialTurns: List<LocalConversationTurn> = emptyList(),
+    onPreferredBackendApplied: (PreferredBackendApplyResult) -> Unit = {},
+    onPartial: (String) -> Unit,
+    appendTrace: (String) -> Unit = {},
+    onFallbackReason: (String) -> Unit = {},
+    onFailureDiagnostics: ((String) -> Unit)? = null,
+): LocalOfficialFlowStreamingResult? {
+    val startElapsedMs = SystemClock.elapsedRealtime()
+    val attempts = listOf(
+        LocalOfficialNamespaceSpec(
+            namespace = "com.google.ai.edge.litertlm",
+            engineClassName = "com.google.ai.edge.litertlm.Engine",
+            optionsCandidates = listOf(
+                "com.google.ai.edge.litertlm.Engine\$Options",
+                "com.google.ai.edge.litertlm.EngineOptions",
+            ),
+        ),
+        LocalOfficialNamespaceSpec(
+            namespace = "com.google.mediapipe.tasks.genai.llminference",
+            engineClassName = "com.google.mediapipe.tasks.genai.llminference.LlmInference",
+            optionsCandidates = listOf(
+                "com.google.mediapipe.tasks.genai.llminference.LlmInference\$LlmInferenceOptions",
+                "com.google.mediapipe.tasks.genai.llminference.LlmInference\$Options",
+            ),
+        ),
+    )
+    var fallbackReasonReported = false
+    attempts.forEach { spec ->
+        val result = runCatching {
+            runOfficialFlowStreamingSingleNamespace(
+                spec = spec,
+                prompt = prompt,
+                modelPath = modelPath,
+                cacheDirPath = cacheDirPath,
+                mediaPipeProbeContext = mediaPipeProbeContext,
+                startElapsedMs = startElapsedMs,
+                preferredBackendDryRunSetting = preferredBackendDryRunSetting,
+                markdownStreamingMode = markdownStreamingMode,
+                initialTurns = initialTurns,
+                onPreferredBackendApplied = onPreferredBackendApplied,
+                onPartial = onPartial,
+                appendTrace = appendTrace,
+                onFailureDiagnostics = onFailureDiagnostics,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            val reasonCode = (throwable as? OfficialFlowFallbackException)?.reasonCode ?: "official_exception"
+            fallbackReasonReported = true
+            runCatching { onFallbackReason(reasonCode) }
+            mediaPipeProbeContext?.let { context ->
+                val diagnostics = buildLocalInferenceFailureDiagnosticsText(
+                    context = context,
+                    stage = failureStageForOfficialReason(reasonCode),
+                    throwable = throwable,
+                    selectedModelName = modelPath,
+                    selectedFallbackPath = "gpu",
+                )
+                safeAppendTrace(appendTrace, "UPSTREAM official-flow failure-diagnostics\n$diagnostics")
+                runCatching { onFailureDiagnostics?.invoke(diagnostics) }
+            }
+            safeAppendTrace(
+                appendTrace = appendTrace,
+                message = "UPSTREAM official-flow fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}:${throwable.message}",
+            )
+        }.getOrNull()
+        if (result != null) {
+            val resolvedResult = result.copy(
+                closeLifecycleSummary = ensureCloseLifecycleSummary(
+                    summary = result.closeLifecycleSummary,
+                    path = "fallback-official-flow",
+                    successReturned = true,
+                ),
+            )
+            safeAppendTrace(
+                appendTrace,
+                "UPSTREAM official-flow final source=official-flow closePath=${resolvedResult.closeLifecycleSummary?.path ?: "fallback-official-flow"}",
+            )
+            return resolvedResult
+        }
+    }
+    if (!fallbackReasonReported) {
+        runCatching { onFallbackReason("no_partial_emitted") }
+    }
+    return null
+}
+
+internal fun tryRunOfficialLiteRtBlockingConversation(
+    prompt: String,
+    modelPath: String,
+    cacheDirPath: String,
+    mediaPipeProbeContext: Context? = null,
+    preferredBackendDryRunSetting: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
+    onPreferredBackendApplied: (PreferredBackendApplyResult) -> Unit = {},
+    appendTrace: (String) -> Unit = {},
+    onFallbackReason: (String) -> Unit = {},
+    onFailureDiagnostics: ((String) -> Unit)? = null,
+): LocalOfficialBlockingResult? {
+    val attempts = listOf(
+        LocalOfficialNamespaceSpec(
+            namespace = "com.google.ai.edge.litertlm",
+            engineClassName = "com.google.ai.edge.litertlm.Engine",
+            optionsCandidates = listOf(
+                "com.google.ai.edge.litertlm.Engine\$Options",
+                "com.google.ai.edge.litertlm.EngineOptions",
+            ),
+        ),
+        LocalOfficialNamespaceSpec(
+            namespace = "com.google.mediapipe.tasks.genai.llminference",
+            engineClassName = "com.google.mediapipe.tasks.genai.llminference.LlmInference",
+            optionsCandidates = listOf(
+                "com.google.mediapipe.tasks.genai.llminference.LlmInference\$LlmInferenceOptions",
+                "com.google.mediapipe.tasks.genai.llminference.LlmInference\$Options",
+            ),
+        ),
+    )
+    attempts.forEach { spec ->
+        val response = runCatching {
+            runOfficialBlockingConversationSingleNamespace(
+                spec = spec,
+                prompt = prompt,
+                modelPath = modelPath,
+                cacheDirPath = cacheDirPath,
+                mediaPipeProbeContext = mediaPipeProbeContext,
+                preferredBackendDryRunSetting = preferredBackendDryRunSetting,
+                onPreferredBackendApplied = onPreferredBackendApplied,
+                appendTrace = appendTrace,
+                onFailureDiagnostics = onFailureDiagnostics,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            val reasonCode = (throwable as? OfficialFlowFallbackException)?.reasonCode ?: "official_blocking_exception"
+            runCatching { onFallbackReason(reasonCode) }
+            mediaPipeProbeContext?.let { context ->
+                val diagnostics = buildLocalInferenceFailureDiagnosticsText(
+                    context = context,
+                    stage = failureStageForOfficialReason(reasonCode),
+                    throwable = throwable,
+                    selectedModelName = modelPath,
+                    selectedFallbackPath = "gpu",
+                )
+                safeAppendTrace(appendTrace, "UPSTREAM official-blocking failure-diagnostics\n$diagnostics")
+                runCatching { onFailureDiagnostics?.invoke(diagnostics) }
+            }
+            safeAppendTrace(
+                appendTrace = appendTrace,
+                message = "UPSTREAM official-blocking fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}:${throwable.message}",
+            )
+        }.getOrNull()
+        if (!response?.response.isNullOrBlank()) {
+            val resolvedResponse = response.copy(
+                closeLifecycleSummary = ensureCloseLifecycleSummary(
+                    summary = response.closeLifecycleSummary,
+                    path = "fallback-official-blocking",
+                    successReturned = true,
+                ),
+            )
+            safeAppendTrace(
+                appendTrace,
+                "UPSTREAM official-blocking final source=official-blocking closePath=${resolvedResponse.closeLifecycleSummary?.path ?: "fallback-official-blocking"}",
+            )
+            return resolvedResponse
+        }
+    }
+    return null
+}
+
+internal class OfficialFlowFallbackException(
+    val reasonCode: String,
+    cause: Throwable? = null,
+) : RuntimeException(reasonCode, cause)
+
+internal fun failureStageForOfficialReason(reasonCode: String): String {
+    return when (reasonCode) {
+        "conversation_create_failed" -> "conversation-create"
+        "flow_collect_failed" -> "streaming-callback"
+        "send_message_async_missing",
+        "send_message_missing",
+        "message_extract_failed",
+        "no_partial_emitted",
+        "blank_response",
+        -> "generate-response"
+        else -> "unknown"
+    }
+}
+
+internal data class LocalOfficialNamespaceSpec(
+    val namespace: String,
+    val engineClassName: String,
+    val optionsCandidates: List<String>,
+)
+
 internal fun createReusableLocalInferenceEngine(
     context: android.content.Context,
     engineKey: HeldEngineKey,
@@ -5763,16 +7033,15 @@ private fun createConversationForHeldEngine(
     return conversation
 }
 
-internal fun findSendMessageAsyncMethod(
+private fun findSendMessageAsyncMethod(
     conversationClass: Class<*>,
     namespace: String?,
-    useContentsInput: Boolean = false,
 ): Method? {
     return if (namespace == "com.google.ai.edge.litertlm") {
         conversationClass.methods.firstOrNull { method ->
             method.name == "sendMessageAsync" &&
                 method.parameterTypes.size == 2 &&
-                method.parameterTypes[0] == (if (useContentsInput) Contents::class.java else String::class.java) &&
+                method.parameterTypes[0] == String::class.java &&
                 Map::class.java.isAssignableFrom(method.parameterTypes[1])
         }
     } else {
@@ -5780,21 +7049,15 @@ internal fun findSendMessageAsyncMethod(
     }
 }
 
-internal fun invokeSendMessageAsync(
+private fun invokeSendMessageAsync(
     conversation: Any,
     method: Method,
     namespace: String?,
     prompt: String,
-    localImageFilePaths: List<String> = emptyList(),
 ): Any? {
     return runCatching {
         if (namespace == "com.google.ai.edge.litertlm") {
-            val argument = if (localImageFilePaths.isNotEmpty()) {
-                buildLiteRtLmContents(prompt, localImageFilePaths)
-            } else {
-                prompt
-            }
-            method.invoke(conversation, argument, emptyMap<String, Any>())
+            method.invoke(conversation, prompt, emptyMap<String, Any>())
         } else {
             val argument = buildSendMessageArgument(
                 parameterType = method.parameterTypes.first(),
@@ -5806,16 +7069,15 @@ internal fun invokeSendMessageAsync(
     }.getOrNull()
 }
 
-internal fun findBlockingSendMethod(
+private fun findBlockingSendMethod(
     conversationClass: Class<*>,
     namespace: String?,
-    useContentsInput: Boolean = false,
 ): Method? {
     return if (namespace == "com.google.ai.edge.litertlm") {
         conversationClass.methods.firstOrNull { method ->
             method.name == "sendMessage" &&
                 method.parameterTypes.size == 2 &&
-                method.parameterTypes[0] == (if (useContentsInput) Contents::class.java else String::class.java) &&
+                method.parameterTypes[0] == String::class.java &&
                 Map::class.java.isAssignableFrom(method.parameterTypes[1])
         }
     } else {
@@ -5825,21 +7087,15 @@ internal fun findBlockingSendMethod(
     }
 }
 
-internal fun invokeBlockingSend(
+private fun invokeBlockingSend(
     conversation: Any,
     method: Method,
     namespace: String?,
     prompt: String,
-    localImageFilePaths: List<String> = emptyList(),
 ): Any? {
     return runCatching {
         if (namespace == "com.google.ai.edge.litertlm") {
-            val argument = if (localImageFilePaths.isNotEmpty()) {
-                buildLiteRtLmContents(prompt, localImageFilePaths)
-            } else {
-                prompt
-            }
-            method.invoke(conversation, argument, emptyMap<String, Any>())
+            method.invoke(conversation, prompt, emptyMap<String, Any>())
         } else {
             val argument = buildSendMessageArgument(
                 parameterType = method.parameterTypes.first(),
@@ -5850,11 +7106,6 @@ internal fun invokeBlockingSend(
         }
     }.getOrNull()
 }
-
-internal fun buildLiteRtLmContents(
-    prompt: String,
-    localImageFilePaths: List<String>,
-): Contents = NpuImageInputPolicy.contents(prompt, localImageFilePaths)
 
 internal suspend fun runOfficialFlowStreamingSingleNamespace(
     spec: LocalOfficialNamespaceSpec,
@@ -6318,44 +7569,6 @@ internal fun runOfficialBlockingConversationSingleNamespace(
     )
 }
 
-internal suspend fun runLocalImageConversation(
-    context: Context,
-    capability: LocalImageInputCapability.Supported,
-    prompt: String,
-    imageFilePaths: List<String>,
-    history: List<LocalConversationTurn>,
-    markdownStreamingMode: MarkdownStreamingMode,
-    onPartial: (String) -> Unit,
-    appendTrace: (String) -> Unit,
-): LocalOfficialFlowStreamingResult = withContext(Dispatchers.IO) {
-    val plan = capability.backendPlan
-    require(plan.languageBackend != LocalImageLanguageBackend.NPU) { "Use the NPU Conversation route" }
-    val boundedHistory = LocalConversationHistoryPolicy.bounded(history)
-    require(requireLocalImageContextWithinLimit(imageFilePaths, boundedHistory) > 0) { "Image context required" }
-    NpuImageInputPolicy.contents(prompt, imageFilePaths)
-    boundedHistory.filter { it.role == LocalConversationRole.USER }.forEach {
-        NpuImageInputPolicy.contents(it.text, it.imageFilePaths)
-    }
-    appendTrace("LOCAL_IMAGE ${plan.diagnostics(imageFilePaths.size)}")
-    val cacheDir = context.cacheDir.resolve("litertlm_image_${plan.languageBackend}")
-    check(cacheDir.isDirectory || cacheDir.mkdirs()) { "Image engine cache unavailable" }
-    val diagnostics = StringBuilder()
-    runOfficialLiteRtLmDirect(
-        prompt = prompt,
-        localImageFilePaths = imageFilePaths,
-        modelPath = capability.modelPath,
-        cacheDirPath = cacheDir.absolutePath,
-        mediaPipeProbeContext = context,
-        preferredBackendDryRunSetting = plan.preferredBackend,
-        markdownStreamingMode = markdownStreamingMode,
-        initialTurns = boundedHistory,
-        startElapsedMs = SystemClock.elapsedRealtime(),
-        onPartial = onPartial,
-        appendTrace = appendTrace,
-        onFailureDiagnostics = { diagnostics.append(it) },
-    ) ?: error("Local image Conversation failed: $diagnostics")
-}
-
 private suspend fun runOfficialLiteRtLmDirect(
     prompt: String,
     localImageFilePaths: List<String> = emptyList(),
@@ -6419,7 +7632,7 @@ private suspend fun runOfficialLiteRtLmDirect(
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
             currentCoroutineContext().ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
@@ -6714,7 +7927,7 @@ private fun runOfficialLiteRtLmBlocking(
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
 
@@ -7511,7 +8724,7 @@ private fun extractOfficialMessageText(value: Any?): String? {
     return toStringValue.takeIf { isMeaningfulToStringFallback(value, it) }
 }
 
-internal fun extractOfficialMessageTextWithTrace(
+private fun extractOfficialMessageTextWithTrace(
     path: String,
     value: Any?,
     appendTrace: (String) -> Unit,
@@ -7603,6 +8816,1247 @@ private fun extractMessageContentsForTrace(message: Any?): String? {
     }
 }
 
+internal fun shouldPreserveWhitespaceChunk(text: String): Boolean =
+    text.isNotEmpty() && text.all { it.isWhitespace() }
+
+internal fun isViableStreamingChunk(text: String): Boolean =
+    text.isNotEmpty() && (text.isNotBlank() || shouldPreserveWhitespaceChunk(text))
+
+internal fun shouldInsertMinimalJoinBetween(
+    previous: String,
+    next: String,
+): Boolean {
+    // LiteRT-LM callback chunks preserve their tokenizer-decoded whitespace.
+    // Guessing a word boundary from adjacent ASCII chunks corrupts subword
+    // sequences such as "RE" + "COVER" + "ED".
+    return false
+}
+
+private fun continuesStreamingNumber(previous: String, next: String): Boolean {
+    val last = previous.last()
+    val first = next.first()
+    val startsWithDigit = first in '0'..'9'
+    if (last in '0'..'9' && (startsWithDigit || first == '-')) return true
+    if (startsWithDigit && last == '-' && previous.getOrNull(previous.length - 2)?.let { it in '0'..'9' } == true) {
+        return true
+    }
+    if (first == 'T' && (next.length == 1 || next[1] in '0'..'9')) {
+        return STREAMING_ISO_DATE.matches(previous.takeLast(10))
+    }
+    if (last == 'T' && startsWithDigit) {
+        return STREAMING_ISO_DATE.matches(previous.dropLast(1).takeLast(10))
+    }
+    return first == 'Z' && (next.length == 1 || !next[1].isAsciiWordLike()) &&
+        STREAMING_ISO_DATE_TIME.matches(previous.takeLast(19))
+}
+
+internal fun appendMarkdownStreamingChunk(
+    builder: StringBuilder,
+    extractedRaw: String,
+    context: StreamingAppendContext? = null,
+    markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT,
+    appendTrace: ((String) -> Unit)? = null,
+): String {
+    return when (markdownStreamingMode) {
+        // Streaming Markdown Recovery Engine v1: legacy safe markdown recovery path.
+        MarkdownStreamingMode.LAMI_RECOVERY_V1 -> appendStreamingChunk(
+            builder = builder,
+            extractedRaw = extractedRaw,
+            context = context,
+            appendTrace = appendTrace,
+        )
+        MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> {
+            builder.append(processEdgeGalleryCompatibleMarkdown(extractedRaw))
+            appendTrace?.let { trace ->
+                safeAppendTrace(trace, "UPSTREAM append-chunk mode=edge-gallery-compatible join=${summarizeWhitespaceForUi("")}")
+            }
+            ""
+        }
+    }
+}
+
+internal fun appendStreamingChunk(
+    builder: StringBuilder,
+    extractedRaw: String,
+    context: StreamingAppendContext? = null,
+    appendTrace: ((String) -> Unit)? = null,
+): String {
+    if (extractedRaw.isEmpty()) return ""
+    var previousText = builder.toString()
+    var forcedJoin: String? = null
+    if (context?.lane == StreamingLane.PROSE &&
+        isStandaloneCodeLanguageTag(extractedRaw) &&
+        context.pendingCodeLanguageTag == null
+    ) {
+        context.pendingCodeLanguageTag = extractedRaw.trim()
+        appendTrace?.let { trace ->
+            safeAppendTrace(trace, "[code.pendingLanguageTag.prose]=${summarizeWhitespaceForUi(context.pendingCodeLanguageTag)}")
+            safeAppendTrace(trace, "UPSTREAM append-chunk lane=${StreamingLane.PROSE.label}")
+            safeAppendTrace(trace, "UPSTREAM append-chunk join=${summarizeWhitespaceForUi("")}")
+        }
+        return ""
+    }
+    val lane = context?.lane ?: StreamingLane.PROSE
+    if (lane == StreamingLane.PROSE && shouldEnterCodeLane(extractedRaw, context)) {
+        context?.lane = StreamingLane.CODE
+        appendTrace?.let { trace ->
+            safeAppendTrace(trace, "[lane.switch]=prose->code reason=${codeLaneReason(extractedRaw, context)}")
+        }
+    }
+    if (context?.lane == StreamingLane.PROSE && context.pendingCodeLanguageTag != null && !isStrongCodeLikeChunk(extractedRaw)) {
+        flushPendingCodeLanguageTagAsProse(builder, context, appendTrace)
+        previousText = builder.toString()
+    }
+    if (context?.lane == StreamingLane.CODE) {
+        if (shouldLeaveCodeLane(extractedRaw, context)) {
+            commitPendingCodeLine(builder, context, appendTrace)
+            flushPendingCodeLanguageTagAsProse(builder, context, appendTrace)
+            context.lane = StreamingLane.PROSE
+            previousText = builder.toString()
+            forcedJoin = if (previousText.startsWithStandaloneStreamingLanguageTagLine()) "\n" else " "
+            appendTrace?.let { trace ->
+                safeAppendTrace(trace, "[lane.switch]=code->prose reason=prose_like_chunk")
+            }
+        } else {
+            return appendStreamingChunkForCode(
+                builder = builder,
+                extractedRaw = extractedRaw,
+                context = context,
+                appendTrace = appendTrace,
+            )
+        }
+    }
+    val join = forcedJoin?.takeIf {
+        previousText.isNotEmpty() &&
+            previousText.lastOrNull()?.isWhitespace() != true &&
+            extractedRaw.isNotBlank() &&
+            !extractedRaw.first().isWhitespace()
+    } ?: if (shouldInsertMinimalJoinBetween(previousText, extractedRaw)) {
+        " "
+    } else if (
+        previousText.endsWith("```") &&
+        extractedRaw.isNotBlank() &&
+        !extractedRaw.first().isWhitespace()
+    ) {
+        "\n"
+    } else {
+        ""
+    }
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "UPSTREAM append-chunk previousTail=${summarizeWhitespaceForUi(previousText.takeLast(64))}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk extracted=${summarizeWhitespaceForUi(extractedRaw.take(64))}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk lane=${StreamingLane.PROSE.label}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk join=${summarizeWhitespaceForUi(join)}")
+    }
+    if (join.isNotEmpty()) builder.append(join)
+    builder.append(extractedRaw)
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "UPSTREAM append-chunk afterTail=${summarizeWhitespaceForUi(builder.toString().takeLast(64))}")
+    }
+    return join
+}
+
+internal fun appendStreamingChunkForCode(
+    builder: StringBuilder,
+    extractedRaw: String,
+    context: StreamingAppendContext,
+    appendTrace: ((String) -> Unit)? = null,
+): String {
+    val wasInFencedCodeBlock = context.inFencedCodeBlock
+    val isFenceBoundaryChunk = isFenceBoundaryChunk(extractedRaw)
+    if (isFenceBoundaryChunk) {
+        if (wasInFencedCodeBlock) {
+            commitPendingCodeLine(builder, context, appendTrace, force = true)
+            appendFenceChunk(builder, extractedRaw, appendTrailingNewline = false)
+            context.lane = StreamingLane.PROSE
+            clearCodeLanePendingState(context)
+            context.inFencedCodeBlock = updateFencedCodeState(wasInFencedCodeBlock, extractedRaw)
+            context.fencedCodeLanguageTag = null
+            appendTrace?.let { trace ->
+                safeAppendTrace(trace, "[lane.switch]=code->prose reason=fence_close")
+            }
+            return ""
+        }
+        commitPendingCodeLine(builder, context, appendTrace)
+        val hadPendingLanguageTag = context.pendingCodeLanguageTag != null
+        flushPendingCodeLanguageTagAsCodeLine(builder, context, appendTrace)
+        appendFenceChunk(builder, extractedRaw, appendTrailingNewline = !hadPendingLanguageTag)
+        clearCodeLanePendingState(context)
+        context.inFencedCodeBlock = updateFencedCodeState(wasInFencedCodeBlock, extractedRaw)
+        context.fencedCodeLanguageTag = extractFencedCodeLanguageTag(extractedRaw)
+        appendTrace?.let { trace ->
+            safeAppendTrace(trace, "[lane.switch]=code->code reason=fence_open")
+        }
+        return ""
+    }
+    context.inFencedCodeBlock = updateFencedCodeState(wasInFencedCodeBlock, extractedRaw)
+
+    if (isStandaloneCodeLanguageTag(extractedRaw)) {
+        commitPendingCodeLine(builder, context, appendTrace)
+        context.pendingCodeLanguageTag = extractedRaw.trim()
+        appendTrace?.let { trace ->
+            safeAppendTrace(trace, "UPSTREAM [code.pendingLanguageTag]=${summarizeWhitespaceForUi(context.pendingCodeLanguageTag)}")
+            safeAppendTrace(trace, "UPSTREAM [code.insertedNewline]=false")
+            safeAppendTrace(trace, "UPSTREAM append-chunk lane=${StreamingLane.CODE.label}")
+            safeAppendTrace(trace, "UPSTREAM append-chunk join=${summarizeWhitespaceForUi("")}")
+            safeAppendTrace(trace, "UPSTREAM append-chunk afterTail=${summarizeWhitespaceForUi(builder.toString().takeLast(64))}")
+        }
+        return ""
+    }
+
+    val pendingTag = context.pendingCodeLanguageTag
+    var insertedNewline = false
+    if (pendingTag != null) {
+        if (builder.isNotEmpty() && !builder.last().isWhitespace()) {
+            builder.append('\n')
+            insertedNewline = true
+        }
+        builder.append(pendingTag)
+        context.pendingCodeLanguageTag = null
+        if (builder.lastOrNull() != '\n') builder.append('\n')
+        appendTrace?.let { trace ->
+            safeAppendTrace(trace, "[code.flushLanguageTag]")
+            safeAppendTrace(trace, "UPSTREAM [code.pendingLanguageTag]=${summarizeWhitespaceForUi(pendingTag)}")
+        }
+    }
+
+    preSplitFencedPythonChunk(context, extractedRaw).forEach { chunkPart ->
+        appendStreamingCodeChunkBody(
+            builder = builder,
+            extractedRaw = chunkPart,
+            context = context,
+            appendTrace = appendTrace,
+        )
+    }
+
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "UPSTREAM append-chunk previousTail=${summarizeWhitespaceForUi(builder.toString().takeLast(64))}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk extracted=${summarizeWhitespaceForUi(extractedRaw.take(64))}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk lane=${StreamingLane.CODE.label}")
+        safeAppendTrace(trace, "UPSTREAM append-chunk join=${summarizeWhitespaceForUi("")}")
+        safeAppendTrace(trace, "UPSTREAM [code.pendingLanguageTag]=${summarizeWhitespaceForUi(context.pendingCodeLanguageTag)}")
+        safeAppendTrace(trace, "[code.pending.after]=${summarizeWhitespaceForUi(context.pendingCodeLineBuffer?.toString())}")
+        safeAppendTrace(trace, "UPSTREAM [code.insertedNewline]=$insertedNewline")
+    }
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "UPSTREAM append-chunk afterTail=${summarizeWhitespaceForUi(builder.toString().takeLast(64))}")
+    }
+    return ""
+}
+
+internal fun appendStreamingCodeChunkBody(
+    builder: StringBuilder,
+    extractedRaw: String,
+    context: StreamingAppendContext,
+    appendTrace: ((String) -> Unit)? = null,
+) {
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "[code.pending.before]=${summarizeWhitespaceForUi(context.pendingCodeLineBuffer?.toString())}")
+    }
+
+    context.pendingCodeLineBuffer ?: StringBuilder().also {
+        context.pendingCodeLineBuffer = it
+    }
+    if (
+        context.pendingCodeLineBuffer?.isNotEmpty() == true &&
+            shouldStartNewFencedPythonLogicalLine(context, context.pendingCodeLineBuffer.toString(), extractedRaw)
+    ) {
+        commitPendingCodeLine(builder, context, appendTrace)
+    } else if (
+        context.pendingCodeLineBuffer?.isNotEmpty() == true &&
+            shouldCommitPendingCodeLine(context, context.pendingCodeLineBuffer.toString(), extractedRaw)
+    ) {
+        commitPendingCodeLine(builder, context, appendTrace)
+    }
+    val appendBuffer = context.pendingCodeLineBuffer ?: StringBuilder().also {
+        context.pendingCodeLineBuffer = it
+    }
+    appendBuffer.append(extractedRaw)
+    if (shouldCommitPendingCodeLine(context, context.pendingCodeLineBuffer?.toString().orEmpty(), null)) {
+        commitPendingCodeLine(builder, context, appendTrace)
+    }
+}
+
+internal fun isFenceBoundaryChunk(chunk: String): Boolean {
+    val trimmed = chunk.trim()
+    return trimmed.startsWith("```")
+}
+
+internal fun appendFenceChunk(
+    builder: StringBuilder,
+    fenceChunk: String,
+    appendTrailingNewline: Boolean = true,
+) {
+    if (builder.isNotEmpty() && builder.last() != '\n') {
+        builder.append('\n')
+    }
+    builder.append(fenceChunk.trimEnd())
+    if (appendTrailingNewline && builder.lastOrNull() != '\n') {
+        builder.append('\n')
+    }
+}
+
+internal fun clearCodeLanePendingState(context: StreamingAppendContext) {
+    context.pendingCodeLanguageTag = null
+    context.pendingCodeLineBuffer = null
+    context.lastCommittedCodeLine = null
+    context.lastCodeChunkEndedWithNewline = false
+}
+
+internal enum class StreamingLane(val label: String) {
+    PROSE("prose"),
+    CODE("code"),
+}
+
+internal data class StreamingAppendContext(
+    var lane: StreamingLane = StreamingLane.PROSE,
+    var pendingCodeLanguageTag: String? = null,
+    var pendingCodeLineBuffer: StringBuilder? = null,
+    var lastCodeChunkEndedWithNewline: Boolean = false,
+    var inFencedCodeBlock: Boolean = false,
+    var fencedCodeLanguageTag: String? = null,
+    var lastCommittedCodeLine: String? = null,
+)
+
+
+internal fun updateFencedCodeState(current: Boolean, chunk: String): Boolean {
+    val fenceCount = FENCED_MARKER_REGEX.findAll(chunk).count()
+    if (fenceCount == 0) return current
+    return if (fenceCount % 2 == 0) current else !current
+}
+
+internal fun shouldEnterCodeLane(next: String, context: StreamingAppendContext?): Boolean {
+    if (next.isEmpty()) return false
+    if (context?.inFencedCodeBlock == true) return true
+    val nextTrimmedStart = next.trimStart()
+    if (nextTrimmedStart.startsWith("```")) return true
+    if (context?.pendingCodeLanguageTag != null && isLikelyCodeAfterLanguageTag(next)) return true
+    return isStrongCodeLikeChunk(next)
+}
+
+internal fun codeLaneReason(next: String, context: StreamingAppendContext?): String = when {
+    context?.inFencedCodeBlock == true -> "fenced_block"
+    next.trimStart().startsWith("```") -> "fenced_chunk"
+    context?.pendingCodeLanguageTag != null && isLikelyCodeAfterLanguageTag(next) -> "language_tag_and_strong_code"
+    isStrongCodeLikeChunk(next) -> "strong_code_chunk"
+    else -> "unknown"
+}
+
+internal fun shouldLeaveCodeLane(next: String, context: StreamingAppendContext): Boolean {
+    if (context.inFencedCodeBlock) return false
+    return isProseLikeChunk(next)
+}
+
+
+internal fun isProseLikeChunk(text: String): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("```")) return false
+    if (isStandaloneCodeLanguageTag(trimmed)) return false
+    if (isStrongCodeLikeChunk(trimmed)) return false
+    if (isCommandLikeCodeChunk(trimmed)) return false
+    if (isCodeArtifactLikeChunk(trimmed)) return false
+
+    val hasJapanese = JAPANESE_TEXT_REGEX.containsMatchIn(trimmed)
+    val hasSentencePunctuation = JAPANESE_SENTENCE_PUNCTUATION.any { punctuation ->
+        trimmed.contains(punctuation)
+    }
+    val isQuotedNaturalText = trimmed.length >= 3 &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith('“') && trimmed.endsWith('”'))) &&
+        trimmed.any { it.isLetter() }
+
+    return hasJapanese || hasSentencePunctuation || isQuotedNaturalText
+}
+
+internal fun isCommandLikeCodeChunk(text: String): Boolean =
+    CODE_COMMAND_CHUNK_REGEX.containsMatchIn(text)
+
+internal fun isCodeArtifactLikeChunk(text: String): Boolean =
+    CODE_ARTIFACT_CHUNK_REGEX.containsMatchIn(text)
+
+internal fun flushPendingCodeLanguageTagAsProse(
+    builder: StringBuilder,
+    context: StreamingAppendContext,
+    appendTrace: ((String) -> Unit)? = null,
+) {
+    val pendingTag = context.pendingCodeLanguageTag ?: return
+    val join = if (shouldInsertMinimalJoinBetween(builder.toString(), pendingTag)) " " else ""
+    if (join.isNotEmpty()) builder.append(join)
+    builder.append(pendingTag)
+    context.pendingCodeLanguageTag = null
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "[code.flushLanguageTag.asProse]")
+    }
+}
+
+internal fun flushPendingCodeLanguageTagAsCodeLine(
+    builder: StringBuilder,
+    context: StreamingAppendContext,
+    appendTrace: ((String) -> Unit)? = null,
+) {
+    val pendingTag = context.pendingCodeLanguageTag ?: return
+    if (builder.isNotEmpty() && builder.last() != '\n') {
+        builder.append('\n')
+    }
+    builder.append(pendingTag)
+    if (builder.lastOrNull() != '\n') {
+        builder.append('\n')
+    }
+    context.pendingCodeLanguageTag = null
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "[code.flushLanguageTag.asCodeLine]")
+    }
+}
+
+internal val STREAMING_CODE_LANGUAGE_TAGS = setOf("python", "kotlin", "bash", "json")
+internal val FENCED_MARKER_REGEX = Regex("```")
+internal val FENCED_PYTHON_ASSIGNMENT_STARTER_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*\\s*(?:[+\\-*/%:]?=)")
+internal val FENCED_PYTHON_STRONG_STARTERS = listOf(
+    "import ",
+    "from ",
+    "class ",
+    "def ",
+    "if ",
+    "elif ",
+    "else:",
+    "for ",
+    "while ",
+    "try:",
+    "except",
+    "finally:",
+    "with ",
+    "return ",
+    "raise ",
+    "yield ",
+    "async def ",
+    "async for ",
+    "async with ",
+)
+
+internal fun preSplitFencedPythonChunk(context: StreamingAppendContext, raw: String): List<String> {
+    if (!isFencedPythonCodeContext(context)) return listOf(raw)
+    if (raw.isEmpty() || raw.contains('\n')) return listOf(raw)
+    if (isFenceBoundaryChunk(raw)) return listOf(raw)
+    val pendingLine = context.pendingCodeLineBuffer?.toString().orEmpty()
+    val normalizedRaw = if (
+        raw.firstOrNull()?.isWhitespace() == true &&
+        (pendingLine.trimStart().startsWith("import ") || context.lastCommittedCodeLine?.trimStart()?.startsWith("import ") == true)
+    ) {
+        raw.trimStart()
+    } else {
+        raw
+    }
+    if (pendingLine.isNotEmpty() && (isQuoteOrBracketCarryOverLine(pendingLine) || isFencedPythonCommentCarryOverLine(context, pendingLine))) {
+        return listOf(normalizedRaw)
+    }
+    return splitFencedPythonChunkSequentially(normalizedRaw)
+}
+
+internal fun splitFencedPythonChunkSequentially(raw: String): List<String> {
+    val chunks = mutableListOf<String>()
+    var remainder = raw
+    while (remainder.isNotEmpty()) {
+        val splitIndex = findNextFencedPythonSplitIndex(remainder)
+        if (splitIndex == null) {
+            chunks += remainder
+            break
+        }
+        if (splitIndex !in 1 until remainder.length) {
+            chunks += remainder
+            break
+        }
+        chunks += remainder.substring(0, splitIndex)
+        remainder = remainder.substring(splitIndex)
+    }
+    return chunks.filter { it.isNotEmpty() }
+}
+
+internal fun findNextFencedPythonSplitIndex(text: String): Int? {
+    for (index in 1 until text.length) {
+        if (shouldSplitAtFencedPythonIndex(text, index)) return index
+    }
+    return null
+}
+
+internal fun shouldSplitAtFencedPythonIndex(raw: String, index: Int): Boolean {
+    if (index !in 1 until raw.length) return false
+    if (isInsideQuotedString(raw, index)) return false
+    if (isInsidePythonComment(raw, index)) return isFencedPythonCommentTailBoundaryAt(raw, index)
+    if (hasUnclosedBrackets(raw.substring(0, index))) return false
+    if (isFencedPythonClosingBracketTailBoundaryAt(raw, index)) return true
+    if (isFencedPythonImportTailBoundaryAt(raw, index)) return true
+    if (isFencedPythonTailToStrongStarterBoundaryAt(raw, index)) return true
+    if (isFencedPythonIdentifierToStrongStarterBoundaryAt(raw, index)) return true
+    if (isFencedPythonBooleanLiteralToStrongStarterBoundaryAt(raw, index)) return true
+    if (isFencedPythonBooleanLiteralToAssignmentBoundaryAt(raw, index)) return true
+    if (isFencedPythonNumericLiteralTailBoundaryAt(raw, index)) return true
+    return isFencedPythonLiteralToAssignmentBoundaryAt(raw, index)
+}
+
+internal fun isFencedPythonTailToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isFencedPythonStrongStarterAt(text, index)) return false
+    val before = text[index - 1]
+    if (before == '\n' || before.isWhitespace() || before == '#') return false
+    return true
+}
+
+internal fun isFencedPythonIdentifierToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    val before = text[index - 1]
+    if (!isIdentifierPart(before)) return false
+    if (!isIdentifierStart(text[index])) return false
+    if (before == '_') return false
+    if (before.isUpperCase() && text[index].isUpperCase()) return false
+    if (isFencedPythonStrongStarterAt(text, index)) return true
+    if (isUpperSnakeAssignmentListStarterAt(text, index)) return true
+    return isFencedPythonAssignmentTargetListStarterAt(text, index)
+}
+
+internal fun isFencedPythonLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isFencedPythonAssignmentTargetListStarterAt(text, index)) return false
+    val before = text[index - 1]
+    return before.isDigit() || before in listOf(']', ')', '}', '"', '\'')
+}
+
+internal fun isFencedPythonBooleanLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isLooseFencedPythonAssignmentStarterAt(text, index)) return false
+    val prefix = text.substring(0, index)
+    return prefix.endsWith("True") || prefix.endsWith("False")
+}
+
+internal fun isFencedPythonBooleanLiteralToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!matchesFencedPythonStrongStarterAt(text, index, requireBoundary = false)) return false
+    val prefix = text.substring(0, index)
+    return prefix.endsWith("True") || prefix.endsWith("False")
+}
+
+internal fun isFencedPythonImportTailBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    val trimmed = text.trimStart()
+    if (!trimmed.startsWith("import ") && !trimmed.startsWith("from ")) return false
+
+    if (text.regionMatches(index, "import ", 0, "import ".length) ||
+        text.regionMatches(index, "from ", 0, "from ".length)
+    ) {
+        val before = text[index - 1]
+        if (!isAsciiIdentifierPart(before) && before != ')' && before != ']' && before != '}') return false
+        val previousWord = text.substring(0, index).trimEnd().takeLastWhile { isAsciiIdentifierPart(it) }
+        if (previousWord == "as") return false
+        return true
+    }
+
+    val before = text[index - 1]
+    if (!before.isWhitespace()) return false
+    if (!isAsciiIdentifierStart(text[index]) && !isFencedPythonStrongStarterAt(text, index)) return false
+
+    if (trimmed.startsWith("import ")) {
+        val importTokenEnd = text.indexOf("import ") + "import ".length
+        if (index <= importTokenEnd) return false
+        val previousWord = text.substring(0, index).trimEnd().takeLastWhile { isAsciiIdentifierPart(it) }
+        if (previousWord == "as") return false
+        return true
+    }
+
+    val importIndex = text.indexOf(" import ")
+    if (importIndex < 0 || index <= importIndex + " import ".length) return false
+    val previousWord = text.substring(0, index).trimEnd().takeLastWhile { isAsciiIdentifierPart(it) }
+    if (previousWord == "as") return false
+    return isAsciiIdentifierStart(text[index]) || isFencedPythonStrongStarterAt(text, index)
+}
+
+internal fun isFencedPythonNumericLiteralTailBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isIdentifierStart(text[index])) return false
+    val before = text[index - 1]
+    if (!before.isDigit() && before !in listOf(']', ')', '}')) return false
+    return true
+}
+
+internal fun isFencedPythonStrongStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    val before = text[index - 1]
+    val prevPrev = text.getOrNull(index - 2)
+    val hasWordBoundary = before == '\n' || (!isAsciiIdentifierPart(before)) || (before.isLowerCase() && text[index].isUpperCase())
+    if (!hasWordBoundary) return false
+    if (prevPrev == '#' || before == '#') return false
+    return matchesFencedPythonStrongStarterAt(text, index)
+}
+
+internal fun isFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    return isFencedPythonAssignmentTargetListStarterAt(text, index)
+}
+
+internal fun isFencedPythonAssignmentTargetListStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isIdentifierStart(text[index])) return false
+    val before = text[index - 1]
+    if (before == '#') return false
+    val boundary = before == '\n' || !isIdentifierPart(before) || (text[index].isUpperCase() && (before.isLowerCase() || before.isDigit()))
+    if (!boundary) return false
+    var cursor = index
+    while (true) {
+        if (cursor >= text.length || !isIdentifierStart(text[cursor])) return false
+        cursor += 1
+        while (cursor < text.length && isIdentifierPart(text[cursor])) cursor += 1
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+        if (cursor < text.length && text[cursor] == ',') {
+            cursor += 1
+            while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+            continue
+        }
+        break
+    }
+    while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+    if (cursor >= text.length) return false
+    if (text[cursor] == '=') return text.getOrNull(cursor + 1) != '='
+    if (cursor + 1 >= text.length) return false
+    val op = text[cursor]
+    val eq = text[cursor + 1]
+    return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
+}
+
+internal fun isFencedPythonCommentTailBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    val before = text[index - 1]
+    if (before == '\n') return false
+    if (!isInsidePythonComment(text, index)) return false
+    if (text[index] == '#') return true
+    if (isAsciiAssignmentStarterAt(text, index)) return true
+    return isCommentStrongStarterAt(text, index)
+}
+
+internal fun isFencedPythonClosingBracketTailBoundaryAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    val before = text[index - 1]
+    if (before !in listOf(')', ']', '}')) return false
+    if (isCommentStarterAt(text, index) && before == ')') {
+        return !pythonCommentTailHasCodeBoundary(text, index)
+    }
+    if (isCommentStarterAt(text, index)) return true
+    if (isFencedPythonStrongStarterAt(text, index)) return true
+    return isAsciiAssignmentStarterAt(text, index)
+}
+
+internal fun pythonCommentTailHasCodeBoundary(text: String, hashIndex: Int): Boolean {
+    for (index in (hashIndex + 1) until text.length) {
+        if (isFencedPythonCommentTailBoundaryAt(text, index)) return true
+    }
+    return false
+}
+
+internal fun isFencedPythonClassOrDefStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    return text.regionMatches(index, "class ", 0, "class ".length) ||
+        text.regionMatches(index, "def ", 0, "def ".length)
+}
+
+internal fun isInsideQuotedString(text: String, targetIndex: Int): Boolean {
+    if (targetIndex <= 0 || targetIndex >= text.length) return false
+    return hasUnclosedQuotedString(text.substring(0, targetIndex))
+}
+
+internal fun isInsidePythonComment(text: String, targetIndex: Int): Boolean {
+    if (targetIndex <= 0 || targetIndex > text.length) return false
+    var inSingleQuote = false
+    var inDoubleQuote = false
+    var escaped = false
+    var inComment = false
+    for (i in 0 until targetIndex) {
+        val ch = text[i]
+        if (inComment) {
+            if (ch == '\n') inComment = false
+            continue
+        }
+        if (escaped) {
+            escaped = false
+            continue
+        }
+        when (ch) {
+            '\\' -> if (inSingleQuote || inDoubleQuote) escaped = true
+            '\'' -> if (!inDoubleQuote) inSingleQuote = !inSingleQuote
+            '"' -> if (!inSingleQuote) inDoubleQuote = !inDoubleQuote
+            '#' -> if (!inSingleQuote && !inDoubleQuote) inComment = true
+        }
+    }
+    return inComment
+}
+
+internal fun matchesFencedPythonStrongStarterAt(
+    text: String,
+    index: Int,
+    requireBoundary: Boolean = true,
+): Boolean {
+    return FENCED_PYTHON_STRONG_STARTERS.any { keyword ->
+        if (!text.regionMatches(index, keyword, 0, keyword.length)) return@any false
+        if (!requireBoundary) return@any true
+        val before = text.getOrNull(index - 1) ?: return@any true
+        before == '\n' || !isAsciiIdentifierPart(before) || (before.isLowerCase() && text[index].isUpperCase())
+    }
+}
+
+internal fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch.isLetter()
+
+internal fun isIdentifierPart(ch: Char): Boolean = isIdentifierStart(ch) || ch.isDigit()
+
+internal fun isAsciiIdentifierPart(ch: Char): Boolean = ch == '_' || ch.isDigit() || ch in 'a'..'z' || ch in 'A'..'Z'
+
+internal fun isAsciiIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'
+
+internal fun isCommentStrongStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    return text.regionMatches(index, "class ", 0, "class ".length) ||
+        text.regionMatches(index, "def ", 0, "def ".length) ||
+        text.regionMatches(index, "import ", 0, "import ".length) ||
+        text.regionMatches(index, "from ", 0, "from ".length)
+}
+
+internal fun isCommentStarterAt(text: String, index: Int): Boolean =
+    index in 1 until text.length && text[index] == '#'
+
+internal fun isUpperSnakeAssignmentStarterAt(text: String, index: Int): Boolean {
+    return upperSnakeAssignmentPrefixEnd(text, index) != null
+}
+
+internal fun isUpperSnakeAssignmentListStarterAt(text: String, index: Int): Boolean {
+    val end = upperSnakeAssignmentPrefixEnd(text, index) ?: return false
+    return text.substring(index, end).contains(',')
+}
+
+internal fun upperSnakeAssignmentPrefixEnd(text: String, index: Int): Int? {
+    if (index !in text.indices) return null
+    if (!text[index].isUpperCase()) return null
+    var cursor = index
+    while (cursor < text.length && (text[cursor].isUpperCase() || text[cursor].isDigit() || text[cursor] == '_')) {
+        cursor += 1
+    }
+    if (cursor == index) return null
+    while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+    while (cursor < text.length && text[cursor] == ',') {
+        cursor += 1
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+        if (cursor >= text.length || !text[cursor].isUpperCase()) return null
+        while (cursor < text.length && (text[cursor].isUpperCase() || text[cursor].isDigit() || text[cursor] == '_')) {
+            cursor += 1
+        }
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+    }
+    if (cursor >= text.length) return null
+    if (text[cursor] == '=') return if (text.getOrNull(cursor + 1) != '=') cursor else null
+    if (cursor + 1 >= text.length) return null
+    val op = text[cursor]
+    val eq = text[cursor + 1]
+    return if (op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '=') cursor else null
+}
+
+internal fun isAsciiAssignmentStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isAsciiIdentifierStart(text[index])) return false
+    var cursor = index + 1
+    while (cursor < text.length && isAsciiIdentifierPart(text[cursor])) cursor += 1
+    while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+    if (cursor >= text.length) return false
+    if (text[cursor] == '=') return text.getOrNull(cursor + 1) != '='
+    if (cursor + 1 >= text.length) return false
+    val op = text[cursor]
+    val eq = text[cursor + 1]
+    return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
+}
+
+internal fun isLooseFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
+    if (index !in 1 until text.length) return false
+    if (!isIdentifierStart(text[index])) return false
+    var cursor = index
+    while (true) {
+        if (cursor >= text.length || !isIdentifierStart(text[cursor])) return false
+        cursor += 1
+        while (cursor < text.length && isIdentifierPart(text[cursor])) cursor += 1
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+        if (cursor < text.length && text[cursor] == ',') {
+            cursor += 1
+            while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+            continue
+        }
+        break
+    }
+    while (cursor < text.length && text[cursor].isWhitespace()) cursor += 1
+    if (cursor >= text.length) return false
+    if (text[cursor] == '=') return text.getOrNull(cursor + 1) != '='
+    if (cursor + 1 >= text.length) return false
+    val op = text[cursor]
+    val eq = text[cursor + 1]
+    return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
+}
+
+internal fun isStandaloneLanguageTag(text: String): Boolean {
+    val normalized = text.trim()
+    return normalized in STREAMING_CODE_LANGUAGE_TAGS
+}
+
+internal fun isStandaloneCodeLanguageTag(text: String): Boolean = isStandaloneLanguageTag(text)
+
+internal fun String.startsWithStandaloneStreamingLanguageTagLine(): Boolean {
+    val firstLine = lineSequence().firstOrNull()?.trim().orEmpty()
+    return firstLine in STREAMING_CODE_LANGUAGE_TAGS
+}
+
+internal fun isLikelyCodeAfterLanguageTag(text: String): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return false
+    return isStrongCodeLikeChunk(trimmed) ||
+        trimmed.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*"))
+}
+
+internal fun isStrongCodeLineStart(text: String): Boolean {
+    val trimmedStart = text.trimStart()
+    if (trimmedStart.isEmpty()) return false
+    val lower = trimmedStart.lowercase(Locale.ROOT)
+    val keywords = listOf(
+        "import ",
+        "from ",
+        "def ",
+        "class ",
+        "for ",
+        "while ",
+        "return ",
+        "print(",
+        "if ",
+        "elif ",
+        "else",
+        "try",
+        "except",
+    )
+    if (keywords.any { lower.startsWith(it) }) return true
+    val assignmentPattern = Regex("^[A-Za-z_][A-Za-z0-9_\\.\\[\\]]*\\s*=.+")
+    return assignmentPattern.containsMatchIn(trimmedStart)
+}
+
+internal fun isStrongCodeLikeChunk(text: String): Boolean =
+    isStrongCodeLineStart(text) || text.startsWith("    ")
+
+internal fun shouldCommitPendingCodeLine(
+    context: StreamingAppendContext,
+    pendingLine: String,
+    nextChunk: String?,
+): Boolean {
+    if (pendingLine.isEmpty()) return false
+    if (pendingLine.contains('\n')) return true
+    if (nextChunk == null) {
+        return !shouldHoldPendingCodeLine(pendingLine) &&
+            !isFencedPythonCommentCarryOverLine(context, pendingLine)
+    }
+    if (nextChunk.startsWith("```")) return true
+    if (shouldCommitAfterFencedPythonComment(context, pendingLine, nextChunk)) return true
+    if (shouldKeepPythonCommentOnSameLogicalLine(context, pendingLine, nextChunk)) return false
+    if (shouldAppendToCurrentCodeLine(pendingLine, nextChunk)) return false
+    if (!isStrongCodeLikeChunk(nextChunk)) return false
+    if (pendingLine.endsWith(" ") || pendingLine.endsWith("(") || pendingLine.endsWith("=")) return false
+    return pendingLine.trimStart().startsWith("{") ||
+        pendingLine.trimStart().startsWith("}") ||
+        pendingLine.trimEnd().endsWith(":") ||
+        isStrongCodeLikeChunk(pendingLine)
+}
+
+internal fun shouldKeepPythonCommentOnSameLogicalLine(
+    context: StreamingAppendContext,
+    pendingLine: String,
+    nextChunk: String,
+): Boolean {
+    if (!isFencedPythonCommentCarryOverLine(context, pendingLine)) return false
+    if (nextChunk.isEmpty() || nextChunk.contains('\n')) return false
+    if (nextChunk.trimStart().startsWith("```")) return false
+    if (nextChunk.trimStart().startsWith("#")) return false
+    return !isFencedPythonLogicalLineStarter(nextChunk)
+}
+
+internal fun isFencedPythonCommentCarryOverLine(
+    context: StreamingAppendContext,
+    pendingLine: String,
+): Boolean {
+    if (!isFencedPythonCodeContext(context)) return false
+    if (pendingLine.contains('\n')) return false
+    if (isQuoteOrBracketCarryOverLine(pendingLine)) return false
+    return findPythonCommentHashIndex(pendingLine) >= 0
+}
+
+internal fun findPythonCommentHashIndex(line: String): Int {
+    var inSingleQuote = false
+    var inDoubleQuote = false
+    var escaped = false
+    line.forEachIndexed { index, ch ->
+        if (escaped) {
+            escaped = false
+            return@forEachIndexed
+        }
+        when (ch) {
+            '\\' -> if (inSingleQuote || inDoubleQuote) escaped = true
+            '\'' -> if (!inDoubleQuote) inSingleQuote = !inSingleQuote
+            '"' -> if (!inSingleQuote) inDoubleQuote = !inDoubleQuote
+            '#' -> if (!inSingleQuote && !inDoubleQuote) return index
+        }
+    }
+    return -1
+}
+
+internal fun shouldStartNewFencedPythonLogicalLine(
+    context: StreamingAppendContext,
+    pendingLine: String,
+    nextChunk: String,
+): Boolean {
+    if (!isFencedPythonCodeContext(context)) return false
+    if (pendingLine.isEmpty() || nextChunk.isEmpty()) return false
+    if (nextChunk.trimStart().startsWith("```")) return false
+    if (shouldCommitAfterFencedPythonComment(context, pendingLine, nextChunk)) return true
+    if (shouldKeepPythonCommentOnSameLogicalLine(context, pendingLine, nextChunk)) return false
+    if (!isFencedPythonLogicalLineStarter(nextChunk)) return false
+    if (shouldAppendToCurrentCodeLine(pendingLine, nextChunk)) return false
+    return !isQuoteOrBracketCarryOverLine(pendingLine)
+}
+
+internal fun shouldCommitAfterFencedPythonComment(
+    context: StreamingAppendContext,
+    pendingLine: String,
+    nextChunk: String,
+): Boolean {
+    if (!isFencedPythonCodeContext(context)) return false
+    if (!isFencedPythonCommentCarryOverLine(context, pendingLine)) return false
+    if (pendingLine.contains('\n')) return false
+    if (nextChunk.isEmpty() || nextChunk.contains('\n')) return false
+    if (nextChunk.trimStart().startsWith("```")) return false
+    if (isQuoteOrBracketCarryOverLine(pendingLine)) return false
+    if (shouldAppendToCurrentCodeLine(pendingLine, nextChunk)) return false
+    return nextChunk.trimStart().startsWith("#") ||
+        isFencedPythonAssignmentStarter(nextChunk) ||
+        isFencedPythonClassOrDefStarter(nextChunk)
+}
+
+internal fun isFencedPythonCommentLine(line: String): Boolean = line.trimStart().startsWith("#")
+
+internal fun isFencedPythonAssignmentStarter(chunk: String): Boolean {
+    val trimmedStart = chunk.trimStart()
+    return FENCED_PYTHON_ASSIGNMENT_STARTER_REGEX.containsMatchIn(trimmedStart)
+}
+
+internal fun isFencedPythonClassOrDefStarter(chunk: String): Boolean {
+    val trimmedStart = chunk.trimStart()
+    return trimmedStart.startsWith("class ") || trimmedStart.startsWith("def ")
+}
+
+internal fun isFencedPythonCodeContext(context: StreamingAppendContext): Boolean {
+    if (!context.inFencedCodeBlock) return false
+    val normalized = context.fencedCodeLanguageTag?.trim()?.lowercase(Locale.ROOT) ?: return false
+    return normalized == "python" || normalized == "py"
+}
+
+internal fun isStrongFencedPythonLogicalLineStarter(chunk: String): Boolean {
+    val trimmed = chunk.trimStart()
+    if (trimmed.isEmpty()) return false
+    val strongKeywords = listOf(
+        "import",
+        "from",
+        "class",
+        "def",
+        "if",
+        "elif",
+        "else",
+        "for",
+        "while",
+        "try",
+        "except",
+        "finally",
+        "with",
+        "return",
+        "raise",
+        "yield",
+    )
+    return strongKeywords.any { matchesFencedPythonStarterKeyword(trimmed, it) }
+}
+
+internal fun isFencedPythonLogicalLineStarter(chunk: String): Boolean =
+    isStrongFencedPythonLogicalLineStarter(chunk) || isFencedPythonUpperSnakeAssignmentListStarter(chunk)
+
+internal fun isFencedPythonUpperSnakeAssignmentListStarter(chunk: String): Boolean {
+    val trimmed = chunk.trimStart()
+    val end = upperSnakeAssignmentPrefixEnd(trimmed, 0) ?: return false
+    return trimmed.substring(0, end).contains(',')
+}
+
+internal fun matchesFencedPythonStarterKeyword(text: String, keyword: String): Boolean {
+    if (!text.startsWith(keyword)) return false
+    if (text.length == keyword.length) return true
+    val next = text[keyword.length]
+    return next.isWhitespace() || next == ':'
+}
+
+internal fun isQuoteOrBracketCarryOverLine(pendingLine: String): Boolean {
+    val trimmedEnd = pendingLine.trimEnd()
+    if (trimmedEnd.isEmpty()) return false
+    if (hasUnclosedQuotedString(trimmedEnd)) return true
+    if (hasUnclosedBrackets(trimmedEnd)) return true
+    return trimmedEnd.endsWith(",") ||
+        trimmedEnd.endsWith("(") ||
+        trimmedEnd.endsWith("[") ||
+        trimmedEnd.endsWith("{")
+}
+
+internal fun extractFencedCodeLanguageTag(chunk: String): String? {
+    val trimmed = chunk.trim()
+    if (!trimmed.startsWith("```")) return null
+    val markerTail = trimmed.removePrefix("```").trim()
+    if (markerTail.isEmpty()) return null
+    return markerTail.lineSequence().first().trim().ifEmpty { null }
+}
+
+internal fun shouldHoldPendingCodeLine(pendingLine: String): Boolean {
+    val trimmedEnd = pendingLine.trimEnd()
+    if (trimmedEnd.isEmpty()) return false
+    if (isQuoteOrBracketContinuationLine(pendingLine)) return true
+    return trimmedEnd.endsWith("(") ||
+        trimmedEnd.endsWith("=") ||
+        trimmedEnd.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*"))
+}
+
+internal fun shouldAppendToCurrentCodeLine(
+    pendingLine: String,
+    nextChunk: String,
+): Boolean {
+    if (nextChunk.isEmpty()) return true
+    if (nextChunk.contains('\n')) return false
+    if (nextChunk.trimStart().startsWith("```")) return false
+
+    val previous = pendingLine.trimEnd()
+    if (previous.isEmpty()) return true
+    val nextTrimmedStart = nextChunk.trimStart()
+    if (nextTrimmedStart.isEmpty()) return true
+
+    if (nextChunk.first().isWhitespace()) {
+        return isQuoteOrBracketContinuationLine(pendingLine)
+    }
+
+    val previousLast = previous.last()
+    val nextFirst = nextTrimmedStart.first()
+
+    val inlinePair = (previousLast.isLetterOrDigit() || previousLast == '_') &&
+        (nextFirst == '(' || nextFirst == ',' || nextFirst == ')' || nextFirst == '!' || nextFirst == ']' || nextFirst == '}')
+    if (inlinePair) return true
+
+    if ((previousLast == '(' || previousLast == '[' || previousLast == '{') &&
+        (nextFirst.isLetterOrDigit() || nextFirst == '"' || nextFirst == '\'')
+    ) return true
+
+    if ((previousLast == '"' || previousLast == '\'') && (nextFirst == '"' || nextFirst == '\'' || nextFirst.isLetterOrDigit())) {
+        return true
+    }
+
+    if (previousLast == ',' && nextChunk.first().isWhitespace()) return true
+
+    return false
+}
+
+internal fun isQuoteOrBracketContinuationLine(pendingLine: String): Boolean {
+    val trimmedEnd = pendingLine.trimEnd()
+    if (trimmedEnd.isEmpty()) return false
+    if (hasUnclosedQuotedString(trimmedEnd)) return true
+    if (hasUnclosedBrackets(trimmedEnd)) return true
+    if (trimmedEnd.endsWith(",")) return true
+    if (trimmedEnd.endsWith("(") || trimmedEnd.endsWith("[") || trimmedEnd.endsWith("{")) return true
+    return trimmedEnd.endsWith(".") ||
+        trimmedEnd.endsWith("=") ||
+        trimmedEnd.matches(Regex(".*[+\\-*/%&|^<>!]$"))
+}
+
+internal fun hasUnclosedQuotedString(text: String): Boolean {
+    var index = 0
+    var single = false
+    var double = false
+    var tripleSingle = false
+    var tripleDouble = false
+    while (index < text.length) {
+        if (tripleSingle) {
+            if (text.startsWith("'''", index)) {
+                tripleSingle = false
+                index += 3
+                continue
+            }
+            index += 1
+            continue
+        }
+        if (tripleDouble) {
+            if (text.startsWith("\"\"\"", index)) {
+                tripleDouble = false
+                index += 3
+                continue
+            }
+            index += 1
+            continue
+        }
+        val ch = text[index]
+        val escaped = index > 0 && text[index - 1] == '\\' && (index < 2 || text[index - 2] != '\\')
+        if (ch == '\'' && !double && !escaped) {
+            if (!single && text.startsWith("'''", index)) {
+                tripleSingle = true
+                index += 3
+                continue
+            }
+            single = !single
+            index += 1
+            continue
+        }
+        if (ch == '"' && !single && !escaped) {
+            if (!double && text.startsWith("\"\"\"", index)) {
+                tripleDouble = true
+                index += 3
+                continue
+            }
+            double = !double
+            index += 1
+            continue
+        }
+        index += 1
+    }
+    return single || double || tripleSingle || tripleDouble
+}
+
+internal fun hasUnclosedBrackets(text: String): Boolean {
+    var round = 0
+    var square = 0
+    var curly = 0
+    var index = 0
+    var single = false
+    var double = false
+    var tripleSingle = false
+    var tripleDouble = false
+    while (index < text.length) {
+        if (tripleSingle) {
+            if (text.startsWith("'''", index)) {
+                tripleSingle = false
+                index += 3
+                continue
+            }
+            index += 1
+            continue
+        }
+        if (tripleDouble) {
+            if (text.startsWith("\"\"\"", index)) {
+                tripleDouble = false
+                index += 3
+                continue
+            }
+            index += 1
+            continue
+        }
+        val ch = text[index]
+        val escaped = index > 0 && text[index - 1] == '\\' && (index < 2 || text[index - 2] != '\\')
+        if (ch == '\'' && !double && !escaped) {
+            if (!single && text.startsWith("'''", index)) {
+                tripleSingle = true
+                index += 3
+                continue
+            }
+            single = !single
+            index += 1
+            continue
+        }
+        if (ch == '"' && !single && !escaped) {
+            if (!double && text.startsWith("\"\"\"", index)) {
+                tripleDouble = true
+                index += 3
+                continue
+            }
+            double = !double
+            index += 1
+            continue
+        }
+        if (single || double) {
+            index += 1
+            continue
+        }
+        when (ch) {
+            '(' -> round += 1
+            ')' -> round = (round - 1).coerceAtLeast(0)
+            '[' -> square += 1
+            ']' -> square = (square - 1).coerceAtLeast(0)
+            '{' -> curly += 1
+            '}' -> curly = (curly - 1).coerceAtLeast(0)
+        }
+        index += 1
+    }
+    return round > 0 || square > 0 || curly > 0
+}
+
+internal fun commitPendingCodeLine(
+    builder: StringBuilder,
+    context: StreamingAppendContext,
+    appendTrace: ((String) -> Unit)? = null,
+    force: Boolean = false,
+) {
+    val pending = context.pendingCodeLineBuffer?.toString().orEmpty().trimEnd()
+    if (pending.isEmpty()) return
+    if (builder.isNotEmpty() && builder.last() != '\n' && !pending.startsWith("\n")) {
+        builder.append('\n')
+    }
+    builder.append(pending)
+    context.lastCommittedCodeLine = pending
+    context.lastCodeChunkEndedWithNewline = pending.endsWith('\n')
+    context.pendingCodeLineBuffer = null
+    appendTrace?.let { trace ->
+        safeAppendTrace(trace, "[code.commit]=${summarizeWhitespaceForUi(pending)}")
+    }
+}
+
+
+internal val JAPANESE_TEXT_REGEX = Regex("[\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}]")
+internal val JAPANESE_SENTENCE_PUNCTUATION = listOf("。", "、", "！", "？")
+internal val CODE_COMMAND_CHUNK_REGEX = Regex("^(python|python3|bash|sh|node|ruby|java|kotlinc)\\b", RegexOption.IGNORE_CASE)
+internal val CODE_ARTIFACT_CHUNK_REGEX = Regex("^[A-Za-z0-9_./-]+\\.(py|kt|kts|sh|json|yaml|yml|xml|txt|md)$", RegexOption.IGNORE_CASE)
+
+internal val STREAMING_STRONG_CODE_SIGNALS = listOf(
+    "import ",
+    "from ",
+    "def ",
+    "class ",
+    "return",
+    "print(",
+    "=",
+    "self.",
+)
+
+private fun Char.isAsciiWordLike(): Boolean =
+    (this in 'a'..'z') || (this in 'A'..'Z') || (this in '0'..'9') || this == '_' || this == '-'
+
+private fun isLikelyCodeJoinContext(previous: String, next: String): Boolean {
+    val previousTail = previous.takeLast(48)
+    val nextHead = next.take(48)
+    val lowerPreviousTail = previousTail.lowercase(Locale.ROOT)
+    val lowerNextHead = nextHead.lowercase(Locale.ROOT)
+    val codeHints = listOf(
+        "print(",
+        "def ",
+        "class ",
+        "import ",
+        "from ",
+        "return ",
+        "if ",
+        "for ",
+        "while ",
+        "grid_",
+        "self.",
+        "np.",
+        "```",
+        "=",
+        "):",
+        "->",
+    )
+    return codeHints.any { hint ->
+        lowerPreviousTail.contains(hint) || lowerNextHead.contains(hint)
+    }
+}
+
 private fun buildRunnerWhitespaceTraceBlock(
     stages: List<Pair<String, String?>>,
 ): String? {
@@ -7617,6 +10071,23 @@ private fun buildRunnerWhitespaceTraceBlock(
     }
 }
 
+internal fun summarizeWhitespaceForUi(text: String?): String {
+    if (text == null) return "len=null\nspaces=0\nnewlines=0\ntabs=0\ntext=\"null\""
+    val spaces = text.count { it == ' ' }
+    val newlines = text.count { it == '\n' }
+    val tabs = text.count { it == '\t' }
+    val visualized = text
+        .replace(" ", "␠")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    val limited = if (visualized.length > 1200) {
+        visualized.take(1200) + "…(truncated)"
+    } else {
+        visualized
+    }
+    return "len=${text.length}\nspaces=$spaces\nnewlines=$newlines\ntabs=$tabs\ntext=\"$limited\""
+}
+
 private fun buildWhitespaceDeltaForDebug(raw: String?, normalized: String?): String {
     if (raw == null || normalized == null) return "n/a"
     return "len=${raw.length - normalized.length},spaces=${raw.count { it == ' ' } - normalized.count { it == ' ' }},newlines=${raw.count { it == '\n' } - normalized.count { it == '\n' }}"
@@ -7628,6 +10099,161 @@ private fun isMeaningfulToStringFallback(source: Any, value: String): Boolean {
     if (trimmed == source.javaClass.name || trimmed == source.javaClass.simpleName) return false
     val identityPattern = "^${Regex.escape(source.javaClass.name)}@[0-9a-fA-F]+$".toRegex()
     return !identityPattern.matches(trimmed)
+}
+
+internal fun safeAppendTrace(
+    appendTrace: (String) -> Unit,
+    message: String,
+) {
+    runCatching { appendTrace(message) }
+}
+
+internal fun closeQuietly(
+    target: Any?,
+    appendTrace: ((String) -> Unit)? = null,
+) {
+    tryCloseWithOutcome(
+        label = "target",
+        target = target,
+        appendTrace = appendTrace,
+        path = null,
+    )
+}
+
+internal fun tryCloseWithOutcome(
+    label: String,
+    target: Any?,
+    appendTrace: ((String) -> Unit)? = null,
+    path: String? = null,
+): RunCloseTargetOutcome {
+    val targetClass = target?.javaClass?.name
+    if (target == null) {
+        val outcome = RunCloseTargetOutcome(
+            label = label,
+            targetClassName = targetClass,
+            strategy = null,
+            status = "none",
+            errorClassName = null,
+            message = null,
+        )
+        appendTrace?.let { trace ->
+            path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+        }
+        return outcome
+    }
+    if (target is AutoCloseable) {
+        return runCatching { target.close() }
+            .fold(
+                onSuccess = {
+                    runCatching {
+                        appendTrace?.invoke("UPSTREAM closeQuietly targetClass=$targetClass strategy=AutoCloseable.close success")
+                    }
+                    val outcome = RunCloseTargetOutcome(
+                        label = label,
+                        targetClassName = targetClass,
+                        status = "success",
+                        strategy = "AutoCloseable.close",
+                        errorClassName = null,
+                        message = null,
+                    )
+                    appendTrace?.let { trace ->
+                        path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+                    }
+                    outcome
+                },
+                onFailure = { throwable ->
+                    runCatching {
+                        appendTrace?.invoke(
+                            "UPSTREAM closeQuietly targetClass=$targetClass strategy=AutoCloseable.close failed ${throwable.javaClass.simpleName}",
+                        )
+                    }
+                    val outcome = RunCloseTargetOutcome(
+                        label = label,
+                        targetClassName = targetClass,
+                        status = "failed",
+                        strategy = "AutoCloseable.close",
+                        errorClassName = throwable.javaClass.name,
+                        message = throwable.message?.take(120),
+                    )
+                    appendTrace?.let { trace ->
+                        path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+                    }
+                    outcome
+                },
+            )
+    }
+    val releaseMethodNames = listOf("close", "release", "destroy", "shutdown", "cancel")
+    val selectedMethod = releaseMethodNames.firstNotNullOfOrNull { methodName ->
+        target.javaClass.methods.firstOrNull { it.name == methodName && it.parameterTypes.isEmpty() }?.let { methodName to it }
+    }
+    if (selectedMethod == null) {
+        runCatching {
+            appendTrace?.invoke("UPSTREAM closeQuietly targetClass=$targetClass strategy=none")
+        }
+        val outcome = RunCloseTargetOutcome(
+            label = label,
+            targetClassName = targetClass,
+            strategy = null,
+            status = "skipped",
+            errorClassName = null,
+            message = null,
+        )
+        appendTrace?.let { trace ->
+            path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+        }
+        return outcome
+    }
+    val (strategyName, method) = selectedMethod
+    return runCatching { method.invoke(target) }
+        .fold(
+            onSuccess = {
+                runCatching {
+                    appendTrace?.invoke("UPSTREAM closeQuietly targetClass=$targetClass strategy=$strategyName success")
+                }
+                val outcome = RunCloseTargetOutcome(
+                    label = label,
+                    targetClassName = targetClass,
+                    status = "success",
+                    strategy = strategyName,
+                    errorClassName = null,
+                    message = null,
+                )
+                appendTrace?.let { trace ->
+                    path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+                }
+                outcome
+            },
+            onFailure = { throwable ->
+                runCatching {
+                    appendTrace?.invoke(
+                        "UPSTREAM closeQuietly targetClass=$targetClass strategy=$strategyName failed ${throwable.javaClass.simpleName}",
+                    )
+                }
+                val outcome = RunCloseTargetOutcome(
+                    label = label,
+                    targetClassName = targetClass,
+                    status = "failed",
+                    strategy = strategyName,
+                    errorClassName = throwable.javaClass.name,
+                    message = throwable.message?.take(120),
+                )
+                appendTrace?.let { trace ->
+                    path?.let { emitCloseSummaryTrace(trace, it, outcome) }
+                }
+                outcome
+            },
+        )
+}
+
+internal fun emitCloseSummaryTrace(
+    appendTrace: (String) -> Unit,
+    path: String,
+    outcome: RunCloseTargetOutcome,
+) {
+    safeAppendTrace(
+        appendTrace,
+        "UPSTREAM close-summary path=$path label=${outcome.label} status=${outcome.status} strategy=${outcome.strategy ?: "none"} class=${outcome.targetClassName ?: "null"} error=${outcome.errorClassName ?: "none"} message=${outcome.message ?: "none"}",
+    )
 }
 
 internal data class LocalRealPartialHookSnapshot(
@@ -7747,4 +10373,11 @@ private fun extractPartialTextFromListenerArgs(args: Array<out Any?>?): String? 
     return null
 }
 
+
 private val mediaPipeExactCountCache = ExactTokenCountCache<MediaPipeTokenizerProbeOutcome>(16)
+
+
+internal fun buildLiteRtLmContents(
+    prompt: String,
+    localImageFilePaths: List<String>,
+): Contents = NpuImageInputPolicy.contents(prompt, localImageFilePaths)

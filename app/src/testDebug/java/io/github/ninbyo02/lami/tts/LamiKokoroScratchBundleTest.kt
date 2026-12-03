@@ -22,24 +22,24 @@ class LamiKokoroScratchBundleTest {
 
     @Test fun `diagnostic artifact cannot be promoted by editing its manifest flags`() {
         val model = bundle()
-        assertThrows(IllegalArgumentException::class.java) { LamiKokoroScratchBundle.read(model) }
+        assertThrows(IllegalArgumentException::class.java) { LegacyKokoroScratchBundle.read(model) }
         editManifest(model) {
             put("diagnostic_only", false)
             put("quality_verified", true)
             put("android_device_verified", true)
         }
-        assertThrows(IllegalArgumentException::class.java) { LamiKokoroScratchBundle.read(model) }
+        assertThrows(IllegalArgumentException::class.java) { LegacyKokoroScratchBundle.read(model) }
     }
 
     @Test fun `same length modification fails full payload verification`() {
         val model = bundle()
         model.resolve("text.onnx").writeText("changed")
-        val description = LamiKokoroScratchBundle.read(model, diagnostic = true)
+        val description = LegacyKokoroScratchBundle.read(model, diagnostic = true)
         assertThrows(IllegalArgumentException::class.java) { description.verifyAndReadVocabulary() }
     }
 
     @Test fun `cancelled verification propagates the request cancellation`() {
-        val description = LamiKokoroScratchBundle.read(bundle(), diagnostic = true)
+        val description = LegacyKokoroScratchBundle.read(bundle(), diagnostic = true)
         val stopped = CancellationException("Stop during model verification")
         val failure = assertThrows(CancellationException::class.java) {
             description.verifyAndReadVocabulary { throw stopped }
@@ -49,17 +49,17 @@ class LamiKokoroScratchBundleTest {
 
     @Test fun `frame budget allows reviewed long export shapes and rejects unbounded declarations`() {
         val model = bundle()
-        assertEquals(200, LamiKokoroScratchBundle.read(model, diagnostic = true).maxFrames)
+        assertEquals(200, LegacyKokoroScratchBundle.read(model, diagnostic = true).maxFrames)
         editManifest(model) { put("max_frames", 600) }
-        assertEquals(600, LamiKokoroScratchBundle.read(model, diagnostic = true).maxFrames)
+        assertEquals(600, LegacyKokoroScratchBundle.read(model, diagnostic = true).maxFrames)
         editManifest(model) { put("max_frames", 601) }
         assertThrows(IllegalArgumentException::class.java) {
-            LamiKokoroScratchBundle.read(model, diagnostic = true)
+            LegacyKokoroScratchBundle.read(model, diagnostic = true)
         }
     }
 
     @Test fun `phoneme split keeps both words and restores native boundary tokens`() {
-        val vocabulary = LamiKokoroScratchBundle.read(bundle(), diagnostic = true).verifyAndReadVocabulary()
+        val vocabulary = LegacyKokoroScratchBundle.read(bundle(), diagnostic = true).verifyAndReadVocabulary()
         val tokens = vocabulary.encode("a🗣 a")
         assertArrayEquals(longArrayOf(0, 1, 2, 16, 1, 0), tokens)
         val (first, second) = checkNotNull(vocabulary.splitAtWordBoundary(tokens))

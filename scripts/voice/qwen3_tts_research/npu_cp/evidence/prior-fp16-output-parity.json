@@ -1,0 +1,9 @@
+{
+  "old_sdk": "2.44 float_bitwidth=16 vendor runner",
+  "new_sdk": "2.50 float_bitwidth=32 owned metadata runner",
+  "float32_arrays_byte_identical": true,
+  "max_absolute_difference": 0.0,
+  "samples": 1081344,
+  "sha256": "fd152a22d22666e42c7f6d242bb76b01aa0e4f8d369fa07bfd59b2b9c82b0bf3",
+  "interpretation": "FP32 converter request does not preserve FP32 arithmetic; output is exactly prior HTP FP16 graph output on all 96 held-out positions."
+}

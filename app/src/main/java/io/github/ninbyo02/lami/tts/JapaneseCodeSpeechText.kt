@@ -62,7 +62,8 @@ internal object JapaneseCodeSpeechText {
 
     fun normalize(text: String): String {
         val code = codeSpans.findAll(text).map { it.range }.toList()
-        val preservedSpans = (urls.findAll(text) + celsiusUnit.findAll(text)).map { it.range }.toList()
+        val preservedSpans = (urls.findAll(text) + celsiusUnit.findAll(text)).map { it.range }.toList() +
+            SpeechIsoDateTime.streamingTokenRanges(text)
         val candidates = token.findAll(text).filter { match -> preservedSpans.none { match.range.first in it } }.toList()
         val ordinaryEnglishProse = code.isEmpty() && !callStart.containsMatchIn(text) && text.none { it in "{}[]=;_" } &&
             text.none { Character.UnicodeScript.of(it.code) in japaneseScripts } &&
@@ -88,8 +89,8 @@ internal object JapaneseCodeSpeechText {
     }
 
     private fun isStructured(value: String): Boolean = value.any { it == '_' || it == '.' } ||
-        pieces.findAll(value).take(2).count() > 1 ||
-        value.length > 1 && value.all { it in 'A'..'Z' || it.isDigit() }
+        value.any { it in 'A'..'Z' } && (pieces.findAll(value).take(2).count() > 1 ||
+            value.length > 1 && value.all { it in 'A'..'Z' || it.isDigit() })
 
     private val japaneseScripts = setOf(Character.UnicodeScript.HIRAGANA,
         Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HAN)

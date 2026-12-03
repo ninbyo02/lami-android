@@ -1,0 +1,110 @@
+--- a/runner.cpp
++++ b/runner.cpp
+@@ -471,7 +471,8 @@
+ class PredictorSession {
+ public:
+     PredictorSession(const std::string& path, size_t threads)
+-        : pool(threads), arithmetic(lami::tts::bf16_runtime::parse_kernel(LAMI_QWEN_BF16_LINEAR_KERNEL),
++        : scheduling(threads), pool_owner(scheduling.make_pool<ThreadPool>()), pool(*pool_owner),
++          arithmetic(lami::tts::bf16_runtime::parse_kernel(LAMI_QWEN_BF16_LINEAR_KERNEL),
+                      lami::tts::bf16_runtime::model_cache_options(path)),
+           module(path, Module::LoadMode::Mmap), keys(kSlots * kRow), values(kSlots * kRow),
+           hidden_tensor(make_tensor_ptr({1, 1, kWidth}, hidden.data())),
+@@ -486,7 +487,10 @@
+         if (module.load_forward() != Error::Ok) throw std::runtime_error("Cannot load BF16 Code Predictor");
+     }
+ 
++    ~PredictorSession() { scheduling.close_hint(); } // Before dedicated workers are destroyed.
++
+     void reset() {
++        scheduling.reset_frame();
+         std::fill(keys.begin(), keys.end(), 0.0f);
+         std::fill(values.begin(), values.end(), 0.0f);
+         mask.fill(-1.0e9f);
+@@ -504,6 +508,7 @@
+         env->GetFloatArrayRegion(rotary_cos, 0, kHeadWidth, cosine.data());
+         env->GetFloatArrayRegion(rotary_sin, 0, kHeadWidth, sine.data());
+         if (env->ExceptionCheck()) return nullptr;
++        lami::tts::scheduling_probe::Work scheduled_work(scheduling, slot);
+         mask[slot] = 0.0f;
+         const LinearPoolScope linear_scope(pool, paired_tiles);
+         const lami::tts::bf16_runtime::Scope arithmetic_scope(arithmetic);
+@@ -518,6 +523,7 @@
+         ++position;
+         const auto result = env->NewFloatArray(kWidth);
+         if (result != nullptr) env->SetFloatArrayRegion(result, 0, kWidth, hidden_out.const_data_ptr<float>());
++        if (result && !env->ExceptionCheck()) scheduled_work.success();
+         return result;
+     }
+ 
+@@ -535,7 +541,8 @@
+             << ",\"cache_entries\":" << arithmetic.pack_calls()
+             << ",\"packed_weight_bytes\":" << arithmetic.packed_bytes()
+             << ",\"weight_prepare_ms\":" << arithmetic.prepare_ms()
+-            << ",\"weight_packing_ms\":" << arithmetic.packing_ms() << "}";
++            << ",\"weight_packing_ms\":" << arithmetic.packing_ms()
++            << ",\"scheduling\":" << scheduling.json() << "}";
+         return out.str();
+     }
+ #endif
+@@ -546,6 +553,7 @@
+             !input || env->GetArrayLength(input) != kWidth) {
+             throw std::runtime_error("Invalid BF16 Code Predictor packed head inputs");
+         }
++        lami::tts::scheduling_probe::Work scheduled_work(scheduling, -1);
+         std::array<float, kWidth> activation;
+         std::array<float, kHeadRows> logits;
+         env->GetFloatArrayRegion(input, 0, kWidth, activation.data());
+@@ -553,6 +561,7 @@
+         score_packed_head(weights, activation.data(), logits.data(), &pool);
+         const auto result = env->NewFloatArray(kHeadRows);
+         if (result) env->SetFloatArrayRegion(result, 0, kHeadRows, logits.data());
++        if (result && !env->ExceptionCheck()) scheduled_work.success();
+         return result;
+     }
+ #endif
+@@ -568,7 +577,9 @@
+         }
+     }
+ 
+-    ThreadPool pool;
++    lami::tts::scheduling_probe::Policy scheduling;
++    std::unique_ptr<ThreadPool> pool_owner;
++    ThreadPool& pool;
+     lami::tts::bf16_runtime::Context arithmetic;
+     Module module;
+     std::vector<float> keys;
+--- a/bf16_dot_runtime.h
++++ b/bf16_dot_runtime.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "bf16_dot_linear.h"
++#include "scheduling_probe.h"
+ #include "ggml_quant_cache.h"
+ #if defined(LAMI_QWEN_ENABLE_GGML) && LAMI_QWEN_ENABLE_GGML
+ #include "ggml_quant_linear.h"
+@@ -152,7 +153,10 @@
+             if (partitions == 1) {
+                 bf16_dot::matvec_range(weights, activation_, target, 0, weights.tiles);
+             } else {
++                auto* schedule = lami::tts::scheduling_probe::current;
++                const auto caller = lami::tts::scheduling_probe::current_caller;
+                 pool.run([&](size_t partition) {
++                    if (schedule) schedule->observe_worker(caller);
+                     const size_t begin = weights.tiles * partition / partitions;
+                     const size_t end = weights.tiles * (partition + 1) / partitions;
+                     bf16_dot::matvec_range(weights, activation_, target, begin, end);
+--- a/packed_head.h
++++ b/packed_head.h
+@@ -34,7 +34,10 @@
+         score_packed_head_tiles(weights, hidden, scores, 0, tiles);
+         return;
+     }
++    auto* schedule = lami::tts::scheduling_probe::current;
++    const auto caller = lami::tts::scheduling_probe::current_caller;
+     pool->run([&](size_t partition) {
++        if (schedule) schedule->observe_worker(caller);
+         const int begin = static_cast<int>(tiles * partition / partitions);
+         const int end = static_cast<int>(tiles * (partition + 1) / partitions);
+         score_packed_head_tiles(weights, hidden, scores, begin, end);

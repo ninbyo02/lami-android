@@ -92,12 +92,12 @@ class NpuReleaseValidationSourceContractTest {
         }
         assertTrue(
             "normal route must configure roles through ConversationConfig",
-            "LocalConversationPolicy.conversationConfig(initialTurns)" in runner,
+            "LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true)" in runner,
         )
         assertTrue(
             "normal route must create a Conversation API conversation",
             Regex(
-                """engine\.createConversation\(\s*LocalConversationPolicy\.conversationConfig\(initialTurns\)\s*\)""",
+                """engine\.createConversation\(\s*LocalConversationPolicy\.conversationConfig\(initialTurns, includeMediaInHistory = true\)\s*\)""",
             ).containsMatchIn(runner),
         )
         assertTrue(

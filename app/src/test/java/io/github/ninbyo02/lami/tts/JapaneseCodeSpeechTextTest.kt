@@ -14,10 +14,10 @@ class JapaneseCodeSpeechTextTest {
 
     @Test fun exceptionKeywordsAndCelsiusAreHandledInTheSameExplanation() {
         val text = "26°Cを超えたら、tryとcatchで処理します。Cでも確認します。"
-        val expected = "26°Cを超えたら、トライとキャッチで処理します。シーでも確認します。"
+        val expected = "26度を超えたら、トライとキャッチで処理します。シーでも確認します。"
         assertEquals(expected, sanitizeAssistantTextForTts(text))
         assertEquals(expected, sanitizeAssistantStreamingTextForTts(text))
-        assertEquals("気温は26℃です。", sanitizeAssistantStreamingTextForTts("気温は26℃です。"))
+        assertEquals("気温は26度です。", sanitizeAssistantStreamingTextForTts("気温は26℃です。"))
     }
 
     @Test fun identifiersSplitCamelCaseSnakeCaseAndAcronyms() {

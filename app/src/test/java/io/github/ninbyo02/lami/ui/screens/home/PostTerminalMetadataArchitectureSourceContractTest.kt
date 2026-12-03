@@ -16,7 +16,7 @@ class PostTerminalMetadataArchitectureSourceContractTest {
 
         assertTrue(chat.contains("PostTerminalAssistantMetadataUpdater("))
         assertTrue(chat.contains("OllamaViewModelPostTerminalAssistantMetadataStore(viewModel)"))
-        assertEquals(2, chat.windowed("postTerminalAssistantMetadataUpdater.update(".length)
+        assertEquals(3, chat.windowed("postTerminalAssistantMetadataUpdater.update(".length)
             .count { it == "postTerminalAssistantMetadataUpdater.update(" })
         val recount = source("PostResponseTokenStatsUpdater.kt")
         assertTrue(recount.contains("expectedMessage = response"))
@@ -25,7 +25,13 @@ class PostTerminalMetadataArchitectureSourceContractTest {
         assertTrue(chat.contains("expectedMessage = assistantTextForPersist"))
         assertTrue(chat.contains("expectedMessage = resolvedAssistantResponse"))
         assertTrue(recount.contains("PostTerminalAssistantMetadataPatch.fromInferenceStats("))
-        assertFalse(chat.contains("viewModel.updateMessage("))
+        // Remote-control cards deliberately update their own mutable result row.
+        // Generated assistant messages must still use the terminal metadata updater.
+        val remoteCardWrite = chat.substringAfter("updateAssistant = { id, text, metadata ->")
+            .substringBefore("remoteControlResultSpeech(")
+        assertTrue(remoteCardWrite.contains("check(row.isRemoteControlCard())"))
+        assertEquals(1, Regex("viewModel\\.updateMessage\\(").findAll(remoteCardWrite).count())
+        assertFalse(chat.replace(remoteCardWrite, "").contains("viewModel.updateMessage("))
         assertFalse(chat.contains("message.copy(localSourceSummary ="))
     }
 

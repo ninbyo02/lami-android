@@ -1,0 +1,10 @@
+{
+  global:
+    lami_cp_open;
+    lami_cp_open_cached;
+    lami_cp_step;
+    lami_cp_score_head;
+    lami_cp_close;
+    lami_cp_last_error;
+  local: *;
+};

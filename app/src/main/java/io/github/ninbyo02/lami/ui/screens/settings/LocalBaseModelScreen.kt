@@ -1,39 +1,38 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
-import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,112 +40,129 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import io.github.ninbyo02.lami.R
-import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.geniex.isGgufModelName
+import io.github.ninbyo02.lami.geniex.isLiteRtModelName
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class LocalModelImportState {
-    Unset,
-    Importing,
-    Imported,
+private data class PendingModelImport(
+    val documents: List<LocalModelDocument>,
+    val availableBytes: Long,
+    val projectorFor: GenieXModel?,
+) {
+    val totalBytes = documents.map { it.size }.takeIf { it.all { size -> size != null } }
+        ?.sumOf { checkNotNull(it) }
 }
-
-private data class LocalModelImportResult(
-    val displayName: String,
-    val filePath: String,
-)
 
 @Composable
 fun LocalBaseModelScreen(navController: NavController) {
-    LocalModelScreen(
-        navController = navController,
-        slot = LocalModelSlot.NpuPreview,
-    )
+    LocalModelScreen(navController, LocalModelSlot.NpuPreview)
 }
 
 @Composable
 fun LocalGenericFallbackModelScreen(navController: NavController) {
-    LocalModelScreen(
-        navController = navController,
-        slot = LocalModelSlot.GenericFallback,
-    )
+    LocalModelScreen(navController, LocalModelSlot.GenericFallback)
 }
 
 @Composable
-internal fun LocalModelSlotCard(
-    slot: LocalModelSlot,
-    highlighted: Boolean = false,
-) {
+private fun LocalModelScreen(navController: NavController, slot: LocalModelSlot) {
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            SettingsTopAppBar(title = slot.title, onBack = { navController.popBackStack() })
+        },
+    ) { insets ->
+        Column(
+            modifier = Modifier.padding(insets).consumeWindowInsets(insets)
+                .verticalScroll(rememberScrollState()).padding(16.dp),
+        ) {
+            LocalModelSlotCard(slot)
+        }
+    }
+}
+
+@Composable
+internal fun LocalModelSlotCard(slot: LocalModelSlot, highlighted: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settingsPreferences = remember(context) { SettingsPreferences(context) }
-    var isImporting by remember { mutableStateOf(false) }
-    var showClearConfirmation by remember { mutableStateOf(false) }
-    val savedDisplayName by slot.displayNameFlow(settingsPreferences).collectAsState(initial = null)
-    val savedFilePath by slot.filePathFlow(settingsPreferences).collectAsState(initial = null)
-    val hasModel = isValidSavedLocalModelInfo(savedDisplayName, savedFilePath)
-    val warning = localModelCompatibilityWarning(slot, savedDisplayName)
+    val prefs = remember(context) { SettingsPreferences(context) }
+    val routing by prefs.localModelRoutingSettingsFlow.collectAsState(initial = LocalModelRoutingSettings())
+    val isGenieX = slot == LocalModelSlot.GenieXShared
+    val selection = routing.genieX
+    val (displayName, filePath) = when (slot) {
+        LocalModelSlot.GenieXShared -> selection.shared?.displayName to selection.shared?.path
+        LocalModelSlot.NpuPreview -> routing.npuModelDisplayName to routing.npuModelPath
+        LocalModelSlot.GenericFallback -> routing.genericModelDisplayName to routing.genericModelPath
+    }
+    val registered = if (isGenieX) {
+        prefs.genieXModelsFlow.collectAsState(initial = emptyMap()).value
+    } else emptyMap()
+    val selectedGenieXModels = listOfNotNull(selection.shared, selection.legacyNpu, selection.legacyGeneric)
+        .distinctBy(GenieXModel::path)
+    val hasDifferentLegacyModels = isGenieX && selectedGenieXModels.size > 1
+    val hasModel = isValidSavedLocalModelInfo(displayName, filePath)
+    val gguf = selection.shared?.takeIf { isGenieX && hasModel }
+    val hasProjector = gguf?.projectorFile() != null
+    var pendingImport by remember { mutableStateOf<PendingModelImport?>(null) }
+    var activeImport by remember { mutableStateOf<PendingModelImport?>(null) }
+    var importJob by remember { mutableStateOf<Job?>(null) }
+    var importedBytes by remember { mutableLongStateOf(0L) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var showClear by remember { mutableStateOf(false) }
+    var showRegistered by remember { mutableStateOf(false) }
+    var deleteModel by remember { mutableStateOf<GenieXModel?>(null) }
 
-    LaunchedEffect(savedDisplayName, savedFilePath, isImporting) {
-        if (!isImporting && !hasModel && (!savedDisplayName.isNullOrBlank() || !savedFilePath.isNullOrBlank())) {
-            slot.clearModelInfo(settingsPreferences)
+    fun runModelAction(action: suspend () -> Unit): Job = scope.launch {
+        busy = true
+        message = null
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            message = failure.localizedMessage?.take(180) ?: "モデルの登録に失敗しました"
+        } finally {
+            busy = false
         }
     }
 
-    val openDocumentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val displayName = resolveDisplayName(context, uri)
-        if (!isLitertlmDisplayName(displayName)) return@rememberLauncherForActivityResult
-        scope.launch {
-            isImporting = true
-            val importedResult = importLocalModelToAppStorage(
-                context = context,
-                uri = uri,
-                previousSlotFilePath = savedFilePath,
-                slot = slot,
-            )
-            if (importedResult != null) {
-                slot.saveModelInfo(settingsPreferences, importedResult.displayName, importedResult.filePath)
+    fun queueImport(uris: List<Uri>, projectorFor: GenieXModel? = null) {
+        if (uris.isEmpty()) return
+        runModelAction {
+            val documents = readLocalModelDocuments(context, uris)
+            if (isGenieX) {
+                require(documents.all { isGgufModelName(it.name) }) { "GenieX には .gguf ファイルを選択してください" }
+            } else {
+                require(documents.all { isLiteRtModelName(it.name) }) { "LiteRT-LM には .litertlm ファイルを選択してください" }
             }
-            isImporting = false
+            val available = LocalModelImport.availableBytes(context)
+            pendingImport = PendingModelImport(documents, available, projectorFor)
         }
     }
 
-    if (showClearConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmation = false },
-            title = { Text("モデル設定を解除しますか？") },
-            text = { Text("選択中の${slot.title}を解除し、端末内に取り込んだファイルを削除します。") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showClearConfirmation = false
-                        scope.launch {
-                            isImporting = true
-                            clearImportedLocalModel(savedFilePath, settingsPreferences, slot)
-                            isImporting = false
-                        }
-                    },
-                ) { Text("解除") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { showClearConfirmation = false },
-                ) { Text("キャンセル") }
-            },
-        )
+    val bodyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) queueImport(listOf(uri))
     }
-
+    val pairPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            if (uris.size == 2) queueImport(uris) else message = "モデル本体と mmproj を1つずつ選択してください"
+        }
+    }
+    val projectorPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && gguf != null) queueImport(listOf(uri), gguf)
+    }
     val borderColor by animateColorAsState(
         targetValue = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
-        else MaterialTheme.colorScheme.outlineVariant,
+            else MaterialTheme.colorScheme.outlineVariant,
         animationSpec = tween(durationMillis = 180),
         label = "localModelCardBorderColorPulse",
     )
@@ -157,341 +173,208 @@ internal fun LocalModelSlotCard(
     )
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = LocalModelCardLayoutContract.minHeightDp.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = LocalModelCardLayoutContract.minHeightDp.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(borderWidth, borderColor),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Text(slot.title, style = MaterialTheme.typography.titleMedium)
+                    Text(slot.description, style = MaterialTheme.typography.bodySmall)
                     Text(
-                        text = slot.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        if (isGenieX) "モデル本体（GGUF）" else "モデル本体（LiteRT-LM）",
+                        style = MaterialTheme.typography.labelMedium,
                     )
                     Text(
-                        text = slot.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (hasDifferentLegacyModels) "旧設定のモデルを使用中"
+                        else localModelSlotStatusLabel(displayName.takeIf { hasModel }),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = if (isImporting) "読み込み中…" else localModelSlotStatusLabel(savedDisplayName),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (displayName != null && !hasModel) {
+                        Text("登録したファイルが見つかりません。選び直してください。", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Button(
-                        onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
-                        enabled = !isImporting,
-                    ) {
+                    Button(onClick = { bodyPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
                         Text(localModelSlotActionLabel(hasModel))
                     }
                     Box(modifier = Modifier.height(48.dp)) {
-                        if (hasModel) {
-                            androidx.compose.material3.TextButton(
-                                onClick = { showClearConfirmation = true },
-                                enabled = !isImporting,
-                            ) {
-                                Text("解除")
+                        if (filePath != null || hasDifferentLegacyModels) {
+                            TextButton(onClick = { showClear = true }, enabled = !busy) { Text("解除") }
+                        }
+                    }
+                }
+            }
+            localModelCompatibilityWarning(slot, displayName)?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (hasDifferentLegacyModels) {
+                Text("共用するモデルを登録済みの GGUF から1つ選択してください。", style = MaterialTheme.typography.bodySmall)
+            }
+            if (gguf != null) {
+                Text(gguf.inputSummary(), style = MaterialTheme.typography.bodySmall)
+                Text("画像・音声用ファイル（mmproj）", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    if (hasProjector) gguf.projectorName.orEmpty() else "未登録",
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Row {
+                    TextButton(onClick = { projectorPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                        Text(if (hasProjector) "mmproj を変更" else "mmproj を選択")
+                    }
+                    if (gguf.projectorName != null) {
+                        TextButton(
+                            onClick = { runModelAction { LocalModelImport.removeProjector(prefs, gguf) } },
+                            enabled = !busy,
+                        ) { Text("解除") }
+                    }
+                }
+            }
+            if (isGenieX) {
+                TextButton(onClick = { pairPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                    Text("GGUF と mmproj をまとめて登録")
+                }
+                if (registered.isNotEmpty()) {
+                    TextButton(onClick = { showRegistered = true }, enabled = !busy) { Text("登録済みの GGUF") }
+                }
+            }
+            activeImport?.let { current ->
+                val size = Formatter.formatFileSize(context, importedBytes)
+                val total = current.totalBytes
+                Text(
+                    if (total == null) "$size 読み込み済み" else "$size ／ " + Formatter.formatFileSize(context, total),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (total == null || importedBytes >= total) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { (importedBytes.toDouble() / total).coerceIn(0.0, 1.0).toFloat() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                TextButton(onClick = { importJob?.cancel() }) { Text("キャンセル") }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+
+    pendingImport?.let { pending ->
+        val bytes = pending.totalBytes
+        val enoughSpace = bytes == null || bytes <= pending.availableBytes
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("ファイルを登録") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pending.documents.forEach { Text(it.name) }
+                    Text("必要な容量 " + (bytes?.let { Formatter.formatFileSize(context, it) } ?: "取得できません"))
+                    Text("端末の空き容量 " + Formatter.formatFileSize(context, pending.availableBytes))
+                    if (!enoughSpace) Text("空き容量が不足しています。", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = enoughSpace && !busy,
+                    onClick = {
+                        pendingImport = null
+                        activeImport = pending
+                        importedBytes = 0
+                        importJob = runModelAction {
+                            try {
+                                LocalModelImport.register(context, prefs, slot, pending.documents, pending.projectorFor) { bytes ->
+                                    withContext(Dispatchers.Main.immediate) { importedBytes = bytes }
+                                }
+                            } finally {
+                                activeImport = null
                             }
                         }
-                    }
-                }
-            }
-            warning?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalModelScreen(
-    navController: NavController,
-    slot: LocalModelSlot,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val settingsPreferences = remember(context) { SettingsPreferences(context) }
-    var importState by remember { mutableStateOf(LocalModelImportState.Unset) }
-    var importedFileDisplayName by remember { mutableStateOf<String?>(null) }
-    val savedDisplayName by slot.displayNameFlow(settingsPreferences).collectAsState(initial = null)
-    val savedFilePath by slot.filePathFlow(settingsPreferences).collectAsState(initial = null)
-
-    LaunchedEffect(savedDisplayName, savedFilePath, importState) {
-        if (importState == LocalModelImportState.Importing) return@LaunchedEffect
-
-        val displayName = savedDisplayName
-        val filePath = savedFilePath
-        if (isValidSavedLocalModelInfo(displayName = displayName, filePath = filePath)) {
-            importedFileDisplayName = displayName
-            importState = LocalModelImportState.Imported
-        } else {
-            if (!displayName.isNullOrBlank() || !filePath.isNullOrBlank()) {
-                slot.clearModelInfo(settingsPreferences)
-            }
-            importedFileDisplayName = null
-            importState = LocalModelImportState.Unset
-        }
-    }
-
-    val openDocumentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val previousState = importState
-        val previousFileDisplayName = importedFileDisplayName
-        val displayName = resolveDisplayName(context, uri)
-        if (!isLitertlmDisplayName(displayName)) return@rememberLauncherForActivityResult
-
-        scope.launch {
-            importState = LocalModelImportState.Importing
-            val importedResult = importLocalModelToAppStorage(
-                context = context,
-                uri = uri,
-                previousSlotFilePath = savedFilePath,
-                slot = slot,
-            )
-            if (importedResult != null) {
-                slot.saveModelInfo(
-                    settingsPreferences = settingsPreferences,
-                    displayName = importedResult.displayName,
-                    filePath = importedResult.filePath,
-                )
-                importedFileDisplayName = importedResult.displayName
-                importState = LocalModelImportState.Imported
-            } else {
-                importedFileDisplayName = previousFileDisplayName
-                importState = previousState
-            }
-        }
-    }
-
-    Scaffold(
-        // Settings 系では Scaffold 自体は Insets を受けず、topBar/content の座標だけを返す
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            SettingsTopAppBar(
-                title = slot.title,
-                onBack = { navController.popBackStack() },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                // 上下左右: Scaffold と TopBar が決めた描画領域に本文を揃える
-                .padding(innerPadding)
-                // Scaffold の Insets はこの階層で消費し、本文側へ二重適用しない
-                .consumeWindowInsets(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 画面端との接触を避けるための最小限の余白
-                    .padding(16.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // カード内テキストの可読性を保つための最小限の余白
-                        .padding(16.dp),
-                ) {
-                    Text(
-                        text = slot.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.local_base_model_status_label),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = when (importState) {
-                            LocalModelImportState.Unset -> stringResource(R.string.local_base_model_status_unset)
-                            LocalModelImportState.Importing -> stringResource(R.string.local_base_model_status_importing)
-                            LocalModelImportState.Imported -> stringResource(R.string.local_base_model_status_imported)
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (importState == LocalModelImportState.Imported) {
-                            importedFileDisplayName.orEmpty()
-                        } else {
-                            ""
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        minLines = 1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
-                            enabled = importState != LocalModelImportState.Importing,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = stringResource(R.string.local_base_model_select_button))
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    importState = LocalModelImportState.Importing
-                                    clearImportedLocalModel(
-                                        filePath = savedFilePath,
-                                        settingsPreferences = settingsPreferences,
-                                        slot = slot,
-                                    )
-                                    importedFileDisplayName = null
-                                    importState = LocalModelImportState.Unset
-                                }
-                            },
-                            enabled = importState == LocalModelImportState.Imported,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = stringResource(R.string.local_base_model_clear_button))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private suspend fun importLocalModelToAppStorage(
-    context: Context,
-    uri: Uri,
-    previousSlotFilePath: String?,
-    slot: LocalModelSlot,
-): LocalModelImportResult? = withContext(Dispatchers.IO) {
-    runCatching {
-        val modelsDir = File(context.filesDir, "local_models")
-        if (!modelsDir.exists() && !modelsDir.mkdirs()) {
-            return@runCatching null
-        }
-
-        val displayName = resolveDisplayName(context, uri) ?: "local_model"
-        val safeName = sanitizeFileName(displayName)
-        val targetFile = File(modelsDir, "${System.currentTimeMillis()}_$safeName")
-        val tempFile = File(modelsDir, ".${targetFile.name}.tmp")
-
-        if (tempFile.exists()) {
-            tempFile.delete()
-        }
-
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            tempFile.outputStream().use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
-                }
-                output.flush()
-            }
-        } ?: return@runCatching null
-
-        if (!tempFile.renameTo(targetFile)) {
-            tempFile.delete()
-            return@runCatching null
-        }
-
-        val previousSlotFile = previousSlotFilePath
-            ?.takeIf { it.isNotBlank() }
-            ?.let(::File)
-        val oldModelFiles = buildList {
-            previousSlotFile?.let(::add)
-            if (slot == LocalModelSlot.NpuPreview) {
-                modelsDir.listFiles()
-                    ?.filter { Qairt244ModelPathResolver.isRequiredSm8750ModelPath(it.absolutePath) }
-                    ?.let(::addAll)
-            }
-        }.distinctBy { it.absolutePath }.filter { file ->
-            file.isFile && file != targetFile &&
-                runCatching { file.parentFile?.canonicalPath == modelsDir.canonicalPath }.getOrDefault(false)
-        }
-        val failedDeletions = oldModelFiles.filterNot { file -> !file.exists() || file.delete() }
-        if (failedDeletions.isNotEmpty()) {
-            targetFile.delete()
-            return@runCatching null
-        }
-
-        LocalModelImportResult(
-            displayName = displayName,
-            filePath = targetFile.absolutePath,
+                    },
+                ) { Text("登録") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("キャンセル") } },
         )
-    }.getOrNull()
-}
-
-private fun resolveDisplayName(context: Context, uri: Uri): String? {
-    val projection = arrayOf(OpenableColumns.DISPLAY_NAME)
-    return context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (nameIndex == -1 || !cursor.moveToFirst()) return@use null
-        cursor.getString(nameIndex)
+    }
+    if (showClear) {
+        AlertDialog(
+            onDismissRequest = { showClear = false },
+            title = { Text("モデルの選択を解除") },
+            text = {
+                Text(
+                    if (hasDifferentLegacyModels) selectedGenieXModels.joinToString("\n") { it.displayName }
+                    else displayName.orEmpty(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClear = false
+                    runModelAction { LocalModelImport.clear(context, prefs, slot) }
+                }) { Text("解除") }
+            },
+            dismissButton = { TextButton(onClick = { showClear = false }) { Text("キャンセル") } },
+        )
+    }
+    if (showRegistered) {
+        AlertDialog(
+            onDismissRequest = { showRegistered = false },
+            title = { Text("登録済みの GGUF") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    registered.values.sortedBy { it.displayName }.forEach { model ->
+                        Text(model.displayName)
+                        Text(
+                            model.inputSummary(),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row {
+                            TextButton(
+                                enabled = model.path != filePath && model.modelFile.isFile,
+                                onClick = {
+                                    showRegistered = false
+                                    runModelAction { LocalModelImport.select(context, prefs, slot, model) }
+                                },
+                            ) { Text(if (model.path == filePath) "選択中" else "選択") }
+                            TextButton(enabled = selectedGenieXModels.none { it.path == model.path }, onClick = {
+                                showRegistered = false
+                                deleteModel = model
+                            }) { Text("削除") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRegistered = false }) { Text("閉じる") } },
+        )
+    }
+    deleteModel?.let { model ->
+        AlertDialog(
+            onDismissRequest = { deleteModel = null },
+            title = { Text("登録済みファイルを削除") },
+            text = { Text(model.displayName) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteModel = null
+                    runModelAction { LocalModelImport.deleteGguf(prefs, model) }
+                }) { Text("削除") }
+            },
+            dismissButton = { TextButton(onClick = { deleteModel = null }) { Text("キャンセル") } },
+        )
     }
 }
 
-private fun isLitertlmDisplayName(displayName: String?): Boolean {
-    if (displayName.isNullOrBlank()) return false
-    return displayName.endsWith(".litertlm", ignoreCase = true)
-}
+private fun GenieXModel.inputSummary(): String = buildList {
+    add("テキスト")
+    if (imageInputSupported) add("画像")
+    if (audioInputSupported) add("音声")
+}.joinToString("・")
 
 internal fun isValidSavedLocalModelInfo(displayName: String?, filePath: String?): Boolean {
-    if (displayName.isNullOrBlank() || filePath.isNullOrBlank()) return false
-    if (!displayName.endsWith(".litertlm", ignoreCase = true)) return false
-
-    return runCatching {
-        val modelFile = File(filePath)
-        modelFile.isFile &&
-            modelFile.length() > 0L &&
-            modelFile.name.endsWith(".litertlm", ignoreCase = true)
-    }.getOrDefault(false)
-}
-
-private fun sanitizeFileName(name: String): String {
-    val sanitized = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    return sanitized.ifBlank { "local_model" }
-}
-
-private suspend fun clearImportedLocalModel(
-    filePath: String?,
-    settingsPreferences: SettingsPreferences,
-    slot: LocalModelSlot,
-) = withContext(Dispatchers.IO) {
-    if (!filePath.isNullOrBlank()) {
-        runCatching {
-            val modelFile = File(filePath)
-            if (modelFile.exists()) {
-                modelFile.delete()
-            }
-        }
-    }
-    slot.clearModelInfo(settingsPreferences)
+    if (filePath.isNullOrBlank()) return false
+    if (!(isLiteRtModelName(displayName) && isLiteRtModelName(filePath) ||
+            isGgufModelName(displayName) && isGgufModelName(filePath))) return false
+    return File(filePath).let { it.isFile && it.length() > 0L }
 }

@@ -1,11 +1,143 @@
 package io.github.ninbyo02.lami.tts
 
+import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantStreamingTextForTts
+import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechTextBuilderTest {
+    @Test
+    fun japaneseIsoDatesAndTimes_useSpokenUnits() {
+        val input = "現在の時刻は `2026-11-16T23:29:15+09:00` です。明日の日付は 2026-11-17 です。"
+
+        assertEquals(
+            "現在の時刻は ニセンニジュウロクネンじゅういちがつじゅうろくにち にじゅうさんじにじゅうきゅうふんじゅうごびょう（協定世界時より9時間進んだ時刻） です。明日の日付は ニセンニジュウロクネンじゅういちがつじゅうしちにち です。",
+            SpeechTextBuilder.build(input),
+        )
+    }
+
+    @Test
+    fun isoTimeWithInvalidSeconds_isReportedWithoutGuessing() {
+        assertEquals("現在の時刻は 無効な日時 です。", SpeechTextBuilder.build("現在の時刻は 2026-11-16T23:00:77 です。"))
+    }
+
+    @Test
+    fun isoOffsetMinutesAndDateOnlyOutput_areReadInJapanese() {
+        assertEquals(
+            "ニセンニジュウロクネンじゅういちがつじゅうろくにち よじごふんろくびょう（協定世界時より3時間さんじゅっぷん遅れた時刻）",
+            SpeechTextBuilder.build("2026-11-16T04:05:06-03:30"),
+        )
+        assertEquals("ニセンニジュウロクネンじゅういちがつじゅうろくにち よじごふんろくびょう（協定世界時）", SpeechTextBuilder.build("2026-11-16T04:05:06Z"))
+        assertEquals("ニセンニジュウロクネンじゅういちがつじゅうしちにち", SpeechTextBuilder.build("2026-11-17"))
+        assertEquals("ニセンニジュウロクネンじゅういちがつじゅうしちにち。", SpeechTextBuilder.build("2026-11-17。"))
+    }
+
+    @Test
+    fun englishDatesAndDatesEmbeddedInIdentifiers_arePreserved() {
+        val english = "Tomorrow is 2026-11-17."
+        val identifier = "この値は build2026-11-17 です。"
+        assertEquals(english, SpeechTextBuilder.build(english))
+        assertEquals(identifier, SpeechTextBuilder.build(identifier))
+    }
+
+    @Test
+    fun japaneseCelsiusTemperatures_areReadInDegrees() {
+        assertEquals("18度", SpeechTextBuilder.build("18 ℃"))
+        assertEquals("マイナス2度", SpeechTextBuilder.build("-2°C"))
+        assertEquals(
+            "最低気温はマイナス2.5度です。",
+            SpeechTextBuilder.build("最低気温は－２．５ °Ｃです。"),
+        )
+    }
+
+    @Test
+    fun englishTemperaturesAndIdentifierUnitsArePreservedWhileAnglesAreRead() {
+        val english = "Tomorrow's temperature is 18°C."
+        val otherDegrees = "角度は90°、機種はA18℃Xです。"
+        assertEquals(english, SpeechTextBuilder.build(english))
+        assertEquals("角度は90度、機種はA18℃Xです。", SpeechTextBuilder.build(otherDegrees))
+    }
+
+    @Test
+    fun markdownLinks_useTheirVisibleLabels() {
+        assertEquals(
+            "詳細は 公式ガイド と よくある質問 をご覧ください。",
+            SpeechTextBuilder.build(
+                "詳細は [**公式ガイド**](<https://example.test/manual> \"説明\") と " +
+                    "[よくある質問](https://example.test/help_(Japan)) をご覧ください。",
+            ),
+        )
+    }
+
+    @Test
+    fun forecastAttribution_isReadAsASeparateParagraphAfterThePrecedingForecast() {
+        val forecast = "明日は晴れる見込みです。\n\n" +
+            "出典: [気象庁](https://www.jma.go.jp/bosai/forecast/#area_type=offices&area_code=130000) の予報を要約"
+        val expected = "明日は晴れる見込みです。\n\nしゅってんは、気象庁です。\n\n予報を要約しました。"
+
+        assertEquals(expected, SpeechTextBuilder.build(forecast))
+        assertEquals(expected, SpeechTextBuilder.build(forecast.replace("\n\n", "\n")))
+        assertEquals(expected, SpeechTextBuilder.build(forecast.replace("\n\n", "\n \n")))
+        val sanitized = sanitizeAssistantTextForTts(forecast)
+        assertEquals("明日は晴れる見込みです。出典: 気象庁 の予報を要約", sanitized)
+        assertEquals(expected, SpeechTextBuilder.build(sanitized))
+    }
+
+    @Test
+    fun forecastAttribution_keepsTheSourceTitleAndLeavesOtherCitationsAlone() {
+        assertEquals(
+            "しゅってんは、Open-Meteoです。\n\n予報を要約しました。詳細は画面をご覧ください。",
+            SpeechTextBuilder.build("出典： [Open-Meteo](https://open-meteo.com)の予報を要約。詳細は画面をご覧ください。"),
+        )
+        assertEquals(
+            "しゅってん: 気象庁 の資料を参照。例では「しゅってん: 気象庁 の予報を要約」と書きます。",
+            SpeechTextBuilder.build("出典: [気象庁](https://example.test) の資料を参照。例では「出典: 気象庁 の予報を要約」と書きます。"),
+        )
+    }
+
+    @Test
+    fun linkNormalization_staysOutsideCodeImagesAndEscapedMarkdown() {
+        val inline = "`[コード例](https://example.test)`"
+        val fence = "```markdown\n[コード例](https://example.test)\n```"
+        val escaped = "\\[エスケープ](https://example.test)"
+        val image = "![画像](https://example.test/image.png)"
+        val example = "$inline\n$fence\n$escaped\n$image\n[出典](https://example.test)"
+
+        assertEquals("$inline\n$fence\n$escaped\n$image\n出典", readMarkdownLinkLabelsForSpeech(example))
+    }
+
+    @Test
+    fun cumulativeSpeech_waitsForCompleteLinkSyntaxThenAppendsItsLabel() {
+        val prefix = "前の文。出典: "
+        val link = "[気象庁](https://example.test/forecast_(Tokyo))"
+        for (end in 1 until link.length) {
+            assertEquals(prefix, readMarkdownLinkLabelsForSpeech(prefix + link.take(end), holdPendingLink = true))
+        }
+        assertEquals("${prefix}気象庁", readMarkdownLinkLabelsForSpeech(prefix + link, holdPendingLink = true))
+        assertEquals("${prefix}[注]は注釈", readMarkdownLinkLabelsForSpeech("${prefix}[注]は注釈", holdPendingLink = true))
+        assertEquals("${prefix}[注]", readMarkdownLinkLabelsForSpeech("${prefix}[注]"))
+    }
+
+    @Test
+    fun streamingSpeech_keepsAReadableSourceLineWithoutSpeakingCode() {
+        val text = "```markdown\n[コード例](https://example.test)\n```\n変数[x]を操作します。\n" +
+            "出典: [気象庁](https://www.jma.go.jp/bosai/forecast/) の予報を要約"
+
+        val speech = sanitizeAssistantStreamingTextForTts(text)
+        assertEquals("変数[x]を操作します。出典: 気象庁 の予報を要約", speech)
+        assertEquals("変数[x]を操作します。\n\nしゅってんは、気象庁です。\n\n予報を要約しました。", SpeechTextBuilder.build(speech))
+    }
+
+    @Test
+    fun sourceReading_doesNotChangePrecipitationOrOtherWords() {
+        assertEquals(
+            "降水確率は70%です。しゅってんは気象庁です。出展は来週です。",
+            SpeechTextBuilder.build("降水確率は70%です。出典は気象庁です。出展は来週です。"),
+        )
+    }
+
     @Test
     fun kotlinCodeBlock_isConvertedToCodeGuide() {
         val input = """
@@ -67,6 +199,30 @@ class SpeechTextBuilderTest {
         val actual = SpeechTextBuilder.build(input)
 
         assertEquals("詳細は リンクがあります を参照してください", actual)
+    }
+
+    @Test
+    fun rawUrl_preservesAdjacentJapaneseSentencesAndQuotes() {
+        assertEquals(
+            "リンクがあります。続けて確認してください。",
+            SpeechTextBuilder.build("https://example.com。続けて確認してください。"),
+        )
+        assertEquals(
+            "「リンクがあります」、次をご覧ください。",
+            SpeechTextBuilder.build("「www.example.com?lang=ja#guide」、次をご覧ください。"),
+        )
+    }
+
+    @Test
+    fun rawUrl_keepsWrappingPunctuationButOmitsBalancedUrlParentheses() {
+        assertEquals(
+            "See (リンクがあります). Then continue.",
+            SpeechTextBuilder.build("See (https://example.com/Forecast_(Tokyo)). Then continue."),
+        )
+        assertEquals(
+            "リンクがあります! 続けてください。",
+            SpeechTextBuilder.build("https://example.com! 続けてください。"),
+        )
     }
 
     @Test

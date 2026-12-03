@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "source_scope": "Locally developed batched distillation collector using public Qwen3-TTS model APIs",
+  "upstream_api": "Qwen3-TTS/qwen_tts/core/models/modeling_qwen3_tts.py",
+  "upstream_api_sha256": "25c42656bcf810f06ef6bc1839bd7083f3c8cfedac3a147c4060b4262b1c96a0",
+  "upstream_license": "Apache-2.0",
+  "teacher_checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "executed_collector_sha256": "35c6fabe7ea1578199c521718df894bcd5b210788a95fe7043d4ed692ce3723f",
+  "promoted_collector_sha256": "0d5bdd5e93d4707960980a9dd9b134eaf571d42de4b412b508984a34588ab096",
+  "numerical_core_ast_equal_to_executed": {
+    "frontend": true,
+    "forced_trace": true,
+    "compare_tensor": true
+  },
+  "portable_changes": [
+    "Four artifact locations are mandatory CLI arguments",
+    "Original three protected utterances are represented only by normalized-text SHA256 values",
+    "Reference receipt SHA is checked before restricted weights_only=True deserialization; only the known TorchVersion string subclass is allowlisted for existing local metadata.",
+    "Numerical model computations are unchanged"
+  ],
+  "bundled_data": "No audio, transcripts, tensor traces, checkpoints, model binaries or training corpus manifests.",
+  "evidence_scope": "Historical GPU trace-generation evidence; promotion validation uses CPU only. Not mobile latency or voice-quality evidence."
+}

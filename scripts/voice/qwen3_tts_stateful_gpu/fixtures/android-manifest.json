@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "scope": "Fixed-code waveform-only replay; original CPU PCM16 goldens remain unchanged",
+  "sample_rate": 24000,
+  "codebooks": 16,
+  "samples_per_frame": 1920,
+  "codes_layout": "codebook-major",
+  "models": {
+    "cpu_waveform": "local_models/tts_audition/qwen3/lami-cute-gpu-stateful-waveform/speech-decoder-stateful-v7-t8.pte",
+    "gpu_runtime": "local_models/tts_audition/qwen3/lami-cute-gpu",
+    "gpu_stateful": "diagnostics/qwen-waveform-stateful-gpu/models/codec-stateful-fp32-t8.tflite",
+    "rope_cos": "diagnostics/qwen-waveform-stateful-gpu/models/rope-cos-f32le.bin",
+    "rope_sin": "diagnostics/qwen-waveform-stateful-gpu/models/rope-sin-f32le.bin"
+  },
+  "model_identities": [
+    {
+      "id": "cpu_waveform",
+      "path": "local_models/tts_audition/qwen3/lami-cute-gpu-stateful-waveform/speech-decoder-stateful-v7-t8.pte",
+      "bytes": 491275908,
+      "sha256": "996e570fda4f970c3e4d4fbd6ba093dd35c91f5b089b154ae2bbd445fa14d3d6"
+    },
+    {
+      "id": "libLiteRt.so",
+      "path": "local_models/tts_audition/qwen3/lami-cute-gpu/libLiteRt.so",
+      "bytes": 5629696,
+      "sha256": "e5b7e3413a8b428b1a1b669f368cf613058868bc7b63e10d0b9c2e6ba55c97d8"
+    },
+    {
+      "id": "libLiteRtClGlAccelerator.so",
+      "path": "local_models/tts_audition/qwen3/lami-cute-gpu/libLiteRtClGlAccelerator.so",
+      "bytes": 3253032,
+      "sha256": "c200369269a3994b646a8d0ac56ff29127c6ce742abcfd345a7d478eab3b6c6d"
+    },
+    {
+      "id": "gpu_stateful",
+      "path": "diagnostics/qwen-waveform-stateful-gpu/models/codec-stateful-fp32-t8.tflite",
+      "bytes": 456295128,
+      "sha256": "5c6c1c84805902b6c33f97259f9c8479fc3a79fb38117e1131223cf594d252dc"
+    },
+    {
+      "id": "rope_cos",
+      "path": "diagnostics/qwen-waveform-stateful-gpu/models/rope-cos-f32le.bin",
+      "bytes": 32768,
+      "sha256": "00b9bab732d907ca6a87b99d2ed514ca29e60de748071f2950a175df8de456d8"
+    },
+    {
+      "id": "rope_sin",
+      "path": "diagnostics/qwen-waveform-stateful-gpu/models/rope-sin-f32le.bin",
+      "bytes": 32768,
+      "sha256": "a50ce779fe749ebb5e5f3972efdb1e4758cdb634ceaca229dc43fc4528a9ae13"
+    }
+  ],
+  "cases": [
+    {
+      "id": "preview",
+      "text": "こんにちは。ラミィがお手伝いします。",
+      "frames": 35,
+      "samples": 67200,
+      "codes_file": "preview.codes.i64le",
+      "codes_bytes": 4480,
+      "codes_sha256": "c57fd717997f6eccedadb48fb8b385c495af43d5ae61df8fa33183b8fdbed70e",
+      "codes_frame_major_array_sha256": "37b4dade8184375ffa9771efeb5ee0c20e9404bb6dbcc985d0d7de456051c7de",
+      "golden_wav": "preview.golden.wav",
+      "golden_sha256": "45ed2f5b86e661974d238972c957be86d8d1b916625bf2e724e87ef5454c554f",
+      "source_codes_report": "/mnt/cache/lami-qwen-quality-20261116/quality-dot2-whole/report.json",
+      "source_codes_report_sha256": "a1e0252c1eea63770a202d00f98dbf292a7354639a2406fdda070e7539794f42",
+      "source_golden_report": "/mnt/cache/lami-qwen-quality-20261116/quality-v3-legacy/report.json",
+      "source_golden_report_sha256": "542bf488148023a4ff6a40ab0adecb5441b4cde615dda2fbc2787fe92d3f51d6",
+      "source_golden_wav": "/mnt/cache/lami-qwen-quality-20261116/quality-v3-legacy/round-1-legacy.wav",
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes"
+    },
+    {
+      "id": "ack",
+      "text": "うん、わかったよ。少し待っていてね。",
+      "frames": 39,
+      "samples": 74880,
+      "codes_file": "ack.codes.i64le",
+      "codes_bytes": 4992,
+      "codes_sha256": "591ba2b62a7c93e0cc8de8ddceb98408c9ef8d84c43623aae2e9872e57d91e79",
+      "codes_frame_major_array_sha256": "b48ecce0f52cef8386ef303403648f780337387d0fe9b31ed6dff77e04724ebf",
+      "golden_wav": "ack.golden.wav",
+      "golden_sha256": "ba61b2ce35757b4c195a9abbb91b06123874e35360a7f793f856e71a71aaf464",
+      "source_codes_report": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-ack-dot2/report.json",
+      "source_codes_report_sha256": "d1d18e6765d1bffc2d091d80b38f85e2d1060112117da6722753e04ab14c1ffc",
+      "source_golden_report": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-ack-cpu/report.json",
+      "source_golden_report_sha256": "fcc9fe6597f1ba77ae5455d8156df562492d14f4c40ab641764a7abb4120d518",
+      "source_golden_wav": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-ack-cpu/round-1-legacy.wav",
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes"
+    },
+    {
+      "id": "walk",
+      "text": "今日はいい天気だね。一緒にお散歩しよう。",
+      "frames": 61,
+      "samples": 117120,
+      "codes_file": "walk.codes.i64le",
+      "codes_bytes": 7808,
+      "codes_sha256": "3dd4f30fdf378e5acdfc0d68bf21ae5aaf4b32d84e4773f9d3dd27f7f4fadd7a",
+      "codes_frame_major_array_sha256": "bb6bb292a6eb8ab94fc6ea4e76b09cf80e08841afa149a22187623a59b00b123",
+      "golden_wav": "walk.golden.wav",
+      "golden_sha256": "3f90d3685eb0f3aeaf8a6268519861eaf57650447427b3902758678ea87ac209",
+      "source_codes_report": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-walk-dot2/report.json",
+      "source_codes_report_sha256": "00391f51212042ffaa96f2a80b11d978dda21bdb053c77a6343e8d6721ed4941",
+      "source_golden_report": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-walk-cpu/report.json",
+      "source_golden_report_sha256": "05ebead2905d4a6466730bab7fb27882ce15e9847bad74a853d84531a038348d",
+      "source_golden_wav": "/mnt/cache/lami-qwen-quality-20261116/quality-heldout-walk-cpu/round-1-legacy.wav",
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes"
+    },
+    {
+      "id": "window83",
+      "text": "",
+      "frames": 83,
+      "samples": 159360,
+      "codes_file": "window83.codes.i64le",
+      "codes_bytes": 10624,
+      "codes_sha256": "b2307f83d79fc9e81849b0a60057850ab902b0649e3f0f1e10d98b62be30e881",
+      "golden_wav": "window83.golden.wav",
+      "golden_sha256": "deb6492781d7b5f44981e2f0074fa9ffb4244acbdd6a43c8da827040b789b67d",
+      "source_codes": "/mnt/cache/lami-tts-stream-20261116/core/full16-preflight/case-1-codes.npy",
+      "source_codes_sha256": "38e1a482bff5a52da37cc972ded05275690d687129ade27bfbb000c73c92f163",
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence"
+    },
+    {
+      "id": "boundary128",
+      "text": "",
+      "frames": 128,
+      "samples": 245760,
+      "codes_file": "boundary128.codes.i64le",
+      "codes_bytes": 16384,
+      "codes_sha256": "ed5c8eba23d0b26678fc8dd8c54579f24e3d66d0cab7d16646e3bfffe71b444c",
+      "golden_wav": "boundary128.golden.wav",
+      "golden_sha256": "02095cf547c29c41cec3c0ce950c86ab9bad6879c51977b0b51b8ed7be185666",
+      "source_codes": "/mnt/cache/lami-tts-stream-20261116/core/full16-preflight/case-1-codes.npy",
+      "source_codes_sha256": "38e1a482bff5a52da37cc972ded05275690d687129ade27bfbb000c73c92f163",
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence"
+    }
+  ],
+  "cpu_gpu_pcm16_max_allowed": 1,
+  "warmup_repeats": 1,
+  "measured_repeats": 2,
+  "max_frames": 128,
+  "state_contract": "8 full16 newframes percall; finalcall maypad andcrop, thenreset; exact71 pastframeKV + convolution histories andtails"
+}

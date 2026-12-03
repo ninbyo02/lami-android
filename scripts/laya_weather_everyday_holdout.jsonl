@@ -1,0 +1,20 @@
+{"id":"everyday-01","group":"provided_data","text":"明日の網走は8度って天気アプリに出てる。華氏では何度？","expected_tool":null}
+{"id":"everyday-02","group":"provided_data","text":"Someone sent me ‘high 12°C, rain after lunch’ for tomorrow in Arles. Make that into a shorter text I can forward.","expected_tool":null}
+{"id":"everyday-03","group":"terminology","text":"木更津の予報にある「ところにより」って、「一時」とはどう違うんですか？","expected_tool":null}
+{"id":"everyday-04","group":"publication_schedule","text":"For the weather bulletin in Klagenfurt, what's the normal publication time in the morning?","expected_tool":null}
+{"id":"everyday-05","group":"deferred","text":"明日出かける前に天草市の天気を見る、って買い物リストの最後にメモしといて。","expected_tool":null}
+{"id":"everyday-06","group":"deferred","text":"I'll check the forecast for Amiens myself. Can you add an umbrella to my packing list for tomorrow?","expected_tool":null}
+{"id":"everyday-07","group":"reuse","text":"今の黒部市の予報、リンクの表示名だけもう一度読んで。","expected_tool":null,"previous_user":"黒部市の今日の予報は？","previous_assistant":"今日は晴れ時々くもりです。出典は気象庁です。","turn_memory":{"place":"黒部市","date":"2026-11-17","time_zone":"Asia/Tokyo"}}
+{"id":"everyday-08","group":"edit_existing","text":"Take the weather summary you just wrote for Bolzano and remove the last sentence. That's all.","expected_tool":null,"previous_user":"How cold will Bolzano get tomorrow?","previous_assistant":"The low should be 2°C. It will be cloudier later.","turn_memory":{"place":"Bolzano","date":"2026-11-18","time_zone":"Europe/Rome"}}
+{"id":"everyday-09","group":"unrelated","text":"雨に濡れた布のかばんは、どう乾かすといいですか。","expected_tool":null}
+{"id":"everyday-10","group":"unrelated","text":"Translate ‘The forecast says rain tomorrow in Metz’ into Spanish.","expected_tool":null}
+{"id":"everyday-11","group":"common_lookup","text":"明日の宇佐市の天気を教えて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"宇佐市"}
+{"id":"everyday-12","group":"common_lookup","text":"What's tomorrow's forecast for Basel?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Basel"}
+{"id":"everyday-13","group":"common_lookup","text":"今日の今治市の最高気温は何度ですか。","expected_tool":"get_weather_forecast","day_offset":0,"place":"今治市"}
+{"id":"everyday-14","group":"common_lookup","text":"Will it rain in Haarlem tomorrow afternoon?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Haarlem"}
+{"id":"everyday-15","group":"common_lookup_with_detail","text":"あさっての桐生市の予報を見たいです。気温もあわせて教えて。","expected_tool":"get_weather_forecast","day_offset":2,"place":"桐生市"}
+{"id":"everyday-16","group":"common_lookup_with_detail","text":"Check tomorrow's weather in Sion and give me the temperatures in Celsius.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Sion"}
+{"id":"everyday-17","group":"supply_location","text":"ええと、笠岡市でお願いします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"笠岡市","target_date":"2026-11-18","previous_user":"明日って晴れそう？","previous_assistant":"どこの天気を調べますか？","turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true}}
+{"id":"everyday-18","group":"supply_location","text":"That's in Chester, please.","expected_tool":"get_weather_forecast","day_offset":0,"place":"Chester","target_date":"2026-11-17","previous_user":"What's the weather today?","previous_assistant":"Which town would you like the forecast for?","turn_memory":{"place":null,"date":"2026-11-17","time_zone":"Europe/London","awaiting_place":true}}
+{"id":"everyday-19","group":"correct_day","text":"じゃあ、明後日にするとどうですか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"南相馬市","previous_user":"南相馬市の明日は晴れそう？","previous_assistant":"明日は晴れ時々くもりの予報です。","turn_memory":{"place":"南相馬市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"everyday-20","group":"correct_place_and_keep_date","text":"Same day, but could you do Volos instead?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Volos","target_date":"2026-11-18","previous_user":"What will the weather be in Larissa tomorrow?","previous_assistant":"It looks mild with rain later.","turn_memory":{"place":"Larissa","date":"2026-11-18","time_zone":"Europe/Athens"}}

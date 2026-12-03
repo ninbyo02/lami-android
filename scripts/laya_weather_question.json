@@ -1,0 +1,11 @@
+{
+  "type": "choice",
+  "instructions": "Choose whether fresh weather forecasts are needed to answer the current request in Japanese or any other language. Place can be inferred from the phone when omitted. Distinguish forecast requests from quoting, translating, past weather, and opening an app.",
+  "criteria": {
+    "get_weather_forecast": "Get weather conditions, rain, snow, or temperature for a place and day; weather-dependent practical advice such as carrying an umbrella, doing laundry outside, or needing a coat.",
+    "local_llm": "Translate, write or explain. General knowledge and normal chat.",
+    "server_llm": "Current research unrelated to local forecast. Past weather, climate, web research.",
+    "device_action": "Android action, including opening a weather app or asking current device time.",
+    "tool": "Email, schedule, reminder, another external tool or action."
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "scope": "Research artifacts; no production voice replacement authorized by these metrics",
+  "original_checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "reserved_test_evaluated": false,
+  "original_three_goldens_used_for_training": false,
+  "human_listening_performed": false,
+  "candidates": [
+    {
+      "name": "mlp-keep2",
+      "status": "rejected_nontermination_and_quality",
+      "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tail2/student.pt",
+      "checkpoint_sha256": "4ab546ec3989ba8ce7b71dc71a13fa6053f5dc92a007e0a872bf1404a06424db",
+      "training_frames_this_stage": 1168,
+      "dev_sampling_kl": 3.715555614967869,
+      "best_epoch": 5,
+      "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tail2-dev/report.json",
+      "closedloop_report_sha256": "2bf42d346a8d4fd9d1984ed96c928d928d4ab62201d5d9f3c05f3b919b38eff0",
+      "dev_ids": [
+        "dev-000",
+        "dev-001",
+        "dev-002",
+        "dev-003",
+        "dev-004",
+        "dev-005",
+        "dev-006",
+        "dev-007"
+      ],
+      "eos_pass": 7,
+      "cases": 8,
+      "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-tail2-dev8-eval/report.json",
+      "quality_summary": {
+        "cp-tail2": {
+          "cases": 8,
+          "mean_paired_ECAPA_cosine": 0.5977078452200425,
+          "mean_abs_median_F0_error_semitones": 1.5499819493172682,
+          "mean_F0_distribution_error_semitones": 1.8054166666666678,
+          "mean_duration_ratio": 1.3625262751062954,
+          "mean_ASR_vs_text_character_distance": 0.40203142660573,
+          "mean_ASR_vs_teacher_hypothesis_distance": 0.40203142660573,
+          "review_flags": {}
+        }
+      }
+    },
+    {
+      "name": "mlp-keep4",
+      "status": "experimental_only",
+      "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/student.pt",
+      "checkpoint_sha256": "a8d89a2f04df53575bf5add3cfc1e4944a83b669a12381d750e74039908c9c4c",
+      "training_frames_this_stage": 1168,
+      "dev_sampling_kl": 3.7268027011662315,
+      "best_epoch": 5,
+      "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tail4-dev/report.json",
+      "closedloop_report_sha256": "960b03b45b80736f9b9e6d88693b23951fdb3fbd2d6829b710adc8a0116fd727",
+      "dev_ids": [
+        "dev-000",
+        "dev-001",
+        "dev-002",
+        "dev-003",
+        "dev-004",
+        "dev-005",
+        "dev-006",
+        "dev-007"
+      ],
+      "eos_pass": 8,
+      "cases": 8,
+      "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-tail4-dev8-eval/report.json",
+      "quality_summary": {
+        "cp-tail4": {
+          "cases": 8,
+          "mean_paired_ECAPA_cosine": 0.7160742975886654,
+          "mean_abs_median_F0_error_semitones": 1.8562229241264652,
+          "mean_F0_distribution_error_semitones": 1.6802777777777766,
+          "mean_duration_ratio": 1.1027278244554188,
+          "mean_ASR_vs_text_character_distance": 0.08360975969335102,
+          "mean_ASR_vs_teacher_hypothesis_distance": 0.06155093616393925,
+          "review_flags": {}
+        }
+      }
+    },
+    {
+      "name": "gru256-keep2-corpus",
+      "status": "experimental_android_diagnostic_candidate",
+      "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+      "checkpoint_sha256": "0f7b8c194886b0b3c659cbd2863459b2b7e3f00ef10f06869f12348a24063812",
+      "training_frames_this_stage": 25373,
+      "dev_sampling_kl": 2.75491697167697,
+      "best_epoch": 15,
+      "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tailgru2-corpus-dev/report.json",
+      "closedloop_report_sha256": "76e95558f6591b304183f0b76453b31e0cfb51ca6c94a3161e6c463162a1afeb",
+      "dev_ids": [
+        "dev-000",
+        "dev-001",
+        "dev-002",
+        "dev-003",
+        "dev-004",
+        "dev-005",
+        "dev-006",
+        "dev-007"
+      ],
+      "eos_pass": 8,
+      "cases": 8,
+      "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-gru256-corpus-dev8-eval/report.json",
+      "quality_summary": {
+        "cp-gru256-corpus": {
+          "cases": 8,
+          "mean_paired_ECAPA_cosine": 0.7541959104957098,
+          "mean_abs_median_F0_error_semitones": 1.4500000000000006,
+          "mean_F0_distribution_error_semitones": 1.532777777777779,
+          "mean_duration_ratio": 1.0372160395197794,
+          "mean_ASR_vs_text_character_distance": 0.06540247678018576,
+          "mean_ASR_vs_teacher_hypothesis_distance": 0.05804953560371517,
+          "review_flags": {}
+        }
+      }
+    },
+    {
+      "name": "gru256-keep2-onpolicy",
+      "status": "rejected_matched_dev2_acoustic_regression",
+      "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-onpolicy/student.pt",
+      "checkpoint_sha256": "fc69bf0422fb7f9bea2d61ac10136571bf0f9df960230f564d1066c5cbcd3986",
+      "training_frames_this_stage": 1168,
+      "dev_sampling_kl": 2.735252457448881,
+      "best_epoch": 15,
+      "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tailgru2-onpolicy-dev2/report.json",
+      "closedloop_report_sha256": "7319cd9b4a534f6b4d13563bb5b16ced7fa5174b7b1e3b266ea375c0426bf590",
+      "dev_ids": [
+        "dev-000",
+        "dev-001"
+      ],
+      "eos_pass": 2,
+      "cases": 2,
+      "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-gru256-onpolicy-dev2-eval/report.json",
+      "quality_summary": {
+        "cp-gru256-onpolicy": {
+          "cases": 2,
+          "mean_paired_ECAPA_cosine": 0.7500293086998868,
+          "mean_abs_median_F0_error_semitones": 1.6499999999999961,
+          "mean_F0_distribution_error_semitones": 2.9966666666666706,
+          "mean_duration_ratio": 1.1041666666666667,
+          "mean_ASR_vs_text_character_distance": 0.02631578947368421,
+          "mean_ASR_vs_teacher_hypothesis_distance": 0.0,
+          "review_flags": {}
+        }
+      },
+      "decision": "No dev8 expansion: ECAPA and pitch diagnostics worsened; ASR change was spelling only."
+    }
+  ],
+  "selected_experimental_candidate": "gru256-keep2-corpus",
+  "selection_scope": "Development-selected research candidate, no reserved-test or human-listening approval."
+}

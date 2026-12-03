@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "core_sha256": "cd5c683ad5f4cfa333e1282ba4b56f41bf48c16578560f4891f4bafa3db946bd",
+  "cli_sha256": "2efc232f90e77b838d001f057099e0cd28daacf3d610b6ea95d9e2ab1a05b034",
+  "actual_core_cases_and_lifecycle": "measurements.json",
+  "actual_public_cli": "cli-stdout-validation.json",
+  "runtime_and_all_frontend_assets": "provenance.json",
+  "all_GPU_processes_completed": true,
+  "GPU_lease_released": true,
+  "phone_actions": false,
+  "production_default_changes": false,
+  "reserved_test_utterances_used": false,
+  "no_tests_or_inference_after_final_stop": true,
+  "scope": "Final receipt after completed model and CLI validation; documentation-only finalization."
+}

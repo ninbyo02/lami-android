@@ -94,7 +94,7 @@ class LamiSelectedVoiceFactoryTest {
 
     @Test
     fun `Qwen requires programs matrices and tokenizer references`() {
-        for (name in listOf(LamiQwenBundleContract.DEFAULT_MAIN, LamiQwenBundleContract.DEFAULT_CP,
+        for (name in listOf(LegacyQwenBundleContract.DEFAULT_MAIN, LegacyQwenBundleContract.DEFAULT_CP,
             "main.head.f32", "main.embedding.f32", "cp.head.14.f32", "cp.embedding.14.f32",
             "text_frontend/vocab.json", "text_frontend/merges.txt", "text_frontend/tokenizer_config.json",
             "text_frontend/projected-text.f32")) {
@@ -107,7 +107,7 @@ class LamiSelectedVoiceFactoryTest {
     @Test
     fun `Qwen availability checks causal decoder identity and sample contract`() {
         writeQwenBundle()
-        updateQwen { it.getJSONObject("sha256").put(LamiQwenBundleContract.DECODER, "0".repeat(64)) }
+        updateQwen { it.getJSONObject("sha256").put(LegacyQwenBundleContract.DECODER, "0".repeat(64)) }
         assertFalse(qwenAvailability())
         for ((field, value) in listOf("sample_rate" to 44_100, "samples_per_frame" to 960,
             "decoder_frames_min" to 8, "decoder_frames_max" to 128)) {
@@ -136,8 +136,8 @@ class LamiSelectedVoiceFactoryTest {
             it.getJSONObject("sha256")
                 .put(main, "83ef62e9ac80c6db43d532b43c7e85d0586e5860e6718c552054f321d8da5dca")
                 .put(cp, "0f801eac3fbdd26db5e972d95b79e57362e75582ff09efe24a249da62ee046cf")
-                .remove(LamiQwenBundleContract.DEFAULT_MAIN)
-            it.getJSONObject("sha256").remove(LamiQwenBundleContract.DEFAULT_CP)
+                .remove(LegacyQwenBundleContract.DEFAULT_MAIN)
+            it.getJSONObject("sha256").remove(LegacyQwenBundleContract.DEFAULT_CP)
         }
         assertTrue(qwenAvailability())
         updateQwen { it.getJSONObject("sha256").put(cp, "0".repeat(64)) }
@@ -183,7 +183,7 @@ class LamiSelectedVoiceFactoryTest {
             qwen.resolve(program).writeText("payload")
             updateQwen {
                 it.put("main_program", program)
-                it.getJSONObject("sha256").put(program, pin).remove(LamiQwenBundleContract.DEFAULT_MAIN)
+                it.getJSONObject("sha256").put(program, pin).remove(LegacyQwenBundleContract.DEFAULT_MAIN)
             }
             assertTrue(program, qwenAvailability())
             updateQwen {
@@ -279,15 +279,15 @@ class LamiSelectedVoiceFactoryTest {
 
     private fun writeQwenBundle(version: Int = 2, reference: String = "payload.bin") {
         qwen.mkdirs()
-        val names = listOf(LamiQwenBundleContract.DEFAULT_MAIN, LamiQwenBundleContract.DEFAULT_CP,
-            LamiQwenBundleContract.DECODER, "main.head.f32", "main.embedding.f32",
+        val names = listOf(LegacyQwenBundleContract.DEFAULT_MAIN, LegacyQwenBundleContract.DEFAULT_CP,
+            LegacyQwenBundleContract.DECODER, "main.head.f32", "main.embedding.f32",
             "text_frontend/vocab.json", "text_frontend/merges.txt", "text_frontend/tokenizer_config.json",
             "text_frontend/projected-text.f32", reference) +
             (0..14).map { "cp.head.$it.f32" } + (0..14).map { "cp.embedding.$it.f32" }
         val hashes = JSONObject()
         for (name in names) {
             qwen.resolve(name).apply { parentFile!!.mkdirs(); writeText("payload") }
-            hashes.put(name, if (name == LamiQwenBundleContract.DECODER) LamiQwenBundleContract.DECODER_SHA256 else "0".repeat(64))
+            hashes.put(name, if (name == LegacyQwenBundleContract.DECODER) LegacyQwenBundleContract.DECODER_SHA256 else "0".repeat(64))
         }
         fun rope(value: Int) = JSONArray().apply {
             repeat(256) { put(JSONArray().apply { repeat(128) { put(value) } }) }

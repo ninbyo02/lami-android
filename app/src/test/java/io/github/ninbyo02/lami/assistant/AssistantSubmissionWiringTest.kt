@@ -19,19 +19,20 @@ class AssistantSubmissionWiringTest {
         assertEquals("", entry.getAttributeNS(ns, "taskAffinity"))
         assertEquals("true", entry.getAttributeNS(ns, "excludeFromRecents"))
     }
-    @Test fun eachCaptureOwnsAPersistentSubmissionIdAndRefreshesSavedSetting() {
-        val entry = main.substringAfter("private fun maybeStartAssistantRecognition").substringBefore("private fun startAssistantRecognition")
-        assertTrue(entry.contains("AssistantVoiceEvents.beginInvocation()"))
-        val capture = main.substringAfter("private fun startAssistantRecognition").substringBefore("private fun pulseAssistantReady")
-        assertTrue(capture.contains(".voiceInputAutoSendFlow.first()"))
-        assertTrue(capture.contains("AssistantVoiceEvents.publishTranscript("))
-        assertTrue(capture.contains("automaticSending && !manuallyStopped && result.automaticEligible"))
+    @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
+        val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
+        assertTrue(entry.contains("IntegratedAssistantRequests.request(autoSubmit)"))
+        val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
+        assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
+        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id)"))
+        assertTrue(capture.contains("!IntegratedAssistantRequests.finish(owned.id)"))
     }
-    @Test fun bufferedEventsAndDelayedSubmissionBothCheckOwnership() {
-        val collector = chat.substringAfter("AssistantVoiceEvents.events.collect").substringBefore("val lifecycleOwner")
-        assertTrue(collector.indexOf("consumeTranscript(event)") < collector.indexOf("userPrompt = transcript"))
-        assertTrue(chat.contains("AssistantVoiceEvents.claimSubmission(invocationId, userPrompt, voiceInputAutoSend == true)"))
-        assertTrue(chat.contains("pendingAssistantInvocationId == invocationId"))
-        assertTrue(chat.contains("pendingFirstChatAssistantInvocationId = assistantInvocationId"))
+    @Test fun delayedSubmissionChecksLatestRequestAndUnchangedComposer() {
+        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id ->").substringBefore("onFailure =")
+        assertTrue(collector.indexOf("IntegratedAssistantRequests.isLatest(id)") < collector.indexOf("userPrompt = text"))
+        assertTrue(collector.contains("captureOwner.acceptsTranscript(assistantComposer)"))
+        assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))
+        assertTrue(chat.contains("submission.autoSendDecision(assistantComposer, assistantExternalBusy,"))
+        assertTrue(chat.indexOf("submission.autoSendDecision(") < chat.indexOf("pendingAssistantSubmission = null", chat.indexOf("submission.autoSendDecision(")))
     }
 }

@@ -265,6 +265,7 @@ Additional developer diagnostics screenshots are still welcome, especially views
 ## Development
 
 Open the project with Android Studio or use the Gradle wrapper from the repository root.
+Building the GenieX native libraries requires Android NDK 28.2.13676358, CMake 3.22 or later, Ninja, Python 3.9 or later, Git, and tar. The first build downloads the pinned sources.
 
 Current Android configuration:
 
@@ -299,6 +300,7 @@ WIP commit.
 
 ## Documentation
 
+- [ADK Kotlin adoption assessment and implementation plan (Japanese)](docs/adk_kotlin_adoption_plan_ja.md): current implementation coverage, Spark / Tool / Memory contracts, compatibility gates, and staged implementation backlog.
 - `docs/update_sh_local_workflow.md`: local `update.sh` dirty-worktree policy.
 - `docs/ui/LAMI_STANDARD_LAYOUT.md`: LAMI UI density, spacing, and inset guidance.
 - `docs/qualcomm-qnn-npu-setup.md`: current QNN / NPU setup notes and limitations.

@@ -1,0 +1,21 @@
+{
+  "name": "park_preparation_four_sentences",
+  "model": "gemma3:4b",
+  "seed": 0,
+  "temperature": 0,
+  "num_predict": 256,
+  "num_ctx": 4096,
+  "num_thread": 2,
+  "num_gpu": -1,
+  "think": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "あなたは日本語で読み上げる案内係です。考察や前置きは書かず、回答本文だけを短く自然な日本語で返してください。箇条書き、記号、英語を使わないでください。"
+    },
+    {
+      "role": "user",
+      "content": "休日に近所の公園へ散歩に行く人に、準備と楽しみ方を案内してください。四文で、合計百字から百五十字程度にしてください。一文は四十字以内にし、各文を句点で終えてください。"
+    }
+  ]
+}

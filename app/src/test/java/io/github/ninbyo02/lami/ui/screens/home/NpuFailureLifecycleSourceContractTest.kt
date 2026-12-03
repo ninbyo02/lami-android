@@ -16,7 +16,7 @@ class NpuFailureLifecycleSourceContractTest {
         ).readText()
         val failureBlock = source
             .substringAfter("val npuFailureAssistantText =")
-            .substringBefore("npuStandardRouteS1DevTraceText = if")
+            .substringBefore("updateNpuDeveloperText(s1Result, s1Fallback?.kind)")
         val completeIndex = failureBlock.indexOf("finalizeStreamingAssistantMessageSerialized(")
         val failureIndex = failureBlock.indexOf("finalizeStreamingAssistantFailureSerialized(")
         val returnIndex = failureBlock.indexOf("return@launch")

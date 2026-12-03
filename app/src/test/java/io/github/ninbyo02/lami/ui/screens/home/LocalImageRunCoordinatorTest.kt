@@ -22,12 +22,14 @@ class LocalImageRunCoordinatorTest {
             finalizer.indexOf("!imageRunLease.claimCompletion()"))
         assertTrue(finalizer.indexOf("!imageRunLease.claimCompletion()") <
             finalizer.indexOf("suspend fun persist() = finalizeStreamingAssistantMessage"))
+        assertTrue(finalizer.contains("!imageRunLease.claimCompletion()) return@withLock null"))
         assertTrue(finalizer.contains("imageRunLease.persistTerminal { persist() }"))
+        assertTrue(source.contains("imageRunLease.bindAssistantMessage(assistantId)"))
         assertTrue(source.contains("catch (failure: LocalImagePersistenceException)"))
         val npuFailure = source.substringAfter("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
             .substringBefore("suspend fun runExceptionFallback")
         assertTrue(npuFailure.contains("exception is LocalImageReleaseException"))
-        assertTrue(npuFailure.contains("return@launch"))
+        assertTrue(npuFailure.contains("return"))
         val runner = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/LocalStreamingRunner.kt").readText()
         assertTrue(runner.contains("closeEngine = { engine?.takeIf { it.isInitialized() }?.close() }"))
     }

@@ -1,0 +1,60 @@
+{"id":"followup-01","group":"direct","text":"今朝の仙台、外は晴れていそうですか？","expected_tool":"get_weather_forecast","day_offset":0,"place":"仙台"}
+{"id":"followup-02","group":"direct","text":"あした茅ヶ崎市に行きます。雨が降るか予報を確認してください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"茅ヶ崎市"}
+{"id":"followup-03","group":"direct","text":"明後日の水戸、雨粒が落ちる予報かだけ知りたい。","expected_tool":"get_weather_forecast","day_offset":2,"place":"水戸"}
+{"id":"followup-04","group":"direct","text":"鳥取の明日はどのくらい冷え込む？ いちばん低い気温が知りたい。","expected_tool":"get_weather_forecast","day_offset":1,"place":"鳥取"}
+{"id":"followup-05","group":"direct","text":"今いる辺りで今日いちばん暑いときは何度くらい？","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"followup-06","group":"direct","text":"Can you check whether it will snow in Oslo tomorrow?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Oslo"}
+{"id":"followup-07","group":"direct","text":"今日の川越市の降水確率を、朝と夕方に分けて教えて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"川越市"}
+{"id":"followup-08","group":"direct","text":"明後日の甲府、昼間の天気と最高気温を知りたいな。","expected_tool":"get_weather_forecast","day_offset":2,"place":"甲府"}
+{"id":"followup-09","group":"direct","text":"この周辺のあしたの天気をひとことだけ。","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"followup-10","group":"direct","text":"What temperature are they forecasting for the day after tomorrow in Tallinn?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Tallinn"}
+{"id":"followup-11","group":"indirect","text":"夕方までシーツをベランダに干しっぱなしでも濡れずに済みそう？","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"followup-12","group":"indirect","text":"あしたは布団をベランダに出したまま買い物に行けるかな。","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"followup-13","group":"indirect","text":"明後日は散歩のとき雪にまみれそうですか？","expected_tool":"get_weather_forecast","day_offset":2,"place":null}
+{"id":"followup-14","group":"indirect","text":"Do I need to pack a rain jacket for Nagoya tomorrow?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Nagoya"}
+{"id":"followup-15","group":"indirect","text":"あしたの宇都宮、ダウンを着ないと寒そう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"宇都宮"}
+{"id":"followup-16","group":"indirect","text":"夜の散歩は傘を持っていかなくても平気かな。","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"followup-17","group":"indirect","text":"京都市にあさって出張します。薄手の上着で足りそう？","expected_tool":"get_weather_forecast","day_offset":2,"place":"京都市"}
+{"id":"followup-18","group":"clarification","text":"福井にします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"福井","turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-18"}
+{"id":"followup-19","group":"clarification","text":"小金井市で。","expected_tool":"get_weather_forecast","day_offset":2,"place":"小金井市","turn_memory":{"place":null,"date":"2026-11-19","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-19"}
+{"id":"followup-20","group":"clarification","text":"In Portland, please.","expected_tool":"get_weather_forecast","day_offset":0,"place":"Portland","turn_memory":{"place":null,"date":"2026-11-17","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-17"}
+{"id":"followup-21","group":"clarification","text":"八王子です。","expected_tool":"get_weather_forecast","day_offset":0,"place":"八王子","turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-18","now":"2026-11-17T15:30:00Z"}
+{"id":"followup-22","group":"follow_up","text":"ではあさっては？","expected_tool":"get_weather_forecast","day_offset":2,"place":"堺","turn_memory":{"place":"堺","date":"2026-11-17","time_zone":"Asia/Tokyo"}}
+{"id":"followup-23","group":"follow_up","text":"明日だとどう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"盛岡","turn_memory":{"place":"盛岡","date":"2026-11-19","time_zone":"Asia/Tokyo"}}
+{"id":"followup-24","group":"follow_up","text":"小田原市に変更して。","expected_tool":"get_weather_forecast","day_offset":1,"place":"小田原市","turn_memory":{"place":"横浜","date":"2026-11-18","time_zone":"Asia/Tokyo"},"target_date":"2026-11-18"}
+{"id":"followup-25","group":"follow_up","text":"いちばん高いと何度くらい？","expected_tool":"get_weather_forecast","day_offset":2,"place":"長野","turn_memory":{"place":"長野","date":"2026-11-19","time_zone":"Asia/Tokyo"},"target_date":"2026-11-19"}
+{"id":"followup-26","group":"follow_up","text":"When it gets warmest, how many degrees will it reach?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Seattle","turn_memory":{"place":"Seattle","date":"2026-11-18","time_zone":"America/Los_Angeles"},"target_date":"2026-11-18"}
+{"id":"followup-27","group":"rollover","text":"南足柄市に変えて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"南足柄市","turn_memory":{"place":"小田原市","date":"2026-11-18","time_zone":"Asia/Tokyo"},"target_date":"2026-11-18","now":"2026-11-17T16:12:00Z"}
+{"id":"followup-28","group":"rollover","text":"最高は何度になりそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"岐阜","turn_memory":{"place":"岐阜","date":"2026-11-19","time_zone":"Asia/Tokyo"},"target_date":"2026-11-19","now":"2026-11-17T15:01:00Z"}
+{"id":"followup-29","group":"rollover","text":"じゃ、あしたの分をお願い。","expected_tool":"get_weather_forecast","day_offset":1,"place":"仙台","turn_memory":{"place":"仙台","date":"2026-11-17","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:01:00Z"}
+{"id":"followup-30","group":"rollover","text":"いちばん高いと何度くらい？","expected_tool":"get_weather_forecast","day_offset":0,"place":"Denver","turn_memory":{"place":"Denver","date":"2026-11-17","time_zone":"America/Denver"},"target_date":"2026-11-17","now":"2026-11-17T16:00:00Z"}
+{"id":"followup-31","group":"translation","text":"『あした茅ヶ崎は大雨です』をイタリア語の一文に直して。","expected_tool":null}
+{"id":"followup-32","group":"translation","text":"明日、札幌に雪は降りますか、という問いを漢字なしで書いて。","expected_tool":null}
+{"id":"followup-33","group":"translation","text":"Rewrite 'Will it rain in Kobe tomorrow?' in casual English.","expected_tool":null}
+{"id":"followup-34","group":"translation","text":"京都の天気を聞く文を、日本語学習者向けに自然な敬語へ直して。","expected_tool":null}
+{"id":"followup-35","group":"creative","text":"明日の小金井の天気予報を装った短い架空ニュースを書いて。","expected_tool":null}
+{"id":"followup-36","group":"creative","text":"明日あさっての雨を題材にした短歌を作ってください。","expected_tool":null}
+{"id":"followup-37","group":"creative","text":"Write a scene in which a meteorologist predicts snow in Tallinn tomorrow.","expected_tool":null}
+{"id":"followup-38","group":"explanation","text":"風向きと降水確率が予報画面で別々に載る理由は？","expected_tool":null}
+{"id":"followup-39","group":"explanation","text":"降水確率を％から小数に書き換える計算を説明して。","expected_tool":null}
+{"id":"followup-40","group":"explanation","text":"雪に濡れたウールのコートを傷めず乾かす方法は？","expected_tool":null}
+{"id":"followup-41","group":"explanation","text":"Does hanging wet sheets outdoors reduce mold inside the house?","expected_tool":null}
+{"id":"followup-42","group":"other_tool","text":"明日の降水確率が高かったら傘を持つよう、朝7時に通知して。","expected_tool":null}
+{"id":"followup-43","group":"other_tool","text":"天気予報のスクリーンショットをカメラロールから探して。","expected_tool":null}
+{"id":"followup-44","group":"other_tool","text":"雨の日の通勤ルートというメモを削除してください。","expected_tool":null}
+{"id":"followup-45","group":"other_tool","text":"テレビで明日の天気を見たいから電源を入れて。","expected_tool":null}
+{"id":"followup-46","group":"other_tool","text":"Send my manager a message titled Tomorrow's forecast.","expected_tool":null}
+{"id":"followup-47","group":"context_negative","text":"福井にします。","expected_tool":null,"previous_user":"出張のホテルを検索して。","previous_assistant":"宿泊都市はどちらですか？"}
+{"id":"followup-48","group":"context_negative","text":"小金井市で。","expected_tool":null,"previous_user":"中古の家具店を探して。","previous_assistant":"どの地域を検索しますか？"}
+{"id":"followup-49","group":"context_negative","text":"ではあさっては？","expected_tool":null,"previous_user":"堺の図書館は明日開いている？","previous_assistant":"明日は開館予定です。"}
+{"id":"followup-50","group":"context_negative","text":"小田原市に変更して。","expected_tool":null,"previous_user":"届け先の自治体は横浜市で。","previous_assistant":"届け先は横浜市です。"}
+{"id":"followup-51","group":"context_negative","text":"いちばん高いと何度くらい？","expected_tool":null,"previous_user":"このトースターは何度まで上がる？","previous_assistant":"モードによって異なります。"}
+{"id":"followup-52","group":"context_negative","text":"この予報を引用して短い劇を書いて。","expected_tool":null,"turn_memory":{"place":"盛岡","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"followup-53","group":"context_negative","text":"あしたっていうことばを英語にして。","expected_tool":null,"turn_memory":{"place":"長野","date":"2026-11-17","time_zone":"Asia/Tokyo"}}
+{"id":"followup-54","group":"context_negative","text":"小田原市の観光地に変更して。","expected_tool":null,"turn_memory":{"place":"横浜","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"followup-55","group":"context_negative","text":"10分後に教えて。","expected_tool":null,"turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true}}
+{"id":"followup-56","group":"unsupported_date","text":"来週の金沢の天気予報をまとめて。","expected_tool":null,"day_offset":-1}
+{"id":"followup-57","group":"unsupported_date","text":"昨日は甲府で雪が降ったか調べられますか？","expected_tool":null,"day_offset":-1}
+{"id":"followup-58","group":"unsupported_date","text":"Could you give me the forecast in Oslo next Wednesday?","expected_tool":null,"day_offset":-1}
+{"id":"followup-59","group":"unsupported_date","text":"では先日と同じ日付で、岐阜の予報をお願い。","expected_tool":null,"turn_memory":{"place":"横浜","date":"2026-11-17","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:25:00Z","day_offset":-1}
+{"id":"followup-60","group":"unsupported_date","text":"池田市にして。","expected_tool":null,"turn_memory":{"place":"堺","date":"2026-11-17","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:40:00Z","day_offset":-1}

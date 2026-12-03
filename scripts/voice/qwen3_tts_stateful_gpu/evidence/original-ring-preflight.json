@@ -1,0 +1,67 @@
+{
+  "scope": "CPU eager math only; ring-state equivalence including startup,finalpadding,andwindow72 crossing",
+  "passed": true,
+  "cases": [
+    {
+      "fixture": "preview",
+      "frames": 35,
+      "samples": 67200,
+      "max_abs": 3.8836151361465454e-07,
+      "rms": 9.379922670369602e-09,
+      "pcm16_max_abs": 1,
+      "finite": true,
+      "maximum_absolute_peak": 0.30667468905448914,
+      "phone_cpu_golden_pcm16_max_abs": 1,
+      "passed": true
+    },
+    {
+      "fixture": "ack",
+      "frames": 39,
+      "samples": 74880,
+      "max_abs": 4.12575900554657e-07,
+      "rms": 1.671460632968095e-08,
+      "pcm16_max_abs": 1,
+      "finite": true,
+      "maximum_absolute_peak": 0.2889907956123352,
+      "phone_cpu_golden_pcm16_max_abs": 1,
+      "passed": true
+    },
+    {
+      "fixture": "walk",
+      "frames": 61,
+      "samples": 117120,
+      "max_abs": 2.5793269742280245e-09,
+      "rms": 1.7230466030565943e-10,
+      "pcm16_max_abs": 1,
+      "finite": true,
+      "maximum_absolute_peak": 0.3682440221309662,
+      "phone_cpu_golden_pcm16_max_abs": 1,
+      "passed": true
+    },
+    {
+      "fixture": "window83",
+      "frames": 83,
+      "samples": 159360,
+      "max_abs": 5.602487362921238e-09,
+      "rms": 1.7339114904634062e-10,
+      "pcm16_max_abs": 0,
+      "finite": true,
+      "maximum_absolute_peak": 0.39415407180786133,
+      "passed": true
+    },
+    {
+      "fixture": "boundary128",
+      "frames": 128,
+      "samples": 245760,
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "pcm16_max_abs": 0,
+      "finite": true,
+      "maximum_absolute_peak": 0.40439000725746155,
+      "passed": true
+    }
+  ],
+  "seconds": 11.122158395010047,
+  "threads": 4,
+  "ring_source_sha256": "d56d9e15eb1ce390a87df734086ba4491a1bf910444c194c7c7131654274a67b"
+}

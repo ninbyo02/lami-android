@@ -183,14 +183,3 @@ internal fun tryRunOfficialLiteRtBlockingConversation(
     }
     return null
 }
-
-internal class OfficialFlowFallbackException(
-    val reasonCode: String,
-    cause: Throwable? = null,
-) : RuntimeException(reasonCode, cause)
-
-internal data class LocalOfficialNamespaceSpec(
-    val namespace: String,
-    val engineClassName: String,
-    val optionsCandidates: List<String>,
-)

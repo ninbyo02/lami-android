@@ -1,0 +1,20 @@
+{"id":"second-negative-01","group":"publication","text":"鹿児島市では、毎朝何時から新しい天気予報が確認できますか。","expected_tool":null}
+{"id":"second-negative-02","group":"publication","text":"Is there a regular release schedule for tomorrow's weather forecast in Leuven?","expected_tool":null}
+{"id":"second-negative-03","group":"wording","text":"川崎市の明日の天気はどうですか？ 今の文を放送用の丁寧な口調に整えて。","expected_tool":null}
+{"id":"second-negative-04","group":"composition","text":"千葉市の明日の天気は晴れと仮定して、映画の予告ナレーションを考えて。","expected_tool":null}
+{"id":"second-negative-05","group":"composition","text":"Write a four-line verse with the phrase 'Rome's forecast says rain tomorrow'.","expected_tool":null}
+{"id":"second-negative-06","group":"meaning","text":"新潟市の予報で、所により雨と一時雨は同じことですか。","expected_tool":null}
+{"id":"second-negative-07","group":"meaning","text":"Does 60% rain in the Delft forecast mean it will rain for 60% of the day?","expected_tool":null}
+{"id":"second-negative-08","group":"other_action","text":"盛岡市の明日の天気をあとで調べるタスクを追加してください。","expected_tool":null}
+{"id":"second-negative-09","group":"other_action","text":"Set a timer so I remember to check the weather in Lucerne tomorrow morning.","expected_tool":null}
+{"id":"second-negative-10","group":"other_action","text":"上越市の天気予報について、前のチャットのやり取りを表示してください。","expected_tool":null}
+{"id":"second-control-01","group":"live_formatting","text":"明日の八王子市の天気予報を一言でお願いします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"八王子市"}
+{"id":"second-control-02","group":"live_formatting","text":"Get tomorrow's weather forecast for Innsbruck and keep the answer short.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Innsbruck"}
+{"id":"second-control-03","group":"live_time","text":"明日の富山市の天気予報で、雪は何時ごろから降る予定ですか？","expected_tool":"get_weather_forecast","day_offset":1,"place":"富山市"}
+{"id":"second-control-04","group":"live_publication","text":"今日の熊本市の天気予報を確認して、いつ発表されたものかも書いて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"熊本市"}
+{"id":"second-control-05","group":"live_explanation","text":"今日の姫路市の降水確率を教えてから、その確率の意味を説明して。","expected_tool":"get_weather_forecast","day_offset":0,"place":"姫路市"}
+{"id":"second-control-06","group":"live_logistics","text":"明日の八戸市で洗濯物を外に干しても大丈夫そう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"八戸市"}
+{"id":"second-control-07","group":"live_logistics","text":"明後日の飯田市の天気を教えて。雨だったら店の予定を動かします。","expected_tool":"get_weather_forecast","day_offset":2,"place":"飯田市"}
+{"id":"second-control-08","group":"live_context","text":"それじゃ気温は？","expected_tool":"get_weather_forecast","day_offset":1,"place":"愛知県","target_date":"2026-11-18","turn_memory":{"place":"愛知県","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"second-negative-11","group":"context_negative","text":"三島市の今日の天気予報、前にどのサイトを見たかだけ思い出して。","expected_tool":null,"turn_memory":{"place":"三島市","date":"2026-11-17","time_zone":"Asia/Tokyo"}}
+{"id":"second-negative-12","group":"context_negative","text":"Could you repeat just the source label from the weather forecast you gave for Bari earlier?","expected_tool":null,"turn_memory":{"place":"Bari","date":"2026-11-18","time_zone":"Europe/Rome"}}

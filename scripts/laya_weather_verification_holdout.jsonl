@@ -1,0 +1,24 @@
+{"id":"verify-01","group":"direct","text":"あすの熊谷は朝から雨が来そう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"熊谷"}
+{"id":"verify-02","group":"direct","text":"明後日の長崎市でいちばん低い気温を教えてください。","expected_tool":"get_weather_forecast","day_offset":2,"place":"長崎市"}
+{"id":"verify-03","group":"direct","text":"Could you get the forecast for tomorrow in Prague?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Prague"}
+{"id":"verify-04","group":"direct","text":"今日、品川区で日が暮れるころに傘を使う必要があるか、予報を見てください。","expected_tool":"get_weather_forecast","day_offset":0,"place":"品川区"}
+{"id":"verify-05","group":"direct","text":"How hot will it be in Berlin tomorrow?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Berlin"}
+{"id":"verify-06","group":"indirect","text":"明後日は大垣市で散歩する予定だけど、空は晴れそうですか。","expected_tool":"get_weather_forecast","day_offset":2,"place":"大垣市"}
+{"id":"verify-07","group":"indirect","text":"明日に町田市へ自転車で行きたい。強い雨になりそうですか？","expected_tool":"get_weather_forecast","day_offset":1,"place":"町田市"}
+{"id":"verify-08","group":"location_default","text":"この辺り、今夜は窓を開けたままだと雨が入りそう？","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"verify-09","group":"follow_up","text":"それじゃ今日はどう？","expected_tool":"get_weather_forecast","day_offset":0,"place":"福山市","turn_memory":{"place":"福山市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"verify-10","group":"follow_up","text":"久留米市に変更してください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"久留米市","turn_memory":{"place":"福岡市","date":"2026-11-19","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:04:00Z","target_date":"2026-11-19"}
+{"id":"verify-11","group":"follow_up","text":"How low will the temperature go?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Baltimore","turn_memory":{"place":"Baltimore","date":"2026-11-18","time_zone":"America/New_York"},"target_date":"2026-11-18"}
+{"id":"verify-12","group":"clarification","text":"伊丹市にします。","expected_tool":"get_weather_forecast","day_offset":2,"place":"伊丹市","turn_memory":{"place":null,"date":"2026-11-19","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-19"}
+{"id":"verify-13","group":"publication","text":"山形の予報は何分おきに配信されるのか教えて。","expected_tool":null}
+{"id":"verify-14","group":"publication","text":"When do they issue a new weather bulletin for Baltimore?","expected_tool":null}
+{"id":"verify-15","group":"translation","text":"東京の今日の天気は？ このせりふをパリの友人向けにフランス語で自然に言い換えて。","expected_tool":null}
+{"id":"verify-16","group":"translation","text":"What is the weather going to be like in Porto tomorrow? I need that sentence reworded for a Portuguese class.","expected_tool":null}
+{"id":"verify-17","group":"unsupported_date","text":"少し前の金沢市で、雨だったという天気の記録を探して。","expected_tool":null,"day_offset":-1}
+{"id":"verify-18","group":"unsupported_date","text":"Was the temperature forecast for Dublin accurate two days back?","expected_tool":null,"day_offset":-1}
+{"id":"verify-19","group":"other_tool","text":"明日の埼玉の天気情報をホームにピン留めして。","expected_tool":null}
+{"id":"verify-20","group":"other_tool","text":"下関の天気予報に関する画像をチャット履歴から探して。","expected_tool":null}
+{"id":"verify-21","group":"other_tool","text":"雨の日に貸し出せる丈夫な傘を買うので候補を挙げて。","expected_tool":null}
+{"id":"verify-22","group":"context_negative","text":"取引先の予定を伊丹市に差し替えて。","expected_tool":null,"turn_memory":{"place":"宝塚市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"verify-23","group":"context_negative","text":"音声テストなので『久留米市に変更してください』を読むだけでいいです。","expected_tool":null,"turn_memory":{"place":"福岡市","date":"2026-11-19","time_zone":"Asia/Tokyo"}}
+{"id":"verify-24","group":"unsupported_date","text":"来月、仙台市に雪が降りそうな週を教えてください。","expected_tool":null,"day_offset":-1}

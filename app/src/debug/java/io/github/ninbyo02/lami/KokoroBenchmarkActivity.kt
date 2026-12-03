@@ -15,7 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import io.github.ninbyo02.lami.tts.LamiKokoroMediaPipeSession
+import io.github.ninbyo02.lami.tts.LegacyKokoroMediaPipeSession
 import io.github.ninbyo02.lami.tts.LamiKokoroVoiceFactory
 import io.github.ninbyo02.lami.tts.LamiPcmPlayer
 import io.github.ninbyo02.lami.tts.LamiResidentPcmSession
@@ -133,7 +133,7 @@ class KokoroBenchmarkActivity : Activity() {
                 var metric: JSONObject? = null
                 session = if (isSupertonic) LamiSupertonicSession(modelFile(), speakerId = speakerId(), steps = steps(),
                     threads = intent.getIntExtra("threads", 4), measured = { metric = it })
-                else LamiKokoroMediaPipeSession(applicationContext, modelFile(),
+                else LegacyKokoroMediaPipeSession(applicationContext, modelFile(),
                     gpu = intent.getStringExtra("backend") == "gpu",
                     voice = intent.getStringExtra("voice") ?: "jf_tebukuro", measured = { metric = it })
                 active = session

@@ -756,3 +756,6 @@ integration may proceed only as a Developer-gated trial, not normal-use
 image enrollment. Next native work must locate the non-interruptible phase,
 add safe cancellation boundaries, rebuild and remeasure in another explicitly
 authorized device window before normal-use promotion.
+
+
+最新版の実装メモは [2026-12-03の構成](gemma4_sm8750_image_input_20261203.md) を参照してください。上記は以前の実装・検証記録です。

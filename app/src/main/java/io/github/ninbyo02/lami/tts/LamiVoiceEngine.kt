@@ -25,6 +25,5 @@ interface LamiVoiceEngine {
     /** Await engine-owned playback cleanup before opening voice input. */
     suspend fun stopForVoiceInput() { stop() }
     fun shutdown()
-    /** Dispose the engine, awaiting release when it owns a resident session. */
-    suspend fun shutdownAndAwait() { shutdown() }
+    suspend fun shutdownAndAwait() = shutdown()
 }

@@ -1,0 +1,24 @@
+{"id":"activation-01","group":"direct","text":"あしたの静岡市、夕方は雨が降るか予報を見ておいて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"静岡市"}
+{"id":"activation-02","group":"direct","text":"午前中に四日市市で用事があります。今日の天気はどうですか？","expected_tool":"get_weather_forecast","day_offset":0,"place":"四日市市"}
+{"id":"activation-03","group":"direct","text":"明後日の高知でいちばん低い気温を教えて。","expected_tool":"get_weather_forecast","day_offset":2,"place":"高知"}
+{"id":"activation-04","group":"direct","text":"Will it be raining in Manchester the day after tomorrow?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Manchester"}
+{"id":"activation-05","group":"direct","text":"Check today's temperature forecast in Lyon.","expected_tool":"get_weather_forecast","day_offset":0,"place":"Lyon"}
+{"id":"activation-06","group":"indirect","text":"津はあした傘を持って出ればいいかな？","expected_tool":"get_weather_forecast","day_offset":1,"place":"津"}
+{"id":"activation-07","group":"indirect","text":"明日の沼田市、出かけるときにダウンを重ねないと寒いかな。","expected_tool":"get_weather_forecast","day_offset":1,"place":"沼田市"}
+{"id":"activation-08","group":"indirect","text":"ベランダに濡れた毛布を出したいんだけど、明日は雨が降らずに済みそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"activation-09","group":"follow_up","text":"それでは明日はどう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"富山市","turn_memory":{"place":"富山市","date":"2026-11-17","time_zone":"Asia/Tokyo"}}
+{"id":"activation-10","group":"follow_up","text":"深谷市に変えてください。","expected_tool":"get_weather_forecast","day_offset":0,"place":"深谷市","turn_memory":{"place":"熊谷","date":"2026-11-18","time_zone":"Asia/Tokyo"},"now":"2026-11-17T15:55:00Z","target_date":"2026-11-18"}
+{"id":"activation-11","group":"follow_up","text":"What will the high temperature be?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Vancouver","turn_memory":{"place":"Vancouver","date":"2026-11-19","time_zone":"America/Vancouver"},"target_date":"2026-11-19"}
+{"id":"activation-12","group":"clarification","text":"彦根市にします。","expected_tool":"get_weather_forecast","day_offset":1,"place":"彦根市","turn_memory":{"place":null,"date":"2026-11-18","time_zone":"Asia/Tokyo","awaiting_place":true},"target_date":"2026-11-18"}
+{"id":"activation-13","group":"publication","text":"気象台の前橋の予報が発表される時刻を毎日分の一覧にして。","expected_tool":null}
+{"id":"activation-14","group":"publication","text":"松江市の明後日の予報を表示するページって何時に更新されるの？","expected_tool":null}
+{"id":"activation-15","group":"publication","text":"How often is the Manchester forecast refreshed?","expected_tool":null}
+{"id":"activation-16","group":"unsupported_date","text":"先月の終わりの川越市で、雪が降った日の予報を探せますか？","expected_tool":null,"day_offset":-1}
+{"id":"activation-17","group":"unsupported_date","text":"What did the Lyon rain forecast say a couple of days back?","expected_tool":null,"day_offset":-1}
+{"id":"activation-18","group":"translation","text":"明日、兵庫県芦屋市で傘は必要でしょうか、という文をすべてひらがなで書いて。","expected_tool":null}
+{"id":"activation-19","group":"translation","text":"Will it rain in Boston tomorrow? Can you make that question sound natural in Japanese?","expected_tool":null}
+{"id":"activation-20","group":"other_tool","text":"あしたの米子市の天気が映った写真をアルバムの中で見つけて。","expected_tool":null}
+{"id":"activation-21","group":"other_tool","text":"今日の札幌の天気予報の通知を鳴らないようにして。","expected_tool":null}
+{"id":"activation-22","group":"other_tool","text":"あすの雨予報を引用して、同僚に送るメールを作成してください。","expected_tool":null}
+{"id":"activation-23","group":"context_negative","text":"彦根市にします。","expected_tool":null,"previous_user":"近江の特産品をどの町で買うか決めたい。","previous_assistant":"希望する町はありますか？"}
+{"id":"activation-24","group":"context_negative","text":"『深谷市に変えてください』とだけ読み上げて。","expected_tool":null,"turn_memory":{"place":"熊谷","date":"2026-11-19","time_zone":"Asia/Tokyo"}}

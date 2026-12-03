@@ -1,0 +1,119 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.geniex.GenieXTurn
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+internal fun isChatAudio(uri: Uri): Boolean =
+    uri.lastPathSegment?.substringAfterLast('.')?.lowercase() in setOf("wav", "mp3")
+
+internal fun isChatVideo(uri: Uri): Boolean =
+    uri.lastPathSegment?.substringAfterLast('.')?.equals("mp4", ignoreCase = true) == true
+
+internal fun Message.chatAttachmentUris(): List<Uri> {
+    val strings = attachmentUriStringsJson?.let { json ->
+        runCatching {
+            val array = JSONArray(json)
+            List(array.length()) { array.getString(it) }
+        }.getOrElse { listOf(json) }
+    }.orEmpty().ifEmpty { listOfNotNull(attachmentUriString) }
+    return strings.map(Uri::parse)
+}
+
+internal fun buildGenieXConversation(
+    messages: List<Message>,
+    currentTurn: GenieXTurn,
+    imageSupported: Boolean,
+    audioSupported: Boolean,
+): List<GenieXTurn> {
+    // Budget the 4096-token window for the prompt, reply, and optional media.
+    var remainingHistoryCharacters = (3_000 - currentTurn.text.length).coerceAtLeast(0)
+    var includeRecentMedia = (imageSupported || audioSupported) &&
+        currentTurn.orderedImagePaths.isEmpty() && currentTurn.audioPath == null
+    val history = mutableListOf<GenieXTurn>()
+    for (message in messages.takeLast(LocalConversationHistoryPolicy.MAX_HISTORY_MESSAGES).asReversed()) {
+        if (message.status != MessageStatus.COMPLETED || message.message.isBlank()) continue
+        if (message.message.length > remainingHistoryCharacters) break
+        val media = if (includeRecentMedia && message.isSendbyMe) message.chatAttachmentUris() else emptyList()
+        fun recentPath(audio: Boolean): String? = media.firstNotNullOfOrNull { uri ->
+            if (uri.scheme != "file" || isChatVideo(uri) || isChatAudio(uri) != audio) return@firstNotNullOfOrNull null
+            uri.path?.takeIf { File(it).isFile }
+        }
+        val image = if (includeRecentMedia && imageSupported) recentPath(audio = false) else null
+        val audio = if (includeRecentMedia && audioSupported) recentPath(audio = true) else null
+        if (image != null || audio != null) includeRecentMedia = false
+        history += GenieXTurn(if (message.isSendbyMe) "user" else "assistant", message.message, image, audio)
+        remainingHistoryCharacters -= message.message.length
+    }
+    val turns = mutableListOf<GenieXTurn>()
+    for (turn in history.asReversed().dropWhile { it.role != "user" } + currentTurn) {
+        val previous = turns.lastOrNull()
+        if (previous?.role == turn.role) {
+            // Some model templates require alternating roles after a stopped reply.
+            val imageTurn = if (turn.orderedImagePaths.isEmpty()) previous else turn
+            turns[turns.lastIndex] = previous.copy(
+                text = previous.text + "\n\n" + turn.text,
+                imagePath = imageTurn.imagePath,
+                imagePaths = imageTurn.imagePaths,
+                audioPath = turn.audioPath ?: previous.audioPath,
+            )
+        } else {
+            turns += turn
+        }
+    }
+    return turns
+}
+
+internal fun chatAudioDisplayName(context: Context, uri: Uri): String =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }?.takeIf(String::isNotBlank) ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
+
+internal suspend fun prepareGenieXAudio(context: Context, uri: Uri): File = withContext(Dispatchers.IO) {
+    val name = chatAudioDisplayName(context, uri)
+    val extension = when (context.contentResolver.getType(uri)?.lowercase()) {
+        "audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/wave" -> "wav"
+        "audio/mpeg", "audio/mp3" -> "mp3"
+        else -> name.substringAfterLast('.', "").lowercase().takeIf { it in setOf("wav", "mp3") }
+    } ?: error("WAV または MP3 の音声を選択してください")
+    val directory = context.filesDir.resolve("chat_attachments/audio-" + UUID.randomUUID())
+    check(directory.mkdirs()) { "音声の保存先を作成できません" }
+    val baseName = name.substringBeforeLast('.').replace(Regex("[/\\\\\\p{Cntrl}]"), "_")
+        .take(50).ifBlank { "音声" }
+    val audio = directory.resolve("$baseName.$extension")
+    try {
+        val input = checkNotNull(context.contentResolver.openInputStream(uri)) { "音声を開けません" }
+        input.use { source ->
+            audio.outputStream().use { destination ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    destination.write(buffer, 0, count)
+                }
+            }
+        }
+        val durationMs = MediaMetadataRetriever().use { metadata ->
+            metadata.setDataSource(audio.absolutePath)
+            metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        }
+        require(durationMs != null && durationMs in 1..30_000L) { "30秒以内の WAV または MP3 を選択してください" }
+        currentCoroutineContext().ensureActive()
+        audio
+    } catch (failure: Throwable) {
+        directory.deleteRecursively()
+        throw failure
+    }
+}

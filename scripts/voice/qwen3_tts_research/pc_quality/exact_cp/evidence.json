@@ -1,0 +1,732 @@
+{
+  "schema": 1,
+  "date_utc": "2026-11-17",
+  "status": "experimental; no production integration; realtime not achieved",
+  "teacher_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "unique_texts": 3,
+  "unique_frames_per_candidate": 160,
+  "unique_codec_tokens_per_candidate": 2560,
+  "sampled_closed_loop": true,
+  "precision": "FP32 original weights and original eager kernels",
+  "runs": [
+    {
+      "source_report": "/mnt/cache/lami-qwen-pc-quality-20261117/exact-cp/gate-2/report.json",
+      "source_report_sha256": "de6cf3610b83f1ce56d795d751359bd8e7cfc5376b1afdc95593cdfd2114ba50",
+      "fixture_file_sha256": "827b0ebecdb8997cd8c0c2fff2ed426f7259f27404b8b07bc97f778249adf7c7",
+      "passed": true,
+      "runtime": {
+        "torch": "2.8.0+rocm7.1.0.git7a520360",
+        "hip": "7.1.25424-4179531dcd"
+      },
+      "config": {
+        "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+        "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+        "mode": "teacher",
+        "device": "cuda:0",
+        "torch_threads": 2,
+        "max_frames": 128,
+        "decoder_batch_frames": 4,
+        "first_decoder_batch_frames": 1,
+        "codec_queue_batches": 4,
+        "decoder_kind": "packed",
+        "seed": 42,
+        "join_timeout": 10.0
+      },
+      "fixture_count": 6,
+      "fixtures": [
+        {
+          "index": 0,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 103.9946140081156,
+              "gpu_ms": 103.90230560302734,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 136.53026698739268,
+              "gpu_ms": 136.45111083984375,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 99.36958400066942,
+              "gpu_ms": 99.30485534667969,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 76.22604299103841,
+              "gpu_ms": 76.15887451171875,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 99.42725498694927,
+              "gpu_ms": 99.36017608642578,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 77.4424480041489,
+              "gpu_ms": 77.37471771240234,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 101.33081299136393,
+              "gpu_ms": 101.2603530883789,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 93.71292998548597,
+              "gpu_ms": 93.66912078857422,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 101.4276729838457,
+              "gpu_ms": 101.36055755615234,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 76.51257500401698,
+              "gpu_ms": 76.44586944580078,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 99.08179400372319,
+              "gpu_ms": 99.01529693603516,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 77.91688002180308,
+              "gpu_ms": 77.84893035888672,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 104.88650799379684,
+              "gpu_ms": 104.8143539428711,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 76.86363600078039,
+              "gpu_ms": 76.79611206054688,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 101.77518500131555,
+              "gpu_ms": 101.6949234008789,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 77.02964698546566,
+              "gpu_ms": 76.96047973632812,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 103.01583001273684,
+              "gpu_ms": 102.94969940185547,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 77.11173701682128,
+              "gpu_ms": 77.04708099365234,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 99.42663498804905,
+              "gpu_ms": 99.35985565185547,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 76.24742298503406,
+              "gpu_ms": 76.18083190917969,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 100.22620798554271,
+              "gpu_ms": 100.15650177001953,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 76.71003599534743,
+              "gpu_ms": 76.66983032226562,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "original",
+              "repeat": 1,
+              "wall_ms": 100.86275098728947,
+              "gpu_ms": 100.79739379882812,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 1,
+              "wall_ms": 76.3762830174528,
+              "gpu_ms": 76.30915069580078,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        }
+      ],
+      "utterances": [
+        {
+          "candidate": "original",
+          "text_index": 0,
+          "text": "こんにちは。ラミです。今日も一緒にお話ししましょう。",
+          "repeat": 0,
+          "codec_frames": 56,
+          "eos_reached": true,
+          "audio_seconds": 4.48,
+          "elapsed_ms": 10219.115387,
+          "rtf": 2.2810525417410714,
+          "cp_host_ms": 8079.080549,
+          "cp_gpu_ms": 8076.660682678223,
+          "pcm_sha256": "8c3af35eea99811b3bdfbf04904d858fd1cd491df9da124150541e0fd40c8067",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "d1aefc480f487be704caf86043b84a5f84fa252d1c996957210c7163938ec47e",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 238.190611,
+          "cp_gpu_event_elapsed_ms_per_frame": 144.22608361925398
+        },
+        {
+          "candidate": "fixed15",
+          "text_index": 0,
+          "text": "こんにちは。ラミです。今日も一緒にお話ししましょう。",
+          "repeat": 0,
+          "codec_frames": 56,
+          "eos_reached": true,
+          "audio_seconds": 4.48,
+          "elapsed_ms": 5268.464445,
+          "rtf": 1.1759965279017857,
+          "cp_host_ms": 3811.276997,
+          "cp_gpu_ms": 3862.8019790649414,
+          "pcm_sha256": "8c3af35eea99811b3bdfbf04904d858fd1cd491df9da124150541e0fd40c8067",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "d1aefc480f487be704caf86043b84a5f84fa252d1c996957210c7163938ec47e",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 202.668975,
+          "cp_gpu_event_elapsed_ms_per_frame": 68.9786067690168
+        },
+        {
+          "candidate": "original",
+          "text_index": 0,
+          "text": "こんにちは。ラミです。今日も一緒にお話ししましょう。",
+          "repeat": 1,
+          "codec_frames": 56,
+          "eos_reached": true,
+          "audio_seconds": 4.48,
+          "elapsed_ms": 7637.513216,
+          "rtf": 1.7048020571428573,
+          "cp_host_ms": 5855.962044,
+          "cp_gpu_ms": 5854.874931335449,
+          "pcm_sha256": "8c3af35eea99811b3bdfbf04904d858fd1cd491df9da124150541e0fd40c8067",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "d1aefc480f487be704caf86043b84a5f84fa252d1c996957210c7163938ec47e",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 214.733929,
+          "cp_gpu_event_elapsed_ms_per_frame": 104.55133805956159
+        },
+        {
+          "candidate": "fixed15",
+          "text_index": 0,
+          "text": "こんにちは。ラミです。今日も一緒にお話ししましょう。",
+          "repeat": 1,
+          "codec_frames": 56,
+          "eos_reached": true,
+          "audio_seconds": 4.48,
+          "elapsed_ms": 5218.102421,
+          "rtf": 1.1647550046875,
+          "cp_host_ms": 3764.291944,
+          "cp_gpu_ms": 3815.5627517700195,
+          "pcm_sha256": "8c3af35eea99811b3bdfbf04904d858fd1cd491df9da124150541e0fd40c8067",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "d1aefc480f487be704caf86043b84a5f84fa252d1c996957210c7163938ec47e",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 196.969311,
+          "cp_gpu_event_elapsed_ms_per_frame": 68.13504913875035
+        }
+      ],
+      "fixture_wall_ms_median": {
+        "original": 101.0967819893267,
+        "fixed15": 76.86363600078039
+      },
+      "first_fixed_fixture_preparation_included_ms": 136.53026698739268,
+      "cp_generation_config": {
+        "max_length": 20,
+        "max_new_tokens": 15,
+        "min_length": 0,
+        "min_new_tokens": null,
+        "early_stopping": false,
+        "max_time": null,
+        "stop_strings": null,
+        "do_sample": true,
+        "num_beams": 1,
+        "use_cache": true,
+        "cache_implementation": null,
+        "cache_config": null,
+        "return_legacy_cache": null,
+        "prefill_chunk_size": null,
+        "temperature": 0.9,
+        "top_k": 50,
+        "top_p": 1.0,
+        "min_p": null,
+        "typical_p": 1.0,
+        "epsilon_cutoff": 0.0,
+        "eta_cutoff": 0.0,
+        "repetition_penalty": 1.0,
+        "encoder_repetition_penalty": 1.0,
+        "length_penalty": 1.0,
+        "no_repeat_ngram_size": 0,
+        "bad_words_ids": null,
+        "renormalize_logits": false,
+        "forced_bos_token_id": null,
+        "forced_eos_token_id": null,
+        "remove_invalid_values": false,
+        "exponential_decay_length_penalty": null,
+        "suppress_tokens": null,
+        "begin_suppress_tokens": null,
+        "sequence_bias": null,
+        "token_healing": false,
+        "guidance_scale": null,
+        "watermarking_config": null,
+        "num_return_sequences": 1,
+        "output_attentions": false,
+        "output_hidden_states": true,
+        "output_scores": false,
+        "output_logits": null,
+        "return_dict_in_generate": true,
+        "pad_token_id": null,
+        "bos_token_id": null,
+        "eos_token_id": null,
+        "encoder_no_repeat_ngram_size": 0,
+        "decoder_start_token_id": null,
+        "is_assistant": false,
+        "num_assistant_tokens": 20,
+        "num_assistant_tokens_schedule": "constant",
+        "assistant_confidence_threshold": 0.4,
+        "prompt_lookup_num_tokens": null,
+        "max_matching_ngram_size": null,
+        "assistant_early_exit": null,
+        "assistant_lookbehind": 10,
+        "target_lookbehind": 10,
+        "disable_compile": false,
+        "low_memory": null,
+        "penalty_alpha": null,
+        "dola_layers": null,
+        "diversity_penalty": 0.0,
+        "num_beam_groups": 1,
+        "constraints": null,
+        "force_words_ids": null,
+        "_from_model_config": true,
+        "transformers_version": "4.57.3"
+      }
+    },
+    {
+      "source_report": "/mnt/cache/lami-qwen-pc-quality-20261117/exact-cp/gate-3/report.json",
+      "source_report_sha256": "d659974174a254675fd90fb50fe389c429b4c1402dbee4c780839c86936ca9e3",
+      "fixture_file_sha256": "69fdb2717e5cc93e136732c4246abdc6f04ffae293ad345c68ad95654c67efb1",
+      "passed": true,
+      "runtime": {
+        "torch": "2.8.0+rocm7.1.0.git7a520360",
+        "hip": "7.1.25424-4179531dcd"
+      },
+      "config": {
+        "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+        "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+        "mode": "teacher",
+        "device": "cuda:0",
+        "torch_threads": 2,
+        "max_frames": 128,
+        "decoder_batch_frames": 4,
+        "first_decoder_batch_frames": 1,
+        "codec_queue_batches": 4,
+        "decoder_kind": "packed",
+        "seed": 42,
+        "join_timeout": 10.0
+      },
+      "fixture_count": 4,
+      "fixtures": [
+        {
+          "index": 0,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 110.75603298377246,
+              "gpu_ms": 110.65330505371094,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 88.0076140165329,
+              "gpu_ms": 87.92245483398438,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 118.6726979794912,
+              "gpu_ms": 118.59236907958984,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 103.57487300643697,
+              "gpu_ms": 103.4953384399414,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 115.24804297368973,
+              "gpu_ms": 115.17833709716797,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 125.7028590189293,
+              "gpu_ms": 125.6287612915039,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "runs": [
+            {
+              "mode": "original",
+              "repeat": 0,
+              "wall_ms": 137.49031000770628,
+              "gpu_ms": 137.41439819335938,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            },
+            {
+              "mode": "fixed15",
+              "repeat": 0,
+              "wall_ms": 139.72278000437655,
+              "gpu_ms": 139.57325744628906,
+              "codes_match": true,
+              "gpu_rng_match": true,
+              "cpu_rng_match": true
+            }
+          ]
+        }
+      ],
+      "utterances": [
+        {
+          "candidate": "original",
+          "text_index": 0,
+          "text": "わあ、ありがとう。とってもうれしいです。",
+          "repeat": 0,
+          "codec_frames": 45,
+          "eos_reached": true,
+          "audio_seconds": 3.6,
+          "elapsed_ms": 6970.422552,
+          "rtf": 1.9362284866666666,
+          "cp_host_ms": 5375.186887,
+          "cp_gpu_ms": 5373.729583740234,
+          "pcm_sha256": "515efd378040ca5d508bb40a3a81ee6bcc1cdf296e3e19f5ecf72b3a38ba4566",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "459be4c597b8264e3f89d20c980dae9394a534602fc4e676e5c9234e7f0dfab1",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 346.177292,
+          "cp_gpu_event_elapsed_ms_per_frame": 119.41621297200521
+        },
+        {
+          "candidate": "fixed15",
+          "text_index": 0,
+          "text": "わあ、ありがとう。とってもうれしいです。",
+          "repeat": 0,
+          "codec_frames": 45,
+          "eos_reached": true,
+          "audio_seconds": 3.6,
+          "elapsed_ms": 5975.369856,
+          "rtf": 1.6598249600000001,
+          "cp_host_ms": 4380.818294,
+          "cp_gpu_ms": 4434.334419250488,
+          "pcm_sha256": "515efd378040ca5d508bb40a3a81ee6bcc1cdf296e3e19f5ecf72b3a38ba4566",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "459be4c597b8264e3f89d20c980dae9394a534602fc4e676e5c9234e7f0dfab1",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 233.52474,
+          "cp_gpu_event_elapsed_ms_per_frame": 98.54076487223307
+        },
+        {
+          "candidate": "original",
+          "text_index": 1,
+          "text": "少し待ってね。準備ができたら、すぐにお知らせするよ。",
+          "repeat": 0,
+          "codec_frames": 59,
+          "eos_reached": true,
+          "audio_seconds": 4.72,
+          "elapsed_ms": 8789.240596,
+          "rtf": 1.8621272449152542,
+          "cp_host_ms": 6696.18,
+          "cp_gpu_ms": 6694.671348571777,
+          "pcm_sha256": "5c4e93043db67b1ebc0074e282ed8b80854f8f0aed8a39e97a2125b51d5a107d",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "364fcc3607e7fafefa2736042601432a8f594128d118fd0ba0a71a4c89e84ab7",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 249.64009,
+          "cp_gpu_event_elapsed_ms_per_frame": 113.46900590799622
+        },
+        {
+          "candidate": "fixed15",
+          "text_index": 1,
+          "text": "少し待ってね。準備ができたら、すぐにお知らせするよ。",
+          "repeat": 0,
+          "codec_frames": 59,
+          "eos_reached": true,
+          "audio_seconds": 4.72,
+          "elapsed_ms": 6778.642196,
+          "rtf": 1.4361530076271185,
+          "cp_host_ms": 4941.545002,
+          "cp_gpu_ms": 5009.08039855957,
+          "pcm_sha256": "5c4e93043db67b1ebc0074e282ed8b80854f8f0aed8a39e97a2125b51d5a107d",
+          "cpu_rng_sha256": "5feb54a46230d321d888e9b43cf5a57492665f199e4377408d79ee460e36679c",
+          "gpu_rng_sha256": "364fcc3607e7fafefa2736042601432a8f594128d118fd0ba0a71a4c89e84ab7",
+          "codes_match_original": true,
+          "rng_match_original": true,
+          "pcm_match_original": true,
+          "first_pcm_ms": 213.542192,
+          "cp_gpu_event_elapsed_ms_per_frame": 84.89966777219611
+        }
+      ],
+      "fixture_wall_ms_median": {
+        "original": 116.96037047659047,
+        "fixed15": 125.7028590189293
+      },
+      "first_fixed_fixture_preparation_included_ms": 88.0076140165329,
+      "cp_generation_config": {
+        "max_length": 20,
+        "max_new_tokens": 15,
+        "min_length": 0,
+        "min_new_tokens": null,
+        "early_stopping": false,
+        "max_time": null,
+        "stop_strings": null,
+        "do_sample": true,
+        "num_beams": 1,
+        "use_cache": true,
+        "cache_implementation": null,
+        "cache_config": null,
+        "return_legacy_cache": null,
+        "prefill_chunk_size": null,
+        "temperature": 0.9,
+        "top_k": 50,
+        "top_p": 1.0,
+        "min_p": null,
+        "typical_p": 1.0,
+        "epsilon_cutoff": 0.0,
+        "eta_cutoff": 0.0,
+        "repetition_penalty": 1.0,
+        "encoder_repetition_penalty": 1.0,
+        "length_penalty": 1.0,
+        "no_repeat_ngram_size": 0,
+        "bad_words_ids": null,
+        "renormalize_logits": false,
+        "forced_bos_token_id": null,
+        "forced_eos_token_id": null,
+        "remove_invalid_values": false,
+        "exponential_decay_length_penalty": null,
+        "suppress_tokens": null,
+        "begin_suppress_tokens": null,
+        "sequence_bias": null,
+        "token_healing": false,
+        "guidance_scale": null,
+        "watermarking_config": null,
+        "num_return_sequences": 1,
+        "output_attentions": false,
+        "output_hidden_states": true,
+        "output_scores": false,
+        "output_logits": null,
+        "return_dict_in_generate": true,
+        "pad_token_id": null,
+        "bos_token_id": null,
+        "eos_token_id": null,
+        "encoder_no_repeat_ngram_size": 0,
+        "decoder_start_token_id": null,
+        "is_assistant": false,
+        "num_assistant_tokens": 20,
+        "num_assistant_tokens_schedule": "constant",
+        "assistant_confidence_threshold": 0.4,
+        "prompt_lookup_num_tokens": null,
+        "max_matching_ngram_size": null,
+        "assistant_early_exit": null,
+        "assistant_lookbehind": 10,
+        "target_lookbehind": 10,
+        "disable_compile": false,
+        "low_memory": null,
+        "penalty_alpha": null,
+        "dola_layers": null,
+        "diversity_penalty": 0.0,
+        "num_beam_groups": 1,
+        "constraints": null,
+        "force_words_ids": null,
+        "_from_model_config": true,
+        "transformers_version": "4.57.3"
+      }
+    }
+  ],
+  "limitations": [
+    "Non-dedicated PC; possible browser/CPU contention; clocks not controlled.",
+    "No LLM concurrency benchmark for this new candidate.",
+    "Full utterance timings all favored fixed15, but one fixture batch was slower.",
+    "No compile, graph, static-cache or dtype-change experiment in this prototype.",
+    "No default switch, app change or device deployment."
+  ]
+}

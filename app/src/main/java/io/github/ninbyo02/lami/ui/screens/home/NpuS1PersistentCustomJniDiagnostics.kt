@@ -755,7 +755,7 @@ private fun evaluateNpuS1PersistentCustomJniQualityCandidateCore(
             output = prepared,
         )
     val arithmeticAnswerMissing = arithmeticPrompt && !containsNpuS1ArithmeticAnswerTwo(prepared)
-    val bulletListRequired = inputPrompt.contains("箇条書き")
+    val bulletListRequired = npuPromptRequiresBulletList(inputPrompt)
     val normalizedBulletPrompt = inputPrompt.map { char ->
         if (char in '０'..'９') ('0'.code + (char.code - '０'.code)).toChar() else char
     }.joinToString("")

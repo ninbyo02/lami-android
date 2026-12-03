@@ -1,418 +1,442 @@
 package io.github.ninbyo02.lami.tts
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LamiSelectedVoiceEngineTest {
-    @Test fun `prewarm creates only the selected voice and reuses it without claiming playback`() = runTest {
-        val fake = SelectedTestVoice()
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val engine = LamiSelectedVoiceEngine(MutableStateFlow(TtsEngineChoice.SUPERTONIC3), {
-            attempts += it; fake
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        runCurrent()
-        assertTrue(attempts.isEmpty())
-        engine.prewarm()
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(1, fake.prewarmCount)
-        assertFalse(engine.isSpeaking.value)
-        assertTrue(fake.spoken.isEmpty())
-        engine.speakQueued("準備した声で話します。")
-        runCurrent()
-        assertEquals(1, attempts.size)
-        assertEquals(1, fake.spoken.size)
-        engine.shutdown()
-        runCurrent()
-    }
-
-    @Test fun `stop discards a prewarm requested before the first preference arrives`() = runTest {
-        val choices = MutableSharedFlow<TtsEngineChoice>()
-        val fake = SelectedTestVoice()
-        var creates = 0
-        val engine = LamiSelectedVoiceEngine(choices, { creates++; fake },
-            CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.prewarm()
-        runCurrent()
-        engine.stop()
-        runCurrent()
-        choices.emit(TtsEngineChoice.SUPERTONIC3)
-        runCurrent()
-        assertEquals(0, creates)
-        engine.prewarm()
-        runCurrent()
-        assertEquals(1, creates)
-        assertEquals(1, fake.prewarmCount)
-        engine.shutdown()
-        runCurrent()
-    }
-
-    @Test fun `selection waits for prewarmed native cleanup before warming another voice`() = runTest {
-        val choices = MutableStateFlow(TtsEngineChoice.SUPERTONIC3)
-        val old = SelectedTestVoice().apply { cleanup = CompletableDeferred() }
-        val next = SelectedTestVoice()
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val engine = LamiSelectedVoiceEngine(choices, {
-            attempts += it
-            if (it == TtsEngineChoice.SUPERTONIC3) old else next
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.prewarm()
-        runCurrent()
-        choices.value = TtsEngineChoice.LAMI_QWEN3
-        runCurrent()
-        engine.prewarm()
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(0, next.prewarmCount)
-        checkNotNull(old.cleanup).complete(Unit)
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.SUPERTONIC3, TtsEngineChoice.LAMI_QWEN3), attempts)
-        assertEquals(1, next.prewarmCount)
-        engine.shutdown()
-        runCurrent()
-    }
-
-    @Test fun `selection waits for resident model release before creating the next voice`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val enteredClose = CompletableDeferred<Unit>()
-        val finishClose = CompletableDeferred<Unit>()
-        val previous = LamiNeuralPcmVoiceEngine(
-            scope = CoroutineScope(SupervisorJob() + dispatcher),
-            session = object : LamiResidentPcmSession {
-                override suspend fun synthesize(text: String) = floatArrayOf(0.1f)
-                override suspend fun close() {
-                    enteredClose.complete(Unit)
-                    finishClose.await()
-                }
-            },
-            playPcm = { _, _ -> },
+    @Test
+    fun microphoneBarrierWaitsForNativeVoiceCleanup() = runTest {
+        val allowClose = CompletableDeferred<Unit>()
+        val voice = FakeVoice(allowClose)
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow("kokoro-stage17"), { voice }, StandardTestDispatcher(testScheduler),
         )
-        val next = SelectedTestVoice()
-        val choices = MutableStateFlow(TtsEngineChoice.KOKORO)
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val engine = LamiSelectedVoiceEngine(choices, { choice ->
-            attempts += choice
-            if (choice == TtsEngineChoice.KOKORO) previous else next
-        }, CoroutineScope(SupervisorJob() + dispatcher))
-        engine.prewarm()
-        runCurrent()
-        choices.value = TtsEngineChoice.SUPERTONIC3
-        runCurrent()
-        assertTrue(enteredClose.isCompleted)
-        engine.prewarm()
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.KOKORO), attempts)
-        assertEquals(0, next.prewarmCount)
-        finishClose.complete(Unit)
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.KOKORO, TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(1, next.prewarmCount)
-        engine.shutdown()
-        runCurrent()
+        try {
+            engine.speak("読み上げ中です。")
+            runCurrent()
+            val barrier = async { engine.stopForVoiceInput() }
+            runCurrent()
+            assertFalse(barrier.isCompleted)
+            assertFalse(voice.cleanupComplete)
+            allowClose.complete(Unit)
+            runCurrent()
+            barrier.await()
+            assertTrue(voice.cleanupComplete)
+            assertFalse(engine.isSpeaking.value)
+        } finally {
+            allowClose.complete(Unit)
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `Supertonic speech resumes after an idle generation gap without recreating its voice`() = runTest {
-        val fake = SelectedTestVoice()
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val engine = LamiSelectedVoiceEngine(MutableStateFlow(TtsEngineChoice.SUPERTONIC3), {
-            attempts += it
-            fake
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.speakQueued("最初の説明。")
-        runCurrent()
-        assertTrue(engine.isSpeaking.value)
+    @Test
+    fun qwenPlaybackIsCreatedOnSpeechInsteadOfDuringAnswerGeneration() = runTest {
+        val selections = MutableStateFlow(QWEN_LAMI_GPU_VOICE_MODEL_ID)
+        val voice = FakeVoice()
+        val created = mutableListOf<String>()
+        val engine = LamiSelectedVoiceEngine(selections, { id ->
+            created += id
+            voice
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.prepareForReply()
+            runCurrent()
+            assertTrue(created.isEmpty())
 
-        fake.busyCallback(false)
-        runCurrent()
-        advanceTimeBy(30_000)
-        runCurrent()
-        assertFalse(engine.isSpeaking.value)
-
-        engine.speakQueued("生成再開後の説明。")
-        runCurrent()
-        assertTrue(engine.isSpeaking.value)
-        assertEquals(listOf(TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(listOf("最初の説明。" to false, "生成再開後の説明。" to false), fake.spoken)
-        assertEquals(0, fake.shutdownCount)
-        engine.shutdown()
-        runCurrent()
+            engine.appendReplySpeech(1, "最初の文。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertEquals(listOf(QWEN_LAMI_GPU_VOICE_MODEL_ID), created)
+            assertEquals(listOf("最初の文。"), voice.requests)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `speech waits for initial choice and preserves replacement and queued tail`() = runTest {
-        val choices = MutableSharedFlow<TtsEngineChoice>()
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val fake = SelectedTestVoice()
-        val engine = LamiSelectedVoiceEngine(choices, { attempts += it; fake },
-            CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.speakQueued("古い文章。")
-        engine.speak("新しい文章。")
-        engine.speakQueued("続き。")
-        runCurrent()
-        assertTrue(attempts.isEmpty())
+    @Test
+    fun preferenceChangesAfterAnActiveQueue() = runTest {
+        val selections = MutableStateFlow(ANDROID_VOICE_MODEL_ID)
+        val android = FakeVoice()
+        val kokoro = FakeVoice()
+        val engine = LamiSelectedVoiceEngine(selections, { id ->
+            if (id == ANDROID_VOICE_MODEL_ID) android else kokoro
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.speakQueued("最初の文")
+            runCurrent()
+            selections.value = "kokoro-stage17"
+            runCurrent()
+            engine.speakQueued("続きの文")
+            runCurrent()
 
-        choices.emit(TtsEngineChoice.LAMI_QWEN3)
-        runCurrent()
+            assertEquals(listOf("最初の文", "続きの文"), android.requests)
+            assertTrue(kokoro.requests.isEmpty())
 
-        assertEquals(listOf(TtsEngineChoice.LAMI_QWEN3), attempts)
-        assertEquals(listOf("新しい文章。" to true, "続き。" to false), fake.spoken)
-        assertTrue(engine.isSpeaking.value)
-        engine.shutdown()
-        runCurrent()
+            android.finish()
+            engine.speakQueued("次の読み上げ")
+            runCurrent()
+
+            assertTrue(android.closed)
+            assertEquals(listOf("次の読み上げ"), kokoro.requests)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `failed explicit selection reports error without creating another engine`() = runTest {
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val errors = mutableListOf<String>()
-        val engine = LamiSelectedVoiceEngine(MutableStateFlow(TtsEngineChoice.SUPERTONIC3), {
-            attempts += it
-            error("Supertonic model missing")
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.setOnError(errors::add)
-        engine.speakQueued("同じ声でお願いします。")
-        runCurrent()
+    @Test
+    fun aReplacementWaitsForThePreviousEngineToClose() = runTest {
+        val allowClose = CompletableDeferred<Unit>()
+        val selections = MutableStateFlow("kokoro-stage17")
+        val kokoro = FakeVoice(allowClose)
+        val android = FakeVoice()
+        val engine = LamiSelectedVoiceEngine(selections, { id ->
+            if (id == ANDROID_VOICE_MODEL_ID) android else kokoro
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.speak("前の読み上げ")
+            runCurrent()
+            selections.value = ANDROID_VOICE_MODEL_ID
+            runCurrent()
+            engine.speak("次の読み上げ")
+            runCurrent()
 
-        assertEquals(listOf(TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(listOf("Supertonic model missing"), errors)
-        assertFalse(engine.isSpeaking.value)
-        engine.shutdown()
-        runCurrent()
+            assertFalse(kokoro.closed)
+            assertTrue(android.requests.isEmpty())
+
+            allowClose.complete(Unit)
+            runCurrent()
+            assertTrue(kokoro.closed)
+            assertEquals(listOf("次の読み上げ"), android.requests)
+        } finally {
+            allowClose.complete(Unit)
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `selection waits for old native cleanup before creating new engine`() = runTest {
-        val choices = MutableStateFlow(TtsEngineChoice.ANDROID)
-        val events = mutableListOf<String>()
-        val old = SelectedTestVoice(events, "old")
-        val next = SelectedTestVoice(events, "next")
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val engine = LamiSelectedVoiceEngine(choices, {
-            attempts += it
-            events += "create:$it"
-            if (it == TtsEngineChoice.ANDROID) old else next
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.speakQueued("最初。")
-        runCurrent()
-        val cleanup = CompletableDeferred<Unit>()
-        old.cleanup = cleanup
+    @Test
+    fun busyPlaybackKeepsOnePendingReplyStreamInFifoOrder() = runTest {
+        val voice = FakeReplyStreamVoice()
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
+            { voice },
+            StandardTestDispatcher(testScheduler),
+        )
+        try {
+            engine.speak("前の音声を再生中。")
+            runCurrent()
+            assertTrue(voice.isSpeaking.value)
 
-        choices.value = TtsEngineChoice.SUPERTONIC3
-        runCurrent()
-        engine.speakQueued("切替後。")
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.ANDROID), attempts)
-        assertEquals(0, old.shutdownCount)
-        assertTrue(next.spoken.isEmpty())
+            engine.appendReplySpeech(10, "最初の文。")
+            runCurrent()
+            engine.appendReplySpeech(10, "次の文。")
+            engine.appendReplySpeech(10, "最後の文。")
+            engine.finishReplySpeech()
+            runCurrent()
 
-        cleanup.complete(Unit)
-        runCurrent()
-
-        assertEquals(listOf(TtsEngineChoice.ANDROID, TtsEngineChoice.SUPERTONIC3), attempts)
-        assertEquals(listOf("切替後。" to false), next.spoken)
-        assertTrue(events.indexOf("old:cleaned") < events.indexOf("old:shutdown"))
-        assertTrue(events.indexOf("old:shutdown") < events.indexOf("create:SUPERTONIC3"))
-        engine.shutdown()
-        runCurrent()
+            assertEquals(listOf("前の音声を再生中。"), voice.requests)
+            assertEquals(1, voice.streams.size)
+            assertClosedPhrases(voice.streams.single(), listOf("最初の文。", "次の文。", "最後の文。"))
+            assertEquals(0, voice.stopCalls)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `callbacks from previous engine cannot change current playback`() = runTest {
-        val choices = MutableStateFlow(TtsEngineChoice.ANDROID)
-        val old = SelectedTestVoice()
-        val next = SelectedTestVoice()
-        val engine = LamiSelectedVoiceEngine(choices, {
-            if (it == TtsEngineChoice.ANDROID) old else next
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        val errors = mutableListOf<String>()
-        val streaming = mutableListOf<TtsStreamingProgress>()
-        var starts = 0
-        engine.setOnError(errors::add)
-        engine.setOnAudioStarted { starts++ }
-        engine.setOnStreamingProgress(streaming::add)
-        engine.speakQueued("最初。")
-        runCurrent()
-        val oldBusy = old.busyCallback
-        val oldAudio = old.audioCallback
-        val oldError = old.errorCallback
-        val oldStreaming = old.streamingCallback
+    @Test
+    fun aNewMessageClosesThePreviousReplyWithoutMixingItsPhrases() = runTest {
+        val voice = FakeReplyStreamVoice()
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
+            { voice },
+            StandardTestDispatcher(testScheduler),
+        )
+        try {
+            engine.appendReplySpeech(10, "前の返答の先頭。")
+            engine.appendReplySpeech(10, "前の返答の末尾。")
+            runCurrent()
+            val previous = voice.streams.single()
+            engine.appendReplySpeech(11, "新しい返答。")
+            engine.finishReplySpeech()
+            runCurrent()
 
-        choices.value = TtsEngineChoice.LAMI_QWEN3
-        runCurrent()
-        engine.speakQueued("新しい声。")
-        runCurrent()
-        oldBusy(false)
-        oldAudio()
-        oldError("old failure")
-        oldStreaming(TtsStreamingProgress(TtsStreamEvent.PCM_CHUNK, sampleCount = 240, timestampNs = 1_000_000))
-        runCurrent()
-
-        assertTrue(engine.isSpeaking.value)
-        assertEquals(0, starts)
-        assertTrue(errors.isEmpty())
-        assertTrue(streaming.isEmpty())
-        next.audioCallback()
-        next.errorCallback("new failure")
-        val currentProgress = TtsStreamingProgress(TtsStreamEvent.PCM_CHUNK, sampleCount = 480, timestampNs = 2_000_000)
-        next.streamingCallback(currentProgress)
-        runCurrent()
-        assertEquals(1, starts)
-        assertEquals(listOf("new failure"), errors)
-        assertEquals(listOf(currentProgress), streaming)
-        engine.shutdown()
-        runCurrent()
+            assertEquals(2, voice.streams.size)
+            assertClosedPhrases(previous, listOf("前の返答の先頭。", "前の返答の末尾。"))
+            assertClosedPhrases(voice.streams.last(), listOf("新しい返答。"))
+            assertTrue(voice.requests.isEmpty())
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `voice input barrier waits cleanup and preserves later queued speech`() = runTest {
-        val fake = SelectedTestVoice()
-        val engine = LamiSelectedVoiceEngine(MutableStateFlow(TtsEngineChoice.ANDROID), { fake },
-            CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.speakQueued("最初。")
-        runCurrent()
-        val cleanup = CompletableDeferred<Unit>()
-        fake.cleanup = cleanup
-        val barrier = async { engine.stopForVoiceInput() }
-        runCurrent()
-        engine.speakQueued("停止後。")
-        runCurrent()
-        assertFalse(barrier.isCompleted)
-        assertEquals(1, fake.spoken.size)
+    @Test
+    fun stopAndRevisionCloseTheOldReplyAndGiveTheReplacementANewChannel() = runTest {
+        for (keepIdleVoice in listOf(false, true)) {
+            val voice = FakeReplyStreamVoice()
+            val engine = LamiSelectedVoiceEngine(
+                MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
+                { voice },
+                StandardTestDispatcher(testScheduler),
+            )
+            try {
+                engine.appendReplySpeech(10, "取り消す返答。")
+                runCurrent()
+                val previous = voice.streams.single()
+                if (keepIdleVoice) engine.stopForNewReply() else engine.stop()
+                runCurrent()
+                assertEquals(1, voice.stopCalls)
+                assertFalse(engine.isSpeaking.value)
+                assertClosedPhrases(previous, listOf("取り消す返答。"))
 
-        cleanup.complete(Unit)
-        barrier.await()
-        runCurrent()
-
-        assertEquals(listOf("最初。" to false, "停止後。" to false), fake.spoken)
-        assertEquals(0, fake.shutdownCount)
-        assertTrue(engine.isSpeaking.value)
-        engine.shutdown()
-        runCurrent()
+                // A revision may reuse its message id; it must never reuse the closed owner.
+                engine.appendReplySpeech(10, "修正後の返答。")
+                engine.finishReplySpeech()
+                runCurrent()
+                assertEquals(2, voice.streams.size)
+                assertTrue(previous !== voice.streams.last())
+                assertClosedPhrases(voice.streams.last(), listOf("修正後の返答。"))
+                assertTrue(voice.requests.isEmpty())
+            } finally {
+                engine.shutdownAndAwait()
+            }
+        }
     }
 
-    @Test fun `shutdown rejects later speech and waits native cleanup before disposal`() = runTest {
-        val fake = SelectedTestVoice()
-        val engine = LamiSelectedVoiceEngine(MutableStateFlow(TtsEngineChoice.ANDROID), { fake },
-            CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.speakQueued("最初。")
-        runCurrent()
-        val cleanup = CompletableDeferred<Unit>()
-        fake.cleanup = cleanup
-        engine.shutdown()
-        engine.speakQueued("終了後は読みません。")
-        val barrier = async { engine.stopForVoiceInput() }
-        runCurrent()
-        assertFalse(barrier.isCompleted)
-        assertEquals(0, fake.shutdownCount)
+    @Test
+    fun aBusyReplyKeepsItsVoiceUntilTheNextCompletedPlaybackBoundary() = runTest {
+        val selections = MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID)
+        val voice = FakeReplyStreamVoice()
+        val android = FakeVoice()
+        val created = mutableListOf<String>()
+        val engine = LamiSelectedVoiceEngine(selections, { id ->
+            created += id
+            if (id == ANDROID_VOICE_MODEL_ID) android else voice
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.speak("前の音声。")
+            runCurrent()
+            selections.value = ANDROID_VOICE_MODEL_ID
+            runCurrent()
+            engine.appendReplySpeech(10, "同じ声で続ける文。")
+            runCurrent()
+            assertEquals(listOf(QWEN_LAMI_REALTIME_VOICE_MODEL_ID), created)
+            assertTrue(android.requests.isEmpty())
 
-        cleanup.complete(Unit)
-        barrier.await()
-        runCurrent()
+            // Even a temporary idle signal cannot transfer an unfinished reply to another voice.
+            voice.finish()
+            engine.appendReplySpeech(10, "同じ返答の最後の文。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertClosedPhrases(voice.streams.single(), listOf("同じ声で続ける文。", "同じ返答の最後の文。"))
+            assertTrue(android.requests.isEmpty())
 
-        assertEquals(1, fake.shutdownCount)
-        assertEquals(1, fake.spoken.size)
-        assertFalse(engine.isSpeaking.value)
+            engine.appendReplySpeech(11, "次の返答は選択した声。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertTrue(voice.closed)
+            assertEquals(listOf(QWEN_LAMI_REALTIME_VOICE_MODEL_ID, ANDROID_VOICE_MODEL_ID), created)
+            assertEquals(listOf("次の返答は選択した声。"), android.requests)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `initial preference failure reports error and rejects later speech`() = runTest {
-        var creates = 0
-        val errors = mutableListOf<String>()
-        val engine = LamiSelectedVoiceEngine(flow { error("storage unavailable") }, {
-            creates++
-            SelectedTestVoice()
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.setOnError(errors::add)
-        engine.speakQueued("設定待ちの文章。")
-        runCurrent()
-        assertEquals(1, errors.size)
+    @Test
+    fun aClosedConsumerKeepsTheExistingQueuedSpeechFallback() = runTest {
+        val voice = FakeReplyStreamVoice()
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
+            { voice },
+            StandardTestDispatcher(testScheduler),
+        )
+        try {
+            engine.appendReplySpeech(10, "受信済みの文。")
+            runCurrent()
+            val phrases = voice.streams.single()
+            assertEquals("受信済みの文。", phrases.tryReceive().getOrThrow())
+            phrases.cancel()
+            engine.appendReplySpeech(10, "閉じた後の文。")
+            engine.finishReplySpeech()
+            runCurrent()
 
-        engine.speakQueued("設定に失敗した後。")
-        runCurrent()
-
-        assertEquals(2, errors.size)
-        assertEquals(0, creates)
-        assertFalse(engine.isSpeaking.value)
-        engine.shutdown()
-        runCurrent()
+            assertEquals(1, voice.streams.size)
+            assertEquals(listOf("閉じた後の文。"), voice.requests)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
 
-    @Test fun `failed old engine cleanup never creates overlapping selected engine`() = runTest {
-        val choices = MutableStateFlow(TtsEngineChoice.ANDROID)
-        val old = SelectedTestVoice()
-        val next = SelectedTestVoice()
-        val attempts = mutableListOf<TtsEngineChoice>()
-        val errors = mutableListOf<String>()
-        val engine = LamiSelectedVoiceEngine(choices, {
-            attempts += it
-            if (it == TtsEngineChoice.ANDROID) old else next
-        }, CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)))
-        engine.setOnError(errors::add)
-        engine.speakQueued("最初。")
-        runCurrent()
-        old.cleanupFailure = IllegalStateException("native cleanup failed")
+    @Test
+    fun idleReleaseDoesNotTruncateAnOpenPreparedReplyOrAttachDuplicateEngines() = runTest {
+        val voice = FakeReplyStreamVoice()
+        var creations = 0
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
+            { creations++; voice },
+            StandardTestDispatcher(testScheduler),
+        )
+        try {
+            engine.prepareForReply()
+            engine.prepareForReply()
+            runCurrent()
+            assertEquals(1, creations)
+            assertEquals(2, voice.prewarmCalls)
+            assertFalse(engine.isSpeaking.value)
+            assertTrue(voice.requests.isEmpty())
+            assertTrue(voice.streams.isEmpty())
 
-        choices.value = TtsEngineChoice.SUPERTONIC3
-        runCurrent()
-        engine.speakQueued("重なってはいけません。")
-        runCurrent()
+            engine.appendReplySpeech(10, "解放前の文。")
+            runCurrent()
+            engine.releaseIdlePreparedModel()
+            engine.prepareForReply()
+            engine.appendReplySpeech(10, "解放要求後の文。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertEquals(1, voice.idleReleaseCalls)
+            assertEquals(2, voice.prewarmCalls)
+            assertEquals(1, voice.streams.size)
+            assertClosedPhrases(voice.streams.single(), listOf("解放前の文。", "解放要求後の文。"))
+            assertTrue(voice.requests.isEmpty())
+            assertEquals(0, voice.stopCalls)
 
-        assertEquals(listOf(TtsEngineChoice.ANDROID), attempts)
-        assertEquals(0, old.shutdownCount)
-        assertTrue(next.spoken.isEmpty())
-        assertEquals(2, errors.size)
-        assertTrue(errors.all { it.contains("native cleanup failed") })
-
-        old.cleanupFailure = null
-        choices.value = TtsEngineChoice.LAMI_QWEN3
-        runCurrent()
-        engine.speakQueued("回復後。")
-        runCurrent()
-        assertEquals(listOf(TtsEngineChoice.ANDROID, TtsEngineChoice.LAMI_QWEN3), attempts)
-        assertEquals(1, old.shutdownCount)
-        assertEquals(listOf("回復後。" to false), next.spoken)
-        engine.shutdown()
-        runCurrent()
+            voice.finish()
+            engine.prepareForReply()
+            runCurrent()
+            assertEquals(3, voice.prewarmCalls)
+            assertEquals(1, creations)
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
-}
 
-private class SelectedTestVoice(
-    private val events: MutableList<String> = mutableListOf(),
-    private val name: String = "voice",
-) : LamiVoiceEngine {
-    private val speaking = MutableStateFlow(false)
-    override val isSpeaking: StateFlow<Boolean> = speaking
-    var busyCallback: (Boolean) -> Unit = {}
-    var audioCallback: () -> Unit = {}
-    var errorCallback: (String) -> Unit = {}
-    var streamingCallback: (TtsStreamingProgress) -> Unit = {}
-    val spoken = mutableListOf<Pair<String, Boolean>>()
-    var cleanup: CompletableDeferred<Unit>? = null
-    var cleanupFailure: Exception? = null
-    var shutdownCount = 0
-    var prewarmCount = 0
-    override fun prewarm() { prewarmCount++ }
-    override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { busyCallback = listener }
-    override fun setOnAudioStarted(listener: () -> Unit) { audioCallback = listener }
-    override fun setOnError(listener: (String) -> Unit) { errorCallback = listener }
-    override fun setOnStreamingProgress(listener: (TtsStreamingProgress) -> Unit) { streamingCallback = listener }
-    override fun speak(text: String) { spoken += text to true; setBusy(true) }
-    override fun speakQueued(text: String) { spoken += text to false; setBusy(true) }
-    override fun stop() { events += "$name:stop"; setBusy(false) }
-    override suspend fun stopForVoiceInput() {
-        stop()
-        cleanup?.await()
-        cleanupFailure?.let { throw it }
-        events += "$name:cleaned"
+    @Test
+    fun idleReleaseTargetsTheCurrentReplyOwnerThenTheFutureSelectedOwner() = runTest {
+        val selections = MutableStateFlow(QWEN_LAMI_REALTIME_VOICE_MODEL_ID)
+        val current = FakeReplyStreamVoice()
+        val future = FakeReplyStreamVoice()
+        val created = mutableListOf<String>()
+        val engine = LamiSelectedVoiceEngine(selections, { id ->
+            created += id
+            if (id == QWEN_LAMI_REALTIME_VOICE_MODEL_ID) current else future
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.prepareForReply()
+            engine.appendReplySpeech(10, "現在の返答。")
+            runCurrent()
+            selections.value = LamiSupertonicNpuBundle.CPU_MODEL_ID
+            runCurrent()
+            engine.releaseIdlePreparedModel()
+            engine.prepareForReply()
+            engine.appendReplySpeech(10, "同じ声の末尾。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertEquals(1, current.idleReleaseCalls)
+            assertEquals(0, future.idleReleaseCalls)
+            assertEquals(listOf(QWEN_LAMI_REALTIME_VOICE_MODEL_ID), created)
+            assertClosedPhrases(current.streams.single(), listOf("現在の返答。", "同じ声の末尾。"))
+
+            current.finish()
+            engine.prepareForReply()
+            runCurrent()
+            assertTrue(current.closed)
+            assertEquals(1, future.prewarmCalls)
+            assertEquals(listOf(QWEN_LAMI_REALTIME_VOICE_MODEL_ID, LamiSupertonicNpuBundle.CPU_MODEL_ID), created)
+            engine.releaseIdlePreparedModel()
+            engine.appendReplySpeech(11, "次の声の返答。")
+            engine.finishReplySpeech()
+            runCurrent()
+            assertEquals(1, current.idleReleaseCalls)
+            assertEquals(1, future.idleReleaseCalls)
+            assertClosedPhrases(future.streams.single(), listOf("次の声の返答。"))
+            assertTrue(current.requests.isEmpty())
+            assertTrue(future.requests.isEmpty())
+        } finally {
+            engine.shutdownAndAwait()
+        }
     }
-    override fun shutdown() { shutdownCount++; events += "$name:shutdown" }
-    private fun setBusy(value: Boolean) { speaking.value = value; busyCallback(value) }
+
+    private fun assertClosedPhrases(channel: ReceiveChannel<String>, expected: List<String>) {
+        expected.forEach { assertEquals(it, channel.tryReceive().getOrThrow()) }
+        assertTrue("Reply channel should close after its final phrase", channel.tryReceive().isClosed)
+    }
+
+    /** Holds the stream unconsumed, like playback queued behind an existing AudioTrack owner. */
+    private class FakeReplyStreamVoice : LamiReplyStreamVoiceEngine, LamiPreparedVoiceEngine {
+        override val isSpeaking = MutableStateFlow(false)
+        val requests = mutableListOf<String>()
+        val streams = mutableListOf<ReceiveChannel<String>>()
+        var prewarmCalls = 0
+        var idleReleaseCalls = 0
+        var stopCalls = 0
+        var closed = false
+        private var listener: (Boolean) -> Unit = {}
+
+        override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { this.listener = listener }
+        override fun speak(text: String) {
+            requests += text
+            isSpeaking.value = true
+            listener(true)
+        }
+        override fun speakQueued(text: String) = speak(text)
+        override fun prewarm() { prewarmCalls++ }
+        override fun releaseWhenIdle() { idleReleaseCalls++ }
+        override fun speakReplyStream(phrases: ReceiveChannel<String>) {
+            streams += phrases
+            isSpeaking.value = true
+            listener(true)
+        }
+        override fun stop() {
+            stopCalls++
+            finish()
+        }
+        override fun shutdown() {
+            closed = true
+            finish()
+        }
+        override suspend fun shutdownAndAwait() = shutdown()
+        fun finish() {
+            isSpeaking.value = false
+            listener(false)
+        }
+    }
+
+    private class FakeVoice(private val allowClose: CompletableDeferred<Unit>? = null) : LamiVoiceEngine {
+        override val isSpeaking = MutableStateFlow(false)
+        val requests = mutableListOf<String>()
+        var closed = false
+        var cleanupComplete = false
+        private var listener: (Boolean) -> Unit = {}
+
+        override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { this.listener = listener }
+        override fun speak(text: String) {
+            requests += text
+            isSpeaking.value = true
+            listener(true)
+        }
+        override fun speakQueued(text: String) = speak(text)
+        override fun stop() = finish()
+        override fun shutdown() {
+            closed = true
+            finish()
+        }
+        override suspend fun shutdownAndAwait() {
+            allowClose?.await()
+            cleanupComplete = true
+            shutdown()
+        }
+        fun finish() {
+            isSpeaking.value = false
+            listener(false)
+        }
+    }
 }

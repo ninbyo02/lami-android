@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
@@ -10,6 +11,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,7 @@ internal data class NpuKotlinConversationProductAttempt(
     val streamingChunkCount: Int = 0,
     val timeToFirstNativeChunkMs: Long? = null,
     val timeToFirstChunkMs: Long? = null,
+    val videoCheckReply: String? = null,
 ) {
     val succeeded: Boolean
         get() = result?.successCriteriaMet == true
@@ -96,6 +99,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     const val ROUTE_ID = "npu_kotlin_conversation_product_candidate_v1"
     const val NATIVE_PATCH_MARKER = "qairt244_kotlin_npu_conversation_sampler_v1"
     const val NPU_EVIDENCE = NpuStandardRouteS1Contract.NPU_BACKEND_EVIDENCE
+    private const val PARTIAL_UI_DISPATCH_INTERVAL_MS = 16L
     private const val GENERATION_TELEMETRY_FILE_NAME = "npu_kotlin_conversation_generation_telemetry.txt"
 
     private val mutex = Mutex()
@@ -107,6 +111,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     private var engine: Engine? = null
     private var engineModelPath: String? = null
     private var engineVisionEnabled = false
+    private var engineAudioEnabled = false
     private var conversation: Conversation? = null
     private var conversationChatId: Int? = null
     private var unsafeReleaseFailure: LocalImageReleaseException? = null
@@ -123,16 +128,23 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         selectedModelFile: String?,
         requestedMaxOutputTokens: Int,
         imageFilePaths: List<String> = emptyList(),
+        audioFilePath: String? = null,
         markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT,
         onPartial: ((String) -> Unit)? = null,
         trace: (String) -> Unit = {},
+        videoCheck: Boolean = false,
+        retainConversation: Boolean = true,
     ): NpuKotlinConversationProductAttempt = withContext(Dispatchers.IO) {
         if (!enabled) {
             return@withContext NpuKotlinConversationProductAttempt(
                 failureReason = "kotlin_conversation_product_route_disabled",
             )
         }
-        val prompt = NpuImageInputPolicy.effectivePrompt(userPrompt, imageFilePaths.isNotEmpty())
+        val prompt = NpuImageInputPolicy.effectivePrompt(
+            userPrompt,
+            imageFilePaths.isNotEmpty(),
+            hasAudio = audioFilePath != null,
+        )
         if (prompt.isBlank()) {
             return@withContext NpuKotlinConversationProductAttempt(
                 failureReason = "blank_prompt",
@@ -153,59 +165,89 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
             var engineReused = false
             var conversationReused = false
             try {
-                val visionEnabled = imageFilePaths.isNotEmpty() ||
-                    initialTurns.any { it.imageFilePaths.isNotEmpty() } ||
-                    (engineVisionEnabled && engineModelPath == modelPath)
-                val contents = if (imageFilePaths.isNotEmpty()) {
-                    NpuImageInputPolicy.contents(prompt, imageFilePaths)
+                val sameEngineModel = engineModelPath == modelPath
+                val knownPackage = NpuImageInputPolicy.isSm8750Package(modelPath)
+                val maxNumTokens = NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT.takeIf { knownPackage }
+                val visionEnabled = imageFilePaths.isNotEmpty() || initialTurns.any { it.imageFilePaths.isNotEmpty() } ||
+                    (engineVisionEnabled && sameEngineModel)
+                val audioEnabled = audioFilePath != null || initialTurns.any { it.audioFilePath != null } ||
+                    (engineAudioEnabled && sameEngineModel)
+                val media = if (visionEnabled || audioEnabled) {
+                    LiteRtLmModelCapabilities.inspect(modelFile)?.takeIf { capabilities ->
+                        capabilities.targetsSm8750(Build.SOC_MODEL, knownPackage)
+                    }?.mediaBackends()
                 } else {
-                    Contents.of(prompt)
+                    null
                 }
-                val budget = NpuConversationBudgetPolicy.plan(
-                    initialTurns, prompt, requestedMaxOutputTokens,
-                    currentImageCount = imageFilePaths.size,
-                )
-                trace("$ROUTE_ID budget_source=estimated_code_points total_tokens=$NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT estimated_input_tokens=${budget.estimatedInputTokens} reserved_output_tokens=${budget.reservedOutputTokens} retained_history_messages=${budget.initialTurns.size} requested_output_tokens=$requestedMaxOutputTokens native_output_limit_enforced=false")
-                if (!budget.admitted) {
-                    closeConversationLocked("input_budget_exceeded", trace)
+                val imageExecutor = media?.image.takeIf { visionEnabled }
+                val audioExecutor = media?.audio.takeIf { audioEnabled }
+                if ((visionEnabled && imageExecutor == null) || (audioEnabled && audioExecutor == null)) {
                     return@withLock NpuKotlinConversationProductAttempt(
-                        failureReason = "kotlin_conversation_input_budget_exceeded",
+                        failureReason = if (audioEnabled && audioExecutor == null) "npu_audio_model_unsupported" else "npu_image_model_unsupported",
                     )
                 }
-                if (engineModelPath != null && engineModelPath != modelPath) {
+                if (engineModelPath != null && !sameEngineModel) {
                     closeLocked("model_changed", trace)
                 }
-                if (engine != null && visionEnabled != engineVisionEnabled) {
-                    closeLocked("vision_configuration_changed", trace)
+                if (engine != null && (visionEnabled != engineVisionEnabled || audioEnabled != engineAudioEnabled)) {
+                    closeLocked("multimodal_configuration_changed", trace)
                 }
+                if (conversation != null && conversationChatId != chatId) {
+                    closeConversationLocked("chat_changed", trace)
+                }
+                val contents = NpuImageInputPolicy.contents(
+                    prompt, imageFilePaths, audioFilePath,
+                    restoredTurns = if (conversation == null) initialTurns else emptyList(),
+                )
                 if (engine == null) {
-                    engine = createNpuEngineWithBoundedRetry(
-                        context = context,
-                        modelPath = modelPath,
-                        visionEnabled = visionEnabled,
-                        trace = trace,
+                    val cacheDir = context.applicationContext.cacheDir
+                        .resolve("litertlm_npu_product_candidate")
+                        .apply { mkdirs() }
+                    val startedAt = SystemClock.elapsedRealtime()
+                    val activeEngine = Engine(
+                        EngineConfig(
+                            modelPath = modelPath,
+                            backend = Backend.NPU(context.applicationInfo.nativeLibraryDir),
+                            visionBackend = imageExecutor?.engineBackend(),
+                            audioBackend = audioExecutor?.engineBackend(),
+                            maxNumTokens = maxNumTokens,
+                            maxNumImages = NpuImageInputPolicy.MAX_IMAGES.takeIf { visionEnabled },
+                            cacheDir = cacheDir.absolutePath,
+                        ),
                     )
+                    engine = activeEngine
+                    activeEngine.initialize()
                     engineModelPath = modelPath
                     engineVisionEnabled = visionEnabled
+                    engineAudioEnabled = audioEnabled
+                    trace("$ROUTE_ID engine_created_ms=${SystemClock.elapsedRealtime() - startedAt}")
                 } else {
                     engineReused = true
                     trace("$ROUTE_ID engine_reused=true")
                 }
 
-                // The native Conversation retains its own generated tokens. Reconstruct from
-                // the authoritative bounded history so long replies cannot exhaust the next turn.
-                closeConversationLocked("turn_budget_rebuild", trace)
-                currentCoroutineContext().ensureActive()
-                val activeEngine = requireNotNull(engine)
-                conversation = activeEngine.createConversation(
-                    LocalConversationPolicy.conversationConfig(budget.initialTurns),
-                )
-                currentCoroutineContext().ensureActive()
-                conversationChatId = chatId
-                trace("$ROUTE_ID conversation_created=true chat_id=$chatId initial_turns=${budget.initialTurns.size} conversation_reused=false")
+                if (conversation == null) {
+                    val activeEngine = requireNotNull(engine)
+                    conversation = activeEngine.createConversation(
+                        LocalConversationPolicy.conversationConfig(initialTurns),
+                    )
+                    conversationChatId = chatId
+                    trace("$ROUTE_ID conversation_created=true chat_id=$chatId initial_turns=${initialTurns.size}")
+                } else {
+                    conversationReused = true
+                    trace("$ROUTE_ID conversation_reused=true chat_id=$chatId")
+                }
 
+                currentCoroutineContext().ensureActive()
                 val activeConversation = requireNotNull(conversation)
-                trace("$ROUTE_ID image_input_count=${imageFilePaths.size} vision_backend=${if (visionEnabled) "CPU" else "none"} vision_adapter_backend=${if (visionEnabled) "CPU" else "none"} language_backend=NPU")
+                val audioInputCount = if (audioFilePath != null) 1 else 0
+                val visionBackend = imageExecutor?.name ?: "none"
+                val audioBackend = audioExecutor?.name ?: "none"
+                trace(
+                    "$ROUTE_ID image_input_count=${imageFilePaths.size} vision_backend=$visionBackend " +
+                        "vision_adapter_backend=$visionBackend audio_input_count=$audioInputCount " +
+                        "audio_backend=$audioBackend language_backend=NPU",
+                )
                 val sendStartedAt = SystemClock.elapsedRealtime()
                 val streamingResult = if (onPartial != null) {
                     val builder = StringBuilder()
@@ -267,6 +309,13 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 currentCoroutineContext().ensureActive()
                 val sendMs = streamingResult.durationMs
                 val response = streamingResult.response
+                if (videoCheck) {
+                    closeConversationLocked("local-video-check-sample-finished", trace)
+                    return@withLock NpuKotlinConversationProductAttempt(videoCheckReply = response)
+                }
+                if (!retainConversation) {
+                    closeConversationLocked("turn-context-discarded", trace)
+                }
                 writeGenerationTelemetry(
                     context = context.applicationContext,
                     modelFile = modelFile,
@@ -277,6 +326,11 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     visibleChunkCount = streamingResult.streamingChunkCount,
                     nativeTtftMs = streamingResult.timeToFirstNativeChunkMs,
                     visibleTtftMs = streamingResult.timeToFirstChunkMs,
+                    imageInputCount = imageFilePaths.size,
+                    visionBackend = visionBackend,
+                    audioInputCount = audioInputCount,
+                    audioBackend = audioBackend,
+                    maxNumTokens = maxNumTokens,
                 )
                 if (response.isBlank()) {
                     closeLocked("blank_output", trace)
@@ -547,6 +601,11 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     ) {
         closeConversationLocked(reason, trace)
         val activeEngine = engine
+        engine = null
+        engineModelPath = null
+        engineVisionEnabled = false
+        engineAudioEnabled = false
+        lastUsedAtElapsedMs = null
         backgroundReleaseJob?.cancel()
         backgroundReleaseJob = null
         if (activeEngine != null) {
@@ -577,6 +636,11 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         visibleChunkCount: Int,
         nativeTtftMs: Long?,
         visibleTtftMs: Long?,
+        imageInputCount: Int,
+        visionBackend: String,
+        audioInputCount: Int,
+        audioBackend: String,
+        maxNumTokens: Int?,
     ) {
         runCatching {
             val promptTokens = NpuStandardRouteS1Contract.estimateOutputTokensFromText(prompt)
@@ -587,7 +651,12 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     "timestamp_ms=${System.currentTimeMillis()}",
                     "route_id=$ROUTE_ID",
                     "model_name=${modelFile.name}",
-                    "engine_max_num_tokens=$NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT",
+                    "image_input_count=$imageInputCount",
+                    "vision_backend=$visionBackend",
+                    "audio_input_count=$audioInputCount",
+                    "audio_backend=$audioBackend",
+                    "language_backend=NPU",
+                    "engine_max_num_tokens=${maxNumTokens?.toString() ?: "model_default"}",
                     "input_token_estimate_code_points=${promptTokens ?: -1}",
                     "output_token_estimate_code_points=${outputTokens ?: -1}",
                     "response_code_points=${response.codePointCount(0, response.length)}",

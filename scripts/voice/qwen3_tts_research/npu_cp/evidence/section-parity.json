@@ -1,0 +1,48 @@
+{
+  "npu": {
+    ".text": {
+      "old": {
+        "bytes": 449140,
+        "sha256": "f104ec877e93ff4a162eabed5e5c618b873be73946b9779bb96bce0bc74d05fe"
+      },
+      "new": {
+        "bytes": 449140,
+        "sha256": "f104ec877e93ff4a162eabed5e5c618b873be73946b9779bb96bce0bc74d05fe"
+      },
+      "identical": true
+    },
+    ".rodata": {
+      "old": {
+        "bytes": 25196,
+        "sha256": "32f3c970b608c8c22e6b727a768742ea4f3e1e6873bda2d2290dcc17cf540c3e"
+      },
+      "new": {
+        "bytes": 25196,
+        "sha256": "32f3c970b608c8c22e6b727a768742ea4f3e1e6873bda2d2290dcc17cf540c3e"
+      },
+      "identical": true
+    },
+    ".data": {
+      "old": {
+        "bytes": 512,
+        "sha256": "efaf8b724ddf751ad11be7a5b2d700c2f1c4a262013f485a56b569c0f5f07535"
+      },
+      "new": {
+        "bytes": 512,
+        "sha256": "efaf8b724ddf751ad11be7a5b2d700c2f1c4a262013f485a56b569c0f5f07535"
+      },
+      "identical": true
+    },
+    ".data.rel.ro": {
+      "old": {
+        "bytes": 29464,
+        "sha256": "a891899e29f34f3c434bd1cfdd1235d2813531d5f3086cf15d3bb65672a9b438"
+      },
+      "new": {
+        "bytes": 29464,
+        "sha256": "a891899e29f34f3c434bd1cfdd1235d2813531d5f3086cf15d3bb65672a9b438"
+      },
+      "identical": true
+    }
+  }
+}

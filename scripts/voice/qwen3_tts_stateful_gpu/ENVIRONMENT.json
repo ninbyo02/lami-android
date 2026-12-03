@@ -1,0 +1,18 @@
+{
+  "python": "3.12",
+  "export_distribution_versions": {
+    "torch": "2.14.1",
+    "litert-torch-nightly": "0.10.0.dev20260930",
+    "litert-converter": "0.5.0.dev20260929",
+    "ai-edge-litert-nightly": "2.3.0.dev20260929",
+    "ai-edge-litert": "2.2.0",
+    "numpy": "2.5.3",
+    "flatbuffers": "25.12.19",
+    "transformers": "5.18.0"
+  },
+  "recorded_torch_runtime_version": "2.14.1+cu130",
+  "host_validation_litert_version": "2.2.0",
+  "android_litert_version": "2.3.0",
+  "note": "Both ai-edge-litert distribution metadata records coexist in the captured exporter environment. This records the producing environment, not a clean pip lock; use a prepared equivalent environment and verify new output numerically. No CUDA/GPU is needed for export or host validation.",
+  "host_validation_version_scope": "Observed ai_edge_litert.__version__ in the actual prepared exporter/validator interpreter; Androidruntime independently pinned2.3.0 and testedonphone."
+}

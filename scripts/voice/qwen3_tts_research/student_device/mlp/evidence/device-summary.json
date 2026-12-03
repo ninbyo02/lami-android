@@ -1,0 +1,382 @@
+{
+  "schema": 1,
+  "device": "Nubia Z70S Ultra SM8750",
+  "serial": "192.168.52.52:40453",
+  "scope": "Standalone Android ET1.4 StudentTailMLP inference; no TTS audio, APK or concurrent LLM test",
+  "runner_sha256": "12d04133246e17478c62facdfcaf32d3898aae79e0f64d1f56976f0b65e8315b",
+  "thread_order": [
+    1,
+    2,
+    4
+  ],
+  "model_order": [
+    2,
+    4
+  ],
+  "no_affinity_or_scheduling_changes": true,
+  "timing_conditions": "Ordinary adb shell child process, no foreground application scheduling; source-model expected logits; 16 rows, 2 warmup fixture rounds, 5 timed fixture rounds (80 samples)",
+  "cases": [
+    {
+      "keep_original_codebooks": 2,
+      "inputs": {
+        "runner": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student-device/student-benchmark-arm64",
+          "bytes": 5888272,
+          "sha256": "12d04133246e17478c62facdfcaf32d3898aae79e0f64d1f56976f0b65e8315b"
+        },
+        "model": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail2/export/student-tail.pte",
+          "bytes": 36323840,
+          "sha256": "a1e931ceae6163f07e8698407f3c4832a785a6d546d818d3deffb3c2d0b2a25f"
+        },
+        "inputs": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail2/export/fixture-inputs.f32",
+          "bytes": 196608,
+          "sha256": "fdcb599e93ba75a959618f53bd189ed981790a8584470ff058c5370a8e4e742e"
+        },
+        "expected": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail2/export/fixture-reference.f32",
+          "bytes": 1835008,
+          "sha256": "58e071b3706bb64161d27e60486fe2187b879bbf6c5e319a7ae513596cb2087f"
+        }
+      },
+      "device_temporary_files_removed": true,
+      "runtime_passed": true,
+      "runs": [
+        {
+          "passed": true,
+          "pid": 19940,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 1,
+          "tail_codebooks": 14,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 19.923438,
+          "first_checked_roundtrip_ms": 0.960885,
+          "output_shape": [
+            1,
+            14,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.6760415,
+            "p95_ms": 0.749218,
+            "min_ms": 0.63073,
+            "max_ms": 0.834271
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.695391,
+            "p95_ms": 0.7675,
+            "min_ms": 0.649688,
+            "max_ms": 0.854375
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.14440918e-05,
+            "relative_l2": 4.388846654e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 224,
+            "top1_comparisons": 224
+          },
+          "output_sha256": "7ff3162056140a27a04bb47894c779ecb1bfa227b8eff19a4eac482ba0482d8d"
+        },
+        {
+          "passed": true,
+          "pid": 19953,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 2,
+          "tail_codebooks": 14,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 23.073333,
+          "first_checked_roundtrip_ms": 0.809166,
+          "output_shape": [
+            1,
+            14,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.597318,
+            "p95_ms": 0.744323,
+            "min_ms": 0.474063,
+            "max_ms": 0.870052
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.6166405,
+            "p95_ms": 0.762604,
+            "min_ms": 0.498907,
+            "max_ms": 0.895157
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.14440918e-05,
+            "relative_l2": 4.388846654e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 224,
+            "top1_comparisons": 224
+          },
+          "output_sha256": "7ff3162056140a27a04bb47894c779ecb1bfa227b8eff19a4eac482ba0482d8d"
+        },
+        {
+          "passed": true,
+          "pid": 19965,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 4,
+          "tail_codebooks": 14,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 19.118437,
+          "first_checked_roundtrip_ms": 0.880937,
+          "output_shape": [
+            1,
+            14,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.5695315,
+            "p95_ms": 0.609792,
+            "min_ms": 0.473333,
+            "max_ms": 0.758646
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.590703,
+            "p95_ms": 0.631771,
+            "min_ms": 0.517812,
+            "max_ms": 0.781145
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.14440918e-05,
+            "relative_l2": 4.388846654e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 224,
+            "top1_comparisons": 224
+          },
+          "output_sha256": "7ff3162056140a27a04bb47894c779ecb1bfa227b8eff19a4eac482ba0482d8d"
+        }
+      ],
+      "all_threads_output_byte_identical": true
+    },
+    {
+      "keep_original_codebooks": 4,
+      "inputs": {
+        "runner": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student-device/student-benchmark-arm64",
+          "bytes": 5888272,
+          "sha256": "12d04133246e17478c62facdfcaf32d3898aae79e0f64d1f56976f0b65e8315b"
+        },
+        "model": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/student-tail.pte",
+          "bytes": 32113152,
+          "sha256": "2bcd264c9c204007dae86fcc310501c9f48a3e19ec2c02d04e4511382dd2b841"
+        },
+        "inputs": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/fixture-inputs.f32",
+          "bytes": 196608,
+          "sha256": "bbb2727c6fa93a3f5fe4f7d6bf37023f62fe04da6abda959412c3a71dc15aa98"
+        },
+        "expected": {
+          "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/export/fixture-reference.f32",
+          "bytes": 1572864,
+          "sha256": "6bb25d4be904d7436029522ccdbe1f4df04d215be751adaeceeb2fdd90265262"
+        }
+      },
+      "device_temporary_files_removed": true,
+      "runtime_passed": true,
+      "runs": [
+        {
+          "passed": true,
+          "pid": 20024,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 1,
+          "tail_codebooks": 12,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 22.726719,
+          "first_checked_roundtrip_ms": 1.087864,
+          "output_shape": [
+            1,
+            12,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.9102865,
+            "p95_ms": 0.937917,
+            "min_ms": 0.906042,
+            "max_ms": 0.969531
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.938151,
+            "p95_ms": 0.965208,
+            "min_ms": 0.93375,
+            "max_ms": 0.997187
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.239776611e-05,
+            "relative_l2": 4.219519435e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 192,
+            "top1_comparisons": 192
+          },
+          "output_sha256": "45117050adc048bc58abb6c504cad94551cda5de7f91220146e7d834e608c067"
+        },
+        {
+          "passed": true,
+          "pid": 20035,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 2,
+          "tail_codebooks": 12,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 17.363958,
+          "first_checked_roundtrip_ms": 0.891823,
+          "output_shape": [
+            1,
+            12,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.5346875,
+            "p95_ms": 0.572083,
+            "min_ms": 0.492188,
+            "max_ms": 0.612969
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.5627345,
+            "p95_ms": 0.6,
+            "min_ms": 0.520156,
+            "max_ms": 0.641198
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.239776611e-05,
+            "relative_l2": 4.219519435e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 192,
+            "top1_comparisons": 192
+          },
+          "output_sha256": "45117050adc048bc58abb6c504cad94551cda5de7f91220146e7d834e608c067"
+        },
+        {
+          "passed": true,
+          "pid": 20047,
+          "scope": "Student PTE forward/copy/finite checks only; not model voice quality or full TTS",
+          "threads": 4,
+          "tail_codebooks": 12,
+          "fixture_rows": 16,
+          "warmup_rounds": 2,
+          "timed_rounds": 5,
+          "load_ms": 17.817812,
+          "first_checked_roundtrip_ms": 0.906458,
+          "output_shape": [
+            1,
+            12,
+            2048
+          ],
+          "forward": {
+            "count": 80,
+            "median_ms": 0.4523175,
+            "p95_ms": 0.495469,
+            "min_ms": 0.418906,
+            "max_ms": 0.511042
+          },
+          "checked_roundtrip": {
+            "count": 80,
+            "median_ms": 0.481511,
+            "p95_ms": 0.525729,
+            "min_ms": 0.4475,
+            "max_ms": 0.544687
+          },
+          "timing_scope": "Forward excludes input copies and output checks; checked_roundtrip includes 3 input copies, forward, output copy and finite scan; file IO excluded",
+          "expected_present": true,
+          "expected_comparison": {
+            "max_abs": 1.239776611e-05,
+            "relative_l2": 4.219519435e-07,
+            "outside_tolerance": 0,
+            "atol": 0.001,
+            "rtol": 0.0001,
+            "top1_matches": 192,
+            "top1_comparisons": 192
+          },
+          "output_sha256": "45117050adc048bc58abb6c504cad94551cda5de7f91220146e7d834e608c067"
+        }
+      ],
+      "all_threads_output_byte_identical": true
+    }
+  ],
+  "contexts": [
+    {
+      "source": "keep2-before.json",
+      "time_ns": 1794868532180800842,
+      "battery_percent": 80,
+      "battery_celsius": 33.0,
+      "shell_cpuset": "/",
+      "shell_cpu_allowed": "0-7",
+      "shell_uid": "2000\t2000\t2000\t2000",
+      "thermal_status_lines": [
+        "Thermal Status: 0"
+      ]
+    },
+    {
+      "source": "keep2-after.json",
+      "time_ns": 1794868564043776879,
+      "battery_percent": 80,
+      "battery_celsius": 33.0,
+      "shell_cpuset": "/",
+      "shell_cpu_allowed": "0-7",
+      "shell_uid": "2000\t2000\t2000\t2000",
+      "thermal_status_lines": [
+        "Thermal Status: 0"
+      ]
+    },
+    {
+      "source": "keep4-after.json",
+      "time_ns": 1794868595956833612,
+      "battery_percent": 80,
+      "battery_celsius": 33.0,
+      "shell_cpuset": "/",
+      "shell_cpu_allowed": "0-7",
+      "shell_uid": "2000\t2000\t2000\t2000",
+      "thermal_status_lines": [
+        "Thermal Status: 0"
+      ]
+    }
+  ],
+  "interpretation": [
+    "Expected-logit agreement establishes source/runtime parity, not agreement with Qwen teacher or voice quality.",
+    "Sub-millisecond student overhead is promising for integrated throughput, but retained original codebooks, CPU sampling, Talker, waveform and playback are excluded.",
+    "Only one short run per model/thread configuration; differing CPU scheduling can explain nonmonotonic model-size timings. No sustained thermal or concurrent LLM claim.",
+    "Context snapshots are sibling shell processes before/after runs, not an in-process scheduler trace. No scheduler or affinity mutation occurred."
+  ]
+}

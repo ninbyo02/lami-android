@@ -33,7 +33,15 @@ internal class ResponseSpeechSession {
         // A shorter replacement must never rewind and replay already consumed text.
         if (speechText.length <= consumed) return null
         val remaining = speechText.substring(consumed)
-        val length = if (final) remaining.length else findStreamingTtsBreakIndex(remaining) + 1
+        val length = if (final) remaining.length else {
+            var ready = 0
+            while (ready < remaining.length) {
+                val boundary = findStreamingTtsBreakIndex(remaining.substring(ready))
+                if (boundary < 0) break
+                ready += boundary + 1
+            }
+            ready
+        }
         if (length <= 0) return null
         consumed += length
         return remaining.take(length)

@@ -1,0 +1,14 @@
+Android TV Remote v2 protocol references
+
+Reference schemas: tronikos/androidtvremote2, commit
+f49cf04703af1565e6216f1fc095b7d0477ca4a4
+https://github.com/tronikos/androidtvremote2
+Licensed under the Apache License, Version 2.0 (included alongside this notice).
+
+polo.proto originates from the Google/AOSP google-tv-pairing-protocol project:
+Copyright 2009 Google Inc. All Rights Reserved.
+https://android.googlesource.com/platform/external/google-tv-pairing-protocol/
+
+LAMI's Kotlin transport, bounded wire codec and Android capture/UI are independently implemented.
+Android TV and Google TV are trademarks of Google LLC; this implementation is not an official
+Google SDK or a Google- or Sony-certified remote application.

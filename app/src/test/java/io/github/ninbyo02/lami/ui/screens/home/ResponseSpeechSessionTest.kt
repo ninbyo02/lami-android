@@ -139,7 +139,7 @@ class ResponseSpeechSessionTest {
         assertEquals("手順\n最初の説明です。", SpeechTextBuilder.build(first))
         val tail = checkNotNull(session.take(complete, true))
         assertEquals("最後に3 0秒待ちます", tail)
-        assertEquals("最後に30秒待ちます", SpeechTextBuilder.build(tail))
+        assertEquals("最後にさんじゅうびょう待ちます", SpeechTextBuilder.build(tail))
         assertNull(session.take(complete, true))
     }
 

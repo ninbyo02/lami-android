@@ -1,195 +1,283 @@
 package io.github.ninbyo02.lami.tts
 
-import java.util.ArrayDeque
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Serializes preferences, speech and cleanup so changing engines cannot overlap audio. */
+/** Keeps a queued stream on one engine and applies a new preference at the next playback boundary. */
 internal class LamiSelectedVoiceEngine(
-    selections: Flow<TtsEngineChoice>,
-    private val create: (TtsEngineChoice) -> LamiVoiceEngine,
-    private val scope: CoroutineScope,
+    selections: Flow<String>,
+    private val create: (String) -> LamiVoiceEngine,
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : LamiVoiceEngine {
     private sealed interface Command {
-        data class Select(val engine: TtsEngineChoice) : Command
+        data class StopForVoiceInput(val finished: kotlinx.coroutines.CompletableDeferred<Unit>) : Command
         data class Speak(val text: String, val replace: Boolean) : Command
-        data class Busy(val generation: Long, val value: Boolean) : Command
-        data class AudioStarted(val generation: Long) : Command
-        data class Error(val generation: Long, val message: String) : Command
-        data class Streaming(val generation: Long, val progress: TtsStreamingProgress) : Command
-        data class PreferenceError(val message: String) : Command
-        data class Stop(val completed: CompletableDeferred<Unit>? = null) : Command
-        data object Prewarm : Command
+        data class SpeakReply(val messageId: Int, val text: String) : Command
+        data class AppendReply(val messageId: Int, val text: String) : Command
+        data object FinishReply : Command
+        data object PrepareForReply : Command
+        data object ReleasePreparedModel : Command
+        data object ReleaseIdlePreparedModel : Command
+        data class Stop(val keepIdleVoice: Boolean) : Command
         data object Shutdown : Command
     }
 
+    private data class Reply(
+        val messageId: Int,
+        val engine: LamiVoiceEngine,
+        val phrases: Channel<String>?,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val preferred = selections.catch { failure ->
+        if (failure !is IOException) throw failure
+        emit(ANDROID_VOICE_MODEL_ID)
+    }.stateIn(scope, SharingStarted.Eagerly, null)
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val closed = AtomicBoolean()
-    private val terminated = CompletableDeferred<Unit>()
     private val speaking = MutableStateFlow(false)
-    override val isSpeaking: StateFlow<Boolean> = speaking
-    @Volatile private var playbackListener: (Boolean) -> Unit = {}
-    @Volatile private var audioListener: () -> Unit = {}
-    @Volatile private var errorListener: (String) -> Unit = {}
-    @Volatile private var streamingListener: (TtsStreamingProgress) -> Unit = {}
+    override val isSpeaking = speaking.asStateFlow()
+    private val presentationReady = MutableStateFlow<Int?>(null)
+    val replyPresentationReadyMessageId = presentationReady.asStateFlow()
     @Volatile private var delegate: LamiVoiceEngine? = null
-    private var selected: TtsEngineChoice? = null
-    private var generation = 0L
-    private var selectionFailure: String? = null
-    private var pendingPrewarm = false
-    private val pending = ArrayDeque<Command.Speak>()
+    @Volatile private var playbackListener: (Boolean) -> Unit = {}
+    private var activeModelId: String? = null
+    private var queueStopped = false
+    private var reply: Reply? = null
 
-    init {
-        scope.launch {
-            try {
-                for (command in commands) {
-                    when (command) {
-                        is Command.Select -> if (selected != command.engine) {
-                            if (selected != null) pending.clear()
-                            selectionFailure = runCatching { stopDelegate(dispose = true) }
-                                .exceptionOrNull()?.let { it.message ?: "音声の切替に失敗しました" }
-                            selected = command.engine
-                            selectionFailure?.let(errorListener)
-                        }
-                        is Command.Speak -> {
-                            if (selectionFailure != null) {
-                                errorListener(checkNotNull(selectionFailure))
-                            } else if (selected == null) {
-                                if (command.replace) pending.clear()
-                                pending.addLast(command)
-                            } else speakSelected(command)
-                        }
-                        Command.Prewarm -> if (selectionFailure == null) {
-                            if (selected == null) pendingPrewarm = true else prewarmSelected()
-                        }
-                        is Command.Busy -> if (command.generation == generation) publishBusy(command.value)
-                        is Command.AudioStarted -> if (command.generation == generation) audioListener()
-                        is Command.Error -> if (command.generation == generation) errorListener(command.message)
-                        is Command.Streaming -> if (command.generation == generation) streamingListener(command.progress)
-                        is Command.PreferenceError -> {
-                            pending.clear()
-                            pendingPrewarm = false
-                            selectionFailure = command.message
+    private val worker = scope.launch {
+        try {
+            val initial = preferred.filterNotNull().first()
+            if (!closed.get() && initial == ANDROID_VOICE_MODEL_ID) attach(initial)
+            for (command in commands) {
+                if (closed.get()) break
+                when (command) {
+                    is Command.Speak -> {
+                        finishReply()
+                        play(command)
+                    }
+                    is Command.SpeakReply -> {
+                        finishReply()
+                        playReply(command)
+                    }
+                    is Command.AppendReply -> appendReply(command)
+                    Command.FinishReply -> finishReply()
+                    Command.PrepareForReply -> prepareSelectedModel()
+                    Command.ReleasePreparedModel -> {
+                        finishReply()
+                        (delegate as? LamiPreparedVoiceEngine)?.releaseWhenIdle()
+                    }
+                    Command.ReleaseIdlePreparedModel ->
+                        (delegate as? LamiPreparedVoiceEngine)?.releaseWhenIdle()
+                    is Command.StopForVoiceInput -> {
+                        try {
+                            finishReply()
+                            queueStopped = true
+                            disposeDelegate()
                             publishBusy(false)
-                            errorListener(command.message)
+                            command.finished.complete(Unit)
+                        } catch (error: Throwable) {
+                            command.finished.completeExceptionally(error)
+                            throw error
                         }
-                        is Command.Stop -> {
-                            pending.clear()
-                            pendingPrewarm = false
-                            runCatching { stopDelegate(dispose = false) }
-                                .onSuccess { command.completed?.complete(Unit) }
-                                .onFailure {
-                                    errorListener(it.message ?: "音声の停止に失敗しました")
-                                    command.completed?.completeExceptionally(it)
-                                }
-                        }
-                        Command.Shutdown -> break
                     }
-                    if (selected != null) {
-                        if (pendingPrewarm && selectionFailure == null) {
-                            pendingPrewarm = false
-                            prewarmSelected()
-                        }
-                        while (pending.isNotEmpty()) speakSelected(pending.removeFirst())
+                    is Command.Stop -> delegate?.let {
+                        finishReply()
+                        queueStopped = true
+                        if (command.keepIdleVoice && it is LamiChatModelVoiceEngine) it.stopForNewReply() else it.stop()
+                        publishBusy(it.isSpeaking.value)
                     }
+                    Command.Shutdown -> break
                 }
-            } finally {
-                withContext(NonCancellable) {
-                    runCatching { stopDelegate(dispose = true) }
-                    terminated.complete(Unit)
-                    commands.close()
+            }
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    finishReply()
+                    disposeDelegate()
+                } finally {
+                    publishBusy(false)
+                    commands.cancel()
                     scope.cancel()
                 }
             }
         }
+    }
+
+    override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { playbackListener = listener }
+    override fun speak(text: String) = enqueue(Command.Speak(text, replace = true))
+    override fun speakQueued(text: String) = enqueue(Command.Speak(text, replace = false))
+    override fun isInCooldown(): Boolean = delegate?.isInCooldown() ?: false
+    override fun stop() = enqueue(Command.Stop(keepIdleVoice = false))
+    override suspend fun stopForVoiceInput() {
+        if (closed.get()) {
+            worker.join()
+            return
+        }
+        val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+        if (commands.trySend(Command.StopForVoiceInput(finished)).isFailure) {
+            worker.join()
+            return
+        }
+        kotlinx.coroutines.selects.select<Unit> {
+            finished.onAwait { }
+            worker.onJoin {
+                if (finished.isCompleted) finished.await()
+                else check(closed.get()) { "Voice worker stopped before microphone preparation completed" }
+            }
+        }
+    }
+    fun stopForNewReply() = enqueue(Command.Stop(keepIdleVoice = true))
+    fun speakForReply(messageId: Int, text: String) = enqueue(Command.SpeakReply(messageId, text))
+    fun appendReplySpeech(messageId: Int, text: String) = enqueue(Command.AppendReply(messageId, text))
+    fun finishReplySpeech() = enqueue(Command.FinishReply)
+    fun prepareForReply() = enqueue(Command.PrepareForReply)
+    fun releasePreparedModel() = enqueue(Command.ReleasePreparedModel)
+    fun releaseIdlePreparedModel() = enqueue(Command.ReleaseIdlePreparedModel)
+
+    override fun shutdown() {
+        if (closed.compareAndSet(false, true)) {
+            playbackListener = {}
+            commands.trySend(Command.Shutdown)
+        }
+    }
+
+    override suspend fun shutdownAndAwait() {
+        shutdown()
+        worker.join()
+    }
+
+    private fun enqueue(command: Command) {
+        if (!closed.get()) commands.trySend(command)
+    }
+
+    private suspend fun play(request: Command.Speak) {
+        val active = selectEngine(request.replace) ?: return
+        if (request.replace) active.speak(request.text) else active.speakQueued(request.text)
+        publishBusy(active.isSpeaking.value)
+    }
+
+    private suspend fun playReply(request: Command.SpeakReply) {
+        val active = selectEngine(replace = true)
+        if (active is LamiChatModelVoiceEngine) {
+            active.speakForReply(request.messageId, request.text) { presentationReady.value = request.messageId }
+        } else if (active != null) {
+            active.speak(request.text)
+            releaseAfterPlayback(active, request.messageId)
+        } else {
+            presentationReady.value = request.messageId
+        }
+        if (active != null) publishBusy(active.isSpeaking.value)
+    }
+
+    private fun releaseAfterPlayback(engine: LamiVoiceEngine, messageId: Int) {
         scope.launch {
-            try {
-                selections.distinctUntilChanged().collect { commands.send(Command.Select(it)) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                commands.send(Command.PreferenceError("読み上げ方式の設定を読み込めませんでした"))
+            engine.isSpeaking.first { !it }
+            presentationReady.value = messageId
+        }
+    }
+
+    private suspend fun selectEngine(replace: Boolean): LamiVoiceEngine? {
+        val selected = preferred.filterNotNull().first()
+        val engine = delegate
+        val keepQueue = !replace && !queueStopped && engine?.isSpeaking?.value == true
+        val active = if (engine != null && (selected == activeModelId || keepQueue)) {
+            engine
+        } else {
+            disposeDelegate()
+            if (closed.get()) return null
+            attach(selected)
+        }
+        queueStopped = false
+        return active
+    }
+
+    private suspend fun appendReply(chunk: Command.AppendReply) {
+        if (chunk.text.isBlank() && (ChatReplyPacing.breakCount(chunk.text) == 0 ||
+                reply?.messageId != chunk.messageId || !activeModelId.usesShortChatPhrases())) return
+        var current = reply?.takeIf { it.messageId == chunk.messageId }
+        if (current == null) {
+            finishReply()
+            val active = selectEngine(replace = false) ?: run {
+                presentationReady.value = chunk.messageId
+                return
             }
-        }
-    }
-
-    private fun speakSelected(request: Command.Speak) {
-        try {
-            selectionFailure?.let { error(it) }
-            val engine = selectedDelegate()
-            if (request.replace) engine.speak(request.text) else engine.speakQueued(request.text)
-        } catch (failure: Exception) {
-            publishBusy(false)
-            errorListener(failure.cause?.message ?: failure.message ?: "音声を開始できませんでした")
-        }
-    }
-
-    private fun selectedDelegate(): LamiVoiceEngine = delegate ?: create(checkNotNull(selected)).also {
-        delegate = it
-        attach(it)
-    }
-
-    private fun prewarmSelected() {
-        // Speculative preparation may fail; an actual speech request reports its
-        // own failure and can retry. Warm-up never changes the playback state.
-        runCatching { selectedDelegate().prewarm() }
-    }
-
-    private fun attach(engine: LamiVoiceEngine) {
-        val token = generation
-        engine.setOnPlaybackStateChanged { commands.trySend(Command.Busy(token, it)) }
-        engine.setOnAudioStarted { commands.trySend(Command.AudioStarted(token)) }
-        engine.setOnError { commands.trySend(Command.Error(token, it)) }
-        engine.setOnStreamingProgress { commands.trySend(Command.Streaming(token, it)) }
-    }
-
-    private suspend fun stopDelegate(dispose: Boolean) {
-        generation += 1
-        publishBusy(false)
-        val engine = delegate ?: return
-        try {
-            engine.stopForVoiceInput()
-            if (dispose) {
-                engine.shutdownAndAwait()
-                delegate = null
+            if (!activeModelId.supportsChatReplyStream() || active !is LamiReplyStreamVoiceEngine) {
+                active.speakQueued(chunk.text)
+                releaseAfterPlayback(active, chunk.messageId)
+                publishBusy(active.isSpeaking.value)
+                return
             }
-        } finally {
-            if (!dispose) attach(engine)
+            // The stream-capable engine queues this whole reply behind its playback owner.
+            // A previous track still draining must not turn the next reply into per-phrase jobs.
+            val phrases = Channel<String>(Channel.UNLIMITED)
+            current = Reply(chunk.messageId, active, phrases)
+            reply = current
+            phrases.trySend(chunk.text).getOrThrow()
+            if (active is LamiChatModelVoiceEngine) {
+                active.speakStream(phrases, replyMessageId = chunk.messageId) {
+                    presentationReady.value = chunk.messageId
+                }
+            } else {
+                active.speakReplyStream(phrases)
+                releaseAfterPlayback(active, chunk.messageId)
+            }
+            publishBusy(active.isSpeaking.value)
+            return
         }
+        if (current.phrases?.trySend(chunk.text)?.isSuccess != true) current.engine.speakQueued(chunk.text)
+        publishBusy(current.engine.isSpeaking.value)
+    }
+
+    private fun finishReply() {
+        reply?.phrases?.close()
+        reply = null
+    }
+
+    private suspend fun prepareSelectedModel() {
+        val selected = preferred.filterNotNull().first()
+        if (!selected.supportsChatModelPrewarm() || reply != null || delegate?.isSpeaking?.value == true) return
+        if (activeModelId != selected) disposeDelegate()
+        if (closed.get()) return
+        val active = delegate ?: attach(selected)
+        (active as? LamiPreparedVoiceEngine)?.prewarm()
+    }
+
+    private fun attach(modelId: String): LamiVoiceEngine = create(modelId).also { engine ->
+        activeModelId = modelId
+        delegate = engine
+        engine.setOnPlaybackStateChanged {
+            if (delegate === engine) publishBusy(engine.isSpeaking.value)
+        }
+    }
+
+    private suspend fun disposeDelegate() {
+        val previous = delegate
+        delegate = null
+        activeModelId = null
+        previous?.shutdownAndAwait()
     }
 
     private fun publishBusy(value: Boolean) {
         if (speaking.value == value) return
         speaking.value = value
         playbackListener(value)
-    }
-
-    override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { playbackListener = listener }
-    override fun setOnAudioStarted(listener: () -> Unit) { audioListener = listener }
-    override fun setOnError(listener: (String) -> Unit) { errorListener = listener }
-    override fun setOnStreamingProgress(listener: (TtsStreamingProgress) -> Unit) { streamingListener = listener }
-    override fun prewarm() { if (!closed.get()) commands.trySend(Command.Prewarm) }
-    override fun speak(text: String) { if (!closed.get()) commands.trySend(Command.Speak(text, true)) }
-    override fun speakQueued(text: String) { if (!closed.get()) commands.trySend(Command.Speak(text, false)) }
-    override fun isInCooldown(): Boolean = delegate?.isInCooldown() ?: false
-    override fun stop() { if (!closed.get()) commands.trySend(Command.Stop()) }
-    override suspend fun stopForVoiceInput() {
-        if (closed.get()) { terminated.await(); return }
-        val completed = CompletableDeferred<Unit>()
-        if (commands.trySend(Command.Stop(completed)).isSuccess) completed.await() else terminated.await()
-    }
-    override fun shutdown() {
-        if (closed.compareAndSet(false, true)) commands.trySend(Command.Shutdown)
     }
 }

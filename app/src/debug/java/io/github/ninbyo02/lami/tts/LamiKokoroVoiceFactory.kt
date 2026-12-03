@@ -24,7 +24,7 @@ internal object LamiKokoroVoiceFactory {
             return null
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val session = LamiKokoroMediaPipeSession(context.applicationContext, file,
+        val session = LegacyKokoroMediaPipeSession(context.applicationContext, file,
             gpu = prefs.getBoolean("gpu", false), voice = prefs.getString("voice", "jf_tebukuro")!!,
             measured = { Log.i("LamiKokoroMetric", it.toString()) })
         scope.launch { runCatching { session.prewarm() }.onFailure { Log.e("LamiKokoro", "Prewarm failed", it) } }

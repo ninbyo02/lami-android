@@ -72,7 +72,7 @@ class LocalPhotoBenchmarkInstrumentedTest {
             withTimeout(180_000L) {
                 if (backend == PreferredBackendDryRunSetting.NPU) {
                     val attempt = NpuKotlinConversationProductRoute.run(context, -201, prompt, emptyList(), model, 128,
-                        listOf(prepared.absolutePath), MarkdownStreamingMode.EDGE_GALLERY_COMPAT, partial, log)
+                        listOf(prepared.absolutePath), markdownStreamingMode = MarkdownStreamingMode.EDGE_GALLERY_COMPAT, onPartial = partial, trace = log)
                     accepted = attempt.succeeded
                     response = attempt.result?.sanitizedOutput ?: response
                     result.put("failure_reason", attempt.failureReason)

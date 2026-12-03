@@ -8,7 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class GpuExperimentalTimeoutOperationResult<T>(val value: T?, val timedOut: Boolean)
+
 
 /** Preserve the non-blocking timeout while forwarding caller cancellation to native cleanup. */
 internal suspend fun <T> runCancellableGpuOperation(

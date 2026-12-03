@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 enum class RemoteProvider(
     val storageValue: String,
@@ -21,17 +24,36 @@ enum class RemoteProvider(
         storageValue = "lemonade",
         displayName = "Lemonade",
         description = "Lemonade Server 向け。例: http://PC-IP:13305/api/v1。APIキーは通常 lemonade で未使用です。",
+    ),
+    STRATA(
+        storageValue = "strata",
+        displayName = "Strata",
+        description = "Strata サーバー向け。標準ポートは 8080 です。",
+    ),
+    LM_STUDIO(
+        storageValue = "lm_studio",
+        displayName = "LM Studio",
+        description = "LM Studio のローカルサーバー向け。画像添付と、端末で文字起こしした音声を送信できます。",
     );
 
-    internal fun usesOpenAiCompatibleApi(): Boolean = this == OPENAI_COMPATIBLE || this == LEMONADE
+    internal fun usesOpenAiCompatibleApi(): Boolean = this != OLLAMA
 
     internal fun supportsOllamaModelDetails(): Boolean = this == OLLAMA || this == LEMONADE
 
-    internal fun toOpenAiCompatibleConfig(rawBaseUrl: String): OpenAiCompatibleConfig {
-        val normalized = normalizeOpenAiCompatibleBaseUrl(rawBaseUrl, this)
+    internal fun toOpenAiCompatibleConfig(
+        rawBaseUrl: String,
+        strata: StrataConnectionSettings = StrataConnectionSettings(),
+    ): OpenAiCompatibleConfig {
+        val strataUrl = if (this == STRATA) strataEndpoint(rawBaseUrl) else null
+        val normalized = strataUrl?.toString() ?: normalizeOpenAiCompatibleBaseUrl(rawBaseUrl, this)
+        val useStrataSettings = strataUrl != null && strata.matches(rawBaseUrl)
         return OpenAiCompatibleConfig(
             baseUrl = normalized,
-            defaultApiKey = if (this == LEMONADE) "lemonade" else null,
+            defaultApiKey = when (this) {
+                LEMONADE -> "lemonade"
+                STRATA -> strata.apiKey.takeIf { useStrataSettings && it.isNotBlank() }
+                else -> null
+            },
         )
     }
 
@@ -46,15 +68,101 @@ internal data class OpenAiCompatibleConfig(
     val defaultApiKey: String? = null,
 )
 
+internal data class StrataConnectionSettings(
+    val baseUrl: String = "",
+    val apiKey: String = "",
+) {
+    fun matches(url: String): Boolean = strataEndpoint(baseUrl)?.let { it == strataEndpoint(url) } == true
+}
+
+private fun strataEndpoint(rawUrl: String): okhttp3.HttpUrl? {
+    val input = rawUrl.trim().takeIf(String::isNotEmpty) ?: return null
+    val url = (if ("://" in input) input else "http://$input").toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
+        return null
+    }
+    val path = url.encodedPath.trimEnd('/')
+    val versionPath = if (path.endsWith("/v1")) path else "$path/v1"
+    return url.newBuilder().encodedPath("$versionPath/").build()
+}
+
 internal data class OpenAiCompatibleStreamChunk(
     val text: String?,
     val reasoningText: String? = null,
     val done: Boolean,
     val finishReason: String? = null,
     val model: String? = null,
+    val toolCalls: JSONArray? = null,
 )
 
-internal fun parseOpenAiCompatibleModels(response: String): List<ModelInfo> {
+internal fun effectiveRemoteVideoPrompt(prompt: String): String =
+    prompt.ifBlank { "この動画の内容を説明して。" }
+
+internal fun promptWithExtractedVideoAudio(prompt: String): String =
+    "$prompt\n\n添付音声はこの動画から抽出した音声です。"
+
+internal fun buildLemonadeVideoAudioTranscriptionRequest(model: String, base64Wav: String): JSONObject =
+    buildOpenAiCompatibleChatRequest(
+        model = model,
+        prompt = "Transcribe the spoken sentence in the language spoken. Return the transcript only. " +
+            "If no speech is audible, answer exactly $NO_SPEECH_TRANSCRIPT.",
+        base64Wav = base64Wav,
+        includesExtractedVideoAudio = true,
+    ).put("stream", false)
+        .put("cache_prompt", false)
+        .put("temperature", 0)
+        .put("max_tokens", 512)
+        .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+
+internal fun buildOpenAiCompatibleChatRequest(
+    model: String,
+    prompt: String,
+    base64Images: List<String> = emptyList(),
+    base64Wav: String? = null,
+    base64Mp4: String? = null,
+    includesExtractedVideoAudio: Boolean = false,
+): JSONObject {
+    val content: Any = if (base64Images.isEmpty() && base64Wav == null && base64Mp4 == null) {
+        prompt
+    } else {
+        JSONArray().apply {
+            for (image in base64Images) {
+                put(JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image")))
+            }
+            val audioPart = base64Wav?.let { wav ->
+                JSONObject().put("type", "input_audio")
+                    .put("input_audio", JSONObject().put("data", wav).put("format", "wav"))
+            }
+            if (audioPart != null && !includesExtractedVideoAudio) put(audioPart)
+            if (base64Mp4 != null) {
+                put(JSONObject()
+                    .put("type", "input_video")
+                    .put("input_video", JSONObject().put("data", base64Mp4).put("format", "mp4")))
+            }
+            val effectivePrompt = if (base64Mp4 != null) effectiveRemoteVideoPrompt(prompt) else prompt
+            if (effectivePrompt.isNotEmpty()) {
+                put(JSONObject().put("type", "text").put("text", effectivePrompt))
+            }
+            if (audioPart != null && includesExtractedVideoAudio) put(audioPart)
+        }
+    }
+    val userMessage = JSONObject().put("role", "user").put("content", content)
+    return JSONObject()
+        .put("model", model)
+        .put("messages", JSONArray().put(userMessage))
+        .put("stream", true)
+        .apply {
+            // Older llama.cpp builds may reuse decoded video frames for an identical prompt.
+            if (base64Mp4 != null) put("cache_prompt", false)
+        }
+}
+
+internal fun parseOpenAiCompatibleModels(
+    response: String,
+    provider: RemoteProvider = RemoteProvider.OPENAI_COMPATIBLE,
+): List<ModelInfo> {
     val json = JSONObject(response)
     val data = json.getJSONArray("data")
     val models = mutableListOf<ModelInfo>()
@@ -62,13 +170,76 @@ internal fun parseOpenAiCompatibleModels(response: String): List<ModelInfo> {
         val model = data.getJSONObject(index)
         val id = model.optString("id").takeIf { it.isNotBlank() }
         if (id != null) {
-            val contextWindow = model.optInt("context_length")
-                .takeIf { it > 0 }
-            models.add(ModelInfo(name = id, contextWindow = contextWindow))
+            if (provider == RemoteProvider.LEMONADE) {
+                val video = readLemonadeVideoMetadata(model)
+                models.add(ModelInfo(
+                    name = id,
+                    contextWindow = model.optInt("context_length").takeIf { it > 0 },
+                    capabilities = parseLemonadeModelCapabilities(model, video),
+                    videoConfigurationKey = video.configurationKey,
+                    isVideoProbeCandidate = video.isProbeCandidate,
+                    transcribesVideoAudioSeparately = hasLemonadeGemma4AudioProjector(model),
+                ))
+            } else {
+                models.add(ModelInfo(name = id, contextWindow = model.optInt("context_length").takeIf { it > 0 }))
+            }
         }
     }
     return models
 }
+
+private fun parseLemonadeModelCapabilities(
+    model: JSONObject,
+    video: LemonadeVideoMetadata,
+): ModelInputCapabilities {
+    val labels = model.optStringSet("labels")
+    val missingProjector = video.missingRequiredProjector
+    val vision = labels?.contains("vision")
+    val declaredAudio = model.optJSONObject("modalities")?.opt("audio") as? Boolean
+    val inputs = model.optJSONObject("architecture")?.optStringSet("input_modalities")
+    val audio = declaredAudio ?: inputs?.contains("audio") ?: when {
+        labels?.contains("chat-transcription") == true -> true
+        hasLemonadeGemma4AudioProjector(model) -> true
+        else -> labels?.let { false }
+    }
+    return ModelInputCapabilities(
+        text = labels?.contains("chat"),
+        image = vision?.let { it && !missingProjector },
+        audio = audio?.let { it && !missingProjector },
+        video = video.support,
+        tools = labels?.contains("tool-calling"),
+        reasons = buildMap {
+            if (vision == true && missingProjector) put(ModelCapability.IMAGE, "サーバーに画像用ファイル（mmproj）がありません")
+            if (audio == true && missingProjector) put(ModelCapability.AUDIO, "サーバーに音声用ファイル（mmproj）がありません")
+            video.unavailableReason?.let { put(ModelCapability.VIDEO, it) }
+        },
+    )
+}
+
+private fun hasLemonadeGemma4AudioProjector(model: JSONObject): Boolean {
+    // Lemonade omits its audio label for this Gemma 4 12B registration, although
+    // llama.cpp exposes audio input with this projector. Aliases share the checkpoint.
+    val checkpoints = model.optJSONObject("checkpoints") ?: return false
+    val modelRepo = "unsloth/gemma-4-12b-it-GGUF"
+    return model.optString("recipe") == "llamacpp" &&
+        checkpoints.optString("main").startsWith("$modelRepo:", ignoreCase = true) &&
+        checkpoints.optString("mmproj").equals("$modelRepo:mmproj-F16.gguf", ignoreCase = true)
+}
+
+internal fun parseOllamaModelCapabilities(response: String): ModelInputCapabilities {
+    val capabilities = JSONObject(response).optStringSet("capabilities") ?: return ModelInputCapabilities()
+    return ModelInputCapabilities(
+        text = "completion" in capabilities,
+        image = "vision" in capabilities,
+        audio = "audio" in capabilities,
+        tools = "tools" in capabilities,
+    )
+}
+
+private fun JSONObject.optStringSet(name: String): Set<String>? =
+    optJSONArray(name)?.let { values ->
+        (0 until values.length()).mapNotNull { index -> values.opt(index) as? String }.toSet()
+    }?.takeIf { it.isNotEmpty() }
 
 internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleStreamChunk? {
     val trimmed = line.trim()
@@ -80,6 +251,9 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
     }
 
     val json = JSONObject(payload)
+    json.optJSONObject("error")?.optNullableStringCompat("message")?.let { throw IOException(it) }
+    // Strata publishes server-side MCP progress as its own event with an empty delta.
+    if (json.optJSONObject("strata_mcp") != null) return null
     val choice = json.optJSONArray("choices")?.optJSONObject(0)
     val delta = choice?.optJSONObject("delta")
     val finishReason = choice?.optNullableStringCompat("finish_reason")
@@ -89,6 +263,7 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
         done = finishReason != null,
         finishReason = finishReason,
         model = json.optNullableStringCompat("model"),
+        toolCalls = delta?.optJSONArray("tool_calls"),
     )
 }
 
@@ -100,14 +275,15 @@ private fun normalizeOpenAiCompatibleBaseUrl(rawBaseUrl: String, provider: Remot
         "http://$trimmed"
     }
     val withVersionPath = when {
-        provider == RemoteProvider.LEMONADE && !withScheme.endsWith("/api/v1") -> "$withScheme/api/v1"
+        provider == RemoteProvider.LM_STUDIO && withScheme.endsWith("/api/v1") ->
+            "${withScheme.removeSuffix("/api/v1")}/v1"
         withScheme.endsWith("/v1") || withScheme.endsWith("/api/v1") -> withScheme
+        provider == RemoteProvider.LEMONADE -> "$withScheme/api/v1"
         else -> "$withScheme/v1"
     }
     return "$withVersionPath/"
 }
 
-// Whitespace-only deltas carry word boundaries and code indentation.
 private fun JSONObject.optNullableStreamText(name: String): String? =
     if (has(name) && !isNull(name)) optString(name).takeIf { it.isNotEmpty() } else null
 

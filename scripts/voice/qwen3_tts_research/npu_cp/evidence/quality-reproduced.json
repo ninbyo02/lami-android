@@ -1,0 +1,136 @@
+{
+  "positions": 96,
+  "frame_ids": [
+    32,
+    34,
+    36,
+    38,
+    40,
+    48
+  ],
+  "first_step_ms": 3.3626,
+  "forced": {
+    "hidden": {
+      "max_abs": 5.293632507324219,
+      "relative_l2_median": 0.015957538038492203,
+      "relative_l2_max": 0.08173241466283798,
+      "min_cosine": 0.9966966509819031,
+      "zero_candidate_rows": 0
+    },
+    "keys": {
+      "max_abs": 0.48485231399536133,
+      "relative_l2_median": 0.004592388868331909,
+      "relative_l2_max": 0.0117698535323143,
+      "min_cosine": 0.9999307990074158,
+      "zero_candidate_rows": 0
+    },
+    "values": {
+      "max_abs": 0.128645658493042,
+      "relative_l2_median": 0.01581602543592453,
+      "relative_l2_max": 0.02880345843732357,
+      "min_cosine": 0.9995867609977722,
+      "zero_candidate_rows": 0
+    },
+    "sampled_codes_match": 64,
+    "samples": 90,
+    "match_by_frame": [
+      11,
+      15,
+      9,
+      9,
+      11,
+      9
+    ],
+    "match_by_head": [
+      6,
+      6,
+      4,
+      3,
+      4,
+      5,
+      4,
+      5,
+      5,
+      3,
+      6,
+      3,
+      3,
+      4,
+      3
+    ],
+    "graph_ms": {
+      "median": 2.813075,
+      "p95": 3.674845
+    },
+    "step_ms": {
+      "median": 2.827655,
+      "p95": 3.711865
+    },
+    "frame_body_ms": {
+      "median": 48.56634,
+      "p95": 50.33358
+    }
+  },
+  "stateful": {
+    "hidden": {
+      "max_abs": 7.758184432983398,
+      "relative_l2_median": 0.018873408436775208,
+      "relative_l2_max": 0.12142037600278854,
+      "min_cosine": 0.9927657842636108,
+      "zero_candidate_rows": 0
+    },
+    "keys": {
+      "max_abs": 0.3727684020996094,
+      "relative_l2_median": 0.004343589302152395,
+      "relative_l2_max": 0.00950796902179718,
+      "min_cosine": 0.999954879283905,
+      "zero_candidate_rows": 0
+    },
+    "values": {
+      "max_abs": 0.1317439079284668,
+      "relative_l2_median": 0.01537031214684248,
+      "relative_l2_max": 0.02686881832778454,
+      "min_cosine": 0.9996397495269775,
+      "zero_candidate_rows": 0
+    },
+    "sampled_codes_match": 67,
+    "samples": 90,
+    "match_by_frame": [
+      13,
+      15,
+      10,
+      10,
+      9,
+      10
+    ],
+    "match_by_head": [
+      6,
+      6,
+      4,
+      5,
+      4,
+      5,
+      4,
+      5,
+      5,
+      5,
+      5,
+      1,
+      6,
+      4,
+      2
+    ],
+    "graph_ms": {
+      "median": 2.7858549999999997,
+      "p95": 3.5960025
+    },
+    "step_ms": {
+      "median": 2.79922,
+      "p95": 3.6098825
+    },
+    "frame_body_ms": {
+      "median": 47.34258,
+      "p95": 48.8789
+    }
+  }
+}

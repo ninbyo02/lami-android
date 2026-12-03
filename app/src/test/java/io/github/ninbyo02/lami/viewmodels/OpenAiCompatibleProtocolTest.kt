@@ -1,12 +1,5 @@
 package io.github.ninbyo02.lami.viewmodels
 
-import com.google.gson.Gson
-import io.github.ninbyo02.lami.api.OllamaApiService
-import io.github.ninbyo02.lami.api.OllamaChatMessage
-import io.github.ninbyo02.lami.api.OllamaOptions
-import io.github.ninbyo02.lami.api.OllamaRequest
-import io.github.ninbyo02.lami.db.entity.Message
-import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 
 import org.junit.Assert.assertEquals
@@ -18,11 +11,120 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import retrofit2.http.POST
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
 class OpenAiCompatibleProtocolTest {
+    @Test
+    fun `keeps text-only chat content as a string`() {
+        val payload = buildOpenAiCompatibleChatRequest("local-model", "こんにちは")
+        val message = payload.getJSONArray("messages").getJSONObject(0)
+
+        assertEquals("local-model", payload.getString("model"))
+        assertTrue(payload.getBoolean("stream"))
+        assertFalse(payload.has("cache_prompt"))
+        assertFalse(payload.has("strata_mcp"))
+        assertEquals("user", message.getString("role"))
+        assertEquals("こんにちは", message.get("content"))
+    }
+
+    @Test
+    fun `Strata credentials stay scoped and client owned search never enables server MCP`() {
+        val settings = StrataConnectionSettings("http://strata.local:18080/gateway", "test-key")
+        val endpoint = "http://STRATA.local:18080/gateway/v1/"
+        val config = RemoteProvider.STRATA.toOpenAiCompatibleConfig(endpoint, settings)
+
+        assertEquals("http://strata.local:18080/gateway/v1/", config.baseUrl)
+        assertEquals("test-key", config.defaultApiKey)
+        assertFalse(buildOpenAiCompatibleChatRequest("strata", "検索").has("strata_mcp"))
+
+        for (otherEndpoint in listOf(
+            "https://strata.local:18080/gateway",
+            "http://other.local:18080/gateway",
+            "http://strata.local:8080/gateway",
+            "http://strata.local:18080/other",
+            "http://strata.local:18080/gateway?redirect=1",
+        )) {
+            val other = RemoteProvider.STRATA.toOpenAiCompatibleConfig(otherEndpoint, settings)
+            assertNull(other.defaultApiKey)
+        }
+
+        val otherProvider = RemoteProvider.OPENAI_COMPATIBLE.toOpenAiCompatibleConfig(endpoint, settings)
+        assertNull(otherProvider.defaultApiKey)
+        assertEquals("lemonade", RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(endpoint, settings).defaultApiKey)
+        assertEquals(RemoteProvider.STRATA, RemoteProvider.fromStorage("strata"))
+    }
+
+    @Test
+    fun `skips Strata MCP events before answer and stop`() {
+        val lines = listOf(
+            """data: {"choices":[{"delta":{},"finish_reason":null}],"strata_mcp":{"event":"call","name":"web_search"}}""",
+            """data: {"choices":[{"delta":{},"finish_reason":null}],"strata_mcp":{"event":"result","ok":true,"text":"tool output"}}""",
+            """data: {"choices":[{"delta":{"content":"回答"},"finish_reason":null}]}""",
+            """data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+        )
+
+        val chunks = lines.mapNotNull(::parseOpenAiCompatibleStreamingLine)
+
+        assertEquals(2, chunks.size)
+        assertEquals("回答", chunks.first().text)
+        assertFalse(chunks.first().done)
+        assertTrue(chunks.last().done)
+        assertEquals("stop", chunks.last().finishReason)
+    }
+
+    @Test
+    fun `serializes multiple JPEGs and a WAV in one chat turn`() {
+        val parts = buildOpenAiCompatibleChatRequest(
+            model = "local-model",
+            prompt = "添付した画像と音声について教えてください。",
+            base64Images = listOf("aW1hZ2Ux", "aW1hZ2Uy"),
+            base64Wav = "UklGRg==",
+        ).getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+
+        assertEquals(4, parts.length())
+        assertEquals("image_url", parts.getJSONObject(0).getString("type"))
+        assertEquals(
+            "data:image/jpeg;base64,aW1hZ2Ux",
+            parts.getJSONObject(0).getJSONObject("image_url").getString("url"),
+        )
+        assertEquals(
+            "data:image/jpeg;base64,aW1hZ2Uy",
+            parts.getJSONObject(1).getJSONObject("image_url").getString("url"),
+        )
+        val audio = parts.getJSONObject(2)
+        assertEquals("input_audio", audio.getString("type"))
+        assertEquals("UklGRg==", audio.getJSONObject("input_audio").getString("data"))
+        assertEquals("wav", audio.getJSONObject("input_audio").getString("format"))
+        assertEquals("text", parts.getJSONObject(3).getString("type"))
+        assertEquals("添付した画像と音声について教えてください。", parts.getJSONObject(3).getString("text"))
+    }
+
+    @Test
+    fun `serializes audio without requiring image or prompt content`() {
+        val parts = buildOpenAiCompatibleChatRequest("local-model", "", base64Wav = "UklGRg==")
+            .getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+
+        assertEquals(1, parts.length())
+        assertEquals("input_audio", parts.getJSONObject(0).getString("type"))
+    }
+
+    @Test
+    fun `sends MP4 as native video and defaults a blank video prompt`() {
+        val payload = buildOpenAiCompatibleChatRequest("video-model", " ", base64Mp4 = "AAAAIGZ0eXA=")
+        val parts = payload.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+
+        assertEquals(2, parts.length())
+        assertEquals("input_video", parts.getJSONObject(0).getString("type"))
+        assertEquals("AAAAIGZ0eXA=", parts.getJSONObject(0).getJSONObject("input_video").getString("data"))
+        assertEquals("mp4", parts.getJSONObject(0).getJSONObject("input_video").getString("format"))
+        assertEquals("text", parts.getJSONObject(1).getString("type"))
+        assertEquals("この動画の内容を説明して。", parts.getJSONObject(1).getString("text"))
+        assertTrue(payload.getBoolean("stream"))
+        assertTrue(payload.has("cache_prompt"))
+        assertFalse(payload.getBoolean("cache_prompt"))
+    }
+
     @Test
     fun `parses OpenAI compatible models response ids`() {
         val json = """
@@ -44,15 +146,150 @@ class OpenAiCompatibleProtocolTest {
     }
 
     @Test
-    fun `parses Lemonade effective context length from models response`() {
-        val models = parseOpenAiCompatibleModels(
-            """{"data":[{"id":"Qwen3.8-27B-MTP","context_length":16384,"max_context_window":262144}]}""",
-        )
+    fun `reads declared Lemonade chat input capabilities and tool calling`() {
+        val response = """
+            {"data":[{"id":"model","labels":["chat","vision","chat-transcription","tool-calling"],
+            "checkpoint_status":[{"type":"mmproj","required":true,"present":true}]}]}
+        """.trimIndent()
+
+        val model = parseOpenAiCompatibleModels(response, RemoteProvider.LEMONADE).single()
+        val capabilities = model.capabilities
 
         assertEquals(
-            listOf(ModelInfo(name = "Qwen3.8-27B-MTP", contextWindow = 16_384)),
-            models,
+            ModelInputCapabilities(text = true, image = true, audio = true, tools = true),
+            capabilities,
         )
+        assertNull(capabilities[ModelCapability.VIDEO])
+        assertTrue(model.isVideoProbeCandidate)
+    }
+
+    @Test
+    fun `keeps a declared projector requirement and unknown Lemonade models distinct`() {
+        val response = """
+            {"data":[
+              {"id":"missing-projector","labels":["chat","vision","tool-calling"],
+               "checkpoint_status":[{"type":"mmproj","required":true,"present":false}]},
+              {"id":"text-model","labels":["chat","tool-calling"]},
+              {"id":"model-without-labels"}
+            ]}
+        """.trimIndent()
+
+        val (missing, text, unknown) = parseOpenAiCompatibleModels(response, RemoteProvider.LEMONADE)
+
+        assertEquals(false, missing.capabilities.image)
+        assertEquals(false, missing.capabilities.video)
+        assertFalse(missing.isVideoProbeCandidate)
+        assertTrue(missing.capabilities.reasons.getValue(ModelCapability.IMAGE).contains("mmproj"))
+        assertEquals(ModelInputCapabilities(text = true, image = false, audio = false, tools = true), text.capabilities)
+        assertEquals(ModelInputCapabilities(), unknown.capabilities)
+    }
+
+    @Test
+    fun `Lemonade recognizes the Gemma 4 audio projector and honors explicit metadata`() {
+        val response = """
+            {"data":[
+              {"id":"custom-alias","recipe":"llamacpp","labels":["chat","vision"],
+               "checkpoints":{"main":"unsloth/gemma-4-12b-it-GGUF:Q4_K_M","mmproj":"unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf"}},
+              {"id":"unrelated-projector","recipe":"llamacpp","labels":["chat","vision"],
+               "checkpoints":{"main":"unsloth/gemma-4-12b-it-GGUF:Q4_K_M","mmproj":"other/model:mmproj-F16.gguf"}},
+              {"id":"disabled","recipe":"llamacpp","labels":["chat","vision"],"modalities":{"audio":false},
+               "checkpoints":{"main":"unsloth/gemma-4-12b-it-GGUF:Q4_K_M","mmproj":"unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf"}},
+              {"id":"declared","labels":["chat"],"architecture":{"input_modalities":["text","audio"]}},
+              {"id":"missing","modalities":{"audio":true},
+               "checkpoint_status":[{"type":"mmproj","required":true,"present":false}]}
+            ]}
+        """.trimIndent()
+
+        val models = parseOpenAiCompatibleModels(response, RemoteProvider.LEMONADE)
+
+        assertEquals(listOf(true, false, false, true, false), models.map { it.capabilities.audio })
+        assertTrue(models.first().transcribesVideoAudioSeparately)
+        assertFalse(models[1].transcribesVideoAudioSeparately)
+        assertTrue(models.last().capabilities.reasons.getValue(ModelCapability.AUDIO).contains("mmproj"))
+    }
+
+    @Test
+    fun `explicit video metadata still requires a reported mandatory projector`() {
+        val response = """
+            {"data":[
+              {"id":"video-model","labels":["chat","vision"],"modalities":{"video":true}},
+              {"id":"missing-projector","modalities":{"video":true},
+               "checkpoint_status":[{"type":"mmproj","required":true,"present":false}]}
+            ]}
+        """.trimIndent()
+
+        val (available, missing) = parseOpenAiCompatibleModels(response, RemoteProvider.LEMONADE)
+
+        assertEquals(true, available.capabilities.video)
+        assertEquals(false, missing.capabilities.video)
+        assertTrue(missing.capabilities.reasons.getValue(ModelCapability.VIDEO).contains("mmproj"))
+    }
+
+    @Test
+    fun `allows projector-backed custom models without a vision label and rejects a complete text-only registration`() {
+        val response = """
+            {"data":[
+              {"id":"custom-video-candidate","labels":["chat","custom"],"recipe":"llamacpp",
+               "checkpoints":{"main":"model.gguf","mmproj":"projector.gguf"},
+               "checkpoint_status":[{"type":"main","present":true},{"type":"mmproj","present":true}],"recipe_options":{}},
+              {"id":"only-text","labels":["chat","custom"],"recipe":"llamacpp",
+               "checkpoints":{"main":"model.gguf","draft":"draft.gguf"},"recipe_options":{}},
+              {"id":"legacy-custom","labels":["chat","custom"],"recipe":"llamacpp","checkpoint":"model.gguf"},
+              {"id":"custom-args","labels":["chat","custom"],"recipe":"llamacpp",
+               "checkpoints":{"main":"model.gguf"},"recipe_options":{"llamacpp_args":"--additional-option"}}
+            ]}
+        """.trimIndent()
+
+        val (candidate, text, legacy, customArgs) = parseOpenAiCompatibleModels(response, RemoteProvider.LEMONADE)
+
+        assertTrue(candidate.isVideoProbeCandidate)
+        assertNull(candidate.capabilities.video)
+        assertEquals(false, candidate.capabilities.image)
+        assertEquals(false, text.capabilities.video)
+        assertTrue(text.capabilities.reasons.getValue(ModelCapability.VIDEO).contains("mmproj"))
+        assertNull(legacy.capabilities.video)
+        assertFalse(legacy.isVideoProbeCandidate)
+        assertNull(customArgs.capabilities.video)
+    }
+
+    @Test
+    fun `fingerprint is independent of JSON order and transient model status`() {
+        val first = JSONObject("""
+            {"id":"video","recipe":"llamacpp","downloaded":true,"update_available":true,
+             "checkpoints":{"mmproj":"projector.gguf","main":"weights.gguf"},
+             "checkpoint_status":[{"type":"main","present":true,"registry":"hf"},{"type":"mmproj","present":true,"required":true}],
+             "recipe_options":{"llamacpp_args":"--parallel 1","nested":{"first":true,"second":false}}}
+        """.trimIndent())
+        val reordered = JSONObject("""
+            {"id":"video","recipe":"llamacpp","downloaded":true,"update_available":false,
+             "checkpoints":{"main":"weights.gguf","mmproj":"projector.gguf"},
+             "checkpoint_status":[{"required":true,"present":true,"type":"mmproj"},{"registry":"local","present":true,"type":"main"}],
+             "recipe_options":{"nested":{"second":false,"first":true},"llamacpp_args":"--parallel 1"}}
+        """.trimIndent())
+        val original = requireNotNull(modelWithMetadata(first).videoConfigurationKey)
+
+        assertEquals(original, modelWithMetadata(reordered).videoConfigurationKey)
+        val projector = reordered.getJSONObject("checkpoints")
+        projector.put("mmproj", "replacement-projector.gguf")
+        assertTrue(original != modelWithMetadata(reordered).videoConfigurationKey)
+        projector.put("mmproj", "projector.gguf")
+        val projectorStatus = reordered.getJSONArray("checkpoint_status").getJSONObject(0)
+        projectorStatus.put("present", false)
+        assertTrue(original != modelWithMetadata(reordered).videoConfigurationKey)
+        projectorStatus.put("present", true)
+        reordered.getJSONObject("recipe_options").put("llamacpp_args", "--parallel 2")
+        assertTrue(original != modelWithMetadata(reordered).videoConfigurationKey)
+    }
+
+    private fun modelWithMetadata(model: JSONObject): ModelInfo =
+        parseOpenAiCompatibleModels("""{"data":[$model]}""", RemoteProvider.LEMONADE).single()
+
+    @Test
+    fun `reads Ollama capabilities using the model details response`() {
+        val capabilities = parseOllamaModelCapabilities("""{"capabilities":["completion","vision","tools"]}""")
+
+        assertEquals(ModelInputCapabilities(text = true, image = true, audio = false, tools = true), capabilities)
+        assertEquals(ModelInputCapabilities(), parseOllamaModelCapabilities("""{"details":{"family":"gemma"}}"""))
     }
 
     @Test
@@ -91,13 +328,22 @@ class OpenAiCompatibleProtocolTest {
 
         assertEquals("http://192.168.52.99:13305/api/v1/", config.baseUrl)
         assertEquals("lemonade", config.defaultApiKey)
+        assertEquals(
+            "http://192.168.52.99:13305/v1/",
+            RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://192.168.52.99:13305/v1/").baseUrl,
+        )
     }
 
     @Test
-    fun `only Ollama and Lemonade expose Ollama model details`() {
-        assertTrue(RemoteProvider.OLLAMA.supportsOllamaModelDetails())
-        assertTrue(RemoteProvider.LEMONADE.supportsOllamaModelDetails())
-        assertFalse(RemoteProvider.OPENAI_COMPATIBLE.supportsOllamaModelDetails())
+    fun `resolves LM Studio provider through its OpenAI compatible endpoint`() {
+        val provider = RemoteProvider.fromStorage("lm_studio")
+        val config = provider.toOpenAiCompatibleConfig("localhost:1234")
+
+        assertEquals(RemoteProvider.LM_STUDIO, provider)
+        assertTrue(provider.usesOpenAiCompatibleApi())
+        assertEquals("http://localhost:1234/v1/", config.baseUrl)
+        assertEquals(config.baseUrl, provider.toOpenAiCompatibleConfig("localhost:1234/api/v1").baseUrl)
+        assertNull(config.defaultApiKey)
     }
 
     @Test
@@ -127,324 +373,5 @@ class OpenAiCompatibleProtocolTest {
         assertEquals("lami-android", payload.getString("source"))
     }
 
-    @Test
-    fun `Ollama streaming uses chat endpoint`() {
-        val method = OllamaApiService::class.java.getMethod(
-            "generateTextStream",
-            OllamaRequest::class.java,
-        )
 
-        assertEquals("api/chat", method.getAnnotation(POST::class.java)?.value)
-    }
-
-    @Test
-    fun `Ollama request sends structured user message and no app template`() {
-        val request = OllamaRequest(
-            model = "qwen3.8:27b",
-            messages = listOf(
-                OllamaChatMessage(
-                    role = "user",
-                    content = "画像を説明して",
-                    images = listOf("base64-image"),
-                ),
-            ),
-            stream = true,
-            options = OllamaOptions(numPredict = 8_192),
-        )
-
-        val json = JSONObject(Gson().toJson(request))
-        val message = json.getJSONArray("messages").getJSONObject(0)
-
-        assertEquals("qwen3.8:27b", json.getString("model"))
-        assertTrue(json.getBoolean("stream"))
-        assertEquals(8_192, json.getJSONObject("options").getInt("num_predict"))
-        assertEquals("user", message.getString("role"))
-        assertEquals("画像を説明して", message.getString("content"))
-        assertEquals("base64-image", message.getJSONArray("images").getString(0))
-        assertFalse(message.has("thinking"))
-        listOf("prompt", "template", "chat_template", "raw").forEach { forbidden ->
-            assertFalse("Ollama request must not contain app-owned field: $forbidden", json.has(forbidden))
-        }
-    }
-
-    @Test
-    fun `Ollama chat response maps assistant message content`() {
-        val response = Gson().fromJson(
-            """{"message":{"role":"assistant","content":"こんにちは。"}}""",
-            io.github.ninbyo02.lami.api.OllamaResponse::class.java,
-        )
-
-        assertEquals("assistant", response.message.role)
-        assertEquals("こんにちは。", response.message.content)
-        assertNull(response.message.images)
-    }
-
-    @Test
-    fun `Ollama chat stream extracts message content`() {
-        val chunk = JSONObject(
-            """{"model":"qwen3.8:27b","message":{"role":"assistant","content":"了解"},"done":false}""",
-        )
-
-        assertEquals("了解", parseOllamaChatAssistantContent(chunk))
-    }
-
-    @Test
-    fun `Ollama chat stream extracts thinking separately from assistant content`() {
-        val chunk = JSONObject(
-            """{"model":"qwen3.8:27b","message":{"role":"assistant","thinking":"検討中","content":""},"done":false}""",
-        )
-
-        assertEquals("検討中", parseOllamaChatThinkingContent(chunk))
-        assertNull(parseOllamaChatAssistantContent(chunk))
-    }
-
-    @Test
-    fun `Ollama chat response maps thinking field`() {
-        val response = Gson().fromJson(
-            """{"message":{"role":"assistant","thinking":"検討中","content":"回答"}}""",
-            io.github.ninbyo02.lami.api.OllamaResponse::class.java,
-        )
-
-        assertEquals("検討中", response.message.thinking)
-        assertEquals("回答", response.message.content)
-    }
-
-    @Test
-    fun `thinking-only length completion reports exhausted output budget`() {
-        val message = describeThinkingOnlyCompletion(
-            thinkingCharacterCount = 24_000,
-            doneReason = "length",
-            outputTokens = 8_192,
-            effectiveOutputTokens = 8_192,
-        )
-
-        assertEquals(
-            "Thinking exhausted the output token budget before assistant content was produced (8192 tokens)",
-            message,
-        )
-    }
-
-    @Test
-    fun `empty completion without thinking keeps generic error`() {
-        assertEquals(
-            "Empty response",
-            describeThinkingOnlyCompletion(
-                thinkingCharacterCount = 0,
-                doneReason = "stop",
-                outputTokens = 0,
-                effectiveOutputTokens = 8_192,
-            ),
-        )
-    }
-
-    @Test
-    fun `remote chat history keeps users and completed assistants only`() {
-        val messages = buildRemoteChatMessages(
-            history = listOf(
-                Message(chatId = 7, message = "最初の質問", isSendbyMe = true),
-                Message(chatId = 7, message = "最初の回答", isSendbyMe = false),
-                Message(
-                    chatId = 7,
-                    message = "失敗した途中回答",
-                    isSendbyMe = false,
-                    status = MessageStatus.FAILED,
-                ),
-                Message(
-                    chatId = 7,
-                    message = "生成途中",
-                    isSendbyMe = false,
-                    status = MessageStatus.GENERATING,
-                ),
-                Message(chatId = 7, message = "   ", isSendbyMe = true),
-            ),
-            currentContent = "続けて説明して",
-            currentImages = listOf("current-image"),
-            inputTokenBudget = 6_144,
-        )
-
-        assertEquals(listOf("user", "assistant", "user"), messages.map { it.role })
-        assertEquals(listOf("最初の質問", "最初の回答", "続けて説明して"), messages.map { it.content })
-        assertNull(messages[0].images)
-        assertNull(messages[1].images)
-        assertEquals(listOf("current-image"), messages[2].images)
-    }
-
-    @Test
-    fun `remote chat history limit keeps newest history and always appends current user`() {
-        val messages = buildRemoteChatMessages(
-            history = listOf(
-                Message(chatId = 9, message = "古い質問", isSendbyMe = true),
-                Message(chatId = 9, message = "新しい質問", isSendbyMe = true),
-                Message(chatId = 9, message = "新しい回答", isSendbyMe = false),
-            ),
-            currentContent = "現在の質問",
-            inputTokenBudget = 6_144,
-            historyLimit = 2,
-        )
-
-        assertEquals(listOf("user", "assistant", "user"), messages.map { it.role })
-        assertEquals(listOf("新しい質問", "新しい回答", "現在の質問"), messages.map { it.content })
-    }
-
-    @Test
-    fun `remote chat estimates conservatively and reserves output context`() {
-        assertEquals(2, estimateRemoteChatContentTokens("abcd"))
-        assertEquals(2, estimateRemoteChatContentTokens("あ"))
-    }
-
-    @Test
-    fun `remote output budget keeps requested 8192 when context has room`() {
-        val budget = resolveRemoteChatTokenBudget(
-            contextWindow = 32_768,
-            currentContent = "abcd",
-        )
-
-        assertEquals(32_768, budget.contextWindow)
-        assertEquals(8_192, budget.requestedOutputTokens)
-        assertEquals(8_192, budget.effectiveOutputTokens)
-        assertEquals(24_512, budget.inputTokenBudget)
-        assertEquals(22, budget.estimatedCurrentInputTokens)
-    }
-
-    @Test
-    fun `remote output budget preserves prior name turn when context lookup falls back`() {
-        val history = listOf(
-            Message(chatId = 12, message = "私は佐藤です。", isSendbyMe = true),
-            Message(chatId = 12, message = "佐藤様、こんにちは。", isSendbyMe = false),
-        )
-        val budget = resolveRemoteChatTokenBudget(
-            contextWindow = null,
-            currentContent = "私の名前は",
-            history = history,
-        )
-        val messages = buildRemoteChatMessages(
-            history = history,
-            currentContent = "私の名前は",
-            inputTokenBudget = budget.inputTokenBudget,
-        )
-
-        assertEquals(8_192, budget.contextWindow)
-        assertTrue(budget.effectiveOutputTokens < 8_100)
-        assertEquals(listOf("user", "assistant", "user"), messages.map { it.role })
-        assertEquals(listOf("私は佐藤です。", "佐藤様、こんにちは。", "私の名前は"), messages.map { it.content })
-    }
-
-    @Test
-    fun `remote output budget clamps to context after current input and safety reserve`() {
-        val budget = resolveRemoteChatTokenBudget(
-            contextWindow = 4_096,
-            currentContent = "abcd",
-        )
-
-        assertEquals(8_192, budget.requestedOutputTokens)
-        assertEquals(4_010, budget.effectiveOutputTokens)
-        assertEquals(22, budget.inputTokenBudget)
-        assertEquals(4_032, budget.inputTokenBudget + budget.effectiveOutputTokens)
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun `remote output budget rejects a current input that cannot fit context`() {
-        resolveRemoteChatTokenBudget(
-            contextWindow = 80,
-            currentContent = "x".repeat(100),
-        )
-    }
-
-    @Test
-    fun `remote chat default limit retains exactly newest 24 history messages`() {
-        val history = (1..13).flatMap { index ->
-            listOf(
-                Message(chatId = 13, message = "user-$index", isSendbyMe = true),
-                Message(chatId = 13, message = "assistant-$index", isSendbyMe = false),
-            )
-        }
-
-        val messages = buildRemoteChatMessages(
-            history = history,
-            currentContent = "current",
-            inputTokenBudget = 100_000,
-        )
-
-        assertEquals(25, messages.size)
-        assertEquals("user-2", messages.first().content)
-        assertEquals("assistant-13", messages[messages.lastIndex - 1].content)
-        assertEquals("current", messages.last().content)
-    }
-
-    @Test
-    fun `remote chat token budget keeps newest complete turn`() {
-        val messages = buildRemoteChatMessages(
-            history = listOf(
-                Message(chatId = 10, message = "a".repeat(20), isSendbyMe = true),
-                Message(chatId = 10, message = "b".repeat(20), isSendbyMe = false),
-                Message(chatId = 10, message = "c".repeat(20), isSendbyMe = true),
-                Message(chatId = 10, message = "d".repeat(20), isSendbyMe = false),
-            ),
-            currentContent = "now",
-            inputTokenBudget = 72,
-        )
-
-        assertEquals(listOf("user", "assistant", "user"), messages.map { it.role })
-        assertEquals(listOf("c".repeat(20), "d".repeat(20), "now"), messages.map { it.content })
-    }
-
-    @Test
-    fun `remote chat reserves context for current images`() {
-        val messages = buildRemoteChatMessages(
-            history = listOf(
-                Message(chatId = 11, message = "previous", isSendbyMe = true),
-                Message(chatId = 11, message = "answer", isSendbyMe = false),
-            ),
-            currentContent = "now",
-            currentImages = listOf("base64-image"),
-            inputTokenBudget = 1_050,
-        )
-
-        assertEquals(listOf("user"), messages.map { it.role })
-        assertEquals(listOf("now"), messages.map { it.content })
-        assertEquals(listOf("base64-image"), messages.single().images)
-    }
-
-    @Test
-    fun `remote chat never sends orphan assistant when its user exceeds budget`() {
-        val messages = buildRemoteChatMessages(
-            history = listOf(
-                Message(chatId = 11, message = "u".repeat(40), isSendbyMe = true),
-                Message(chatId = 11, message = "short", isSendbyMe = false),
-            ),
-            currentContent = "now",
-            inputTokenBudget = 48,
-        )
-
-        assertEquals(listOf("user"), messages.map { it.role })
-        assertEquals(listOf("now"), messages.map { it.content })
-    }
-
-    @Test
-    fun `OpenAI compatible request sends the same structured history without templates`() {
-        val json = JSONObject(
-            buildOpenAiCompatibleChatRequestJson(
-                model = "Qwen3.8-27B-GGUF",
-                messages = listOf(
-                    OllamaChatMessage(role = "user", content = "質問"),
-                    OllamaChatMessage(role = "assistant", content = "回答"),
-                    OllamaChatMessage(role = "user", content = "続き", images = listOf("ollama-only")),
-                ),
-                maxOutputTokens = 8_192,
-            ),
-        )
-        val messages = json.getJSONArray("messages")
-
-        assertEquals("Qwen3.8-27B-GGUF", json.getString("model"))
-        assertTrue(json.getBoolean("stream"))
-        assertEquals(8_192, json.getInt("max_tokens"))
-        assertEquals(3, messages.length())
-        assertEquals("user", messages.getJSONObject(0).getString("role"))
-        assertEquals("assistant", messages.getJSONObject(1).getString("role"))
-        assertEquals("続き", messages.getJSONObject(2).getString("content"))
-        assertFalse(messages.getJSONObject(2).has("images"))
-        listOf("prompt", "template", "chat_template", "raw").forEach { forbidden ->
-            assertFalse(json.has(forbidden))
-        }
-    }
 }

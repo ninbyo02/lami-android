@@ -21,14 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.SystemClock
 
-/** A resident PCM session. Implementations must finish cancellation before returning. */
-internal interface LamiResidentPcmSession {
-    suspend fun prewarm() = Unit
-    suspend fun synthesize(text: String): FloatArray
-    suspend fun stream(text: String, emit: suspend (FloatArray) -> Unit) { emit(synthesize(text)) }
-    fun cancel() = Unit
-    suspend fun close()
-}
+
 
 /** Sentence synthesis overlaps playback through the existing bounded LAMI pipeline. */
 internal class LamiNeuralPcmVoiceEngine(

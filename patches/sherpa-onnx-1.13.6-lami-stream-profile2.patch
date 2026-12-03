@@ -1,0 +1,305 @@
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
+@@ -10,9 +10,11 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cinttypes>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstring>
+ #include <limits>
+ #include <numeric>
+@@ -26,13 +28,14 @@
+ #if __ANDROID_API__ >= 9
+ #include "android/asset_manager.h"
+ #include "android/asset_manager_jni.h"
++#include "android/log.h"
+ 
+ // Capability handshake: upstream 1.13.6 silently ignores unknown extra options.
+ // The application must verify this before claiming intra-sentence streaming.
+ extern "C" JNIEXPORT jint JNICALL
+ Java_io_github_ninbyo02_lami_tts_LamiSupertonicStreamingRuntime_version(
+     JNIEnv *, jobject) {
+-  return 1;
++  return 2;
+ }
+ #endif
+ 
+@@ -54,6 +57,19 @@
+ 
+ // Maximum latent length to prevent excessive memory allocation and OOM.
+ constexpr int32_t kMaxLatentLen = 10000;
++
++struct StageProfile {
++  using Clock = std::chrono::steady_clock;
++  bool enabled;
++
++  Clock::time_point Now() const {
++    return enabled ? Clock::now() : Clock::time_point{};
++  }
++
++  double Elapsed(Clock::time_point start) const {
++    return std::chrono::duration<double, std::milli>(Now() - start).count();
++  }
++};
+ 
+ constexpr std::array<std::string_view, 31> kSupertonicAvailableLangs = {
+     "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et",
+@@ -236,6 +252,8 @@
+   //     0 preserves the upstream whole-chunk decoder (default).
+   //   - "lami_vocoder_left_context": at least 24 frames for the pinned causal
+   //     Supertonic3 decoder. Its actual receptive field is 20 latent frames.
++  //   - "lami_vocoder_tail_frames": windows after the first (default: same).
++  //   - "lami_supertonic_profile": record native stage timings when set to 1.
+ 
+   if (config_.model.debug) {
+     SHERPA_ONNX_LOGE("%s", config.ToString().c_str());
+@@ -288,27 +306,29 @@
+     return {};
+   }
+   auto text_chunks = ChunkText(text_single, max_len);
+-  int32_t vocoder_chunk_frames =
+-      config.GetExtraInt("lami_vocoder_chunk_frames", 0);
+-  int32_t vocoder_left_context =
+-      config.GetExtraInt("lami_vocoder_left_context", 24);
+-  if (vocoder_chunk_frames < 0 || vocoder_chunk_frames > 256 ||
+-      (vocoder_chunk_frames > 0 &&
+-       (vocoder_left_context < 24 || vocoder_left_context > 256))) {
++  const int32_t first_frames = config.GetExtraInt("lami_vocoder_chunk_frames", 0);
++  const VocoderOptions vocoder{
++      first_frames, config.GetExtraInt("lami_vocoder_tail_frames", first_frames),
++      config.GetExtraInt("lami_vocoder_left_context", 24),
++      config.GetExtraInt("lami_supertonic_profile", 0) == 1};
++  if (vocoder.first_frames < 0 || vocoder.first_frames > 256 ||
++      (vocoder.first_frames > 0 &&
++       (vocoder.tail_frames < vocoder.first_frames ||
++        vocoder.tail_frames > 256 || vocoder.left_context < 24 ||
++        vocoder.left_context > 256))) {
+     SHERPA_ONNX_LOGE("Invalid LAMI vocoder window/context configuration");
+     return {};
+   }
+   return ProcessChunksAndConcatenate(text_chunks, lang, sid, num_steps, speed,
+-                                     silence_duration, seed, callback,
+-                                     vocoder_chunk_frames,
+-                                     vocoder_left_context);
++                                     silence_duration, seed, callback, vocoder);
+ }
+ 
+ GeneratedAudio OfflineTtsSupertonicImpl::Process(
+     const std::string &text, const std::string &lang, int64_t sid,
+     int32_t num_steps, float speed, NormalDataGenerator &gen,
+-    GeneratedAudioCallback callback, int32_t vocoder_chunk_frames,
+-    int32_t vocoder_left_context) const {
++    GeneratedAudioCallback callback, const VocoderOptions &vocoder) const {
++  const StageProfile profile{vocoder.profile};
++  const auto process_start = profile.Now();
+   const auto &cfg = model_->GetConfig();
+   StyleSliceView slice = GetStyleSliceForSid(sid);
+   const int32_t bsz = 1;
+@@ -350,9 +370,11 @@
+   Ort::Value text_mask_tensor = Ort::Value::CreateTensor<float>(
+       memory_info_, text_mask_flat.data(), text_mask_flat.size(),
+       text_mask_shape.data(), text_mask_shape.size());
++  const auto duration_start = profile.Now();
+   Ort::Value dp_output = model_->RunDurationPredictor(
+       std::move(text_ids_tensor), std::move(style_dp_tensor),
+       std::move(text_mask_tensor));
++  const double duration_ms = profile.Elapsed(duration_start);
+   auto dp_output_info = dp_output.GetTensorTypeAndShapeInfo();
+   size_t dp_element_count = dp_output_info.GetElementCount();
+   if (dp_element_count != 1) {
+@@ -373,6 +395,7 @@
+     }
+   }
+ 
++  const auto encoder_start = profile.Now();
+   Ort::Value text_enc_output = model_->RunTextEncoder(
+       Ort::Value::CreateTensor<int64_t>(memory_info_, text_ids.data(),
+                                         text_ids.size(), text_ids_shape.data(),
+@@ -383,6 +406,7 @@
+       Ort::Value::CreateTensor<float>(
+           memory_info_, text_mask_flat.data(), text_mask_flat.size(),
+           text_mask_shape.data(), text_mask_shape.size()));
++  const double encoder_ms = profile.Elapsed(encoder_start);
+   auto text_emb_info = text_enc_output.GetTensorTypeAndShapeInfo();
+   size_t text_emb_size = text_emb_info.GetElementCount();
+   if (text_emb_size == 0) {
+@@ -476,6 +500,7 @@
+       memory_info_, total_step_vec.data(), total_step_vec.size(),
+       step_shape.data(), step_shape.size());
+ 
++  const auto denoise_start = profile.Now();
+   float current_step = 0.f;
+   for (int32_t step = 0; step < num_steps; step++) {
+     current_step = static_cast<float>(step);
+@@ -503,7 +528,34 @@
+                 latent_total_size * sizeof(float));
+   }
+ 
+-  if (callback && vocoder_chunk_frames > 0) {
++  const double denoise_ms = profile.Elapsed(denoise_start);
++  const bool streaming = callback && vocoder.first_frames > 0;
++  const auto log_profile = [&](double first_vocoder_ms, double vocoder_ms,
++                               int32_t windows, int32_t decoded_frames,
++                               double first_pcm_ms, size_t samples) {
++    if (!profile.enabled) return;
++    const char *format =
++        "text_tokens=%" PRId64 " latent_frames=%d latent_channels=%d steps=%d "
++        "first_frames=%d tail_frames=%d windows=%d decoded_frames=%d samples=%zu "
++        "duration_ms=%.3f encoder_ms=%.3f denoise_ms=%.3f "
++        "first_vocoder_ms=%.3f vocoder_ms=%.3f first_pcm_ms=%.3f";
++    const int32_t first_frames = streaming ? vocoder.first_frames : 0;
++    const int32_t tail_frames = streaming ? vocoder.tail_frames : 0;
++#if __ANDROID_API__ >= 9
++    __android_log_print(ANDROID_LOG_INFO, "LamiSupertonicProfile", format,
++#else
++    std::fprintf(stderr, format,
++#endif
++                        text_seq_len, latent_len, latent_dim, num_steps,
++                        first_frames, tail_frames, windows, decoded_frames,
++                        samples, duration_ms, encoder_ms, denoise_ms,
++                        first_vocoder_ms, vocoder_ms, first_pcm_ms);
++#if !(__ANDROID_API__ >= 9)
++    std::fputc('\n', stderr);
++#endif
++  };
++
++  if (streaming) {
+     // These models expand each compressed latent frame into six 512-sample
+     // frames. All vocoder convolutions are causal, LayerNorm is per time-step,
+     // and BatchNorm uses frozen statistics. Left context therefore suffices:
+@@ -519,10 +571,16 @@
+     GeneratedAudio result;
+     result.sample_rate = cfg.ae.sample_rate;
+     result.samples.reserve(static_cast<size_t>(total_samples));
+-    for (int32_t first = 0; first < latent_len;
+-         first += vocoder_chunk_frames) {
+-      const int32_t last = std::min(first + vocoder_chunk_frames, latent_len);
+-      const int32_t window_first = std::max(0, first - vocoder_left_context);
++    int32_t windows = 0;
++    int32_t decoded_frames = 0;
++    double first_vocoder_ms = 0;
++    double vocoder_ms = 0;
++    double first_pcm_ms = 0;
++    for (int32_t first = 0; first < latent_len;) {
++      const int32_t frames =
++          first == 0 ? vocoder.first_frames : vocoder.tail_frames;
++      const int32_t last = std::min(first + frames, latent_len);
++      const int32_t window_first = std::max(0, first - vocoder.left_context);
+       const int32_t window_len = last - window_first;
+       std::vector<float> window(static_cast<size_t>(latent_dim) * window_len);
+       for (int32_t channel = 0; channel < latent_dim; ++channel) {
+@@ -535,7 +593,12 @@
+       Ort::Value window_tensor = Ort::Value::CreateTensor<float>(
+           memory_info_, window.data(), window.size(), window_shape.data(),
+           window_shape.size());
++      const auto vocoder_start = profile.Now();
+       Ort::Value window_audio = model_->RunVocoder(std::move(window_tensor));
++      const double window_ms = profile.Elapsed(vocoder_start);
++      vocoder_ms += window_ms;
++      decoded_frames += window_len;
++      ++windows;
+       const size_t actual_size =
+           window_audio.GetTensorTypeAndShapeInfo().GetElementCount();
+       const int64_t expected_size =
+@@ -552,17 +615,26 @@
+       if (available <= 0) break;
+       const float *samples = window_audio.GetTensorData<float>() + offset;
+       result.samples.insert(result.samples.end(), samples, samples + available);
++      if (first == 0) {
++        first_vocoder_ms = window_ms;
++        first_pcm_ms = profile.Elapsed(process_start);
++      }
+       // This callback runs before the next vocoder invocation, not after a
+       // complete waveform has been created and subsequently subdivided.
+       callback(samples, static_cast<int32_t>(available),
+                static_cast<float>(result.samples.size()) / total_samples);
+-    }
++      first = last;
++    }
++    log_profile(first_vocoder_ms, vocoder_ms, windows, decoded_frames,
++                first_pcm_ms, result.samples.size());
+     return result;
+   }
+   Ort::Value latent_tensor = Ort::Value::CreateTensor<float>(
+       memory_info_, xt_flat.data(), xt_flat.size(), latent_shape.data(),
+       latent_shape.size());
++  const auto vocoder_start = profile.Now();
+   Ort::Value vocoder_output = model_->RunVocoder(std::move(latent_tensor));
++  const double vocoder_ms = profile.Elapsed(vocoder_start);
+   auto wav_info = vocoder_output.GetTensorTypeAndShapeInfo();
+   auto wav_shape = wav_info.GetShape();
+   size_t wav_size = wav_info.GetElementCount();
+@@ -625,6 +697,8 @@
+                      result.samples.size(), min_abs, max_abs);
+   }
+   result.sample_rate = cfg.ae.sample_rate;
++  log_profile(vocoder_ms, vocoder_ms, 1, latent_len,
++              profile.Elapsed(process_start), result.samples.size());
+   return result;
+ }
+ 
+@@ -632,7 +706,7 @@
+     const std::vector<std::string> &text_chunks, const std::string &lang,
+     int64_t sid, int32_t num_steps, float speed, float silence_duration,
+     int32_t seed, GeneratedAudioCallback callback,
+-    int32_t vocoder_chunk_frames, int32_t vocoder_left_context) const {
++    const VocoderOptions &vocoder) const {
+   NormalDataGenerator gen(0, 1, seed);
+   GeneratedAudio result;
+   std::vector<std::vector<float>> chunk_samples;
+@@ -640,18 +714,17 @@
+   int32_t num_chunks = static_cast<int32_t>(text_chunks.size());
+   for (int32_t i = 0; i < num_chunks; ++i) {
+     GeneratedAudioCallback window_callback = nullptr;
+-    if (callback && vocoder_chunk_frames > 0) {
++    if (callback && vocoder.first_frames > 0) {
+       window_callback = [&, i](const float *samples, int32_t n, float progress) {
+         return callback(samples, n, (i + progress) / num_chunks);
+       };
+     }
+     auto chunk_result = Process(text_chunks[i], lang, sid, num_steps, speed, gen,
+-                                window_callback, vocoder_chunk_frames,
+-                                vocoder_left_context);
++                                window_callback, vocoder);
+     if (chunk_result.samples.empty()) {
+       continue;
+     }
+-    if (callback && vocoder_chunk_frames == 0) {
++    if (callback && vocoder.first_frames == 0) {
+       float progress =
+           static_cast<float>(i + 1) / static_cast<float>(num_chunks);
+       callback(chunk_result.samples.data(), chunk_result.samples.size(),
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
+@@ -44,18 +44,24 @@
+       GeneratedAudioCallback callback = nullptr) const override;
+ 
+  private:
++  struct VocoderOptions {
++    int32_t first_frames;
++    int32_t tail_frames;
++    int32_t left_context;
++    bool profile;
++  };
++
+   GeneratedAudio Process(const std::string &text, const std::string &lang,
+                          int64_t sid, int32_t num_steps, float speed,
+                          NormalDataGenerator &gen,
+                          GeneratedAudioCallback callback,
+-                         int32_t vocoder_chunk_frames,
+-                         int32_t vocoder_left_context) const;
++                         const VocoderOptions &vocoder) const;
+ 
+   GeneratedAudio ProcessChunksAndConcatenate(
+       const std::vector<std::string> &text_chunks, const std::string &lang,
+       int64_t sid, int32_t num_steps, float speed, float silence_duration,
+       int32_t seed, GeneratedAudioCallback callback,
+-      int32_t vocoder_chunk_frames, int32_t vocoder_left_context) const;
++      const VocoderOptions &vocoder) const;
+ 
+   void InitVoiceStyle(const std::vector<char> &buf);
+ 

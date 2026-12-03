@@ -38,7 +38,7 @@ object LamiNeuralChatVoiceFactory {
         if (!manifest.isFile || manifest.length() == 0L) return "Qwen3-TTSのLAMI音声モデルが未導入です。"
         return try {
             val data = JSONObject(manifest.readText())
-            LamiQwenBundleContract.validate(data)
+            LegacyQwenBundleContract.validate(data)
             val hashes = data.getJSONObject("sha256")
             require(hashes.length() > 0) { "音声モデルのファイル一覧が空です。" }
             val canonicalRoot = root.canonicalFile.toPath()

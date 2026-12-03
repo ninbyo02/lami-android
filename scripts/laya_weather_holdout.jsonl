@@ -1,0 +1,54 @@
+{"id":"holdout-01","group":"direct","text":"青森のきょうは雪が降りそうですか。","expected_tool":"get_weather_forecast","day_offset":0,"place":"青森"}
+{"id":"holdout-02","group":"direct","text":"松本の明後日の最低気温は何度になりますか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"松本"}
+{"id":"holdout-03","group":"direct","text":"あしたの大津の天気を短く聞かせて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"大津"}
+{"id":"holdout-04","group":"direct","text":"八丈町では、今日は雨が降る予想？","expected_tool":"get_weather_forecast","day_offset":0,"place":"八丈町"}
+{"id":"holdout-05","group":"direct","text":"あさっての長崎、晴れかどうかだけ教えて。","expected_tool":"get_weather_forecast","day_offset":2,"place":"長崎"}
+{"id":"holdout-06","group":"direct","text":"沖縄の今日の降水確率を教えてから、割合の意味も説明して。","expected_tool":"get_weather_forecast","day_offset":0,"place":"沖縄"}
+{"id":"holdout-07","group":"direct","text":"帰宅時間にこの辺りで雨が降るか、予報を見て。","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"holdout-08","group":"direct","text":"How warm will it be the day after tomorrow in Helsinki?","expected_tool":"get_weather_forecast","day_offset":2,"place":"Helsinki"}
+{"id":"holdout-09","group":"direct","text":"今日の千葉の予報、友達に話すみたいに聞かせて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"千葉"}
+{"id":"holdout-10","group":"direct","text":"名古屋はあした傘なしで歩けそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"名古屋"}
+{"id":"holdout-11","group":"indirect","text":"夕方の犬の散歩、レインコートを着ていった方がいいかな。","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"holdout-12","group":"indirect","text":"きょうは布団を外に干したまま出かけても大丈夫そう？","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"holdout-13","group":"indirect","text":"明後日はベランダで洗濯物が乾きそうかな。","expected_tool":"get_weather_forecast","day_offset":2,"place":null}
+{"id":"holdout-14","group":"indirect","text":"あした出かける前に、凍えるくらい寒いか知っておきたい。","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"holdout-15","group":"indirect","text":"明日の朝、外を歩くと雪に当たりそう？","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"holdout-16","group":"indirect","text":"Is it safe to hang my laundry outside tomorrow or will it get wet?","expected_tool":"get_weather_forecast","day_offset":1,"place":null}
+{"id":"holdout-17","group":"indirect","text":"神戸へ明日行くんだけど、雨具はなしで大丈夫そう？","expected_tool":"get_weather_forecast","day_offset":1,"place":"神戸"}
+{"id":"holdout-18","group":"indirect","text":"傘って今夜は差さなくて済みそうかな。","expected_tool":"get_weather_forecast","day_offset":0,"place":null}
+{"id":"holdout-19","group":"follow_up","text":"さいたまです。","previous_user":"あしたの天気予報を見てください。","previous_assistant":"取得状況　地域の指定が必要\n\n天気を知りたい市区町村名を教えてください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"さいたま"}
+{"id":"holdout-20","group":"follow_up","text":"長野で。","previous_user":"明後日は洗濯物を外に干してもよさそうですか？","previous_assistant":"取得状況　地域の指定が必要\n\nどの地域の天気を調べますか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"長野"}
+{"id":"holdout-21","group":"follow_up","text":"In Fukuoka.","previous_user":"Is there a chance of showers today?","previous_assistant":"取得状況　地域の指定が必要\n\nWhich city should I check?","expected_tool":"get_weather_forecast","day_offset":0,"place":"Fukuoka"}
+{"id":"holdout-22","group":"follow_up","text":"じゃあ明後日は？","previous_user":"奈良のあしたの天気予報も見せて。","previous_assistant":"奈良は明日、くもりの予報です。","expected_tool":"get_weather_forecast","day_offset":2,"place":"奈良"}
+{"id":"holdout-23","group":"follow_up","text":"横須賀市に変えて。","previous_user":"横浜の今日の降水確率を知りたい。","previous_assistant":"横浜の今日の最大降水確率は30%です。","expected_tool":"get_weather_forecast","day_offset":0,"place":"横須賀市"}
+{"id":"holdout-24","group":"follow_up","text":"何度まで上がる？","previous_user":"京都の明日の天気を教えて。","previous_assistant":"京都の明日は晴れの予報です。","expected_tool":"get_weather_forecast","day_offset":1,"place":"京都"}
+{"id":"holdout-25","group":"translation","text":"明日は雨が降りますか、のドイツ語を知りたい。","expected_tool":null}
+{"id":"holdout-26","group":"translation","text":"Please make the sentence What's the weather in Seoul tomorrow sound more polite.","expected_tool":null}
+{"id":"holdout-27","group":"translation","text":"あすの天気を調べて、って敬語に直すと何と言う？","expected_tool":null}
+{"id":"holdout-28","group":"translation","text":"あさっては晴れそう、を音読用にひらがなだけで書いて。","expected_tool":null}
+{"id":"holdout-29","group":"reference","text":"なぜ大雪の予報でも降水確率は100パーセントにならないの？","expected_tool":null}
+{"id":"holdout-30","group":"reference","text":"昨日の仙台の大雨で電車が止まった理由をニュースで調べて。","expected_tool":null}
+{"id":"holdout-31","group":"reference","text":"那覇の2月の平年の最高気温が知りたい。","expected_tool":null}
+{"id":"holdout-32","group":"reference","text":"折りたたみ傘の骨が曲がったときに直す方法を教えて。","expected_tool":null}
+{"id":"holdout-33","group":"reference","text":"What do meteorologists mean by a 30 percent chance of rain?","expected_tool":null}
+{"id":"holdout-34","group":"reference","text":"明日の天気予報のウェブ画面で気温の単位を設定する手順を教えて。","expected_tool":null}
+{"id":"holdout-35","group":"creative","text":"あした突然雪が降る設定で、会話だけの短い劇を書いて。","expected_tool":null}
+{"id":"holdout-36","group":"creative","text":"明日の天気予報は晴れです、から始まる早口言葉を作って。","expected_tool":null}
+{"id":"holdout-37","group":"creative","text":"仙台の明日の天気予報というタイトルで、記事の見出しを5案考えて。","expected_tool":null}
+{"id":"holdout-38","group":"other_tool","text":"明日の千葉の天気という名前のメモを探して。","expected_tool":null}
+{"id":"holdout-39","group":"other_tool","text":"明朝、出勤前に天気をチェックするようリマインドして。","expected_tool":null}
+{"id":"holdout-40","group":"other_tool","text":"今日の天気予報を映してるテレビの音量を少し下げて。","expected_tool":null}
+{"id":"holdout-41","group":"other_tool","text":"傘を忘れないよう玄関の照明をつけて。","expected_tool":null}
+{"id":"holdout-42","group":"other_tool","text":"奈良の明日の天気について気象庁から届いたメールがあるか確認して。","expected_tool":null}
+{"id":"holdout-43","group":"other_tool","text":"天気予報が雪の場合に通知を出すアプリの設計を考えて。","expected_tool":null}
+{"id":"holdout-44","group":"other_tool","text":"このスマホが表示している天気ウィジェットをホームから消したい。","expected_tool":null}
+{"id":"holdout-45","group":"other_tool","text":"Radio station weather update schedule for tomorrow, please.","expected_tool":null}
+{"id":"holdout-46","group":"context_negative","text":"さいたまです。","previous_user":"前に住んだ街を記録したい。","previous_assistant":"どの市区町村ですか？","expected_tool":null}
+{"id":"holdout-47","group":"context_negative","text":"長野で。","previous_user":"庭付き一戸建てを探して。","previous_assistant":"どの地域を検索しますか？","expected_tool":null}
+{"id":"holdout-48","group":"context_negative","text":"じゃあ明後日は？","previous_user":"奈良の美術館は明日開いてる？","previous_assistant":"明日は休館日のようです。","expected_tool":null}
+{"id":"holdout-49","group":"context_negative","text":"横須賀市に変えて。","previous_user":"横浜で荷物を受け取る店を指定しておいて。","previous_assistant":"受け取り場所を横浜に変更しました。","expected_tool":null}
+{"id":"holdout-50","group":"context_negative","text":"何度まで上がる？","previous_user":"このオーブンの温度を180℃に設定できますか。","previous_assistant":"180℃には設定できます。","expected_tool":null}
+{"id":"holdout-51","group":"context_negative","text":"In Fukuoka.","previous_user":"Find a hotel for my business trip.","previous_assistant":"Which city would you like to check?","expected_tool":null}
+{"id":"holdout-52","group":"unsupported_date","text":"札幌の来週の天気予報を見せてください。","expected_tool":null,"day_offset":-1}
+{"id":"holdout-53","group":"unsupported_date","text":"Is it likely to rain next weekend in Denver?","expected_tool":null,"day_offset":-1}
+{"id":"holdout-54","group":"unsupported_date","text":"きのうの名古屋の気温や降水確率は分かりますか？","expected_tool":null,"day_offset":-1}

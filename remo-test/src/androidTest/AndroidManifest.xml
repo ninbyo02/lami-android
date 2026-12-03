@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep AGP's runner first: its test-manifest generator overrides the first entry. -->
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="io.github.ninbyo02.remotest" />
+    <!-- Explicit, argument-guarded maintenance only; never part of the normal JUnit suite. -->
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.AcLearnedSignalUpdateMaintenance"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.AcCollectedSwingRegistrationMaintenance"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.InfraredRegistrationMaintenance"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.SonyTvRegistrationMaintenance"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.ToshibaAcRegistrationMaintenance"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.AtvConnectionDiagnostic"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+    <instrumentation
+        android:name="io.github.ninbyo02.remotest.RemoConnectionDiagnostic"
+        android:targetPackage="io.github.ninbyo02.lami"
+        android:functionalTest="false"
+        android:handleProfiling="false" />
+</manifest>

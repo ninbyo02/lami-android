@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -23,19 +24,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -47,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +73,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -76,6 +82,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -87,6 +95,9 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
+import io.github.ninbyo02.lami.infrared.RemoteUiPalette
+import io.github.ninbyo02.lami.infrared.RemoteUiStyle
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.R
@@ -108,7 +119,7 @@ import io.github.ninbyo02.lami.util.PORT_ERROR_MESSAGE
 import io.github.ninbyo02.lami.util.normalizeUrlInput
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
-import io.github.ninbyo02.lami.viewmodels.remoteProviderCandidates
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -196,11 +207,21 @@ fun Settings(
     navgationController: NavController,
     onSaved: () -> Unit = {},
     settingsBackStackEntry: NavBackStackEntry? = null,
-    onBluetoothStandby: (() -> Unit)? = null,
-    onUsbHeadset: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val remoteColors = MaterialTheme.colorScheme
+    val remotePalette = RemoteUiPalette(
+        background = remoteColors.background.toArgb(), surface = remoteColors.surface.toArgb(),
+        surfaceContainer = remoteColors.surfaceContainerHighest.toArgb(), onSurface = remoteColors.onSurface.toArgb(),
+        onSurfaceVariant = remoteColors.onSurfaceVariant.toArgb(), primary = remoteColors.primary.toArgb(),
+        onPrimary = remoteColors.onPrimary.toArgb(), primaryContainer = remoteColors.primaryContainer.toArgb(),
+        onPrimaryContainer = remoteColors.onPrimaryContainer.toArgb(), outline = remoteColors.outline.toArgb(),
+        outlineVariant = remoteColors.outlineVariant.toArgb(), error = remoteColors.error.toArgb(),
+        onError = remoteColors.onError.toArgb(), errorContainer = remoteColors.errorContainer.toArgb(),
+        onErrorContainer = remoteColors.onErrorContainer.toArgb(), isDark = remoteColors.background.luminance() < 0.5f,
+    )
     val scope = rememberCoroutineScope()
+    val voiceAuditionController = rememberVoiceAuditionController()
     val db = AppDatabase.getDatabase(context)
     val baseUrlRepository = remember { BaseUrlRepository(db.baseUrlDao()) }
     val modelPreferenceRepository = remember { ModelPreferenceRepository(db.modelPreferenceDao()) }
@@ -209,25 +230,27 @@ fun Settings(
     var connectionStatuses by remember { mutableStateOf<Map<String, ConnectionValidationResult>>(emptyMap()) }
     var duplicateUrls by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var isValidatingConnections by remember { mutableStateOf(false) }
+    var isSavingServerSettings by remember { mutableStateOf(false) }
     val settingsPreferences = remember { SettingsPreferences(context) }
-    val ttsPreviewController = rememberTtsPreviewController()
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
-    val providerBaseUrl = serverInputs.firstOrNull { it.isActive }?.url
-        ?.let { normalizeUrlForSave(normalizeUrlInput(it)) }.orEmpty()
-    val selectedRemoteProvider by remember(providerBaseUrl, settingsPreferences) {
-        settingsPreferences.remoteProviderForBaseUrlFlow(providerBaseUrl)
-    }.collectAsState(initial = settingsData.remoteProvider)
+    val strataSettings by settingsPreferences.strataConnectionSettingsFlow.collectAsState(
+        initial = StrataConnectionSettings(),
+    )
+    val strataSelectedUrl = (serverInputs.firstOrNull { it.isActive } ?: serverInputs.firstOrNull())?.url.orEmpty()
+    val savedStrataKey = strataSettings.apiKey.takeIf { strataSettings.matches(strataSelectedUrl) }.orEmpty()
+    var strataKeyDraft by remember(strataSelectedUrl, savedStrataKey) { mutableStateOf(savedStrataKey) }
     val savedLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow
         .collectAsState(initial = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP)
-    val localBaseModelDisplayName by settingsPreferences.localBaseModelDisplayNameFlow
-        .collectAsState(initial = null)
-    val localBaseModelFilePath by settingsPreferences.localBaseModelFilePathFlow
-        .collectAsState(initial = null)
-    val localGenericModelDisplayName by settingsPreferences.localGenericModelDisplayNameFlow
-        .collectAsState(initial = null)
-    val localGenericModelFilePath by settingsPreferences.localGenericModelFilePathFlow
-        .collectAsState(initial = null)
+    val localRouting by settingsPreferences.localModelRoutingSettingsFlow.collectAsState(initial = LocalModelRoutingSettings())
+    val ggufConfigured = localRouting.genieX.hasSelection
+    val isNpuLiteRtConfigured = isValidSavedLocalModelInfo(localRouting.npuModelDisplayName, localRouting.npuModelPath)
+    val isGenericLiteRtConfigured =
+        isValidSavedLocalModelInfo(localRouting.genericModelDisplayName, localRouting.genericModelPath)
+    val liteRtConfigured = localRouting.npuModelPath != null || localRouting.genericModelPath != null
+    val showGenieXBackendHelp = ggufConfigured &&
+        (!liteRtConfigured || localRouting.selectedEngine == LocalModelEngine.GENIEX)
     val ttsEnabled by settingsPreferences.ttsEnabledFlow.collectAsState(initial = true)
+    val ttsVoiceModelId by settingsPreferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val devEnableStreamingSentenceTts by settingsPreferences.devEnableStreamingSentenceTtsFlow
         .collectAsState(initial = false)
     val effectiveSentenceStreamingTtsChecked = ttsEnabled && devEnableStreamingSentenceTts
@@ -244,7 +267,7 @@ fun Settings(
         if (!popped) {
             navgationController.navigate(Routes.CHAT_ROOT) {
                 launchSingleTop = true
-                popUpTo(Routes.CHAT_ROOT) { inclusive = false }
+                popUpTo(Routes.CHAT_ROOT) { inclusive = true }
             }
         }
     }
@@ -313,6 +336,9 @@ fun Settings(
     val navBottomDp = WindowInsets.navigationBars.asPaddingValues(density).calculateBottomPadding()
     val bottomDp = (imeBottomDp - navBottomDp).coerceAtLeast(0.dp)
     val listState = rememberLazyListState()
+    val voiceAuditionVisible by remember {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "voice-model-status" } }
+    }
     val requestedLocalModelFocus = remember(settingsBackStackEntry) {
         decodeSettingsLocalModelFocus(
             settingsBackStackEntry?.arguments?.getString("localModelFocus")
@@ -347,14 +373,13 @@ fun Settings(
         }
     }
 
-    val settingsShortcutCount = 1 + listOfNotNull(onBluetoothStandby, onUsbHeadset).size
-    LaunchedEffect(settingsBackStackEntry, requestedLocalModelFocus, settingsShortcutCount) {
+    LaunchedEffect(settingsBackStackEntry, requestedLocalModelFocus) {
         val savedStateHandle = settingsBackStackEntry?.savedStateHandle
         if (requestedLocalModelFocus == null || savedStateHandle?.get<Boolean>(LocalModelFocusConsumedKey) == true) return@LaunchedEffect
         val focus = OneShotSettingsLocalModelFocus(requestedLocalModelFocus).consume() ?: return@LaunchedEffect
         savedStateHandle?.set(LocalModelFocusConsumedKey, true)
         listState.animateScrollToItem(
-            SettingsLocalModelScrollTarget.itemIndex + settingsShortcutCount,
+            SettingsLocalModelScrollTarget.itemIndex + 3,
             with(density) { SettingsLocalModelScrollTarget.scrollOffsetDp.dp.roundToPx() },
         )
         try {
@@ -435,21 +460,43 @@ fun Settings(
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            item(key = "assistant-settings") {
-                AssistantSettingsRow()
-            }
-            if (onBluetoothStandby != null) {
-                item {
+            item(key = "assistant-settings") { Card { AssistantSettingsRow() } }
+            item(key = "bluetooth-assistant-settings") { Card { BluetoothHeadsetSettingsRow() } }
+            item(key = "usb-assistant-settings") { Card { UsbHeadsetSettingsRow() } }
+            item {
+                CardSectionHeader(
+                    title = "家電リモコン",
+                    modifier = Modifier.padding(bottom = 8.dp),
+                    topPadding = 20.dp
+                )
+                Card {
                     SettingsNavRowItem(
-                        headline = "Bluetooth待機",
-                        supporting = "Pioneer SE-MS7BT",
-                        leadingIcon = Icons.Filled.Headset,
-                        onClick = onBluetoothStandby,
+                        headline = "リモコンを開く",
+                        supporting = null,
+                        leadingIcon = Icons.Filled.SettingsRemote,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        testTag = "settings-open-appliance-remotes",
+                        onClick = { context.startActivity(RemoteUiStyle.withPalette(
+                            InfraredRemotesActivity.operationIntent(context, offerChatPermission = true), remotePalette,
+                        )) }
                     )
                 }
             }
-            if (onUsbHeadset != null) {
-                item { UsbHeadsetSettingsRow(onClick = onUsbHeadset) }
+            item {
+                NatureRemoSettingsSection()
+            }
+            item {
+                Card {
+                    SettingsNavRowItem(
+                        headline = "機器の登録・学習",
+                        supporting = "リモコンやボタンを追加・編集",
+                        leadingIcon = Icons.Filled.Add,
+                        onClick = { context.startActivity(RemoteUiStyle.withPalette(InfraredRemotesActivity.learningIntent(context), remotePalette)) }
+                    )
+                }
+            }
+            item {
+                SparkLightingApprovalSettingsSection()
             }
             item {
                 CardSectionHeader(
@@ -734,8 +781,6 @@ fun Settings(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                GenieXSettingsSection(settingsPreferences)
                 if (BuildConfig.DEBUG) {
                     // DEV診断向けの実験設定のため、DEBUGビルドのみ表示する
                     Spacer(modifier = Modifier.height(2.dp))
@@ -751,7 +796,9 @@ fun Settings(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "現在ローカル推論で使う backend を選択します。\nAutomatic は当面 CPU 優先です。\nGPU は端末依存で Genericモデルの engine create timeout が起きる可能性があるため、DEV診断目的の Experimental / 非推奨です。\nNPU は標準ルート完走済みの Beta backend として表示します。",
+                                text = if (showGenieXBackendHelp) {
+                                    "GenieX の NPU 実行には、対応する Snapdragon 端末と Q4_0 GGUF が必要です。"
+                                } else "ローカル推論に使うバックエンドを選択します。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -774,31 +821,10 @@ fun Settings(
                                     modifier = Modifier.testTag("settingsResidentBackendPolicyDiagnostics"),
                                 )
                             }
-                            InferenceBackendSelection.userFacingEntries.forEach { selection ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            scope.launch {
-                                                settingsPreferences.saveInferenceBackendSelection(selection)
-                                            }
-                                        }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = currentBackendSelection == selection,
-                                        onClick = {
-                                            scope.launch {
-                                                settingsPreferences.saveInferenceBackendSelection(selection)
-                                            }
-                                        },
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(text = selection.displayLabel, style = MaterialTheme.typography.bodyMedium)
-                                }
+                            LocalBackendChoices(currentBackendSelection) { selection ->
+                                scope.launch { settingsPreferences.saveInferenceBackendSelection(selection) }
                             }
-                            if (currentBackendSelection == InferenceBackendSelection.NPU) {
+                            if (currentBackendSelection == InferenceBackendSelection.NPU && !showGenieXBackendHelp) {
                                 Text(
                                     text = NPU_EXPERIMENTAL_BACKEND_DESCRIPTION,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1101,8 +1127,6 @@ fun Settings(
                         }
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                TtsEngineSettingsSection(settingsPreferences, ttsPreviewController)
                 if (BuildConfig.DEBUG) {
                     // 開発者向け実験機能のため、DEBUGビルドのみ表示する
                     Spacer(modifier = Modifier.height(2.dp))
@@ -1129,6 +1153,25 @@ fun Settings(
                     }
                 }
             }
+            item(key = "live-conversation-settings") {
+                LiveConversationSettingsSection(settingsPreferences)
+            }
+            item(key = "voice-model-status") {
+                VoiceAuditionSettingsSection(
+                    controller = voiceAuditionController,
+                    visible = voiceAuditionVisible,
+                    appliedModelId = ttsVoiceModelId,
+                    onApplyModel = { id ->
+                        scope.launch {
+                            try {
+                                settingsPreferences.setTtsVoiceModelId(id)
+                            } catch (_: IOException) {
+                                snackbarHostState.showSnackbar("読み上げモデルを保存できませんでした")
+                            }
+                        }
+                    },
+                )
+            }
             item(key = "local-model-section") {
                 CardSectionHeader(
                     title = "ローカルモデル",
@@ -1137,28 +1180,50 @@ fun Settings(
                 )
             }
             item(key = "local-model-cards") {
+                if (ggufConfigured && liteRtConfigured) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("ローカル推論エンジン", style = MaterialTheme.typography.titleMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(null, LocalModelEngine.GENIEX, LocalModelEngine.LITERT_LM).forEach { engine ->
+                                    FilterChip(
+                                        selected = localRouting.selectedEngine == engine,
+                                        onClick = { scope.launch { settingsPreferences.saveLocalModelEngine(engine) } },
+                                        label = { Text(engine?.label ?: "自動") },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
+                if (ggufConfigured && !BuildConfig.DEBUG) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("推論バックエンド", style = MaterialTheme.typography.titleMedium)
+                            LocalBackendChoices(settingsData.inferenceBackendSelection) { selection ->
+                                scope.launch { settingsPreferences.saveInferenceBackendSelection(selection) }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
+                LocalModelSlotCard(LocalModelSlot.GenieXShared)
+                Spacer(modifier = Modifier.height(2.dp))
+                val highlightedSlots = resolveLocalModelHighlightSlots(
+                    highlightedLocalModelFocus,
+                    isNpuLiteRtConfigured,
+                    isGenericLiteRtConfigured,
+                )
                 LocalModelSlotCard(
                     LocalModelSlot.NpuPreview,
-                    highlighted = LocalModelSlot.NpuPreview in resolveLocalModelHighlightSlots(
-                        highlightedLocalModelFocus,
-                        isValidSavedLocalModelInfo(localBaseModelDisplayName, localBaseModelFilePath),
-                        isValidSavedLocalModelInfo(localGenericModelDisplayName, localGenericModelFilePath),
-                    ),
+                    highlighted = LocalModelSlot.NpuPreview in highlightedSlots,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 LocalModelSlotCard(
                     LocalModelSlot.GenericFallback,
-                    highlighted = LocalModelSlot.GenericFallback in resolveLocalModelHighlightSlots(
-                        highlightedLocalModelFocus,
-                        isValidSavedLocalModelInfo(localBaseModelDisplayName, localBaseModelFilePath),
-                        isValidSavedLocalModelInfo(localGenericModelDisplayName, localGenericModelFilePath),
-                    ),
+                    highlighted = LocalModelSlot.GenericFallback in highlightedSlots,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                AsrModelSettingsCard()
-            }
-            item(key = "asr-listening-settings") {
-                AsrListeningSettingsSection()
             }
             item {
                 CardSectionHeader(
@@ -1192,15 +1257,15 @@ fun Settings(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        scope.launch { settingsPreferences.saveRemoteProvider(provider, providerBaseUrl) }
+                                        scope.launch { settingsPreferences.saveRemoteProvider(provider) }
                                     }
                                     .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 RadioButton(
-                                    selected = selectedRemoteProvider == provider,
+                                    selected = settingsData.remoteProvider == provider,
                                     onClick = {
-                                        scope.launch { settingsPreferences.saveRemoteProvider(provider, providerBaseUrl) }
+                                        scope.launch { settingsPreferences.saveRemoteProvider(provider) }
                                     },
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1217,7 +1282,25 @@ fun Settings(
                                 }
                             }
                         }
-                        if (selectedRemoteProvider == RemoteProvider.LEMONADE) {
+                        if (settingsData.remoteProvider == RemoteProvider.STRATA) {
+                            OutlinedTextField(
+                                value = strataKeyDraft,
+                                onValueChange = { strataKeyDraft = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Strata APIキー") },
+                                supportingText = { Text("選択中のサーバーに使用します。") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                enabled = strataSelectedUrl.isNotBlank() && !isSavingServerSettings,
+                            )
+                            Text(
+                                "ウェブ検索はチャットの地球ボタン、または「ネットで調べて」で利用できます。検索はAndroid側で行います。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (settingsData.remoteProvider == RemoteProvider.LEMONADE) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "Lemonade自動アンロード",
@@ -1291,7 +1374,10 @@ fun Settings(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .padding(end = 0.dp),
-                                onClick = {
+                                enabled = !isSavingServerSettings,
+                                onClick = saveServerSettings@{
+                                    if (isSavingServerSettings) return@saveServerSettings
+                                    isSavingServerSettings = true
                                     scope.launch {
                                         if (serverInputs.any { it.url.isBlank() }) {
                                             snackbarHostState.showSnackbar(
@@ -1324,11 +1410,20 @@ fun Settings(
                                             serverInputs[0] = serverInputs[0].copy(isActive = true)
                                         }
                                         val inputsForValidation = normalizedInputs
+                                        val provider = settingsData.remoteProvider
+                                        val strata = StrataConnectionSettings(
+                                            baseUrl = strataSelectedUrl,
+                                            apiKey = strataKeyDraft.trim(),
+                                        )
+                                        if (provider == RemoteProvider.STRATA && strata.apiKey.any { it !in '!'..'~' }) {
+                                            showSuccessSnackbarShort("Strata APIキーの形式を確認してください")
+                                            return@launch
+                                        }
                                         isValidatingConnections = true
                                         val validationResults = try {
                                             withContext(Dispatchers.IO) {
                                                 validateActiveConnections(inputsForValidation) { url ->
-                                                    isValidURL(url, selectedRemoteProvider)
+                                                    isValidURL(url, provider, strata)
                                                 }
                                             }
                                         } finally {
@@ -1337,13 +1432,14 @@ fun Settings(
                                         connectionStatuses = validationResults
                                         val unreachableConnections = validationResults.filterValues { !it.isReachable }
                                         val warningMessages = validationResults.values.mapNotNull { it.warningMessage }
-                                        val activeInput = inputsForValidation.firstOrNull { it.isActive }
-                                        val detectedProvider = activeInput
-                                            ?.let { validationResults[it.localId]?.detectedProvider }
-                                        val recoveredProvider = detectedProvider?.takeIf { it != selectedRemoteProvider }
                                         if (unreachableConnections.isNotEmpty()) {
                                             snackbarHostState.showSnackbar(
-                                                message = "選択中のサーバーに接続できません。入力内容を確認してください",
+                                                message = if (provider == RemoteProvider.STRATA) {
+                                                    unreachableConnections.values.first().errorMessage
+                                                        ?: "選択中の Strata サーバーに接続できません"
+                                                } else {
+                                                    "選択中のサーバーに接続できません。入力内容を確認してください"
+                                                },
                                                 actionLabel = "ERROR",
                                                 duration = SnackbarDuration.Short
                                             )
@@ -1358,9 +1454,6 @@ fun Settings(
                                         connectionStatuses = validationResults.mapValues { entry ->
                                             entry.value.copy(errorMessage = null)
                                         }
-                                        if (activeInput != null && detectedProvider != null) {
-                                            settingsPreferences.saveRemoteProvider(detectedProvider, activeInput.url)
-                                        }
                                         duplicateUrls = emptyMap()
                                         val inputsToSave = inputsForValidation.mapIndexed { _, input ->
                                             BaseUrl(
@@ -1373,7 +1466,12 @@ fun Settings(
                                             inputsToSave,
                                             baseUrlRepository,
                                             modelPreferenceRepository,
-                                            RetrofitClient::refreshBaseUrl
+                                            saveConnectionSettings = { state ->
+                                                if (provider == RemoteProvider.STRATA && strata.matches(state.baseUrl)) {
+                                                    settingsPreferences.saveStrataConnectionSettings(strata)
+                                                }
+                                            },
+                                            refreshBaseUrl = RetrofitClient::refreshBaseUrl,
                                         )
                                         if (initializationState.usedFallback) {
                                             val fallbackMessage = initializationState.errorMessage
@@ -1408,14 +1506,9 @@ fun Settings(
                                                     isActive = normalized == normalizedActiveBaseUrl
                                                 )
                                             }
-                                            val savedMessage = if (recoveredProvider != null) {
-                                                "サーバー設定を保存しました（${recoveredProvider.displayName}として自動認識）"
-                                            } else {
-                                                "サーバー設定を保存しました"
-                                            }
-                                            showSuccessSnackbarShort(savedMessage)
+                                            showSuccessSnackbarShort("サーバー設定を保存しました")
                                         }
-                                    }
+                                    }.invokeOnCompletion { isSavingServerSettings = false }
                                 }
                             ) {
                                 Icon(
@@ -1705,7 +1798,7 @@ fun Settings(
 @Composable
 private fun CardSectionHeader(
     title: String,
-    description: String,
+    description: String? = null,
     modifier: Modifier = Modifier,
     topPadding: Dp = 16.dp
 ) {
@@ -1719,52 +1812,20 @@ private fun CardSectionHeader(
                 fontWeight = FontWeight.Bold
             )
         )
-        Text(
-            description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (!description.isNullOrBlank()) {
+            Text(
+                description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
 internal suspend fun isValidURL(
     urlString: String,
     provider: RemoteProvider = RemoteProvider.OLLAMA,
-): ConnectionValidationResult {
-    val attempts = mutableListOf<Pair<RemoteProvider, ConnectionValidationResult>>()
-    remoteProviderCandidates(provider).forEach { candidate ->
-        val result = validateURLForProvider(urlString, candidate)
-        attempts += candidate to result
-        if (result.isSuccess) {
-            return result.copy(
-                detectedProvider = candidate,
-                attemptedProviders = attempts.map { it.first },
-            )
-        }
-    }
-
-    val attemptedProviders = attempts.map { it.first }
-    val reachableFailure = attempts.firstOrNull { it.second.isReachable }
-    if (reachableFailure != null) {
-        return reachableFailure.second.copy(
-            detectedProvider = reachableFailure.first,
-            attemptedProviders = attemptedProviders,
-        )
-    }
-
-    val firstFailure = attempts.first().second
-    val summary = attempts.joinToString { (candidate, result) ->
-        "${candidate.displayName}: ${result.errorMessage ?: "応答なし"}"
-    }
-    return firstFailure.copy(
-        errorMessage = "対応APIを確認しましたが接続できません ($summary)",
-        attemptedProviders = attemptedProviders,
-    )
-}
-
-private suspend fun validateURLForProvider(
-    urlString: String,
-    provider: RemoteProvider,
+    strata: StrataConnectionSettings = StrataConnectionSettings(),
 ): ConnectionValidationResult {
     val formatResult = validateUrlFormat(urlString)
     if (!formatResult.isValid) {
@@ -1777,11 +1838,8 @@ private suspend fun validateURLForProvider(
     }
     return try {
         val baseUrl = formatResult.normalizedUrl.trimEnd('/')
-        val requestUrl = if (provider.usesOpenAiCompatibleApi()) {
-            URL("${provider.toOpenAiCompatibleConfig(baseUrl).baseUrl}models")
-        } else {
-            URL("$baseUrl/api/tags")
-        }
+        val compatible = provider.toOpenAiCompatibleConfig(baseUrl, strata).takeIf { provider.usesOpenAiCompatibleApi() }
+        val requestUrl = URL(compatible?.let { "${it.baseUrl}models" } ?: "$baseUrl/api/tags")
         // LAN 内利用を想定し、体感ラグを抑えるためにタイムアウトを短めに設定する
         val connectTimeoutSeconds = 2L
         val readTimeoutSeconds = 3L
@@ -1792,14 +1850,20 @@ private suspend fun validateURLForProvider(
             .followSslRedirects(false)
             .build()
         val requestBuilder = Request.Builder().url(requestUrl).get()
-        if (provider == RemoteProvider.LEMONADE) {
-            requestBuilder.header("Authorization", "Bearer lemonade")
-        }
+        compatible?.defaultApiKey?.let { requestBuilder.header("Authorization", "Bearer $it") }
         val request = requestBuilder.build()
 
         client.newCall(request).execute().use { response ->
             val code = response.code
             val isSuccess = code in 200..299
+            if (code == 401 && provider == RemoteProvider.STRATA) {
+                return ConnectionValidationResult(
+                    normalizedUrl = formatResult.normalizedUrl,
+                    isSuccess = false,
+                    isReachable = false,
+                    errorMessage = "Strata APIキーを確認してください (HTTP 401)",
+                )
+            }
             val warningMessage = when (code) {
                 301, 302 -> "${requestUrl.host} はリダイレクトを返しました (HTTP $code)。認証やプロキシ設定を確認してください"
                 401 -> "${requestUrl.host} に認証が必要です (HTTP $code)。"
@@ -1855,11 +1919,14 @@ internal suspend fun saveServers(
     inputsToSave: List<BaseUrl>,
     baseUrlRepository: BaseUrlRepository,
     modelPreferenceRepository: ModelPreferenceRepository,
+    saveConnectionSettings: suspend (BaseUrlInitializationState) -> Unit = {},
     refreshBaseUrl: suspend (BaseUrlRepository, ModelPreferenceRepository) -> BaseUrlInitializationState
 ): BaseUrlInitializationState {
     val initializationState = withContext(Dispatchers.IO) {
         baseUrlRepository.replaceAll(inputsToSave, refreshActive = false)
-        refreshBaseUrl(baseUrlRepository, modelPreferenceRepository)
+        val state = refreshBaseUrl(baseUrlRepository, modelPreferenceRepository)
+        saveConnectionSettings(state)
+        state
     }
     baseUrlRepository.updateActiveBaseUrl(initializationState.baseUrl)
     return initializationState
@@ -1871,5 +1938,22 @@ fun SettingsPreview() {
     val dummyNav = rememberNavController()
     MaterialTheme(colorScheme = darkColorScheme()) {
         Settings(dummyNav)
+    }
+}
+
+@Composable
+private fun LocalBackendChoices(
+    current: InferenceBackendSelection,
+    onSelect: (InferenceBackendSelection) -> Unit,
+) {
+    InferenceBackendSelection.userFacingEntries.forEach { selection ->
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { onSelect(selection) }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = current == selection, onClick = { onSelect(selection) })
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(selection.displayLabel, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
