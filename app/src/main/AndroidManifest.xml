@@ -33,9 +33,12 @@
             <process android:process=":geniex" />
             <process android:process=":conversation_ab_gpu" />
             <process android:process=":gpu_benchmark_probe" />
+            <process android:process=":generic_benchmark" />
+            <process android:process=":gpu_idle_prewarm" />
             <process android:process=":npu_preflight" />
             <process android:process=":qairt_npu_probe" />
             <process android:process=":qnn_direct_probe" />
+            <process android:process=":voice_decoder" />
             <process android:process=":laya_htp">
                 <deny-permission android:name="android.permission.INTERNET" />
             </process>

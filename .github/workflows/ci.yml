@@ -109,6 +109,9 @@ jobs:
       - name: Run standard debug unit tests
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
 
+      - name: Test manifest process verification
+        run: python3 -m unittest scripts.tests.test_manifest_processes -v
+
       - name: Run standard debug lint (non-NPU clean checkout)
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
 
@@ -125,6 +128,9 @@ jobs:
         run: |
           echo "The hosted-runner standardDebug APK is a non-NPU smoke artifact." >> "$GITHUB_STEP_SUMMARY"
           echo "QAIRT 2.44 JNI promotion remains covered by the pinned local native-build and device-evidence workflow." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify installable debug process declarations
+        run: python3 scripts/verify_manifest_processes.py app/build/outputs/apk/standard/debug/app-standard-debug.apk
 
       - name: Verify Room schema history
         run: |
@@ -210,6 +216,7 @@ jobs:
             | xargs -0 sha256sum > "$report_dir/sha256sums.txt"
           apk=$(find app/build/outputs/apk/standard/release -type f -name '*.apk' -print -quit)
           test -n "$apk"
+          python3 scripts/verify_manifest_processes.py "$apk"
           scripts/tests/test_standard_release_npu_packaging.sh "$apk" disabled
           while IFS= read -r -d "" artifact; do
             scripts/tests/test_standard_release_npu_packaging.sh "$artifact" disabled
