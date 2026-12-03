@@ -5,9 +5,13 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import com.android.build.api.variant.BuildConfigField
+import com.android.build.api.artifact.SingleArtifact
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -38,6 +42,44 @@ abstract class StageBundledAgentSkills : DefaultTask() {
             into(outputDirectory)
             includeEmptyDirs = false
         }
+    }
+}
+
+/** Native-library elements from runtime AARs are not matched by manifest merger keys. */
+abstract class StripStandardReleaseFastRpcManifest : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputManifest: RegularFileProperty
+
+    @TaskAction
+    fun strip() {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+        val document = factory.newDocumentBuilder().parse(mergedManifest.get().asFile)
+        val libraries = document.getElementsByTagName("uses-native-library")
+        var removed = 0
+        for (index in libraries.length - 1 downTo 0) {
+            val library = libraries.item(index) as org.w3c.dom.Element
+            if (library.parentNode.nodeName == "application" &&
+                library.getAttributeNS("http://schemas.android.com/apk/res/android", "name") == "libcdsprpc.so") {
+                library.parentNode.removeChild(library)
+                removed++
+            }
+        }
+        val output = outputManifest.get().asFile
+        output.parentFile.mkdirs()
+        javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(
+            javax.xml.transform.dom.DOMSource(document),
+            javax.xml.transform.stream.StreamResult(output),
+        )
+        logger.lifecycle("standard_release_fast_rpc_declarations_removed=$removed")
     }
 }
 
@@ -501,6 +543,13 @@ androidComponents {
             flavor == "standard" &&
             !standardNpuRuntimeEnabled.get()
         ) {
+            val withoutFastRpc = tasks.register<StripStandardReleaseFastRpcManifest>(
+                "stripStandardReleaseFastRpcManifest",
+            )
+            variant.artifacts.use(withoutFastRpc).wiredWithFiles(
+                StripStandardReleaseFastRpcManifest::mergedManifest,
+                StripStandardReleaseFastRpcManifest::outputManifest,
+            ).toTransform(SingleArtifact.MERGED_MANIFEST)
             listOf(
                 "**/libLiteRtDispatch_Qualcomm.so",
                 "**/libLiteRtCompilerPlugin_Qualcomm.so",

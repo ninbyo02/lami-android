@@ -22,6 +22,9 @@ class NpuReleaseValidationSourceContractTest {
 
         assertFalse("normal Standard must not request vendor namespace", "libcdsprpc.so" in standard)
         assertTrue("Standard Debug keeps device validation visibility", "libcdsprpc.so" in standardDebug)
+        assertTrue("normal Release filters inherited FastRPC visibility from the packaged manifest",
+            "toTransform(SingleArtifact.MERGED_MANIFEST)" in build &&
+                "StripStandardReleaseFastRpcManifest" in build)
         assertTrue("enabled Release validation requests FastRPC visibility", "libcdsprpc.so" in validation)
         assertTrue("validation source is property-gated", "java.srcDir(\"src/standardNpuRuntime/java\")" in build)
         assertTrue(
