@@ -4,9 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,22 +26,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,15 +73,21 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,18 +97,36 @@ import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.viewmodels.LamiState
 import io.github.ninbyo02.lami.viewmodels.LamiStatus
+import io.github.ninbyo02.lami.viewmodels.ModelCapability
 import io.github.ninbyo02.lami.viewmodels.ModelInfo
-import kotlinx.coroutines.Dispatchers
+import io.github.ninbyo02.lami.viewmodels.ModelInputCapabilities
+import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.os.SystemClock
 import kotlin.math.roundToInt
+
+enum class ModelCheckState { IDLE, CHECKING, VERIFIED, FAILED, UNSUPPORTED }
+
+data class VideoCheckUi(
+    val state: ModelCheckState = ModelCheckState.IDLE,
+    val reason: String? = null,
+    val onCheck: (() -> Unit)? = null,
+    val audioState: ModelCheckState? = null,
+    val audioReason: String? = null,
+    val audioAvailable: Boolean? = null,
+)
+
+data class ModelToolCheckUi(
+    val status: String,
+    val state: ModelCheckState,
+    val reason: String?,
+    val showBadge: Boolean,
+    val onCheck: (() -> Unit)?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -116,10 +147,16 @@ fun LamiAvatar(
     onNavigateSettings: (() -> Unit)? = null,
     selectedInferenceTarget: InferenceTarget = InferenceTarget.SERVER,
     onSelectInferenceTarget: (InferenceTarget) -> Unit = {},
+    localInferenceAvailable: Boolean? = null,
     localInferenceEngineState: LocalInferenceEngineState = LocalInferenceEngineState.UNINITIALIZED,
     debugOverlayEnabled: Boolean = true,
     syncEpochMs: Long = 0L,
     openControlRequestKey: Int = 0,
+    localBaseModelDisplayName: String? = null,
+    modelInputCapabilities: ModelInputCapabilities? = null,
+    videoCheck: VideoCheckUi? = null,
+    modelToolCheck: ModelToolCheckUi? = null,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val selectModelAndKeepSheetOpen: (String) -> Unit = { modelName ->
@@ -130,6 +167,10 @@ fun LamiAvatar(
     val context = LocalContext.current
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
+    val remoteProvider by settingsPreferences.remoteProviderFlow.collectAsState(initial = RemoteProvider.OLLAMA)
+    val codexSettings by settingsPreferences.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
+    val strataSettings by settingsPreferences.remoteConnectionSettingsFlow.collectAsState(initial = StrataConnectionSettings())
+    val connectionSettings = strataSettings.takeIf { remoteProvider.usesConnectionApiKey() } ?: StrataConnectionSettings()
     var replacementEnabled by rememberSaveable { mutableStateOf(true) }
     // 左上アバターもセンターと同じ Ready アニメになるよう既定は true
     var blinkEffectEnabled by rememberSaveable { mutableStateOf(true) }
@@ -173,37 +214,32 @@ fun LamiAvatar(
             availableModels = availableModels,
         )
     }
-    val latencyMs by produceState<Long?>(
+    val connectionMeasurement by produceState<ConnectionMeasurement?>(
         initialValue = null,
         showSheet,
         baseUrl,
         lamiStatus,
         selectedInferenceTarget,
+        remoteProvider,
+        connectionSettings,
     ) {
-        value = if (showSheet && selectedInferenceTarget == InferenceTarget.SERVER) {
-            measureConnectionLatency(baseUrl = baseUrl, lamiStatus = lamiStatus)
-        } else {
-            null
+        value = null
+        if (showSheet && selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank()) {
+            value = ConnectionMeasurement(
+                latencyMs = measureConnectionLatency(baseUrl, remoteProvider, connectionSettings),
+                checkedAtEpochMs = System.currentTimeMillis(),
+            )
         }
     }
+    val latencyMs = connectionMeasurement?.latencyMs
+    val connectionLabel = if (selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank()) {
+        connectionMeasurementLabel(connectionMeasurement)
+    } else {
+        controlUiText.connectionLabel
+    }
+    val connectionLastUpdated = connectionMeasurement?.let { formatter.format(Date(it.checkedAtEpochMs)) } ?: lastUpdated
     val latencyQualityLevel = remember(latencyMs) { latencyMsToQualityLevel(latencyMs) }
     val latencyText = remember(latencyMs) { formatLatencyText(latencyMs) }
-    val isLocalBaseModelAvailable by produceState<Boolean?>(
-        initialValue = null,
-        showSheet,
-    ) {
-        value = if (showSheet) {
-            settingsPreferences.getValidLocalBaseModelPathOrNull() != null
-        } else {
-            null
-        }
-    }
-    LaunchedEffect(isLocalBaseModelAvailable) {
-        if (isLocalBaseModelAvailable == false && selectedInferenceTarget == InferenceTarget.LOCAL) {
-            onSelectInferenceTarget(InferenceTarget.SERVER)
-        }
-    }
-
     LaunchedEffect(baseUrl, selectedModel, lastError, fallbackActive, fallbackMessage) {
         lastUpdated = formatter.format(Date())
     }
@@ -252,16 +288,17 @@ fun LamiAvatar(
         LamiStatusSprite(
             status = avatarStatusState,
             lamiState = lamiState,
-            sizeDp = avatarSize.dp,
+            layout = LamiStatusSpriteLayout(sizeDp = avatarSize.dp, contentOffsetDp = 0.dp),
             modifier = Modifier
                 .offset(x = adjustedOffsetDp)
                 .fillMaxWidth()
                 .drawWithContent { drawContent() },
-            contentOffsetDp = 0.dp,
-            animationsEnabled = animationsEnabled,
-            replacementEnabled = replacementEnabled,
-            blinkEffectEnabled = blinkEffectEnabled,
-            debugOverlayEnabled = debugOverlayEnabled,
+            options = LamiStatusSpriteOptions(
+                animationsEnabled = animationsEnabled,
+                replacementEnabled = replacementEnabled,
+                blinkEffectEnabled = blinkEffectEnabled,
+                debugOverlayEnabled = debugOverlayEnabled,
+            ),
             syncEpochMs = syncEpochMs,
         )
         if (debugEnabled && debugOverlayEnabled) {
@@ -292,6 +329,15 @@ fun LamiAvatar(
             }
         }
         if (showSheet) {
+            val activeModelName = when (selectedInferenceTarget) {
+                InferenceTarget.LOCAL -> localBaseModelDisplayName
+                InferenceTarget.SERVER -> selectedModel
+            }?.takeIf { it.isNotBlank() }
+            val activeModelCapabilities = modelInputCapabilities ?: if (selectedInferenceTarget == InferenceTarget.SERVER) {
+                availableModels.firstOrNull { it.name == selectedModel }?.capabilities
+            } else {
+                null
+            }
             ModalBottomSheet(
                 sheetState = sheetState,
                 onDismissRequest = { showSheet = false }
@@ -342,21 +388,29 @@ fun LamiAvatar(
                                     )
                                 }
                                 Text(
-                                    text = when (selectedInferenceTarget) {
-                                        InferenceTarget.LOCAL -> "ローカル推論"
-                                        InferenceTarget.SERVER -> selectedModel ?: "未選択"
-                                    },
-                                    modifier = Modifier.padding(start = 20.dp),
+                                    text = if (selectedInferenceTarget == InferenceTarget.SERVER)
+                                        "${remoteProvider.displayName} ／ ${activeModelName ?: "未選択"}"
+                                    else activeModelName ?: "未選択",
+                                    modifier = Modifier.padding(horizontal = 20.dp),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Medium,
                                         lineHeight = 18.sp,
                                         letterSpacing = 0.sp,
                                     ),
-                                    minLines = 2,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (activeModelName != null) {
+                                    ModelCapabilitiesSummary(
+                                        modelName = activeModelName,
+                                        capabilities = activeModelCapabilities ?: ModelInputCapabilities(),
+                                        videoCheck = videoCheck,
+                                        modelToolCheck = modelToolCheck,
+                                        modelCheckHistoryContent = modelCheckHistoryContent,
+                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                    )
+                                }
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant
                                 )
@@ -365,7 +419,7 @@ fun LamiAvatar(
                     item {
                         ConnectionSummaryStatusRow(
                             label = "接続状態",
-                            value = controlUiText.connectionLabel,
+                            value = connectionLabel,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 lineHeight = 20.sp,
@@ -377,9 +431,19 @@ fun LamiAvatar(
                             showLatency = selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank(),
                         )
                     }
+                    if (selectedInferenceTarget == InferenceTarget.SERVER) {
+                        item {
+                            CodexExecutionControl(
+                                settings = codexSettings,
+                                supported = remoteProvider.supportsCodexExecution(),
+                                busy = lamiState != LamiState.Idle,
+                                onCheckedChange = { enabled -> scope.launch { settingsPreferences.saveCodexEnabled(enabled) } },
+                            )
+                        }
+                    }
                     item {
                         StatusInfoItem(
-                            label = "接続先",
+                            label = "推論サーバー",
                             value = controlUiText.destinationLabel,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -392,7 +456,7 @@ fun LamiAvatar(
                     item {
                         StatusInfoItem(
                             label = "最終更新",
-                            value = lastUpdated,
+                            value = connectionLastUpdated,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 lineHeight = 20.sp,
@@ -401,43 +465,43 @@ fun LamiAvatar(
                             ),
                         )
                     }
-                    item {
-                        StatusInfoItem(
-                            label = "ローカル基本モデル",
-                            value = if (isLocalBaseModelAvailable == true) "利用可能" else "未設定",
-                            valueStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.Normal,
-                                letterSpacing = 0.sp,
-                            ),
-                        )
-                    }
-                    item {
-                        StatusInfoItem(
-                            label = "ローカル推論エンジン",
-                            value = when (localInferenceEngineState) {
-                                LocalInferenceEngineState.UNINITIALIZED -> "未初期化"
-                                LocalInferenceEngineState.PREPARING -> "準備中"
-                                LocalInferenceEngineState.READY -> "利用可能"
-                                LocalInferenceEngineState.ERROR -> "エラー"
-                            },
-                            valueStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.Normal,
-                                letterSpacing = 0.sp,
-                            ),
-                        )
-                    }
-                    item {
-                        InferenceTargetSelectorRow(
-                            selectedTarget = selectedInferenceTarget,
-                            isLocalTargetEnabled = isLocalBaseModelAvailable == true,
-                            onSelectTarget = { target ->
-                                onSelectInferenceTarget(target)
-                            },
-                        )
+                    if (localInferenceAvailable != null) {
+                        item {
+                            StatusInfoItem(
+                                label = "ローカルモデル",
+                                value = if (localInferenceAvailable) "利用可能" else "未設定",
+                                valueStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp,
+                                ),
+                            )
+                        }
+                        item {
+                            StatusInfoItem(
+                                label = "ローカル推論エンジン",
+                                value = when (localInferenceEngineState) {
+                                    LocalInferenceEngineState.UNINITIALIZED -> "未初期化"
+                                    LocalInferenceEngineState.PREPARING -> "準備中"
+                                    LocalInferenceEngineState.READY -> "利用可能"
+                                    LocalInferenceEngineState.ERROR -> "エラー"
+                                },
+                                valueStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.sp,
+                                ),
+                            )
+                        }
+                        item {
+                            InferenceTargetSelectorRow(
+                                selectedTarget = selectedInferenceTarget,
+                                isLocalTargetEnabled = localInferenceAvailable,
+                                onSelectTarget = onSelectInferenceTarget,
+                            )
+                        }
                     }
                     item {
                         HorizontalDivider(
@@ -485,28 +549,23 @@ fun LamiAvatar(
                                     },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = selectedModel == model.name,
-                                        onClick = null,
-                                        modifier = Modifier.semantics { contentDescription = "モデル ${model.name}" }
-                                    )
-                                    Text(
-                                        text = model.name,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            // ラジオボタンとの可読性を保ちつつ、モデル名の実効横幅を優先する
-                                            .padding(start = 4.dp, end = 0.dp),
-                                        maxLines = Int.MAX_VALUE,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = FontWeight.Normal,
-                                            lineHeight = 18.sp,
-                                        ),
-                                    )
-                                }
+                                RadioButton(
+                                    selected = selectedModel == model.name,
+                                    onClick = null,
+                                    modifier = Modifier.semantics { contentDescription = "モデル ${model.name}" }
+                                )
+                                Text(
+                                    text = model.name,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        // ラジオボタンとの可読性を保ちつつ、モデル名の実効横幅を優先する
+                                        .padding(start = 4.dp, end = 0.dp),
+                                    maxLines = Int.MAX_VALUE,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Normal,
+                                        lineHeight = 18.sp,
+                                    ),
+                                )
                             }
                         }
                     }
@@ -580,32 +639,258 @@ internal fun resolveLamiControlUiText(
         )
     }
 
-    val connectionLabel = when (lamiStatus) {
-        LamiStatus.CONNECTING -> "接続中"
-        LamiStatus.READY,
-        LamiStatus.TALKING,
-        LamiStatus.NO_MODELS -> "接続OK"
-        LamiStatus.DEGRADED,
-        LamiStatus.OFFLINE,
-        LamiStatus.ERROR -> "接続失敗"
+    val hasAvailableModels = availableModels.isNotEmpty()
+    val connectionFailed = !hasAvailableModels && (
+        lamiStatus == LamiStatus.DEGRADED ||
+            lamiStatus == LamiStatus.OFFLINE ||
+            lamiStatus == LamiStatus.ERROR
+        )
+    val connectionLabel = when {
+        hasAvailableModels -> "接続OK"
+        lamiStatus == LamiStatus.CONNECTING -> "接続中"
+        lamiStatus == LamiStatus.READY ||
+            lamiStatus == LamiStatus.THINKING ||
+            lamiStatus == LamiStatus.TALKING ||
+            lamiStatus == LamiStatus.NO_MODELS -> "接続OK"
+        else -> "接続失敗"
     }
-    val connectionFailed = lamiStatus == LamiStatus.DEGRADED ||
-        lamiStatus == LamiStatus.OFFLINE ||
-        lamiStatus == LamiStatus.ERROR
     return LamiControlUiText(
         connectionLabel = connectionLabel,
         destinationLabel = normalizedBaseUrl,
         modelListTitle = "利用可能なモデル",
         modelListMessage = when {
-            connectionFailed -> "モデルを取得できませんでした"
-            availableModels.isEmpty() -> "モデルを取得できませんでした"
-            else -> null
+            hasAvailableModels -> null
+            lamiStatus == LamiStatus.NO_MODELS -> "利用可能なモデルがありません"
+            else -> "モデルを取得できませんでした"
         },
-        showModelSearch = !connectionFailed && availableModels.isNotEmpty(),
+        showModelSearch = hasAvailableModels,
         showSettingsButton = connectionFailed,
     )
 }
 
+
+@Composable
+private fun ModelCapabilitiesSummary(
+    modelName: String,
+    capabilities: ModelInputCapabilities,
+    videoCheck: VideoCheckUi?,
+    modelToolCheck: ModelToolCheckUi?,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    var showDetails by rememberSaveable(modelName) { mutableStateOf(false) }
+    val supportedLabels = ModelCapability.entries
+        .filter { capability ->
+            if (capability == ModelCapability.TOOLS && modelToolCheck != null) modelToolCheck.showBadge
+            else capabilities[capability] == true
+        }
+        .joinToString(" · ") { it.label }
+        .ifEmpty {
+            if (ModelCapability.entries.any { capabilities[it] == null }) "対応情報は未確認" else "対応項目なし"
+        }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "モデルの対応項目を表示",
+                onClick = { showDetails = true },
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = supportedLabels,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "詳細",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    if (showDetails) {
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text("モデルの対応項目") },
+            text = {
+                ModelCapabilitiesDetails(capabilities, videoCheck, modelToolCheck, modelCheckHistoryContent)
+            },
+            confirmButton = { TextButton(onClick = { showDetails = false }) { Text("閉じる") } },
+        )
+    }
+}
+
+@Composable
+private fun ModelCapabilitiesDetails(
+    capabilities: ModelInputCapabilities,
+    videoCheck: VideoCheckUi?,
+    toolCheck: ModelToolCheckUi?,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
+) {
+    val videoExplanation = capabilities.reasons[ModelCapability.VIDEO]
+    val videoAudioAvailable = when {
+        capabilities.video == false || videoCheck?.audioState == ModelCheckState.UNSUPPORTED -> false
+        videoCheck?.audioState == ModelCheckState.VERIFIED -> true
+        else -> videoCheck?.audioAvailable
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModelCapability.entries.forEach { capability ->
+                val label = when (capability) {
+                    ModelCapability.TEXT -> "テキスト"
+                    ModelCapability.IMAGE -> "画像"
+                    ModelCapability.AUDIO -> "音声"
+                    ModelCapability.VIDEO -> "動画の映像"
+                    ModelCapability.TOOLS -> "モデルの関数呼び出し"
+                }
+                val status = toolCheck?.status.takeIf { capability == ModelCapability.TOOLS }
+                    ?: capabilityAvailabilityLabel(capabilities[capability])
+                ModelCapabilityStatusRow(label, status, MaterialTheme.typography.bodyMedium)
+                if (capability == ModelCapability.VIDEO) {
+                    if (videoCheck == null && videoExplanation != null) {
+                        ModelCheckDescription(videoExplanation)
+                    }
+                    ModelCapabilityStatusRow(
+                        "動画の音声トラック",
+                        capabilityAvailabilityLabel(videoAudioAvailable),
+                        MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+        if (videoCheck != null || toolCheck != null) {
+            HorizontalDivider()
+            ModelCheckButtons(videoCheck, toolCheck)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("確認結果", style = MaterialTheme.typography.labelLarge)
+                videoCheck?.let {
+                    ModelCheckProgress(
+                        "動画の映像", it.state,
+                        it.reason ?: videoExplanation.takeIf { capabilities.video == true },
+                    )
+                    val audioState = when {
+                        capabilities.video == false -> ModelCheckState.UNSUPPORTED
+                        it.audioState != null -> it.audioState
+                        videoAudioAvailable == false -> ModelCheckState.UNSUPPORTED
+                        else -> ModelCheckState.IDLE
+                    }
+                    ModelCheckProgress(
+                        label = "動画の音声トラック",
+                        state = audioState,
+                        reason = it.audioReason,
+                        explanation = "サンプル動画から音声を取り出し、発話を聞き取れるか確認します。",
+                    )
+                }
+                toolCheck?.let {
+                    ModelCheckProgress(
+                        label = "関数呼び出し",
+                        state = it.state,
+                        reason = it.reason,
+                        explanation = "テスト用の関数を呼び出し、戻り値を回答に使えるか確認します。",
+                    )
+                }
+            }
+        }
+        modelCheckHistoryContent?.invoke()
+    }
+}
+
+private fun capabilityAvailabilityLabel(available: Boolean?): String = when (available) {
+    true -> "対応"
+    false -> "利用不可"
+    null -> "未確認"
+}
+
+@Composable
+private fun ModelCheckButtons(videoCheck: VideoCheckUi?, toolCheck: ModelToolCheckUi?) {
+    val actions = listOfNotNull(
+        videoCheck?.let { "動画を確認" to it.onCheck },
+        toolCheck?.let { "関数を確認" to it.onCheck },
+    )
+    val style = MaterialTheme.typography.labelLarge
+    val gap = 8.dp
+    val horizontalPadding = 8.dp
+    val verticalPadding = 8.dp
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val paddingWidth = with(density) { 2 * horizontalPadding.roundToPx() }
+        val halfWidth = with(density) { (constraints.maxWidth - gap.roundToPx()) / 2 }
+        val sideBySide = actions.size == 2 && actions.all { (label, _) ->
+            textMeasurer.measure(label, style = style, maxLines = 1).size.width + paddingWidth <= halfWidth
+        }
+        val buttonWidth = if (sideBySide) halfWidth else constraints.maxWidth
+        val labelWidth = (buttonWidth - paddingWidth).coerceAtLeast(1)
+        val maxLabelHeight = actions.maxOf { (label, _) ->
+            textMeasurer.measure(label, style = style, constraints = Constraints(maxWidth = labelWidth)).size.height
+        }
+        val minHeight = maxOf(48.dp, with(density) { maxLabelHeight.toDp() } + verticalPadding * 2)
+        val width = with(density) { buttonWidth.toDp() }
+        val buttons: @Composable () -> Unit = {
+            actions.forEach { (label, onCheck) ->
+                OutlinedButton(
+                    onClick = { onCheck?.invoke() },
+                    enabled = onCheck != null,
+                    modifier = Modifier.width(width).heightIn(min = minHeight),
+                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = verticalPadding),
+                ) {
+                    Text(label, style = style, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        if (sideBySide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap), content = { buttons() })
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(gap), content = { buttons() })
+        }
+    }
+}
+
+@Composable
+private fun ModelCapabilityStatusRow(
+    label: String,
+    status: String,
+    style: TextStyle,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(text = label, modifier = Modifier.weight(1f), style = style)
+        Text(text = status, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ModelCheckProgress(label: String, state: ModelCheckState, reason: String?, explanation: String? = null) {
+    val status = when (state) {
+        ModelCheckState.IDLE -> "未確認"
+        ModelCheckState.CHECKING -> "確認中"
+        ModelCheckState.VERIFIED -> "動作確認済み"
+        ModelCheckState.FAILED -> "確認できず"
+        ModelCheckState.UNSUPPORTED -> "利用不可"
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        },
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ModelCapabilityStatusRow(label, status, MaterialTheme.typography.bodySmall)
+        explanation?.let { ModelCheckDescription(it) }
+        reason?.let { ModelCheckDescription(it) }
+    }
+}
+
+@Composable
+private fun ModelCheckDescription(text: String) {
+    Text(text = text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 private val ConnectionSummaryRowStartPadding = 20.dp
 private val ConnectionSummaryLabelMinWidth = 72.dp
@@ -787,39 +1072,6 @@ internal fun latencyMsToQualityLevel(latencyMs: Long?): Int = when {
 }
 
 internal fun formatLatencyText(latencyMs: Long?): String = latencyMs?.let { "${it}ms" } ?: "--ms"
-
-private suspend fun measureConnectionLatency(
-    baseUrl: String,
-    lamiStatus: LamiStatus,
-): Long? {
-    if (baseUrl.isBlank()) return null
-    if (lamiStatus == LamiStatus.OFFLINE || lamiStatus == LamiStatus.ERROR) return null
-    return withContext(Dispatchers.IO) {
-        val normalizedBaseUrl = baseUrl.trimEnd('/')
-        val requestUrl = "$normalizedBaseUrl/api/tags"
-        var connection: HttpURLConnection? = null
-        runCatching {
-            connection = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 1500
-                readTimeout = 1500
-                setRequestProperty("Accept", "application/json")
-                useCaches = false
-            }
-            val startMs = SystemClock.elapsedRealtime()
-            connection.connect()
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                return@runCatching null
-            }
-            val stream = connection.inputStream
-            stream.close()
-            (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
-        }.getOrNull().also {
-            connection?.disconnect()
-        }
-    }
-}
 
 @Composable
 private fun LamiControlSearchPill(

@@ -1,0 +1,117 @@
+{
+  "scope": "Isolated static8 FP32 waveform graph; Android delegation/performance/parity not yet validated",
+  "path": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform/stateful/codec-stateful-fp32-t8-raw.tflite",
+  "sha256": "646bbc34d6c097c8ebd2bd5613797506e821b79f07b03223272f4405b4da46ca",
+  "bytes": 456289892,
+  "seconds": 45.12689009201131,
+  "checkpoint_sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+  "functional_source": "/home/sato/Documents/Codex/2026-10-28/task-2/delivery/qwen-native-chunk2-PC-20261101/functional.py",
+  "functional_source_sha256": "53bf5dc1d91c37fb94c8d13f7906a6e554ccdf41a0730e8ed1c3d0f6dacdac43",
+  "gpu_stateful_source_sha256": "d56d9e15eb1ce390a87df734086ba4491a1bf910444c194c7c7131654274a67b",
+  "export_script_sha256": "1e53bba7790acf90ad3aa79db12361f397b8e88320c87d5ce06860a7ce1a568c",
+  "torch": "2.14.1+cu130",
+  "litert_torch": "0.10.0.dev20260930",
+  "input_names": [
+    "codes",
+    "keys",
+    "values",
+    "hist",
+    "tails",
+    "cosine",
+    "sine",
+    "attention_mask"
+  ],
+  "input_shapes": [
+    [
+      1,
+      16,
+      8
+    ],
+    [
+      8,
+      16,
+      71,
+      64
+    ],
+    [
+      8,
+      16,
+      71,
+      64
+    ],
+    [
+      132352
+    ],
+    [
+      9120
+    ],
+    [
+      1,
+      1,
+      8,
+      64
+    ],
+    [
+      1,
+      1,
+      8,
+      64
+    ],
+    [
+      1,
+      1,
+      8,
+      79
+    ]
+  ],
+  "input_dtypes": [
+    "torch.int32",
+    "torch.float32",
+    "torch.float32",
+    "torch.float32",
+    "torch.float32",
+    "torch.float32",
+    "torch.float32",
+    "torch.float32"
+  ],
+  "output_names": [
+    "pcm",
+    "new_keys",
+    "new_values",
+    "new_hist",
+    "new_tails"
+  ],
+  "output_shapes": [
+    [
+      1,
+      1,
+      15360
+    ],
+    [
+      8,
+      16,
+      71,
+      64
+    ],
+    [
+      8,
+      16,
+      71,
+      64
+    ],
+    [
+      132352
+    ],
+    [
+      9120
+    ]
+  ],
+  "history_frames": 71,
+  "attention_window": 72,
+  "codebooks": 16,
+  "capacity_frames": 128,
+  "padding_contract": "Only final call may right-pad fewer than8 realframes; crop finalPCM thenreset utterance before reuse",
+  "control_contract": "Exact exported FP32 rotary tables indexed by utteranceposition; FP32 mask marks invalid startup/future/old keys",
+  "rope_cos_sha256": "00b9bab732d907ca6a87b99d2ed514ca29e60de748071f2950a175df8de456d8",
+  "rope_sin_sha256": "a50ce779fe749ebb5e5f3972efdb1e4758cdb634ceaca229dc43fc4528a9ae13"
+}

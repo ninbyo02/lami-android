@@ -8,14 +8,14 @@ import org.junit.Test
 class LocalModelSlotTest {
     @Test
     fun `local model slots expose separate labels and routes`() {
-        assertEquals("Snapdragon NPU向けのLiteRTモデル", LocalModelSlot.NpuPreview.title)
-        assertEquals("GPU／CPU向けのLiteRTモデル", LocalModelSlot.GenericFallback.title)
+        assertEquals("Snapdragon NPU向けモデル", LocalModelSlot.NpuPreview.title)
+        assertEquals("GPU／CPU向けモデル", LocalModelSlot.GenericFallback.title)
         assertEquals(Routes.LOCAL_BASE_MODEL, SettingsRoute.LocalBaseModel.route)
         assertEquals(Routes.LOCAL_GENERIC_FALLBACK_MODEL, SettingsRoute.LocalGenericFallbackModel.route)
     }
 
     @Test
-    fun `local model copy uses official LiteRT wording`() {
+    fun `local model copy describes both formats`() {
         assertEquals(
             "高速・省電力なローカル推論に使用します",
             LocalModelSlot.NpuPreview.description,
@@ -24,7 +24,7 @@ class LocalModelSlotTest {
             "NPUを使用できない場合や長い処理に使用します",
             LocalModelSlot.GenericFallback.description,
         )
-        assertEquals("LiteRTモデルが選択されていません", localModelSlotStatusLabel(null))
+        assertEquals("モデルが選択されていません", localModelSlotStatusLabel(null))
     }
 
     @Test

@@ -1,0 +1,310 @@
+diff --git a/tools/mtmd/clip.cpp b/tools/mtmd/clip.cpp
+index 0ec65e4..333938d 100644
+--- a/tools/mtmd/clip.cpp
++++ b/tools/mtmd/clip.cpp
+@@ -155,6 +155,9 @@ struct clip_ctx {
+     std::vector<ggml_backend_t> backend_ptrs;
+     std::vector<ggml_backend_buffer_type_t> backend_buft;
+ 
++    ggml_backend_ptr backend_cpu_owner;
++    ggml_backend_ptr backend_owner;
++    ggml_backend_ptr backend_gpu_fallback;
+     ggml_backend_t backend = nullptr;
+     ggml_backend_t backend_cpu = nullptr;
+     ggml_backend_buffer_ptr buf;
+@@ -173,11 +176,16 @@ struct clip_ctx {
+     std::map<ggml_backend_dev_t, size_t> mem_compute;
+ 
+     bool support_batch = false;
++    bool logged_graph_placement = false;
++    ggml_backend_sched_eval_callback eval_callback;
++    void * eval_callback_user_data;
+ 
+-    clip_ctx(clip_context_params & ctx_params) {
++    clip_ctx(clip_context_params & ctx_params, bool is_vision = false)
++        : eval_callback(ctx_params.cb_eval), eval_callback_user_data(ctx_params.cb_eval_user_data) {
+         flash_attn_type = ctx_params.flash_attn_type;
+         no_alloc = ctx_params.no_alloc;
+-        backend_cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
++        backend_cpu_owner.reset(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr));
++        backend_cpu = backend_cpu_owner.get();
+         if (!backend_cpu) {
+             throw std::runtime_error("failed to initialize CPU backend");
+         }
+@@ -195,9 +203,18 @@ struct clip_ctx {
+         }
+ 
+         if (backend) {
++            backend_owner.reset(backend);
+             LOG_INF("%s: CLIP using %s backend\n", __func__, ggml_backend_name(backend));
+-            backend_ptrs.push_back(backend);
+-            backend_buft.push_back(ggml_backend_get_default_buffer_type(backend));
++            const char * device_name = ggml_backend_dev_name(ggml_backend_get_device(backend));
++            if (is_vision && std::strncmp(device_name, "HTP", 3) == 0) {
++                if (ggml_backend_dev_t gpu = ggml_backend_dev_by_name("GPUOpenCL")) {
++                    backend_gpu_fallback.reset(ggml_backend_dev_init(gpu, nullptr));
++                }
++                if (backend_gpu_fallback) {
++                    LOG_INF("%s: vision scheduler priority %s -> %s -> CPU\n",
++                            __func__, device_name, ggml_backend_name(backend_gpu_fallback.get()));
++                }
++            }
+         } else {
+             backend = backend_cpu;
+             LOG_INF("%s: CLIP using CPU backend\n", __func__);
+@@ -210,25 +227,93 @@ struct clip_ctx {
+             model.hparams.custom_image_max_tokens = ctx_params.image_max_tokens;
+         }
+ 
++        create_scheduler();
++        debug_output_embeddings = std::getenv("MTMD_DEBUG_EMBEDDINGS") != nullptr;
++    }
++
++    void create_scheduler() {
++        backend_ptrs.clear();
++        backend_buft.clear();
++        if (backend != backend_cpu) {
++            backend_ptrs.push_back(backend);
++        }
++        if (backend_gpu_fallback) {
++            backend_ptrs.push_back(backend_gpu_fallback.get());
++        }
+         backend_ptrs.push_back(backend_cpu);
+-        backend_buft.push_back(ggml_backend_get_default_buffer_type(backend_cpu));
++        for (auto device_backend : backend_ptrs) {
++            backend_buft.push_back(ggml_backend_get_default_buffer_type(device_backend));
++        }
+ 
+         sched.reset(
+-            ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), 8192, false, true)
++            ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), max_nodes, false, true)
+         );
++        if (eval_callback != nullptr) {
++            ggml_backend_sched_set_eval_callback(sched.get(), eval_callback, eval_callback_user_data);
++        }
++    }
+ 
+-        if (ctx_params.cb_eval != nullptr) {
+-            ggml_backend_sched_set_eval_callback(sched.get(), ctx_params.cb_eval, ctx_params.cb_eval_user_data);
++    bool disable_gpu_fallback() {
++        if (!backend_gpu_fallback) {
++            return false;
+         }
++        LOG_WRN("%s: vision graph allocation failed; retrying with %s and CPU\n",
++                __func__, ggml_backend_name(backend));
++        sched.reset();
++        backend_gpu_fallback.reset();
++        create_scheduler();
++        return true;
++    }
+ 
+-        debug_output_embeddings = std::getenv("MTMD_DEBUG_EMBEDDINGS") != nullptr;
++    static bool is_movable_op(const ggml_tensor * node) {
++        return !node->buffer && !node->view_src && node->op != GGML_OP_NONE &&
++               !(node->flags & GGML_TENSOR_FLAG_INPUT);
+     }
+ 
+-    ~clip_ctx() {
+-        ggml_backend_free(backend);
+-        if (backend != backend_cpu) {
+-            ggml_backend_free(backend_cpu);
++    bool use_gpu_for_op(const ggml_tensor * node) const {
++        return backend_gpu_fallback && is_movable_op(node) &&
++               ggml_backend_supports_op(backend_gpu_fallback.get(), node);
++    }
++
++    void prepare_graph(ggml_cgraph * graph) {
++        ggml_backend_sched_reset(sched.get());
++        if (!backend_gpu_fallback) {
++            return;
++        }
++        for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
++            auto * node = ggml_graph_node(graph, i);
++            // The regular scheduler favors input locality. Set explicit priorities for
++            // movable ops so OpenCL handles only work the HTP backend cannot execute.
++            if (!is_movable_op(node)) {
++                continue;
++            }
++            if (ggml_backend_supports_op(backend, node)) {
++                ggml_backend_sched_set_tensor_backend(sched.get(), node, backend);
++            } else if (use_gpu_for_op(node)) {
++                ggml_backend_sched_set_tensor_backend(sched.get(), node, backend_gpu_fallback.get());
++            }
++        }
++    }
++
++    void log_graph_placement(ggml_cgraph * graph) {
++        if (logged_graph_placement || !backend_gpu_fallback) {
++            return;
++        }
++        int htp_ops = 0;
++        int opencl_ops = 0;
++        int cpu_ops = 0;
++        for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
++            auto * node = ggml_graph_node(graph, i);
++            if (node->op == GGML_OP_NONE || node->view_src) {
++                continue;
++            }
++            auto placement = ggml_backend_sched_get_tensor_backend(sched.get(), node);
++            htp_ops += placement == backend;
++            opencl_ops += placement == backend_gpu_fallback.get();
++            cpu_ops += placement == backend_cpu;
+         }
++        LOG_INF("%s: vision graph HTP=%d OpenCL=%d CPU=%d\n", __func__, htp_ops, opencl_ops, cpu_ops);
++        logged_graph_placement = true;
+     }
+ 
+     // this function is added so that we don't change too much of the existing code
+@@ -4055,6 +4140,9 @@ struct clip_model_loader {
+             // alloc memory and offload data
+             ggml_backend_buffer_type_t buft = ggml_backend_get_default_buffer_type(ctx_clip.backend);
+             ctx_clip.buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_clip.ctx_data.get(), buft));
++            if (!ctx_clip.buf) {
++                throw std::runtime_error(string_format("failed to allocate model weights on %s", ggml_backend_name(ctx_clip.backend)));
++            }
+             ggml_backend_buffer_set_usage(ctx_clip.buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+             // read the weight from file
+             if (!ctx_clip.no_alloc) {
+@@ -4104,7 +4192,8 @@ struct clip_model_loader {
+     };
+ 
+     struct support_info_graph {
+-        // whether the clip_ctx.backend supports flash attention
++        bool reserved = false;
++        // whether an accelerator supports flash attention
+         bool fattn = true;
+         ggml_tensor * fattn_op = nullptr; // for debugging
+ 
+@@ -4143,12 +4232,12 @@ struct clip_model_loader {
+         ctx_clip.support_batch = builder->support_batch();
+     }
+ 
+-    static void warmup(clip_ctx & ctx_clip) {
++    static bool warmup(clip_ctx & ctx_clip) {
+         auto batch = get_dummy_batch(ctx_clip);
+-        warmup(ctx_clip, batch);
++        return warmup(ctx_clip, batch);
+     }
+ 
+-    static void warmup(clip_ctx & ctx_clip, const clip_image_f32_batch & batch) {
++    static bool warmup(clip_ctx & ctx_clip, const clip_image_f32_batch & batch) {
+         support_info_graph info;
+ 
+         if (ctx_clip.flash_attn_type == CLIP_FLASH_ATTN_TYPE_AUTO) {
+@@ -4173,7 +4262,7 @@ struct clip_model_loader {
+                 LOG_WRN("%s: please report this on github as an issue\n", __func__);
+                 LOG_WRN("%s: *****************************************************************\n", __func__);
+                 ctx_clip.flash_attn_type = CLIP_FLASH_ATTN_TYPE_DISABLED;
+-                reserve_compute_meta(ctx_clip, batch);
++                info = reserve_compute_meta(ctx_clip, batch);
+             }
+         } else {
+             info = reserve_compute_meta(ctx_clip, batch);
+@@ -4182,7 +4271,11 @@ struct clip_model_loader {
+             }
+         }
+ 
+-        ctx_clip.is_allocated = true; // mark buffers as allocated
++        if (!info.reserved) {
++            LOG_ERR("%s: failed to reserve compute graph\n", __func__);
++            return false;
++        }
++        ctx_clip.is_allocated = true;
+ 
+         LOG_INF("%s: flash attention is %s\n", __func__,
+             (ctx_clip.flash_attn_type == CLIP_FLASH_ATTN_TYPE_ENABLED) ? "enabled" : "disabled");
+@@ -4213,12 +4306,20 @@ struct clip_model_loader {
+                 LOG_WRN("%s: *****************************************************************\n", __func__);
+             }
+         }
++        return true;
+     }
+ 
+-    // only initialize backend buffers, but do not allocate them yet
+     static support_info_graph reserve_compute_meta(clip_ctx & ctx_clip, const clip_image_f32_batch & batch) {
+-        ggml_cgraph * gf = clip_get_graph_builder(&ctx_clip, batch)->build();
+-        ggml_backend_sched_reserve(ctx_clip.sched.get(), gf);
++        ggml_cgraph * gf = nullptr;
++        auto reserve = [&]() {
++            gf = clip_get_graph_builder(&ctx_clip, batch)->build();
++            ctx_clip.prepare_graph(gf);
++            return ggml_backend_sched_reserve(ctx_clip.sched.get(), gf);
++        };
++        bool reserved = reserve();
++        if (!reserved && ctx_clip.disable_gpu_fallback()) {
++            reserved = reserve();
++        }
+ 
+         ctx_clip.mem_compute.clear();
+         for (size_t i = 0; i < ctx_clip.backend_ptrs.size(); ++i) {
+@@ -4239,6 +4340,7 @@ struct clip_model_loader {
+         LOG_INF("%s: graph splits = %d, nodes = %d\n", __func__,  n_splits, n_nodes);
+ 
+         support_info_graph res {
++            /*.reserved = */ reserved,
+             /*.fattn    = */ true,
+             /*.fattn_op = */ nullptr,
+             /*.ops      = */ {},
+@@ -4248,7 +4350,7 @@ struct clip_model_loader {
+         for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
+             ggml_tensor * node = ggml_graph_node(gf, i);
+             res.ops.push_back({node, true});
+-            if (!ggml_backend_supports_op(ctx_clip.backend, node)) {
++            if (!ggml_backend_supports_op(ctx_clip.backend, node) && !ctx_clip.use_gpu_for_op(node)) {
+                 res.ops.back().is_accel = false;
+                 if (node->op == GGML_OP_FLASH_ATTN_EXT) {
+                     res.fattn    = false;
+@@ -4423,12 +4525,14 @@ struct clip_init_result clip_init(const char * fname, struct clip_context_params
+         bool skip_audio = false;
+ 
+         if (loader.has_vision) {
+-            ctx_vision = new clip_ctx(ctx_params);
++            ctx_vision = new clip_ctx(ctx_params, /* is_vision */ true);
+             loader.load_hparams(ctx_vision->model, CLIP_MODALITY_VISION);
+             loader.load_tensors(*ctx_vision);
+             loader.init_ctx(*ctx_vision);
+-            if (ctx_params.warmup) {
+-                loader.warmup(*ctx_vision);
++            // For mixed HTP/OpenCL, size the GPU buffers for the actual input rather
++            // than the potentially much larger fixed warmup shape.
++            if (ctx_params.warmup && !ctx_vision->backend_gpu_fallback && !loader.warmup(*ctx_vision)) {
++                throw std::runtime_error("failed to reserve vision graph");
+             }
+ 
+             // TODO: we don't support audio for Gemma 3N, but GGUF contains audio tensors
+@@ -5039,8 +5143,8 @@ bool clip_encode(struct clip_ctx * ctx, struct clip_encode_params * params) {
+     }
+ 
+     // if buffers are not allocated, we need to do a warmup run to allocate them
+-    if (!ctx->is_allocated) {
+-        clip_model_loader::warmup(*ctx, *params->imgs);
++    if (!ctx->is_allocated && !clip_model_loader::warmup(*ctx, *params->imgs)) {
++        return false;
+     }
+ 
+     if (params->gen_process != CLIP_GEN_PROCESS_GEN_UNKNOWN && params->gen_state == nullptr) {
+@@ -5049,12 +5153,21 @@ bool clip_encode(struct clip_ctx * ctx, struct clip_encode_params * params) {
+     }
+ 
+     // build the inference graph
+-    ggml_backend_sched_reset(ctx->sched.get());
+-    ggml_cgraph * gf = clip_get_graph_builder(ctx, imgs, params)->build();
+-    if (!ggml_backend_sched_alloc_graph(ctx->sched.get(), gf)) {
++    ggml_cgraph * gf = nullptr;
++    auto allocate_graph = [&]() {
++        gf = clip_get_graph_builder(ctx, imgs, params)->build();
++        ctx->prepare_graph(gf);
++        return ggml_backend_sched_alloc_graph(ctx->sched.get(), gf);
++    };
++    bool allocated = allocate_graph();
++    if (!allocated && ctx->disable_gpu_fallback()) {
++        allocated = allocate_graph();
++    }
++    if (!allocated) {
+         LOG_ERR("%s: failed to allocate compute graph\n", __func__);
+         return false;
+     }
++    ctx->log_graph_placement(gf);
+ 
+     // set inputs
+     const auto & model   = ctx->model;

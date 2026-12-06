@@ -1,0 +1,759 @@
+{
+  "decision": "Do not promote to production: no demonstrated single-stream latency gain over current CPU; independent batch2 throughput only is promising but requires new scheduling and complete speech validation.",
+  "scope": "Same captured real voice embeddings, recurrent candidate KV, full16positions. Excludes heads/sampling/Talker/waveform and closed-loop generated embedding feedback.",
+  "device": "Nubia NX733J SM8750 / Adreno 830",
+  "phone_modified_app_or_preferences": false,
+  "scheduler": "ADB CLI root cpuset /, CPUs0-7, not foreground app. Matched current CPU bracket included. Battery31C at initial checks; clocks uncontrolled.",
+  "gpu_single_fp_config": 22,
+  "hardware_fma_supported": false,
+  "fma_note": "CL_FP_FMA bit32 absent. Explicit exact OpenCL fma very slow; mad is accuracy-relaxed FP32 and reduced kernel computation substantially. This is not a same-arithmetic optimization.",
+  "batch2_note": "Two independent stream states with shared weight reads, not two causally dependent positions or proof of single-utterance acceleration.",
+  "rows": [
+    {
+      "name": "resident-repeat",
+      "path": "litert-resident/device/resident-repeat.log",
+      "open": {
+        "event": "open",
+        "backend": "gpu-fp32",
+        "model_sha256_asserted": "6d848ba6a1b6397e55e0717c5b99b8d4092df7435d129e39b2cc78e1e8a07680",
+        "fully_non_cpu": true,
+        "resident_opencl_packed": true,
+        "state_banks": 3,
+        "state_payload_bytes": 1310720,
+        "load_ms": 1324.549218,
+        "frames": 9
+      },
+      "warm_mean_frame_ms": [
+        116.756823,
+        138.71774888888888
+      ],
+      "warm_total_ms": [
+        1050.811407,
+        1248.45974
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0006160736083984375,
+        "max_relative_l2": 9.932461981891126e-06,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "resident",
+      "path": "litert-resident/device/resident.log",
+      "open": {
+        "event": "open",
+        "backend": "gpu-fp32",
+        "model_sha256_asserted": "6d848ba6a1b6397e55e0717c5b99b8d4092df7435d129e39b2cc78e1e8a07680",
+        "fully_non_cpu": true,
+        "resident_opencl_packed": true,
+        "state_banks": 3,
+        "state_payload_bytes": 1310720,
+        "load_ms": 1325.698749,
+        "frames": 9
+      },
+      "warm_mean_frame_ms": [
+        139.587749,
+        140.00452544444445
+      ],
+      "warm_total_ms": [
+        1256.289741,
+        1260.040729
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0006160736083984375,
+        "max_relative_l2": 9.932461981891126e-06,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "roundtrip",
+      "path": "litert-resident/device/roundtrip.log",
+      "open": {
+        "event": "open",
+        "backend": "gpu-fp32",
+        "model_sha256_asserted": "6d848ba6a1b6397e55e0717c5b99b8d4092df7435d129e39b2cc78e1e8a07680",
+        "fully_non_cpu": true,
+        "resident_opencl_packed": true,
+        "state_banks": 3,
+        "state_payload_bytes": 1310720,
+        "load_ms": 1725.302968,
+        "frames": 9
+      },
+      "warm_mean_frame_ms": [
+        176.5036631111111,
+        185.60755777777777
+      ],
+      "warm_total_ms": [
+        1588.532968,
+        1670.46802
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0006160736083984375,
+        "max_relative_l2": 9.932461981891126e-06,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "cpu-after",
+      "path": "custom/device/cpu-after.log",
+      "open": {
+        "event": "open",
+        "backend": "bf16-dot2-tile2",
+        "model_sha256_asserted": "150c7d9da98596acc4e6c8d90cb81e89c8a9a44c9093b4b3eb692aa8697c015c",
+        "delegate_threads": 1,
+        "projection_threads": 4,
+        "load_ms": 4.546302,
+        "frames": 9
+      },
+      "warm_mean_frame_ms": [
+        45.94350677777778,
+        46.12855322222222
+      ],
+      "warm_total_ms": [
+        413.491561,
+        415.156979
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0015407204627990723,
+        "max_relative_l2": 2.600913808027325e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "cpu-before",
+      "path": "custom/device/cpu-before.log",
+      "open": {
+        "event": "open",
+        "backend": "bf16-dot2-tile2",
+        "model_sha256_asserted": "150c7d9da98596acc4e6c8d90cb81e89c8a9a44c9093b4b3eb692aa8697c015c",
+        "delegate_threads": 1,
+        "projection_threads": 4,
+        "load_ms": 4.619791,
+        "frames": 9
+      },
+      "warm_mean_frame_ms": [
+        58.18788777777778,
+        57.891852
+      ],
+      "warm_total_ms": [
+        523.69099,
+        521.026668
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0015407204627990723,
+        "max_relative_l2": 2.600913808027325e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-b1-l32",
+      "path": "custom/device/custom-b1-l32.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 568.943072,
+        "compile_ms": 233.801666,
+        "weight_upload_ms": 272.287969
+      },
+      "warm_mean_frame_ms": [
+        221.59877311111111,
+        220.2269268888889
+      ],
+      "warm_total_ms": [
+        1994.388958,
+        1982.042342
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008096694946289062,
+        "max_relative_l2": 1.4500382012465638e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-b1-l64",
+      "path": "custom/device/custom-b1-l64.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 64,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 224.955105,
+        "compile_ms": 78.671198,
+        "weight_upload_ms": 114.003438
+      },
+      "warm_mean_frame_ms": [
+        236.06079866666667,
+        237.25905066666667
+      ],
+      "warm_total_ms": [
+        2124.547188,
+        2135.331456
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.000926971435546875,
+        "max_relative_l2": 1.4038680369080267e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-b2-l32",
+      "path": "custom/device/custom-b2-l32.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 2,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 207.675729,
+        "compile_ms": 57.581406,
+        "weight_upload_ms": 119.407969
+      },
+      "warm_mean_frame_ms": [
+        221.954381375,
+        221.136015625
+      ],
+      "warm_total_ms": [
+        1775.635051,
+        1769.088125
+      ],
+      "frames": 8,
+      "batch": 2,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008096694946289062,
+        "max_relative_l2": 1.4500382012465638e-05,
+        "same_draw_code_comparisons": 120,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-b2-l64",
+      "path": "custom/device/custom-b2-l64.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 2,
+        "lanes": 64,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 215.079427,
+        "compile_ms": 56.382813,
+        "weight_upload_ms": 126.203749
+      },
+      "warm_mean_frame_ms": [
+        218.0931185,
+        218.628339625
+      ],
+      "warm_total_ms": [
+        1744.744948,
+        1749.026717
+      ],
+      "frames": 8,
+      "batch": 2,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.000926971435546875,
+        "max_relative_l2": 1.4038680369080267e-05,
+        "same_draw_code_comparisons": 120,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-b1",
+      "path": "custom/device/custom-mad-b1.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 218.051927,
+        "compile_ms": 66.166719,
+        "weight_upload_ms": 117.294219
+      },
+      "warm_mean_frame_ms": [
+        70.773345,
+        75.1994268888889
+      ],
+      "warm_total_ms": [
+        636.960105,
+        676.794842
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008816719055175781,
+        "max_relative_l2": 1.646288584075731e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-b2",
+      "path": "custom/device/custom-mad-b2.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 2,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 201.78849,
+        "compile_ms": 46.119843,
+        "weight_upload_ms": 124.848333
+      },
+      "warm_mean_frame_ms": [
+        45.758828125,
+        44.6653385
+      ],
+      "warm_total_ms": [
+        366.070625,
+        357.322708
+      ],
+      "frames": 8,
+      "batch": 2,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008816719055175781,
+        "max_relative_l2": 1.646288584075731e-05,
+        "same_draw_code_comparisons": 120,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-fp16-b1",
+      "path": "custom/device/custom-mad-fp16-b1.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 32,
+        "weight_storage": "fp16_from_bf16_audited",
+        "arithmetic": "fp32",
+        "load_ms": 349.4825,
+        "compile_ms": 89.24625,
+        "weight_upload_ms": 229.979843
+      },
+      "warm_mean_frame_ms": [
+        58.27386555555555,
+        61.37565388888889
+      ],
+      "warm_total_ms": [
+        524.46479,
+        552.380885
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008268356323242188,
+        "max_relative_l2": 1.477204953909043e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-fp16-b2",
+      "path": "custom/device/custom-mad-fp16-b2.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 2,
+        "lanes": 32,
+        "weight_storage": "fp16_from_bf16_audited",
+        "arithmetic": "fp32",
+        "load_ms": 370.612083,
+        "compile_ms": 107.891094,
+        "weight_upload_ms": 230.226094
+      },
+      "warm_mean_frame_ms": [
+        35.798756625,
+        36.06770825
+      ],
+      "warm_total_ms": [
+        286.390053,
+        288.541666
+      ],
+      "frames": 8,
+      "batch": 2,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008268356323242188,
+        "max_relative_l2": 1.477204953909043e-05,
+        "same_draw_code_comparisons": 120,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-ro-b1-l16",
+      "path": "custom/device/custom-mad-ro-b1-l16.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 16,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 529.729167,
+        "compile_ms": 95.617343,
+        "weight_upload_ms": 385.570208
+      },
+      "warm_mean_frame_ms": [
+        77.14335066666666,
+        76.498264
+      ],
+      "warm_total_ms": [
+        694.290156,
+        688.484376
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008487701416015625,
+        "max_relative_l2": 1.3198928730468105e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-ro-b1-l32",
+      "path": "custom/device/custom-mad-ro-b1-l32.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 350.327812,
+        "compile_ms": 93.498073,
+        "weight_upload_ms": 227.610885
+      },
+      "warm_mean_frame_ms": [
+        58.36592033333333,
+        59.77060766666667
+      ],
+      "warm_total_ms": [
+        525.293283,
+        537.935469
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008816719055175781,
+        "max_relative_l2": 1.646288584075731e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-ro-b1-l64",
+      "path": "custom/device/custom-mad-ro-b1-l64.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 64,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 340.051562,
+        "compile_ms": 93.354062,
+        "weight_upload_ms": 215.28375
+      },
+      "warm_mean_frame_ms": [
+        55.31880211111111,
+        56.985561555555556
+      ],
+      "warm_total_ms": [
+        497.869219,
+        512.870054
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008211135864257812,
+        "max_relative_l2": 1.463041745138947e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-mad-ro-b2-l64",
+      "path": "custom/device/custom-mad-ro-b2-l64.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 2,
+        "lanes": 64,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 325.200052,
+        "compile_ms": 85.096875,
+        "weight_upload_ms": 204.97026
+      },
+      "warm_mean_frame_ms": [
+        33.68063775,
+        31.640996125
+      ],
+      "warm_total_ms": [
+        269.445102,
+        253.127969
+      ],
+      "frames": 8,
+      "batch": 2,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008211135864257812,
+        "max_relative_l2": 1.463041745138947e-05,
+        "same_draw_code_comparisons": 120,
+        "same_draw_code_mismatches": []
+      }
+    },
+    {
+      "name": "custom-profile-b1-l32",
+      "path": "custom/device/custom-profile-b1-l32.log",
+      "open": {
+        "event": "open",
+        "device": "QUALCOMM Adreno(TM) 830",
+        "batch": 1,
+        "lanes": 32,
+        "weight_storage": "bf16_lossless",
+        "arithmetic": "fp32",
+        "load_ms": 228.92901,
+        "compile_ms": 75.991823,
+        "weight_upload_ms": 123.280313
+      },
+      "warm_mean_frame_ms": [
+        233.00066566666666,
+        233.14496533333335
+      ],
+      "warm_total_ms": [
+        2097.005991,
+        2098.304688
+      ],
+      "frames": 9,
+      "batch": 1,
+      "repeat_max_abs_hidden": 0,
+      "parity": {
+        "preliminary_pass": true,
+        "max_abs_hidden": 0.0008096694946289062,
+        "max_relative_l2": 1.4500382012465638e-05,
+        "same_draw_code_comparisons": 135,
+        "same_draw_code_mismatches": []
+      }
+    }
+  ],
+  "weight_audit": {
+    "source_bf16_sha256": "6b303e0d5462507c293ee94763a8a8ccb44eddcb7426e4c7d30689a70e109e11",
+    "scope": "FP16 weight storage only, FP32 runtime arithmetic; not lossless for all tiny BF16 values",
+    "blocks": [
+      {
+        "name": "layers.0.qkv",
+        "weights": 4194304,
+        "changed": 1450,
+        "nonzero_to_zero": 11,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.0.out",
+        "weights": 2097152,
+        "changed": 848,
+        "nonzero_to_zero": 4,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.0.gate_up",
+        "weights": 6291456,
+        "changed": 1965,
+        "nonzero_to_zero": 17,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.0.down",
+        "weights": 3145728,
+        "changed": 1058,
+        "nonzero_to_zero": 6,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.1.qkv",
+        "weights": 4194304,
+        "changed": 1314,
+        "nonzero_to_zero": 9,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.1.out",
+        "weights": 2097152,
+        "changed": 688,
+        "nonzero_to_zero": 4,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.1.gate_up",
+        "weights": 6291456,
+        "changed": 1946,
+        "nonzero_to_zero": 15,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.1.down",
+        "weights": 3145728,
+        "changed": 1071,
+        "nonzero_to_zero": 10,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.2.qkv",
+        "weights": 4194304,
+        "changed": 1313,
+        "nonzero_to_zero": 5,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.2.out",
+        "weights": 2097152,
+        "changed": 685,
+        "nonzero_to_zero": 3,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.2.gate_up",
+        "weights": 6291456,
+        "changed": 1953,
+        "nonzero_to_zero": 20,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.2.down",
+        "weights": 3145728,
+        "changed": 997,
+        "nonzero_to_zero": 5,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.3.qkv",
+        "weights": 4194304,
+        "changed": 1462,
+        "nonzero_to_zero": 5,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.3.out",
+        "weights": 2097152,
+        "changed": 611,
+        "nonzero_to_zero": 3,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.3.gate_up",
+        "weights": 6291456,
+        "changed": 1756,
+        "nonzero_to_zero": 9,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.3.down",
+        "weights": 3145728,
+        "changed": 975,
+        "nonzero_to_zero": 10,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.4.qkv",
+        "weights": 4194304,
+        "changed": 1256,
+        "nonzero_to_zero": 9,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.4.out",
+        "weights": 2097152,
+        "changed": 593,
+        "nonzero_to_zero": 6,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.4.gate_up",
+        "weights": 6291456,
+        "changed": 1592,
+        "nonzero_to_zero": 6,
+        "max_abs": 2.9802322387695312e-08
+      },
+      {
+        "name": "layers.4.down",
+        "weights": 3145728,
+        "changed": 911,
+        "nonzero_to_zero": 5,
+        "max_abs": 2.9802322387695312e-08
+      }
+    ],
+    "changed_total": 24444,
+    "zeroed_total": 162,
+    "sha256": "32da1c033b70194fc62247411c193aef216a2dd098a29f10f00a24bc7ba12fa7"
+  },
+  "limitations": [
+    "All quality comparisons are captured-embedding teacher-forced; full autoregressive speech and listening were not performed because latency gate was not met.",
+    "Relative L2<=1e-3 and same-draw code equality are preliminary gates only.",
+    "Current CPU timing varies46-58ms/frame in bracketing runs; no claim isolates caching/allocation/lanes from clock differences.",
+    "GPU-state resident buffers were forcedOpenCL14 and fullLiteRTGPUdelegation verified; no CPU delegate fallback.",
+    "Hidden read time includes waiting for GPU completion; it is not pure4KBtransfer cost."
+  ]
+}

@@ -14,6 +14,12 @@ on:
       - 'codex/**'
       - 'ci/**'
   workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: Upload APK/AAB files for this explicitly requested manual run
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -27,6 +33,9 @@ jobs:
     name: Standard debug verification
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Keep generated BuildConfig metadata stable across tests, lint and APK assembly.
+      GITHUB_EVENT_NUMBER: ${{ github.event_name == 'pull_request' && github.event.number || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -43,6 +52,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
       - name: Install Android 16 SDK
         run: |
@@ -50,7 +61,8 @@ jobs:
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
-            "build-tools;36.0.0"
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
 
       - name: Make Gradle executable
         run: chmod +x gradlew
@@ -66,19 +78,59 @@ jobs:
           bash scripts/tests/test_standard_release_automated_conversation_suite.sh
           bash scripts/tests/test_conversation_api_ab_harness.sh
 
+      - name: Verify exact voice matrix arithmetic
+        run: python3 scripts/check_voice_matrix_kernel.py
+
+      - name: Verify TTS export and profiling helper syntax
+        run: |
+          python3 -m py_compile scripts/voice/export_main_cache.py
+          bash -n scripts/voice/build_profile_runtime.sh
+
+      - name: Verify emulator CPU development helpers
+        run: python3 -m unittest discover -s scripts/voice -p 'test_*.py' -v
+
+      - name: Verify CP teacher capture split guards
+        run: python3 -m unittest scripts.tests.test_cp_capture_guards -v
+
+      - name: Verify combined GPU runtime pin checks
+        run: python3 -m unittest discover -s scripts/tests -p test_standard_gpu_opencl.py -v
+
+      - name: Verify GPU stage run identity
+        run: python3 -m unittest discover -s scripts/tests -p test_gpu_token_stage_identity.py -v
+
+      - name: Verify refactor automation
+        run: >-
+          python3 -m unittest
+          scripts.tests.test_refactor_inventory
+          scripts.tests.test_refactor_guard
+          scripts.tests.test_refactor_loop_controller
+          -v
+
       - name: Run standard debug unit tests
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
+
+      - name: Test manifest process verification
+        run: python3 -m unittest scripts.tests.test_manifest_processes -v
 
       - name: Run standard debug lint (non-NPU clean checkout)
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
 
-      - name: Assemble standard debug non-NPU smoke APK
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug --stacktrace
+      - name: Verify SDK-free Rust and JNI lifecycle
+        run: |
+          cargo test --offline --locked --manifest-path diagnostics/resident-cp-rust/Cargo.toml --features ffi-host-test
+          cargo clippy --offline --locked --manifest-path diagnostics/resident-cp-rust/Cargo.toml --features ffi-host-test --all-targets -- -D warnings
+          python3 scripts/check_resident_cp_jni.py
+
+      - name: Assemble standard debug smoke and GenieX companion APKs
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug :geniex-engine:assembleDebug --stacktrace
 
       - name: Document standard debug native coverage
         run: |
           echo "The hosted-runner standardDebug APK is a non-NPU smoke artifact." >> "$GITHUB_STEP_SUMMARY"
           echo "QAIRT 2.44 JNI promotion remains covered by the pinned local native-build and device-evidence workflow." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify installable debug process declarations
+        run: python3 scripts/verify_manifest_processes.py app/build/outputs/apk/standard/debug/app-standard-debug.apk
 
       - name: Verify Room schema history
         run: |
@@ -88,18 +140,27 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all -- app/schemas)"
 
       - name: Upload debug reports
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: lami-standard-debug-non-npu
           path: |
-            app/build/outputs/apk/standard/debug/*.apk
             app/build/reports/tests/testStandardDebugUnitTest/
             app/build/test-results/testStandardDebugUnitTest/
             app/build/reports/lint-results-standardDebug.*
-            app/schemas/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
+
+      - name: Upload debug APK on explicit manual request
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: lami-standard-debug-apk
+          path: |
+            app/build/outputs/apk/standard/debug/*.apk
+            geniex-engine/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 3
 
   standard-release:
     name: Standard release verification
@@ -121,6 +182,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
       - name: Install Android 16 SDK
         run: |
@@ -128,19 +191,20 @@ jobs:
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
-            "build-tools;36.0.0"
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
 
       - name: Make Gradle executable
         run: chmod +x gradlew
 
       - name: Run standard release unit tests
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardReleaseUnitTest --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardReleaseUnitTest --stacktrace
 
       - name: Run standard release lint
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:lintStandardRelease --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:lintStandardRelease --stacktrace
 
       - name: Build standard release APK and AAB
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:assembleStandardRelease :app:bundleStandardRelease --stacktrace
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:assembleStandardRelease :app:bundleStandardRelease --stacktrace
 
       - name: Verify and inventory release artifacts
         run: |
@@ -152,6 +216,7 @@ jobs:
             | xargs -0 sha256sum > "$report_dir/sha256sums.txt"
           apk=$(find app/build/outputs/apk/standard/release -type f -name '*.apk' -print -quit)
           test -n "$apk"
+          python3 scripts/verify_manifest_processes.py "$apk"
           scripts/tests/test_standard_release_npu_packaging.sh "$apk" disabled
           while IFS= read -r -d "" artifact; do
             scripts/tests/test_standard_release_npu_packaging.sh "$artifact" disabled
@@ -167,17 +232,26 @@ jobs:
           cat "$report_dir/sha256sums.txt"
           cat "$report_dir/native-library-inventory.txt"
 
-      - name: Upload release reports and bundle
-        if: always()
+      - name: Upload release failure reports
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: lami-standard-release
           path: |
-            app/build/outputs/apk/standard/release/*.apk
-            app/build/outputs/bundle/standardRelease/*.aab
             app/build/reports/tests/testStandardReleaseUnitTest/
             app/build/test-results/testStandardReleaseUnitTest/
             app/build/reports/lint-results-standardRelease.*
             app/build/reports/release-artifacts/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
+
+      - name: Upload release APK and AAB on explicit manual request
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: lami-standard-release-build
+          path: |
+            app/build/outputs/apk/standard/release/*.apk
+            app/build/outputs/bundle/standardRelease/*.aab
+          if-no-files-found: warn
+          retention-days: 3

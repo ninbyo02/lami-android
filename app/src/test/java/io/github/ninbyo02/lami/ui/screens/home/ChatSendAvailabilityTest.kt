@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
+import io.github.ninbyo02.lami.viewmodels.LamiStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -9,6 +12,40 @@ import org.junit.Test
 import java.io.File
 
 class ChatSendAvailabilityTest {
+    @Test
+    fun `local cleanup blocks image and text resend including repeated stop taps`() {
+        for (running in listOf(false, true)) {
+            for (image in listOf(false, true)) {
+                val availability = resolveChatSendAvailability(
+                    selectedInferenceTarget = InferenceTarget.LOCAL,
+                    selectedServerModel = null,
+                    selectedLocalModelPath = "/models/gemma.litertlm",
+                    serverUrl = null,
+                    hasPromptText = true,
+                    hasImageInput = image,
+                    isInferenceRunning = running,
+                    localImageCleanupPending = true,
+                )
+                assertFalse(availability.enabled)
+                assertEquals(ChatSendBlockedReason.LOCAL_IMAGE_CLEANUP_PENDING, availability.blockedReason)
+            }
+        }
+    }
+
+    @Test
+    fun `local cleanup does not block the independent server route`() {
+        assertTrue(resolveChatSendAvailability(
+            selectedInferenceTarget = InferenceTarget.SERVER,
+            selectedServerModel = "server-model",
+            selectedLocalModelPath = null,
+            serverUrl = "http://localhost:13511",
+            hasPromptText = true,
+            hasImageInput = true,
+            isInferenceRunning = false,
+            localImageCleanupPending = true,
+        ).enabled)
+    }
+
     @Test
     fun `empty chat uses normal copy when selected local route has a model`() {
         assertEquals(
@@ -28,7 +65,7 @@ class ChatSendAvailabilityTest {
             EmptyChatUiState(
                 "モデルの準備が必要です",
                 "設定から使用するモデルを選んでください",
-                "モデルを選択",
+                EmptyChatAction.SET_UP_LOCAL_MODEL,
                 true,
             ),
             resolveEmptyChatUiState(
@@ -46,7 +83,7 @@ class ChatSendAvailabilityTest {
             EmptyChatUiState(
                 "接続先の設定が必要です",
                 "使用するAIサーバーを設定してください",
-                "接続先を設定",
+                EmptyChatAction.SET_UP_SERVER,
                 true,
             ),
             resolveEmptyChatUiState(
@@ -71,6 +108,50 @@ class ChatSendAvailabilityTest {
     }
 
     @Test
+    fun `configured server with models prompts for model selection without going offline`() {
+        val state = resolveEmptyChatUiState(
+            selectedInferenceTarget = InferenceTarget.SERVER,
+            selectedServerModel = null,
+            selectedLocalModelPath = null,
+            serverUrl = "http://192.168.52.99:13305",
+            hasAvailableServerModels = true,
+        )
+
+        assertEquals(EmptyChatAction.SELECT_SERVER_MODEL, state.action)
+        assertFalse(state.useOfflineLoop)
+    }
+
+    @Test
+    fun `configured server offers model list retry after lookup failure`() {
+        val state = resolveEmptyChatUiState(
+            selectedInferenceTarget = InferenceTarget.SERVER,
+            selectedServerModel = null,
+            selectedLocalModelPath = null,
+            serverUrl = "http://192.168.52.99:13305",
+            serverModelLookupFailed = true,
+        )
+
+        assertEquals(EmptyChatAction.REFRESH_SERVER_MODELS, state.action)
+        assertEquals(LamiStatus.ERROR, state.serverStatus)
+        assertFalse(state.useOfflineLoop)
+    }
+
+    @Test
+    fun `configured server shows connecting while loading available models`() {
+        val state = resolveEmptyChatUiState(
+            selectedInferenceTarget = InferenceTarget.SERVER,
+            selectedServerModel = null,
+            selectedLocalModelPath = null,
+            serverUrl = "http://192.168.52.99:13305",
+            isLoadingServerModels = true,
+        )
+
+        assertEquals(null, state.action)
+        assertEquals(LamiStatus.CONNECTING, state.serverStatus)
+        assertFalse(state.useOfflineLoop)
+    }
+
+    @Test
     fun `TTS text removes sparkle and emoji but keeps readable Japanese`() {
         assertEquals(
             "こんにちは！何かお手伝いできることや、お話ししたいことはありますか？お気軽にご質問くださいね。",
@@ -89,6 +170,14 @@ class ChatSendAvailabilityTest {
     @Test
     fun `TTS text still rejects a lone punctuation mark`() {
         assertEquals("", sanitizeAssistantTextForTts("。"))
+    }
+
+    @Test
+    fun `TTS keeps Celsius units before stripping decorative symbols`() {
+        assertEquals(
+            "最高気温は18度、最低気温はマイナス3.5度です。",
+            sanitizeAssistantTextForTts("最高気温は18℃、最低気温は− ３．５ ° Ｃです。✨"),
+        )
     }
 
     @Test
@@ -170,6 +259,16 @@ class ChatSendAvailabilityTest {
                 lastPersistedStreamingAssistantText = "こんにちは。何かお手伝いできることはありますか？",
             )
         )
+    }
+
+    @Test
+    fun `NPU preview hands off to the finalized row even when the text is corrected`() {
+        val earlierReply = Message(messageID = 41, chatId = 1, message = "最高8℃です。", isSendbyMe = false)
+        val generatingReply = earlierReply.copy(messageID = 42, status = MessageStatus.GENERATING)
+        val finalizedReply = generatingReply.copy(message = "最高18℃です。\n\n出典: 気象庁", status = MessageStatus.COMPLETED)
+
+        assertFalse(hasFinalizedAssistantMessage(listOf(earlierReply, generatingReply), 42))
+        assertTrue(hasFinalizedAssistantMessage(listOf(earlierReply, finalizedReply), 42))
     }
 
     @Test
@@ -487,16 +586,16 @@ class ChatSendAvailabilityTest {
 
         assertTrue(
             "The activity-scoped ViewModel must retain model availability across chat routes",
-            viewModelSource.contains("val localBaseModelFilePath = settingsPreferences.localBaseModelFilePathFlow.stateIn"),
+            viewModelSource.contains("val localModelRoutingSettings = settingsPreferences.localModelRoutingSettingsFlow.stateIn"),
         )
         assertTrue(
             "New chat must collect retained runtime availability rather than restart with null",
-            chatScreenSource.contains("viewModel.localBaseModelFilePath.collectAsState()"),
+            chatScreenSource.contains("viewModel.localModelRoutingSettings.collectAsState()"),
         )
         assertFalse(
             "A conversation route must not recreate the status-critical model flow with initial = null",
             chatScreenSource.contains(
-                "settingsPreferences.localBaseModelFilePathFlow.collectAsState(initial = null)",
+                "settingsPreferences.localModelRoutingSettingsFlow.collectAsState",
             ),
         )
     }

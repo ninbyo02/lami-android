@@ -1,0 +1,27 @@
+{
+  "purpose": "cache capacity only; original full28 QAT Talker weights; no retraining, no context truncation",
+  "model_checkpoint": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+  "model_config_sha256": "9309a5ec37dd3c02788d3934b40bb496a6f2f1364ecfce372d412912b300ab57",
+  "qat_state": "/home/sato/project/lami-android-voice-dataset/qat/lami-cute-8da4w-q20/main-final.pt",
+  "qat_state_bytes": 3019258504,
+  "qat_state_sha256": "0e2f168fa0f738417f4ae747a3bd63ead90047b517e15addec996c4f755614bf",
+  "export_source_original": "/home/sato/project/lami-android-qwen-stateful-20261112/scripts/voice/export_main_cache.py",
+  "export_source_copy": "/mnt/cache/lami-qwen-stream-opt-20261116/profile/graph/export_main_cache_source.py",
+  "export_source_sha256": "ba6f81d7569200d1d8fd077c1e76b306e0c3b260447c6c3c53cec1ac00ff2e72",
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "packages": {
+    "torch": "2.14.0",
+    "torchao": "0.18.0",
+    "executorch": "1.4.0",
+    "qwen-tts": "0.1.1",
+    "transformers": "4.57.3"
+  },
+  "capacity": 128,
+  "precision": "int4",
+  "quantizer_groupsize": 32,
+  "export_exit_code": 0,
+  "export_seconds": 200.65057639798033,
+  "output": "/mnt/cache/lami-qwen-stream-opt-20261116/profile/graph/stateless-28-int4-cache128-et14.pte",
+  "output_bytes": 248819072,
+  "output_sha256": "75734fade97696c781da407793aed86d4713c94f4d1fa22cb44245ac1d4a8d6c"
+}

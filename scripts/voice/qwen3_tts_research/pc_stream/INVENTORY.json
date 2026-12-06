@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 8216,
+      "sha256": "eac235214d821d1e41c72d0989fc6672663698eff7331a5a8a72faa2aa1a9b13"
+    },
+    {
+      "path": "evidence/cli-stdout-validation.json",
+      "bytes": 2127,
+      "sha256": "070a2c31dba18bbc08ee01b2b91523d986c0b600c00427b93b43ad0637758d0b"
+    },
+    {
+      "path": "evidence/final-validation.json",
+      "bytes": 683,
+      "sha256": "4285340471e82e8f9f699269c29d71ce6696b647343bf837f4eb3816d341e470"
+    },
+    {
+      "path": "evidence/measurements.json",
+      "bytes": 19521,
+      "sha256": "c5a52abb4021a8c47dcd3e2f835120a452a251007825c50cdd914093152dba6c"
+    },
+    {
+      "path": "evidence/provenance.json",
+      "bytes": 11025,
+      "sha256": "33ce67ca0dea9ff0c4af17dd9635f350ab376d12394dcde26f71ae15c96295b2"
+    },
+    {
+      "path": "pc_streaming_tts.py",
+      "bytes": 13174,
+      "sha256": "cd5c683ad5f4cfa333e1282ba4b56f41bf48c16578560f4891f4bafa3db946bd"
+    },
+    {
+      "path": "synthesize.py",
+      "bytes": 5690,
+      "sha256": "2efc232f90e77b838d001f057099e0cd28daacf3d610b6ea95d9e2ab1a05b034"
+    }
+  ],
+  "scope": "Source/docs/compact evidence only; complete waves/codes and run reports stay in external pc_core cache."
+}

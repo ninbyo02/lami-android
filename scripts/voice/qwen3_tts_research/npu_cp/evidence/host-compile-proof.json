@@ -1,0 +1,14 @@
+{
+  "status": "host_compiled",
+  "sdk_build": "v2.50.40.260831140417",
+  "backend_id": 6,
+  "soc_id": 69,
+  "dsp_arch": 79,
+  "graphs": 1,
+  "converter_float_bitwidth": 32,
+  "input_bytes": 314726400,
+  "context_bytes": 157668624,
+  "context_sha256": "04455195513d8f99eb17f93aec8af370f183ee823e3df1f9bbb0bab4e6213b50",
+  "precision_warning": "HTP log contains fp16AddConcatReplace and binary size is near half the FP32 weights; do not label runtime FP32 from converter request alone",
+  "device_status": "not_run"
+}

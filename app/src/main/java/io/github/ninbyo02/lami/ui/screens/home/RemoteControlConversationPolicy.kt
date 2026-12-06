@@ -1,0 +1,554 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import io.github.ninbyo02.lami.infrared.NatureCloudAcFixedButton
+import io.github.ninbyo02.lami.infrared.PanasonicLightingOperation
+import io.github.ninbyo02.lami.infrared.RemoteControlActionInfo
+import io.github.ninbyo02.lami.infrared.RemoteControlDeviceInfo
+import io.github.ninbyo02.lami.infrared.RemoteControlSemanticKind
+import io.github.ninbyo02.lami.infrared.SonyTvOperation
+import io.github.ninbyo02.lami.infrared.ToshibaAcFan
+import io.github.ninbyo02.lami.infrared.ToshibaAcMode
+import io.github.ninbyo02.lami.infrared.isDailyRemoteChatAction
+import io.github.ninbyo02.lami.infrared.correctLightingCommandHomophones
+import io.github.ninbyo02.lami.infrared.correctLightingButtonHomophones
+import java.text.Normalizer
+import java.util.Locale
+import java.time.ZoneId
+
+internal sealed class RemoteControlConversationRoute {
+    data object Chat : RemoteControlConversationRoute()
+    data object RoomTemperature : RemoteControlConversationRoute()
+    data object RoomHumidity : RemoteControlConversationRoute()
+    data object CurrentLocation : RemoteControlConversationRoute()
+    data object GpsLocation : RemoteControlConversationRoute()
+    data class Timer(val request: ChatTimerRequest) : RemoteControlConversationRoute()
+    data class Operation(
+        val command: String,
+        val originalCommand: String,
+        val replies: List<String> = emptyList(),
+        val expectedCatalog: Map<String, String>? = null,
+        val userIntent: String? = null,
+        val directAcMode: DirectRemoteAcMode? = null,
+        val directTvButton: DirectRemoteTvButton? = null,
+        val directLightingBrightness: DirectLightingBrightness? = null,
+        val directLightingPercent: DirectLightingPercent? = null,
+    ) : RemoteControlConversationRoute()
+    data class ScheduleLightingOff(
+        val deviceId: String,
+        val actionId: String,
+        val expectedRevision: String,
+        val delayMinutes: Int,
+        val operation: ScheduledLightingOperation = ScheduledLightingOperation.OFF,
+        val atEpochMs: Long? = null,
+    ) : RemoteControlConversationRoute()
+    data class Reply(val message: String) : RemoteControlConversationRoute()
+}
+
+internal val SCHEDULED_LIGHTING_DELAY_MINUTES = 1..(24 * 60)
+
+/** Only a verified, single-purpose command matching the requested operation can be scheduled. */
+internal fun isScheduledLightingAction(device: RemoteControlDeviceInfo, action: RemoteControlActionInfo, operation: ScheduledLightingOperation): Boolean =
+    device.category == "照明" && isDailyRemoteChatAction(device, action) &&
+        (1..3).any { action.semantic.label == "${operation.signalOperation.label} / CH$it" }
+
+internal data class DirectRemoteTvButton(
+    val deviceId: String,
+    val revision: String,
+    val actionId: String,
+    val powerRequest: RemoteTvPowerRequest? = null,
+)
+
+/** A null mode with no settings or fixed button requests an explicit stop. */
+internal data class DirectRemoteAcMode(
+    val deviceId: String,
+    val revision: String,
+    val mode: ToshibaAcMode?,
+    val settings: DirectRemoteAcSettings? = null,
+    val fixedButton: NatureCloudAcFixedButton? = null,
+)
+
+internal data class DirectRemoteAcSettings(
+    val temperatureC: Double? = null,
+    val fan: ToshibaAcFan? = null,
+    val start: Boolean = false,
+    val temperatureStepHalfDegrees: Int = 0,
+    val fanStep: Int = 0,
+)
+
+/**
+ * Conservative routing of the current message only. This never transmits or inspects past chat.
+ * The executor/API validate the current catalog. Brightness alone permits an explicit bounded count.
+ */
+internal class RemoteControlConversationPolicy(
+    private val timeZone: () -> ZoneId = ZoneId::systemDefault,
+    private val clockAmbiguity: ClockTimeAmbiguity = ClockTimeAmbiguity.NEXT_OCCURRENCE,
+) {
+    private data class Pending(val operation: RemoteControlConversationRoute.Operation, val question: String,
+        val catalog: Map<String, String>, val expiresAt: Long)
+    private data class Issued(val operation: RemoteControlConversationRoute.Operation, val expiresAt: Long?)
+    private var pending: Pending? = null
+    private var issued: Issued? = null
+
+    fun canRouteWithoutChatModel(text: String, devices: List<RemoteControlDeviceInfo>): Boolean {
+        val original = text.trim()
+        val canonical = correctLightingCommandHomophones(original, devices.filter { it.category == "照明" }.map { it.name })
+        return original.length in 1..300 && (chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name }) != null || isGpsLocationRequest(original) || isCurrentLocationRequest(original) || isRoomTemperatureRequest(original) || isRoomHumidityRequest(original) ||
+            modelFreeRoute(original, commandPhrase(canonical), devices, System.currentTimeMillis()) != null)
+    }
+
+    fun route(text: String, devices: List<RemoteControlDeviceInfo>, hasAttachments: Boolean = false, nowMs: Long): RemoteControlConversationRoute {
+        val original = text.trim()
+        chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name })?.let {
+            clear()
+            return RemoteControlConversationRoute.Timer(if (hasAttachments) ChatTimerRequest.Invalid(
+                if (it is ChatTimerRequest.CancelLighting) "予約は取り消していません。添付のないメッセージで『照明予約を止めて』のように指定してください。"
+                else "タイマーは開始していません。添付のないメッセージで『40分測って』のように指定してください。") else it)
+        }
+        if (hasAttachments || original.isEmpty() || original.length > 300) { clear(); return RemoteControlConversationRoute.Chat }
+        if (isGpsLocationRequest(original)) { clear(); return RemoteControlConversationRoute.GpsLocation }
+        if (isCurrentLocationRequest(original)) { clear(); return RemoteControlConversationRoute.CurrentLocation }
+        if (isRoomTemperatureRequest(original)) { clear(); return RemoteControlConversationRoute.RoomTemperature }
+        if (isRoomHumidityRequest(original)) { clear(); return RemoteControlConversationRoute.RoomHumidity }
+        val canonical = correctLightingCommandHomophones(original, devices.filter { it.category == "照明" }.map { it.name })
+        val phrase = commandPhrase(canonical)
+        if (phrase in CANCELLATIONS) {
+            val hadPending = pending != null
+            clear()
+            return if (hadPending) RemoteControlConversationRoute.Reply("家電操作の確認を取り消しました。送信は行っていません。") else RemoteControlConversationRoute.Chat
+        }
+        when (val direct = modelFreeRoute(original, phrase, devices, nowMs)) {
+            is RemoteControlConversationRoute.Operation -> return issue(direct, null)
+            is RemoteControlConversationRoute.ScheduleLightingOff -> { clear(); return direct }
+            is RemoteControlConversationRoute.Reply -> { clear(); return direct }
+            else -> Unit
+        }
+        if (isDirectCommand(phrase, devices)) {
+            val catalogSnapshot = snapshot(devices) ?: run {
+                clear(); return RemoteControlConversationRoute.Reply("登録内容を確認できません。送信は行っていません。")
+            }
+            return issue(RemoteControlConversationRoute.Operation(canonical, original, expectedCatalog = catalogSnapshot), null)
+        }
+        // A stray closing quote is never repaired into an executable command. Keep genuine
+        // quotations in Chat, but explain a lone trailing typo instead of inviting a false claim.
+        if (phrase.lastOrNull() in listOf('」', '』') && phrase.count { it in "「」『』" } == 1) {
+            val withoutClosingQuote = phrase.dropLast(1)
+            if (modelFreeRoute(original, withoutClosingQuote, devices, nowMs) != null ||
+                isDirectCommand(withoutClosingQuote, devices) || unsupportedApplianceCommand(withoutClosingQuote, devices)) {
+                clear(); return RemoteControlConversationRoute.Reply("家電操作は実行していません。末尾の閉じ括弧を外して、家電名と操作をもう一度指定してください。")
+            }
+        }
+        if (unsupportedApplianceCommand(phrase, devices)) {
+            clear()
+            if (mentionedCategories(phrase) <= 1 && applianceCommand(phrase.replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, ""), devices)?.category == "テレビ") {
+                return unsupportedTvReply()
+            }
+            return RemoteControlConversationRoute.Reply("家電操作は実行していません。この言い方では操作を特定できません。『照明を全灯にして』『照明を消灯して』など、家電名と登録した操作を1つ指定してください。")
+        }
+        val waiting = pending ?: run { clear(); return RemoteControlConversationRoute.Chat }
+        if (unsafe(phrase)) { clear(); return RemoteControlConversationRoute.Chat }
+        val affirmative = phrase in AFFIRMATIVES
+        val setting = SETTING_REPLY.matches(phrase)
+        val matches = if (affirmative || setting) emptyList() else {
+            devices.filter { normalized(it.name) == phrase }.ifEmpty {
+                devices.filter { phrase.length >= 2 && phrase in normalized(it.name) }
+            }
+        }
+        if (matches.isEmpty() && !affirmative && !setting) {
+            clear()
+            return if (remoteControlExplicitNamedDeviceIds(phrase, devices).isEmpty()) RemoteControlConversationRoute.Chat
+            else RemoteControlConversationRoute.Reply("対象の家電を確認できません。登録した家電名と操作をもう一度指定してください。送信は行っていません。")
+        }
+        if (nowMs < waiting.expiresAt - TTL_MS || nowMs >= waiting.expiresAt) {
+            clear(); return RemoteControlConversationRoute.Reply("家電操作の確認は期限切れです。家電名と操作を改めて指定してください。送信は行っていません。")
+        }
+        if (snapshot(devices) != waiting.catalog) {
+            clear(); return RemoteControlConversationRoute.Reply("登録した家電・操作が変わりました。家電名と操作を改めて指定してください。送信は行っていません。")
+        }
+        if (waiting.operation.replies.size >= MAX_REPLIES) {
+            clear(); return RemoteControlConversationRoute.Reply("確認への補足が上限に達しました。家電名と操作をまとめて指定してください。送信は行っていません。")
+        }
+        if (matches.size > 1) return RemoteControlConversationRoute.Reply("候補の家電が複数あります。登録した機器名を詳しく指定してください。送信は行っていません。")
+        val supplement = matches.singleOrNull()?.name ?: original
+        val replies = waiting.operation.replies + supplement
+        val command = waiting.operation.originalCommand + "\n確認: " + waiting.question + "\n補足: " + replies.joinToString(" / ")
+        val selected = matches.singleOrNull()
+        val qualified = selected?.let { qualifyGenericTarget(waiting.operation.originalCommand, it, devices) }
+        val userIntent = qualified?.let { it + "\n補足: " + replies.joinToString(" / ") }
+            ?: waiting.operation.userIntent?.let { "$it / $supplement" }
+        if (command.length > 500 || (userIntent?.length ?: 0) > 500) {
+            clear(); return RemoteControlConversationRoute.Reply("補足が長いため、家電名と操作をまとめて指定してください。送信は行っていません。")
+        }
+        return issue(RemoteControlConversationRoute.Operation(command, waiting.operation.originalCommand, replies.toList(), waiting.catalog.toMap(), userIntent), waiting.expiresAt)
+    }
+
+    /** Only the last issued operation's typed model question may create a pending continuation. */
+    fun rememberQuestion(route: RemoteControlConversationRoute.Operation, question: String,
+        catalog: List<RemoteControlDeviceInfo>, nowMs: Long) {
+        val current = issued ?: return
+        if (current.operation !== route) return
+        if (question.isBlank() || question.length > 500 || nowMs < 0) { clear(); return }
+        val catalogSnapshot = snapshot(catalog)
+        if (catalogSnapshot == null || (route.expectedCatalog != null && route.expectedCatalog != catalogSnapshot)) { clear(); return }
+        val expires = current.expiresAt ?: (nowMs + TTL_MS).takeIf { it >= nowMs } ?: run { clear(); return }
+        if (nowMs >= expires) { clear(); return }
+        pending = Pending(route.copy(replies = route.replies.toList()), question, catalogSnapshot, expires)
+        issued = null
+    }
+
+    fun clear() { pending = null; issued = null }
+
+    private fun issue(operation: RemoteControlConversationRoute.Operation, expiresAt: Long?): RemoteControlConversationRoute.Operation {
+        pending = null
+        issued = Issued(operation, expiresAt)
+        return operation
+    }
+
+    private fun modelFreeRoute(original: String, phrase: String, devices: List<RemoteControlDeviceInfo>, nowMs: Long): RemoteControlConversationRoute? =
+        scheduledApplianceRoute(phrase, devices, nowMs) ?: directLightingPercent(original, phrase, devices) ?: directLightingBrightness(original, phrase, devices) ?:
+            directAcMode(original, phrase, devices) ?: directTvButton(original, phrase, devices)
+
+    private fun directLightingPercent(original: String, phrase: String, devices: List<RemoteControlDeviceInfo>): RemoteControlConversationRoute? {
+        if (nonCommandLanguage(phrase) || SCHEDULE_WORDS.any { it in phrase } || MULTI_OPERATION_WORDS.any { it in phrase }) return null
+        val (target, category, body) = applianceCommand(phrase, devices) ?: return null
+        if (category != "照明") return null
+        val request = parseLightingPercentBody(body) ?: return null
+        if (!request.valid) return noSendReply("照明の明るさは0〜100％で指定してください。0％は消灯です。")
+        val candidates = devices.filter { it.category == category && (target in CATEGORY_ALIASES.getValue(category) || normalized(it.name) == target) }
+        val device = candidates.singleOrNull() ?: return noSendReply("照明を1台に特定できません。登録した機器名を指定してください。")
+        if (mentionedCategories(phrase) > 1 || remoteControlExplicitNamedDeviceIds(phrase, devices).any { it != device.id })
+            return noSendReply("照明を1台に特定できません。登録した機器名を指定してください。")
+        val operations = when {
+            request.setup == LightingPercentSetup.AUTO_START -> listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.BRIGHTER)
+            request.percent == 0 -> listOf(PanasonicLightingOperation.OFF)
+            request.percent == 100 -> listOf(PanasonicLightingOperation.FULL_ON)
+            else -> listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER)
+        }
+        val channel = (1..3).filter { ch -> operations.all { lightingPercentAction(device, it, ch) != null } }.singleOrNull()
+            ?: return noSendReply("％指定には、同じCHの送信できる互換全灯・暗いボタンが必要です。照明の登録内容を確認してください。")
+        val catalogSnapshot = snapshot(devices) ?: return noSendReply("照明の登録内容を確認できません。")
+        return RemoteControlConversationRoute.Operation(original, original, expectedCatalog = catalogSnapshot,
+            directLightingPercent = DirectLightingPercent(device.id, device.revision, channel, request))
+    }
+
+    private fun directLightingBrightness(original: String, phrase: String, devices: List<RemoteControlDeviceInfo>): RemoteControlConversationRoute? {
+        if (nonCommandLanguage(phrase) || SCHEDULE_WORDS.any { it in phrase } || MULTI_OPERATION_WORDS.any { it in phrase }) return null
+        val (target, category, body) = applianceCommand(phrase, devices) ?: return null
+        if (category != "照明") return null
+        val change = parseLightingBrightnessBody(body) ?: return null
+        if (!change.valid) return noSendReply("明暗の調整は1〜${MAX_LIGHTING_BRIGHTNESS_STEPS}回で指定してください。")
+        val candidates = devices.filter { it.category == category && (target in CATEGORY_ALIASES.getValue(category) || normalized(it.name) == target) }
+        val device = candidates.singleOrNull() ?: return noSendReply("照明を1台に特定できません。登録した機器名を指定してください。")
+        if (mentionedCategories(phrase) > 1 || remoteControlExplicitNamedDeviceIds(phrase, devices).any { it != device.id })
+            return noSendReply("照明を1台に特定できません。登録した機器名を指定してください。")
+        val action = device.actions.singleOrNull { verifiedBrightnessAction(device, it, change) }
+            ?: return noSendReply("送信できる登録済みの${change.operation.label}ボタンを1つに特定できません。照明の登録内容を確認してください。")
+        if (action.id.isBlank() || device.actions.count { it.id == action.id } != 1) return noSendReply("照明の操作を1つに特定できません。")
+        val catalogSnapshot = snapshot(devices) ?: return noSendReply("照明の登録内容を確認できません。")
+        return RemoteControlConversationRoute.Operation(original, original, expectedCatalog = catalogSnapshot,
+            directLightingBrightness = DirectLightingBrightness(device.id, device.revision, action.id, change))
+    }
+
+    private fun scheduledApplianceRoute(
+        phrase: String,
+        devices: List<RemoteControlDeviceInfo>,
+        nowMs: Long,
+    ): RemoteControlConversationRoute? {
+        val request = phrase.replace(APPLIANCE_POLITE_REQUEST, "").replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, "")
+            .replace(COUNTDOWN_MINUTES_PREFIX) { "${it.groupValues[1]}分後に" }
+        if (nonCommandLanguage(request)) return null
+        val initialTime = SCHEDULE_PREFIX.find(request)
+        val applianceRequest = initialTime?.let { request.substring(it.range.last + 1) } ?: request
+        val command = applianceCommand(applianceRequest, devices) ?: if (initialTime != null &&
+            Regex("^(?:消灯|点灯|全灯|全点灯)").containsMatchIn(applianceRequest) && hasScheduledCommandEnding(applianceRequest)
+        ) ApplianceCommand("照明", "照明", applianceRequest) else null
+        if (command == null) {
+            return if (initialTime != null && mentionedCategories(applianceRequest) > 0 &&
+                hasScheduledCommandEnding(applianceRequest)
+            ) noScheduleReply("登録した機器名と操作を指定してください。") else null
+        }
+        val (target, category, body) = command
+        if (initialTime == null && !SCHEDULE_TIME.containsMatchIn(body)) return null
+        val bodyTime = if (initialTime == null) SCHEDULE_PREFIX.find(body) else null
+        val timeExpression = initialTime?.value ?: bodyTime?.value
+        val requestedOperation = if (bodyTime != null) body.substring(bodyTime.range.last + 1) else body
+        // Resolve the lighting target and time first. A timed 全頭 request must get
+        // the same operation-only correction as an immediate lighting command.
+        val operation = if (category == "照明") correctLightingButtonHomophones(requestedOperation) else requestedOperation
+        if (!hasScheduledCommandEnding(operation)) return null
+        if (category == "テレビ") return noScheduleReply("テレビ操作の予約には対応していません。")
+        val lightingOperation = when {
+            SCHEDULED_OFF_COMMAND.matches(operation) -> ScheduledLightingOperation.OFF
+            SCHEDULED_ON_COMMAND.matches(operation) -> ScheduledLightingOperation.ON
+            SCHEDULED_FULL_ON_COMMAND.matches(operation) -> ScheduledLightingOperation.FULL_ON
+            else -> null
+        }
+        if (category != "照明" || timeExpression == null || lightingOperation == null) {
+            return noScheduleReply("「21時に照明を点灯にして」「明日の朝7時に照明を消して」「30分後に照明を全灯にして」のように、時刻または待ち時間を指定してください。")
+        }
+        val time = scheduledLightingTime(timeExpression, nowMs, timeZone(), clockAmbiguity)
+        if (time is ScheduledLightingTime.Invalid) return noScheduleReply(time.message.removeSuffix("予約していません。"))
+        val candidates = devices.filter { it.category == category &&
+            (target in CATEGORY_ALIASES.getValue(category) || normalized(it.name) == target) }
+        val device = candidates.singleOrNull()
+            ?: return noScheduleReply("照明を1台に特定できません。登録した機器名を指定してください。")
+        if (snapshot(devices) == null || remoteControlExplicitNamedDeviceIds(applianceRequest, devices).any { it != device.id }) {
+            return noScheduleReply("照明の登録内容を確認できません。")
+        }
+        val action = device.actions.singleOrNull { isScheduledLightingAction(device, it, lightingOperation) }
+            ?: return noScheduleReply("予約に使える${lightingOperation.label}操作を1つに特定できません。照明の登録内容を確認してください。")
+        return RemoteControlConversationRoute.ScheduleLightingOff(device.id, action.id, device.revision,
+            (time as? ScheduledLightingTime.Minutes)?.minutes ?: 0, lightingOperation, (time as? ScheduledLightingTime.At)?.epochMs)
+    }
+
+    private fun hasScheduledCommandEnding(body: String): Boolean = SCHEDULED_OFF_COMMAND.containsMatchIn(body) ||
+        SCHEDULED_ON_COMMAND.containsMatchIn(body) || SCHEDULED_FULL_ON_COMMAND.containsMatchIn(body) ||
+        UNSUPPORTED_COMMAND_END.matches(body) || SCHEDULED_ACTION_END.containsMatchIn(body)
+
+    private fun directTvButton(
+        original: String,
+        phrase: String,
+        devices: List<RemoteControlDeviceInfo>,
+    ): RemoteControlConversationRoute? {
+        val request = remoteTvRequestPhrase(original) ?: return null
+        if (unsafe(request) || mentionedCategories(request) > 1) return null
+        val (target, category, body) = applianceCommand(request, devices) ?: return null
+        if (category != "テレビ") return null
+        val power = remoteTvPowerRequestForBody(body)
+        val label = if (power != null) SonyTvOperation.POWER.displayName else remoteTvButtonLabel(body)?.takeIf { it in DIRECT_TV_LABELS }
+        if (label == null) {
+            return if (!isDirectCommand(request, devices) && unsupportedApplianceCommand(request, devices)) unsupportedTvReply() else null
+        }
+        val candidates = devices.filter { it.category == category &&
+            (target in CATEGORY_ALIASES.getValue(category) || normalized(it.name) == target) }
+        if (candidates.isEmpty()) return noSendReply("テレビが登録されていません。家電リモコンでテレビを登録してください。")
+        val device = candidates.singleOrNull()
+        if (device == null || remoteControlExplicitNamedDeviceIds(request, devices).any { it != device.id }) {
+            return noSendReply("テレビを1台に特定できません。登録した機器名を指定してください。")
+        }
+        val matching = device.actions.filter {
+            if (power != null) hasRemoteTvPowerSemantic(it) else
+                it.semantic.kind == RemoteControlSemanticKind.COMMAND && it.semantic.label == label
+        }
+        // Preserve the existing confirmed route for matching learned buttons, including explicit power presses.
+        val allowsLearnedButton = power == RemoteTvPowerRequest.TOGGLE || (power == null && label in LEGACY_DIRECT_TV_LABELS)
+        if (matching.isEmpty() && allowsLearnedButton && isDirectCommand(phrase, devices) && device.actions.any {
+                it.canSend && it.semantic.kind == RemoteControlSemanticKind.UNKNOWN && remoteControlOperationMatchesRequest(original, device, it, null)
+            }) return null
+        val action = matching.singleOrNull { it.canSend && it.deviceRevision == device.revision }
+            ?: return noSendReply("送信できるテレビの操作「$label」を1つに特定できません。登録内容を確認してください。")
+        val matches = if (power == null) remoteControlOperationMatchesRequest(original, device, action, null)
+        else remoteTvPowerRequest(original, device) == power
+        if (!matches || action.id.isBlank() || device.actions.count { it.id == action.id } != 1) {
+            return noSendReply("テレビの操作を1つに特定できません。登録内容を確認してください。")
+        }
+        val catalogSnapshot = snapshot(devices) ?: return noSendReply("テレビの登録内容を確認できません。")
+        return RemoteControlConversationRoute.Operation(
+            original, original, expectedCatalog = catalogSnapshot,
+            directTvButton = DirectRemoteTvButton(device.id, device.revision, action.id, power),
+        )
+    }
+
+    private fun directAcMode(
+        original: String,
+        input: String,
+        devices: List<RemoteControlDeviceInfo>,
+    ): RemoteControlConversationRoute? {
+        val phrase = input.replace(APPLIANCE_POLITE_REQUEST, "")
+        if (nonCommandLanguage(phrase)) return null
+        val (target, category, rawBody) = applianceCommand(phrase.replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, ""), devices) ?: return null
+        if (category != "エアコン") return null
+        val body = rawBody.trimStart('、', ',').removePrefix("は").trimStart('、', ',')
+        val candidates = devices.filter { it.category == category &&
+            (target == category || normalized(it.name) == target) }
+        val linked = candidates.any { it.typedAcCapabilities?.cloudLinked == true }
+        if (mentionedCategories(phrase) > 1) {
+            return if (linked && AC_UNPARSED_REQUEST.matches(body)) noSendReply("機器ごとに操作を指定してください。") else null
+        }
+        val legacyMode = AC_MODE_ONLY.matchEntire(body)?.groupValues?.get(1)?.let { label ->
+            ToshibaAcMode.entries.single { it.label == label }
+        }
+        val legacyStop = AC_STOP_ONLY.matches(body)
+        if (linked && (AC_TIMER_REQUEST.matches(body) || (SCHEDULE_WORDS.any { it in phrase } && AC_UNPARSED_REQUEST.matches(body)))) {
+            return noSendReply("専用リモコンの入・切タイマーで、運転・停止までの時間を設定できます。")
+        }
+        if (SCHEDULE_WORDS.any { it in phrase }) return null
+        if (MULTI_OPERATION_WORDS.any { it in phrase }) {
+            return if (linked && AC_UNPARSED_REQUEST.matches(body)) noSendReply("設定をまとめる場合は、モード・温度・風量を1つずつ指定してください。") else null
+        }
+        val request = parseNaturalAcCommand(body, minimumTemperatureC = if (linked) 16.0 else 17.0,
+            defaultTemperatureStepHalfDegrees = if (linked) 2 else 1)
+            ?: if (legacyStop || legacyMode != null) NaturalAcCommand(mode = legacyMode) else null
+        if (request == null) {
+            if (!linked || !AC_UNPARSED_REQUEST.matches(body) || explicitRegisteredPress(body, candidates)) return null
+            return noSendReply("操作を特定できませんでした。『エアコンを暖房にして』『エアコンの風量を最強にして』のように指定してください。")
+        }
+        val requiresLink = !legacyStop && legacyMode == null
+        if (!linked && requiresLink && candidates.none { it.supportsAcState && it.typedAcCapabilities?.canSend != false }) {
+            // Existing registered buttons and unlinked setting commands still have their own route.
+            if (candidates.isNotEmpty() && isDirectCommand(phrase, devices)) return null
+            if (request.reply != null && unsupportedApplianceCommand(phrase, devices)) return null
+            return noSendReply(request.reply ?: "エアコンを操作するには、家電リモコンの設定でNature Homeと連携してください。")
+        }
+        if (candidates.isEmpty()) return null
+        val device = candidates.singleOrNull()
+        if (device == null || remoteControlExplicitNamedDeviceIds(phrase, devices).any { it != device.id }) {
+            return noSendReply("エアコンを1台に特定できません。登録した機器名を指定してください。")
+        }
+        if (!device.supportsAcState) return null
+        request.reply?.let { return noSendReply(it) }
+        val catalogSnapshot = snapshot(devices) ?: return noSendReply("登録内容を確認できません。")
+        return RemoteControlConversationRoute.Operation(
+            original, original, expectedCatalog = catalogSnapshot,
+            directAcMode = DirectRemoteAcMode(
+                device.id, device.revision, request.mode, request.settings, request.fixedButton,
+            ),
+        )
+    }
+
+    private fun noSendReply(message: String): RemoteControlConversationRoute.Reply =
+        RemoteControlConversationRoute.Reply("${message.trim()}送信は行っていません。")
+
+    private fun noScheduleReply(message: String): RemoteControlConversationRoute.Reply =
+        RemoteControlConversationRoute.Reply("${message.trim()}予約は設定していません。")
+
+    private fun unsupportedTvReply(): RemoteControlConversationRoute.Reply = noSendReply(
+        "テレビの操作を特定できませんでした。「テレビの音量を下げて」など、登録したテレビと操作を1つ指定してください。",
+    )
+
+    private fun isDirectCommand(phrase: String, devices: List<RemoteControlDeviceInfo>): Boolean {
+        if (unsafe(phrase) || mentionedCategories(phrase) > 1) return false
+        if (remoteControlExplicitNamedDeviceIds(phrase, devices).size > 1) return false
+        val (target, category, body) = applianceCommand(phrase, devices) ?: return false
+        val candidates = devices.filter { normalized(it.name) == target || it.category == category }
+        if (explicitRegisteredPress(body, candidates)) return true
+        return when (category) {
+            "照明" -> LIGHT_COMMAND.matches(body)
+            "テレビ" -> TV_COMMAND.matches(body)
+            "エアコン" -> AC_STOP_ONLY.matches(body) || AC_COMMAND.matches(body)
+            "扇風機" -> FAN_COMMAND.matches(body)
+            "オーディオ" -> AUDIO_COMMAND.matches(body)
+            else -> false
+        }
+    }
+
+    private fun explicitRegisteredPress(body: String, devices: List<RemoteControlDeviceInfo>): Boolean =
+        devices.any { device -> device.actions.any { action ->
+            val name = normalized(action.name)
+            name.isNotEmpty() && body in listOf("${name}を押して", "${name}ボタンを押して", "${name}を送って")
+        } }
+
+    private data class ApplianceCommand(val target: String, val category: String, val body: String)
+
+    private fun applianceCommand(phrase: String, devices: List<RemoteControlDeviceInfo>): ApplianceCommand? {
+        val knownReferences = devices.map { normalized(it.name) to it.category } +
+            CATEGORY_ALIASES.flatMap { (category, names) -> names.map { it to category } }
+        val reference = knownReferences.filter { it.first.isNotEmpty() && phrase.startsWith(it.first) }
+            .maxByOrNull { it.first.length } ?: return null
+        val remainder = phrase.removePrefix(reference.first)
+        var body = if (reference.second == "テレビ") remoteTvAddressedBody(remainder)
+        else remainder.removePrefix("の").removePrefix("を")
+        body = body.removeSuffix("ください").removeSuffix("下さい").removeSuffix("お願いします").removeSuffix("お願い")
+        return body.takeIf(String::isNotEmpty)?.let { ApplianceCommand(reference.first, reference.second, it) }
+    }
+
+    private fun mentionedCategories(phrase: String): Int =
+        CATEGORY_ALIASES.values.count { aliases -> aliases.any { it in phrase } }
+
+    private fun qualifyGenericTarget(original: String, selected: RemoteControlDeviceInfo, devices: List<RemoteControlDeviceInfo>): String? {
+        val phrase = withoutVocative(normalized(original)).trimEnd('。', '!', '！')
+        val generic = CATEGORY_ALIASES[selected.category]?.firstOrNull { alias ->
+            phrase.startsWith(alias) && phrase.drop(alias.length).firstOrNull() in listOf('を', 'の')
+        } ?: return null
+        val named = remoteControlExplicitNamedDeviceIds(phrase, devices)
+        if (devices.any { it.id in named && normalized(it.name) != generic }) return null
+        return selected.name + phrase.removePrefix(generic)
+    }
+
+    private fun unsupportedApplianceCommand(phrase: String, devices: List<RemoteControlDeviceInfo>): Boolean {
+        if (nonCommandLanguage(phrase)) return false
+        val request = phrase.replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, "")
+        val command = applianceCommand(request, devices) ?: return false
+        val afterTarget = request.removePrefix(command.target)
+        val pairedRequest = afterTarget.takeIf { it.startsWith("と") }?.removePrefix("と")
+        val lastCommand = if (pairedRequest == null) command else applianceCommand(pairedRequest, devices) ?: return false
+        val remainder = (pairedRequest ?: request).removePrefix(lastCommand.target)
+        return (remainder.startsWith("を") || lastCommand.category == "照明" || APPLIANCE_SETTING_START.containsMatchIn(lastCommand.body)) &&
+            UNSUPPORTED_COMMAND_END.matches(lastCommand.body)
+    }
+
+    private fun nonCommandLanguage(value: String): Boolean =
+        value.any { it in "\"'「」『』“”`?？" || it.isISOControl() } || NON_COMMAND_WORDS.any { it in value }
+
+    private fun unsafe(value: String): Boolean = nonCommandLanguage(value) ||
+        SCHEDULE_WORDS.any { it in value } || MULTI_OPERATION_WORDS.any { it in value } ||
+        Regex("[0-9一二三四五六七八九十百]+(?:回|つ|段階|ずつ)").containsMatchIn(value) ||
+        Regex("(?:して|つけて|付けて|点けて|消して|入れて|切って|上げて|下げて|押して|止めて).+(?:して|つけて|付けて|点けて|消して|入れて|切って|上げて|下げて|押して|止めて)").containsMatchIn(value)
+
+    private fun snapshot(devices: List<RemoteControlDeviceInfo>): Map<String, String>? {
+        if (devices.any { it.id.isBlank() || it.revision.isBlank() } || devices.map { it.id }.distinct().size != devices.size) return null
+        return devices.associate { it.id to it.revision }.toMap()
+    }
+
+    private fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        .replace("°c", "℃").replace(Regex("\\s+"), "")
+    private fun withoutVocative(value: String) = value.replaceFirst(Regex("^(?:ラミィ|ラミー|らみぃ|らみー|ラミ|らみ|lami)[、,：:]?"), "")
+    private fun commandPhrase(value: String) = withoutVocative(normalized(value)).trimEnd('。', '!', '！')
+
+    companion object {
+        private const val TTL_MS = 3 * 60 * 1000L
+        private const val MAX_REPLIES = 3
+        private val LEGACY_DIRECT_TV_LABELS = setOf(
+            SonyTvOperation.VOLUME_UP.displayName, SonyTvOperation.VOLUME_DOWN.displayName,
+            SonyTvOperation.CHANNEL_UP.displayName, SonyTvOperation.CHANNEL_DOWN.displayName,
+        )
+        private val DIRECT_TV_LABELS = LEGACY_DIRECT_TV_LABELS + listOf(
+            SonyTvOperation.UP, SonyTvOperation.DOWN, SonyTvOperation.LEFT, SonyTvOperation.RIGHT,
+            SonyTvOperation.GUIDE, SonyTvOperation.HOME, SonyTvOperation.TERRESTRIAL_DIGITAL,
+        ).map { it.displayName }
+        private val CATEGORY_ALIASES = mapOf("照明" to listOf("照明", "ライト", "電気"),
+            "テレビ" to REMOTE_TV_TARGET_NAMES, "エアコン" to listOf("エアコン"),
+            "扇風機" to listOf("扇風機"), "オーディオ" to listOf("オーディオ"))
+        private val CANCELLATIONS = setOf("キャンセル", "取り消し", "取消", "取り消して", "中止", "やめて", "やっぱりやめて", "いいえ", "いえ")
+        private val AFFIRMATIVES = setOf("はい", "それでお願いします", "お願いします", "それで", "その機器で")
+        private val NON_COMMAND_WORDS = listOf("とは", "意味", "説明", "教えて", "方法", "引用", "翻訳", "例文", "例えば", "仮に", "もし", "場合", "なら", "たら", "とき", "しても", "できる", "可能", "どう", "したい",
+            "しない", "しなく", "入れない", "消さない", "つけない", "切らない", "上げない", "下げない", "止めない", "不要")
+        private val MULTI_OPERATION_WORDS = listOf("連続", "長押し", "繰り返", "両方", "全部", "すべて", "同時", "それから", "その後", "てから")
+        private val SCHEDULE_WORDS = listOf("毎日", "明日", "今夜", "後で", "あとで", "分後", "時間後", "秒後", "時に", "時から", "予約", "タイマー")
+        private const val NUMBER = "(?:[0-9]+(?:[.,][0-9]+)?|[〇零一二三四五六七八九十百千]+)"
+        private const val SCHEDULE_TIME_EXPRESSION = "(?:(?:$NUMBER(?:時間半|時間|分|秒)){1,3}後(?:に)?|(?:約)?$NUMBER(?:秒|分|時間|日|週間)後(?:に)?|" +
+            "(?:(?:午前|午後|朝|昼|夕方|夜)(?:の)?)?${NUMBER}時(?:${NUMBER}分|半)?(?:に|から|頃)?|[0-9]{1,2}:[0-9]{2}(?:に|から|頃)?|" +
+            "(?:明後日|明日|今日|毎日)(?:の)?(?:朝|昼|夕方|夜)?(?:の)?(?:に)?|" +
+            "(?:今夜|今晩|今朝|後で|あとで)(?:に)?|(?:あと|後)$NUMBER(?:秒|分|時間|日)で)"
+        private val SCHEDULE_TIME = Regex(SCHEDULE_TIME_EXPRESSION)
+        private val SCHEDULE_PREFIX = Regex("^(?:$SCHEDULE_TIME_EXPRESSION)+[、,]?")
+        private val DELAY_MINUTES_PREFIX = Regex("^([0-9]{1,4})分後(?:に)?[、,]?")
+        private val COUNTDOWN_MINUTES_PREFIX = Regex("^([0-9]{1,4})分(?:経|た)ったら")
+        private val SCHEDULED_OFF_COMMAND = Regex(
+            "(?:電源を?)?(?:(?:オフ|off)(?:に(?:して(?:おいて)?|しといて)?)?|" +
+                "消灯(?:(?:に)?して(?:おいて)?|にしといて)?|(?:消して|切って|落として)(?:おいて)?)$",
+        )
+        private val SCHEDULED_ON_COMMAND = Regex(
+            "(?:電源を?)?(?:(?:オン|on)(?:に(?:して(?:おいて)?|しといて)?)?|" +
+                "点灯(?:(?:に)?して(?:おいて)?|にしといて)?|(?:つけて|付けて|点けて|入れて)(?:おいて)?)$",
+        )
+        private val SCHEDULED_FULL_ON_COMMAND = Regex("(?:全灯|全点灯)(?:(?:に)?して(?:おいて)?|にしといて)?$")
+        private val SCHEDULED_ACTION_END = Regex("(?:オン|点灯|全灯|オフ|off|消灯|停止|設定しておいて)$")
+        private const val POWER = "(?:(?:電源を?)?(?:入れて|切って|つけて|付けて|点けて|消して)|停止して|止めて)"
+        private val LIGHT_COMMAND = Regex("(?:$POWER|点灯して|消灯して|全灯して|普段の明るさで点灯して|(?:点灯|消灯|全灯|全点灯|普段|常夜灯|オン|on|オフ|off)にして|(?:明るく|暗く)して|明るさを(?:上げて|下げて))")
+        private val TV_COMMAND = Regex("(?:$POWER|(?:音量|チャンネル)を(?:上げて|下げて)|(?:消音|ミュート)にして|(?:ホーム|戻る|電源)を押して)")
+        private val AC_COMMAND = Regex("(?:$POWER|運転して|(?:冷房|暖房|除湿|自動|送風)(?:[0-9]{2}(?:\\.[05])?(?:℃|度))?(?:[、,]?(?:風量)?(?:自動|しずか|静か|微風|弱|強|パワフル)(?:で)?)?(?:にして|に設定して|で運転して|運転して)|温度を[0-9]{2}(?:\\.[05])?(?:℃|度)にして|風量を(?:自動|しずか|静か|微風|弱|強|パワフル)にして)")
+        private val AC_MODE_ONLY = Regex("(冷房|暖房|除湿|自動|送風)(?:にして|に設定して|で(?:運転して)?|運転して|を?つけて)")
+        private val AC_STOP_ONLY =
+            Regex("(?:(?:電源を?)?(?:切って|消して|(?:オフ|off)(?:にして|に設定して))|停止(?:して|にして)|止めて)")
+        private val AC_TIMER_REQUEST = Regex("(?:.*(?:タイマー|予約).*(?:して|セット|お願い|に|で|解除|取消)|.*(?:時間後|分後|時に).*(?:止めて|切って|つけて|して))")
+        private val AC_UNPARSED_REQUEST = Regex(".*(?:に(?:設定|変更)?して|で運転して|上げて|下げて|強めて|弱めて|涼しくして|暖かくして|切り替えて|変えて|押して|にしておいて|にしといて|切って|止めて|消して|つけて|入れて)")
+        private val FAN_COMMAND = Regex("(?:$POWER|風量を(?:上げて|下げて))")
+        private val AUDIO_COMMAND = Regex("(?:$POWER|再生して|停止して|音量を(?:上げて|下げて))")
+        private val SETTING_REPLY = Regex("(?:(?:冷房|暖房|除湿|自動|送風)(?:[0-9]{2}(?:\\.[05])?(?:℃|度))?(?:[、,]?(?:風量)?(?:自動|しずか|静か|微風|弱|強|パワフル))?|(?:温度)?[0-9]{2}(?:\\.[05])?(?:℃|度)|(?:風量)?(?:自動|しずか|静か|微風|弱|強|パワフル))")
+        private val APPLIANCE_SETTING_START = Regex("^(?:電源|音量|チャンネル|入力|明るさ|(?:設定)?温度|風量|風向き?|タイマー)(?:を|は)")
+        private val UNSUPPORTED_COMMAND_END = Regex(
+            ".*(?:にして|に設定して|押して|を送って|運転して|点灯して|消灯して|全灯して|切り替えて|変えて|" +
+                "つけて|付けて|点けて|消して|入れて|切って|止めて|停止して|上げて|下げて|明るくして|暗くして|長押しして|予約して)",
+        )
+    }
+}

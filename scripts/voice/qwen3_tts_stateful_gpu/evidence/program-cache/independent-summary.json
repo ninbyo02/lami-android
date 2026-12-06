@@ -1,0 +1,212 @@
+{
+  "scope": "Compare already-pulled new-process trials. Cache files alone never count as hits.",
+  "trials": [
+    {
+      "name": "disabled-before",
+      "report": "/mnt/cache/lami-qwen-realtime-native-20261116/gpu-cache-disabled-before/report.json",
+      "report_sha256": "c8a99c765cf7ae6897d3460767ef97aea7318f9e378b0b30356f41ee92b50973",
+      "passed": true,
+      "process_id": 30789,
+      "cache_requested": false,
+      "gpu_constructor_ms": 4711.433957,
+      "cold_start_to_first_pcm_ms": 4852.567446,
+      "cold_start_to_wave_complete_ms": 5323.264112,
+      "native_stages": {
+        "native_compile_ms": 4150,
+        "native_environment_ms": 1,
+        "native_model_load_ms": 23,
+        "native_buffer_allocation_ms": 10,
+        "native_open_ms": 4186,
+        "artifact_verify_ms": 522
+      },
+      "max_abs_pcm16": 1,
+      "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+      "cache_before": {
+        "exists": false,
+        "file_count": 0,
+        "bytes": 0,
+        "files": []
+      },
+      "cache_after_close": {
+        "exists": false,
+        "file_count": 0,
+        "bytes": 0,
+        "files": []
+      },
+      "cache_hit_log_entries": [],
+      "cache_hit_confirmed": false,
+      "cache_flush_log_count": 0,
+      "evidence_scope": "A confirmed hit requires positive delegate Loaded compiled cache num_entries, not merely files.",
+      "error": null
+    },
+    {
+      "name": "enabled-populate",
+      "report": "/mnt/cache/lami-qwen-realtime-native-20261116/gpu-cache-enabled-populate/report.json",
+      "report_sha256": "8c8ed51293443a6940668c885167235546dff4748ff4706364ef03062c72b055",
+      "passed": true,
+      "process_id": 30965,
+      "cache_requested": true,
+      "gpu_constructor_ms": 4905.661561,
+      "cold_start_to_first_pcm_ms": 5035.869112,
+      "cold_start_to_wave_complete_ms": 5512.889477,
+      "native_stages": {
+        "native_compile_ms": 4644,
+        "native_environment_ms": 1,
+        "native_model_load_ms": 21,
+        "native_buffer_allocation_ms": 10,
+        "native_open_ms": 4679,
+        "artifact_verify_ms": 223
+      },
+      "max_abs_pcm16": 1,
+      "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+      "cache_before": {
+        "exists": false,
+        "file_count": 0,
+        "bytes": 0,
+        "files": []
+      },
+      "cache_after_close": {
+        "exists": true,
+        "file_count": 2,
+        "bytes": 668360,
+        "files": [
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/.lock",
+            "bytes": 0
+          },
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+            "bytes": 668360
+          }
+        ]
+      },
+      "cache_hit_log_entries": [],
+      "cache_hit_confirmed": false,
+      "cache_flush_log_count": 0,
+      "evidence_scope": "A confirmed hit requires positive delegate Loaded compiled cache num_entries, not merely files.",
+      "error": null
+    },
+    {
+      "name": "enabled-reuse",
+      "report": "/mnt/cache/lami-qwen-realtime-native-20261116/gpu-cache-enabled-reuse/report.json",
+      "report_sha256": "38164b00e204b26a08e95f8830459c70be4620e44fecbdfb8d19524499d983ea",
+      "passed": true,
+      "process_id": 31056,
+      "cache_requested": true,
+      "gpu_constructor_ms": 2067.922343,
+      "cold_start_to_first_pcm_ms": 2200.611978,
+      "cold_start_to_wave_complete_ms": 2676.558176,
+      "native_stages": {
+        "native_compile_ms": 1797,
+        "native_environment_ms": 1,
+        "native_model_load_ms": 19,
+        "native_buffer_allocation_ms": 11,
+        "native_open_ms": 1830,
+        "artifact_verify_ms": 234
+      },
+      "max_abs_pcm16": 1,
+      "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+      "cache_before": {
+        "exists": true,
+        "file_count": 2,
+        "bytes": 668360,
+        "files": [
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/.lock",
+            "bytes": 0
+          },
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+            "bytes": 668360
+          }
+        ]
+      },
+      "cache_after_close": {
+        "exists": true,
+        "file_count": 2,
+        "bytes": 668360,
+        "files": [
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/.lock",
+            "bytes": 0
+          },
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+            "bytes": 668360
+          }
+        ]
+      },
+      "cache_hit_log_entries": [],
+      "cache_hit_confirmed": false,
+      "cache_flush_log_count": 0,
+      "evidence_scope": "A confirmed hit requires positive delegate Loaded compiled cache num_entries, not merely files.",
+      "error": null
+    },
+    {
+      "name": "disabled-after",
+      "report": "/mnt/cache/lami-qwen-realtime-native-20261116/gpu-cache-disabled-after/report.json",
+      "report_sha256": "1fa4a55359f96d8922462bac0edbebc2a7043da1deda08e0449761f7032e1cc2",
+      "passed": true,
+      "process_id": 31146,
+      "cache_requested": false,
+      "gpu_constructor_ms": 4940.679998,
+      "cold_start_to_first_pcm_ms": 5070.243332,
+      "cold_start_to_wave_complete_ms": 5540.183435,
+      "native_stages": {
+        "native_compile_ms": 4690,
+        "native_environment_ms": 1,
+        "native_model_load_ms": 20,
+        "native_buffer_allocation_ms": 10,
+        "native_open_ms": 4723,
+        "artifact_verify_ms": 215
+      },
+      "max_abs_pcm16": 1,
+      "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+      "cache_before": {
+        "exists": true,
+        "file_count": 2,
+        "bytes": 668360,
+        "files": [
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/.lock",
+            "bytes": 0
+          },
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+            "bytes": 668360
+          }
+        ]
+      },
+      "cache_after_close": {
+        "exists": true,
+        "file_count": 2,
+        "bytes": 668360,
+        "files": [
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/.lock",
+            "bytes": 0
+          },
+          {
+            "relative_path": "fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6/fadffbf04e995a076934e123d743181cb2a911da5d1a267081e22262ad23e2a6_mldrift_compiled_cache.bin",
+            "bytes": 668360
+          }
+        ]
+      },
+      "cache_hit_log_entries": [],
+      "cache_hit_confirmed": false,
+      "cache_flush_log_count": 0,
+      "evidence_scope": "A confirmed hit requires positive delegate Loaded compiled cache num_entries, not merely files.",
+      "error": null
+    }
+  ],
+  "all_passed": true,
+  "distinct_process_ids": true,
+  "all_pcm16_max_one": true,
+  "raw_pcm_identical_across_trials": true,
+  "disabled_constructor_median_ms": 4826.0569775,
+  "limitations": [
+    "New process only; OS/driver caches were not cleared.",
+    "Verbose diagnostic logging was enabled equally for all trials.",
+    "GPU constructor timing excludes other TTS-stage loading, text generation and playback."
+  ]
+}

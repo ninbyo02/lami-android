@@ -1,0 +1,189 @@
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
+@@ -29,13 +29,14 @@
+ #include "android/asset_manager.h"
+ #include "android/asset_manager_jni.h"
+ #include "android/log.h"
++#include "lami_supertonic_htp.h"
+ 
+ // Capability handshake: upstream 1.13.6 silently ignores unknown extra options.
+ // The application must verify this before claiming intra-sentence streaming.
+ extern "C" JNIEXPORT jint JNICALL
+ Java_io_github_ninbyo02_lami_tts_LamiSupertonicStreamingRuntime_version(
+     JNIEnv *, jobject) {
+-  return 2;
++  return 3;
+ }
+ #endif
+ 
+@@ -218,6 +219,12 @@
+     SHERPA_ONNX_EXIT(-1);
+   }
+   InitVoiceStyle(buf);
++}
++
++OfflineTtsSupertonicImpl::~OfflineTtsSupertonicImpl() {
++#if __ANDROID_API__ >= 9
++  lami_supertonic::Release(this);
++#endif
+ }
+ 
+ int32_t OfflineTtsSupertonicImpl::SampleRate() const {
+@@ -254,6 +261,8 @@
+   //     Supertonic3 decoder. Its actual receptive field is 20 latent frames.
+   //   - "lami_vocoder_tail_frames": windows after the first (default: same).
+   //   - "lami_supertonic_profile": record native stage timings when set to 1.
++  //   - "lami_supertonic_npu_dir": directory of verified HTP contexts.
++  //   - "lami_supertonic_npu_native_dir": APK native directory for the DSP.
+ 
+   if (config_.model.debug) {
+     SHERPA_ONNX_LOGE("%s", config.ToString().c_str());
+@@ -310,7 +319,9 @@
+   const VocoderOptions vocoder{
+       first_frames, config.GetExtraInt("lami_vocoder_tail_frames", first_frames),
+       config.GetExtraInt("lami_vocoder_left_context", 24),
+-      config.GetExtraInt("lami_supertonic_profile", 0) == 1};
++      config.GetExtraInt("lami_supertonic_profile", 0) == 1,
++      config.GetExtraString("lami_supertonic_npu_dir", ""),
++      config.GetExtraString("lami_supertonic_npu_native_dir", "")};
+   if (vocoder.first_frames < 0 || vocoder.first_frames > 256 ||
+       (vocoder.first_frames > 0 &&
+        (vocoder.tail_frames < vocoder.first_frames ||
+@@ -483,49 +494,75 @@
+   std::vector<float> total_step_vec(bsz, static_cast<float>(num_steps));
+   std::array<int64_t, 1> step_shape = {bsz};
+ 
+-  // Constant inputs: create once outside loop, keep text_enc_output alive.
+-  Ort::Value text_emb_const = Ort::Value::CreateTensor<float>(
+-      memory_info_, text_emb_data, text_emb_size, text_emb_shape.data(),
+-      text_emb_shape.size());
+-  Ort::Value style_ttl_const = Ort::Value::CreateTensor<float>(
+-      memory_info_, const_cast<float *>(slice.ttl_data), slice.ttl_size,
+-      slice.ttl_shape.data(), slice.ttl_shape.size());
+-  Ort::Value text_mask_const = Ort::Value::CreateTensor<float>(
+-      memory_info_, text_mask_flat.data(), text_mask_flat.size(),
+-      text_mask_shape.data(), text_mask_shape.size());
+-  Ort::Value latent_mask_const = Ort::Value::CreateTensor<float>(
+-      memory_info_, latent_mask_flat.data(), latent_mask_flat.size(),
+-      latent_mask_shape.data(), latent_mask_shape.size());
+-  Ort::Value total_step_const = Ort::Value::CreateTensor<float>(
+-      memory_info_, total_step_vec.data(), total_step_vec.size(),
+-      step_shape.data(), step_shape.size());
+-
+   const auto denoise_start = profile.Now();
+-  float current_step = 0.f;
+-  for (int32_t step = 0; step < num_steps; step++) {
+-    current_step = static_cast<float>(step);
+-    Ort::Value noisy_latent_tensor = Ort::Value::CreateTensor<float>(
+-        memory_info_, xt_flat.data(), xt_flat.size(), latent_shape.data(),
+-        latent_shape.size());
+-    Ort::Value current_step_tensor = Ort::Value::CreateTensor<float>(
+-        memory_info_, &current_step, 1, step_shape.data(), step_shape.size());
+-
+-    Ort::Value vector_est_output = model_->RunVectorEstimator(
+-        std::move(noisy_latent_tensor), std::move(current_step_tensor),
+-        text_emb_const, style_ttl_const, latent_mask_const, text_mask_const,
+-        total_step_const);
+-    auto vector_est_output_info = vector_est_output.GetTensorTypeAndShapeInfo();
+-    size_t denoised_size = vector_est_output_info.GetElementCount();
+-    if (denoised_size != latent_total_size) {
+-      SHERPA_ONNX_LOGE(
+-          "Denoised latent size mismatch at step %d: expected %zu, got %zu. "
+-          "Text: \"%s\"",
+-          step, latent_total_size, denoised_size, text.c_str());
+-      return {};
+-    }
+-    auto *denoised_data = vector_est_output.GetTensorMutableData<float>();
+-    std::memcpy(xt_flat.data(), denoised_data,
+-                latent_total_size * sizeof(float));
++  bool denoised_with_htp = false;
++#if __ANDROID_API__ >= 9
++  if (!vocoder.npu_directory.empty()) {
++    const bool supported_model =
++        sid == 0 && num_steps == 5 && latent_dim == 144 &&
++        text_seq_len <= std::numeric_limits<int32_t>::max() &&
++        text_emb_shape.size() == 3 && text_emb_shape[0] == 1 &&
++        text_emb_shape[1] == 256 && text_emb_shape[2] == text_seq_len &&
++        slice.ttl_shape == std::array<int64_t, 3>{1, 50, 256} &&
++        slice.ttl_size == 50 * 256 &&
++        text_mask_flat.size() == static_cast<size_t>(text_seq_len) &&
++        latent_mask_flat.size() == static_cast<size_t>(latent_len);
++    if (supported_model) {
++      denoised_with_htp = lami_supertonic::Denoise(
++          this, vocoder.npu_directory.c_str(), vocoder.npu_native_directory.c_str(),
++          static_cast<int32_t>(text_seq_len), latent_len, num_steps,
++          xt_flat.data(), text_emb_data, slice.ttl_data, latent_mask_flat.data(),
++          text_mask_flat.data());
++    } else {
++      lami_supertonic::LogFallback("unsupported_model", text_seq_len, latent_len,
++                                   num_steps);
++    }
++  }
++#endif
++  if (!denoised_with_htp) {
++    // Constant inputs: create once outside loop, keep text_enc_output alive.
++    Ort::Value text_emb_const = Ort::Value::CreateTensor<float>(
++        memory_info_, text_emb_data, text_emb_size, text_emb_shape.data(),
++        text_emb_shape.size());
++    Ort::Value style_ttl_const = Ort::Value::CreateTensor<float>(
++        memory_info_, const_cast<float *>(slice.ttl_data), slice.ttl_size,
++        slice.ttl_shape.data(), slice.ttl_shape.size());
++    Ort::Value text_mask_const = Ort::Value::CreateTensor<float>(
++        memory_info_, text_mask_flat.data(), text_mask_flat.size(),
++        text_mask_shape.data(), text_mask_shape.size());
++    Ort::Value latent_mask_const = Ort::Value::CreateTensor<float>(
++        memory_info_, latent_mask_flat.data(), latent_mask_flat.size(),
++        latent_mask_shape.data(), latent_mask_shape.size());
++    Ort::Value total_step_const = Ort::Value::CreateTensor<float>(
++        memory_info_, total_step_vec.data(), total_step_vec.size(),
++        step_shape.data(), step_shape.size());
++
++    float current_step = 0.f;
++    for (int32_t step = 0; step < num_steps; step++) {
++      current_step = static_cast<float>(step);
++      Ort::Value noisy_latent_tensor = Ort::Value::CreateTensor<float>(
++          memory_info_, xt_flat.data(), xt_flat.size(), latent_shape.data(),
++          latent_shape.size());
++      Ort::Value current_step_tensor = Ort::Value::CreateTensor<float>(
++          memory_info_, &current_step, 1, step_shape.data(), step_shape.size());
++
++      Ort::Value vector_est_output = model_->RunVectorEstimator(
++          std::move(noisy_latent_tensor), std::move(current_step_tensor),
++          text_emb_const, style_ttl_const, latent_mask_const, text_mask_const,
++          total_step_const);
++      auto vector_est_output_info = vector_est_output.GetTensorTypeAndShapeInfo();
++      size_t denoised_size = vector_est_output_info.GetElementCount();
++      if (denoised_size != latent_total_size) {
++        SHERPA_ONNX_LOGE(
++            "Denoised latent size mismatch at step %d: expected %zu, got %zu. "
++            "Text: \"%s\"",
++            step, latent_total_size, denoised_size, text.c_str());
++        return {};
++      }
++      auto *denoised_data = vector_est_output.GetTensorMutableData<float>();
++      std::memcpy(xt_flat.data(), denoised_data,
++                  latent_total_size * sizeof(float));
++    }
+   }
+ 
+   const double denoise_ms = profile.Elapsed(denoise_start);
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
+@@ -30,6 +30,8 @@
+   template <typename Manager>
+   OfflineTtsSupertonicImpl(Manager *mgr, const OfflineTtsConfig &config);
+ 
++  ~OfflineTtsSupertonicImpl() override;
++
+   int32_t SampleRate() const override;
+ 
+   int32_t NumSpeakers() const override { return num_speakers_; }
+@@ -49,6 +51,8 @@
+     int32_t tail_frames;
+     int32_t left_context;
+     bool profile;
++    std::string npu_directory;
++    std::string npu_native_directory;
+   };
+ 
+   GeneratedAudio Process(const std::string &text, const std::string &lang,

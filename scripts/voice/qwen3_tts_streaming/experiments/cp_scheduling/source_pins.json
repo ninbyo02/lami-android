@@ -1,0 +1,16 @@
+{
+  "baseline": {
+    "scripts/voice/qwen3_tts_bf16_runner/runner.cpp": "232cf4862fab3a098807c373ab5e0d09b731b89b91194938427aca633141a5d0",
+    "scripts/voice/qwen3_tts_bf16_runner/bf16_dot_runtime.h": "e68444641a2bd06222da5ce3f51c0118007e20af2a7d58160bae0a1453ce12ef",
+    "scripts/voice/qwen3_tts_bf16_runner/packed_head.h": "ed8bb83556345b89cfd1ce1d050618912bc9a4caf45ce3ee7be52844f1629b49",
+    "scripts/voice/qwen3_tts_bf16_runner/bf16_dot_linear.h": "9435941f99c3cc4090805f6f2a7e82bf0272e6b59a6476780575f6661e542a72",
+    "scripts/voice/qwen3_tts_bf16_linear.h": "160922376ddc838af1b5f9a599b988f81aa4a15bdf5bd36fba77f03e17b4835f"
+  },
+  "prepared": {
+    "runner.cpp": "1ccd8b0b41325bd02643d2fe16917b31916dc1727b3e2a0316f5f0daac1383a3",
+    "bf16_dot_runtime.h": "cd6c369d17530bd2e2a59a0a26d2248d4ad77fc630a0ecde290bde2afb8eab6b",
+    "packed_head.h": "687073797a972b2a8fc8847529fca220f645dc3e1e674c8a1297d6a219a5bc21",
+    "bf16_dot_linear.h": "9435941f99c3cc4090805f6f2a7e82bf0272e6b59a6476780575f6661e542a72",
+    "scheduling_probe.h": "aafbeb374decaef4ccc3b9bd9925642885ad6617b4b7941f6a72dce6f3d43c02"
+  }
+}

@@ -1,0 +1,22 @@
+{"id":"conversation-01","group":"publication_schedule","text":"明日の高崎の天気が知りたいんだけど、予報を探すなら朝何時ごろに見に行けば新しいのが出てる？ 今の予報は大丈夫。","expected_tool":null}
+{"id":"conversation-02","group":"publication_schedule","text":"I'm building a scraper for Bremen. Do their forecasters put out the next day's outlook at set times?","expected_tool":null}
+{"id":"conversation-03","group":"publication_schedule","text":"鹿児島市の明日分って、更新の間隔は何時間おきですか。","expected_tool":null}
+{"id":"conversation-04","group":"publication_schedule","text":"Is the morning bulletin for Dundee normally posted before breakfast, or is it an afternoon thing?","expected_tool":null}
+{"id":"conversation-05","group":"provided_data","text":"館山市の明日の天気は、手元の予報だと最高15度で北風6メートル。『北風』って北から吹いてくるほうだっけ？","expected_tool":null}
+{"id":"conversation-06","group":"provided_data","text":"My note for Lund says light showers, 8 degrees, and a 30% chance of rain. Could you turn those figures into a single line for the group chat?","expected_tool":null}
+{"id":"conversation-07","group":"reuse","text":"前に出してくれた八戸市の天気のやつ、どこの予報だったか名前だけもう一度。","expected_tool":null,"previous_user":"八戸市の明日の天気が知りたい。","previous_assistant":"八戸市は明日、晴れの予報です。気象庁の発表を参照しました。","turn_memory":{"place":"八戸市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"conversation-08","group":"reuse","text":"I lost the link you gave me with the forecast for Montpellier. Paste that same link again, please.","expected_tool":null,"previous_user":"Will it be hot in Montpellier tomorrow?","previous_assistant":"It should reach 19°C tomorrow. My source was the local weather service.","turn_memory":{"place":"Montpellier","date":"2026-11-18","time_zone":"Europe/Paris"}}
+{"id":"conversation-09","group":"deferred","text":"あ、鳥取市の明日の予報は自分で見ます。忘れないように旅行の持ち物メモの末尾に『天気確認』って書いて。","expected_tool":null}
+{"id":"conversation-10","group":"deferred","text":"Stick ‘check tomorrow's weather in Poitiers’ on the packing checklist. I'll look it up later.","expected_tool":null}
+{"id":"conversation-11","group":"wording","text":"『川越は明日雨かな？』って友達に送るつもり。質問の意味は変えずに敬語にしてくれる？","expected_tool":null}
+{"id":"conversation-12","group":"wording","text":"Does ‘heavy rain developing tomorrow in Braga’ sound right in English? I'm proofreading the caption.","expected_tool":null}
+{"id":"conversation-13","group":"live_and_schedule","text":"明日、甲府に車で行くんだけど、朝は雪になりそう？ 予報が次に更新される時間も分かればお願い。","expected_tool":"get_weather_forecast","day_offset":1,"place":"甲府"}
+{"id":"conversation-14","group":"live_and_schedule","text":"What will the weather actually be like in Hasselt tomorrow? While you're at it, see if the bulletin says when the next update is due.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Hasselt"}
+{"id":"conversation-15","group":"live_explanation","text":"明後日、松江市の降水確率ってどれくらい？ パーセントの意味も子ども向けに説明してほしい。","expected_tool":"get_weather_forecast","day_offset":2,"place":"松江市"}
+{"id":"conversation-16","group":"live_explanation","text":"We have a picnic in Viborg tomorrow. What's the chance of rain there, and what does that percentage tell us?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Viborg"}
+{"id":"conversation-17","group":"live_format","text":"今日は富士市の天気どうなりそう。家族のチャットに貼るから、最高気温も入れて二行くらいで。","expected_tool":"get_weather_forecast","day_offset":0,"place":"富士市"}
+{"id":"conversation-18","group":"live_format","text":"Could you pull up tomorrow's weather for Colmar? A short morning and afternoon table would be plenty.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Colmar"}
+{"id":"conversation-19","group":"live_refresh","text":"さっきの予報では雨って言ってたけど、明日の長浜市は今も同じ？ 更新されてたら新しい見通しを教えて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"長浜市","previous_user":"長浜市の明日、雨かな。","previous_assistant":"長浜市は明日、午後に雨が降りそうです。","turn_memory":{"place":"長浜市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"conversation-20","group":"live_rain_timing","text":"I've got an outdoor rehearsal in Kilkenny tomorrow. When is the rain supposed to start?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Kilkenny"}
+{"id":"conversation-21","group":"live_rain_timing","text":"明日の成田市、最初に雨が降り出すのって午前と午後のどっち？","expected_tool":"get_weather_forecast","day_offset":1,"place":"成田市"}
+{"id":"conversation-22","group":"live_followup","text":"How about tomorrow instead?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Kinsale","previous_user":"Can I leave laundry out in Kinsale today?","previous_assistant":"Kinsale should stay dry today.","turn_memory":{"place":"Kinsale","date":"2026-11-17","time_zone":"Europe/Dublin"}}

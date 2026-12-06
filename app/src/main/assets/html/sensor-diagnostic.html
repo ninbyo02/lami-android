@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LAMI センサー診断</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101324;color:#eef0ff;font:16px/1.6 system-ui,sans-serif;padding:20px max(16px,env(safe-area-inset-right)) 32px;overflow-wrap:anywhere}
+main{max-width:560px;margin:auto}h1{font-size:24px;margin:0 0 10px}h2{font-size:18px;margin:0 0 8px}section{padding:16px;background:#1c213a;border:1px solid #38415e;border-radius:16px;margin:14px 0}p{margin:8px 0}.muted{color:#b6bfdc;font-size:14px}
+button{min-height:48px;border:0;border-radius:12px;background:#b7a5ff;color:#171327;font:700 16px system-ui;padding:12px 16px;width:100%;margin:5px 0}button:disabled{opacity:.5}.secondary{background:#333c59;color:#f2f4ff}dl{margin:8px 0}dt{color:#b6bfdc;font-size:13px}dd{margin:0 0 10px;font-variant-numeric:tabular-nums}.ok{color:#a4efc4}.error{color:#ffb5b5}#angle{font-size:28px;font-weight:700}
+</style>
+<main>
+<h1>センサー診断</h1>
+<p>この画面を表示したまま測定を開始し、スマホを少し左右に傾けてください。</p>
+<section><h2>受信状態</h2><p id="status" role="status" aria-live="polite">測定停止</p><p id="angle">—</p><p id="count">受信 0 件</p><button id="start">測定を開始</button><button class="secondary" id="stop" disabled>測定を停止</button><button class="secondary" id="center" disabled>今の角度を中央にする</button><p class="muted" id="hint">許可が必要な場合は、ブラウザの確認画面で許可してください。</p></section>
+<section><h2>実行環境</h2><dl><dt>開き方</dt><dd id="scheme"></dd><dt>安全なページ</dt><dd id="secure"></dd><dt>傾きAPI</dt><dd id="api"></dd><dt>ブラウザの許可</dt><dd id="permissions">測定開始時に確認します</dd><dt>データの種類</dt><dd id="source">—</dd><dt>画面の向き</dt><dd id="rotation">—</dd></dl></section>
+<p class="muted">受信するまで「動作確認済み」にはなりません。端末本体では受信でき、ここで受信できない場合は、ブラウザのモーションセンサー設定も確認してください。測定値を外部へ送信することはありません。</p>
+</main>
+<script>
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const rotation=()=>((Number(screen.orientation?.angle ?? window.orientation ?? 0)%360)+360)%360;
+let active=false,starting=false,hasData=false,count=0,last=0,raw=0,zero=0,deadline=0,generation=0,lastOrientation=0;
+const finite=v=>typeof v==='number'&&Number.isFinite(v);
+const setStatus=(text,kind='')=>{$('status').textContent=text;$('status').className=kind;};
+$('scheme').textContent=location.protocol==='content:'?'保存したHTML（content）':location.protocol==='file:'?'ローカルファイル':location.protocol;
+$('secure').textContent=window.isSecureContext?'はい':'いいえ';
+$('api').textContent=[typeof DeviceOrientationEvent!=='undefined'?'傾き':'',typeof DeviceMotionEvent!=='undefined'?'加速度':''].filter(Boolean).join(' / ')||'非対応';
+function display(){const a=rotation();$('rotation').textContent=a+'°';$('angle').textContent=hasData?(raw-zero).toFixed(1)+'°':'—';$('count').textContent='受信 '+count+' 件';}
+function accept(value,source){if(!active||document.hidden||!finite(value))return;const now=performance.now();if(!hasData){zero=value;hasData=true;}raw=value;last=now;count++;$('source').textContent=source;$('center').disabled=false;setStatus('傾きデータを受信しています','ok');display();}
+function orientation(e){if(!active)return;const a=rotation(),v=a===90?e.beta:a===270?-e.beta:a===180?-e.gamma:e.gamma;if(!finite(a===90||a===270?e.beta:e.gamma))return;lastOrientation=performance.now();accept(v,'端末の傾き');}
+function motion(e){if(!active||performance.now()-lastOrientation<1000)return;const g=e.accelerationIncludingGravity;if(!g||![g.x,g.y,g.z].every(finite))return;const r=rotation()*Math.PI/180,x=g.x*Math.cos(r)-g.y*Math.sin(r),y=g.x*Math.sin(r)+g.y*Math.cos(r);if(Math.hypot(x,y,g.z)<.1)return;accept(Math.atan2(-x,Math.hypot(y,g.z))*180/Math.PI,'重力を含む加速度');}
+function unbind(){window.removeEventListener('deviceorientation',orientation);window.removeEventListener('devicemotion',motion);}
+function stop(message='測定停止',kind=''){generation++;active=false;starting=false;unbind();$('start').disabled=false;$('stop').disabled=true;$('center').disabled=true;setStatus(message,kind);}
+async function permissions(id){const values=[];for(const [name,label]of[['accelerometer','加速度'],['gyroscope','ジャイロ']]){try{const state=await Promise.race([navigator.permissions.query({name}).then(v=>v.state),new Promise(r=>setTimeout(()=>r('unknown'),1200))]);values.push(label+': '+({granted:'許可',denied:'拒否',prompt:'確認が必要'}[state]||'確認できません'));}catch{values.push(label+': 確認できません');}}if(id===generation)$('permissions').textContent=values.join(' / ');}
+$('start').onclick=async()=>{
+ if(starting)return;stop();const id=generation;starting=true;$('start').disabled=true;setStatus('許可を確認しています…');
+ try{
+  if(!isSecureContext)throw new Error('この開き方ではセンサーを利用できません。安全なページで開いてください。');
+  const type=typeof DeviceOrientationEvent!=='undefined'?DeviceOrientationEvent:typeof DeviceMotionEvent!=='undefined'?DeviceMotionEvent:null;
+  if(!type)throw new Error('このブラウザはセンサーに対応していません。');
+  if(typeof type.requestPermission==='function' && await type.requestPermission()!=='granted')throw new Error('センサーの許可が得られませんでした。');
+  if(id!==generation||document.hidden)return;
+  starting=false;active=true;hasData=false;count=0;last=0;lastOrientation=-Infinity;deadline=performance.now()+3500;
+  window.addEventListener('deviceorientation',orientation);window.addEventListener('devicemotion',motion);$('stop').disabled=false;setStatus('データ待ち');display();permissions(id);
+ }catch(e){if(id===generation)stop(e.message||'センサーの許可を確認できませんでした。','error');}
+};
+$('stop').onclick=()=>stop();$('center').onclick=()=>{if(active&&hasData&&performance.now()-last<1500){zero=raw;display();setStatus('現在の持ち方を中央にしました','ok');}};
+setInterval(()=>{if(!active||document.hidden)return;const now=performance.now();if(!hasData&&now>deadline){stop('データ未受信','error');$('hint').textContent='ブラウザのモーションセンサー許可と、端末のセンサー設定を確認してください。';}else if(hasData&&now-last>1500){$('center').disabled=true;setStatus('データが途切れています','error');}},300);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop('画面を離れたため測定を停止しました。');});
+window.addEventListener('pagehide',()=>stop());screen.orientation?.addEventListener('change',()=>{hasData=false;$('center').disabled=true;deadline=performance.now()+3500;display();});display();
+})();
+</script>
+</html>

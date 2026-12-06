@@ -1,15 +1,18 @@
 package io.github.ninbyo02.lami.viewmodels
+
+import io.github.ninbyo02.lami.skills.RetrievedReplyContext
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
-import android.util.Base64
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.ninbyo02.lami.UiState
+import io.github.ninbyo02.lami.api.OllamaApiService
 import io.github.ninbyo02.lami.api.OllamaRequest
+import io.github.ninbyo02.lami.api.OllamaChatMessage
+import io.github.ninbyo02.lami.api.OllamaOptions
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
@@ -20,19 +23,24 @@ import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceStats
+import io.github.ninbyo02.lami.ui.screens.home.NpuImageInputPolicy
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
 import io.github.ninbyo02.lami.util.RuntimeFlags
+import io.github.ninbyo02.lami.util.RemoteChatAttachments
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +49,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -48,26 +57,32 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import okhttp3.ResponseBody
-import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONArray
 import retrofit2.Call
-import kotlin.math.min
-import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-data class ModelInfo(val name: String)
+data class ModelInfo(
+    val name: String,
+    val capabilities: ModelInputCapabilities = ModelInputCapabilities(),
+    val videoConfigurationKey: String? = null,
+    val isVideoProbeCandidate: Boolean = false,
+    val transcribesVideoAudioSeparately: Boolean = false,
+    val contextWindow: Int? = null,
+)
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
 
 internal fun fetchAvailableModelsFromServer(
     baseUrl: String,
     provider: RemoteProvider = RemoteProvider.OLLAMA,
+    strata: StrataConnectionSettings = StrataConnectionSettings(),
 ): List<ModelInfo> {
     if (provider.usesOpenAiCompatibleApi()) {
-        return fetchOpenAiCompatibleModelsFromServer(baseUrl, provider)
+        return fetchOpenAiCompatibleModelsFromServer(baseUrl, provider, strata)
     }
     val url = URL("${baseUrl.trimEnd('/')}/api/tags")
     val connection = url.openConnection() as HttpURLConnection
@@ -99,14 +114,19 @@ internal fun fetchAvailableModelsFromServer(
     }
 }
 
-internal fun fetchOpenAiCompatibleModelsFromServer(baseUrl: String, provider: RemoteProvider): List<ModelInfo> {
-    val config = provider.toOpenAiCompatibleConfig(baseUrl)
+internal fun fetchOpenAiCompatibleModelsFromServer(
+    baseUrl: String,
+    provider: RemoteProvider,
+    strata: StrataConnectionSettings = StrataConnectionSettings(),
+): List<ModelInfo> {
+    val config = provider.toOpenAiCompatibleConfig(baseUrl, strata)
     val url = URL("${config.baseUrl}models")
     val connection = url.openConnection() as HttpURLConnection
     try {
         connection.requestMethod = "GET"
         connection.connectTimeout = 5000
         connection.readTimeout = 10000
+        if (provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
         val apiKey = config.defaultApiKey
         if (!apiKey.isNullOrBlank()) {
             connection.setRequestProperty("Authorization", "Bearer $apiKey")
@@ -118,7 +138,7 @@ internal fun fetchOpenAiCompatibleModelsFromServer(baseUrl: String, provider: Re
         if (responseCode !in 200..299) {
             throw IOException("Failed to load OpenAI compatible models (HTTP $responseCode): $response")
         }
-        return parseOpenAiCompatibleModels(response)
+        return parseOpenAiCompatibleModels(response, provider)
     } finally {
         connection.disconnect()
     }
@@ -275,7 +295,11 @@ class OllamaViewModel(
     baseUrlFlow: StateFlow<String>,
     private val shouldAutoLoadModels: Boolean = true,
     private val availableModelsFetcher: suspend (String, RemoteProvider) -> List<ModelInfo> = { baseUrl, provider ->
-        withContext(Dispatchers.IO) { fetchAvailableModelsFromServer(baseUrl, provider) }
+        withContext(Dispatchers.IO) {
+            val strata = if (provider.usesConnectionApiKey()) settingsPreferences.remoteConnectionSettingsFlow.first()
+            else StrataConnectionSettings()
+            fetchAvailableModelsFromServer(baseUrl, provider, strata)
+        }
     },
 ) : ViewModel() {
     private val _uiState: MutableStateFlow<UiState> =
@@ -303,6 +327,8 @@ class OllamaViewModel(
     @Volatile
     private var activeOpenAiCompatibleConnection: HttpURLConnection? = null
     @Volatile
+    private var activeRemoteRequestJob: Job? = null
+    @Volatile
     private var remoteRequestGeneration: Long = 0L
     @Volatile
     private var markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT
@@ -311,22 +337,38 @@ class OllamaViewModel(
     @Volatile
     private var lemonadeAutoUnloadMode: LemonadeAutoUnloadMode = LemonadeAutoUnloadMode.OFF
     private var scheduledLemonadeUnloadJob: Job? = null
-    private val effectiveContextWindowCache = mutableMapOf<String, Int?>()
-    private val effectiveContextWindowRequestState = mutableMapOf<String, ContextWindowResolutionState>()
+    private data class ModelSource(val baseUrl: String, val provider: RemoteProvider)
+    private data class ModelDetailsKey(val source: ModelSource, val modelName: String)
+    private data class RemoteModelDetails(
+        val contextWindow: Int?,
+        val capabilities: ModelInputCapabilities?,
+    )
 
-    private fun buildContextWindowCacheKey(modelName: String): String {
-        val baseUrl = RetrofitClient.currentBaseUrl().trimEnd('/')
-        return "$baseUrl|${modelName.trim()}"
-    }
+    private val modelDetailsCache = mutableMapOf<ModelDetailsKey, RemoteModelDetails?>()
+    private val effectiveContextWindowRequestState = mutableMapOf<ModelDetailsKey, ContextWindowResolutionState>()
+    private var availableModelsSource: ModelSource? = null
+    private var modelLoadGeneration = 0L
+
+    private fun currentModelSource() = ModelSource(baseUrl.value.trimEnd('/'), remoteProvider)
+
+    private fun buildContextWindowCacheKey(modelName: String): ModelDetailsKey =
+        ModelDetailsKey(currentModelSource(), modelName.trim())
 
     private val _chats = MutableStateFlow<List<Chat>>(emptyList())
     val chats: StateFlow<List<Chat>> = _chats
+    private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
+    val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
     private val _isLoadingModels = MutableStateFlow(false)
     val isLoadingModels: StateFlow<Boolean> = _isLoadingModels.asStateFlow()
     val baseUrl: StateFlow<String> = baseUrlFlow
     // These model/runtime selections belong to the activity-scoped runtime, not to a
     // conversation route. Eager StateFlows retain the latest DataStore values while
     // Home is recreated for /chat/{id}, avoiding transient null/default availability.
+    internal val localModelRoutingSettings = settingsPreferences.localModelRoutingSettingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = LocalModelRoutingSettings(),
+    )
     val localBaseModelFilePath = settingsPreferences.localBaseModelFilePathFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -415,6 +457,7 @@ class OllamaViewModel(
                 .distinctUntilChanged()
                 .collect { provider ->
                     remoteProvider = provider
+                    updateAvailableModelsSource(currentModelSource())
                     if (provider != RemoteProvider.LEMONADE) {
                         cancelScheduledLemonadeUnload()
                         settingsPreferences.clearPendingLemonadeAutoUnload()
@@ -438,15 +481,23 @@ class OllamaViewModel(
         }
         if (shouldAutoLoadModels) {
             viewModelScope.launch {
-                combine(baseUrl, settingsPreferences.inferenceTargetFlow, settingsPreferences.remoteProviderFlow) { url, target, provider ->
-                    Triple(url, target, provider)
+                val remoteModelListSettings = combine(
+                    settingsPreferences.remoteProviderFlow,
+                    settingsPreferences.remoteConnectionSettingsFlow,
+                ) { provider, strata ->
+                    provider to strata.takeIf { provider.usesConnectionApiKey() }
+                }
+                combine(baseUrl, settingsPreferences.inferenceTargetFlow, remoteModelListSettings) { url, target, remote ->
+                    Triple(url, target, remote)
                 }
                     .distinctUntilChanged()
-                    .collectLatest { (url, target, provider) ->
-                        remoteProvider = provider
+                    .collectLatest { (url, target, remote) ->
+                        remoteProvider = remote.first
                         if (target == InferenceTarget.SERVER && url.isNotBlank()) {
                             loadAvailableModels()
                         } else {
+                            modelLoadGeneration += 1
+                            updateAvailableModelsSource(currentModelSource())
                             _isLoadingModels.value = false
                         }
                     }
@@ -456,6 +507,7 @@ class OllamaViewModel(
 
     fun applyInitialSelectedModel(initialModelName: String? = null) {
         if (!initialModelName.isNullOrBlank()) {
+            availableModelsSource = currentModelSource()
             _selectedModel.value = initialModelName
         }
     }
@@ -578,184 +630,275 @@ class OllamaViewModel(
         }
     }
 
-    fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null) {
-        sendPrompt(
-            prompt = prompt,
-            model = model,
-            attachmentUris = listOfNotNull(attachmentUri),
-            context = context,
-            onAttachmentPrepared = { prepared -> onAttachmentPrepared?.invoke(prepared?.firstOrNull()) },
-        )
+    fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null, chatId: Int? = null) {
+        viewModelScope.launch {
+            sendPrompt(
+                prompt = prompt,
+                model = model,
+                attachmentUris = listOfNotNull(attachmentUri),
+                chatId = chatId,
+                context = context,
+                onAttachmentPrepared = onAttachmentPrepared?.let { callback ->
+                    { prepared -> callback(prepared?.firstOrNull()) }
+                },
+            )
+        }
     }
 
-    fun sendPrompt(
+    suspend fun sendPrompt(
         prompt: String,
         model: String?,
         attachmentUris: List<Uri> = emptyList(),
         context: Context? = null,
+        audioUri: Uri? = null,
+        videoAttachmentUri: Uri? = null,
+        includeVideoAudio: Boolean = false,
+        replyContext: RetrievedReplyContext? = null,
+        chatId: Int? = null,
+        conversationId: String? = null,
         onAttachmentPrepared: ((List<String>?) -> Unit)? = null,
         onRequestPrepared: (suspend (List<String>?) -> Unit)? = null,
+        onInferenceStarting: (suspend () -> Unit)? = null,
     ) {
-        viewModelScope.launch {
-            var encodedImages: List<String> = emptyList()
-            var savedAttachmentUriStrings: List<String> = emptyList()
-            if (attachmentUris.isNotEmpty()) {
-                Log.d("ChatAttachment", "Attachment selected count: ${attachmentUris.size}")
-                if (context == null) {
-                    updateErrorState("Attachment context missing")
-                    return@launch
+        val job = currentCoroutineContext()[Job]
+        if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
+        activeRemoteRequestJob = job
+        val requestGeneration = beginRemoteRequestGeneration()
+        val activeRemoteProvider = remoteProvider
+        val activeBaseUrl = RetrofitClient.currentBaseUrl()
+        val codexSettings = settingsPreferences.codexExecutionSettingsFlow.first()
+        val useCodex = codexSettings.isActive(activeRemoteProvider)
+        onPromptSubmitted()
+        cancelScheduledLemonadeUnload()
+        _uiState.value = UiState.Loading
+        _latestInferenceStats.value = null
+        var prepared: RemoteChatAttachments? = null
+        var attachmentsRetained = false
+        try {
+            if (model == null) {
+                onResponseReceived("Please Choose A model".length)
+                _uiState.value = UiState.Success("Please Choose A model")
+                return
+            }
+            check(activeRemoteProvider != RemoteProvider.CODEX) { "推論サービスを選び、CodexでPC作業をオンにしてください。" }
+            check(!useCodex || videoAttachmentUri == null) {
+                "動画を直接送る場合はCodexでのPC作業をオフにしてください。"
+            }
+            check(videoAttachmentUri == null || activeRemoteProvider == RemoteProvider.LEMONADE) {
+                "動画は対応するLemonadeサーバーで送信できます。"
+            }
+            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null else RetrofitClient.instance
+            if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
+                val appContext = checkNotNull(context) { "添付ファイルを読み込めませんでした。" }.applicationContext
+                withContext(Dispatchers.IO) {
+                    prepared = RemoteChatAttachments.prepare(
+                        appContext, attachmentUris, audioUri, videoAttachmentUri, includeVideoAudio,
+                    )
                 }
-                val encodedAttachments = encodeAttachmentImagesToBase64(context, attachmentUris) ?: return@launch
-                encodedImages = encodedAttachments.base64Images
-                savedAttachmentUriStrings = encodedAttachments.savedUriStrings
             }
-            val preparedAttachmentUris = savedAttachmentUriStrings.takeIf { it.isNotEmpty() }
-            onAttachmentPrepared?.invoke(preparedAttachmentUris)
-            try {
-                onRequestPrepared?.invoke(preparedAttachmentUris)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.e("OllamaError", "Failed to prepare durable request lifecycle: ${error.message}")
-                updateErrorState(error.message ?: "Failed to prepare request")
-                return@launch
+            val basePrompt = when {
+                videoAttachmentUri != null -> effectiveRemoteVideoPrompt(prompt)
+                prompt.isBlank() -> NpuImageInputPolicy.effectivePrompt(
+                    prompt,
+                    hasImages = attachmentUris.isNotEmpty(),
+                    hasAudio = audioUri != null,
+                )
+                else -> prompt
             }
-            onPromptSubmitted()
-            cancelScheduledLemonadeUnload()
-            val requestGeneration = beginRemoteRequestGeneration()
-            _uiState.value = UiState.Loading
-            _latestInferenceStats.value = null
-            val generationStartedAtMs = SystemClock.elapsedRealtime()
-
-            val effectivePrompt = if (prompt.isBlank() && attachmentUris.isNotEmpty()) {
-                "この画像について説明して。"
+            val effectivePrompt = replyContext?.withPrompt(basePrompt) ?: basePrompt
+            val audioFile = prepared?.audioFile
+            val useLocalTranscript = audioFile != null && (useCodex ||
+                resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT)
+            val transcript = if (useLocalTranscript) {
+                transcribeRemoteAudioLocally(
+                    checkNotNull(context).applicationContext,
+                    checkNotNull(audioFile),
+                    genericModelPath = localGenericModelFilePath.value,
+                    npuModelPath = localBaseModelFilePath.value,
+                )
             } else {
-                prompt
+                null
             }
-            val request = OllamaRequest(
-                model = model.toString(),
-                prompt = effectivePrompt,
-                stream = true,
-                images = encodedImages.ifEmpty { null },
+            val preparedPrompt = when {
+                transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
+                prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
+                else -> effectivePrompt
+            }
+            val priorMessages = chatId?.let { chatRepository.getMessagesSnapshot(it) }.orEmpty()
+            val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
+                resolveEffectiveContextWindowForRequest(model)
+            } else getCachedEffectiveContextWindow(model)
+            val remoteTokenBudget = resolveRemoteChatTokenBudget(
+                contextWindow = effectiveContextWindow,
+                currentContent = preparedPrompt,
+                currentImageCount = prepared?.base64Images.orEmpty().size,
+                history = priorMessages,
             )
-            val effectiveContextWindow = model?.let { getCachedEffectiveContextWindow(it) }
+            val remoteMessages = buildRemoteChatMessages(
+                history = priorMessages.map { it.copy(message = io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) },
+                currentContent = preparedPrompt,
+                currentImages = prepared?.base64Images.orEmpty(),
+                inputTokenBudget = remoteTokenBudget.inputTokenBudget,
+            )
+            val encodedImages = prepared?.base64Images.orEmpty()
+            val encodedAudio = prepared?.base64Audio?.takeUnless { useLocalTranscript }
+            val encodedVideo = prepared?.base64Video
+            val transcribeVideoAudio = activeRemoteProvider == RemoteProvider.LEMONADE &&
+                prepared?.includesExtractedVideoAudio == true && encodedAudio != null &&
+                availableModelsSource == ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider) &&
+                _availableModels.value.any { it.name == model && it.transcribesVideoAudioSeparately }
+            val preparedAttachmentUris = prepared?.savedUriStrings?.takeIf { it.isNotEmpty() }
+            currentCoroutineContext().ensureActive()
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            withContext(NonCancellable) {
+                onRequestPrepared?.invoke(preparedAttachmentUris)
+                attachmentsRetained = onRequestPrepared != null
+                onAttachmentPrepared?.invoke(preparedAttachmentUris)
+                attachmentsRetained = attachmentsRetained || onAttachmentPrepared != null
+            }
+            currentCoroutineContext().ensureActive()
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            onInferenceStarting?.invoke()
+            currentCoroutineContext().ensureActive()
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            val generationStartedAtMs = SystemClock.elapsedRealtime()
             val contextWindowFetchState = resolveContextWindowFetchState(model)
             prefetchEffectiveContextWindow(model)
-
-            if (model != null) {
-                try {
-                    val activeRemoteProvider = remoteProvider
-                    val activeBaseUrl = RetrofitClient.currentBaseUrl()
-                    val streamingResult = withContext(Dispatchers.IO) {
-                        if (activeRemoteProvider.usesOpenAiCompatibleApi()) {
-                            collectOpenAiCompatibleStreamingResponse(
-                                baseUrl = activeBaseUrl,
-                                provider = activeRemoteProvider,
-                                model = model,
-                                prompt = effectivePrompt,
-                                requestStartedAtMs = generationStartedAtMs,
-                                requestGeneration = requestGeneration,
-                            )
-                        } else {
-                            collectStreamingResponse(request, generationStartedAtMs, requestGeneration)
-                        }
-                    }
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    val finalText = streamingResult.text
-                    if (finalText.isBlank()) {
-                        onResponseReceived(0)
-                        updateErrorState("Empty response")
-                    } else {
-                        val generationTimeMs = (SystemClock.elapsedRealtime() - generationStartedAtMs).coerceAtLeast(0L)
-                        val finalChunk = streamingResult.finalChunk
-                        val inputTokens = finalChunk?.promptEvalCount
-                        val outputTokens = finalChunk?.evalCount
-                        val totalTokens = if (inputTokens != null && outputTokens != null) {
-                            inputTokens + outputTokens
-                        } else {
-                            null
-                        }
-                        val tokensPerSecond = finalChunk?.evalDurationNs
-                            ?.takeIf { it > 0L }
-                            ?.let { evalDurationNs ->
-                                outputTokens?.toDouble()?.div(evalDurationNs)?.times(1_000_000_000)
-                            }
-                        val inferenceTimeSec = finalChunk?.totalDurationNs
-                            ?.takeIf { it > 0L }
-                            ?.div(1_000_000_000.0)
-                            ?: (generationTimeMs / 1000.0)
-
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        _latestInferenceStats.value = InferenceStats(
-                            modelName = finalChunk?.model ?: model,
-                            inputTokens = inputTokens,
-                            outputTokens = outputTokens,
-                            totalTokens = totalTokens,
-                            tokensPerSecond = tokensPerSecond,
-                            inferenceTimeSec = inferenceTimeSec,
-                            generationTimeMs = generationTimeMs,
-                            modelLoadDurationNs = finalChunk?.loadDurationNs,
-                            promptEvalDurationNs = finalChunk?.promptEvalDurationNs,
-                            generationDurationNs = finalChunk?.evalDurationNs,
-                            evalDurationNs = finalChunk?.evalDurationNs,
-                            finishReason = finalChunk?.doneReason,
-                            // アプリ側計測値。Ollama usage の load_duration とは別指標として扱う。
-                            timeToFirstTokenMs = streamingResult.timeToFirstTokenMs,
-                            imageInputCount = attachmentUris.size,
-                            contextTokensUsed = totalTokens,
-                            contextWindow = effectiveContextWindow,
-                            contextWindowFetchState = contextWindowFetchState,
-                            contextUsageRatio = if (effectiveContextWindow != null && effectiveContextWindow > 0 && totalTokens != null) {
-                                totalTokens.toDouble() / effectiveContextWindow.toDouble()
-                            } else {
-                                null
-                            },
-                            // 旧命名互換（段階的移行用）。
-                            model = finalChunk?.model ?: model,
-                            modelLabel = finalChunk?.model ?: model,
-                            completionTokens = outputTokens,
-                            assistantUpdateCount = streamingResult.assistantUpdateCount,
+            val streamingResult = withContext(Dispatchers.IO) {
+                if (nativeApi == null) {
+                    val serverPrompt = if (transcribeVideoAudio) {
+                        val videoTranscript = transcribeLemonadeVideoAudio(
+                            activeBaseUrl, model, requireNotNull(encodedAudio), requestGeneration,
                         )
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        _uiState.value = UiState.Success(finalText)
-                        if (activeRemoteProvider != RemoteProvider.LEMONADE || lemonadeAutoUnloadMode.delayMs != 0L) {
-                            scheduleLemonadeAutoUnloadIfNeeded(
-                                provider = activeRemoteProvider,
-                                baseUrl = activeBaseUrl,
-                                modelName = finalChunk?.model ?: model,
-                                requestGeneration = requestGeneration,
-                            )
+                        if (videoTranscript.equals(NO_SPEECH_TRANSCRIPT, ignoreCase = true)) {
+                            "$effectivePrompt\n\n動画の音声から発話を聞き取れませんでした。"
+                        } else {
+                            "$effectivePrompt\n\n動画の音声の文字起こし\n$videoTranscript"
                         }
+                    } else {
+                        preparedPrompt
                     }
-                } catch (e: CancellationException) {
-                    Log.i("OllamaCancel", "Remote request cancelled: ${e.message}")
-                    if (isRemoteRequestGenerationActive(requestGeneration)) {
-                        _latestInferenceStats.value = null
-                    }
-                } catch (e: Exception) {
-                    if (!isRemoteRequestGenerationActive(requestGeneration)) {
-                        Log.i("OllamaCancel", "Ignoring stale remote failure after stop: ${e.message}")
-                        return@launch
-                    }
-                    Log.e("OllamaError", "Request failed: ${e.message}")
-                    onResponseReceived(e.message?.length ?: 0)
-                    _latestInferenceStats.value = null
-                    updateErrorState(e.message ?: "Unknown error")
+                    collectOpenAiCompatibleStreamingResponse(
+                        baseUrl = activeBaseUrl,
+                        provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
+                        model = model,
+                        prompt = serverPrompt,
+                        base64Images = encodedImages,
+                        base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
+                        base64Mp4 = encodedVideo,
+                        includesExtractedVideoAudio = !transcribeVideoAudio && prepared?.includesExtractedVideoAudio == true,
+                        history = remoteMessages.dropLast(1),
+                        maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
+                        requestStartedAtMs = generationStartedAtMs,
+                        requestGeneration = requestGeneration,
+                        conversationId = conversationId,
+                        codexSettings = codexSettings.takeIf { useCodex },
+                    )
+                } else {
+                    val request = OllamaRequest(
+                        model = model,
+                        messages = remoteMessages,
+                        stream = true,
+                        options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
+                    )
+                    collectStreamingResponse(nativeApi, request, generationStartedAtMs, requestGeneration)
                 }
-            } else {
-                onResponseReceived("Please Choose A model".length)
-                _latestInferenceStats.value = null
-                _uiState.value = UiState.Success("Please Choose A model")
             }
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            val finalText = replyContext?.finalReply(streamingResult.text) ?: streamingResult.text
+            if (finalText.isBlank()) {
+                onResponseReceived(0)
+                updateErrorState("Empty response")
+            } else {
+                val generationTimeMs = (SystemClock.elapsedRealtime() - generationStartedAtMs).coerceAtLeast(0L)
+                val finalChunk = streamingResult.finalChunk
+                val inputTokens = finalChunk?.promptEvalCount
+                val outputTokens = finalChunk?.evalCount
+                val totalTokens = if (inputTokens != null && outputTokens != null) {
+                    inputTokens + outputTokens
+                } else {
+                    null
+                }
+                val tokensPerSecond = finalChunk?.evalDurationNs
+                    ?.takeIf { it > 0L }
+                    ?.let { evalDurationNs ->
+                        outputTokens?.toDouble()?.div(evalDurationNs)?.times(1_000_000_000)
+                    }
+                val inferenceTimeSec = finalChunk?.totalDurationNs
+                    ?.takeIf { it > 0L }
+                    ?.div(1_000_000_000.0)
+                    ?: (generationTimeMs / 1000.0)
+
+                ensureRemoteRequestGenerationActive(requestGeneration)
+                _latestInferenceStats.value = InferenceStats(
+                    modelName = finalChunk?.model ?: model,
+                    inputTokens = inputTokens,
+                    outputTokens = outputTokens,
+                    totalTokens = totalTokens,
+                    tokensPerSecond = tokensPerSecond,
+                    inferenceTimeSec = inferenceTimeSec,
+                    generationTimeMs = generationTimeMs,
+                    modelLoadDurationNs = finalChunk?.loadDurationNs,
+                    promptEvalDurationNs = finalChunk?.promptEvalDurationNs,
+                    generationDurationNs = finalChunk?.evalDurationNs,
+                    evalDurationNs = finalChunk?.evalDurationNs,
+                    finishReason = finalChunk?.doneReason,
+                    // アプリ側計測値。Ollama usage の load_duration とは別指標として扱う。
+                    timeToFirstTokenMs = streamingResult.timeToFirstTokenMs,
+                    imageInputCount = attachmentUris.size,
+                    contextTokensUsed = totalTokens,
+                    contextWindow = effectiveContextWindow,
+                    contextWindowFetchState = contextWindowFetchState,
+                    contextUsageRatio = if (effectiveContextWindow != null && effectiveContextWindow > 0 && totalTokens != null) {
+                        totalTokens.toDouble() / effectiveContextWindow.toDouble()
+                    } else {
+                        null
+                    },
+                    // 旧命名互換（段階的移行用）。
+                    model = finalChunk?.model ?: model,
+                    modelLabel = finalChunk?.model ?: model,
+                    completionTokens = outputTokens,
+                    assistantUpdateCount = streamingResult.assistantUpdateCount,
+                )
+                ensureRemoteRequestGenerationActive(requestGeneration)
+                _uiState.value = UiState.Success(finalText)
+                if (activeRemoteProvider != RemoteProvider.LEMONADE || lemonadeAutoUnloadMode.delayMs != 0L) {
+                    scheduleLemonadeAutoUnloadIfNeeded(
+                        provider = activeRemoteProvider,
+                        baseUrl = activeBaseUrl,
+                        modelName = finalChunk?.model ?: model,
+                        requestGeneration = requestGeneration,
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            Log.i("OllamaCancel", "Remote request cancelled")
+            if (isRemoteRequestGenerationActive(requestGeneration)) {
+                _latestInferenceStats.value = null
+            }
+            throw cancelled
+        } catch (failure: Exception) {
+            if (!isRemoteRequestGenerationActive(requestGeneration)) return
+            val message = failure.message ?: "サーバーから応答を取得できませんでした。"
+            Log.e("OllamaError", "Remote request failed", failure)
+            onResponseReceived(message.length)
+            _latestInferenceStats.value = null
+            updateErrorState(message)
+        } finally {
+            if (!attachmentsRetained) prepared?.delete()
+            if (activeRemoteRequestJob === job) activeRemoteRequestJob = null
         }
     }
 
     fun cancelRemoteRequest() {
         remoteRequestGeneration += 1
+        val job = activeRemoteRequestJob
         val call = activeRemoteCall
         val connection = activeOpenAiCompatibleConnection
         activeRemoteCall = null
         activeOpenAiCompatibleConnection = null
+        activeRemoteRequestJob = null
+        job?.cancel()
         call?.cancel()
         connection?.disconnect()
         _latestInferenceStats.value = null
@@ -771,17 +914,18 @@ class OllamaViewModel(
     }
 
     private fun ensureRemoteRequestGenerationActive(requestGeneration: Long) {
-        if (!isRemoteRequestGenerationActive(requestGeneration)) {
+        if (!isRemoteRequestGenerationActive(requestGeneration) || activeRemoteRequestJob?.isCancelled == true) {
             throw CancellationException("remote request stopped")
         }
     }
 
     private fun collectStreamingResponse(
+        api: OllamaApiService,
         request: OllamaRequest,
         requestStartedAtMs: Long,
         requestGeneration: Long,
     ): StreamingResult {
-        val call = RetrofitClient.instance.generateTextStream(request)
+        val call = api.generateTextStream(request)
         activeRemoteCall = call
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
@@ -901,137 +1045,196 @@ class OllamaViewModel(
         }
     }
 
-    private fun collectOpenAiCompatibleStreamingResponse(
+    private suspend fun collectOpenAiCompatibleStreamingResponse(
         baseUrl: String,
         provider: RemoteProvider,
         model: String,
         prompt: String,
+        base64Images: List<String>,
+        base64Wav: String?,
+        base64Mp4: String?,
+        includesExtractedVideoAudio: Boolean,
+        history: List<OllamaChatMessage>,
+        maxOutputTokens: Int,
         requestStartedAtMs: Long,
         requestGeneration: Long,
+        conversationId: String? = null,
+        codexSettings: CodexExecutionSettings? = null,
     ): StreamingResult {
-        val config = provider.toOpenAiCompatibleConfig(baseUrl)
-        val url = URL("${config.baseUrl}chat/completions")
-        val connection = url.openConnection() as HttpURLConnection
+        val strata = if (provider.usesConnectionApiKey()) {
+            settingsPreferences.remoteConnectionSettingsFlow.first()
+        } else {
+            StrataConnectionSettings()
+        }
+        val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, strata)
+        val request = buildOpenAiCompatibleChatRequest(
+            model, prompt, base64Images, base64Wav, base64Mp4, includesExtractedVideoAudio,
+        )
+        val messages = JSONArray()
+        for (message in history) messages.put(JSONObject().put("role", message.role).put("content", message.content))
+        messages.put(request.getJSONArray("messages").getJSONObject(0))
+        request.put("messages", messages).put("max_tokens", maxOutputTokens)
+        val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
+        val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
+        val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
+        deviceTimeTool?.advertise(request)
+        val textBuilder = StringBuilder()
+        var finishReason: String
+        var responseModel: String? = null
+        var timeToFirstTokenMs: Long? = null
+        var assistantUpdateCount = 0
+        var latestFlushedText: String? = null
+        var lastUiUpdateAtMs = 0L
+        val streamingUiUpdateIntervalMs = 80L
+        val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
+        var deviceTimeSent = false
+
+        while (true) {
+            finishReason = withOpenAiCompatibleChatResponse(
+                baseUrl, transportProvider, request, base64Mp4 != null, requestGeneration, config = config,
+            ) { responseStream ->
+                var streamFinishReason: String? = null
+                responseStream.bufferedReader().use { reader ->
+                    while (true) {
+                        ensureRemoteRequestGenerationActive(requestGeneration)
+                        val rawLine = reader.readLine() ?: break
+                        ensureRemoteRequestGenerationActive(requestGeneration)
+                        val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
+                        if (!deviceTimeSent && deviceTimeTool != null) {
+                            chunk.toolCalls?.let(deviceTimeTool::collect)
+                        }
+                        responseModel = responseModel ?: chunk.model
+                        val chunkText = chunk.text
+                        if (!chunkText.isNullOrEmpty()) {
+                            if (timeToFirstTokenMs == null) {
+                                timeToFirstTokenMs = (SystemClock.elapsedRealtime() - requestStartedAtMs).coerceAtLeast(0L)
+                            }
+                            // JSON has decoded the transport escapes. Keep source literals intact
+                            // in both direct-chat and Codex execution modes.
+                            textBuilder.append(chunkText)
+                            val currentText = textBuilder.toString()
+                            val nowMs = System.currentTimeMillis()
+                            val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
+                            val endsWithPriorityChar =
+                                chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
+                            if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
+                                ensureRemoteRequestGenerationActive(requestGeneration)
+                                onResponseReceived(currentText.length)
+                                _uiState.value = UiState.Streaming(currentText)
+                                assistantUpdateCount += 1
+                                latestFlushedText = currentText
+                                lastUiUpdateAtMs = nowMs
+                            }
+                        }
+                        if (chunk.done) {
+                            streamFinishReason = chunk.finishReason ?: "stop"
+                            break
+                        }
+                    }
+                }
+                streamFinishReason ?: throw IOException("OpenAI compatible streaming response ended before done")
+            }
+            if (deviceTimeTool == null || finishReason != "tool_calls") break
+            if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            deviceTimeTool.complete(request, textBuilder.toString())
+            deviceTimeSent = true
+            if (textBuilder.isNotBlank()) textBuilder.append("\n\n")
+        }
+        val finalText = textBuilder.toString().trim()
+        if (finalText.isEmpty()) {
+            throw IOException("Empty OpenAI compatible response")
+        }
+        if (latestFlushedText != finalText) {
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            onResponseReceived(finalText.length)
+            _uiState.value = UiState.Streaming(finalText)
+            assistantUpdateCount += 1
+        }
+        if (provider == RemoteProvider.LEMONADE && lemonadeAutoUnloadMode.delayMs == 0L) {
+            Log.i("LemonadeUnload", "inline immediate auto-unload after Lemonade stream for model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
+            runCatching {
+                unloadLoadedLemonadeModelFromServer(baseUrl = baseUrl, fallbackModelName = responseModel ?: model)
+            }.onSuccess { unloaded ->
+                Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
+            }.onFailure { error ->
+                Log.w("LemonadeUnload", "Inline immediate Lemonade unload failed: ${error.message}")
+            }
+        }
+        return StreamingResult(
+            text = finalText,
+            finalChunk = StreamChunk(
+                text = null,
+                done = true,
+                model = responseModel ?: model,
+                doneReason = finishReason,
+            ),
+            timeToFirstTokenMs = timeToFirstTokenMs,
+            assistantUpdateCount = assistantUpdateCount,
+        )
+    }
+
+    private fun transcribeLemonadeVideoAudio(
+        baseUrl: String,
+        model: String,
+        base64Wav: String,
+        requestGeneration: Long,
+    ): String {
+        val request = buildLemonadeVideoAudioTranscriptionRequest(model, base64Wav)
+        return withOpenAiCompatibleChatResponse(
+            baseUrl, RemoteProvider.LEMONADE, request, hasVideo = false, requestGeneration,
+            fixedLength = true,
+        ) { stream ->
+            val response = JSONObject(stream.bufferedReader().readText())
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            val choice = response.optJSONArray("choices")?.optJSONObject(0)
+            val transcript = choice?.optJSONObject("message")?.opt("content") as? String
+            transcript?.trim()?.takeIf { it.isNotEmpty() }
+                ?: throw IOException("動画の音声の文字起こしを取得できませんでした。")
+        }
+    }
+
+    private fun <T> withOpenAiCompatibleChatResponse(
+        baseUrl: String,
+        provider: RemoteProvider,
+        request: JSONObject,
+        hasVideo: Boolean,
+        requestGeneration: Long,
+        fixedLength: Boolean = hasVideo,
+        config: OpenAiCompatibleConfig = provider.toOpenAiCompatibleConfig(baseUrl),
+        readResponse: (java.io.InputStream) -> T,
+    ): T {
+        ensureRemoteRequestGenerationActive(requestGeneration)
+        val connection = URL("${config.baseUrl}chat/completions").openConnection() as HttpURLConnection
         activeOpenAiCompatibleConnection = connection
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
-            connection.readTimeout = 120_000
+            connection.readTimeout = if (provider.usesConnectionApiKey()) 300_000 else 120_000
             connection.doOutput = true
+            if (fixedLength || provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "application/json")
-            val apiKey = config.defaultApiKey
-            if (!apiKey.isNullOrBlank()) {
-                connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            config.defaultApiKey?.takeIf(String::isNotBlank)?.let {
+                connection.setRequestProperty("Authorization", "Bearer $it")
             }
-            val requestBody = JSONObject()
-                .put("model", model)
-                .put(
-                    "messages",
-                    JSONArray()
-                        .put(JSONObject().put("role", "user").put("content", prompt)),
-                )
-                .put("stream", true)
-                .toString()
-            connection.outputStream.use { output ->
-                output.write(requestBody.toByteArray(Charsets.UTF_8))
-            }
-
+            val requestBody = request.toString().toByteArray(Charsets.UTF_8)
+            if (fixedLength) connection.setFixedLengthStreamingMode(requestBody.size)
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            connection.outputStream.use { it.write(requestBody) }
             ensureRemoteRequestGenerationActive(requestGeneration)
             val responseCode = connection.responseCode
             ensureRemoteRequestGenerationActive(requestGeneration)
-            val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-                ?: throw IOException("Empty OpenAI compatible response (HTTP $responseCode)")
-            if (responseCode !in 200..299) {
-                val error = responseStream.bufferedReader().use { it.readText() }
-                throw IOException(error.ifEmpty { "OpenAI compatible request failed (HTTP $responseCode)" })
+            if (responseCode in 200..299) return connection.inputStream.use(readResponse)
+            val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (hasVideo && responseCode in 400..499 &&
+                (error.contains("video input is not supported", ignoreCase = true) ||
+                    error.contains("unsupported content[].type", ignoreCase = true) ||
+                    error.contains("video decoding is not supported", ignoreCase = true))
+            ) {
+                throw IOException("現在のモデルまたはサーバーが動画を受け付けませんでした。Lami コントロールで対応状況を確認してください。")
             }
-
-            val textBuilder = StringBuilder()
-            var doneReceived = false
-            var finishReason: String? = null
-            var responseModel: String? = null
-            var timeToFirstTokenMs: Long? = null
-            var assistantUpdateCount = 0
-            var latestFlushedText: String? = null
-            var lastUiUpdateAtMs = 0L
-            val streamingUiUpdateIntervalMs = 80L
-            val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
-
-            responseStream.bufferedReader().use { reader ->
-                while (true) {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    val rawLine = reader.readLine() ?: break
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
-                    if (chunk.done && chunk.text == null) {
-                        doneReceived = true
-                        finishReason = finishReason ?: chunk.finishReason ?: "stop"
-                        responseModel = responseModel ?: chunk.model
-                        break
-                    }
-                    responseModel = responseModel ?: chunk.model
-                    finishReason = finishReason ?: chunk.finishReason
-                    val chunkText = chunk.text
-                    if (!chunkText.isNullOrEmpty()) {
-                        if (timeToFirstTokenMs == null) {
-                            timeToFirstTokenMs = (SystemClock.elapsedRealtime() - requestStartedAtMs).coerceAtLeast(0L)
-                        }
-                        textBuilder.append(processEdgeGalleryCompatibleMarkdown(chunkText))
-                        val currentText = textBuilder.toString()
-                        val nowMs = System.currentTimeMillis()
-                        val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
-                        val endsWithPriorityChar =
-                            chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
-                        if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
-                            ensureRemoteRequestGenerationActive(requestGeneration)
-                            onResponseReceived(currentText.length)
-                            _uiState.value = UiState.Streaming(currentText)
-                            assistantUpdateCount += 1
-                            latestFlushedText = currentText
-                            lastUiUpdateAtMs = nowMs
-                        }
-                    }
-                    if (chunk.finishReason != null) {
-                        doneReceived = true
-                        break
-                    }
-                }
-            }
-            if (!doneReceived) {
-                throw IOException("OpenAI compatible streaming response ended before done")
-            }
-            val finalText = textBuilder.toString().trim()
-            if (finalText.isEmpty()) {
-                throw IOException("Empty OpenAI compatible response")
-            }
-            if (latestFlushedText != finalText) {
-                ensureRemoteRequestGenerationActive(requestGeneration)
-                onResponseReceived(finalText.length)
-                _uiState.value = UiState.Streaming(finalText)
-                assistantUpdateCount += 1
-            }
-            if (provider == RemoteProvider.LEMONADE && lemonadeAutoUnloadMode.delayMs == 0L) {
-                Log.i("LemonadeUnload", "inline immediate auto-unload after Lemonade stream for model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
-                runCatching {
-                    unloadLoadedLemonadeModelFromServer(baseUrl = baseUrl, fallbackModelName = responseModel ?: model)
-                }.onSuccess { unloaded ->
-                    Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
-                }.onFailure { error ->
-                    Log.w("LemonadeUnload", "Inline immediate Lemonade unload failed: ${error.message}")
-                }
-            }
-            return StreamingResult(
-                text = finalText,
-                finalChunk = StreamChunk(
-                    text = null,
-                    done = true,
-                    model = responseModel ?: model,
-                    doneReason = finishReason ?: "stop",
-                ),
-                timeToFirstTokenMs = timeToFirstTokenMs,
-                assistantUpdateCount = assistantUpdateCount,
-            )
+            throw IOException(error.ifEmpty { "OpenAI compatible request failed (HTTP $responseCode)" })
         } finally {
             if (activeOpenAiCompatibleConnection === connection) {
                 activeOpenAiCompatibleConnection = null
@@ -1679,46 +1882,68 @@ class OllamaViewModel(
         val doneReason: String? = null,
     )
 
-    private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
-    val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
+    private fun updateAvailableModelsSource(source: ModelSource) {
+        if (availableModelsSource != source) {
+            availableModelsSource = source
+            _availableModels.value = emptyList()
+            _selectedModel.value = null
+        }
+    }
 
     fun loadAvailableModels() {
-
         viewModelScope.launch {
+            val generation = ++modelLoadGeneration
             _isLoadingModels.value = true
-            val baseUrl = this@OllamaViewModel.baseUrl.value.trimEnd('/')
-            if (baseUrl.isBlank()) {
+            val source = currentModelSource()
+            updateAvailableModelsSource(source)
+            if (source.baseUrl.isBlank()) {
                 _availableModels.value = emptyList()
                 _isLoadingModels.value = false
                 return@launch
             }
             try {
-                val models = availableModelsFetcher(baseUrl, remoteProvider)
+                val models = availableModelsFetcher(source.baseUrl, source.provider)
+                if (!isCurrentModelLoad(generation, source)) return@launch
                 _availableModels.value = models
-                refreshSelectedModel(models)
-                _uiState.value = UiState.Initial
+                for (model in models) {
+                    model.contextWindow?.let { window ->
+                        val key = ModelDetailsKey(source, model.name)
+                        val previous = modelDetailsCache[key]
+                        modelDetailsCache[key] = RemoteModelDetails(window, previous?.capabilities)
+                        effectiveContextWindowRequestState[key] = ContextWindowResolutionState.RESOLVED_WITH_VALUE
+                    }
+                }
+                refreshSelectedModel(models, source, generation)
+                if (isCurrentModelLoad(generation, source)) _uiState.value = UiState.Initial
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
+                if (!isCurrentModelLoad(generation, source)) return@launch
                 Log.e("OllamaError", "Error loading models: ${e.message}")
                 _availableModels.value = emptyList()
                 val message = e.message ?: "Unknown error"
                 updateErrorState("Failed to load models: $message")
             } finally {
-                _isLoadingModels.value = false
+                if (generation == modelLoadGeneration) _isLoadingModels.value = false
             }
         }
     }
 
-    @VisibleForTesting
-    internal suspend fun refreshSelectedModel(models: List<ModelInfo>) {
-        val baseUrl = RetrofitClient.currentBaseUrl().trimEnd('/')
+    private fun isCurrentModelLoad(generation: Long, source: ModelSource): Boolean =
+        generation == modelLoadGeneration && source == currentModelSource()
+
+    private suspend fun refreshSelectedModel(models: List<ModelInfo>, source: ModelSource, generation: Long) {
+        val baseUrl = source.baseUrl
         val savedModel = withContext(Dispatchers.IO) {
             modelPreferenceRepository.getSelectedModel(baseUrl)
         }
+        if (!isCurrentModelLoad(generation, source)) return
         val savedModelAvailable = savedModel?.takeIf { modelName -> models.any { it.name == modelName } }
         val currentSelection = _selectedModel.value?.takeIf { modelName -> models.any { it.name == modelName } }
         if (models.size == 1) {
             val singleModel = models.first().name
             _selectedModel.value = singleModel
+            if (source.provider == RemoteProvider.OLLAMA) prefetchEffectiveContextWindow(singleModel)
             withContext(Dispatchers.IO) {
                 modelPreferenceRepository.setSelectedModel(baseUrl, singleModel)
             }
@@ -1745,64 +1970,6 @@ class OllamaViewModel(
         }
     }
 
-    private suspend fun encodeAttachmentImagesToBase64(context: Context, attachmentUris: List<Uri>): EncodedAttachments? {
-        return withContext(Dispatchers.IO) {
-            try {
-                val base64Images = mutableListOf<String>()
-                val savedUriStrings = mutableListOf<String>()
-                val attachmentsDir = File(context.cacheDir, "attachments").apply { mkdirs() }
-                val targetUris = attachmentUris.take(min(attachmentUris.size, MAX_COMPOSER_ATTACHMENTS))
-                targetUris.forEachIndexed { index, attachmentUri ->
-                    val bytes = context.contentResolver.openInputStream(attachmentUri)?.use { input ->
-                        input.readBytes()
-                    } ?: run {
-                        updateErrorState("Failed to read attachment image")
-                        return@withContext null
-                    }
-
-                    val boundsOptions = BitmapFactory.Options().apply {
-                        inJustDecodeBounds = true
-                    }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
-
-                    val maxLongEdgePx = 1280
-                    var sampleSize = 1
-                    val longEdge = maxOf(boundsOptions.outWidth, boundsOptions.outHeight)
-                    while (longEdge / sampleSize > maxLongEdgePx) {
-                        sampleSize *= 2
-                    }
-
-                    val bitmapOptions = BitmapFactory.Options().apply {
-                        inSampleSize = sampleSize
-                    }
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bitmapOptions) ?: run {
-                        updateErrorState("Failed to read attachment image")
-                        return@withContext null
-                    }
-
-                    val outputStream = java.io.ByteArrayOutputStream()
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, outputStream)
-                    bitmap.recycle()
-
-                    val jpegBytes = outputStream.toByteArray()
-                    val attachmentFile = File(attachmentsDir, "att_${System.currentTimeMillis()}_${index}.jpg")
-                    attachmentFile.writeBytes(jpegBytes)
-                    base64Images += Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-                    savedUriStrings += attachmentFile.toURI().toString()
-                }
-
-                EncodedAttachments(
-                    base64Images = base64Images,
-                    savedUriStrings = savedUriStrings,
-                )
-            } catch (e: Exception) {
-                Log.e("ChatAttachment", "Failed to encode attachment", e)
-                updateErrorState("Failed to read attachment image")
-                null
-            }
-        }
-    }
-
     private fun updateErrorState(message: String) {
         _uiState.value = UiState.Error(message)
         persistErrorCause(message)
@@ -1825,7 +1992,7 @@ class OllamaViewModel(
 
     fun updateSelectedModel(modelName: String) {
         viewModelScope.launch {
-            val baseUrl = RetrofitClient.currentBaseUrl().trimEnd('/')
+            val baseUrl = currentModelSource().baseUrl
             _selectedModel.value = modelName
             prefetchEffectiveContextWindow(modelName)
             // 永続化はユーザーが明示的に updateSelectedModel を呼び出した場合のみ行う
@@ -1841,7 +2008,7 @@ class OllamaViewModel(
             return ContextWindowFetchState.UNAVAILABLE
         }
         val cacheKey = buildContextWindowCacheKey(normalizedModel)
-        val cachedWindow = effectiveContextWindowCache[cacheKey]
+        val cachedWindow = modelDetailsCache[cacheKey]?.contextWindow
         if (cachedWindow != null && cachedWindow > 0) {
             return ContextWindowFetchState.AVAILABLE
         }
@@ -1854,7 +2021,29 @@ class OllamaViewModel(
     }
 
     private fun getCachedEffectiveContextWindow(modelName: String): Int? {
-        return effectiveContextWindowCache[buildContextWindowCacheKey(modelName)]
+        return modelDetailsCache[buildContextWindowCacheKey(modelName)]?.contextWindow
+    }
+
+    private suspend fun resolveEffectiveContextWindowForRequest(modelName: String): Int? {
+        val cacheKey = buildContextWindowCacheKey(modelName.trim())
+        if (modelDetailsCache.containsKey(cacheKey)) return modelDetailsCache[cacheKey]?.contextWindow
+        effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
+        val details = withContext(Dispatchers.IO) {
+            try {
+                fetchRemoteModelDetails(cacheKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.d("OllamaViewModel", "Failed to resolve model context before request", error)
+                null
+            }
+        }
+        modelDetailsCache[cacheKey] = details
+        applyOllamaModelCapabilities(cacheKey, details?.capabilities)
+        effectiveContextWindowRequestState[cacheKey] = if (details?.contextWindow != null) {
+            ContextWindowResolutionState.RESOLVED_WITH_VALUE
+        } else ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
+        return details?.contextWindow
     }
 
     private fun prefetchEffectiveContextWindow(modelName: String?) {
@@ -1863,8 +2052,11 @@ class OllamaViewModel(
             return
         }
         val cacheKey = buildContextWindowCacheKey(normalizedModel)
-        if (effectiveContextWindowCache.containsKey(cacheKey)) {
-            effectiveContextWindowRequestState[cacheKey] = if (effectiveContextWindowCache[cacheKey] != null) {
+        if (cacheKey.source.baseUrl.isBlank()) return
+        if (modelDetailsCache.containsKey(cacheKey)) {
+            val details = modelDetailsCache[cacheKey]
+            applyOllamaModelCapabilities(cacheKey, details?.capabilities)
+            effectiveContextWindowRequestState[cacheKey] = if (details?.contextWindow != null) {
                 ContextWindowResolutionState.RESOLVED_WITH_VALUE
             } else {
                 ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
@@ -1876,14 +2068,16 @@ class OllamaViewModel(
         }
         effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
         viewModelScope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                runCatching { fetchEffectiveContextWindow(normalizedModel) }
+            val details = withContext(Dispatchers.IO) {
+                runCatching { fetchRemoteModelDetails(cacheKey) }
                     .onFailure { error ->
                         Log.d("OllamaViewModel", "Failed to resolve effective context window for $normalizedModel: ${error.message}")
                     }
                     .getOrNull()
             }
-            effectiveContextWindowCache[cacheKey] = resolved
+            modelDetailsCache[cacheKey] = details
+            applyOllamaModelCapabilities(cacheKey, details?.capabilities)
+            val resolved = details?.contextWindow
             effectiveContextWindowRequestState[cacheKey] = if (resolved != null && resolved > 0) {
                 ContextWindowResolutionState.RESOLVED_WITH_VALUE
             } else {
@@ -1916,9 +2110,22 @@ class OllamaViewModel(
         }
     }
 
-    private fun fetchEffectiveContextWindow(modelName: String): Int? {
-        val baseUrl = RetrofitClient.currentBaseUrl().trimEnd('/')
-        val url = URL("$baseUrl/api/show")
+    private fun applyOllamaModelCapabilities(
+        cacheKey: ModelDetailsKey,
+        capabilities: ModelInputCapabilities?,
+    ) {
+        if (capabilities == null || cacheKey.source.provider != RemoteProvider.OLLAMA ||
+            cacheKey.source != currentModelSource() || cacheKey.source != availableModelsSource
+        ) return
+        _availableModels.update { models ->
+            models.map { model ->
+                if (model.name == cacheKey.modelName) model.copy(capabilities = capabilities) else model
+            }
+        }
+    }
+
+    private fun fetchRemoteModelDetails(cacheKey: ModelDetailsKey): RemoteModelDetails? {
+        val url = URL("${cacheKey.source.baseUrl}/api/show")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 5000
@@ -1926,23 +2133,29 @@ class OllamaViewModel(
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }
-        val requestBody = JSONObject()
-            .put("model", modelName)
-            .toString()
-        connection.outputStream.use { output ->
-            output.write(requestBody.toByteArray(Charsets.UTF_8))
+        try {
+            val requestBody = JSONObject().put("model", cacheKey.modelName).toString()
+            connection.outputStream.use { output ->
+                output.write(requestBody.toByteArray(Charsets.UTF_8))
+            }
+            val responseCode = connection.responseCode
+            val responseStream = if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            } ?: return null
+            val response = responseStream.bufferedReader().use { it.readText() }
+            if (responseCode !in 200..299) {
+                throw IOException("Failed to load model details (HTTP $responseCode): $response")
+            }
+            val window = extractEffectiveContextWindowFromShowResponse(response)
+            val capabilities = if (cacheKey.source.provider == RemoteProvider.OLLAMA) {
+                runCatching { parseOllamaModelCapabilities(response) }.getOrNull()
+            } else null
+            return RemoteModelDetails(window, capabilities)
+        } finally {
+            connection.disconnect()
         }
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        } ?: return null
-        val response = responseStream.bufferedReader().use { it.readText() }
-        if (responseCode !in 200..299) {
-            throw IOException("Failed to load model details (HTTP $responseCode): $response")
-        }
-        return extractEffectiveContextWindowFromShowResponse(response)
     }
 
     private enum class ContextWindowResolutionState {
@@ -1951,68 +2164,9 @@ class OllamaViewModel(
         RESOLVED_WITHOUT_VALUE,
     }
 
-    private data class EncodedAttachments(
-        val base64Images: List<String>,
-        val savedUriStrings: List<String>,
-    )
-
     companion object {
         private val PROCESS_STARTED_AT_EPOCH_MS = System.currentTimeMillis()
         private const val AUTO_DELETE_DELAY_MS = 10 * 60 * 1000L
-        private const val MAX_COMPOSER_ATTACHMENTS = 10
     }
 
-}
-
-private val NUM_CTX_PATTERN = Regex("""(^|[\s\\n])num_ctx\s+(\d+)""", RegexOption.MULTILINE)
-private val OPTIONS_NUM_CTX_PATTERN = Regex(""""options"\s*:\s*\{[^}]*"num_ctx"\s*:\s*(\d+)""")
-private val JSON_PARAMETERS_PATTERN = Regex(""""parameters"\s*:\s*"((?:\\.|[^"\\])*)"""", RegexOption.DOT_MATCHES_ALL)
-private val MODEL_INFO_CONTEXT_PATTERN = Regex(""""model_info"\s*:\s*\{[^}]*"[^"]*context_length"\s*:\s*(\d+)""", RegexOption.DOT_MATCHES_ALL)
-private val CONTEXT_WINDOW_PATTERN = Regex(""""context_window"\s*:\s*(\d+)""")
-private val ROOT_CONTEXT_LENGTH_PATTERN = Regex(""""context_length"\s*:\s*(\d+)""")
-private val DETAILS_CONTEXT_LENGTH_PATTERN = Regex(""""details"\s*:\s*\{[^}]*"context_length"\s*:\s*(\d+)""", RegexOption.DOT_MATCHES_ALL)
-
-private fun JSONObject.optNullableIntCompat(name: String): Int? =
-    if (has(name) && !isNull(name)) runCatching { getInt(name) }.getOrNull() else null
-
-@VisibleForTesting
-internal fun extractEffectiveContextWindowFromShowResponse(response: String): Int? {
-    extractFirstPositiveInt(OPTIONS_NUM_CTX_PATTERN, response)?.let { return it }
-
-    JSON_PARAMETERS_PATTERN.find(response)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.let(::unescapeJsonStringForContextWindow)
-        ?.let { parameters ->
-            NUM_CTX_PATTERN.find(parameters)
-                ?.groupValues
-                ?.getOrNull(2)
-                ?.toIntOrNull()
-                ?.takeIf { it > 0 }
-                ?.let { return it }
-        }
-
-    extractFirstPositiveInt(MODEL_INFO_CONTEXT_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(CONTEXT_WINDOW_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(ROOT_CONTEXT_LENGTH_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(DETAILS_CONTEXT_LENGTH_PATTERN, response)?.let { return it }
-
-    return null
-}
-
-private fun extractFirstPositiveInt(pattern: Regex, text: String): Int? {
-    return pattern.find(text)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.toIntOrNull()
-        ?.takeIf { it > 0 }
-}
-
-private fun unescapeJsonStringForContextWindow(value: String): String {
-    return value
-        .replace("\\n", "\n")
-        .replace("\\r", "\r")
-        .replace("\\t", "\t")
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\")
 }

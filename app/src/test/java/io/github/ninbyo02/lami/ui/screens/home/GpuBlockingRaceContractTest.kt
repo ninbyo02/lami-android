@@ -450,7 +450,8 @@ class GpuBlockingRaceContractTest {
         )
         assertTrue(
             "NPU exception fallback evidence must persist the actual fallback backend.",
-            npuExceptionBlock.contains("npu_standard_route_fallback_backend="),
+            npuExceptionBlock.contains("buildNpuExceptionFallbackSummary(") &&
+                source.substringAfter("private fun buildNpuExceptionFallbackSummary(").contains("npu_standard_route_fallback_backend="),
         )
         assertTrue(
             "Cancellation must be rethrown by the preceding catch before ordinary failure fallback.",
@@ -479,14 +480,17 @@ class GpuBlockingRaceContractTest {
             searchAfter = "private fun runOfficialLiteRtLmBlocking(",
             failureAnchor = "val npuPreferredBackendApplyResult = preferredBackendApplyResult",
         )
+        val officialRunnerSource = File(
+            "src/main/java/io/github/ninbyo02/lami/ui/screens/home/OfficialConversationRunner.kt",
+        ).readText()
         assertCancellationRethrowPrecedesFailureHandling(
-            source = source,
+            source = officialRunnerSource,
             searchAfter = "internal suspend fun tryRunOfficialLiteRtFlowStreaming(",
             outerCatchAnchor = "}.onFailure { throwable ->",
             failureAnchor = "val reasonCode = (throwable as? OfficialFlowFallbackException)",
         )
         assertCancellationRethrowPrecedesFailureHandling(
-            source = source,
+            source = officialRunnerSource,
             searchAfter = "internal fun tryRunOfficialLiteRtBlockingConversation(",
             outerCatchAnchor = "}.onFailure { throwable ->",
             failureAnchor = "val reasonCode = (throwable as? OfficialFlowFallbackException)",

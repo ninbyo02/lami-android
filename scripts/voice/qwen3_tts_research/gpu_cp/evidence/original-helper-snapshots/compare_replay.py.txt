@@ -1,0 +1,37 @@
+import argparse,hashlib,json,sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0,'/home/sato/project/lami-android/scripts/voice')
+from benchmark_qwen3_tts_onnx_code_predictor import selected_code
+p=argparse.ArgumentParser();p.add_argument('candidate',type=Path);p.add_argument('--kv',type=Path);p.add_argument('--report',type=Path,required=True);p.add_argument('--frames',type=int);a=p.parse_args()
+r=Path('/mnt/cache/lami-qwen-next-20261116/cp-gpu/fixtures');m=json.loads((r/'manifest.json').read_text())
+actual=np.fromfile(a.candidate,dtype='<f4').reshape(-1,1024);expected=np.fromfile(r/'expected-hidden.f32',dtype='<f4').reshape(-1,1024)
+if a.frames:
+ assert a.frames>0 and a.frames<=m['frames'];m['frames']=a.frames;m['steps']=a.frames*16;m['rows']=m['rows'][:a.frames];expected=expected[:a.frames*16]
+assert actual.shape==expected.shape and np.isfinite(actual).all()
+diff=actual.astype(np.float64)-expected
+rel=np.linalg.norm(diff,axis=1)/np.maximum(np.linalg.norm(expected.astype(np.float64),axis=1),1e-30)
+rows=[];heads={};comparisons=0;mismatches=[]
+for i,item in enumerate([x for group in m['rows'] for x in group]):
+ if item['selected_head'] is None:continue
+ key=(item['bundle'],item['selected_head'])
+ if key not in heads:
+  path=Path(key[0])/('cp.head.'+str(key[1])+'.f32')
+  with path.open('rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()==item['head_sha256']
+  heads[key]=np.memmap(path,dtype='<f4',mode='r',shape=(2048,1024))
+ chosen=selected_code(heads[key],actual[i],item['sampling_draw'])
+ reference=selected_code(heads[key],expected[i],item['sampling_draw'])
+ assert reference==item['selected_code'],(i,reference,item['selected_code'])
+ comparisons+=1
+ if chosen!=reference:mismatches.append({'index':i,'expected':reference,'candidate':chosen})
+rows=[]
+for frame in range(m['frames']):
+ sl=slice(frame*16,(frame+1)*16)
+ rows.append({'frame':frame,'max_abs_hidden':float(abs(diff[sl]).max()),'max_relative_l2':float(rel[sl].max())})
+report={'scope':m['scope'],'candidate':str(a.candidate),'frames':m['frames'],'steps':m['steps'],'max_abs_hidden':float(abs(diff).max()),'max_relative_l2':float(rel.max()),'same_draw_code_comparisons':comparisons,'same_draw_code_mismatches':mismatches,'rows':rows}
+if a.kv:
+ kv=np.fromfile(a.kv,dtype='<f4').reshape(m['frames'],10,8,32,128)
+ report['unused_cache_max_abs']=float(abs(kv[:,:,:,16:,:]).max());report['cache_finite']=bool(np.isfinite(kv).all())
+report['preliminary_pass']=len(mismatches)==0 and report['max_relative_l2']<1e-3 and report.get('unused_cache_max_abs',0)==0
+a.report.write_text(json.dumps(report,indent=2)+'\n')
+print(json.dumps({k:v for k,v in report.items() if k!='rows'}))

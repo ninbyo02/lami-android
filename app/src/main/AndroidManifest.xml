@@ -2,6 +2,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <queries>
+        <package android:name="com.google.android.calendar" />
+        <package android:name="com.google.android.syncadapters.calendar" />
+        <provider android:authorities="com.android.calendar" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!-- Public cleartext endpoints are rejected by UrlUtils; HTTP is limited to local/private hosts. -->
     <application
         android:usesCleartextTraffic="true"
@@ -14,11 +30,116 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Ollama"
         tools:targetApi="31">
+        <!-- Android requires every component process to be declared when using per-process permissions. -->
+        <processes>
+            <process />
+            <process android:process=":geniex" />
+            <process android:process=":conversation_ab_gpu" />
+            <process android:process=":gpu_benchmark_probe" />
+            <process android:process=":generic_benchmark" />
+            <process android:process=":gpu_idle_prewarm" />
+            <process android:process=":npu_preflight" />
+            <process android:process=":qairt_npu_probe" />
+            <process android:process=":qnn_direct_probe" />
+            <process android:process=":voice_decoder" />
+            <process android:process=":laya_htp">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+            <process android:process=":kokoro_audition">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+            <process android:process=":speech_quality">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
+        </processes>
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <provider
+            android:name=".tts.SpeechQualityInitProvider"
+            android:authorities="${applicationId}.speech-quality-init"
+            android:exported="false" />
+        <service
+            android:name=".tts.SpeechQualityJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":speech_quality"
+            android:exported="true" />
+        <provider
+            android:name=".util.ChatCameraFileProvider"
+            android:authorities="${applicationId}.chat-camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/chat_camera_file_paths" />
+        </provider>
+        <service
+            android:name=".geniex.GenieXService"
+            android:exported="false"
+            android:process=":geniex" />
+        <service
+            android:name=".tts.LamiKokoroOfflineService"
+            android:exported="false"
+            android:process=":kokoro_audition" />
+        <receiver
+            android:name=".ui.screens.home.ScheduledLightingOffReceiver"
+            android:exported="false" />
+        <receiver android:name=".ui.screens.home.ChatTimerReceiver" android:exported="false" />
+        <receiver android:name=".ui.screens.home.ChatTimerRestoreReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".assistant.AssistantEntryActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Ollama">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".assistant.BluetoothAssistSetupActivity"
+            android:exported="false"
+            android:label="Bluetoothから呼び出す"
+            android:theme="@style/Theme.Ollama" />
+        <activity
+            android:name=".assistant.JabraUsbSetupActivity"
+            android:exported="false"
+            android:label="USBから呼び出す"
+            android:theme="@style/Theme.Ollama" />
+        <service
+            android:name=".assistant.BluetoothAssistStandbyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_started_headset_assistant_button_standby_up_to_60_minutes_no_recording" />
+        </service>
+        <service
+            android:name=".util.HtmlBrowserPlayerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_started_local_only_html_browser_player_for_offline_games_and_sensor_access" />
+        </service>
+        <service
+            android:name=".assistant.JabraUsbButtonService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <activity
             android:windowSoftInputMode="adjustResize"
             android:name="io.github.ninbyo02.lami.MainActivity"
+            android:launchMode="singleTop"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.Ollama">
@@ -28,6 +149,19 @@
             </intent-filter>
         </activity>
     </application>
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

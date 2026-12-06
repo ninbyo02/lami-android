@@ -1,0 +1,550 @@
+{
+  "scope": "Flatbuffer audit and two rank corrections only; no inference or device delegation claim",
+  "source": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform/stateful/codec-stateful-fp32-t8-raw.tflite",
+  "source_sha256": "646bbc34d6c097c8ebd2bd5613797506e821b79f07b03223272f4405b4da46ca",
+  "source_bytes": 456289892,
+  "output": "/mnt/cache/lami-qwen-realtime-native-20261116/waveform/stateful/codec-stateful-fp32-t8.tflite",
+  "output_sha256": "5c6c1c84805902b6c33f97259f9c8479fc3a79fb38117e1131223cf594d252dc",
+  "output_bytes": 456295128,
+  "script_sha256": "d1cf2378ee668250b2e57034a9aea43102bb831c74f479da3cbbbab609bcdb99",
+  "seconds": 2.093287912022788,
+  "all_serialized_buffers_sha256": "74af4112aa87c66a9e00976d468b61fb9ec3e1612ccbbc5a678008a68f4210c5",
+  "serialized_buffers_unchanged": true,
+  "raw_source_unchanged": true,
+  "changes": [
+    {
+      "fc_operator_index": 661,
+      "mul_operator_index": 662,
+      "output_tensor_index": 1080,
+      "output_tensor_name": "gpu_stateful.GpuStatefulDecoder;704",
+      "old_shape": [
+        16,
+        1024
+      ],
+      "new_shape": [
+        1,
+        16,
+        1024
+      ],
+      "keep_num_dims_before": false,
+      "keep_num_dims_after": true
+    },
+    {
+      "fc_operator_index": 696,
+      "mul_operator_index": 697,
+      "output_tensor_index": 1115,
+      "output_tensor_name": "gpu_stateful.GpuStatefulDecoder;738",
+      "old_shape": [
+        32,
+        1024
+      ],
+      "new_shape": [
+        1,
+        32,
+        1024
+      ],
+      "keep_num_dims_before": false,
+      "keep_num_dims_after": true
+    }
+  ],
+  "before": {
+    "schema_version": 3,
+    "subgraphs": 1,
+    "signature": "serving_default",
+    "inputs": [
+      {
+        "tensor_index": 0,
+        "tensor_name": "serving_default_args_0",
+        "shape": [
+          1,
+          16,
+          8
+        ],
+        "shape_signature": null,
+        "dtype": "INT32",
+        "buffer_index": 1,
+        "ordinal": 0,
+        "semantic": "codes",
+        "signature_name": "args_0"
+      },
+      {
+        "tensor_index": 1,
+        "tensor_name": "serving_default_args_1",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 2,
+        "ordinal": 1,
+        "semantic": "keys",
+        "signature_name": "args_1"
+      },
+      {
+        "tensor_index": 2,
+        "tensor_name": "serving_default_args_2",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 3,
+        "ordinal": 2,
+        "semantic": "values",
+        "signature_name": "args_2"
+      },
+      {
+        "tensor_index": 3,
+        "tensor_name": "serving_default_args_3",
+        "shape": [
+          132352
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 4,
+        "ordinal": 3,
+        "semantic": "hist",
+        "signature_name": "args_3"
+      },
+      {
+        "tensor_index": 4,
+        "tensor_name": "serving_default_args_4",
+        "shape": [
+          9120
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 5,
+        "ordinal": 4,
+        "semantic": "tails",
+        "signature_name": "args_4"
+      },
+      {
+        "tensor_index": 5,
+        "tensor_name": "serving_default_args_5",
+        "shape": [
+          1,
+          1,
+          8,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 6,
+        "ordinal": 5,
+        "semantic": "cosine",
+        "signature_name": "args_5"
+      },
+      {
+        "tensor_index": 6,
+        "tensor_name": "serving_default_args_6",
+        "shape": [
+          1,
+          1,
+          8,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 7,
+        "ordinal": 6,
+        "semantic": "sine",
+        "signature_name": "args_6"
+      },
+      {
+        "tensor_index": 7,
+        "tensor_name": "serving_default_args_7",
+        "shape": [
+          1,
+          1,
+          8,
+          79
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 8,
+        "ordinal": 7,
+        "semantic": "attention_mask",
+        "signature_name": "args_7"
+      }
+    ],
+    "outputs": [
+      {
+        "tensor_index": 1534,
+        "tensor_name": "serving_default_output_0_output",
+        "shape": [
+          1,
+          1,
+          15360
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1535,
+        "ordinal": 0,
+        "semantic": "pcm",
+        "signature_name": "output_0"
+      },
+      {
+        "tensor_index": 1535,
+        "tensor_name": "serving_default_output_1_output",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1536,
+        "ordinal": 1,
+        "semantic": "new_keys",
+        "signature_name": "output_1"
+      },
+      {
+        "tensor_index": 1536,
+        "tensor_name": "serving_default_output_2_output",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1537,
+        "ordinal": 2,
+        "semantic": "new_values",
+        "signature_name": "output_2"
+      },
+      {
+        "tensor_index": 1537,
+        "tensor_name": "serving_default_output_3_output",
+        "shape": [
+          132352
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1538,
+        "ordinal": 3,
+        "semantic": "new_hist",
+        "signature_name": "output_3"
+      },
+      {
+        "tensor_index": 1538,
+        "tensor_name": "serving_default_output_4_output",
+        "shape": [
+          9120
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1539,
+        "ordinal": 4,
+        "semantic": "new_tails",
+        "signature_name": "output_4"
+      }
+    ],
+    "operator_count": 1120,
+    "operators": {
+      "ADD": 129,
+      "BATCH_MATMUL": 16,
+      "CONCATENATION": 57,
+      "CONV_2D": 29,
+      "DEPTHWISE_CONV_2D": 2,
+      "EMBEDDING_LOOKUP": 16,
+      "FULLY_CONNECTED": 62,
+      "GELU": 2,
+      "LOGISTIC": 8,
+      "MEAN": 21,
+      "MUL": 216,
+      "RESHAPE": 242,
+      "RSQRT": 19,
+      "SIN": 29,
+      "SLICE": 134,
+      "SOFTMAX": 8,
+      "SQUARED_DIFFERENCE": 2,
+      "SUB": 2,
+      "TRANSPOSE": 120,
+      "TRANSPOSE_CONV": 6
+    },
+    "custom_operators": [],
+    "flex_operator_count": 0,
+    "tensor_count": 1539,
+    "tensor_dtypes": {
+      "FLOAT32": 1339,
+      "INT32": 200
+    },
+    "constant_tensor_dtypes": {
+      "FLOAT32": 244,
+      "INT32": 167
+    },
+    "floating_dtypes": [
+      "FLOAT32"
+    ],
+    "quantized_tensor_indices": [],
+    "tensor_rank_counts": {
+      "0": 5,
+      "1": 282,
+      "2": 130,
+      "3": 683,
+      "4": 439
+    },
+    "rank_above_four": [],
+    "dynamic_shape_tensors": []
+  },
+  "after": {
+    "schema_version": 3,
+    "subgraphs": 1,
+    "signature": "serving_default",
+    "inputs": [
+      {
+        "tensor_index": 0,
+        "tensor_name": "serving_default_args_0",
+        "shape": [
+          1,
+          16,
+          8
+        ],
+        "shape_signature": null,
+        "dtype": "INT32",
+        "buffer_index": 1,
+        "ordinal": 0,
+        "semantic": "codes",
+        "signature_name": "args_0"
+      },
+      {
+        "tensor_index": 1,
+        "tensor_name": "serving_default_args_1",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 2,
+        "ordinal": 1,
+        "semantic": "keys",
+        "signature_name": "args_1"
+      },
+      {
+        "tensor_index": 2,
+        "tensor_name": "serving_default_args_2",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 3,
+        "ordinal": 2,
+        "semantic": "values",
+        "signature_name": "args_2"
+      },
+      {
+        "tensor_index": 3,
+        "tensor_name": "serving_default_args_3",
+        "shape": [
+          132352
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 4,
+        "ordinal": 3,
+        "semantic": "hist",
+        "signature_name": "args_3"
+      },
+      {
+        "tensor_index": 4,
+        "tensor_name": "serving_default_args_4",
+        "shape": [
+          9120
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 5,
+        "ordinal": 4,
+        "semantic": "tails",
+        "signature_name": "args_4"
+      },
+      {
+        "tensor_index": 5,
+        "tensor_name": "serving_default_args_5",
+        "shape": [
+          1,
+          1,
+          8,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 6,
+        "ordinal": 5,
+        "semantic": "cosine",
+        "signature_name": "args_5"
+      },
+      {
+        "tensor_index": 6,
+        "tensor_name": "serving_default_args_6",
+        "shape": [
+          1,
+          1,
+          8,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 7,
+        "ordinal": 6,
+        "semantic": "sine",
+        "signature_name": "args_6"
+      },
+      {
+        "tensor_index": 7,
+        "tensor_name": "serving_default_args_7",
+        "shape": [
+          1,
+          1,
+          8,
+          79
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 8,
+        "ordinal": 7,
+        "semantic": "attention_mask",
+        "signature_name": "args_7"
+      }
+    ],
+    "outputs": [
+      {
+        "tensor_index": 1534,
+        "tensor_name": "serving_default_output_0_output",
+        "shape": [
+          1,
+          1,
+          15360
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1535,
+        "ordinal": 0,
+        "semantic": "pcm",
+        "signature_name": "output_0"
+      },
+      {
+        "tensor_index": 1535,
+        "tensor_name": "serving_default_output_1_output",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1536,
+        "ordinal": 1,
+        "semantic": "new_keys",
+        "signature_name": "output_1"
+      },
+      {
+        "tensor_index": 1536,
+        "tensor_name": "serving_default_output_2_output",
+        "shape": [
+          8,
+          16,
+          71,
+          64
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1537,
+        "ordinal": 2,
+        "semantic": "new_values",
+        "signature_name": "output_2"
+      },
+      {
+        "tensor_index": 1537,
+        "tensor_name": "serving_default_output_3_output",
+        "shape": [
+          132352
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1538,
+        "ordinal": 3,
+        "semantic": "new_hist",
+        "signature_name": "output_3"
+      },
+      {
+        "tensor_index": 1538,
+        "tensor_name": "serving_default_output_4_output",
+        "shape": [
+          9120
+        ],
+        "shape_signature": null,
+        "dtype": "FLOAT32",
+        "buffer_index": 1539,
+        "ordinal": 4,
+        "semantic": "new_tails",
+        "signature_name": "output_4"
+      }
+    ],
+    "operator_count": 1120,
+    "operators": {
+      "ADD": 129,
+      "BATCH_MATMUL": 16,
+      "CONCATENATION": 57,
+      "CONV_2D": 29,
+      "DEPTHWISE_CONV_2D": 2,
+      "EMBEDDING_LOOKUP": 16,
+      "FULLY_CONNECTED": 62,
+      "GELU": 2,
+      "LOGISTIC": 8,
+      "MEAN": 21,
+      "MUL": 216,
+      "RESHAPE": 242,
+      "RSQRT": 19,
+      "SIN": 29,
+      "SLICE": 134,
+      "SOFTMAX": 8,
+      "SQUARED_DIFFERENCE": 2,
+      "SUB": 2,
+      "TRANSPOSE": 120,
+      "TRANSPOSE_CONV": 6
+    },
+    "custom_operators": [],
+    "flex_operator_count": 0,
+    "tensor_count": 1539,
+    "tensor_dtypes": {
+      "FLOAT32": 1339,
+      "INT32": 200
+    },
+    "constant_tensor_dtypes": {
+      "FLOAT32": 244,
+      "INT32": 167
+    },
+    "floating_dtypes": [
+      "FLOAT32"
+    ],
+    "quantized_tensor_indices": [],
+    "tensor_rank_counts": {
+      "0": 5,
+      "1": 282,
+      "2": 128,
+      "3": 685,
+      "4": 439
+    },
+    "rank_above_four": [],
+    "dynamic_shape_tensors": []
+  }
+}

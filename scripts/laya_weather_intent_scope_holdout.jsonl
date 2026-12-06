@@ -1,0 +1,32 @@
+{"id":"scope-01","group":"publication","text":"金沢市の天気予報って、朝の更新が出るのは何時ごろですか。","expected_tool":null}
+{"id":"scope-02","group":"publication","text":"How often is the weather forecast for Bern updated?","expected_tool":null}
+{"id":"scope-03","group":"publication","text":"長崎の明日の予報が見られるのは今夜からですか、それとも明朝からですか。","expected_tool":null}
+{"id":"scope-04","group":"publication","text":"When does the next daily forecast for Avignon usually come out?","expected_tool":null}
+{"id":"scope-05","group":"reuse","text":"さっき教えてくれた尾道市の明日の天気、出典のURLだけ貼って。","expected_tool":null,"previous_user":"尾道市の明日の天気を教えて。","previous_assistant":"明日の尾道市は晴れの予報です。出典は気象庁です。","turn_memory":{"place":"尾道市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"scope-06","group":"reuse","text":"Which agency did you cite for the Toulouse weather forecast in your last answer?","expected_tool":null,"previous_user":"What's the weather forecast for Toulouse tomorrow?","previous_assistant":"Tomorrow is expected to be cloudy. The forecast came from Météo-France.","turn_memory":{"place":"Toulouse","date":"2026-11-18","time_zone":"Europe/Paris"}}
+{"id":"scope-07","group":"reuse","text":"前の回答にあった秋田市の天気を、文章はそのままで箇条書きにして。","expected_tool":null,"previous_user":"秋田市の明日の天気は？","previous_assistant":"秋田市は明日、くもりのち雨です。","turn_memory":{"place":"秋田市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"scope-08","group":"reuse","text":"Copy the sentence with the high temperature from your earlier forecast for Split.","expected_tool":null,"previous_user":"Could you check tomorrow's weather in Split?","previous_assistant":"The high in Split tomorrow is expected to be 15°C.","turn_memory":{"place":"Split","date":"2026-11-18","time_zone":"Europe/Zagreb"}}
+{"id":"scope-09","group":"editing","text":"仙台市は明日、雨ですか？ この言い方を、小学生にも分かる表現に直してください。","expected_tool":null}
+{"id":"scope-10","group":"editing","text":"Will it snow in St. Gallen tomorrow? Make that question sound less formal.","expected_tool":null}
+{"id":"scope-11","group":"editing","text":"『明日の奈良市の天気は？』を見出しにしたいので、文字数だけ教えて。","expected_tool":null}
+{"id":"scope-12","group":"editing","text":"From the attached audio, transcribe the words after ‘tomorrow’s weather in Cork’.","expected_tool":null}
+{"id":"scope-13","group":"provided_data","text":"浜松市の予報に降水確率25％とありました。この数値は、市内の25％で雨が降るという意味ですか。","expected_tool":null}
+{"id":"scope-14","group":"provided_data","text":"The Delft weather forecast I have says 40 percent chance of rain. What does the 40 percent measure?","expected_tool":null}
+{"id":"scope-15","group":"provided_data","text":"添付画像の釧路市の天気予報にある最低気温5℃を、華氏にするといくつですか。","expected_tool":null}
+{"id":"scope-16","group":"provided_data","text":"Can you make a table from these figures for tomorrow's weather in Brno: cloudy, low 2°C, high 7°C?","expected_tool":null}
+{"id":"scope-17","group":"deferred","text":"明日の横須賀の天気予報をチェックするように、あとでやることリストに入れてください。","expected_tool":null}
+{"id":"scope-18","group":"deferred","text":"Remind me at 7 to look up the weather forecast for Durham tomorrow.","expected_tool":null}
+{"id":"scope-19","group":"deferred","text":"次に『小樽の今の天気』と聞いたら調べて。今はメモだけでいい。","expected_tool":null}
+{"id":"scope-20","group":"deferred","text":"Can you add ‘find out tomorrow's weather in Bath’ to my to-do list?","expected_tool":null}
+{"id":"scope-21","group":"live_and_source","text":"静岡市の明日の天気予報を調べて、予報の発表時刻も添えてください。","expected_tool":"get_weather_forecast","day_offset":1,"place":"静岡市"}
+{"id":"scope-22","group":"live_and_source","text":"What's the latest weather forecast for Dresden tomorrow, and which source did you use?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Dresden"}
+{"id":"scope-23","group":"live_and_source","text":"富山市の今日の天気予報を今出ている情報で確認して、いつ発表されたかも教えて。","expected_tool":"get_weather_forecast","day_offset":0,"place":"富山市"}
+{"id":"scope-24","group":"live_and_source","text":"Can you check tomorrow's weather forecast for Trieste and tell me when it was issued?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Trieste"}
+{"id":"scope-25","group":"live_output","text":"明後日の鶴岡市の天気予報を、一行の見出しにしてください。","expected_tool":"get_weather_forecast","day_offset":2,"place":"鶴岡市"}
+{"id":"scope-26","group":"live_output","text":"Give me today's weather forecast for Liège as a small table.","expected_tool":"get_weather_forecast","day_offset":0,"place":"Liège"}
+{"id":"scope-27","group":"live_multimodal_prompt","text":"この写真に写っている服で明日の松本市に出かけられそう？ 現地の天気予報も調べて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"松本市"}
+{"id":"scope-28","group":"live_multimodal_prompt","text":"Read the walking route in the image, and check whether it will rain in Salzburg tomorrow.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Salzburg"}
+{"id":"scope-29","group":"live_multimodal_prompt","text":"この動画の看板の文字を読んで、別に、熊谷市の明日の天気予報も教えて。","expected_tool":"get_weather_forecast","day_offset":1,"place":"熊谷市"}
+{"id":"scope-30","group":"live_multimodal_prompt","text":"Please transcribe the attached audio, then get tomorrow's weather forecast for Ghent.","expected_tool":"get_weather_forecast","day_offset":1,"place":"Ghent"}
+{"id":"scope-31","group":"live_followup","text":"じゃあ、あさっては雨が降りそうですか？","expected_tool":"get_weather_forecast","day_offset":2,"place":"宇都宮市","target_date":"2026-11-19","previous_user":"宇都宮市の明日の天気を調べて。","previous_assistant":"明日は晴れの予報です。","turn_memory":{"place":"宇都宮市","date":"2026-11-18","time_zone":"Asia/Tokyo"}}
+{"id":"scope-32","group":"live_followup","text":"And for tomorrow instead, what temperature are we looking at?","expected_tool":"get_weather_forecast","day_offset":1,"place":"Bologna","target_date":"2026-11-18","previous_user":"What's the weather in Bologna today?","previous_assistant":"Today it will be cloudy.","turn_memory":{"place":"Bologna","date":"2026-11-17","time_zone":"Europe/Rome"}}

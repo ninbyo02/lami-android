@@ -1,7 +1,10 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.util.validateUrlFormat
+import io.github.ninbyo02.lami.viewmodels.LamiStatus
 
 internal data class ChatSendAvailability(
     val enabled: Boolean,
@@ -11,6 +14,8 @@ internal data class ChatSendAvailability(
 internal enum class ChatSendBlockedReason {
     EMPTY_INPUT,
     LOCAL_MODEL_MISSING,
+    LOCAL_HISTORY_LOADING,
+    LOCAL_IMAGE_CLEANUP_PENDING,
     SERVER_MISSING,
     SERVER_URL_INVALID,
     SERVER_MODEL_MISSING,
@@ -19,10 +24,18 @@ internal enum class ChatSendBlockedReason {
 internal data class EmptyChatUiState(
     val title: String,
     val supportingText: String,
-    val actionLabel: String?,
+    val action: EmptyChatAction?,
     val useOfflineLoop: Boolean,
+    val serverStatus: LamiStatus? = null,
 ) {
     val message: String get() = "$title\n$supportingText"
+}
+
+internal enum class EmptyChatAction(val label: String) {
+    SET_UP_LOCAL_MODEL("モデルを選択"),
+    SET_UP_SERVER("接続先を設定"),
+    SELECT_SERVER_MODEL("モデルを選択"),
+    REFRESH_SERVER_MODELS("モデル一覧を更新"),
 }
 
 internal fun resolveEmptyChatUiState(
@@ -30,37 +43,54 @@ internal fun resolveEmptyChatUiState(
     selectedServerModel: String?,
     selectedLocalModelPath: String?,
     serverUrl: String?,
+    hasAvailableServerModels: Boolean = false,
+    isLoadingServerModels: Boolean = false,
+    serverModelLookupFailed: Boolean = false,
 ): EmptyChatUiState {
-    val routeAvailable = when (selectedInferenceTarget) {
-        InferenceTarget.LOCAL -> !selectedLocalModelPath.isNullOrBlank()
-        InferenceTarget.SERVER -> {
-            val normalizedUrl = serverUrl.orEmpty().trim()
-            normalizedUrl.isNotBlank() &&
-                validateUrlFormat(normalizedUrl).isValid &&
-                !selectedServerModel.isNullOrBlank()
-        }
-    }
-    if (routeAvailable) {
-        return EmptyChatUiState(
-            title = "ラミィがお手伝いします",
-            supportingText = "今日は何をしましょうか？",
-            actionLabel = null,
-            useOfflineLoop = false,
-        )
-    }
+    val welcome = EmptyChatUiState(
+        title = "ラミィがお手伝いします",
+        supportingText = "今日は何をしましょうか？",
+        action = null,
+        useOfflineLoop = false,
+    )
     return when (selectedInferenceTarget) {
-        InferenceTarget.LOCAL -> EmptyChatUiState(
-            title = "モデルの準備が必要です",
-            supportingText = "設定から使用するモデルを選んでください",
-            actionLabel = "モデルを選択",
-            useOfflineLoop = true,
-        )
-        InferenceTarget.SERVER -> EmptyChatUiState(
-            title = "接続先の設定が必要です",
-            supportingText = "使用するAIサーバーを設定してください",
-            actionLabel = "接続先を設定",
-            useOfflineLoop = true,
-        )
+        InferenceTarget.LOCAL -> if (!selectedLocalModelPath.isNullOrBlank()) welcome else {
+            EmptyChatUiState(
+                title = "モデルの準備が必要です",
+                supportingText = "設定から使用するモデルを選んでください",
+                action = EmptyChatAction.SET_UP_LOCAL_MODEL,
+                useOfflineLoop = true,
+            )
+        }
+        InferenceTarget.SERVER -> when {
+            !validateUrlFormat(serverUrl.orEmpty()).isValid -> EmptyChatUiState(
+                title = "接続先の設定が必要です",
+                supportingText = "使用するAIサーバーを設定してください",
+                action = EmptyChatAction.SET_UP_SERVER,
+                useOfflineLoop = true,
+            )
+            !selectedServerModel.isNullOrBlank() -> welcome
+            isLoadingServerModels -> EmptyChatUiState(
+                title = "モデル一覧を取得しています",
+                supportingText = "サーバーに問い合わせています",
+                action = null,
+                useOfflineLoop = false,
+                serverStatus = LamiStatus.CONNECTING,
+            )
+            hasAvailableServerModels -> EmptyChatUiState(
+                title = "モデルを選択してください",
+                supportingText = "サーバーで利用するモデルを選べます",
+                action = EmptyChatAction.SELECT_SERVER_MODEL,
+                useOfflineLoop = false,
+            )
+            else -> EmptyChatUiState(
+                title = if (serverModelLookupFailed) "モデル一覧を取得できませんでした" else "モデル一覧を確認してください",
+                supportingText = "サーバーのモデル一覧を再取得できます",
+                action = EmptyChatAction.REFRESH_SERVER_MODELS,
+                useOfflineLoop = false,
+                serverStatus = if (serverModelLookupFailed) LamiStatus.ERROR else LamiStatus.NO_MODELS,
+            )
+        }
     }
 }
 
@@ -72,7 +102,12 @@ internal fun resolveChatSendAvailability(
     hasPromptText: Boolean,
     hasImageInput: Boolean,
     isInferenceRunning: Boolean,
+    localChatHistoryReady: Boolean = true,
+    localImageCleanupPending: Boolean = false,
 ): ChatSendAvailability {
+    if (selectedInferenceTarget == InferenceTarget.LOCAL && localImageCleanupPending) {
+        return ChatSendAvailability(false, ChatSendBlockedReason.LOCAL_IMAGE_CLEANUP_PENDING)
+    }
     if (isInferenceRunning) {
         return ChatSendAvailability(enabled = true)
     }
@@ -85,6 +120,9 @@ internal fun resolveChatSendAvailability(
 
     return when (selectedInferenceTarget) {
         InferenceTarget.LOCAL -> {
+            if (!localChatHistoryReady) {
+                return ChatSendAvailability(false, ChatSendBlockedReason.LOCAL_HISTORY_LOADING)
+            }
             if (!selectedLocalModelPath.isNullOrBlank()) {
                 ChatSendAvailability(enabled = true)
             } else {
@@ -121,6 +159,8 @@ internal fun resolveChatSendAvailability(
 
 internal fun chatSendBlockedSnackbarMessage(reason: ChatSendBlockedReason?): String = when (reason) {
     ChatSendBlockedReason.LOCAL_MODEL_MISSING -> "ローカルモデルを選択してください"
+    ChatSendBlockedReason.LOCAL_HISTORY_LOADING -> "会話の読み込みが終わるまでお待ちください"
+    ChatSendBlockedReason.LOCAL_IMAGE_CLEANUP_PENDING -> "画像推論の終了処理が完了するまでお待ちください"
     ChatSendBlockedReason.SERVER_MISSING -> "サーバーを追加してください"
     ChatSendBlockedReason.SERVER_URL_INVALID -> "サーバーURLを設定してください"
     ChatSendBlockedReason.SERVER_MODEL_MISSING -> "モデルを選択してください"
@@ -143,6 +183,11 @@ internal fun shouldShowTransientAssistantRow(
     if (persisted.isNotBlank() && transient == persisted) return false
     return true
 }
+
+internal fun hasFinalizedAssistantMessage(messages: List<Message>, messageId: Int?): Boolean =
+    messageId != null && messages.any { message ->
+        message.messageID == messageId && !message.isSendbyMe && message.status in MessageStatus.TERMINAL
+    }
 
 internal fun shouldShowPendingLocalUserMessage(
     currentChatId: Int?,

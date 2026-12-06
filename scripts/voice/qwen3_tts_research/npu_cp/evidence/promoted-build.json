@@ -1,0 +1,19 @@
+{
+  "command": [
+    "/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++",
+    "-std=c++17",
+    "-O2",
+    "-g",
+    "-static-libstdc++",
+    "-I/home/sato/compose/qairt/workspace/sdk/qairt/2.50.40.260831/include/QNN",
+    "-I/home/sato/compose/qairt/workspace/sdk/qairt/2.50.40.260831/include/QNN/System",
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/resident.cpp",
+    "-ldl",
+    "-o",
+    "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/npu/resident-arm64"
+  ],
+  "source_sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37",
+  "binary_sha256": "79f09632ae3728ab79d8cb6736c20679035453939c2329c32bac96c54319a585",
+  "qnn_interface_header_sha256": "b650191d3b990054e5c7b3e15a96e2614266d3ab320584ae0e394ac3485127df",
+  "qnn_types_header_sha256": "0df15e2b4784708f939b0f9931978f271d69492aabec06ca3324a7b981bde9bc"
+}

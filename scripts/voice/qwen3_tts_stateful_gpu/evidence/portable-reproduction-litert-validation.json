@@ -1,0 +1,198 @@
+{
+  "scope": "Host LiteRT CPU parity against the eager ring and scoped fixture goldens; no Android timing claim.",
+  "model_sha256": "5c6c1c84805902b6c33f97259f9c8479fc3a79fb38117e1131223cf594d252dc",
+  "threads": 4,
+  "passed": true,
+  "fixture_manifest_sha256": "683dfd046f2ec2d94d6dd3c7d98daf2c6565608a49f8155ee2390faf7924bc11",
+  "reference_report_sha256": "ee0f3fa61f3c72527c9b5acc7588f33405511c33d8f996617954ee68209dab61",
+  "selected_fixture_ids": [
+    "preview",
+    "ack",
+    "walk",
+    "window83",
+    "boundary128"
+  ],
+  "cases": [
+    {
+      "id": "preview",
+      "frames": 35,
+      "samples": 67200,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_eager_fp32_ring": {
+        "max_abs": 2.25752592086792e-06,
+        "rms": 1.2197075596137563e-07,
+        "float_snr_db": 113.62337076686529,
+        "max_abs_pcm16": 1,
+        "different_samples": 113,
+        "rms_pcm16": 0.041006677737261514,
+        "snr_db": 93.40012638435786
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 84,
+        "rms_pcm16": 0.035355339059327376,
+        "snr_db": 94.68812100077702
+      },
+      "fresh_reset_exact": true,
+      "host_step_ms": [
+        100.3788789967075,
+        98.12904300633818,
+        97.39618000457995,
+        97.73456200491637,
+        97.75482199620456
+      ],
+      "total_host_decode_ms": 491.39348600874655,
+      "pcm_npy_sha256": "410a2b65165ccea2696602e5469517b081fe42514afd8196683333b30204d700",
+      "passed": true
+    },
+    {
+      "id": "ack",
+      "frames": 39,
+      "samples": 74880,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_eager_fp32_ring": {
+        "max_abs": 1.860782504081726e-06,
+        "rms": 1.0157652737586574e-07,
+        "float_snr_db": 114.50701919014863,
+        "max_abs_pcm16": 1,
+        "different_samples": 126,
+        "rms_pcm16": 0.04102063270711835,
+        "snr_db": 92.69157685594297
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 96,
+        "rms_pcm16": 0.03580574370197164,
+        "snr_db": 93.87257166287334
+      },
+      "fresh_reset_exact": true,
+      "host_step_ms": [
+        101.00983100710437,
+        94.65171201736666,
+        94.98903297935612,
+        97.45006100274622,
+        95.90179499355145
+      ],
+      "total_host_decode_ms": 484.0024320001248,
+      "pcm_npy_sha256": "5dd4f36f4fe4c0fdd30b415177ef13ebd9d550bfa5b9553e67936cf69a107872",
+      "passed": true
+    },
+    {
+      "id": "walk",
+      "frames": 61,
+      "samples": 117120,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_eager_fp32_ring": {
+        "max_abs": 6.6086649894714355e-06,
+        "rms": 1.5034480665039983e-07,
+        "float_snr_db": 111.64827560239584,
+        "max_abs_pcm16": 1,
+        "different_samples": 230,
+        "rms_pcm16": 0.04431475842434042,
+        "snr_db": 92.56781009969386
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 172,
+        "rms_pcm16": 0.0383220463307047,
+        "snr_db": 93.82980415575574
+      },
+      "fresh_reset_exact": true,
+      "host_step_ms": [
+        98.72693399665877,
+        93.80324999801815,
+        94.56048198626377,
+        100.23634898243472,
+        97.15158000472002,
+        95.35485398373567,
+        96.70072901644744,
+        94.8750329844188
+      ],
+      "total_host_decode_ms": 771.4092109526973,
+      "pcm_npy_sha256": "82dfd8016c9b0a08868f72ee7b9a9c440e5ac1c810c0c4e29d5be378c11f96a5",
+      "passed": true
+    },
+    {
+      "id": "window83",
+      "frames": 83,
+      "samples": 159360,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "versus_eager_fp32_ring": {
+        "max_abs": 2.7120113372802734e-06,
+        "rms": 1.4093755256129854e-07,
+        "float_snr_db": 113.33476703703157,
+        "max_abs_pcm16": 1,
+        "different_samples": 384,
+        "rms_pcm16": 0.049088069367381595,
+        "snr_db": 92.80451782422661
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 384,
+        "rms_pcm16": 0.049088069367381595,
+        "snr_db": 92.80451782422661
+      },
+      "fresh_reset_exact": true,
+      "host_step_ms": [
+        99.61492702132091,
+        95.577924977988,
+        93.87549900566228,
+        94.33591100969352,
+        93.56843901332468,
+        97.20547898905352,
+        95.1222240109928,
+        94.2785509978421,
+        96.14820699789561,
+        94.13043098174967,
+        96.01450702757575
+      ],
+      "total_host_decode_ms": 1049.8721000330988,
+      "pcm_npy_sha256": "cd85a7537e5ca6cb345ba3631516f427e89b9d748b1979afc7d62aa904b79574",
+      "passed": true
+    },
+    {
+      "id": "boundary128",
+      "frames": 128,
+      "samples": 245760,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "versus_eager_fp32_ring": {
+        "max_abs": 2.8908252716064453e-06,
+        "rms": 1.3676975324058558e-07,
+        "float_snr_db": 113.19454828314898,
+        "max_abs_pcm16": 1,
+        "different_samples": 533,
+        "rms_pcm16": 0.046570189521660026,
+        "snr_db": 92.86092409132624
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 533,
+        "rms_pcm16": 0.046570189521660026,
+        "snr_db": 92.86092409132624
+      },
+      "fresh_reset_exact": true,
+      "host_step_ms": [
+        107.00698901200667,
+        94.13115101051517,
+        94.6370720048435,
+        97.27674000896513,
+        99.68045700225048,
+        95.39188400958665,
+        93.73539898660965,
+        93.83107899338938,
+        95.89641500497237,
+        95.18937300890684,
+        96.83615900576115,
+        95.70663500926457,
+        94.74580199457705,
+        94.56001198850572,
+        96.98791897972114,
+        98.06532200309448
+      ],
+      "total_host_decode_ms": 1543.67840802297,
+      "pcm_npy_sha256": "b243a9d703a1cdcfe55a1397cf7fcbda1ad596efb39247ced7eea29a0580a756",
+      "passed": true
+    }
+  ],
+  "load_seconds": 0.19353901699651033
+}

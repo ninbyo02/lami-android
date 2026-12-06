@@ -1,0 +1,2443 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import io.github.ninbyo02.lami.skills.web.WebSearchHit
+import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
+import io.github.ninbyo02.lami.skills.web.WebSearchPageReader
+import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+
+import android.app.AlarmManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.os.ParcelFileDescriptor
+import android.os.Build
+import android.view.Choreographer
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelStore
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import androidx.room.Room
+import androidx.datastore.preferences.PreferencesProto
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.db.AppDatabase
+import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.dao.ChatDao
+import io.github.ninbyo02.lami.db.entity.Chat
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.db.repository.ChatRepository
+import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSettingsStore
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSnapshot
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSource
+import io.github.ninbyo02.lami.infrared.createAndroidRemoteControlApi
+import io.github.ninbyo02.lami.infrared.infraredTransmitSnapshot
+import io.github.ninbyo02.lami.infrared.IrPlaybackMode
+import io.github.ninbyo02.lami.infrared.IrRemoteAction
+import io.github.ninbyo02.lami.infrared.IrRemoteDevice
+import io.github.ninbyo02.lami.infrared.IrSignalSource
+import io.github.ninbyo02.lami.infrared.PanasonicLightingOperation
+import io.github.ninbyo02.lami.infrared.PhoneIrCapabilities
+import io.github.ninbyo02.lami.infrared.RemoteControlApi
+import io.github.ninbyo02.lami.infrared.RemoteControlCoordinator
+import io.github.ninbyo02.lami.infrared.RemoteControlCloudAc
+import io.github.ninbyo02.lami.infrared.RemoteControlPorts
+import io.github.ninbyo02.lami.infrared.RemoteModel
+import io.github.ninbyo02.lami.infrared.NatureCloudAcStopStore
+import io.github.ninbyo02.lami.infrared.ToshibaAcState
+import io.github.ninbyo02.lami.infrared.ToshibaAcMode
+import io.github.ninbyo02.lami.infrared.ToshibaAcFan
+import io.github.ninbyo02.lami.infrared.ToshibaAcSavedState
+import io.github.ninbyo02.lami.infrared.ToshibaAcStateStore
+import io.github.ninbyo02.lami.infrared.toshibaAcSignal
+import io.github.ninbyo02.lami.infrared.SonyTvOperation
+import io.github.ninbyo02.lami.infrared.panasonicLightingSignal
+import io.github.ninbyo02.lami.infrared.sonyTvSignal
+import io.github.ninbyo02.lami.infrared.correctLightingCommandHomophones
+import io.github.ninbyo02.lami.laya.LayaDecision
+import io.github.ninbyo02.lami.laya.LayaTrialMode
+import io.github.ninbyo02.lami.navigation.Routes
+import io.github.ninbyo02.lami.tts.LamiQwenGpuBundle
+import io.github.ninbyo02.lami.tts.LamiQwenRealtimeAssets
+import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
+import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
+import io.github.ninbyo02.lami.ui.components.InferenceTarget
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.InferenceBackendSelection
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelEngine
+import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
+import io.github.ninbyo02.lami.ui.screens.settings.LOCAL_BASE_MODEL_FILE_PATH_DATASTORE_KEY
+import io.github.ninbyo02.lami.ui.screens.settings.resolvedSettingsDataStoreNameForTesting
+import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
+import io.github.ninbyo02.remotest.RemoSignal
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import io.github.ninbyo02.lami.skills.calendar.CalendarAppointmentDraft
+import io.github.ninbyo02.lami.skills.calendar.hasCalendarPermissions
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestName
+import org.junit.runner.RunWith
+
+/** Real Home/Room integration with only in-memory catalogs, fake plans and fake infrared ports. */
+@RunWith(AndroidJUnit4::class)
+class HomeRemoteControlInstrumentedTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val testName = TestName()
+    private lateinit var fixture: Fixture
+    private val visible = mutableStateOf(true)
+    private val visitedRoutes = CopyOnWriteArrayList<String>()
+    private var isolatedContext: IsolatedHomeContext? = null
+
+    @Before fun prepare() {
+        assertTrue("Never write the application's real settings store.",
+            resolvedSettingsDataStoreNameForTesting().startsWith("ollama_settings_android_test_run_"))
+        val optIn = when (testName.methodName) {
+            REAL_NPU_TEST -> "realHomeNpu"
+            REAL_NPU_TEXT_FIRST_TEST -> "realHomeTextFirst"
+            else -> null
+        }
+        if (optIn != null && InstrumentationRegistry.getArguments().getString(optIn) != "true") return
+        if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
+            testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
+            testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel") {
+            val isolated = IsolatedHomeContext(compose.activity)
+            isolatedContext = isolated
+            fixture = Fixture(isolated, seedHistory = testName.methodName != REAL_NPU_TEXT_FIRST_TEST,
+                holdCreatedChats = testName.methodName == ROOT_INITIALIZATION_TEST)
+            assertTrue("Run this method alone in a fresh instrumentation process so DataStore is isolated.",
+                File(isolated.filesDir, "datastore/${resolvedSettingsDataStoreNameForTesting()}.preferences_pb").isFile)
+        } else fixture = Fixture()
+    }
+
+    @Test
+    fun newChatInitializationSurvivesCatalogUpdatesWithoutReplacingTheScreen() {
+        show(startAtRoot = true)
+        compose.waitUntil(5_000) { fixture.pendingCreatedChat.isCompleted }
+        val createdId = runBlocking { fixture.pendingCreatedChat.await() }
+        compose.waitUntil(5_000) { fixture.viewModel.chats.value.any { it.chatId == createdId } }
+        // Room can publish its invalidation before insertChat returns to the caller.
+        // This must neither cancel creation nor restore the unresolved/null chat ID.
+        compose.waitForIdle()
+        for (text in listOf("Creating new chat...", "Preparing chat...", "Loading messages...")) {
+            assertTrue("Chat creation must not show a blocking placeholder",
+                compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty())
+        }
+        fixture.finishChatCreation.complete(Unit)
+        compose.onNodeWithTag(INPUT).performTextInput("チャットの作成を確認します")
+        compose.waitUntil(5_000) { enabled(SEND) }
+        assertFalse("Resolving the current chat must preserve Home and its coroutine scope",
+            visitedRoutes.any { it != Routes.CHAT_ROOT })
+        for (text in listOf("Creating new chat...", "Preparing chat...", "Loading messages...")) {
+            assertTrue("A chat preparation placeholder must not replace the conversation",
+                compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty())
+        }
+        assertEquals("Only one new chat may be created", 1, fixture.createdChats.get())
+        runBlocking {
+            fixture.renameChat(createdId, "作成済みの会話")
+        }
+        compose.waitUntil(5_000) { fixture.viewModel.chats.value.any { it.chatId == createdId && it.title == "作成済みの会話" } }
+        compose.waitForIdle()
+        compose.onNodeWithTag(SEND).assertIsEnabled()
+        assertTrue(visitedRoutes.all { it == Routes.CHAT_ROOT })
+    }
+
+    @After fun cleanUp() {
+        if (!::fixture.isInitialized) return
+        fixture.releases.forEach { it.complete(Unit) }
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { !RemoteControlChatModelLease.busy.value &&
+            fixture.cards().none { it.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING } }
+        compose.runOnUiThread { fixture.viewModels.clear() }
+        fixture.close()
+        if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST)) {
+            isolatedContext?.deleteOwnedState()
+        } else {
+            isolatedContext?.deleteOwnedPreferences()
+        }
+    }
+
+    /** Real ordinary NPU chat; no planner callback, physical API, production DB or settings writer. */
+    @Test(timeout = 180_000)
+    fun automaticRealNpuConversationCompletesExactlyOneAssistantRowWithoutLateDuplication() {
+        assumeTrue("Explicit real Home NPU opt-in is required.",
+            InstrumentationRegistry.getArguments().getString("realHomeNpu") == "true")
+        val isolated = requireNotNull(isolatedContext)
+        val realContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val realSettings = File(realContext.filesDir, "datastore/ollama_settings.preferences_pb")
+        val settingsDigest = digest(realSettings)
+        // Only the allowlisted selected path is decoded. No real preference map is logged or edited.
+        val selectedPath = realSettings.inputStream().use { input ->
+            PreferencesProto.PreferenceMap.parseFrom(input).getPreferencesOrThrow(LOCAL_BASE_MODEL_FILE_PATH_DATASTORE_KEY).string
+        }
+        val selectedModel = File(selectedPath)
+        assertTrue("The selected NPU model must be readable.", selectedModel.isFile && selectedModel.canRead() && selectedModel.length() > 0L)
+        val modelSize = selectedModel.length()
+        val modelModified = selectedModel.lastModified()
+        val report = JSONObject().put("real_model", true).put("real_infrared", false)
+            .put("in_memory_database", true).put("isolated_context", true).put("model_name", selectedModel.name)
+            .put("backend_selection", "AUTOMATIC").put("passed", false)
+        try {
+            fixture.useProductionNormalNpu(selectedModel)
+            show()
+            compose.waitUntil(5_000) { fixture.viewModel.localBaseModelFilePath.value == selectedModel.absolutePath &&
+                fixture.viewModel.localGenericModelFilePath.value == null &&
+                fixture.viewModel.preferredBackendDryRunSetting.value == io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting.DEFAULT }
+            send("空が青く見える理由を短い一文で説明してください。")
+            compose.waitUntil(120_000) {
+                fixture.newNormalAssistants().any { it.status == "COMPLETED" && (it.completionTokens ?: 0) > 0 } &&
+                    ordinaryGenerationFinished()
+            }
+            val saved = fixture.newNormalAssistants().single()
+            assertTrue(saved.message.isNotBlank())
+            assertTrue((saved.completionTokens ?: 0) > 0)
+            val history = isolated.getSharedPreferences("npu_s1_normal_chat_history", Context.MODE_PRIVATE)
+            assertEquals("success", history.getString("last_npu_s1_status", null))
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertEquals(0, fixture.replyCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            assertEquals(0, fixture.stateWrites.get())
+            runBlocking {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    NpuKotlinConversationProductRoute.reset("home-real-npu-normal-completed")
+                    LocalInferenceEngineHolder.getInstance(isolated).clear(reason = "home-real-npu-normal-completed")
+                }
+            }
+            compose.mainClock.advanceTimeBy(1_500)
+            SystemClock.sleep(250)
+            compose.waitForIdle()
+            assertEquals(listOf(saved), fixture.newNormalAssistants())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.waitForIdle()
+            assertEquals(listOf(saved), fixture.newNormalAssistants())
+            assertEquals(fixture.originalMessages, fixture.messages().take(fixture.originalMessages.size))
+            compose.onNodeWithTag(LIST).performScrollToIndex(fixture.messages().lastIndex)
+            saveNativeScreenshot("home-real-npu-normal-result.png")
+            report.put("assistant_count", 1).put("post_cleanup_assistant_count", fixture.newNormalAssistants().size)
+                .put("completion_tokens", saved.completionTokens).put("generation_time_ms", saved.generationTimeMs)
+                .put("assistant_message_id", saved.messageID).put("passed", true)
+        } finally {
+            // A timed-out native send must drain and release its engine before fixture teardown.
+            compose.runOnUiThread { visible.value = false }
+            runBlocking {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    NpuKotlinConversationProductRoute.reset("home-real-npu-normal-finished")
+                    LocalInferenceEngineHolder.getInstance(isolated).clear(reason = "home-real-npu-normal-finished")
+                }
+            }
+            report.put("real_settings_unchanged", settingsDigest == digest(realSettings))
+                .put("model_unchanged", modelSize == selectedModel.length() && modelModified == selectedModel.lastModified())
+                .put("assistant_rows_after_cleanup", fixture.newNormalAssistants().size)
+            File(realContext.getExternalFilesDir(null), "home-real-npu-normal-result.json").writeText(report.toString(2))
+            assertEquals("The real settings were modified.", settingsDigest, digest(realSettings))
+            assertEquals(modelSize, selectedModel.length())
+            assertEquals(modelModified, selectedModel.lastModified())
+        }
+    }
+
+    /** LLM text renders independently while the selected local voice follows on its own queue. */
+    @Test(timeout = 240_000)
+    fun realNpuTextStreamsImmediatelyWhileVoiceFollows() {
+        assumeTrue("Explicit real Home streaming speech opt-in is required.",
+            InstrumentationRegistry.getArguments().getString("realHomeTextFirst") == "true")
+        val isolated = requireNotNull(isolatedContext)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val realContext = instrumentation.targetContext
+        val args = InstrumentationRegistry.getArguments()
+        val voiceId = args.getString("realHomeVoice") ?: QWEN_LAMI_REALTIME_VOICE_MODEL_ID
+        require(voiceId in setOf(QWEN_LAMI_REALTIME_VOICE_MODEL_ID, "supertonic3-light5", "supertonic3:light5-npu"))
+        val realSettings = realContext.filesDir.resolve("datastore/ollama_settings.preferences_pb")
+        val settingsDigest = digest(realSettings)
+        val stored = realSettings.inputStream().use { PreferencesProto.PreferenceMap.parseFrom(it) }
+        val genieX = if (args.getString("realHomeGenieX") == "true") {
+            val path = stored.getPreferencesOrThrow("geniex_selected_model_path").string
+            GenieXModel.fromJson(JSONObject(stored.getPreferencesOrThrow("geniex_models").string).getJSONObject(path))
+        } else null
+        val model = genieX?.modelFile ?: args.getString("realHomeNpuModel")?.let(::File)
+            ?: File(stored.getPreferencesOrThrow(LOCAL_BASE_MODEL_FILE_PATH_DATASTORE_KEY).string)
+        assertTrue("A selected NPU model is required.", model.isFile && model.canRead())
+        val modelBytes = model.length()
+        val modelModified = model.lastModified()
+        val trace = isolated.filesDir.resolve("debug/local_reflection_trace.log")
+        val audio = Regex("reply_audio message_id=([0-9]+) audible=true elapsed_ms=([0-9]+)")
+        val display = Regex("reply_first_text message_id=([0-9]+) elapsed_ms=([0-9]+)")
+        val assistantAction = hasContentDescription("全文をコピー") and hasAnyAncestor(hasTestTag("assistantPlainMessage"))
+        fun readTrace(): String = if (trace.isFile) trace.readText() else ""
+        try {
+            compose.runOnUiThread { compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            if (voiceId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID) isolated.stageQwenModels(realContext.filesDir)
+            else isolated.stageSupertonicModels(realContext.filesDir)
+            if (genieX == null) fixture.useProductionNormalNpu(model) else fixture.useProductionNormalGenieX(genieX)
+            fixture.enableQwenReplySpeech(voiceId)
+            val shownAt = SystemClock.elapsedRealtime()
+            val startAtRoot = args.getString("realHomeStartAtRoot") == "true"
+            show(startAtRoot = startAtRoot)
+            if (startAtRoot) {
+                compose.waitUntil(5_000) { fixture.viewModel.chats.value.any { it.chatId != fixture.chatId } }
+                fixture.selectCreatedChat()
+            }
+            if (genieX == null) compose.waitUntil(5_000) { fixture.viewModel.localBaseModelFilePath.value == model.absolutePath }
+            compose.waitUntil(5_000) { enabled(INPUT) }
+            val awaitWarmup = genieX != null && args.getString("realHomeWarmup") == "true"
+            if (awaitWarmup) {
+                val ready = Regex("geniex_text_session_prepared request_id=[0-9]+ elapsed_ms=([0-9]+)")
+                compose.waitUntil(30_000) {
+                    val fd = instrumentation.uiAutomation.executeShellCommand("logcat -d -t 200 -v brief -s LamiLiveTiming:D")
+                    val log = ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+                    ready.findAll(log).any { it.groupValues[1].toLong() >= shownAt }
+                }
+            }
+            val warmupWaitMs = SystemClock.elapsedRealtime() - shownAt
+            val rounds = org.json.JSONArray()
+            val prompts = args.getString("realHomePrompt")?.let(::listOf) ?: listOf(
+                "こんにちは", "休日の公園散歩の準備と楽しみ方を、日本語で三文、八十字から百二十字程度の本文だけで案内してください。")
+            for ((index, prompt) in prompts.withIndex()) {
+                compose.onNodeWithTag(INPUT).performSemanticsAction(SemanticsActions.SetText) { setText ->
+                    assertTrue(setText(AnnotatedString(prompt)))
+                }
+                compose.waitUntil(5_000) { enabled(SEND) }
+                val requestedAt = android.os.SystemClock.elapsedRealtime()
+                compose.onNodeWithTag(SEND).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                var checkedWhileAudioPending = false
+                var displayedDuringInference = false
+                var audioDuringInference = false
+                var generationFinishedAt = 0L
+                var observedNativeGeneration = false
+                compose.waitUntil(150_000) {
+                    val snapshot = readTrace()
+                    val newText = display.findAll(snapshot).firstOrNull { it.groupValues[2].toLong() >= requestedAt }
+                    val newAudio = audio.findAll(snapshot).firstOrNull { it.groupValues[2].toLong() >= requestedAt }
+                    if (newText != null && newAudio == null && !checkedWhileAudioPending) {
+                        val visibleActions = compose.onAllNodes(assistantAction, useUnmergedTree = true).fetchSemanticsNodes()
+                        assertTrue("The new reply must be visible while audio is pending", visibleActions.size > index)
+                        checkedWhileAudioPending = true
+                    }
+                    // The stop/send icon also reflects speech; it cannot prove native LLM overlap.
+                    val generating = if (genieX != null) genieXNpuActivity.active else !ordinaryGenerationFinished()
+                    if (generating) observedNativeGeneration = true
+                    if (newText != null && generating) displayedDuringInference = true
+                    if (newAudio != null && generating) audioDuringInference = true
+                    if (newText != null && observedNativeGeneration && !generating && generationFinishedAt == 0L) {
+                        generationFinishedAt = SystemClock.elapsedRealtime()
+                    }
+                    newText != null && newAudio != null && !generating &&
+                        fixture.newNormalAssistants().lastOrNull()?.status == "COMPLETED"
+                }
+                assertTrue("Text must not wait for speech to become ready", checkedWhileAudioPending)
+                if (index > 0) assertTrue("The reply must render before LLM generation ends", displayedDuringInference)
+                if (genieX != null || args.getString("realHomeRequireSpeechOverlap") == "true") {
+                    assertTrue("Speech must actually play while the LLM is still generating", audioDuringInference)
+                }
+                val saved = fixture.newNormalAssistants().last()
+                assertEquals("COMPLETED", saved.status)
+                assertTrue(saved.message.isNotBlank())
+                if (args.getString("realHomeWebSearch") == "true") {
+                    val speech = sanitizeAssistantTextForTts(saved.message)
+                    File(realContext.getExternalFilesDir(null), "home-web-search-result.json").writeText(
+                        JSONObject().put("question", prompt).put("answer", saved.message).put("speech", speech)
+                            .put("finish_reason", saved.finishReason ?: JSONObject.NULL)
+                            .put("output_tokens", saved.completionTokens ?: JSONObject.NULL)
+                            .put("input_tokens", saved.inputTokens ?: JSONObject.NULL)
+                            .put("displayed_during_inference", displayedDuringInference)
+                            .put("audio_during_inference", audioDuringInference)
+                            .put("physical_signals", fixture.signals.size).toString(2))
+                    saveNativeScreenshot("home-web-search-complete.png")
+                    assertTrue("The actual Home reply must persist its verified web sources", saved.message.contains(io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER))
+                    assertTrue(saved.message.contains("DuckDuckGoで検索結果を見る"))
+                    assertFalse("Citations must not enter TTS", speech.contains("ウェブ検索の出典"))
+                }
+                args.getString("realHomeRequiredText")?.let { required ->
+                    assertTrue("The real reply must include the requested pronunciation case", saved.message.contains(required))
+                }
+                if (args.getString("realHomeRequireFullReply") == "true") {
+                    assertEquals("The native model must finish naturally, rather than at a token limit", "stop", saved.finishReason)
+                    assertTrue("Actual native token usage must reach persisted inference statistics", (saved.completionTokens ?: 0) > 0)
+                    val prose = io.github.ninbyo02.lami.tts.withoutWebSearchSources(saved.message).trimEnd()
+                    assertTrue("The real answer must finish its final sentence", prose.trimEnd('*', '_', '」', '）', ')').endsWith("。"))
+                }
+                if (startAtRoot) assertTrue("Catalog/title updates must preserve the active inference screen",
+                    visitedRoutes.all { it == Routes.CHAT_ROOT })
+                val logs = readTrace()
+                val audioStart = audio.findAll(logs).first { it.groupValues[1].toInt() == saved.messageID }.groupValues[2].toLong()
+                val firstText = display.findAll(logs).first { it.groupValues[1].toInt() == saved.messageID }.groupValues[2].toLong()
+                assertTrue("LLM text must appear before audio confirmation", firstText < audioStart)
+                if (awaitWarmup) {
+                    assertTrue("Prepared GenieX must avoid reloading the model before text", firstText - requestedAt < 1_500)
+                    assertTrue("Prepared chat must avoid the former model-loading delay", audioStart - requestedAt < 4_000)
+                }
+                rounds.put(org.json.JSONObject().put("round", index + 1).put("voice", voiceId)
+                    .put("warmup_wait_ms", warmupWaitMs).put("warmup_waited", awaitWarmup)
+                    .put("screen_open_to_audio_confirmation_ms", audioStart - shownAt)
+                    .put("llm_route", if (genieX == null) "litert_npu" else "geniex_npu")
+                    .put("request_to_first_text_ms", firstText - requestedAt)
+                    .put("request_to_audio_confirmation_ms", audioStart - requestedAt)
+                    .put("text_to_audio_confirmation_ms", audioStart - firstText)
+                    .put("text_during_inference", displayedDuringInference)
+                    .put("audio_during_inference", audioDuringInference)
+                    .put("request_to_generation_end_ms", generationFinishedAt - requestedAt)
+                    .put("audio_before_generation_end_ms", generationFinishedAt - audioStart)
+                    .put("reply_code_points", saved.message.codePointCount(0, saved.message.length))
+                    .put("reply", saved.messageID))
+                compose.onNodeWithTag(LIST).performScrollToNode(assistantAction)
+                val complete = "local_speech model=$voiceId result=complete"
+                compose.waitUntil(150_000) { readTrace().split(complete).size - 1 >= index + 1 }
+                compose.waitUntil(30_000) { ordinaryGenerationFinished() }
+            }
+            assertTrue(fixture.signals.isEmpty())
+            instrumentation.sendStatus(0, android.os.Bundle().apply {
+                putString("home_text_first", rounds.toString())
+            })
+        } finally {
+            compose.runOnUiThread {
+                visible.value = false
+                compose.activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            runBlocking {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    NpuKotlinConversationProductRoute.reset("home-real-npu-qwen-audio-first-finished")
+                    LocalInferenceEngineHolder.getInstance(isolated).clear(reason = "home-real-npu-qwen-audio-first-finished")
+                }
+            }
+            assertEquals("The real settings were modified.", settingsDigest, digest(realSettings))
+            assertEquals(modelBytes, model.length())
+            assertEquals(modelModified, model.lastModified())
+        }
+    }
+
+    @Test
+    fun layaLightingUsesHomeConfirmationAndTheAndroidRemoTransport() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.FULL_ON, "ラミィ、照明を全灯にして", "照明の使い方を教えて",
+    )
+
+    @Test
+    fun layaLightingOffUsesHomeConfirmationAndTheAndroidRemoTransport() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.OFF, "ラミィ、照明を消灯にして", "照明を消さないで",
+    )
+
+    @Test
+    fun layaLightingKesiteUsesTheRegisteredOffSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.OFF, "照明を消して。", "照明を消さないで",
+    )
+
+    @Test
+    fun layaLightingOffAliasUsesTheRegisteredOffSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.OFF, "照明をオフにしてください。", "照明をオフにしないで",
+    )
+
+    @Test
+    fun layaLightingHomophoneUsesTheRegisteredFullOnSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.FULL_ON, "照明を全頭にしてください。", "照明を全頭にしないで",
+    )
+
+    @Test
+    fun layaLightingOnWithoutParticleUsesTheRegisteredOnSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.PREFERRED_ON, "照明オンにして。", "照明オンにしないで",
+    )
+
+    @Test
+    fun layaLightingOnWithParticleUsesTheRegisteredOnSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.PREFERRED_ON, "照明をオンにして。", "照明をオンにしないで",
+    )
+
+    @Test fun fiveBrightnessStepsPostExactlyFiveRegisteredSignalsWithoutInference() = verifyBrightnessSteps(PanasonicLightingOperation.BRIGHTER)
+    @Test fun fiveDimmingStepsPostExactlyFiveRegisteredSignalsWithoutInference() = verifyBrightnessSteps(PanasonicLightingOperation.DIMMER)
+
+    @Test fun automaticPercentSetupUsesMeasuredChangesAndRegistersWithoutManualDimmingMessages() = verifyAutomaticPercentSetup(19, 6)
+    @Test fun automaticPercentSetupCompletesARealisticRangeBeyondFiftyThreePresses() = verifyAutomaticPercentSetup(64, 20)
+    @Test fun automaticPercentSetupRereadsTheRecordedHighLuxTransientInsteadOfStoppingAtThreeSends() = verifyAutomaticPercentSetup(112, 35, recordedNoisyStart = true)
+
+    private fun verifyAutomaticPercentSetup(measuredSteps: Int, seventyPercentDimming: Int, recordedNoisyStart: Boolean = false) {
+        val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.BRIGHTER)
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)).use { remo ->
+            val context = checkNotNull(isolatedContext)
+            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+                IrRemoteDevice("auto-light", "照明", "照明", operations.map { operation ->
+                    IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
+                        signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+                }, RemoteModel.PANASONIC_HK9488.id)))
+            val settings = InfraredTransmitSettingsStore(context)
+            settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            val store = AndroidLightingPercentStore(context)
+            val closed = AtomicBoolean()
+            fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Automatic setup must not call Laya") },
+                    transmitSnapshot = { infraredTransmitSnapshot(settings.load()) }),
+                newModel = { error("Automatic setup must not load a model") }, percentStore = store,
+                luxMeterFactory = { object : LightingLuxMeter {
+                    private var noisyFullReturned = false
+                    private var noisyDimReturned = false
+                    override suspend fun readStable(): LightingLuxReading {
+                        var level = if (recordedNoisyStart) measuredSteps else 0
+                        var dimCalls = 0
+                        remo.posts.forEach { post ->
+                            level = when (RemoSignal.parse(post.body)) {
+                                panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38) -> 0
+                                panasonicLightingSignal(PanasonicLightingOperation.DIMMER, 1, 38) -> {
+                                    dimCalls++
+                                    if (recordedNoisyStart && dimCalls == 1) level else (level + 1).coerceAtMost(measuredSteps)
+                                }
+                                panasonicLightingSignal(PanasonicLightingOperation.BRIGHTER, 1, 38) -> (level - 1).coerceAtLeast(0)
+                                else -> error("Unexpected IR command")
+                            }
+                        }
+                        if (recordedNoisyStart) {
+                            val last = remo.posts.lastOrNull()?.let { RemoSignal.parse(it.body) }
+                            if (last == panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38) && !noisyFullReturned) {
+                                noisyFullReturned = true
+                                return LightingLuxReading(484.9875183105469, 4.589996337890625, 0.54)
+                            }
+                            if (last == panasonicLightingSignal(PanasonicLightingOperation.DIMMER, 1, 38) && level > 0 && !noisyDimReturned) {
+                                noisyDimReturned = true
+                                return LightingLuxReading(482.01751708984375, 2.868743896484375, 0.54)
+                            }
+                            return LightingLuxReading(486.0 - level * 461.0 / measuredSteps, 0.05, 0.54)
+                        }
+                        return LightingLuxReading(200.0 - level * 190.0 / measuredSteps)
+                    }
+                    override fun close() { closed.set(true) }
+                } })
+            show(); send("照明の％設定を自動で始めて")
+            try { awaitPhase(InlineRemoteControlPhase.COMPLETED, timeoutMs = 90_000) }
+            catch (error: Exception) { throw AssertionError("Auto setup posts=${remo.posts.size}, result=${fixture.cards().lastOrNull()?.message}, metadata=${fixture.cards().lastOrNull()?.remoteControlCardMetadata()}", error) }
+            val calibrationPosts = measuredSteps + 7 + if (recordedNoisyStart) 1 else 0
+            assertEquals(calibrationPosts, remo.posts.size)
+            assertTrue(closed.get())
+            assertEquals(measuredSteps, AndroidLightingPercentStore(context).read("auto-light")!!.calibratedSteps)
+            assertTrue(fixture.cards().single().message.contains("自動登録が完了"))
+            assertEquals(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38), RemoSignal.parse(remo.posts.last().body))
+            send("照明を70%にして"); awaitPhase(InlineRemoteControlPhase.COMPLETED, timeoutMs = 30_000)
+            assertEquals(calibrationPosts + 1 + seventyPercentDimming, remo.posts.size)
+            assertEquals(listOf(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)) +
+                List(seventyPercentDimming) { panasonicLightingSignal(PanasonicLightingOperation.DIMMER, 1, 38) }, remo.posts.drop(calibrationPosts).map { RemoSignal.parse(it.body) })
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.normalMessages.isEmpty())
+        }
+    }
+
+    @Test fun automaticPercentSetupCanStopDuringMeasurementAndRestoresTheScreenWithoutSending() {
+        val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.BRIGHTER)
+        fixture.devices = listOf(IrRemoteDevice("auto-light", "照明", "照明", operations.map { operation ->
+            IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
+                signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }, RemoteModel.PANASONIC_HK9488.id))
+        fixture.configurePercentCalibration(10)
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>(); val closed = AtomicBoolean()
+        val previousBrightness = compose.activity.window.attributes.screenBrightness
+        fixture.configureLuxMeter { object : LightingLuxMeter {
+            override suspend fun readStable(): LightingLuxReading { entered.complete(Unit); release.await(); return LightingLuxReading(200.0) }
+            override fun close() { closed.set(true) }
+        } }
+        try {
+            show(); send("照明の％設定を自動で始めて")
+            compose.waitUntil(5_000) { entered.isCompleted && compose.activity.window.attributes.screenBrightness == 0.12f }
+            compose.onNodeWithTag(CANCEL).assertIsDisplayed().performClick()
+            awaitPhase(InlineRemoteControlPhase.CANCELLED)
+            compose.waitUntil(5_000) { closed.get() && compose.activity.window.attributes.screenBrightness == previousBrightness }
+            assertTrue(fixture.signals.isEmpty())
+            assertEquals(10, fixture.bindings.lightingPercentStore!!.read("auto-light")!!.calibratedSteps)
+            assertEquals(0, fixture.models.get())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle(); assertTrue(fixture.signals.isEmpty())
+        } finally { release.complete(Unit) }
+    }
+
+    @Test fun percentCalibrationThenSeventyPercentUsesTheAndroidRemoTransportWithoutInference() {
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)).use { remo ->
+            val context = checkNotNull(isolatedContext)
+            val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.OFF)
+            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+                IrRemoteDevice("percent-light", "照明", "照明", operations.map { operation ->
+                    IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
+                        signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+                }, RemoteModel.PANASONIC_HK9488.id)))
+            val settings = InfraredTransmitSettingsStore(context)
+            settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            val store = AndroidLightingPercentStore(context)
+            fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Percent must not call Laya") },
+                    transmitSnapshot = { infraredTransmitSnapshot(settings.load()) }),
+                newModel = { error("Percent must not load a model") }, percentStore = store)
+            show()
+            send("照明の明るさを70％にして"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(0, remo.posts.size)
+            assertTrue(fixture.cards().last().message.contains("％設定を始めて"))
+            send("照明の％設定を始めて"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(1, remo.posts.size)
+            assertEquals(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38), RemoSignal.parse(remo.posts.first().body))
+            repeat(2) { send("照明を10回暗くして"); awaitPhase(InlineRemoteControlPhase.COMPLETED) }
+            assertEquals(21, remo.posts.size)
+            send("照明の％設定を完了して"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(21, remo.posts.size)
+            assertEquals(19, AndroidLightingPercentStore(context).read("percent-light")!!.calibratedSteps)
+            send("照明の明るさを７０％にして"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(28, remo.posts.size)
+            assertEquals(listOf(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)) +
+                List(6) { panasonicLightingSignal(PanasonicLightingOperation.DIMMER, 1, 38) },
+                remo.posts.drop(21).map { RemoSignal.parse(it.body) })
+            assertTrue(fixture.cards().last().message.contains("70％目安"))
+            assertTrue(fixture.cards().last().remoteControlCardMetadata()?.remoReceipt == InlineRemoteControlRemoReceipt.ACCEPTED)
+            send("照明の明るさを最小にして"); awaitPhase(InlineRemoteControlPhase.COMPLETED, timeoutMs = 20_000)
+            assertEquals(48, remo.posts.size)
+            assertEquals(listOf(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)) +
+                List(19) { panasonicLightingSignal(PanasonicLightingOperation.DIMMER, 1, 38) },
+                remo.posts.drop(28).map { RemoSignal.parse(it.body) })
+            assertTrue(fixture.cards().last().message.contains("5％目安"))
+            assertEquals(19, AndroidLightingPercentStore(context).read("percent-light")!!.calibratedSteps)
+            send("照明の明るさを0％にして"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(49, remo.posts.size)
+            assertEquals(panasonicLightingSignal(PanasonicLightingOperation.OFF, 1, 38), RemoSignal.parse(remo.posts.last().body))
+            assertTrue(fixture.cards().last().message.contains("0％（消灯）"))
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle(); assertEquals(49, remo.posts.size)
+        }
+    }
+
+    @Test fun compatibleAcHalfDegreesUseTheSelectedRemoWithoutCloudOrInference() {
+        val initial = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.QUIET)
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(toshibaAcSignal(initial)).use { remo ->
+            val context = checkNotNull(isolatedContext)
+            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(
+                listOf(IrRemoteDevice("half-degree-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)))
+            val settings = InfraredTransmitSettingsStore(context)
+            settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            val bindings = NatureCloudAcStopStore(context)
+            bindings.save("half-degree-ac", "46aa444d-610e-44b5-8d0d-e1fbdc1bdc51", "nature-fake-half-degree-fixture-token")
+            val bindingRevision = bindings.load("half-degree-ac")!!.revision
+            bindings.preferCompatibleIr("half-degree-ac", true)
+            val states = ToshibaAcStateStore(context)
+            states.save("half-degree-ac", ToshibaAcSavedState(initial, initial))
+            fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Typed AC must not call Laya") },
+                    transmitSnapshot = { infraredTransmitSnapshot(settings.load()) }),
+                newModel = { error("Typed AC must not load a model") })
+            show()
+            for ((index, item) in listOf("エアコンを27.5℃にして" to 27.5,
+                "エアコンの温度を0.5℃下げて" to 27.0, "エアコンの温度を1段上げて" to 27.5).withIndex()) {
+                send(item.first); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+                assertEquals(index + 1, remo.posts.size)
+                val canonical = toshibaAcSignal(initial.copy(temperatureC = item.second))
+                assertEquals(canonical.copy(data = canonical.data.dropLast(1)), RemoSignal.parse(remo.posts.last().body))
+                assertEquals(item.second, states.get("half-degree-ac").desired.temperatureC, 0.0)
+            }
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
+            assertEquals(bindingRevision, bindings.load("half-degree-ac")!!.revision)
+            assertEquals(InfraredTransmitSource.NATURE_REMO, settings.load().source)
+        }
+    }
+
+    @Test fun roomTemperatureReturnsTheSensorReadingAndSpeaksWithoutInferenceOrIr() {
+        val reads = AtomicInteger()
+        fixture.configureLayaTest(apiFactory = fixture::api,
+            trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Room query must not call Laya") },
+                transmitSnapshot = { InfraredTransmitSnapshot() }), newModel = { error("Room query must not load a model") })
+        fixture.configureRoomTemperature {
+            reads.incrementAndGet()
+            RoomTemperatureReply("Nature Remoの最新の記録では、室温は24.7℃です。\n取得時刻：2026年11月28日 21時42分0秒\nセンサー記録：2026年11月28日 21時40分0秒", true)
+        }
+        fixture.enableResultSpeech()
+        show(); send("今の室温は何度ですか"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val row = fixture.cards().single()
+        assertTrue(row.message.contains("室温は24.7℃"))
+        assertTrue(row.message.contains("取得時刻")); assertTrue(row.message.contains("センサー記録"))
+        assertTrue(row.remoteControlCardMetadata()!!.roomTemperature)
+        assertFalse(row.remoteControlCardMetadata()!!.writeAttempted || row.remoteControlCardMetadata()!!.emitted)
+        compose.onNodeWithText("Nature Remoの室温").assertIsDisplayed()
+        assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+        assertTrue(fixture.spokenResults.single().contains("24.7"))
+        assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.stateWrites.get())
+        saveNativeScreenshot("home-room-temperature.png")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle(); assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun chatTimerStartsWithARealReceiptAndItsStopButtonCancelsTheCountdownWithoutInference() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registered = CopyOnWriteArrayList<ChatTimerRecord>()
+        val pending = java.util.concurrent.ConcurrentHashMap<String, ChatTimerRecord>()
+        val alarms = object : ChatTimerAlarms {
+            override fun allowed() = true
+            override fun register(record: ChatTimerRecord) { registered += record; pending[record.id] = record }
+            override fun cancel(id: String) { pending.remove(id) }
+        }
+        val alerts = object : ChatTimerNotifications {
+            override fun allowed() = true
+            override fun show(record: ChatTimerRecord, audible: Boolean) = error("Not due")
+            override fun dismiss(id: String) = Unit
+            override fun active(id: String) = false
+        }
+        val timers = ChatTimers(context, alarms, alerts, { 1000 }, { 1_800_000_000_000 }, { 1 },
+            context.cacheDir.resolve("timer-home-${UUID.randomUUID()}"))
+        fixture.configureLayaTest(apiFactory = fixture::api,
+            trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Timer must not call Laya") },
+                transmitSnapshot = { InfraredTransmitSnapshot() }), newModel = { error("Timer must not load a model") })
+        fixture.configureChatTimers(timers)
+        fixture.enableResultSpeech()
+        show(); send("40分測って"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val metadata = fixture.cards().single().remoteControlCardMetadata()!!
+        assertTrue(metadata.timer); assertFalse(metadata.emitted || metadata.writeAttempted)
+        assertEquals(1, registered.size); assertEquals(1, pending.size)
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("chat-timer-remaining").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag("chat-timer-remaining").assertTextContains("40:00")
+        compose.onNodeWithText("家電操作").assertDoesNotExist()
+        compose.waitUntil(5000) { fixture.spokenResults.size == 1 }
+        assertTrue(fixture.spokenResults.single().contains("40分のタイマーを開始しました"))
+        assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertTrue(fixture.signals.isEmpty())
+        saveNativeScreenshot("home-chat-timer.png")
+        compose.onNodeWithTag("chat-timer-stop").performClick()
+        compose.waitUntil(5000) { timers.records().single().status == ChatTimerStatus.CANCELLED }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("停止済み").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("chat-timer-status").assertTextContains("停止済み")
+        assertTrue(pending.isEmpty()); assertEquals(1, registered.size)
+    }
+
+    @Test fun currentLocationUsesAndroidReadoutWithoutInferenceAndSpeaksOnlyThePlaceAndAccuracy() {
+        val reads = AtomicInteger()
+        val release = fixture.release()
+        fixture.configureLayaTest(apiFactory = fixture::api,
+            trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Location must not call Laya") },
+                transmitSnapshot = { InfraredTransmitSnapshot() }), newModel = { error("Location must not load a model") })
+        fixture.configureCurrentLocation {
+            reads.incrementAndGet(); release.await()
+            currentLocationReply(CurrentLocationFix(12.345678, -45.678901, 18f, 1_795_921_200_000, 500, "gps", false), "検査県検査市")
+        }
+        fixture.enableResultSpeech()
+        show(); send("ここは何処ですか")
+        compose.waitUntil(5_000) { reads.get() == 1 && fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING }
+        compose.onNodeWithTag(STATUS).assertTextContains("現在地を取得中", substring = true)
+        release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val row = fixture.cards().single()
+        assertTrue(row.message.contains("検査県検査市")); assertTrue(row.message.contains("12.345678"))
+        val metadata = row.remoteControlCardMetadata()!!
+        assertTrue(metadata.currentLocation); assertFalse(metadata.emitted || metadata.writeAttempted)
+        compose.onNodeWithText("Androidの現在地").assertIsDisplayed()
+        assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+        assertTrue(fixture.spokenResults.single().contains("検査県検査市"))
+        assertTrue(fixture.spokenResults.single().contains("半径およそ18メートルです。"))
+        assertFalse(fixture.spokenResults.single().contains("12.345678"))
+        assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.stateWrites.get())
+        saveNativeScreenshot("home-current-location.png")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle(); assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun currentLocationPermissionFailureShowsSettingsHelpWithoutGuessingAPlace() {
+        fixture.configureCurrentLocation {
+            CurrentLocationReply("現在地を取得するには、位置情報の利用を許可してください。", false, LOCATION_PERMISSION_NEEDED)
+        }
+        fixture.enableResultSpeech()
+        show(); send("今どこ？"); awaitPhase(InlineRemoteControlPhase.FAILED)
+        val row = fixture.cards().single()
+        assertTrue(row.remoteControlCardMetadata()!!.currentLocation)
+        compose.onNodeWithText("Androidの現在地").assertIsDisplayed()
+        compose.onNodeWithText("アプリの権限を開く").assertIsDisplayed()
+        assertFalse(row.message.contains("緯度")); assertFalse(row.message.contains("Nature Remo"))
+        assertEquals(1, fixture.spokenResults.size)
+        assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty()); assertEquals(0, fixture.models.get())
+        saveNativeScreenshot("home-current-location-permission.png")
+    }
+
+    @Test fun explicitGpsInformationWaitsForTheSatelliteReaderWithoutUsingTheNetworkReader() {
+        val reads = AtomicInteger()
+        val release = fixture.release()
+        fixture.configureCurrentLocation { error("GPS must not be substituted with the automatic/network reader") }
+        fixture.configureGpsLocation {
+            reads.incrementAndGet(); release.await()
+            currentLocationReply(CurrentLocationFix(12.345678, -45.678901, 8f, 1_795_921_200_000, 100, "gps", false), "検査県検査市")
+        }
+        fixture.enableResultSpeech()
+        show(); send("GPS情報も取得出来ますか")
+        compose.waitUntil(5_000) { reads.get() == 1 && fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING }
+        compose.onNodeWithTag("inline-remote-control-message").assertTextContains("GPS衛星", substring = true)
+        compose.onNodeWithTag("inline-remote-control-message").assertTextContains("40秒", substring = true)
+        compose.onNodeWithTag(STATUS).assertTextContains("現在地を取得中", substring = true)
+        compose.onNodeWithText("家電を操作中").assertDoesNotExist()
+        saveNativeScreenshot("home-gps-only-working.png")
+        release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val row = fixture.cards().single()
+        assertTrue(row.message.contains("測位：GPS")); assertTrue(row.remoteControlCardMetadata()!!.currentLocation)
+        assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+        assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty()); assertEquals(0, fixture.models.get())
+        saveNativeScreenshot("home-gps-only-location.png")
+    }
+
+    @Test fun roomHumidityReturnsTheCorrectSensorAndSpeaksWithoutInferenceOrIr() {
+        val reads = AtomicInteger()
+        val release = fixture.release()
+        fixture.configureLayaTest(apiFactory = fixture::api,
+            trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Humidity query must not call Laya") },
+                transmitSnapshot = { InfraredTransmitSnapshot() }), newModel = { error("Humidity query must not load a model") })
+        fixture.configureRoomHumidity {
+            reads.incrementAndGet(); release.await()
+            RoomSensorReply("Nature Remoの最新の記録では、湿度は54％です。\n取得時刻：2026年11月28日 22時30分0秒\nセンサー記録：2026年11月28日 22時25分0秒", true)
+        }
+        fixture.enableResultSpeech()
+        show(); send("今の湿度は何パーセントですか")
+        compose.waitUntil(5_000) { fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING }
+        compose.onNodeWithTag(STATUS).assertTextContains("湿度を取得中")
+        release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        compose.waitUntil(5_000) { fixture.spokenResults.size == 1 }
+        val row = fixture.cards().single()
+        assertTrue(row.message.contains("湿度は54％")); assertFalse(row.message.contains("室温"))
+        assertTrue(row.message.contains("取得時刻")); assertTrue(row.message.contains("センサー記録"))
+        val metadata = row.remoteControlCardMetadata()!!
+        assertTrue(metadata.roomHumidity); assertFalse(metadata.roomTemperature || metadata.emitted || metadata.writeAttempted)
+        compose.onNodeWithText("Nature Remoの湿度").assertIsDisplayed()
+        assertEquals(1, reads.get()); assertTrue(fixture.spokenResults.single().contains("54"))
+        assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.stateWrites.get())
+        saveNativeScreenshot("home-room-humidity.png")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle(); assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun compatibleAcStopUsesTheRetainedCloudLinkWithoutRawOrInference() {
+        val device = IrRemoteDevice("hybrid-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
+        val running = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.5, ToshibaAcFan.QUIET)
+        val saved = AtomicReference(ToshibaAcSavedState(running, running))
+        val sends = CopyOnWriteArrayList<ToshibaAcState>()
+        val snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, "http://127.0.0.1:9/messages")
+        val coordinator = RemoteControlCoordinator()
+        val cloud = RemoteControlCloudAc("retained-link", prepareState = { state ->
+            check(!state.power)
+            ({ sends.add(state); Unit })
+        }, prepareFixedButton = { error("Unexpected fixed button") }, compatibleStateIr = true)
+        fixture.configureLayaTest(apiFactory = { active -> RemoteControlApi(RemoteControlPorts(
+            loadDevices = { listOf(device) }, capabilities = { PhoneIrCapabilities(false, emptyList()) },
+            transmit = { error("Stop must not use phone IR") },
+            loadAcState = { saved.get() }, saveAcState = { _, state -> saved.set(state) },
+            loadAcAuxState = { error("Stop must not read auxiliary state") },
+            saveAcAuxState = { _, _ -> error("Stop must not write auxiliary state") },
+            isRequestValid = active, transmitSnapshot = { snapshot },
+            transmitRouted = { _, _ -> error("Stop must not post a raw signal") }, cloudAc = { cloud },
+        ), coordinator) }, trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING,
+            classify = { error("Typed stop must not call Laya") }, transmitSnapshot = { snapshot }),
+            newModel = { error("Typed stop must not load a model") })
+        show(); send("エアコンを停止して"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val stopped = running.copy(power = false)
+        assertEquals(listOf(stopped), sends)
+        assertEquals(ToshibaAcSavedState(stopped, stopped), saved.get())
+        assertEquals(InlineRemoteControlRemoReceipt.CLOUD_ACCEPTED, fixture.cards().single().remoteControlCardMetadata()?.remoReceipt)
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle(); assertEquals(1, sends.size)
+    }
+
+    @Test fun percentAdjustmentCanStopAfterTheAnchorAndOneDimWithoutSendingTheRest() {
+        val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER)
+        fixture.devices = listOf(IrRemoteDevice("percent-light", "照明", "照明", operations.map { operation ->
+            IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
+                signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }, RemoteModel.PANASONIC_HK9488.id))
+        fixture.configurePercentCalibration(19)
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        fixture.onTransmit = { if (fixture.signals.size == 2) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) } }
+        try {
+            show(); send("照明を70%にして")
+            compose.waitUntil(5_000) { entered.count == 0L }
+            compose.onNodeWithTag(CANCEL).assertIsDisplayed().performClick()
+            release.countDown()
+            awaitPhase(InlineRemoteControlPhase.INTERRUPTED)
+            assertEquals(2, fixture.signals.size)
+            assertTrue(fixture.cards().single().message.contains("残り5回は送信していません"))
+            assertTrue(fixture.cards().single().message.contains("指定した明るさになったことは確認できません"))
+            assertEquals(0, fixture.models.get())
+        } finally { release.countDown() }
+    }
+
+    private fun verifyBrightnessSteps(operation: PanasonicLightingOperation) {
+        val signal = panasonicLightingSignal(operation, 1, 38)
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(signal).use { remo ->
+            val context = checkNotNull(isolatedContext)
+            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+                IrRemoteDevice("brightness-light", "照明", "照明", listOf(
+                    IrRemoteAction(operation.name, operation.label, signal, IrPlaybackMode.ORIGINAL,
+                        signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)), RemoteModel.PANASONIC_HK9488.id)))
+            val settings = InfraredTransmitSettingsStore(context)
+            settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { error("Brightness must not call Laya") },
+                    transmitSnapshot = { infraredTransmitSnapshot(settings.load()) }),
+                newModel = { error("Brightness must not load a model") })
+            show()
+            val command = if (operation == PanasonicLightingOperation.BRIGHTER) "照明を5つ明るくして" else "照明を五段階暗くして"
+            send(command)
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            assertEquals(5, remo.posts.size)
+            assertTrue(remo.posts.all { RemoSignal.parse(it.body) == signal })
+            assertTrue(fixture.cards().single().message.contains("信号5回"))
+            assertTrue(fixture.cards().single().remoteControlCardMetadata()?.emitted == true)
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(5, remo.posts.size)
+        }
+    }
+
+    @Test fun countedBrightnessCanStopAfterTwoPressesWithoutSendingTheRemainingThree() {
+        val operation = PanasonicLightingOperation.BRIGHTER
+        fixture.devices = listOf(IrRemoteDevice("brightness-light", "照明", "照明", listOf(IrRemoteAction("bright", operation.label,
+            panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)),
+            RemoteModel.PANASONIC_HK9488.id))
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        fixture.onTransmit = { if (fixture.signals.size == 2) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) } }
+        try {
+            show(); send("照明を5つ明るくして")
+            compose.waitUntil(5_000) { entered.count == 0L }
+            compose.onNodeWithTag(CANCEL).assertIsDisplayed().performClick()
+            release.countDown()
+            awaitPhase(InlineRemoteControlPhase.INTERRUPTED)
+            assertEquals(2, fixture.signals.size)
+            assertTrue(fixture.cards().single().message.contains("残り3回は送信していません"))
+            assertEquals(0, fixture.models.get())
+        } finally { release.countDown() }
+    }
+
+    @Test
+    fun unsupportedLightingWithoutParticleCannotReachNormalChatOrClaimASend() {
+        show()
+        send("照明レインボーにして")
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        assertTrue(fixture.cards().single().message.contains("実行していません"))
+        assertFalse(fixture.cards().single().remoteControlCardMetadata()?.writeAttempted == true)
+        assertFalse(fixture.cards().single().remoteControlCardMetadata()?.emitted == true)
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+    }
+
+    @Test
+    fun layaLightingPreferredOnUsesTheRegisteredOrdinaryLightSignal() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.PREFERRED_ON, "ラミィ、照明を点灯にして", "照明を点灯しないで",
+    )
+
+    @Test
+    fun layaLightingSleepRequiresConfirmationForTheRegisteredToggle() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.SLEEP_30, "照明のおやすみ30分ボタンを押して", "照明は30分後に消せますか？",
+    )
+
+    @Test
+    fun layaLightingChannelSetupRequiresConfirmationEvenWhenClassifierSaysChat() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.CHANNEL_CONFIRM, "照明のチャンネルをCH1に確定して", "照明のチャンネルは何ですか？",
+        decision = LayaDecision.LOCAL_LLM,
+    )
+
+    @Test
+    fun layaLightingRemembersOnlyOptedInOperationAndReturnsToConfirmationAfterRevoke() = verifyLayaLightingTransport(
+        PanasonicLightingOperation.OFF, "ラミィ、照明を消灯にして", "照明を消さないで", rememberApproval = true,
+    )
+
+    private fun verifyLayaLightingTransport(
+        operation: PanasonicLightingOperation,
+        request: String,
+        nonCommand: String,
+        rememberApproval: Boolean = false,
+        decision: LayaDecision = LayaDecision.DEVICE_ACTION,
+    ) {
+        val signal = panasonicLightingSignal(operation, 1, 38)
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(signal).use { remo ->
+            val context = checkNotNull(isolatedContext)
+            val store = InfraredRemoteStore(context.getSharedPreferences(
+                InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE,
+            ))
+            val actions = PanasonicLightingOperation.entries.map { saved ->
+                IrRemoteAction(
+                    "test-${saved.name}", saved.label, panasonicLightingSignal(saved, 1, 38), IrPlaybackMode.ORIGINAL,
+                    signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE,
+                )
+            }
+            store.save(listOf(IrRemoteDevice("test-light", "照明", "照明", actions, RemoteModel.PANASONIC_HK9488.id)))
+            val settings = InfraredTransmitSettingsStore(context)
+            settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            val events = CopyOnWriteArrayList<String>()
+            val finishClassification = fixture.release()
+            fixture.configureLayaTest(
+                apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { text ->
+                    events += "classified"
+                    if (text != nonCommand) {
+                        assertEquals(correctLightingCommandHomophones(request), text)
+                        finishClassification.await()
+                    }
+                    decision
+                }, transmitSnapshot = { infraredTransmitSnapshot(settings.load()) }),
+                newModel = {
+                    object : RemoteControlChatModel {
+                        override suspend fun generate(prompt: String): String = error("Unexpected tool planning")
+
+                        override suspend fun generateReply(prompt: String): String {
+                            if (prompt.contains("送信はまだ")) {
+                                events += "acknowledgment"
+                            } else {
+                                assertTrue(remo.posts.isNotEmpty())
+                                assertTrue(prompt.contains("remo_http_accepted"))
+                                events += "result"
+                            }
+                            return "{\"reply_index\":1}"
+                        }
+                    }
+                },
+            )
+            show()
+            send(nonCommand)
+            compose.waitUntil(10_000) { fixture.normalMessages.size == 1 && events.size == 1 }
+            assertEquals(listOf(nonCommand), fixture.normalMessages.toList())
+            assertEquals(0, remo.posts.size)
+            assertTrue(fixture.cards().isEmpty())
+            events.clear()
+
+            send(request)
+            val confirm = compose.onNodeWithTag("laya-lighting-confirm")
+            // The message uses a native markdown TextView nested in Compose.
+            val accessibility = InstrumentationRegistry.getInstrumentation().uiAutomation
+            compose.waitUntil(5_000) {
+                fixture.cards().size == 1 && events.size == 1 &&
+                    accessibility.rootInActiveWindow?.findAccessibilityNodeInfosByText(request)?.any {
+                        it.isVisibleToUser && it.className == "android.widget.TextView" && it.text?.toString() == request
+                    } == true
+            }
+            val id = fixture.cards().single().messageID
+            assertEquals("", compose.onNodeWithTag(INPUT).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals(1, fixture.messages().count { it.isSendbyMe && it.message == request })
+            assertEquals(InlineRemoteControlPhase.WORKING, fixture.cards().single().remoteControlCardMetadata()?.phase)
+            assertEquals(0, remo.posts.size)
+            confirm.assertDoesNotExist()
+
+            finishClassification.complete(Unit)
+            compose.waitUntil(10_000) { confirm.fetchSemanticsNodesOrEmpty() }
+            compose.onNodeWithText("操作：${operation.label} / CH1").assertIsDisplayed()
+            val setup = operation == PanasonicLightingOperation.CHANNEL_CONFIRM
+            val timer = operation == PanasonicLightingOperation.SLEEP_30
+            val button = if (setup) "CH1の設定信号を送る" else "${operation.label}信号を送る"
+            compose.onNodeWithText(button).assertIsDisplayed()
+            assertEquals(listOf("classified", "acknowledgment"), events.toList())
+            assertEquals(0, remo.posts.size)
+            assertEquals(1, fixture.cards().size)
+            assertEquals(id, fixture.cards().single().messageID)
+            val remember = compose.onNodeWithTag("laya-lighting-remember-approval")
+            if (setup || timer) remember.assertDoesNotExist() else remember.assertIsOff()
+            if (rememberApproval) remember.performClick()
+            confirm.assertIsDisplayed().performClick()
+            compose.waitUntil(10_000) {
+                fixture.cards().singleOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.COMPLETED
+            }
+            val row = fixture.cards().single()
+            assertEquals(id, row.messageID)
+            assertEquals(INLINE_REMO_ACCEPTED_STATUS, row.remoteControlCardMetadata()?.status)
+            assertTrue(row.message.contains("Nature Remo") && row.message.contains("受け付けました"))
+            assertFalse(row.message.contains("未確認"))
+            assertTrue(row.message.contains(if (setup) "CH1のチャンネル設定" else operation.label))
+            assertEquals(signal, RemoSignal.parse(remo.posts.single().body))
+            assertEquals(listOf("classified", "acknowledgment", "result"), events.toList())
+
+            val openDetails = "inline-remote-control-details"
+            val detailsText = "inline-remote-control-detail-text"
+            val expectedDetail = when {
+                setup -> InlineRemoteControlRemoReceipt.CHANNEL_SETUP.applianceDetail
+                timer -> InlineRemoteControlRemoReceipt.TIMER_TOGGLE.applianceDetail
+                else -> InlineRemoteControlRemoReceipt.ACCEPTED.applianceDetail
+            }
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag(openDetails))
+            compose.onNodeWithTag(detailsText).assertDoesNotExist()
+            compose.onNodeWithTag(openDetails).performClick()
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag(detailsText))
+            compose.onNodeWithTag(detailsText).assertIsDisplayed().assertTextContains(expectedDetail, substring = true)
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag(openDetails))
+            compose.onNodeWithTag(openDetails).performClick()
+            compose.onNodeWithTag(detailsText).assertDoesNotExist()
+
+            val approvals = SparkLightingApprovalStore(context)
+            if (!rememberApproval) {
+                assertTrue(approvals.approvals().isEmpty())
+                return@use
+            }
+            val saved = approvals.approvals().single()
+            assertEquals("test-light", saved.deviceId)
+            assertEquals("test-${operation.name}", saved.actionId)
+            assertEquals("${operation.label} / CH1", saved.operationLabel)
+
+            events.clear()
+            send(request)
+            compose.waitUntil(10_000) {
+                fixture.cards().size == 2 && fixture.cards().last().remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.COMPLETED
+            }
+            confirm.assertDoesNotExist()
+            assertEquals(listOf("classified", "result"), events.toList())
+            assertEquals(listOf(signal, signal), remo.posts.map { RemoSignal.parse(it.body) })
+
+            assertTrue(approvals.revoke(saved))
+            send(request)
+            compose.waitUntil(10_000) { confirm.fetchSemanticsNodesOrEmpty() }
+            assertEquals(2, remo.posts.size)
+            compose.onNodeWithTag("laya-lighting-remember-approval").assertIsOff()
+            compose.onNodeWithText("取り消す").performClick()
+            awaitPhase(InlineRemoteControlPhase.CANCELLED)
+        }
+    }
+
+    @Test fun directCommandUpdatesOnePersistedCardAndRecompositionOrResumeNeverResends() {
+        val entered = CountDownLatch(1)
+        val release = fixture.release()
+        val first = AtomicBoolean(true)
+        fixture.respond = { _, prompt ->
+            if (first.compareAndSet(true, false)) {
+                entered.countDown()
+                withContext(NonCancellable) { release.await() }
+            }
+            fixture.plan(prompt, "書斎ライト")
+        }
+        show()
+        send("ラミィ、書斎ライトを消灯にして")
+        compose.waitUntil(5_000) { entered.count == 0L && fixture.cards().size == 1 }
+        val workingId = fixture.cards().single().messageID
+        assertEquals(InlineRemoteControlPhase.WORKING, fixture.cards().single().remoteControlCardMetadata()?.phase)
+        revealStatus("確認中")
+        release.complete(Unit)
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        revealStatus("送信処理済み")
+        assertEquals(workingId, fixture.cards().single().messageID)
+        val messages = fixture.messages()
+        assertEquals(fixture.originalMessages, messages.take(fixture.originalMessages.size))
+        assertEquals("ラミィ、書斎ライトを消灯にして", messages[messages.lastIndex - 1].message)
+        assertTrue(messages[messages.lastIndex - 1].isSendbyMe)
+        assertEquals(listOf(fixture.devices.first().actions.single().signal), fixture.signals.toList())
+        assertEquals(1, fixture.models.get())
+        assertEquals(3, fixture.modelCalls.get())
+        assertEquals(1, fixture.finishedModels.get())
+        assertEquals(1, fixture.replyCalls.get())
+        assertTrue(fixture.cards().single().message.contains("消灯の信号を"))
+        assertFalse(fixture.cards().single().message.contains("消灯しました"))
+        compose.onNodeWithTag("inline-remote-control-reply").assertIsDisplayed()
+        screenshotCompletedHome()
+        compose.onNodeWithTag(INPUT).performTextInput("下書き") // Force an ordinary Home recomposition.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(1, fixture.signals.size)
+        assertEquals(3, fixture.modelCalls.get())
+        assertEquals(workingId, fixture.cards().single().messageID)
+        assertEquals(1, fixture.replyCalls.get())
+        assertEquals(0, fixture.stateWrites.get())
+    }
+
+    @Test fun explanationQuotationHypothesisAndNegationOnlyReachTheNormalChatBoundary() {
+        show()
+        val texts = listOf("照明を消す方法を教えて", "「照明を消して」を英語に翻訳して",
+            "もし照明を消したらどうなる？", "照明を消さないで")
+        texts.forEachIndexed { index, text ->
+            send(text)
+            compose.waitUntil(3_000) { fixture.normalMessages.size == index + 1 }
+        }
+        assertEquals(texts, fixture.normalMessages.toList())
+        assertTrue(fixture.cards().isEmpty())
+        assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.stateWrites.get())
+    }
+
+    @Test fun knownSonyVolumeDownSendsOnceFromTheComposerWithoutAnyModelCalls() {
+        fixture.registerSonyTv(SonyTvOperation.VOLUME_UP, SonyTvOperation.VOLUME_DOWN)
+        val classifications = AtomicInteger()
+        fixture.configureLayaTest(
+            apiFactory = fixture::api,
+            trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = {
+                classifications.incrementAndGet()
+                LayaDecision.DEVICE_ACTION
+            }, transmitSnapshot = { InfraredTransmitSnapshot() }),
+            newModel = fixture.bindings.newModel,
+        )
+        fixture.enableResultSpeech()
+        show()
+        val request = "テレビの音量を下げて"
+        send(request)
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        revealStatus("送信処理済み")
+        compose.waitUntil(5_000) { fixture.spokenResults.size == 1 }
+
+        assertEquals(listOf(sonyTvSignal(SonyTvOperation.VOLUME_DOWN)), fixture.signals.toList())
+        assertEquals(1, fixture.messages().count { it.isSendbyMe && it.message == request })
+        assertTrue(fixture.cards().single().message.contains("音量ダウン"))
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, classifications.get())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.replyCalls.get())
+        assertEquals(0, fixture.finishedModels.get())
+        assertTrue(fixture.spokenResults.single().contains("音量ダウン"))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun naturalTvPowerOffRequiresConfirmationAndCancellationNeverSends() {
+        fixture.registerSonyTv(SonyTvOperation.POWER)
+        show()
+
+        val confirm = compose.onNodeWithText("電源を切り替える")
+        val warning = compose.onNode(hasAnyAncestor(isDialog()) and hasText("テレビがついている場合だけ", substring = true))
+        send("TVをオフにして")
+        compose.waitUntil(5_000) { confirm.fetchSemanticsNodesOrEmpty() }
+        warning.assertIsDisplayed()
+        assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get())
+        compose.onNodeWithText("取り消す").assertIsDisplayed().performClick()
+        awaitPhase(InlineRemoteControlPhase.CANCELLED)
+        confirm.assertDoesNotExist()
+        assertTrue(fixture.signals.isEmpty())
+
+        send("テレビをオフにして")
+        compose.waitUntil(5_000) { confirm.fetchSemanticsNodesOrEmpty() }
+        warning.assertIsDisplayed()
+        assertTrue(fixture.signals.isEmpty())
+        assertEquals(0, fixture.models.get())
+        confirm.assertIsDisplayed().performClick()
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        revealStatus("送信処理済み")
+
+        assertEquals(listOf(sonyTvSignal(SonyTvOperation.POWER)), fixture.signals.toList())
+        assertEquals(2, fixture.cards().size)
+        val result = fixture.cards().last().message
+        assertTrue(result.contains("電源"))
+        assertFalse(result.contains("オフにしました"))
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.replyCalls.get())
+    }
+
+    @Test fun naturalTvGuideCommandSendsTheGuideButtonWithoutCreatingAModel() {
+        fixture.registerSonyTv(SonyTvOperation.GUIDE)
+        show()
+        send("テレビの番組表を開いて")
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        revealStatus("送信処理済み")
+
+        assertEquals(listOf(sonyTvSignal(SonyTvOperation.GUIDE)), fixture.signals.toList())
+        assertTrue(fixture.cards().single().message.contains("番組表"))
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.replyCalls.get())
+    }
+
+    @Test fun unsupportedApplianceImperativeExplainsNoSendWithoutAClaimFromNormalChat() {
+        show()
+        send("書斎ライトを虹色にして")
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        revealStatus("送信なし")
+        assertTrue(fixture.cards().single().message.contains("実行していません"))
+        assertTrue(fixture.signals.isEmpty())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.replyCalls.get())
+    }
+
+    @Test fun timedLightingRequestReportsTheUnavailableSchedulerWithoutAnySendOrModel() {
+        show()
+        send("30分後に書斎ライトをオフにして")
+        awaitPhase(InlineRemoteControlPhase.FAILED)
+        revealStatus("予約なし")
+        assertTrue(fixture.cards().single().message.contains("予約していません"))
+        assertTrue(fixture.signals.isEmpty())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+    }
+
+    @Test fun lightingCountdownAndPoliteRemainingQueryUseTheSameDeadlineAfterBackgrounding() {
+        val alarmManager = checkNotNull(compose.activity.getSystemService(AlarmManager::class.java))
+        assumeTrue(alarmManager.canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val elapsed = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val epoch = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val scheduler = fixture.configureScheduledLightingTest(context, elapsed::get, epoch::get)
+        fixture.enableResultSpeech()
+        try {
+            show(); send("30分後に書斎ライトを消して")
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }
+            confirm.performClick()
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val original = scheduler.records().single()
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("scheduled-lighting-off-remaining").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("scheduled-lighting-off-remaining").assertTextContains("残り 30:00")
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            elapsed.addAndGet(20 * 60_000L + 15_000)
+            epoch.addAndGet(20 * 60_000L + 15_000)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("残り 09:45").fetchSemanticsNodes().isNotEmpty()
+            }
+            send("あと何分ですか")
+            compose.waitUntil(5000) { fixture.cards().size == 2 && fixture.cards().last().message.contains("残り9分45秒") }
+            assertEquals(original.id, fixture.cards().last().remoteControlCardMetadata()?.scheduledLightingOffId)
+            assertEquals(original, scheduler.records().single())
+            assertTrue(fixture.cards().last().message.contains("確認時刻"))
+            compose.waitUntil(5000) { fixture.spokenResults.size == 2 }
+            assertTrue(fixture.spokenResults.last().contains("残り9分45秒"))
+            assertFalse(fixture.spokenResults.last().contains("30分"))
+            compose.onNodeWithTag(LIST).performScrollToNode(hasText("残り 09:45"))
+            saveNativeScreenshot("home-lighting-remaining.png")
+            assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.replyCalls.get())
+        } finally {
+            compose.runOnUiThread { visible.value = false }
+            compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach { check(scheduler.cancel(it.id)) }
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun oneRecognizedTimedZentoUtteranceRegistersExactlyOneFullOnReservationWithoutInferenceOrSending() {
+        assumeTrue(checkNotNull(compose.activity.getSystemService(AlarmManager::class.java)).canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val elapsed = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val epoch = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        fixture.devices = listOf(fixture.devices.first().copy(name = "照明", actions = ScheduledLightingOperation.entries.map { op ->
+            IrRemoteAction("schedule-${op.name}", op.label, panasonicLightingSignal(op.signalOperation, 1, 38),
+                IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }))
+        val scheduler = fixture.configureScheduledLightingTest(context, elapsed::get, epoch::get)
+        fixture.enableResultSpeech()
+        val recognized = ChatLiveSpeechTranscript().finish(listOf("2分後に照明を全頭にして。"))!!
+        try {
+            show(); send(recognized)
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }; confirm.performClick()
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val record = scheduler.records().single()
+            assertEquals(ScheduledLightingOperation.FULL_ON, record.operation)
+            val saved = org.json.JSONObject(context.noBackupFilesDir.resolve("scheduled-lighting-off.json").readText())
+                .getJSONArray("records").getJSONObject(0)
+            assertEquals("schedule-FULL_ON", saved.getString("actionId"))
+            assertEquals(epoch.get() + 120_000L, record.triggerAtEpochMs)
+            assertEquals(120_000L, scheduler.remaining(record))
+            assertEquals(1, fixture.messages().count { it.isSendbyMe && it.message == recognized })
+            assertEquals(1, fixture.cards().size)
+            assertEquals(record.id, fixture.cards().single().remoteControlCardMetadata()?.scheduledLightingOffId)
+            compose.waitUntil(5000) { fixture.spokenResults.size == 1 }
+            assertTrue(fixture.spokenResults.single().contains("全灯"))
+            compose.onNodeWithTag(LIST).performScrollToNode(hasText("照明の全灯予約"))
+            compose.onNodeWithText("照明の全灯予約").assertIsDisplayed()
+            compose.onNodeWithText("残り 02:00").assertIsDisplayed()
+            saveNativeScreenshot("home-single-timed-zento-full-on.png")
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag("scheduled-lighting-off-cancel"))
+            compose.onNodeWithTag("scheduled-lighting-off-cancel").performClick()
+            compose.waitUntil(5000) { scheduler.records().single().status == ScheduledLightingOffStatus.CANCELLED }
+            assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.replyCalls.get())
+        } finally {
+            compose.runOnUiThread { visible.value = false }; compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach { check(scheduler.cancel(it.id)) }
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun aBareNineRegistersTheNextClockOccurrenceAndAnExplicitTomorrowAlsoCancelsWithoutInference() {
+        assumeTrue(checkNotNull(compose.activity.getSystemService(AlarmManager::class.java)).canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val elapsed = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val epoch = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.Instant.ofEpochMilli(epoch.get()).atZone(zone)
+        val expected = listOf(now.toLocalDate(), now.toLocalDate().plusDays(1)).flatMap { day ->
+            listOf(9, 21).map { hour -> day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli() }
+        }.filter { it > epoch.get() }.minOrNull()!!
+        fixture.devices = listOf(fixture.devices.first().copy(name = "照明", actions = ScheduledLightingOperation.entries.map { op ->
+            IrRemoteAction("schedule-${op.name}", op.label, panasonicLightingSignal(op.signalOperation, 1, 38),
+                IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }))
+        val scheduler = fixture.configureScheduledLightingTest(context, elapsed::get, epoch::get)
+        fixture.enableResultSpeech()
+        try {
+            show(); send("9時に照明を点灯にして。")
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }; confirm.performClick()
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val on = scheduler.records().single()
+            assertTrue(on.absolute); assertEquals(expected, on.triggerAtEpochMs)
+            assertEquals(ScheduledLightingOperation.ON, on.operation)
+            assertTrue(fixture.cards().single().message.contains(android.text.format.DateFormat.format("M/d HH:mm", expected)))
+            val left = chatTimerCountdown(expected - epoch.get())
+            compose.waitUntil(5000) { compose.onAllNodesWithText("残り $left").fetchSemanticsNodes().isNotEmpty() }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            epoch.addAndGet(minOf(10 * 60_000L, (expected - epoch.get()) / 2))
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            val adjusted = chatTimerCountdown(expected - epoch.get())
+            compose.waitUntil(5000) { compose.onAllNodesWithText("残り $adjusted").fetchSemanticsNodes().isNotEmpty() }
+            saveNativeScreenshot("home-clock-lighting-reservation.png")
+            send("照明の点灯予約を止めて")
+            compose.waitUntil(5000) { fixture.cards().size == 2 && fixture.cards().last().message.contains("取り消しました") && scheduler.records().single().status == ScheduledLightingOffStatus.CANCELLED }
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            send("明日の午前9時7分に照明を全灯にして")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }; confirm.performClick()
+            compose.waitUntil(5000) { scheduler.records().size == 2 && fixture.cards().size == 3 && fixture.cards().last().message.contains("予約しました") }
+            val full = scheduler.records().single { it.operation == ScheduledLightingOperation.FULL_ON }
+            val tomorrow = now.toLocalDate().plusDays(1).atTime(9, 7).atZone(zone).toInstant().toEpochMilli()
+            assertTrue(full.absolute); assertEquals(tomorrow, full.triggerAtEpochMs)
+            send("照明予約を全部止めて")
+            compose.waitUntil(5000) { fixture.cards().size == 4 && scheduler.records().all { it.status == ScheduledLightingOffStatus.CANCELLED } }
+            assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.replyCalls.get())
+        } finally {
+            compose.runOnUiThread { visible.value = false }; compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach { check(scheduler.cancel(it.id)) }
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun chatCancellationStopsTheRequestedLightingReservationsWithoutInferenceOrStoppingANormalTimer() {
+        assumeTrue(checkNotNull(compose.activity.getSystemService(AlarmManager::class.java)).canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val elapsed = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val epoch = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        fixture.devices = listOf(fixture.devices.first().copy(name = "照明", actions = ScheduledLightingOperation.entries.map { op ->
+            IrRemoteAction("schedule-${op.name}", op.label, panasonicLightingSignal(op.signalOperation, 1, 38),
+                IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }))
+        val scheduler = fixture.configureScheduledLightingTest(context, elapsed::get, epoch::get)
+        val timers = ChatTimers(context, object : ChatTimerAlarms {
+            override fun allowed() = true
+            override fun register(record: ChatTimerRecord) = Unit
+            override fun cancel(id: String) = Unit
+        }, object : ChatTimerNotifications {
+            override fun allowed() = true
+            override fun show(record: ChatTimerRecord, audible: Boolean) = error("Not due")
+            override fun dismiss(id: String) = Unit
+            override fun active(id: String) = false
+        }, elapsed::get, epoch::get, { 1 }, context.cacheDir.resolve("normal-timer"))
+        val normalId = timers.start(40 * 60_000L).timerId!!
+        fixture.configureChatTimers(timers)
+        fixture.enableResultSpeech()
+        try {
+            show(); send("10分後に照明を点灯にして")
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }; confirm.performClick()
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val on = scheduler.records().single()
+            val device = fixture.bindings.apiFactory { false }.catalog().devices.single()
+            val action = device.actions.single { isScheduledLightingAction(device, it, ScheduledLightingOperation.OFF) }
+            val off = scheduler.schedule(scheduler.prepare(30, device.id, action.id, device.revision).getOrThrow()).getOrThrow()
+            send("照明の点灯予約を止めて")
+            compose.waitUntil(5000) { fixture.cards().size == 2 && fixture.cards().last().message.contains("点灯予約1件を取り消しました") }
+            assertTrue(fixture.cards().last().remoteControlCardMetadata()!!.lightingCancellation)
+            assertEquals(ScheduledLightingOffStatus.CANCELLED, scheduler.records().single { it.id == on.id }.status)
+            assertEquals(ScheduledLightingOffStatus.SCHEDULED, scheduler.records().single { it.id == off.id }.status)
+            compose.waitUntil(5000) { compose.onAllNodesWithText("予約を取り消しました").fetchSemanticsNodes().size >= 2 }
+            compose.onAllNodesWithTag("scheduled-lighting-off-remaining").assertCountEquals(0)
+            compose.waitUntil(5000) { fixture.spokenResults.size == 2 }
+            assertTrue(fixture.spokenResults.last().contains("点灯予約1件を取り消しました"))
+            compose.onNodeWithText("家電操作").assertDoesNotExist()
+            compose.onNodeWithTag(LIST).performScrollToNode(hasText("予約を取り消しました"))
+            saveNativeScreenshot("home-reservation-chat-cancel.png")
+            send("照明予約を止めて")
+            compose.waitUntil(5000) { fixture.cards().size == 3 && fixture.cards().last().message.contains("消灯予約1件を取り消しました") }
+            assertTrue(scheduler.records().all { it.status == ScheduledLightingOffStatus.CANCELLED })
+            assertEquals(ChatTimerStatus.RUNNING, timers.records().single { it.id == normalId }.status)
+            elapsed.addAndGet(31 * 60_000L)
+            scheduler.dispatch(on.id); scheduler.dispatch(off.id)
+            assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.replyCalls.get())
+        } finally {
+            compose.runOnUiThread { visible.value = false }; compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach { check(scheduler.cancel(it.id)) }
+            timers.stop(all = true)
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun reportedTenMinuteLightingOnRegistersCountsAndCancelsWithoutInferenceOrImmediateSend() {
+        val alarmManager = checkNotNull(compose.activity.getSystemService(AlarmManager::class.java))
+        assumeTrue(alarmManager.canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val elapsed = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val epoch = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        fixture.devices = listOf(fixture.devices.first().copy(name = "照明", actions = ScheduledLightingOperation.entries.map { op ->
+            IrRemoteAction("schedule-${op.name}", op.label, panasonicLightingSignal(op.signalOperation, 1, 38),
+                IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        }))
+        val scheduler = fixture.configureScheduledLightingTest(context, elapsed::get, epoch::get)
+        fixture.enableResultSpeech()
+        try {
+            show(); send("10分後に照明を点灯にして")
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5000) { confirm.fetchSemanticsNodesOrEmpty() }
+            assertTrue(scheduler.records().isEmpty()); assertTrue(fixture.signals.isEmpty())
+            confirm.performClick()
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val record = scheduler.records().single()
+            assertEquals(ScheduledLightingOperation.ON, record.operation)
+            assertEquals(ScheduledLightingOffStatus.SCHEDULED, record.status)
+            assertTrue(fixture.cards().single().message.contains("の点灯を"))
+            compose.waitUntil(5000) { compose.onAllNodesWithText("残り 10:00").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("照明の点灯予約").assertIsDisplayed()
+            compose.onNodeWithText("照明の消灯予約").assertDoesNotExist()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            elapsed.addAndGet(135_000L); epoch.addAndGet(135_000L)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5000) { compose.onAllNodesWithText("残り 07:45").fetchSemanticsNodes().isNotEmpty() }
+            send("点灯まであと何分ですか")
+            compose.waitUntil(5000) { fixture.cards().size == 2 && fixture.cards().last().message.contains("点灯まで、残り7分45秒") }
+            assertEquals(record.id, fixture.cards().last().remoteControlCardMetadata()?.scheduledLightingOffId)
+            compose.waitUntil(5000) { fixture.spokenResults.size == 2 }
+            assertTrue(fixture.spokenResults.last().contains("点灯まで、残り7分45秒"))
+            compose.onNodeWithTag(LIST).performScrollToNode(hasText("残り 07:45"))
+            saveNativeScreenshot("home-scheduled-lighting-on.png")
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag("scheduled-lighting-off-cancel"))
+            compose.onAllNodesWithTag("scheduled-lighting-off-cancel")[0].performClick()
+            compose.waitUntil(5000) { scheduler.records().single().status == ScheduledLightingOffStatus.CANCELLED }
+            assertTrue(fixture.signals.isEmpty()); assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get()); assertEquals(0, fixture.replyCalls.get())
+        } finally {
+            compose.runOnUiThread { visible.value = false }
+            compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach { check(scheduler.cancel(it.id)) }
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun timedLightingRequestRegistersAndCancelsWithoutSending() {
+        val alarmManager = checkNotNull(compose.activity.getSystemService(AlarmManager::class.java))
+        assumeTrue("This device must grant exact alarm access to exercise reservation registration.",
+            alarmManager.canScheduleExactAlarms())
+        val context = IsolatedHomeContext(compose.activity)
+        val scheduler = fixture.configureScheduledLightingTest(context)
+        fixture.enableResultSpeech()
+        try {
+            show()
+            val request = "1440分後に書斎ライトを消して"
+            send(request)
+            val confirm = compose.onNodeWithTag("remote-chat-permission-confirm")
+            compose.waitUntil(5_000) { confirm.fetchSemanticsNodesOrEmpty() }
+            assertTrue(scheduler.records().isEmpty())
+            assertTrue(fixture.signals.isEmpty())
+            confirm.assertIsDisplayed().performClick()
+
+            awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            val row = fixture.cards().single()
+            val record = scheduler.records().single()
+            assertEquals(record.id, row.remoteControlCardMetadata()?.scheduledLightingOffId)
+            assertEquals(ScheduledLightingOffStatus.SCHEDULED, record.status)
+            assertEquals("書斎ライト", record.deviceName)
+            assertTrue(record.triggerAtEpochMs > System.currentTimeMillis() + 23 * 3_600_000L)
+            assertEquals(1, fixture.messages().count { it.isSendbyMe && it.message == request })
+            assertTrue(fixture.signals.isEmpty())
+            compose.waitUntil(5_000) { fixture.spokenResults.size == 1 }
+            assertTrue(fixture.spokenResults.single().contains("予約しました"))
+
+            val cancelTag = "scheduled-lighting-off-cancel"
+            val cancel = compose.onNodeWithTag(cancelTag)
+            compose.waitUntil(5_000) { cancel.fetchSemanticsNodesOrEmpty() }
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag(cancelTag))
+            compose.onNodeWithText("予約済み").assertIsDisplayed()
+            cancel.assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { scheduler.records().single().status == ScheduledLightingOffStatus.CANCELLED }
+            compose.waitUntil(5_000) {
+                compose.onNodeWithText("予約を取り消しました").fetchSemanticsNodesOrEmpty()
+            }
+            compose.onNodeWithText("予約を取り消しました").assertIsDisplayed()
+            cancel.assertDoesNotExist()
+            assertEquals(row.messageID, fixture.cards().single().messageID)
+            assertTrue(fixture.signals.isEmpty())
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(1, fixture.spokenResults.size)
+        } finally {
+            compose.runOnUiThread { visible.value = false }
+            compose.waitForIdle()
+            scheduler.records().filter { it.status == ScheduledLightingOffStatus.SCHEDULED }.forEach {
+                check(scheduler.cancel(it.id))
+            }
+            context.deleteOwnedState()
+        }
+    }
+
+    @Test fun cancelRejectsALatePlanAndKeepsTheSameNeutralHistoryRow() {
+        val entered = CountDownLatch(1)
+        val release = fixture.release()
+        fixture.respond = { _, prompt ->
+            entered.countDown()
+            withContext(NonCancellable) { release.await() }
+            fixture.plan(prompt, "書斎ライト")
+        }
+        show()
+        send("書斎ライトを消して")
+        compose.waitUntil(5_000) { entered.count == 0L && fixture.cards().size == 1 }
+        val id = fixture.cards().single().messageID
+        compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag(CANCEL))
+        compose.onNodeWithTag(CANCEL).assertIsDisplayed().performClick()
+        revealStatus("中止・送信なし")
+        assertTrue(fixture.signals.isEmpty())
+        release.complete(Unit)
+        awaitPhase(InlineRemoteControlPhase.CANCELLED)
+        compose.waitUntil(5_000) { fixture.finishedModels.get() == 1 && !RemoteControlChatModelLease.busy.value }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(id, fixture.cards().single().messageID)
+        assertEquals(1, fixture.models.get())
+        assertEquals(1, fixture.modelCalls.get())
+        assertEquals(0, fixture.signals.size)
+        assertEquals(0, fixture.stateWrites.get())
+    }
+
+    @Test fun typedClarificationContinuesOnlyThePendingOperationAndSendsToTheNamedBedroom() {
+        fixture.respond = { request, prompt ->
+            if (request == 1) JSONObject().put("question", "書斎ライトと寝室照明のどちらですか？").toString()
+            else fixture.plan(prompt, "寝室照明")
+        }
+        show()
+        send("照明を消して")
+        awaitPhase(InlineRemoteControlPhase.QUESTION)
+        revealStatus("確認が必要・送信なし")
+        assertTrue(fixture.signals.isEmpty())
+        send("寝室")
+        compose.waitUntil(5_000) { fixture.cards().size == 2 &&
+            fixture.cards().last().remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.COMPLETED }
+        revealStatus("送信処理済み")
+        val cards = fixture.cards()
+        assertEquals(InlineRemoteControlPhase.QUESTION, cards.first().remoteControlCardMetadata()?.phase)
+        assertEquals(listOf(fixture.devices[1].actions.single().signal), fixture.signals.toList())
+        assertEquals(listOf("照明を消して", "寝室"), fixture.messages().drop(fixture.originalMessages.size)
+            .filter { it.isSendbyMe }.map { it.message })
+        assertEquals(2, fixture.models.get())
+        assertEquals(4, fixture.modelCalls.get())
+        assertTrue(fixture.normalMessages.isEmpty())
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertEquals(1, fixture.signals.size)
+        assertEquals(0, fixture.stateWrites.get())
+    }
+
+    @Test
+    fun explicitWebSearchAndSearchModeNeverDispatchAnApplianceCommand() {
+        val queries = CopyOnWriteArrayList<String>()
+        val gate = CompletableDeferred<Unit>()
+        val bindings = WebSearchHomeBindings(
+            search = { request ->
+                queries.add(request.query)
+                gate.await()
+                WebSearchSnapshot(request.query, listOf(WebSearchHit("資料", "https://example.org/reference", "説明文")))
+            },
+            pageReader = WebSearchPageReader { _, _ -> error("Cancelled query must not read a page") },
+        )
+        show(webSearchBindings = bindings)
+        val explicit = "照明を消してについてネットで調べて"
+        send(explicit)
+        compose.waitUntil(5_000) { queries.size == 1 }
+        compose.onNodeWithTag("web-search-cancel").performClick()
+        compose.onNodeWithTag(INPUT).assertTextContains(explicit)
+        compose.onNodeWithTag("chat-web-search-toggle").performClick()
+        send("照明を消して")
+        compose.waitUntil(5_000) { queries.size == 2 }
+        compose.onNodeWithTag("web-search-cancel").performClick()
+        compose.onNodeWithTag(INPUT).assertTextContains("照明を消して")
+        assertEquals(listOf("照明を消して", "照明を消して"), queries.toList())
+        assertTrue(fixture.signals.isEmpty())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(fixture.originalMessages, fixture.messages())
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel() {
+        fixture.configureServerSearch()
+        val queries = CopyOnWriteArrayList<String>()
+        val gate = CompletableDeferred<Unit>()
+        show(webSearchBindings = WebSearchHomeBindings(
+            search = { request ->
+                queries.add(request.query)
+                gate.await()
+                WebSearchSnapshot(request.query, listOf(WebSearchHit("資料", "https://example.org/reference", "説明文")))
+            },
+            pageReader = WebSearchPageReader { _, _ -> error("Cancelled search must not extract") },
+        ))
+        compose.waitUntil(5_000) { fixture.viewModel.selectedModel.value == "shared-search-fixture" && enabled(INPUT) }
+        compose.onNodeWithTag("chat-web-search-toggle").assertIsEnabled()
+        val explicit = "鶴岡の名産をネットで調べて"
+        send(explicit)
+        compose.waitUntil(5_000) { queries.size == 1 }
+        compose.onNodeWithTag("web-search-cancel").performClick()
+        compose.onNodeWithTag(INPUT).assertTextContains(explicit)
+        compose.onNodeWithTag("chat-web-search-toggle").performClick()
+        send("照明の操作方法")
+        compose.waitUntil(5_000) { queries.size == 2 }
+        compose.onNodeWithTag("web-search-cancel").performClick()
+        compose.onNodeWithTag(INPUT).assertTextContains("照明の操作方法")
+        assertEquals(listOf("鶴岡の名産", "照明の操作方法"), queries.toList())
+        assertTrue(fixture.signals.isEmpty())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(fixture.originalMessages, fixture.messages())
+        gate.complete(Unit)
+    }
+
+    @Test fun calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val image = createCalendarComposerTestImage(context)
+        try {
+            show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
+            compose.onNode(hasContentDescription("Tools")).performClick()
+            compose.onNodeWithText("画像を添付").performClick()
+            send("カレンダーに予定して下さい。")
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("calendar-start-date").assertTextContains("2026-12-19")
+            compose.onNodeWithTag("calendar-start-time").assertTextContains("09:30")
+            compose.onNodeWithTag("calendar-end-time").assertTextContains("10:30")
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            saveNativeScreenshot("home-calendar-schedule-wording.png")
+            compose.onNodeWithText("キャンセル").performClick()
+            compose.waitUntil(5_000) {
+                fixture.messages().any { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+            }
+            assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
+        } finally { context.contentResolver.delete(image, null, null) }
+    }
+
+    @Test fun travelTimeTextOpensRegistrationBeforeTheSelectedServerModel() {
+        fixture.configureServerSearch()
+        show()
+        val today = LocalDate.now()
+        val date = YearMonth.from(today).atDay(19).let { if (it < today) it.plusMonths(1) else it }
+        send("8時45分から9時30分まで移動時間を入れてください。19日。")
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("calendar-title").assertTextContains("移動時間")
+        compose.onNodeWithTag("calendar-start-date").assertTextContains(date.toString())
+        compose.onNodeWithTag("calendar-start-time").assertTextContains("08:45")
+        compose.onNodeWithTag("calendar-end-time").assertTextContains("09:30")
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+        assertTrue(fixture.signals.isEmpty())
+        saveNativeScreenshot("home-calendar-travel-time-text.png")
+        compose.onNodeWithText("キャンセル").performClick()
+        compose.waitForIdle()
+        assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
+    }
+
+    @Test fun calendarDateQuestionsReadTheSavedAppointmentWithoutCallingTheNormalModel() {
+        verifyCalendarDateQuestions(speechEnabled = false)
+    }
+
+    @Test fun calendarRegistrationSpeaksTheVerifiedReceiptOnlyOnce() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        val image = createCalendarComposerTestImage(context)
+        try {
+            fixture.enableResultSpeech()
+            show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
+            compose.onNode(hasContentDescription("Tools")).performClick()
+            compose.onNodeWithText("画像を添付").performClick()
+            send("カレンダーに予定して下さい。")
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { enabled("calendar-save") }
+            assertTrue(fixture.spokenResults.isEmpty())
+            compose.onNodeWithTag("calendar-save").performClick()
+            compose.waitUntil(10_000) { fixture.spokenResults.size == 1 }
+            assertTrue(fixture.spokenResults.single().startsWith("グーグルカレンダーに予定を保存したよ。"))
+            assertTrue(fixture.spokenResults.single().contains("9時30分から10時30分まで、診察"))
+            assertTrue(fixture.spokenResults.single().contains("19階の総合受付"))
+            compose.onNodeWithText("閉じる").performClick()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(1, fixture.spokenResults.size)
+        } finally {
+            context.contentResolver.delete(image, null, null)
+            sandbox.close()
+        }
+    }
+
+    @Test fun calendarDateQuestionsSpeakOnceAndDoNotReplayAfterRecompositionOrResume() {
+        verifyCalendarDateQuestions(speechEnabled = true)
+    }
+
+    private fun verifyCalendarDateQuestions(speechEnabled: Boolean) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        val today = LocalDate.now()
+        val date = YearMonth.from(today).atDay(19).let { if (it < today) it.plusMonths(1) else it }
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        try {
+            runBlocking {
+                sandbox.store.save(sandbox.id, CalendarAppointmentDraft("登録済みの診察（照会テスト）", date.toString(), "09:30", date.toString(), "10:30",
+                    ZoneId.systemDefault().id, "テスト医院", "受付場所: 19階総合受付").event())
+            }
+            fixture.enableResultSpeech(speechEnabled)
+            show()
+            for ((index, prompt) in listOf("${date.monthValue}月19日の予定を教えて。", "19日の予定を教えて。").withIndex()) {
+                val previous = fixture.messages().size
+                send(prompt)
+                compose.waitUntil(15_000) {
+                    fixture.messages().drop(previous).any { !it.isSendbyMe && it.message.contains("09:30〜10:30　登録済みの診察（照会テスト）") }
+                }
+                val reply = fixture.messages().last { !it.isSendbyMe }.message
+                assertTrue(reply.contains("${date.year}年${date.monthValue}月19日"))
+                assertTrue(reply.contains("受付場所: 19階総合受付"))
+                assertFalse(reply.contains("アクセスする権限がありません"))
+                if (speechEnabled) {
+                    compose.waitUntil(5_000) { fixture.spokenResults.size == index + 1 }
+                    assertTrue(fixture.spokenResults.last().contains("9時30分から10時30分まで、登録済みの診察（照会テスト）"))
+                    assertTrue(fixture.spokenResults.last().contains("受付場所は、19階の総合受付"))
+                    assertFalse(fixture.spokenResults.last().contains("Asia/Tokyo"))
+                } else assertTrue(fixture.spokenResults.isEmpty())
+            }
+            val speechBeforeResume = fixture.spokenResults.toList()
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(speechBeforeResume, fixture.spokenResults.toList())
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            compose.onNodeWithTag(LIST).performScrollToIndex(fixture.messages().lastIndex)
+            saveNativeScreenshot("home-calendar-read-result.png")
+        } finally { sandbox.close() }
+    }
+
+    @Test fun phoneLevelQuestionUsesThePhysicalSensorWithoutCallingAnyChatModel() {
+        fixture.enableResultSpeech()
+        show()
+        send("今スマホは水平？")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("device-motion-status").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { fixture.messages().any { it.modelName == "端末の加速度センサー" && it.message.contains("測定日時") } }
+        val result = fixture.messages().single { it.modelName == "端末の加速度センサー" }
+        assertTrue(result.message.contains("実測"))
+        assertTrue(result.message.contains("サンプル"))
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.models.get())
+        compose.waitUntil(5_000) { fixture.spokenResults.size == 1 }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun phoneLevelGuideStopButtonEndsThePhysicalMeasurementWithoutInference() {
+        show()
+        send("水平になるまで教えて")
+        compose.onNodeWithTag("device-motion-stop").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == "端末の加速度センサー" && it.message.contains("停止しました") } }
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+    }
+
+    @Test fun continuousLevelMeterRepeatsBeyondThirtySecondsSupportsSettingsAndReleasesScreenOnStop() {
+        fixture.enableResultSpeech()
+        show()
+        val before = anyHomeWindowKeepsScreenOn()
+        send("水平器モードを開始して")
+        val startedAt = SystemClock.elapsedRealtime()
+        compose.onNodeWithTag("device-motion-status").assertTextContains("測定中", substring = true)
+        compose.waitUntil(5_000) { anyHomeWindowKeepsScreenOn() }
+        compose.waitUntil(40_000) { SystemClock.elapsedRealtime() - startedAt >= 31_000 }
+        assertTrue(fixture.spokenResults.isNotEmpty())
+        compose.onNodeWithTag("device-motion-stop").assertIsDisplayed()
+        assertTrue(fixture.messages().none { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("測定日時") })
+        compose.onNodeWithTag("device-motion-interval-3").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("device-motion-tolerance-0.5").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("device-motion-interval-3").assertIsSelected()
+        compose.onNodeWithTag("device-motion-angles").assertIsDisplayed()
+        saveNativeScreenshot("home-continuous-level-meter.png")
+        compose.onNodeWithTag("device-motion-stop").performClick()
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("停止しました") } }
+        val result = fixture.messages().single { it.modelName == DEVICE_MOTION_MODEL_NAME }
+        assertTrue(result.message.contains("実測"))
+        assertTrue(result.message.contains("音声間隔3秒"))
+        assertTrue(result.message.contains("目安0.5°以内"))
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertEquals(before, anyHomeWindowKeepsScreenOn())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.models.get())
+    }
+
+    @Test fun continuousLevelMeterStopsOnBackgroundWithoutReplayingOrRestartingOnResume() {
+        fixture.enableResultSpeech()
+        show()
+        send("水平器モードを開始して")
+        compose.waitUntil(8_000) { fixture.spokenResults.isNotEmpty() }
+        val count = fixture.spokenResults.size
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("画面を離れた") } }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertEquals(count, fixture.spokenResults.size)
+        assertTrue(fixture.normalMessages.isEmpty())
+    }
+
+    private fun anyHomeWindowKeepsScreenOn(): Boolean {
+        fun keepsOn(view: android.view.View): Boolean = view.keepScreenOn ||
+            (view is android.view.ViewGroup && (0 until view.childCount).any { keepsOn(view.getChildAt(it)) })
+        var result = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            result = android.view.inspector.WindowInspector.getGlobalWindowViews().any(::keepsOn)
+        }
+        return result
+    }
+
+    private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
+        activityResultRegistryOwner: ActivityResultRegistryOwner? = null) {
+        compose.setContent {
+            MaterialTheme {
+                val snackbar = remember { SnackbarHostState() }
+                if (visible.value) CompositionLocalProvider(
+                    LocalContext provides (fixture.homeContext ?: compose.activity),
+                    LocalAppSnackbarHostState provides snackbar,
+                    LocalRemoteControlHomeBindings provides fixture.bindings,
+                    LocalWebSearchHomeBindings provides webSearchBindings,
+                    LocalActivityResultRegistryOwner provides (activityResultRegistryOwner ?: compose.activity),
+                ) {
+                    val nav = rememberNavController()
+                    LaunchedEffect(nav) {
+                        nav.currentBackStackEntryFlow.collect { visitedRoutes.add(it.destination.route.orEmpty()) }
+                    }
+                    NavHost(navController = nav, startDestination = if (startAtRoot) Routes.CHAT_ROOT else Routes.chat(fixture.chatId)) {
+                        composable(Routes.CHAT_ROOT) { Home(nav, fixture.viewModel) }
+                        composable(Routes.CHAT_WITH_ID_ROUTE,
+                            arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) { type = NavType.IntType })) { entry ->
+                            Home(nav, fixture.viewModel, entry.arguments?.getInt(Routes.CHAT_ID_ARG_ROUTE))
+                        }
+                    }
+                } else Text("fixture closed")
+            }
+        }
+        compose.waitUntil(5_000) { compose.onNodeWithTag(INPUT).fetchSemanticsNodesOrEmpty() }
+    }
+
+    private fun send(text: String) {
+        compose.waitUntil(5_000) { enabled(INPUT) }
+        compose.onNodeWithTag(INPUT).performTextClearance()
+        compose.onNodeWithTag(INPUT).performTextInput(text)
+        compose.waitUntil(5_000) { enabled(SEND) }
+        compose.onNodeWithTag(SEND).assertIsEnabled().performClick()
+    }
+
+    private fun awaitPhase(phase: InlineRemoteControlPhase, timeoutMs: Long = 5_000) {
+        compose.waitUntil(timeoutMs) { fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == phase && enabled(INPUT) }
+    }
+
+    private fun enabled(tag: String): Boolean = runCatching {
+        !compose.onNodeWithTag(tag).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled)
+    }.getOrDefault(false)
+
+    private fun ordinaryGenerationFinished(): Boolean = runCatching {
+        val node = compose.onNodeWithTag(SEND).fetchSemanticsNode().config
+        node.contains(SemanticsProperties.ContentDescription) &&
+            "Send Button" in node[SemanticsProperties.ContentDescription] &&
+            !RemoteControlChatModelLease.normalDraining.value
+    }.getOrDefault(false)
+
+    private fun revealStatus(value: String) {
+        val matcher = hasTestTag(STATUS) and hasText(value)
+        compose.onNodeWithTag(LIST).performScrollToNode(matcher)
+        compose.onNode(matcher).assertIsDisplayed()
+    }
+
+    /** Full window, including the app header/composer; no cropped Compose popup coordinates. */
+    private fun screenshotCompletedHome() {
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        revealStatus("送信処理済み")
+        compose.onNodeWithTag(INPUT).assertIsDisplayed()
+        saveNativeScreenshot("home-remote-control-result.png")
+    }
+
+    private fun saveNativeScreenshot(name: String) {
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val drawn = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { drawn.countDown() }
+            }
+        }
+        assertTrue("Homeの操作結果が描画されません。", drawn.await(2, TimeUnit.SECONDS))
+        SystemClock.sleep(120)
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(instrumentation.targetContext.getExternalFilesDir(null), name)
+                .outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.fetchSemanticsNodesOrEmpty(): Boolean =
+        runCatching { fetchSemanticsNode(); true }.getOrDefault(false)
+
+    private class Fixture(val homeContext: Context? = null, seedHistory: Boolean = true, holdCreatedChats: Boolean = false) {
+        private val context = homeContext ?: InstrumentationRegistry.getInstrumentation().targetContext
+        private val settings = SettingsPreferences(context)
+        private val previous = runBlocking { SettingsSnapshot(settings) }
+        private val chats = Room.inMemoryDatabaseBuilder(context, ChatDatabase::class.java).build()
+        val pendingCreatedChat = CompletableDeferred<Int>()
+        val finishChatCreation = CompletableDeferred<Unit>()
+        val createdChats = AtomicInteger()
+        private val app = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val viewModels = ViewModelStore()
+        var chatId: Int = 0
+            private set
+        lateinit var originalMessages: List<Message>
+            private set
+        val viewModel: OllamaViewModel
+        val signals = CopyOnWriteArrayList<RemoSignal>()
+        @Volatile var onTransmit: (RemoSignal) -> Unit = {}
+        val normalMessages = CopyOnWriteArrayList<String>()
+        val spokenResults = CopyOnWriteArrayList<String>()
+        val models = AtomicInteger()
+        val modelCalls = AtomicInteger()
+        val replyCalls = AtomicInteger()
+        val finishedModels = AtomicInteger()
+        val stateWrites = AtomicInteger()
+        val releases = mutableListOf<CompletableDeferred<Unit>>()
+        var devices = listOf("書斎ライト", "寝室照明").mapIndexed { index, name ->
+            IrRemoteDevice(UUID.randomUUID().toString(), name, "照明", listOf(IrRemoteAction(
+                UUID.randomUUID().toString(), "消灯", panasonicLightingSignal(PanasonicLightingOperation.OFF, index + 1, 38),
+                IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)), RemoteModel.PANASONIC_HK9488.id)
+        }
+        private val coordinator = RemoteControlCoordinator()
+        var respond: suspend (Int, String) -> String = { _, prompt -> plan(prompt, "書斎ライト") }
+        var bindings = RemoteControlHomeBindings(apiFactory = ::api, newModel = {
+            val request = models.incrementAndGet()
+            object : RemoteControlChatModel {
+                override suspend fun generate(plan: String): String { modelCalls.incrementAndGet(); return respond(request, plan) }
+                override suspend fun generateReply(prompt: String): String {
+                    replyCalls.incrementAndGet()
+                    assertTrue(signals.isNotEmpty())
+                    return "{\"reply_index\":1}"
+                }
+                override suspend fun finishSession() { finishedModels.incrementAndGet() }
+            }
+        }, onNormalChat = { normalMessages.add(it) })
+            private set
+        private var restoreNpuSettings: (suspend () -> Unit)? = null
+
+        init {
+            runBlocking {
+                settings.saveInferenceTarget(InferenceTarget.LOCAL)
+                settings.setTtsEnabled(false)
+                settings.setCharacterAnimationEnabled(false)
+                // Nonexistent fixture paths enable only the composer's availability check. The
+                // injected model is the sole generation boundary and never reads these files.
+                settings.saveLocalBaseModelInfo("home-fixture-base", "/nonexistent/home-fixture-base.litertlm")
+                settings.saveLocalGenericModelInfo("home-fixture-generic", "/nonexistent/home-fixture-generic.litertlm")
+                chatId = chats.chatDao().insertChat(Chat(title = "Home fixture", titleSource = TitleSource.MANUAL)).toInt()
+                if (seedHistory) {
+                    chats.messageDao().insertMessage(Message(chatId = chatId, message = "前の会話です", isSendbyMe = true))
+                    chats.messageDao().insertMessage(Message(chatId = chatId, message = "会話の履歴を保持します", isSendbyMe = false))
+                }
+                originalMessages = chats.messageDao().getAllMessages(chatId).first()
+            }
+            val chatDao = if (!holdCreatedChats) chats.chatDao() else object : ChatDao by chats.chatDao() {
+                override suspend fun insertChat(chat: Chat): Long {
+                    val id = chats.chatDao().insertChat(chat)
+                    createdChats.incrementAndGet()
+                    pendingCreatedChat.complete(id.toInt())
+                    finishChatCreation.await()
+                    return id
+                }
+            }
+            viewModel = OllamaViewModel(ChatRepository(chats.messageDao(), chatDao),
+                ModelPreferenceRepository(app.modelPreferenceDao()), settings, null,
+                MutableStateFlow("http://127.0.0.1:1"), shouldAutoLoadModels = false,
+                availableModelsFetcher = { _, _ -> emptyList() })
+            viewModels.put("home-fixture", viewModel)
+        }
+
+        fun configureLayaTest(
+            apiFactory: (() -> Boolean) -> RemoteControlApi,
+            trial: LayaHomeTrialBindings,
+            newModel: () -> RemoteControlChatModel,
+            percentStore: LightingPercentStore? = null,
+            luxMeterFactory: (() -> LightingLuxMeter)? = null,
+        ) {
+            bindings = bindings.copy(apiFactory = apiFactory, newModel = newModel, layaTrial = trial, lightingPercentStore = percentStore,
+                lightingLuxMeterFactory = luxMeterFactory)
+        }
+
+        fun configureLuxMeter(factory: () -> LightingLuxMeter) { bindings = bindings.copy(lightingLuxMeterFactory = factory) }
+
+        fun configureRoomTemperature(reader: suspend () -> RoomTemperatureReply) { bindings = bindings.copy(roomTemperature = reader) }
+        fun configureRoomHumidity(reader: suspend () -> RoomSensorReply) { bindings = bindings.copy(roomHumidity = reader) }
+        fun configureCurrentLocation(reader: suspend () -> CurrentLocationReply) { bindings = bindings.copy(currentLocation = reader) }
+        fun configureChatTimers(timers: ChatTimers) { bindings = bindings.copy(chatTimers = timers) }
+        fun configureGpsLocation(reader: suspend () -> CurrentLocationReply) { bindings = bindings.copy(gpsLocation = reader) }
+
+        fun configureServerSearch() {
+            check(homeContext is IsolatedHomeContext)
+            runBlocking {
+                settings.saveRemoteProvider(RemoteProvider.STRATA)
+                settings.saveInferenceTarget(InferenceTarget.SERVER)
+            }
+            viewModel.updateSelectedModel("shared-search-fixture")
+        }
+
+        fun configurePercentCalibration(steps: Int) {
+            val store = AndroidLightingPercentStore(context)
+            val device = api { true }.catalog().devices.single()
+            assertTrue(store.compareAndSet(device.id, null, LightingPercentProfile(device.revision, 1, steps)))
+            bindings = bindings.copy(lightingPercentStore = store)
+        }
+
+        fun registerSonyTv(vararg operations: SonyTvOperation) {
+            val buttons = operations.map { operation ->
+                IrRemoteAction(operation.name, operation.displayName, sonyTvSignal(operation), IrPlaybackMode.ORIGINAL,
+                    signalSource = IrSignalSource.SONY_TV_COMPATIBLE)
+            }
+            devices = listOf(IrRemoteDevice("sony-tv", "テレビ", "テレビ", buttons, RemoteModel.SONY_RMF_TX400J.id))
+        }
+
+        fun configureScheduledLightingTest(
+            context: Context,
+            elapsed: () -> Long = SystemClock::elapsedRealtime,
+            epoch: () -> Long = System::currentTimeMillis,
+        ): ScheduledLightingOff {
+            val settings = InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, "192.0.2.1")
+            InfraredTransmitSettingsStore(context).save(settings)
+            val snapshot = infraredTransmitSnapshot(settings)
+            val apiFactory: (() -> Boolean) -> RemoteControlApi = { active -> api(active, snapshot) }
+            return ScheduledLightingOff(context, apiFactory, elapsed, epoch).also { scheduler ->
+                bindings = bindings.copy(apiFactory = apiFactory, scheduledLightingOff = scheduler)
+            }
+        }
+
+        fun enableResultSpeech(enabled: Boolean = true) {
+            runBlocking { settings.setTtsEnabled(enabled) }
+            bindings = bindings.copy(playRemoteResult = { spokenResults.add(it) })
+        }
+
+        fun enableQwenReplySpeech(voiceId: String = QWEN_LAMI_REALTIME_VOICE_MODEL_ID) = runBlocking {
+            check(homeContext is IsolatedHomeContext)
+            settings.setTtsVoiceModelId(voiceId)
+            settings.setTtsEnabled(true)
+        }
+
+        fun release() = CompletableDeferred<Unit>().also { releases.add(it) }
+        fun selectCreatedChat() {
+            chatId = viewModel.chats.value.single { it.chatId != chatId }.chatId
+            originalMessages = messages()
+        }
+        suspend fun renameChat(id: Int, title: String) {
+            chats.chatDao().updateChatTitle(id, title, TitleSource.AUTO, TitleSource.TEMP)
+        }
+        fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
+        fun cards() = messages().filter { it.isRemoteControlCard() }
+        fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }
+        fun useProductionNormalNpu(model: File) {
+            check(homeContext is IsolatedHomeContext)
+            bindings = bindings.copy(onNormalChat = null)
+            runBlocking {
+                val selection = settings.settingsData.first().inferenceBackendSelection
+                val maxTokens = settings.npuStandardRouteMaxOutputTokensFlow.first()
+                restoreNpuSettings = {
+                    settings.saveInferenceBackendSelection(selection)
+                    settings.saveNpuStandardRouteMaxOutputTokens(maxTokens)
+                }
+                settings.saveInferenceBackendSelection(InferenceBackendSelection.AUTOMATIC)
+                settings.saveNpuStandardRouteMaxOutputTokens(128)
+                settings.saveLocalBaseModelInfo(model.name, model.absolutePath)
+                settings.clearLocalGenericModelInfo()
+            }
+        }
+        fun useProductionNormalGenieX(model: GenieXModel) {
+            check(homeContext is IsolatedHomeContext)
+            bindings = bindings.copy(onNormalChat = null)
+            runBlocking {
+                settings.clearLocalBaseModelInfo()
+                settings.clearLocalGenericModelInfo()
+                settings.saveSharedGenieXModel(model.path, model)
+                settings.saveLocalModelEngine(LocalModelEngine.GENIEX)
+                settings.saveInferenceBackendSelection(InferenceBackendSelection.AUTOMATIC)
+                settings.savePreferredBackendDryRunSetting(PreferredBackendDryRunSetting.DEFAULT)
+            }
+        }
+        fun api(active: () -> Boolean) = api(active, InfraredTransmitSnapshot())
+
+        private fun api(active: () -> Boolean, snapshot: InfraredTransmitSnapshot) = RemoteControlApi(RemoteControlPorts(
+            loadDevices = { devices }, capabilities = { PhoneIrCapabilities(true, listOf(38_000..38_000, 40_000..40_000)) },
+            transmit = ::recordSignal,
+            loadAcState = { error("The lighting fixture must not load AC state") },
+            saveAcState = { _, _ -> stateWrites.incrementAndGet(); error("Unexpected AC write") },
+            loadAcAuxState = { error("The lighting fixture must not load auxiliary state") },
+            saveAcAuxState = { _, _ -> stateWrites.incrementAndGet(); error("Unexpected auxiliary write") },
+            isRequestValid = active,
+            transmitSnapshot = { snapshot },
+            transmitRouted = { _, signal -> recordSignal(signal) },
+        ), coordinator)
+
+        private fun recordSignal(signal: RemoSignal) { signals.add(signal.copy(data = signal.data.toList())); onTransmit(signal) }
+
+        fun plan(prompt: String, targetName: String): String {
+            val history = JSONArray(prompt.lineSequence().first { it.startsWith("今回の読み取り履歴") }.substringAfter(": "))
+            val result = history.optJSONObject(history.length() - 1)?.getJSONObject("result")
+            val args = JSONObject()
+            val tool = when {
+                result == null -> "list_devices"
+                result.has("devices") -> {
+                    val candidates = result.getJSONArray("devices")
+                    val target = (0 until candidates.length()).map { candidates.getJSONObject(it) }
+                        .single { it.getString("name") == targetName }
+                    args.put("device_id", target.getString("device_id")); "list_actions"
+                }
+                else -> {
+                    val candidates = result.getJSONArray("operations")
+                    val target = (0 until candidates.length()).map { candidates.getJSONObject(it) }
+                        .single { it.getString("name") == "消灯" && it.getBoolean("can_send") }
+                    args.put("device_id", result.getString("device_id")).put("operation_id", target.getString("operation_id"))
+                        .put("device_revision", result.getString("device_revision")); "press"
+                }
+            }
+            return JSONObject().put("tool", tool).put("arguments", args).toString()
+        }
+
+        fun close() {
+            finishChatCreation.complete(Unit)
+            runBlocking { restoreNpuSettings?.invoke(); previous.restore(settings) }
+            chats.close(); app.close()
+        }
+    }
+
+    /** All normal NPU history/telemetry/cache is test-owned; the absolute model path stays read-only. */
+    private class IsolatedHomeContext(base: Context) : ContextWrapper(base) {
+        private val namespace = "home_npu_fixture_${UUID.randomUUID().toString().replace('-', '_')}_"
+        private val root = File(base.cacheDir, namespace).apply { check(mkdirs() || isDirectory) }
+        private val preferenceNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        override fun getApplicationContext(): Context = this
+        override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
+        override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
+        override fun getCodeCacheDir(): File = File(root, "code-cache").apply { mkdirs() }
+        override fun getNoBackupFilesDir(): File = File(root, "no-backup").apply { mkdirs() }
+        override fun getExternalFilesDir(type: String?): File = File(root, "external/${type.orEmpty()}").apply { mkdirs() }
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+            val ownedName = namespace + name
+            preferenceNames.add(ownedName)
+            return baseContext.getSharedPreferences(ownedName, mode)
+        }
+
+        fun stageQwenModels(realFilesDir: File) {
+            val relativeModelPath = "local_models/tts_audition/qwen3"
+            val source = realFilesDir.canonicalFile.resolve(relativeModelPath)
+            val destination = filesDir.canonicalFile.resolve(relativeModelPath)
+            val immutableExtensions = setOf("pte", "tflite", "f32", "so")
+            for (name in listOf("lami-cute", "lami-cute-gpu-predictor-bf16",
+                LamiQwenRealtimeAssets.DIRECTORY_NAME, LamiQwenGpuBundle.DIRECTORY_NAME)) {
+                val tree = source.resolve(name)
+                check(tree.isDirectory && tree.canonicalFile == tree) { "Missing Qwen fixture model: $name" }
+                for (entry in tree.walkTopDown().onEnter { it.name != ".program-cache" }) {
+                    check(entry.canonicalFile == entry) { "Unexpected symlink in Qwen fixture assets" }
+                    val output = destination.resolve(entry.relativeTo(source).path)
+                    if (entry.isDirectory) {
+                        check(output.mkdirs() || output.isDirectory)
+                    } else if (entry.isFile) {
+                        // Native model/cache files stay isolated when a backend may update them.
+                        val immutableModel = entry.extension in immutableExtensions &&
+                            entry.relativeTo(tree).path.split(File.separator).none { it.endsWith(".quant-cache") }
+                        if (!immutableModel || runCatching { android.system.Os.link(entry.path, output.path) }.isFailure) {
+                            entry.copyTo(output)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun stageSupertonicModels(realFilesDir: File) {
+            for (relative in listOf("local_models/tts_audition/supertonic3/light5",
+                "local_models/tts_acceleration/supertonic3/light5-npu")) {
+                val source = realFilesDir.canonicalFile.resolve(relative)
+                val destination = filesDir.canonicalFile.resolve(relative)
+                check(source.isDirectory && source.canonicalFile == source)
+                for (entry in source.walkTopDown()) {
+                    check(entry.canonicalFile == entry)
+                    val output = destination.resolve(entry.relativeTo(source).path)
+                    if (entry.isDirectory) check(output.mkdirs() || output.isDirectory)
+                    else if (entry.isFile) {
+                        if (entry.extension !in setOf("onnx", "bin") ||
+                            runCatching { android.system.Os.link(entry.path, output.path) }.isFailure) entry.copyTo(output)
+                    }
+                }
+            }
+        }
+
+        fun deleteOwnedPreferences() {
+            preferenceNames.forEach { name ->
+                check(name.startsWith(namespace))
+                check(baseContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit())
+                baseContext.deleteSharedPreferences(name)
+            }
+        }
+
+        fun deleteOwnedState() {
+            deleteOwnedPreferences()
+            check(root.deleteRecursively())
+        }
+    }
+
+    private fun digest(file: File): String = MessageDigest.getInstance("SHA-256")
+        .digest(file.readBytes()).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private class SettingsSnapshot private constructor(
+        private val target: InferenceTarget, private val tts: Boolean, private val animation: Boolean,
+        private val baseName: String?, private val basePath: String?, private val genericName: String?, private val genericPath: String?,
+    ) {
+        suspend fun restore(settings: SettingsPreferences) {
+            settings.saveInferenceTarget(target); settings.setTtsEnabled(tts); settings.setCharacterAnimationEnabled(animation)
+            if (baseName != null && basePath != null) settings.saveLocalBaseModelInfo(baseName, basePath) else settings.clearLocalBaseModelInfo()
+            if (genericName != null && genericPath != null) settings.saveLocalGenericModelInfo(genericName, genericPath) else settings.clearLocalGenericModelInfo()
+        }
+        companion object {
+            suspend operator fun invoke(settings: SettingsPreferences) = SettingsSnapshot(
+                settings.inferenceTargetFlow.first(), settings.ttsEnabledFlow.first(), settings.characterAnimationEnabledFlow.first(),
+                settings.localBaseModelDisplayNameFlow.first(), settings.localBaseModelFilePathFlow.first(),
+                settings.localGenericModelDisplayNameFlow.first(), settings.localGenericModelFilePathFlow.first())
+        }
+    }
+
+    companion object {
+        private val LAYA_HOME_TESTS = setOf(
+            "aBareNineRegistersTheNextClockOccurrenceAndAnExplicitTomorrowAlsoCancelsWithoutInference",
+            "chatCancellationStopsTheRequestedLightingReservationsWithoutInferenceOrStoppingANormalTimer",
+            "reportedTenMinuteLightingOnRegistersCountsAndCancelsWithoutInferenceOrImmediateSend",
+            "lightingCountdownAndPoliteRemainingQueryUseTheSameDeadlineAfterBackgrounding",
+            "chatTimerStartsWithARealReceiptAndItsStopButtonCancelsTheCountdownWithoutInference",
+            "layaLightingUsesHomeConfirmationAndTheAndroidRemoTransport",
+            "layaLightingOffUsesHomeConfirmationAndTheAndroidRemoTransport",
+            "layaLightingKesiteUsesTheRegisteredOffSignal",
+            "layaLightingOffAliasUsesTheRegisteredOffSignal",
+            "layaLightingHomophoneUsesTheRegisteredFullOnSignal",
+            "layaLightingOnWithoutParticleUsesTheRegisteredOnSignal",
+            "layaLightingOnWithParticleUsesTheRegisteredOnSignal",
+            "fiveBrightnessStepsPostExactlyFiveRegisteredSignalsWithoutInference",
+            "fiveDimmingStepsPostExactlyFiveRegisteredSignalsWithoutInference",
+            "automaticPercentSetupUsesMeasuredChangesAndRegistersWithoutManualDimmingMessages",
+            "automaticPercentSetupCompletesARealisticRangeBeyondFiftyThreePresses",
+            "automaticPercentSetupRereadsTheRecordedHighLuxTransientInsteadOfStoppingAtThreeSends",
+            "automaticPercentSetupCanStopDuringMeasurementAndRestoresTheScreenWithoutSending",
+            "percentCalibrationThenSeventyPercentUsesTheAndroidRemoTransportWithoutInference",
+            "compatibleAcHalfDegreesUseTheSelectedRemoWithoutCloudOrInference",
+            "compatibleAcStopUsesTheRetainedCloudLinkWithoutRawOrInference",
+            "roomTemperatureReturnsTheSensorReadingAndSpeaksWithoutInferenceOrIr",
+            "roomHumidityReturnsTheCorrectSensorAndSpeaksWithoutInferenceOrIr",
+            "currentLocationUsesAndroidReadoutWithoutInferenceAndSpeaksOnlyThePlaceAndAccuracy",
+            "currentLocationPermissionFailureShowsSettingsHelpWithoutGuessingAPlace",
+            "explicitGpsInformationWaitsForTheSatelliteReaderWithoutUsingTheNetworkReader",
+            "percentAdjustmentCanStopAfterTheAnchorAndOneDimWithoutSendingTheRest",
+            "countedBrightnessCanStopAfterTwoPressesWithoutSendingTheRemainingThree",
+            "unsupportedLightingWithoutParticleCannotReachNormalChatOrClaimASend",
+            "layaLightingPreferredOnUsesTheRegisteredOrdinaryLightSignal",
+            "layaLightingSleepRequiresConfirmationForTheRegisteredToggle",
+            "layaLightingChannelSetupRequiresConfirmationEvenWhenClassifierSaysChat",
+            "layaLightingRemembersOnlyOptedInOperationAndReturnsToConfirmationAfterRevoke",
+        )
+        private const val REAL_NPU_TEST = "automaticRealNpuConversationCompletesExactlyOneAssistantRowWithoutLateDuplication"
+        private const val REAL_NPU_TEXT_FIRST_TEST = "realNpuTextStreamsImmediatelyWhileVoiceFollows"
+        private const val ROOT_INITIALIZATION_TEST = "newChatInitializationSurvivesCatalogUpdatesWithoutReplacingTheScreen"
+        private const val INPUT = "chat-composer-input"
+        private const val SEND = "chat-composer-send"
+        private const val LIST = "chat-message-list"
+        private const val STATUS = "inline-remote-control-status"
+        private const val CANCEL = "inline-remote-control-cancel"
+    }
+}

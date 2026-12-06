@@ -1,0 +1,12 @@
+[
+  {
+    "id": "dev-000",
+    "teacher_wav_sha256": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+    "same_bytes_across_three_runs": true
+  },
+  {
+    "id": "dev-001",
+    "teacher_wav_sha256": "8e79ba7164539e04d3459b4d28fb73b3cf8cde2397966ec1d118f810fe275b1c",
+    "same_bytes_across_three_runs": true
+  }
+]

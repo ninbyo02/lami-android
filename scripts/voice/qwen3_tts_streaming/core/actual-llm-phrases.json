@@ -1,0 +1,72 @@
+{
+  "mode": "saved_actual_llm_output_rechunked_no_new_inference",
+  "source_report": "/mnt/cache/lami-tts-stream-20261116/results/pilot-gpu-480/concurrent-01/report.json",
+  "source_report_sha256": "5fd91197e7b7746206544566196f1436a1885fb24c508cc9a9eb6159332a1925",
+  "model": "gemma3:4b",
+  "llm_config": {
+    "model": "gemma3:4b",
+    "base_url": "http://127.0.0.1:11434",
+    "seed": 0,
+    "temperature": 0.0,
+    "num_predict": 256,
+    "num_ctx": 4096,
+    "num_thread": 2,
+    "num_gpu": -1,
+    "keep_alive": "5m",
+    "timeout_seconds": 90.0,
+    "max_content_chars": 8192
+  },
+  "llm_done_reason": "stop",
+  "text": "散歩に備えて、動きやすい服装と靴を選びましょう。\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。\n公園では、自然を楽しみながらゆっくりと歩きましょう。\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+  "text_utf8_sha256": "bee9a6c3c0e2da378974ffba3f671116cd6cb62b54ef830feb9a5e6106834645",
+  "policy": "sentence_first_v2",
+  "chunk_config": {
+    "min_chars": 6,
+    "target_chars": 24,
+    "max_chars": 40
+  },
+  "chunker_source_sha256": "300ee63a08229b19dd5f189f4df75cc49a4eed6279feacaf692761f56bfb0d09",
+  "exact_concatenation_verified": true,
+  "phrases": [
+    {
+      "index": 0,
+      "text": "散歩に備えて、動きやすい服装と靴を選びましょう。",
+      "start": 0,
+      "end": 24,
+      "received_ns": 142346348288758,
+      "reason": "sentence",
+      "chars": 24,
+      "skipped_whitespace": false
+    },
+    {
+      "index": 1,
+      "text": "\n水筒やタオル、日焼け止めなど、必要なものを忘れずに持参してください。",
+      "start": 24,
+      "end": 59,
+      "received_ns": 142346519210622,
+      "reason": "sentence",
+      "chars": 35,
+      "skipped_whitespace": false
+    },
+    {
+      "index": 2,
+      "text": "\n公園では、自然を楽しみながらゆっくりと歩きましょう。",
+      "start": 59,
+      "end": 86,
+      "received_ns": 142346635064349,
+      "reason": "sentence",
+      "chars": 27,
+      "skipped_whitespace": false
+    },
+    {
+      "index": 3,
+      "text": "\n美しい景色や鳥のさえずりを感じて、心身ともにリフレッシュしてください。",
+      "start": 86,
+      "end": 122,
+      "received_ns": 142346806410253,
+      "reason": "sentence",
+      "chars": 36,
+      "skipped_whitespace": false
+    }
+  ]
+}

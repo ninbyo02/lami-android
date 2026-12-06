@@ -1,0 +1,7 @@
+id	term	style	target	reading	text
+gloom-topic	gloom	context	憂鬱	ゆううつ	憂鬱についてお話しします。
+gloom-explanation	gloom	context	憂鬱	ゆううつ	憂鬱について説明します。
+gloom-request	gloom	context	憂鬱	ゆううつ	憂鬱について教えてください。
+gloom-question	gloom	context	憂鬱	ゆううつ	憂鬱について知っていますか？
+gloom-prefixed	gloom	context	憂鬱	ゆううつ	今日は、憂鬱についてお話しします。
+gloom-two-topics	gloom	context	憂鬱	ゆううつ	憂鬱について話します。憂鬱について説明します。

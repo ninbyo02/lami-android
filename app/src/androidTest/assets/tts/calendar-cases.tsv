@@ -1,0 +1,27 @@
+id	term	style	target	reading	text
+date-original		calendar			2026年12月19日、土曜日の予定です。
+time-original		calendar			9時30分から10時30分まで、眼科の診察。
+time-kana		calendar			9時30分から10時30分まで、がんかのしんさつです。
+clinic-original		calendar			場所は、お茶の水・井上眼科クリニック。
+clinic-kana		calendar			場所は、おちゃのみず、いのうえがんかクリニックです。
+memo-original		calendar			メモは、担当医師: 新患医師。受付場所: 19階総合受付。
+memo-kana		calendar			メモは、たんとういしは、しんかんいし。うけつけばしょは、19階のそうごううけつけです。
+reception-original		calendar			受付場所は、19階総合受付です。
+reception-kana		calendar			うけつけばしょは、じゅうきゅうかいのそうごううけつけです。
+reception-mixed		calendar			受付は、19階の総合受付です。
+saved-original		calendar			Googleカレンダーに予定を保存しました。
+saved-friendly		calendar			グーグルカレンダーに予定を保存したよ。
+agenda-friendly		calendar			12月19日、土曜日の予定をお伝えするね。
+clinic-context		calendar			場所は、お茶の水の井上眼科クリニックです。
+doctor-context		calendar			担当は、新患の医師です。
+doctor-kana		calendar			たんとうは、しんかんのいしです。
+other-medical		calendar			眼科の診察と検査の予約です。
+other-medical-kana		calendar			がんかのしんさつとけんさのよやくです。
+time-context		calendar			9時30分から10時30分まで、眼科の診察の予定です。
+time-friendly		calendar			9時30分から10時30分まで、眼科の診察の予定だよ。
+time-kana-friendly		calendar			9時30分から10時30分まで、がんかのしんさつの予定だよ。
+clinic-friendly		calendar			場所は、おちゃのみず、いのうえがんかクリニックだよ。
+year-separated		calendar			2026年、12月19日、土曜日の予定をお伝えするね。
+year-kana		calendar			にせんにじゅうろくねん、12月19日、土曜日の予定をお伝えするね。
+year-kanji		calendar			二千二十六年、12月19日、土曜日の予定をお伝えするね。
+memo-friendly		calendar			メモもお伝えするね。たんとういしは、しんかんいし。うけつけばしょは、じゅうきゅうかいのそうごううけつけだよ。

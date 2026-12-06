@@ -1,0 +1,119 @@
+diff --git a/sdk/plugins/llama_cpp/src/vlm.cpp b/sdk/plugins/llama_cpp/src/vlm.cpp
+index 32a1e4b..8dc27f1 100644
+--- a/sdk/plugins/llama_cpp/src/vlm.cpp
++++ b/sdk/plugins/llama_cpp/src/vlm.cpp
+@@ -11,6 +11,7 @@
+ #include "chat.h"
+ #include "common.h"
+ #include "geniex.h"
++#include "ggml-cpp.h"
+ #include "htp_session.h"
+ #include "llama.h"
+ #include "logging.h"
+@@ -73,7 +74,8 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
+     apply_device_selection(mpar, *selection, device);
+ 
+     ggml_backend_dev_t vision_device = nullptr;
+-    if (input->vit_device_id && input->vit_device_id[0] != '\0') {
++    const bool explicit_vision_device = input->vit_device_id && input->vit_device_id[0] != '\0';
++    if (explicit_vision_device) {
+         vision_device = ggml_backend_dev_by_name(input->vit_device_id);
+         if (!vision_device) {
+             GENIEX_LOG_ERROR("Vision device '{}' not found", input->vit_device_id);
+@@ -117,41 +119,63 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
+ 
+     warmup_context(this->model, this->ctx);
+ 
+-    // Initialize vision context if mmproj_path provided
++    // Initialize the projector separately from the language model.
+     if (input->mmproj_path) {
+-        mtmd_context_params mparams = mtmd_context_params_default();
+-        mparams.use_gpu             = false;
+-        if (vision_device) {
+-            mparams.use_gpu = true;
+-            mparams.device  = vision_device;
+-        }
+-        mparams.print_timings   = false;
+-        mparams.n_threads       = cpar.n_threads;
+-        mparams.flash_attn_type = cpar.flash_attn_type;
+-        if (vision_device && std::strncmp(ggml_backend_dev_name(vision_device), "GPUOpenCL", 9) == 0 &&
+-            ggml_backend_buft_get_max_size(ggml_backend_dev_buffer_type(vision_device)) <= kOpenClSmallAllocLimit) {
+-            // The fixed warmup graph needs a multi-GiB attention buffer; mtmd ignores the failed reserve and crashes.
+-            mparams.warmup           = false;
+-            mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
+-        }
+-        // Zack TODO: elegant fix this error:  no member named 'verbosity' in 'mtmd_context_params'
+-        // mparams.verbosity           = GGML_LOG_LEVEL_ERROR;
+-
+-        this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
+-        // A spare HTP session may be unavailable on some targets (e.g. SM8850 cannot reserve a second virtual
+-        // session). Retry on the LM's own device, then on CPU, instead of dropping the encoder.
+-        if (!this->ctx_vision && vision_device && !selection->empty() && vision_device != selection->front()) {
+-            GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on {}; retrying on {}",
+-                ggml_backend_dev_name(vision_device),
+-                ggml_backend_dev_name(selection->front()));
+-            mparams.device   = selection->front();
+-            this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
+-        }
++        const auto try_mmproj = [&](ggml_backend_dev_t candidate) -> mtmd_context* {
++            mtmd_context_params mparams = mtmd_context_params_default();
++            mparams.use_gpu             = candidate != nullptr;
++            mparams.device              = candidate;
++            mparams.print_timings       = false;
++            mparams.n_threads           = cpar.n_threads;
++            mparams.flash_attn_type      = cpar.flash_attn_type;
++            // Let CPU allocate for the actual attachment rather than the default warmup graph.
++            if (!candidate) {
++                mparams.warmup          = false;
++            }
++            const char* name = candidate ? ggml_backend_dev_name(candidate) : "CPU";
++            ggml_backend_ptr opencl;
++            if (candidate && std::strncmp(name, "GPUOpenCL", 9) == 0) {
++                // OpenCL's allocation limit reads the lazily initialized device context.
++                opencl.reset(ggml_backend_dev_init(candidate, nullptr));
++                if (!opencl) {
++                    GENIEX_LOG_WARN("mmproj failed to initialize OpenCL device {}", name);
++                    return nullptr;
++                }
++                if (ggml_backend_get_max_size(opencl.get()) <= kOpenClSmallAllocLimit) {
++                    // The fixed warmup shape may exceed this OpenCL driver's allocation limit.
++                    mparams.warmup           = false;
++                    mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
++                }
++            }
++
++            auto* context = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
++            if (context) {
++                GENIEX_LOG_INFO("mmproj initialized with {} as its primary backend", name);
++            } else {
++                GENIEX_LOG_WARN("mmproj failed to initialize on {}", name);
++            }
++            return context;
++        };
++
++        if (vision_device && ggml_backend_dev_type(vision_device) == GGML_BACKEND_DEVICE_TYPE_CPU) {
++            vision_device = nullptr;
++        }
++        this->ctx_vision = try_mmproj(vision_device);
+         if (!this->ctx_vision && vision_device) {
+-            GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on HTP; falling back to CPU");
+-            mparams.use_gpu  = false;
+-            mparams.device   = nullptr;
+-            this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
++            // Some devices cannot reserve a spare HTP session. Keep the LM on its selected device.
++            const auto lm_device = selection->empty() ? nullptr : selection->front();
++            if (lm_device && lm_device != vision_device) {
++                this->ctx_vision = try_mmproj(lm_device);
++            }
++            if (!this->ctx_vision && !explicit_vision_device && device == Device::NPU) {
++                const auto opencl = ggml_backend_dev_by_name("GPUOpenCL");
++                if (opencl && opencl != vision_device && opencl != lm_device) {
++                    this->ctx_vision = try_mmproj(opencl);
++                }
++            }
++            if (!this->ctx_vision) {
++                this->ctx_vision = try_mmproj(nullptr);
++            }
+         }
+         // Continue even if vision context fails
+         if (this->ctx_vision) {

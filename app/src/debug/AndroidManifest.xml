@@ -3,8 +3,29 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application android:extractNativeLibs="true">
+        <activity
+            android:name=".tts.LamiQwenForegroundBenchmarkActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <service
+            android:name=".laya.LayaDecisionService"
+            android:exported="false"
+            android:process=":laya_htp" />
+        <service
+            android:name=".tts.LamiQwenBenchmarkTtsService"
+            android:enabled="false"
+            android:exported="true"
+            android:label="LAMI Qwen3-TTS benchmark">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
         <service
             android:name="io.github.ninbyo02.lami.gpu.LiteRtLmGpuBenchmarkService"
             android:exported="true"
@@ -67,6 +88,14 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <receiver
+            android:name="io.github.ninbyo02.lami.remote.RemoteStreamingProbeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.ninbyo02.lami.action.REMOTE_STREAMING_PROBE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name="io.github.ninbyo02.lami.npu.DevOnlyNpuOneTurnConversationReceiver"
             android:exported="true">
             <intent-filter>
@@ -86,5 +115,20 @@
             android:name="io.github.ninbyo02.lami.debug.QairtNpuProbeService"
             android:exported="true"
             android:process=":qairt_npu_probe" />
+        <activity
+            android:name="io.github.ninbyo02.lami.tts.LamiNeuralVoiceDiagnosticActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Ollama" />
+        <service
+            android:name="io.github.ninbyo02.lami.tts.LamiNeuralVoiceDiagnosticService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="debug_bounded_on_device_voice_generation" />
+        </service>
+        <service
+            android:name="io.github.ninbyo02.lami.tts.LamiVoiceDecoderService"
+            android:exported="false"
+            android:process=":voice_decoder" />
     </application>
 </manifest>

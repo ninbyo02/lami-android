@@ -1,0 +1,235 @@
+{
+  "scope": "Standalone ET1.4 Android CLI build; no model, SDK, runtime binary, app build, or device activity",
+  "variant": "gru",
+  "source": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/student_gru_benchmark.cpp",
+  "source_sha256": "d78de505c1b00ee8df42b2c02137af5f1697334758a8d052451cbc2da2ffe3c7",
+  "binary": "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/student-gru-benchmark-arm64",
+  "binary_bytes": 5897296,
+  "binary_sha256": "7508e7c7ac7d7bfc950e16fbf1d8a0a6ac2826df56e10a1e35ed007b7dd21379",
+  "unstripped_sha256": "8e8a9587c0a40ea222c89fe254780b59b892df21f8964fa9cc9222a4d2356fa2",
+  "commands": {
+    "compile": [
+      "/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "-ffp-contract=off",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/third-party/flatcc/external/hash",
+      "--target=aarch64-none-linux-android28",
+      "--sysroot=/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
+      "-DC10_USING_CUSTOM_GENERATED_MACROS",
+      "-DCPUINFO_SUPPORTED_PLATFORM=1",
+      "-DET_LOG_ENABLED=0",
+      "-DET_USE_THREADPOOL",
+      "-DEXECUTORCH_THREADPOOL_USE_PERFORMANCE_CORES",
+      "-DXNN_LOG_LEVEL=0",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/..",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/runtime/core/portable_type/c10",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/include",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/backends/xnnpack/third-party/cpuinfo/include",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/backends/xnnpack/third-party/pthreadpool/include",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/backends/xnnpack/third-party/XNNPACK/include",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/schema/include",
+      "-I/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch/third-party/flatbuffers/include",
+      "-g",
+      "-DANDROID",
+      "-fdata-sections",
+      "-ffunction-sections",
+      "-funwind-tables",
+      "-fstack-protector-strong",
+      "-no-canonical-prefixes",
+      "-D_FORTIFY_SOURCE=2",
+      "-Wformat",
+      "-Werror=format-security",
+      "-O3",
+      "-DNDEBUG",
+      "-std=gnu++20",
+      "-fPIC",
+      "-fvisibility=hidden",
+      "-fvisibility-inlines-hidden",
+      "-Wno-deprecated-declarations",
+      "-fPIC",
+      "-pthread",
+      "-DET_BUILD_WITH_BLAS",
+      "-MD",
+      "-MT",
+      "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/benchmark.o",
+      "-MF",
+      "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/benchmark.o.d",
+      "-o",
+      "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/benchmark.o",
+      "-c",
+      "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/student_gru_benchmark.cpp"
+    ],
+    "link": [
+      "/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "--target=aarch64-none-linux-android28",
+      "--sysroot=/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
+      "-fPIC",
+      "-g",
+      "-DANDROID",
+      "-fdata-sections",
+      "-ffunction-sections",
+      "-funwind-tables",
+      "-fstack-protector-strong",
+      "-no-canonical-prefixes",
+      "-D_FORTIFY_SOURCE=2",
+      "-Wformat",
+      "-Werror=format-security",
+      "-O3",
+      "-DNDEBUG",
+      "-static-libstdc++",
+      "-Wl,--build-id=sha1",
+      "-Wl,--no-rosegment",
+      "-Wl,--no-undefined-version",
+      "-Wl,--fatal-warnings",
+      "-Wl,--no-undefined",
+      "-Qunused-arguments",
+      "-Wl,--gc-sections",
+      "-Wl,--exclude-libs,ALL",
+      "-Wl,-z,max-page-size=16384",
+      "-Xlinker",
+      "--whole-archive",
+      "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/configurations/liboptimized_native_cpu_ops_lib.a",
+      "-Xlinker",
+      "--no-whole-archive",
+      "-Xlinker",
+      "--whole-archive",
+      "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/libxnnpack_backend.a",
+      "-Xlinker",
+      "--no-whole-archive",
+      "-o",
+      "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/student-gru-benchmark-arm64",
+      "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/benchmark.o",
+      "executorch/extension/module/libextension_module.a",
+      "executorch/extension/tensor/libextension_tensor.a",
+      "executorch/extension/threadpool/libextension_threadpool.a",
+      "executorch/extension/data_loader/libextension_data_loader.a",
+      "executorch/extension/flat_tensor/libextension_flat_tensor.a",
+      "executorch/extension/named_data_map/libextension_named_data_map.a",
+      "executorch/configurations/liboptimized_native_cpu_ops_lib.a",
+      "executorch/kernels/optimized/liboptimized_kernels.a",
+      "executorch/kernels/optimized/libcpublas.a",
+      "executorch/kernels/optimized/libeigen_blas.a",
+      "executorch/kernels/portable/cpu/util/libkernels_util_all_deps.a",
+      "executorch/kernels/portable/liboptimized_portable_kernels.a",
+      "executorch/backends/xnnpack/libxnnpack_backend.a",
+      "executorch/extension/threadpool/libextension_threadpool.a",
+      "executorch/libexecutorch_core.a",
+      "executorch/backends/xnnpack/third-party/XNNPACK/libXNNPACK.a",
+      "executorch/backends/xnnpack/third-party/XNNPACK/libxnnpack-microkernels-prod.a",
+      "executorch/backends/xnnpack/third-party/cpuinfo/libcpuinfo.a",
+      "-llog",
+      "executorch/backends/xnnpack/third-party/pthreadpool/libpthreadpool.a",
+      "-pthread",
+      "kleidiai/libkleidiai.a",
+      "/home/sato/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libm.so",
+      "-latomic",
+      "-lm",
+      "-lm",
+      "-ldl"
+    ]
+  },
+  "cwd": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build",
+  "recipe_sha256": "7c9afbf45c1823bd18b56e9063c872a675fb3ae48c94e487632efaf82d2aa963",
+  "original_recipe_sha256": "59829ba6e2fd483e9cb6d0483c07abf3cad1a59ae6bbdd024b37a2246cf9e376",
+  "expected_executorch_revision": "3dd7ccd1d863fad22639dd2d918ae34a41ce45f0",
+  "ndk": "/home/sato/Android/Sdk/ndk/28.2.13676358",
+  "executorch_source": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/source-3dd7ccd1d863fad22639dd2d918ae34a41ce45f0/executorch",
+  "native_build": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build",
+  "archives": [
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/configurations/liboptimized_native_cpu_ops_lib.a",
+      "bytes": 1535272,
+      "sha256": "697670cf7247a597c99c6b8b418ac467dbcc78b1cdcd9650ec6e1713f812c179"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/libxnnpack_backend.a",
+      "bytes": 5629764,
+      "sha256": "844430dd165f85d8159695d94099d130fbe18879a76fa8fe461ddbe3f94bb2e4"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/module/libextension_module.a",
+      "bytes": 2368598,
+      "sha256": "36e76fbe24584676182442ec5972c9e240faf2f32d5cca9138d81b9a9863b9a9"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/tensor/libextension_tensor.a",
+      "bytes": 1867130,
+      "sha256": "7f5ba47eaf84a6af39b14df84aa9b2f975d010b5bd03f7977ef3672df712afda"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/threadpool/libextension_threadpool.a",
+      "bytes": 514574,
+      "sha256": "f4c4c6092c185ed5b01a4db82ebeb0309655f99074b0fa1ea21be34b520f4e4f"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/data_loader/libextension_data_loader.a",
+      "bytes": 175830,
+      "sha256": "0bb2fc1ecd9711e7565f24340fb87d52f7d648bcc030f4f7f5cfedbd6afcd9be"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/flat_tensor/libextension_flat_tensor.a",
+      "bytes": 282736,
+      "sha256": "02647dc27a455fc1ea12a694fe3a2f1f6c4b1492478deb0b27d6bbf6b11b71ef"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/extension/named_data_map/libextension_named_data_map.a",
+      "bytes": 557704,
+      "sha256": "bf6d23b5b5c2f07d824da15b3bfb1fe1811b8981f60e8bb0f34dfb5cda7fc928"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/kernels/optimized/liboptimized_kernels.a",
+      "bytes": 30098196,
+      "sha256": "5ee6e8972d2c48fe3859d898dd8324da884273f10c13da2ad7ff4b8ed9ceccad"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/kernels/optimized/libcpublas.a",
+      "bytes": 880908,
+      "sha256": "58fa771dffd0a908bfd6a18ad15650d8c354983cff826796794848b8a70ae2e7"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/kernels/optimized/libeigen_blas.a",
+      "bytes": 95069018,
+      "sha256": "46e52f31b77f8a7ebefd418b3aa73777c8f77542f7a2a6e2c1b6b46c74a2a3c4"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/kernels/portable/cpu/util/libkernels_util_all_deps.a",
+      "bytes": 2620636,
+      "sha256": "e4a9e2eb369571622fd975ca89ecc92c230f9067f18c0d3dd48be915b9900d02"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/kernels/portable/liboptimized_portable_kernels.a",
+      "bytes": 93997734,
+      "sha256": "428972889a96e5571110719699a4fd9adaacb08eeeb82d4c9cee64ebe1f90cc4"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/libexecutorch_core.a",
+      "bytes": 2835154,
+      "sha256": "79ad84530b5118b9673b38ee4a08c62f8ff71d2cb2147bae93bfc92ecd3c20a8"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/third-party/XNNPACK/libXNNPACK.a",
+      "bytes": 14245354,
+      "sha256": "f3e62e585003cda789db85780aa4dd21bfababd6d0b7087a305c7dfa7d46abef"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/third-party/XNNPACK/libxnnpack-microkernels-prod.a",
+      "bytes": 23154308,
+      "sha256": "d4423b3cf14c9a226e8b9e208a05b3b29035eef01973f55dc395c76ec203cff6"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/third-party/cpuinfo/libcpuinfo.a",
+      "bytes": 579548,
+      "sha256": "3103fc6ddaac1b1667135f7d96fbfd345e00c77b9208c73e10654257a49ce24c"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/executorch/backends/xnnpack/third-party/pthreadpool/libpthreadpool.a",
+      "bytes": 1119128,
+      "sha256": "5e60498d0ce9ace4184fad8b652ce16574443316ef2b734b026125e1d3581783"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-bf16-20261114/production-native-clean/build/kleidiai/libkleidiai.a",
+      "bytes": 3770118,
+      "sha256": "810a92a4dd313a00a5ff1565f744832e677e12c291f521662f9b7042ecad46dc"
+    }
+  ],
+  "validation_note": "Expected source revision is provenance, not automatic proof of the supplied checkout; source/header/archive compatibility is the caller's responsibility."
+}

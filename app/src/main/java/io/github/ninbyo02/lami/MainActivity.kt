@@ -1,8 +1,19 @@
 package io.github.ninbyo02.lami
 
+import android.content.Intent
+import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
+import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_AUTO_SUBMIT
+import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_SHOW_WHEN_LOCKED
+import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_START_LISTENING
+
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
+import io.github.ninbyo02.lami.tts.LamiExecuTorchModelLoader
+import io.github.ninbyo02.lami.tts.LamiExecuTorchForwardProbe
+import io.github.ninbyo02.lami.tts.LamiExecuTorchCodePredictorProbe
+import io.github.ninbyo02.lami.tts.LamiSpeechDecoderAudioProbe
+import io.github.ninbyo02.lami.tts.LamiNeuralModelBundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
@@ -31,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -45,13 +57,13 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
-import io.github.ninbyo02.lami.ui.screens.chats.Chats
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.migrateLegacyCodexConnection
 import io.github.ninbyo02.lami.ui.screens.settings.Settings
 import io.github.ninbyo02.lami.ui.screens.settings.NoticeScreen
 import io.github.ninbyo02.lami.ui.screens.settings.LocalBaseModelScreen
@@ -62,16 +74,19 @@ import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
 import io.github.ninbyo02.lami.ui.common.ProjectSnackbar
 import io.github.ninbyo02.lami.ui.common.TopAppBarHeight
 import io.github.ninbyo02.lami.ui.startup.StartupBackendSplash
+import io.github.ninbyo02.lami.ui.startup.loadStartupCheckPlan
 import io.github.ninbyo02.lami.ui.theme.OllamaTheme
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModelFactory
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: OllamaViewModel
+    private var launcherChatRequestId by mutableStateOf(0L)
     private val heldEngineLifecycleBridge by lazy {
         HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
     }
@@ -79,6 +94,48 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) acceptAssistantIntent(intent)
+        val neuralTtsProbeRequested = intent.getBooleanExtra("lami_neural_tts_main_load_probe", false)
+        if (neuralTtsProbeRequested) {
+            val probeFile = applicationContext.filesDir.resolve("neural_tts_probe.txt")
+            probeFile.writeText("probe_on_create requested=true\n")
+            val probe: (String) -> Unit = { line ->
+                probeFile.appendText("${System.currentTimeMillis()} $line\n")
+            }
+            val model = LamiNeuralModelBundle.managed(applicationContext).root.resolve("stateless-28-int4-cache64.pte")
+            probe("probe_model exists=${model.isFile} bytes=${model.length()} path=${model.absolutePath}")
+            runCatching {
+                probe("probe_module_load=start")
+                LamiExecuTorchModelLoader().use { loader ->
+                    loader.loadMainTalker(model)
+                    check(loader.isMainTalkerLoaded)
+                    probe("probe_module_load=loaded")
+                }
+            }.onSuccess {
+                probe("main_pte_load_probe=success bytes=${model.length()}")
+                runCatching { LamiExecuTorchForwardProbe.run(model) }
+                    .onSuccess { probe("main_pte_forward_probe $it") }
+                    .onFailure { probe("main_pte_forward_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
+                val cpModel = LamiNeuralModelBundle.managed(applicationContext).root.resolve("cp-stateless-fp32-cache32.pte")
+                probe("cp_probe_model exists=${cpModel.isFile} bytes=${cpModel.length()}")
+                if (cpModel.isFile) {
+                    runCatching { LamiExecuTorchCodePredictorProbe.run(cpModel) }
+                        .onSuccess { probe("cp_pte_forward_probe $it") }
+                        .onFailure { probe("cp_pte_forward_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
+                }
+                val decoderModel = LamiNeuralModelBundle.managed(applicationContext).root.resolve("speech-decoder-fp32-et14.pte")
+                probe("decoder_probe_model exists=${decoderModel.isFile} bytes=${decoderModel.length()}")
+                if (decoderModel.isFile) {
+                    runCatching { LamiSpeechDecoderAudioProbe.run(decoderModel) }
+                        .onSuccess { probe("decoder_audio_probe $it") }
+                        .onFailure { probe("decoder_audio_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
+                }
+            }
+                .onFailure { throwable ->
+                    probe("main_pte_load_probe=failure class=${throwable.javaClass.name} message=${throwable.message.orEmpty()}")
+                    probeFile.appendText(throwable.stackTraceToString() + "\n")
+                }
+        }
         // Initialize Database & Repository
         val database = ChatDatabase.Companion.getDatabase(applicationContext)
         val repository =
@@ -86,8 +143,10 @@ class MainActivity : ComponentActivity() {
         val baseUrlDataBase = AppDatabase.getDatabase(this) // 'this' is the Application context
         val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
         val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())
+        val settingsPreferences = SettingsPreferences(applicationContext)
 
         val initializationState = runBlocking {
+            migrateLegacyCodexConnection(baseUrlDataBase, settingsPreferences)
             RetrofitClient.initialize(baseUrlRepository, modelPreferenceRepository)
         }
         val resolvedBaseUrl = initializationState.baseUrl.trimEnd('/')
@@ -98,7 +157,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val settingsPreferences = SettingsPreferences(applicationContext)
         // Initialize ViewModel with Factory
         val factory = OllamaViewModelFactory(
             repository,
@@ -128,6 +186,44 @@ class MainActivity : ComponentActivity() {
             }
             // Initialise navigation
             val navController = rememberNavController()
+            val assistantRequests by IntegratedAssistantRequests.state.collectAsState()
+            LaunchedEffect(showStartupSplash, launcherChatRequestId) {
+                if (showStartupSplash || launcherChatRequestId == 0L) return@LaunchedEffect
+                navController.currentBackStackEntryFlow.first()
+                if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
+                // A launcher re-entry returns from Settings to the existing chat,
+                // preserving that chat's draft rather than creating another Home.
+                val chatRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
+                while (navController.currentDestination?.route !in chatRoutes) {
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Routes.CHAT_ROOT) { launchSingleTop = true }
+                        break
+                    }
+                }
+            }
+            LaunchedEffect(showStartupSplash, assistantRequests.latestId) {
+                val request = assistantRequests.pending ?: return@LaunchedEffect
+                if (showStartupSplash) return@LaunchedEffect
+                val current = navController.currentBackStackEntryFlow.first()
+                // Replacing an already visible chat also restarts its lifecycle.
+                // Keep that chat and deliver only after its entry is resumed.
+                if (current.destination.route !in setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)) {
+                    navController.navigate(Routes.CHAT_ROOT) {
+                        launchSingleTop = true
+                        popUpTo(Routes.CHAT_ROOT) { inclusive = false }
+                    }
+                }
+                val destination = navController.currentBackStackEntry ?: return@LaunchedEffect
+                val settled = combine(destination.lifecycle.currentStateFlow, navController.currentBackStackEntryFlow) { state, top ->
+                    when {
+                        top.id != destination.id || state == Lifecycle.State.DESTROYED -> false
+                        state == Lifecycle.State.RESUMED -> true
+                        else -> null
+                    }
+                }.first { it != null }
+                if (settled == true) IntegratedAssistantRequests.markDestinationReady(request.id, destination.id)
+                else IntegratedAssistantRequests.cancelIfInFlight(request.id)
+            }
             LaunchedEffect(showStartupSplash) {
                 // The splash branch does not compose NavHost yet. Navigating before the
                 // graph is installed crashes NavController during cold start.
@@ -136,12 +232,11 @@ class MainActivity : ComponentActivity() {
                 if (RuntimeFlags.isUiTestRuntime()) return@LaunchedEffect
                 // 回転などでActivity再生成時にlastRouteがSettingsだと意図せずSettingsへ遷移するため、
                 // savedInstanceStateがある場合は復元ナビゲーションをスキップして現在画面の復元を優先する
-                if (!shouldRestoreLastRoute) return@LaunchedEffect
+                if (!shouldRestoreLastRoute || IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
 
                 val restored = settingsPreferences.lastRoute.first()
                 val allowedRoutes = setOf(
                     Routes.HOME,
-                    Routes.CHATS,
                     Routes.CHAT_ROOT,
                     Routes.SETTINGS,
                     Routes.ABOUT,
@@ -157,6 +252,7 @@ class MainActivity : ComponentActivity() {
                 // 初期 back stack が生成されるまで待ってから navigate する。
                 if (targetRoute != Routes.CHAT_ROOT) {
                     navController.currentBackStackEntryFlow.first()
+                    if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
                     navController.navigate(targetRoute) {
                         launchSingleTop = true
                         // ベースを固定して復元時のBackStack重複を防ぐ
@@ -168,8 +264,7 @@ class MainActivity : ComponentActivity() {
                 if (showSplash) {
                     OllamaTheme(dynamicColor = false) {
                         StartupBackendSplash(
-                            context = applicationContext,
-                            settingsPreferences = settingsPreferences,
+                            loadPlan = { loadStartupCheckPlan(applicationContext, settingsPreferences, resolvedBaseUrl) },
                             onFinished = { showStartupSplash = false },
                         )
                     }
@@ -198,9 +293,6 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                         composable(Routes.HOME) {
                                             Home(navController, viewModel)
-                                        }
-                                        composable(Routes.CHATS) {
-                                            Chats(navController, viewModel)
                                         }
                                         composable(route = Routes.CHAT_ROOT) {
                                             Home(navController, viewModel, chatId = null)
@@ -275,12 +367,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        acceptAssistantIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            launcherChatRequestId++
+        }
+    }
+
+    private fun acceptAssistantIntent(request: Intent) {
+        if (!request.getBooleanExtra(EXTRA_ASSISTANT_START_LISTENING, false)) return
+        val autoSubmit = request.getBooleanExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, false)
+        val showWhenLocked = request.getBooleanExtra(EXTRA_ASSISTANT_SHOW_WHEN_LOCKED, false)
+        // Consume before handing off; recreation must not replay a microphone request.
+        request.removeExtra(EXTRA_ASSISTANT_START_LISTENING)
+        request.removeExtra(EXTRA_ASSISTANT_AUTO_SUBMIT)
+        request.removeExtra(EXTRA_ASSISTANT_SHOW_WHEN_LOCKED)
+        setShowWhenLocked(showWhenLocked)
+        setTurnScreenOn(showWhenLocked)
+        IntegratedAssistantRequests.request(autoSubmit)
+    }
+
     override fun onStart() {
         super.onStart()
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
     }
 
     override fun onStop() {
+        setShowWhenLocked(false)
+        setTurnScreenOn(false)
+        if (!isChangingConfigurations) {
+            IntegratedAssistantRequests.cancelLatest()
+        }
         heldEngineLifecycleBridge.onStop(scope = lifecycleScope)
         super.onStop()
     }
@@ -306,8 +425,9 @@ internal fun resolveStartRoute(
     restored: String?,
     allowed: Set<String>
 ): String {
-    val isAllowedRoute = restored != null && (
-        restored in allowed || restored.startsWith("${Routes.CHAT}/")
-    )
-    return if (isAllowedRoute) restored else Routes.CHAT_ROOT
+    if (restored == null) return Routes.CHAT_ROOT
+    val chatId = restored.takeIf { it.startsWith("${Routes.CHAT}/") }
+        ?.removePrefix("${Routes.CHAT}/")?.toIntOrNull()?.takeIf { it > 0 }
+    val isChat = restored == Routes.HOME || restored == Routes.CHAT_ROOT || chatId != null
+    return if (isChat && (restored in allowed || chatId != null)) restored else Routes.CHAT_ROOT
 }

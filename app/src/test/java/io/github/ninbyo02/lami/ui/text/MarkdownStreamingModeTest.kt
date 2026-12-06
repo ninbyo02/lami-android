@@ -7,6 +7,22 @@ import org.junit.Test
 
 class MarkdownStreamingModeTest {
     @Test
+    fun completedAndStreamingCodeKeepJavaScriptNewlineEscapesInBothModes() {
+        val source = "```html\n<html><script>const lines = text.split('\\n'); const newline = /\\n/g;</script></html>\n```"
+        for (mode in MarkdownStreamingMode.entries) {
+            assertEquals(source, buildFinalizedStreamingResponseForPersist(source, mode))
+            assertEquals(source, normalizeStreamingPartialForRender(source, mode))
+        }
+    }
+
+    @Test
+    fun compatibilityUnescapesProseWithoutRewritingCodeOrUnclosedCode() {
+        val input = "before\\nafter\n~~~html\n<script>text.split('\\n')</script>\n~~~\ndone\\nend"
+        assertEquals("before\nafter\n~~~html\n<script>text.split('\\n')</script>\n~~~\ndone\nend", processEdgeGalleryCompatibleMarkdown(input))
+        assertEquals("```html\n<script>text.split('\\n')", processEdgeGalleryCompatibleMarkdown("```html\n<script>text.split('\\n')"))
+    }
+
+    @Test
     fun defaultMode_isLamiRecoveryV1() {
         assertEquals(MarkdownStreamingMode.LAMI_RECOVERY_V1, MarkdownStreamingMode.DEFAULT)
         assertEquals(MarkdownStreamingMode.LAMI_RECOVERY_V1, MarkdownStreamingMode.fromStorage(null))

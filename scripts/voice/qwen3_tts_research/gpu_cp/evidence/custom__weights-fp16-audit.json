@@ -1,0 +1,149 @@
+{
+  "source_bf16_sha256": "6b303e0d5462507c293ee94763a8a8ccb44eddcb7426e4c7d30689a70e109e11",
+  "scope": "FP16 weight storage only, FP32 runtime arithmetic; not lossless for all tiny BF16 values",
+  "blocks": [
+    {
+      "name": "layers.0.qkv",
+      "weights": 4194304,
+      "changed": 1450,
+      "nonzero_to_zero": 11,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.0.out",
+      "weights": 2097152,
+      "changed": 848,
+      "nonzero_to_zero": 4,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.0.gate_up",
+      "weights": 6291456,
+      "changed": 1965,
+      "nonzero_to_zero": 17,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.0.down",
+      "weights": 3145728,
+      "changed": 1058,
+      "nonzero_to_zero": 6,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.1.qkv",
+      "weights": 4194304,
+      "changed": 1314,
+      "nonzero_to_zero": 9,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.1.out",
+      "weights": 2097152,
+      "changed": 688,
+      "nonzero_to_zero": 4,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.1.gate_up",
+      "weights": 6291456,
+      "changed": 1946,
+      "nonzero_to_zero": 15,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.1.down",
+      "weights": 3145728,
+      "changed": 1071,
+      "nonzero_to_zero": 10,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.2.qkv",
+      "weights": 4194304,
+      "changed": 1313,
+      "nonzero_to_zero": 5,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.2.out",
+      "weights": 2097152,
+      "changed": 685,
+      "nonzero_to_zero": 3,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.2.gate_up",
+      "weights": 6291456,
+      "changed": 1953,
+      "nonzero_to_zero": 20,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.2.down",
+      "weights": 3145728,
+      "changed": 997,
+      "nonzero_to_zero": 5,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.3.qkv",
+      "weights": 4194304,
+      "changed": 1462,
+      "nonzero_to_zero": 5,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.3.out",
+      "weights": 2097152,
+      "changed": 611,
+      "nonzero_to_zero": 3,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.3.gate_up",
+      "weights": 6291456,
+      "changed": 1756,
+      "nonzero_to_zero": 9,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.3.down",
+      "weights": 3145728,
+      "changed": 975,
+      "nonzero_to_zero": 10,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.4.qkv",
+      "weights": 4194304,
+      "changed": 1256,
+      "nonzero_to_zero": 9,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.4.out",
+      "weights": 2097152,
+      "changed": 593,
+      "nonzero_to_zero": 6,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.4.gate_up",
+      "weights": 6291456,
+      "changed": 1592,
+      "nonzero_to_zero": 6,
+      "max_abs": 2.9802322387695312e-08
+    },
+    {
+      "name": "layers.4.down",
+      "weights": 3145728,
+      "changed": 911,
+      "nonzero_to_zero": 5,
+      "max_abs": 2.9802322387695312e-08
+    }
+  ],
+  "changed_total": 24444,
+  "zeroed_total": 162,
+  "sha256": "32da1c033b70194fc62247411c193aef216a2dd098a29f10f00a24bc7ba12fa7"
+}

@@ -1,0 +1,10 @@
+{
+  "apk": "/mnt/cache/lami-qwen-realtime-native-20261116/apk-gpu-cache-test/app-standard-debug.apk",
+  "native_entry": "lib/arm64-v8a/liblami_qwen_litert_stateful_decoder.so",
+  "bytes": 347784,
+  "sha256": "bfd78823bf01721ec11f04b523b078daa61f0294de60e55704180208fa531cec",
+  "matches_gradle_stripped_native": true,
+  "machine": "AArch64",
+  "old_no_cache_sha256": "b748392bf09f6ad7ee566bd75592c6c8edd16538a83a78f67f51f7d4802599b6",
+  "source_sha256": "72e8f967ba6190e731555a0bf39c0c72f6aabc124a56e97946ef6dd0054ad737"
+}

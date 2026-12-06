@@ -1,0 +1,2464 @@
+{
+  "schema": 1,
+  "generated_utc": "2026-11-16T23:16:17.450851+00:00",
+  "status": "Research implementation and PC build complete; full Android student TTS and NPU concurrent validation blocked by disconnected device",
+  "phone_connection": {
+    "serial": "192.168.52.52:40453",
+    "last_failure": "No route to host",
+    "new_apk_installed": false,
+    "new_student_staged": false,
+    "saved_voice_changed": false,
+    "owned_gpu_scratch_cleanup_pending": true
+  },
+  "current_installed_before": {
+    "io.github.ninbyo02.lami": {
+      "path": "/data/app/~~_bKpHtWm8mo6P5bF_vY5tQ==/io.github.ninbyo02.lami-GjLYyu9oRPGtP4eGa_JwwA==/base.apk",
+      "sha256": "1d82ee7a16bd35138e5b22ebf17b7ac9eb0f9668493ab62626834697a4980aaf"
+    },
+    "io.github.ninbyo02.lami.test": {
+      "path": "/data/app/~~_lY04rNe_6Uu8wHkHulnuw==/io.github.ninbyo02.lami.test--xu_bU9V0ZtAyiwHRDzuiw==/base.apk",
+      "sha256": "65b01268c7b5a29548391b64f32c2dd860fd6176ac9f1a150924669c3541a864"
+    }
+  },
+  "candidate_apk_verification": {
+    "passed": true,
+    "installed": false,
+    "app": {
+      "path": "/mnt/cache/lami-qwen-realtime-native-20261116/apk-student-experimental-v1/app-standard-debug-preserved.apk",
+      "bytes": 447462477,
+      "sha256": "02c087bc812391d020e99e69f01a51cd9efa07f6a6bfee42e68ce26ec47066b7"
+    },
+    "test": {
+      "path": "/mnt/cache/lami-qwen-realtime-native-20261116/apk-student-experimental-v1/app-standard-debug-androidTest.apk",
+      "bytes": 5852899,
+      "sha256": "1c0cb1d83704178a729f1b01a0528789d944b2f4dd39cecce277f7aed8f00299"
+    },
+    "jvm_test_totals": {
+      "tests": 251,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "signer_sha256": "4a0871be6ed685755478a8d447a3a1c9b2c4743deb5dc65a4c5e016ab686b357",
+    "native_payload_count": 132,
+    "native_payloads_equal_to_installed_baseline": true,
+    "zipalign_16k_passed": true,
+    "baseline_app_sha256": "1d82ee7a16bd35138e5b22ebf17b7ac9eb0f9668493ab62626834697a4980aaf"
+  },
+  "android_integration": {
+    "scope": "Debug-only explicit student experiment; absent properties retain existing production voice",
+    "baseline_runtime_sha256": "920ff05400afb3fb6689e054220759e81d3a5a2d12fc620128c947a151d18dae",
+    "preserved_concurrent_change": "paragraph splitting in realtime segment preparation",
+    "files": {
+      "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenAuditionRuntime.kt": "3b44d312a40bc2b522a4cdf9fb3d009e5a8952be25a0d7c3dc2ddc80b438a916",
+      "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+      "app/src/androidTest/java/io/github/ninbyo02/lami/tts/LamiQwenStudentInstrumentedTest.kt": "380d7de8c6e058bb94284b9c28c63ef4f9e13007ef8564c6f7b57f2e315c94a9"
+    },
+    "normal_voice_defaults_changed": false
+  },
+  "android_adapter_audit": {
+    "passed": true,
+    "scope": "Isolated MLP/GRU Android integration; source review, actual dependency compilation, controlled fake-ET boundary tests; no model/device/quality claim",
+    "frozen_source_sha256": {
+      "LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+      "LamiQwenAuditionRuntime.kt": "b5f75d8fa2658faa299504b3ddfd526d65ed0b47d15d351f03d200e3f4eb7e30"
+    },
+    "baseline": {
+      "source": "/home/sato/project/lami-android/app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenAuditionRuntime.kt",
+      "sha256": "fc0103606bf189cb9ebd2ba5dfffd7149b0522e25f65b9225626d4663619a799",
+      "scope": "Isolated debug-only tail prototype; main app source untouched"
+    },
+    "wrapper": {
+      "exit_code": 0,
+      "source_sha256": "380d7de8c6e058bb94284b9c28c63ef4f9e13007ef8564c6f7b57f2e315c94a9",
+      "scope": "Source+wrapper compiled against actual AndroidTest classes and dependencies; no Gradle/device"
+    },
+    "compile": {
+      "exit_code": 0,
+      "elapsed_seconds": 6.380836071999511,
+      "scope": "Isolated Kotlin source compiled against actual app classes, Android SDK and ExecuTorch1.4 jar; no Gradle/main sources/device changes",
+      "source_sha256": {
+        "LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+        "LamiQwenAuditionRuntime.kt": "b5f75d8fa2658faa299504b3ddfd526d65ed0b47d15d351f03d200e3f4eb7e30"
+      }
+    },
+    "control_test": {
+      "passed": true,
+      "exit_code": 0,
+      "source_sha256": {
+        "LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+        "FakeExecuTorch.kt": "ccee0c1df99b29b651205f1365d16bbdb9863a949203a2920921ae5e72d249c2",
+        "ControlMain.kt": "72837f0b40b36de7bf5f351cda76f92edcaddf650717d0a536ac246c039dd25b",
+        "LamiVoiceCodecSampler.kt": "4c673799dadbaff9e2edfcd59cb94daed8bde21c2c2e897545186e18896dac30"
+      },
+      "runtime_source_sha256": "b5f75d8fa2658faa299504b3ddfd526d65ed0b47d15d351f03d200e3f4eb7e30",
+      "scope": "Actual student stage plus source-extracted production frame body, fake ET kernel boundary, original sampler",
+      "results": {
+        "checks": 24,
+        "scope": "Actual stage and source-extracted runtime frame control with fake ET boundary; no model/voice-quality or device claim",
+        "passed": true
+      }
+    },
+    "contract": {
+      "teacher_codebooks_including_main": [
+        2,
+        4
+      ],
+      "teacher_body_calls_per_frame": [
+        2,
+        4
+      ],
+      "student_begin_inputs": "main hidden, normalized teacher hidden predicting last kept book, sampled embedding of that book",
+      "gru_init_state": [
+        1,
+        256
+      ],
+      "gru_step_inputs": [
+        [
+          1,
+          256
+        ],
+        [
+          1,
+          1024
+        ]
+      ],
+      "gru_outputs_in_order": [
+        [
+          1,
+          2048
+        ],
+        [
+          1,
+          256
+        ]
+      ],
+      "step_input_embedding": "Embedding from the immediately previous actually sampled code; no later teacher-forced embedding",
+      "sample_calls_per_frame": 15,
+      "feedback_embeddings_per_frame": 16,
+      "timing": "Student init and each student step counted in predictorForward; originalteacherheads remain predictorHeads",
+      "default": "Absent selector+manifest leaves original teacher path; no model loads"
+    },
+    "validated": {
+      "explicit_manifest_kind": true,
+      "all_payload_sha_and_canonical_paths_before_any_model_load": true,
+      "manifest_hash_and_parse_share_one_byte_snapshot": true,
+      "per_role_filename_order_and_arity_shapes": true,
+      "aggregate_model_bytes_bounded": true,
+      "partial_load_cleanup_and_cancellation": true,
+      "out_of_order_steps_rejected": true,
+      "failed_step_requires_new_begin_frame": true,
+      "frame_restart_resets_recurrent_state": true,
+      "close_idempotent_and_attempts_all_modules": true,
+      "source_extracted_control_body_not_hand_reimplemented_for_tests": true
+    },
+    "reviewer_main_repo_or_device_mutations": false,
+    "limitations": [
+      "Full APK build and trained native module execution are not performed in this isolated review.",
+      "Control test uses fake native kernels; source stage and original sampler are real.",
+      "Perceptual LAMI voice quality and Android INT4 conditioning-domain generalization remain separate gates."
+    ]
+  },
+  "stage_budget_estimate": {
+    "source": "/mnt/cache/lami-qwen-realtime-native-20261116/final-default-walk/report.json",
+    "scope": "Estimated steady-stage budget from final warm utterance; not a new speed measurement",
+    "frames": 61.0,
+    "audio_ms_per_frame": 80,
+    "estimated_prefill_ms": 517.7495309999999,
+    "talker_excluding_prefill_ms_per_frame": 39.97746318032787,
+    "cp_body_ms_per_frame": 75.04802296721311,
+    "cp_nonbody_ms_per_frame": 12.025730409836067,
+    "targets": [
+      {
+        "audio_speed_margin": 1,
+        "combined_ms_budget": 80.0,
+        "cp_body_budget_if_other_stages_unchanged_ms": 27.99680640983607,
+        "required_cp_body_speedup": 2.6805922742976365
+      },
+      {
+        "audio_speed_margin": 1.25,
+        "combined_ms_budget": 64.0,
+        "cp_body_budget_if_other_stages_unchanged_ms": 11.996806409836067,
+        "required_cp_body_speedup": 6.255666750251296
+      }
+    ],
+    "limitations": [
+      "Per-stage busy time can overlap the waveform decoder; decoder time is not added.",
+      "Other overhead, cold loading, first-audio safety gating, GPU contention and clock changes are omitted.",
+      "Required speedups are arithmetic targets, not promises or measured replacement performance."
+    ]
+  },
+  "gpu": {
+    "decision": "Do not promote to production: no demonstrated single-stream latency gain over current CPU; independent batch2 throughput only is promising but requires new scheduling and complete speech validation.",
+    "scope": "Same captured real voice embeddings, recurrent candidate KV, full16positions. Excludes heads/sampling/Talker/waveform and closed-loop generated embedding feedback.",
+    "scheduler": "ADB CLI root cpuset /, CPUs0-7, not foreground app. Matched current CPU bracket included. Battery31C at initial checks; clocks uncontrolled.",
+    "batch2_note": "Two independent stream states with shared weight reads, not two causally dependent positions or proof of single-utterance acceleration.",
+    "hardware_fma_supported": false,
+    "rows": [
+      {
+        "name": "resident-repeat",
+        "warm_mean_frame_ms": [
+          116.756823,
+          138.71774888888888
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0006160736083984375,
+          "max_relative_l2": 9.932461981891126e-06,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "resident",
+        "warm_mean_frame_ms": [
+          139.587749,
+          140.00452544444445
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0006160736083984375,
+          "max_relative_l2": 9.932461981891126e-06,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "roundtrip",
+        "warm_mean_frame_ms": [
+          176.5036631111111,
+          185.60755777777777
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0006160736083984375,
+          "max_relative_l2": 9.932461981891126e-06,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "cpu-after",
+        "warm_mean_frame_ms": [
+          45.94350677777778,
+          46.12855322222222
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0015407204627990723,
+          "max_relative_l2": 2.600913808027325e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "cpu-before",
+        "warm_mean_frame_ms": [
+          58.18788777777778,
+          57.891852
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0015407204627990723,
+          "max_relative_l2": 2.600913808027325e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-b1-l32",
+        "warm_mean_frame_ms": [
+          221.59877311111111,
+          220.2269268888889
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008096694946289062,
+          "max_relative_l2": 1.4500382012465638e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-b1-l64",
+        "warm_mean_frame_ms": [
+          236.06079866666667,
+          237.25905066666667
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.000926971435546875,
+          "max_relative_l2": 1.4038680369080267e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-b2-l32",
+        "warm_mean_frame_ms": [
+          221.954381375,
+          221.136015625
+        ],
+        "frames": 8,
+        "batch": 2,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008096694946289062,
+          "max_relative_l2": 1.4500382012465638e-05,
+          "same_draw_code_comparisons": 120,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-b2-l64",
+        "warm_mean_frame_ms": [
+          218.0931185,
+          218.628339625
+        ],
+        "frames": 8,
+        "batch": 2,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.000926971435546875,
+          "max_relative_l2": 1.4038680369080267e-05,
+          "same_draw_code_comparisons": 120,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-b1",
+        "warm_mean_frame_ms": [
+          70.773345,
+          75.1994268888889
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008816719055175781,
+          "max_relative_l2": 1.646288584075731e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-b2",
+        "warm_mean_frame_ms": [
+          45.758828125,
+          44.6653385
+        ],
+        "frames": 8,
+        "batch": 2,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008816719055175781,
+          "max_relative_l2": 1.646288584075731e-05,
+          "same_draw_code_comparisons": 120,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-fp16-b1",
+        "warm_mean_frame_ms": [
+          58.27386555555555,
+          61.37565388888889
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008268356323242188,
+          "max_relative_l2": 1.477204953909043e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-fp16-b2",
+        "warm_mean_frame_ms": [
+          35.798756625,
+          36.06770825
+        ],
+        "frames": 8,
+        "batch": 2,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008268356323242188,
+          "max_relative_l2": 1.477204953909043e-05,
+          "same_draw_code_comparisons": 120,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-ro-b1-l16",
+        "warm_mean_frame_ms": [
+          77.14335066666666,
+          76.498264
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008487701416015625,
+          "max_relative_l2": 1.3198928730468105e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-ro-b1-l32",
+        "warm_mean_frame_ms": [
+          58.36592033333333,
+          59.77060766666667
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008816719055175781,
+          "max_relative_l2": 1.646288584075731e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-ro-b1-l64",
+        "warm_mean_frame_ms": [
+          55.31880211111111,
+          56.985561555555556
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008211135864257812,
+          "max_relative_l2": 1.463041745138947e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-mad-ro-b2-l64",
+        "warm_mean_frame_ms": [
+          33.68063775,
+          31.640996125
+        ],
+        "frames": 8,
+        "batch": 2,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008211135864257812,
+          "max_relative_l2": 1.463041745138947e-05,
+          "same_draw_code_comparisons": 120,
+          "same_draw_code_mismatches": []
+        }
+      },
+      {
+        "name": "custom-profile-b1-l32",
+        "warm_mean_frame_ms": [
+          233.00066566666666,
+          233.14496533333335
+        ],
+        "frames": 9,
+        "batch": 1,
+        "parity": {
+          "preliminary_pass": true,
+          "max_abs_hidden": 0.0008096694946289062,
+          "max_relative_l2": 1.4500382012465638e-05,
+          "same_draw_code_comparisons": 135,
+          "same_draw_code_mismatches": []
+        }
+      }
+    ]
+  },
+  "npu": {
+    "decision": "Not adopted: no adequate speed/quality demonstration; whole voice not tested",
+    "scope": "Standalone QNN2.50, internally FP16 despite FP32 request; different fixtures from GPU/CPU matched bracket",
+    "quality_and_timings": {
+      "positions": 96,
+      "frame_ids": [
+        32,
+        34,
+        36,
+        38,
+        40,
+        48
+      ],
+      "first_step_ms": 3.3626,
+      "forced": {
+        "hidden": {
+          "max_abs": 5.293632507324219,
+          "relative_l2_median": 0.015957538038492203,
+          "relative_l2_max": 0.08173241466283798,
+          "min_cosine": 0.9966966509819031,
+          "zero_candidate_rows": 0
+        },
+        "keys": {
+          "max_abs": 0.48485231399536133,
+          "relative_l2_median": 0.004592388868331909,
+          "relative_l2_max": 0.0117698535323143,
+          "min_cosine": 0.9999307990074158,
+          "zero_candidate_rows": 0
+        },
+        "values": {
+          "max_abs": 0.128645658493042,
+          "relative_l2_median": 0.01581602543592453,
+          "relative_l2_max": 0.02880345843732357,
+          "min_cosine": 0.9995867609977722,
+          "zero_candidate_rows": 0
+        },
+        "sampled_codes_match": 64,
+        "samples": 90,
+        "match_by_frame": [
+          11,
+          15,
+          9,
+          9,
+          11,
+          9
+        ],
+        "match_by_head": [
+          6,
+          6,
+          4,
+          3,
+          4,
+          5,
+          4,
+          5,
+          5,
+          3,
+          6,
+          3,
+          3,
+          4,
+          3
+        ],
+        "graph_ms": {
+          "median": 2.813075,
+          "p95": 3.674845
+        },
+        "step_ms": {
+          "median": 2.827655,
+          "p95": 3.711865
+        },
+        "frame_body_ms": {
+          "median": 48.56634,
+          "p95": 50.33358
+        }
+      },
+      "stateful": {
+        "hidden": {
+          "max_abs": 7.758184432983398,
+          "relative_l2_median": 0.018873408436775208,
+          "relative_l2_max": 0.12142037600278854,
+          "min_cosine": 0.9927657842636108,
+          "zero_candidate_rows": 0
+        },
+        "keys": {
+          "max_abs": 0.3727684020996094,
+          "relative_l2_median": 0.004343589302152395,
+          "relative_l2_max": 0.00950796902179718,
+          "min_cosine": 0.999954879283905,
+          "zero_candidate_rows": 0
+        },
+        "values": {
+          "max_abs": 0.1317439079284668,
+          "relative_l2_median": 0.01537031214684248,
+          "relative_l2_max": 0.02686881832778454,
+          "min_cosine": 0.9996397495269775,
+          "zero_candidate_rows": 0
+        },
+        "sampled_codes_match": 67,
+        "samples": 90,
+        "match_by_frame": [
+          13,
+          15,
+          10,
+          10,
+          9,
+          10
+        ],
+        "match_by_head": [
+          6,
+          6,
+          4,
+          5,
+          4,
+          5,
+          4,
+          5,
+          5,
+          5,
+          5,
+          1,
+          6,
+          4,
+          2
+        ],
+        "graph_ms": {
+          "median": 2.7858549999999997,
+          "p95": 3.5960025
+        },
+        "step_ms": {
+          "median": 2.79922,
+          "p95": 3.6098825
+        },
+        "frame_body_ms": {
+          "median": 47.34258,
+          "p95": 48.8789
+        }
+      }
+    },
+    "llm_runtime_isolation_required_if_adopted": true
+  },
+  "teacher_corpus": {
+    "passed": true,
+    "train_utterances": 445,
+    "train_frames": 24205,
+    "represented_reference_audio_seconds": 1936.4,
+    "collection_seconds": 51.701745399012,
+    "trace_bytes": 6052230785,
+    "manifest": "/mnt/cache/lami-qwen-next-20261116/teacher-corpus/train-v1/corpus.json",
+    "teacher_directory": "/mnt/cache/lami-qwen-next-20261116/teacher-corpus/train-v1/teacher",
+    "report": "/mnt/cache/lami-qwen-next-20261116/teacher-corpus/train-v1/report.json",
+    "validation_traces_generated": 0,
+    "test_traces_generated": 0,
+    "gpu_released": true,
+    "teacher_checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+    "executed_source_sha256": "35c6fabe7ea1578199c521718df894bcd5b210788a95fe7043d4ed692ce3723f",
+    "portable_core_ast_identical": true,
+    "numerical_probe": {
+      "schema": 1,
+      "passed": true,
+      "scope": "Full causal teacher forcing versus saved autoregressive teacher trace, same generated train utterance",
+      "reference_id": "train-000",
+      "reference_sha256": "114bb8ab6f43c2d218e3b2d6876be86165677920fa7dca1d9e61beaeb68de6c9",
+      "frames": 42,
+      "seconds": 0.6116241999843623,
+      "frames_per_second": 68.66961771799387,
+      "comparison": {
+        "inputs": {
+          "max_abs": 9.393692016601562e-05,
+          "relative_l2": 2.290042698600631e-06,
+          "rms": 3.2729904035069122e-06
+        },
+        "hidden": {
+          "max_abs": 0.00113677978515625,
+          "relative_l2": 6.317695751003469e-06,
+          "rms": 2.2549980274610614e-05
+        },
+        "logits": {
+          "max_abs": 0.00028896331787109375,
+          "relative_l2": 2.5600556546498277e-06,
+          "rms": 3.4504501589962064e-05
+        }
+      },
+      "teacher_argmax_equal": 630,
+      "teacher_argmax_total": 630,
+      "prefill_positions": 22,
+      "cp_batch": 64
+    },
+    "scope": "Additional student-training traces only, no new voice quality or mobile latency claim"
+  },
+  "student_selection": {
+    "schema": 1,
+    "scope": "Research artifacts; no production voice replacement authorized by these metrics",
+    "original_checkpoint_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+    "reserved_test_evaluated": false,
+    "original_three_goldens_used_for_training": false,
+    "human_listening_performed": false,
+    "candidates": [
+      {
+        "name": "mlp-keep2",
+        "status": "rejected_nontermination_and_quality",
+        "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tail2/student.pt",
+        "checkpoint_sha256": "4ab546ec3989ba8ce7b71dc71a13fa6053f5dc92a007e0a872bf1404a06424db",
+        "training_frames_this_stage": 1168,
+        "dev_sampling_kl": 3.715555614967869,
+        "best_epoch": 5,
+        "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tail2-dev/report.json",
+        "closedloop_report_sha256": "2bf42d346a8d4fd9d1984ed96c928d928d4ab62201d5d9f3c05f3b919b38eff0",
+        "dev_ids": [
+          "dev-000",
+          "dev-001",
+          "dev-002",
+          "dev-003",
+          "dev-004",
+          "dev-005",
+          "dev-006",
+          "dev-007"
+        ],
+        "eos_pass": 7,
+        "cases": 8,
+        "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-tail2-dev8-eval/report.json",
+        "quality_summary": {
+          "cp-tail2": {
+            "cases": 8,
+            "mean_paired_ECAPA_cosine": 0.5977078452200425,
+            "mean_abs_median_F0_error_semitones": 1.5499819493172682,
+            "mean_F0_distribution_error_semitones": 1.8054166666666678,
+            "mean_duration_ratio": 1.3625262751062954,
+            "mean_ASR_vs_text_character_distance": 0.40203142660573,
+            "mean_ASR_vs_teacher_hypothesis_distance": 0.40203142660573,
+            "review_flags": {}
+          }
+        }
+      },
+      {
+        "name": "mlp-keep4",
+        "status": "experimental_only",
+        "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tail4/student.pt",
+        "checkpoint_sha256": "a8d89a2f04df53575bf5add3cfc1e4944a83b669a12381d750e74039908c9c4c",
+        "training_frames_this_stage": 1168,
+        "dev_sampling_kl": 3.7268027011662315,
+        "best_epoch": 5,
+        "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tail4-dev/report.json",
+        "closedloop_report_sha256": "960b03b45b80736f9b9e6d88693b23951fdb3fbd2d6829b710adc8a0116fd727",
+        "dev_ids": [
+          "dev-000",
+          "dev-001",
+          "dev-002",
+          "dev-003",
+          "dev-004",
+          "dev-005",
+          "dev-006",
+          "dev-007"
+        ],
+        "eos_pass": 8,
+        "cases": 8,
+        "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-tail4-dev8-eval/report.json",
+        "quality_summary": {
+          "cp-tail4": {
+            "cases": 8,
+            "mean_paired_ECAPA_cosine": 0.7160742975886654,
+            "mean_abs_median_F0_error_semitones": 1.8562229241264652,
+            "mean_F0_distribution_error_semitones": 1.6802777777777766,
+            "mean_duration_ratio": 1.1027278244554188,
+            "mean_ASR_vs_text_character_distance": 0.08360975969335102,
+            "mean_ASR_vs_teacher_hypothesis_distance": 0.06155093616393925,
+            "review_flags": {}
+          }
+        }
+      },
+      {
+        "name": "gru256-keep2-corpus",
+        "status": "experimental_android_diagnostic_candidate",
+        "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+        "checkpoint_sha256": "0f7b8c194886b0b3c659cbd2863459b2b7e3f00ef10f06869f12348a24063812",
+        "training_frames_this_stage": 25373,
+        "dev_sampling_kl": 2.75491697167697,
+        "best_epoch": 15,
+        "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tailgru2-corpus-dev/report.json",
+        "closedloop_report_sha256": "76e95558f6591b304183f0b76453b31e0cfb51ca6c94a3161e6c463162a1afeb",
+        "dev_ids": [
+          "dev-000",
+          "dev-001",
+          "dev-002",
+          "dev-003",
+          "dev-004",
+          "dev-005",
+          "dev-006",
+          "dev-007"
+        ],
+        "eos_pass": 8,
+        "cases": 8,
+        "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-gru256-corpus-dev8-eval/report.json",
+        "quality_summary": {
+          "cp-gru256-corpus": {
+            "cases": 8,
+            "mean_paired_ECAPA_cosine": 0.7541959104957098,
+            "mean_abs_median_F0_error_semitones": 1.4500000000000006,
+            "mean_F0_distribution_error_semitones": 1.532777777777779,
+            "mean_duration_ratio": 1.0372160395197794,
+            "mean_ASR_vs_text_character_distance": 0.06540247678018576,
+            "mean_ASR_vs_teacher_hypothesis_distance": 0.05804953560371517,
+            "review_flags": {}
+          }
+        }
+      },
+      {
+        "name": "gru256-keep2-onpolicy",
+        "status": "rejected_matched_dev2_acoustic_regression",
+        "checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-onpolicy/student.pt",
+        "checkpoint_sha256": "fc69bf0422fb7f9bea2d61ac10136571bf0f9df960230f564d1066c5cbcd3986",
+        "training_frames_this_stage": 1168,
+        "dev_sampling_kl": 2.735252457448881,
+        "best_epoch": 15,
+        "closedloop_report": "/mnt/cache/lami-qwen-next-20261116/student/closedloop-tailgru2-onpolicy-dev2/report.json",
+        "closedloop_report_sha256": "7319cd9b4a534f6b4d13563bb5b16ced7fa5174b7b1e3b266ea375c0426bf590",
+        "dev_ids": [
+          "dev-000",
+          "dev-001"
+        ],
+        "eos_pass": 2,
+        "cases": 2,
+        "quality_report": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/cp-gru256-onpolicy-dev2-eval/report.json",
+        "quality_summary": {
+          "cp-gru256-onpolicy": {
+            "cases": 2,
+            "mean_paired_ECAPA_cosine": 0.7500293086998868,
+            "mean_abs_median_F0_error_semitones": 1.6499999999999961,
+            "mean_F0_distribution_error_semitones": 2.9966666666666706,
+            "mean_duration_ratio": 1.1041666666666667,
+            "mean_ASR_vs_text_character_distance": 0.02631578947368421,
+            "mean_ASR_vs_teacher_hypothesis_distance": 0.0,
+            "review_flags": {}
+          }
+        },
+        "decision": "No dev8 expansion: ECAPA and pitch diagnostics worsened; ASR change was spelling only."
+      }
+    ],
+    "selected_experimental_candidate": "gru256-keep2-corpus",
+    "selection_scope": "Development-selected research candidate, no reserved-test or human-listening approval."
+  },
+  "selected_student_export": {
+    "manifest_sha256": "1ef87578f9f06c85d937b8ef28d771e70d326365db9745f4de2982729d3a4e9c",
+    "schema": 1,
+    "kind": "experimental hybrid conditional TailGRU",
+    "keep_original_codebooks": 2,
+    "width": 256,
+    "tail_steps": 14,
+    "parameters": 8614208,
+    "checkpoint_sha256": "0f7b8c194886b0b3c659cbd2863459b2b7e3f00ef10f06869f12348a24063812",
+    "init_inputs": [
+      [
+        1,
+        1024
+      ],
+      [
+        1,
+        1024
+      ],
+      [
+        1,
+        1024
+      ]
+    ],
+    "init_output": [
+      1,
+      256
+    ],
+    "step_inputs": [
+      [
+        1,
+        256
+      ],
+      [
+        1,
+        1024
+      ]
+    ],
+    "step_outputs_in_order": [
+      [
+        1,
+        2048
+      ],
+      [
+        1,
+        256
+      ]
+    ],
+    "artifacts": [
+      {
+        "name": "init",
+        "file": "init.pte",
+        "bytes": 3175168,
+        "sha256": "d7a664da3e722bb4039d1523b38592edf30570c14dca83e90829d8d7188b4199"
+      },
+      {
+        "name": "step-0",
+        "file": "step-0.pte",
+        "bytes": 3922048,
+        "sha256": "60563a447cf03541d23d4aa690df259975bb9ac741fd88ac9ad973ccded62d95"
+      },
+      {
+        "name": "step-1",
+        "file": "step-1.pte",
+        "bytes": 3922048,
+        "sha256": "b90255532688f0808d8a6ad906f7e9ce18bcf13da7ede053c61acd8b0987625e"
+      },
+      {
+        "name": "step-2",
+        "file": "step-2.pte",
+        "bytes": 3922048,
+        "sha256": "1b4c3991933414bb082141d208e421070590f0cf6b9801fc33574891de3a0cd0"
+      },
+      {
+        "name": "step-3",
+        "file": "step-3.pte",
+        "bytes": 3922048,
+        "sha256": "b2ad52915af91414fd6b81facf836d634f26ab1cee5196675e90750068ed7f6a"
+      },
+      {
+        "name": "step-4",
+        "file": "step-4.pte",
+        "bytes": 3922048,
+        "sha256": "1a4be37149c40975b31de2c15c2431d7a0497d370599705f1f2de0099b68c27e"
+      },
+      {
+        "name": "step-5",
+        "file": "step-5.pte",
+        "bytes": 3922048,
+        "sha256": "c623613aca3d143f9f3c2f918982badff6b4476ac69a4be263b192e5f49def9d"
+      },
+      {
+        "name": "step-6",
+        "file": "step-6.pte",
+        "bytes": 3922048,
+        "sha256": "2ba711cfb357669464631c938a18e61dfab6767ce61897dcd32813d8ebc1022c"
+      },
+      {
+        "name": "step-7",
+        "file": "step-7.pte",
+        "bytes": 3922048,
+        "sha256": "ed8325e718beb380001a1bfeaa2bb687d2863bade5b2fdb96f0334162158b1f2"
+      },
+      {
+        "name": "step-8",
+        "file": "step-8.pte",
+        "bytes": 3922048,
+        "sha256": "dcecdcc3c476f87d675cec7fcb56bfa2be233a64a5242801d59865c1509216a2"
+      },
+      {
+        "name": "step-9",
+        "file": "step-9.pte",
+        "bytes": 3922048,
+        "sha256": "a817581184a46218831e06ff33a9daa8266042e1fa36d5e2e882718f28c03bca"
+      },
+      {
+        "name": "step-10",
+        "file": "step-10.pte",
+        "bytes": 3922048,
+        "sha256": "06198f7b6f209f9a0d3e1c6a17ef0c8f77a33ee63b844dcdca9e53045ec297d4"
+      },
+      {
+        "name": "step-11",
+        "file": "step-11.pte",
+        "bytes": 3922048,
+        "sha256": "c26a69db7da1a66cf71d9d2bdb57e5ce4ade7ede46caa2ab44b279d837aa2cc4"
+      },
+      {
+        "name": "step-12",
+        "file": "step-12.pte",
+        "bytes": 3922048,
+        "sha256": "847ca0fc8fe157492b696e7b57c67d20fdc43c515b32a6117239d11eed9a39e7"
+      },
+      {
+        "name": "step-13",
+        "file": "step-13.pte",
+        "bytes": 3922048,
+        "sha256": "c7f0cb943a38b0779edf954a575073ed331dce48ef5b408750729797d061cd90"
+      }
+    ],
+    "total_pte_bytes": 58083840,
+    "fixture_rows": 16,
+    "fixture_shapes": {
+      "fixture-inputs.f32": [
+        16,
+        3,
+        1024
+      ],
+      "fixture-embeddings.f32": [
+        16,
+        14,
+        1024
+      ],
+      "fixture-reference-logits.f32": [
+        16,
+        14,
+        2048
+      ],
+      "fixture-reference-states.f32": [
+        16,
+        15,
+        256
+      ]
+    },
+    "max_abs_logit_error": 8.58306884765625e-06,
+    "max_abs_state_error": 8.430331945419312e-06,
+    "all_argmax_equal": true,
+    "cpu_host_complete_frame_ms": {
+      "median": 1.1287274974165484,
+      "p95": 1.4496099902316928
+    },
+    "scope": "Sequential student-state feedback with teacher previous-code embeddings; numerical parity only, not free-running audio quality or phone performance",
+    "torch": "2.14.0+cu130"
+  },
+  "student_device_benchmark": {
+    "scope": "Standalone init plus actual full GRU state-feedback chain; teacher embedding inputs; no audio/model quality or concurrent LLM claim",
+    "passed": true,
+    "source_manifest_sha256": "74e9f52e64c579a17746e100da56ad5c6b2ab67850eaac1304cb71370eaf98ed",
+    "compound_sha256": "03c86e929e6a1d0c82a42119a854aa17c1e3a0ee76c6b244871ef1115b254c77",
+    "total_pte_bytes": 58083840,
+    "thread_outputs_byte_identical": {
+      "logits": true,
+      "states": true
+    },
+    "limits": [
+      "All actual 14 sequential calls are timed with returned state feedback; no multiplication of an isolated single-step timing.",
+      "Teacher previous-code embeddings are fixed fixtures; no sampled-code feedback or sampling/embedding lookup cost is included.",
+      "Source-reference comparison establishes runtime parity, not teacher agreement, voice quality, or TTS completeness.",
+      "Short ADB shell process measurements do not establish sustained thermals, foreground app speed, or concurrent LLM performance.",
+      "Context snapshots are read-only sibling shell processes before/after, not an in-process scheduler trace; no affinity/scheduling/app/UI changes were made."
+    ],
+    "runs": [
+      {
+        "threads": 1,
+        "fixture_rows": 16,
+        "warmup_rounds": 2,
+        "timed_rounds": 5,
+        "load_ms": 43.827188,
+        "first_checked_chain_ms": 2.495625,
+        "all_forward_sum": {
+          "count": 80,
+          "median_ms": 2.203046,
+          "p95_ms": 2.574791,
+          "min_ms": 1.950624,
+          "max_ms": 2.725157
+        },
+        "checked_chain": {
+          "count": 80,
+          "median_ms": 2.250599,
+          "p95_ms": 2.640625,
+          "min_ms": 1.992969,
+          "max_ms": 2.78724
+        },
+        "logit_comparison": {
+          "max_abs": 4.291534424e-06,
+          "relative_l2": 3.098217584e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 224,
+          "top1_comparisons": 224
+        },
+        "state_comparison": {
+          "max_abs": 6.347894669e-06,
+          "relative_l2": 3.998694116e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 0,
+          "top1_comparisons": 0
+        }
+      },
+      {
+        "threads": 2,
+        "fixture_rows": 16,
+        "warmup_rounds": 2,
+        "timed_rounds": 5,
+        "load_ms": 44.517812,
+        "first_checked_chain_ms": 2.052812,
+        "all_forward_sum": {
+          "count": 80,
+          "median_ms": 1.3704965,
+          "p95_ms": 1.729479,
+          "min_ms": 1.132446,
+          "max_ms": 1.748543
+        },
+        "checked_chain": {
+          "count": 80,
+          "median_ms": 1.4219275,
+          "p95_ms": 1.795573,
+          "min_ms": 1.173906,
+          "max_ms": 1.814531
+        },
+        "logit_comparison": {
+          "max_abs": 4.291534424e-06,
+          "relative_l2": 3.098217584e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 224,
+          "top1_comparisons": 224
+        },
+        "state_comparison": {
+          "max_abs": 6.347894669e-06,
+          "relative_l2": 3.998694116e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 0,
+          "top1_comparisons": 0
+        }
+      },
+      {
+        "threads": 4,
+        "fixture_rows": 16,
+        "warmup_rounds": 2,
+        "timed_rounds": 5,
+        "load_ms": 44.409323,
+        "first_checked_chain_ms": 2.714531,
+        "all_forward_sum": {
+          "count": 80,
+          "median_ms": 1.084898,
+          "p95_ms": 1.377914,
+          "min_ms": 0.977809,
+          "max_ms": 2.056092
+        },
+        "checked_chain": {
+          "count": 80,
+          "median_ms": 1.1355725,
+          "p95_ms": 1.454531,
+          "min_ms": 1.020312,
+          "max_ms": 2.115104
+        },
+        "logit_comparison": {
+          "max_abs": 4.291534424e-06,
+          "relative_l2": 3.098217584e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 224,
+          "top1_comparisons": 224
+        },
+        "state_comparison": {
+          "max_abs": 6.347894669e-06,
+          "relative_l2": 3.998694116e-07,
+          "outside_tolerance": 0,
+          "atol": 0.001,
+          "rtol": 0.0001,
+          "top1_matches": 0,
+          "top1_comparisons": 0
+        }
+      }
+    ],
+    "checkpoint_note": "Measured small-data GRU weights, same architecture as selected expanded GRU. Selected expanded weights are not yet measured on phone."
+  },
+  "matched_control_dev2": {
+    "scope": "Matched first2 dev only; natural seed variation is descriptive and not an acceptance threshold",
+    "matched_ids": [
+      "dev-000",
+      "dev-001"
+    ],
+    "variants": {
+      "teacher_seed_variation": {
+        "cases": 2,
+        "mean_paired_ECAPA_cosine": 0.8433574387924854,
+        "mean_abs_median_F0_error_semitones": 0.9250361013654711,
+        "mean_F0_distribution_error_semitones": 0.8294444444444456,
+        "mean_duration_ratio": 0.9895833333333334,
+        "mean_ASR_vs_text_character_distance": 0.02631578947368421,
+        "mean_ASR_vs_teacher_hypothesis_distance": 0.02631578947368421
+      },
+      "gru256_expanded": {
+        "cases": 2,
+        "mean_paired_ECAPA_cosine": 0.7623893600954323,
+        "mean_abs_median_F0_error_semitones": 0.9249638986345379,
+        "mean_F0_distribution_error_semitones": 1.464444444444446,
+        "mean_duration_ratio": 1.0520833333333335,
+        "mean_ASR_vs_text_character_distance": 0.02631578947368421,
+        "mean_ASR_vs_teacher_hypothesis_distance": 0.02631578947368421
+      },
+      "gru256_onpolicy": {
+        "cases": 2,
+        "mean_paired_ECAPA_cosine": 0.7500293086998868,
+        "mean_abs_median_F0_error_semitones": 1.6499999999999961,
+        "mean_F0_distribution_error_semitones": 2.9966666666666706,
+        "mean_duration_ratio": 1.1041666666666667,
+        "mean_ASR_vs_text_character_distance": 0.02631578947368421,
+        "mean_ASR_vs_teacher_hypothesis_distance": 0.0
+      }
+    },
+    "reference_sha256": {
+      "dev-000": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+      "dev-001": "8e79ba7164539e04d3459b4d28fb73b3cf8cde2397966ec1d118f810fe275b1c"
+    }
+  },
+  "claims_not_made": [
+    "Whole student TTS real time",
+    "Student LLM concurrent gap-free playback",
+    "Original LAMI voice identity/cuteness preserved",
+    "Android standard TTS response latency matched",
+    "Final expanded GRU weights measured on phone",
+    "Reserved test set or human listening passed"
+  ],
+  "next_validation": [
+    "Reconnect exact phone",
+    "Stage final expanded model with exact manifest hash",
+    "Install signed candidate app and matching tests",
+    "Paired baseline/student quality generation and WAV comparison",
+    "Actual NPU + muted AudioTrack first audio, full duration, underruns and overlap",
+    "Normal voice regression and settings verification"
+  ],
+  "promoted_android_review": {
+    "review_date": "2026-11-16",
+    "passed": true,
+    "scope": "Independent review of promoted Android student integration and wrapper; portable source control checks with fake native boundary",
+    "promoted_sources": {
+      "student": {
+        "path": "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenTailStudent.kt",
+        "sha256": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa"
+      },
+      "runtime": {
+        "path": "app/src/main/java/io/github/ninbyo02/lami/tts/LamiQwenAuditionRuntime.kt",
+        "sha256": "3b44d312a40bc2b522a4cdf9fb3d009e5a8952be25a0d7c3dc2ddc80b438a916"
+      },
+      "wrapper": {
+        "path": "app/src/androidTest/java/io/github/ninbyo02/lami/tts/LamiQwenStudentInstrumentedTest.kt",
+        "sha256": "380d7de8c6e058bb94284b9c28c63ef4f9e13007ef8564c6f7b57f2e315c94a9"
+      }
+    },
+    "promotion_diff": "Adapter and wrapper byte-identical to frozen reviewed source. Runtime only adds the independent paragraph-splitting change; student frame body unchanged.",
+    "independent_android_dependency_compile": {
+      "adapter_exit_code": 0,
+      "wrapper_exit_code": 0,
+      "isolated_runtime_sha256": "b5f75d8fa2658faa299504b3ddfd526d65ed0b47d15d351f03d200e3f4eb7e30"
+    },
+    "portable_control_test": {
+      "passed": true,
+      "exit_code": 0,
+      "source_sha256": {
+        "LamiQwenTailStudent.kt": "23cd5739afece580fd5ea217f7a73e9f1a3f0a1a6ab993baacf7b225eb900caa",
+        "LamiVoiceCodecSampler.kt": "4c673799dadbaff9e2edfcd59cb94daed8bde21c2c2e897545186e18896dac30",
+        "FakeExecuTorch.kt": "ccee0c1df99b29b651205f1365d16bbdb9863a949203a2920921ae5e72d249c2",
+        "ControlMain.kt": "72837f0b40b36de7bf5f351cda76f92edcaddf650717d0a536ac246c039dd25b",
+        "BuildConfig.kt": "cd16ff779bbf8e569fdb9c04e41a7aae0069ac7ee31dcbc9afc10f9f2aaa35c8"
+      },
+      "runtime_source_sha256": "3b44d312a40bc2b522a4cdf9fb3d009e5a8952be25a0d7c3dc2ddc80b438a916",
+      "scope": "Actual stage and sampler plus source-extracted production frame body; fake ExecuTorch boundary and debug BuildConfig; no model, audio quality or device claim",
+      "results": {
+        "checks": 24,
+        "scope": "Actual stage and source-extracted runtime frame control with fake ET boundary; no model/voice-quality or device claim",
+        "passed": true
+      }
+    },
+    "contract": {
+      "teacher_codebooks_including_main": [
+        2,
+        4
+      ],
+      "teacher_body_calls_per_frame": [
+        2,
+        4
+      ],
+      "student_begin_inputs": "main hidden, normalized teacher hidden predicting last kept book, sampled embedding of that book",
+      "gru_init_state": [
+        1,
+        256
+      ],
+      "gru_step_inputs": [
+        [
+          1,
+          256
+        ],
+        [
+          1,
+          1024
+        ]
+      ],
+      "gru_outputs_in_order": [
+        [
+          1,
+          2048
+        ],
+        [
+          1,
+          256
+        ]
+      ],
+      "step_input_embedding": "Embedding from the immediately previous actually sampled code; no later teacher-forced embedding",
+      "sample_calls_per_frame": 15,
+      "feedback_embeddings_per_frame": 16,
+      "timing": "Student init and each student step counted in predictorForward; originalteacherheads remain predictorHeads",
+      "default": "Absent selector+manifest leaves original teacher path; no model loads"
+    },
+    "validated": {
+      "explicit_manifest_kind": true,
+      "all_payload_sha_and_canonical_paths_before_any_model_load": true,
+      "manifest_hash_and_parse_share_one_byte_snapshot": true,
+      "per_role_filename_order_and_arity_shapes": true,
+      "aggregate_model_bytes_bounded": true,
+      "partial_load_cleanup_and_cancellation": true,
+      "out_of_order_steps_rejected": true,
+      "failed_step_requires_new_begin_frame": true,
+      "frame_restart_resets_recurrent_state": true,
+      "close_idempotent_and_attempts_all_modules": true,
+      "source_extracted_control_body_not_hand_reimplemented_for_tests": true
+    },
+    "full_build_reported_by_parent": {
+      "jvm_tests": 251,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "candidate_apk_sha256": "02c087bc812391d020e99e69f01a51cd9efa07f6a6bfee42e68ce26ec47066b7",
+      "test_apk_sha256": "1c0cb1d83704178a729f1b01a0528789d944b2f4dd39cecce277f7aed8f00299",
+      "native_payloads_identical_to_installed_baseline": 132
+    },
+    "candidate_manifest_sha256": "1ef87578f9f06c85d937b8ef28d771e70d326365db9745f4de2982729d3a4e9c",
+    "limitations": [
+      "No student APK or model installation occurred before phone connectivity was lost.",
+      "Full on-phone TTS, concurrent NPU playback, underrun measurements and perceptual voice quality remain unverified.",
+      "Portable controls use deterministic fake ExecuTorch kernels and a debug BuildConfig stub, not trained model inference.",
+      "Teacher-forced training and export parity do not establish autoregressive audio quality or conditioning-domain generalization."
+    ],
+    "reviewer_app_or_test_file_edits": false,
+    "durable_reviewer_files": [
+      "README.md",
+      "create_control_test.py",
+      "run_control_test.py",
+      "review-receipt.json"
+    ]
+  },
+  "device_helper_review": {
+    "review_date": "2026-11-16",
+    "passed": true,
+    "source_sha256": {
+      "run_case.py": "19065b79f953e1516b62087ac1fb77076b1cbba2f891d88338688b7ac6e06755",
+      "stage_model.py": "0ab44e4571aea591517b4db28ba73f31428302be07ace661b79c3bd10a8763ca"
+    },
+    "inspection": [
+      "run_case persists passed=false until instrumentation and retrieved report validation both succeed",
+      "Directory inventory fails on transport/run-as errors rather than treating them as an absent root",
+      "Optional continuity/overlap flags are forwarded and default measurement-only scope is explicit",
+      "stage_model verifies all app-private staging files before publishing the final selector directory",
+      "Staging cleanup is restricted to unique owned temporary paths; no saved voice preferences change"
+    ],
+    "retrieval_failure_check": {
+      "passed": true,
+      "fault": "ADB exec-out fails after successful instrumentation and discovering exactly one new report directory",
+      "observed": {
+        "instrumentation_passed": true,
+        "durable_receipt_passed": false,
+        "exception_propagated": true
+      },
+      "external_processes_run": 0,
+      "scope": "Actual run_case.main with all subprocess calls mocked; no device, APK or model writes",
+      "source_sha256": "19065b79f953e1516b62087ac1fb77076b1cbba2f891d88338688b7ac6e06755",
+      "mocked_process_calls": 10
+    },
+    "limitations": [
+      "ADB execution, Android run-as copy/rename and full instrumentation remain untested while the phone is offline."
+    ],
+    "app_or_test_source_edits": false,
+    "actual_device_commands_run": 0
+  },
+  "durable_promotions": {
+    "promotion-gpu.json": {
+      "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/gpu_cp",
+      "inventory_sha256": "bd802951b6dafe7a24905ba074d3031742cde0ac1d0bae8972063ad619d32121",
+      "files": 102,
+      "total_bytes_including_inventory": 573350,
+      "validation": {
+        "all_three_android_builds": true,
+        "portable_helpers": true,
+        "identical_fixture_bytes": true,
+        "single_codes": "135/135",
+        "paired_codes": "120/120"
+      },
+      "native_source_identity_verified": true,
+      "production_changes": false,
+      "device_actions": false
+    },
+    "promotion-device-tools.json": {
+      "schema": 1,
+      "created_at": "2026-11-16T22:56:04.544945+00:00",
+      "repository": "/home/sato/project/lami-android",
+      "new_repo_directories": [
+        "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp",
+        "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device"
+      ],
+      "scope": "Source/build/driver/docs and small historical result metadata only; no app/default/build-system changes",
+      "artifact_exclusions": [
+        "SDKs",
+        "model files",
+        "runtime libraries",
+        "executables",
+        "objects",
+        "large fixture/output arrays",
+        "Python caches"
+      ],
+      "total_files": 54,
+      "total_bytes": 284234,
+      "files": [
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/PROMOTION.md",
+          "bytes": 2467,
+          "sha256": "93f65f743819f8199883450b21ba52576bd7db5bc8ecced27e9275d7c10cb451"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/README_ja.md",
+          "bytes": 6334,
+          "sha256": "23113ab65c5b4678a222a97f9c54cfa8774eada0875675160d9d2ca6a3ba10d4"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/artifacts.json",
+          "bytes": 1362,
+          "sha256": "31c4efde1400c0dd389b5f193c8a7bd976b559d781bde42709328df0e1abdcb7"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/build_resident.py",
+          "bytes": 1249,
+          "sha256": "0cfb9f9600466d71a923bdc703adf2d4b7bf8ce9bfd983b975aeb9b7ee4af68b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/compare.py",
+          "bytes": 7253,
+          "sha256": "4827c5b3c552d53cebf7fae6c0f3cf308dc0a34cd12208d5ee5916d307a569d8"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/compile_context.py",
+          "bytes": 2808,
+          "sha256": "2e50683818bafa96cadc9c74c8b0c1bd969fb8ece08fcdf52cb791db102fde49"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/host-compile-proof.json",
+          "bytes": 516,
+          "sha256": "c8762e17752c5e7439ea4268e86fa31db106b211bfae2dcfa5e3ebff6cb702a7"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/prior-fp16-output-parity.json",
+          "bytes": 451,
+          "sha256": "4fb5b62afb15b12dd22c1d94a41682c3e55729cfff96f9eb74de69f5431be35a"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/promoted-build.json",
+          "bytes": 946,
+          "sha256": "245619471dbdcb7ff4648c9678b16f44cdafcc3fdbf22c90c223ef4e0e7f86fe"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/quality-reproduced.json",
+          "bytes": 2568,
+          "sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/quality.json",
+          "bytes": 2568,
+          "sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/receipt.json",
+          "bytes": 633,
+          "sha256": "edea46c8aa32aa415ad5f0854c3866a42eb26efc30b6f3ddaab5a9043851eb67"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/resident-source.json",
+          "bytes": 566,
+          "sha256": "1f7612e80e5e3aa91715903f1367767510885f7f43e54cff9c9985b043f4f345"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/result.csv",
+          "bytes": 9323,
+          "sha256": "a62a866764f3103d964cf5255d2825f299a4ce9f8b4995f746aa3253e4c3f046"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/runtime-collision-audit.json",
+          "bytes": 4782,
+          "sha256": "8e04048f020c8e475c974a3a5ecb345c5d59758573fb24a3f649a89aedbfb098"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/evidence/section-parity.json",
+          "bytes": 1273,
+          "sha256": "f211f9deaf7ce043882c0daeb82bc6e15036aa8485f161143bd428ef59770f85"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/export_delta16.py",
+          "bytes": 6775,
+          "sha256": "bb0b1a65050e84dbacd7bb1c48061103db161393a5b2d1f3e0448ad2599bd994"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/replay_sample.py",
+          "bytes": 967,
+          "sha256": "3b00c36f631ae2aba15b2024f05c5ec14e47a6d71a213082ec17c38b8937a784"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/resident.cpp",
+          "bytes": 14751,
+          "sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/npu_cp/run_probe.py",
+          "bytes": 3855,
+          "sha256": "493d8fb48e14a59c47a791d6bd3d212ba0ebc8d47709600d8764450c318350b4"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/README.md",
+          "bytes": 5368,
+          "sha256": "83f9ff782e6f79285de089605cd806e219fa95da35b1747ae5dc4fa94be44f5a"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/build.py",
+          "bytes": 3902,
+          "sha256": "5d2a090427761bd82aaaa28b18a87ed9ba36bd39c64d9ed209f199c0a2877fbc"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/evidence/promoted-build-gru.json",
+          "bytes": 12157,
+          "sha256": "45f591d0e52a711386688a2993c79b0973afc427b5e2abfbc8d59e429fbed190"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/evidence/promoted-build-mlp.json",
+          "bytes": 12141,
+          "sha256": "4a17d45ab84e0e5d5cda8ea199da6418f5132c384c2d5eeba2173a3026bfa61b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/evidence/section-parity.json",
+          "bytes": 2559,
+          "sha256": "34fad162cc335dc965df901e3f0171dc5392a12af5571c46b951c39eba54fae6"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/DEVICE_RESULT.md",
+          "bytes": 2169,
+          "sha256": "348b7dcb2be3bb526770ab590122d96640ceaa473b06afd22cd6bda801698bd9"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/build-receipt.json",
+          "bytes": 6226,
+          "sha256": "2755c1376b0e1b4c3159fc6dad9bf243b042cf7b4deb727d72a4a0ac7d996669"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/compound-model.json",
+          "bytes": 1714,
+          "sha256": "927a0e9f5e07ce5fa86c8880ce33f855ac6bd5e4c988ebe47e5e64c8b494ca15"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/device-summary.json",
+          "bytes": 23662,
+          "sha256": "a576ed78a0208b6eaf664e50cae4003adf33b3b518434eed37dba1b841715cc7"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/context-after.json",
+          "bytes": 12029,
+          "sha256": "e2e239fa8b87d753d222e18c93c931319d3449dc90798029d93224b47dbd4f71"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/context-before.json",
+          "bytes": 12027,
+          "sha256": "5d433161a434f04df90ac2791732685ec3b69afbcf6243cd9bebc134cbc4ebb0"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/receipt.json",
+          "bytes": 10299,
+          "sha256": "0ea847c67a5e2b692bbd099e004cc8ffb26f399e7f1ee8ceaaf452ea4b066f04"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-1.json",
+          "bytes": 2674,
+          "sha256": "703873dfa2c1d4848fdb95ef62531e645b698a5d123943093c9d892945dc9f6e"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-2.json",
+          "bytes": 2677,
+          "sha256": "1caa9e4b8376d52bdeee860259053a33f28c5e84286873ff2f5440815e31816a"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-4.json",
+          "bytes": 2683,
+          "sha256": "f50cadc9272a5ba10b1a1c78efe2400303451917a92eb67de1907b2f1cd96a19"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/run_device.py",
+          "bytes": 6316,
+          "sha256": "6f5e997fae1d9bcbe3a50a3e2bc9e26459203e5b19a75a3dee34b27dc78cf5d5"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/gru/student_gru_benchmark.cpp",
+          "bytes": 11265,
+          "sha256": "d78de505c1b00ee8df42b2c02137af5f1697334758a8d052451cbc2da2ffe3c7"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/DEVICE_RESULT.md",
+          "bytes": 1978,
+          "sha256": "c4a2ea983d99ceb68dd8f9999a319946b92fdd5a86782f60072e996c99977469"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/build-receipt.json",
+          "bytes": 6178,
+          "sha256": "5db258b1b44720c50a0f3eaae594784c501b2bfea26d8b68ed3da30f4dbf6dc0"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/device-summary.json",
+          "bytes": 13555,
+          "sha256": "f1840e4bd374e538878f5e4119ef588c12f1a1fef4a763865a74583da0c2bfeb"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-after.json",
+          "bytes": 12070,
+          "sha256": "955e6708a98c48e262823674ec0c123816ff358ba4a05ddd03142ee1296ffa8a"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-before.json",
+          "bytes": 12071,
+          "sha256": "842cabc57336f09e9a861ad2e5d1c692495757ed055d6d7f3a8f8d6644a8194b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/receipt.json",
+          "bytes": 1717,
+          "sha256": "eb1f7c77b53db7272f6603d645e6d5d63590028a6f8cd2f5eb70dd293bb28225"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-1.json",
+          "bytes": 851,
+          "sha256": "954629c6b25c3888429a71f99144848b86dc65b36de9308de1b0d0e33d489749"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-2.json",
+          "bytes": 854,
+          "sha256": "945c212c883c1b9f5412579c2f19ac7119fb5c2ec9f638003564fb99a2592d2b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-4.json",
+          "bytes": 854,
+          "sha256": "43d60aaf4eeb8c24b58cd3244052b7e9542601e127c2389f7babf180df01e30b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-after.json",
+          "bytes": 12071,
+          "sha256": "fa811d8f52b957badc2642b9c7339d2d0b0271a09bbbf1dd5892a16df0cdf78b"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/receipt.json",
+          "bytes": 1718,
+          "sha256": "506b67fb7b662d2586eceeb7ad26b5fab5cd406dd42ba041f0cdcd3445961dc4"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-1.json",
+          "bytes": 854,
+          "sha256": "3ed21705351ca3e2fb5faa024b64450f7bd7683215fad6fd05dad40b0e20b682"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-2.json",
+          "bytes": 851,
+          "sha256": "4e8a701369e594b1636cdc80aff15a948883a897f0985bc73d1c12509f2c3042"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-4.json",
+          "bytes": 853,
+          "sha256": "4a4e06efe09b288a146cf7237af5d4cd9dd5b2130ea72d549fefed953751c06c"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/run_device.py",
+          "bytes": 4231,
+          "sha256": "95ebdb5c9c9d608f72f758472764c17770600e96e08c6ba48d4de9ecb5160f45"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/mlp/student_benchmark.cpp",
+          "bytes": 8007,
+          "sha256": "4ca5420b8773b6b84b39886cffc4b4ed254eb5052eead45d42e58d84c772415f"
+        },
+        {
+          "path": "scripts/voice/qwen3_tts_research/student_device/native-recipe.json",
+          "bytes": 4206,
+          "sha256": "7c9afbf45c1823bd18b56e9063c872a675fb3ae48c94e487632efaf82d2aa963"
+        }
+      ],
+      "copied_provenance": [
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/README_ja.md",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/README_ja.md",
+          "original_sha256": "888c823e2a6c2356f09091f91b0372a5f8b699f5095416a8bddbf2042037bd53",
+          "promoted_sha256": "23113ab65c5b4678a222a97f9c54cfa8774eada0875675160d9d2ca6a3ba10d4",
+          "byte_identical_to_original": false
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/artifacts.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/artifacts.json",
+          "original_sha256": "31c4efde1400c0dd389b5f193c8a7bd976b559d781bde42709328df0e1abdcb7",
+          "promoted_sha256": "31c4efde1400c0dd389b5f193c8a7bd976b559d781bde42709328df0e1abdcb7",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/build_resident.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/build_resident.py",
+          "original_sha256": "0cfb9f9600466d71a923bdc703adf2d4b7bf8ce9bfd983b975aeb9b7ee4af68b",
+          "promoted_sha256": "0cfb9f9600466d71a923bdc703adf2d4b7bf8ce9bfd983b975aeb9b7ee4af68b",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/compare.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/compare.py",
+          "original_sha256": "4827c5b3c552d53cebf7fae6c0f3cf308dc0a34cd12208d5ee5916d307a569d8",
+          "promoted_sha256": "4827c5b3c552d53cebf7fae6c0f3cf308dc0a34cd12208d5ee5916d307a569d8",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/compile_context.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/compile_context.py",
+          "original_sha256": "2e50683818bafa96cadc9c74c8b0c1bd969fb8ece08fcdf52cb791db102fde49",
+          "promoted_sha256": "2e50683818bafa96cadc9c74c8b0c1bd969fb8ece08fcdf52cb791db102fde49",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/host-compile-proof.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/host-compile-proof.json",
+          "original_sha256": "c8762e17752c5e7439ea4268e86fa31db106b211bfae2dcfa5e3ebff6cb702a7",
+          "promoted_sha256": "c8762e17752c5e7439ea4268e86fa31db106b211bfae2dcfa5e3ebff6cb702a7",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/prior-fp16-output-parity.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/prior-fp16-output-parity.json",
+          "original_sha256": "4fb5b62afb15b12dd22c1d94a41682c3e55729cfff96f9eb74de69f5431be35a",
+          "promoted_sha256": "4fb5b62afb15b12dd22c1d94a41682c3e55729cfff96f9eb74de69f5431be35a",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/quality-reproduced.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/quality-reproduced.json",
+          "original_sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8",
+          "promoted_sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/quality.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/quality.json",
+          "original_sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8",
+          "promoted_sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/receipt.json",
+          "original_sha256": "edea46c8aa32aa415ad5f0854c3866a42eb26efc30b6f3ddaab5a9043851eb67",
+          "promoted_sha256": "edea46c8aa32aa415ad5f0854c3866a42eb26efc30b6f3ddaab5a9043851eb67",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/resident-source.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/resident-source.json",
+          "original_sha256": "1f7612e80e5e3aa91715903f1367767510885f7f43e54cff9c9985b043f4f345",
+          "promoted_sha256": "1f7612e80e5e3aa91715903f1367767510885f7f43e54cff9c9985b043f4f345",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/result.csv",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/result.csv",
+          "original_sha256": "a62a866764f3103d964cf5255d2825f299a4ce9f8b4995f746aa3253e4c3f046",
+          "promoted_sha256": "a62a866764f3103d964cf5255d2825f299a4ce9f8b4995f746aa3253e4c3f046",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/evidence/runtime-collision-audit.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/runtime-collision-audit.json",
+          "original_sha256": "8e04048f020c8e475c974a3a5ecb345c5d59758573fb24a3f649a89aedbfb098",
+          "promoted_sha256": "8e04048f020c8e475c974a3a5ecb345c5d59758573fb24a3f649a89aedbfb098",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/export_delta16.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/export_delta16.py",
+          "original_sha256": "bb0b1a65050e84dbacd7bb1c48061103db161393a5b2d1f3e0448ad2599bd994",
+          "promoted_sha256": "bb0b1a65050e84dbacd7bb1c48061103db161393a5b2d1f3e0448ad2599bd994",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/replay_sample.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/replay_sample.py",
+          "original_sha256": "3b00c36f631ae2aba15b2024f05c5ec14e47a6d71a213082ec17c38b8937a784",
+          "promoted_sha256": "3b00c36f631ae2aba15b2024f05c5ec14e47a6d71a213082ec17c38b8937a784",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/resident.cpp",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/resident.cpp",
+          "original_sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37",
+          "promoted_sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/cp-npu/portable/run_probe.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/run_probe.py",
+          "original_sha256": "493d8fb48e14a59c47a791d6bd3d212ba0ebc8d47709600d8764450c318350b4",
+          "promoted_sha256": "493d8fb48e14a59c47a791d6bd3d212ba0ebc8d47709600d8764450c318350b4",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/student_benchmark.cpp",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/student_benchmark.cpp",
+          "original_sha256": "4ca5420b8773b6b84b39886cffc4b4ed254eb5052eead45d42e58d84c772415f",
+          "promoted_sha256": "4ca5420b8773b6b84b39886cffc4b4ed254eb5052eead45d42e58d84c772415f",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/run_device.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/run_device.py",
+          "original_sha256": "bf16c8b65a001df49efe36314276550f24f00e517695c82e359dc026c0c81853",
+          "promoted_sha256": "95ebdb5c9c9d608f72f758472764c17770600e96e08c6ba48d4de9ecb5160f45",
+          "byte_identical_to_original": false
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/DEVICE_RESULT.md",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/DEVICE_RESULT.md",
+          "original_sha256": "c4a2ea983d99ceb68dd8f9999a319946b92fdd5a86782f60072e996c99977469",
+          "promoted_sha256": "c4a2ea983d99ceb68dd8f9999a319946b92fdd5a86782f60072e996c99977469",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/device-summary.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/device-summary.json",
+          "original_sha256": "f1840e4bd374e538878f5e4119ef588c12f1a1fef4a763865a74583da0c2bfeb",
+          "promoted_sha256": "f1840e4bd374e538878f5e4119ef588c12f1a1fef4a763865a74583da0c2bfeb",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/build-receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/build-receipt.json",
+          "original_sha256": "5db258b1b44720c50a0f3eaae594784c501b2bfea26d8b68ed3da30f4dbf6dc0",
+          "promoted_sha256": "5db258b1b44720c50a0f3eaae594784c501b2bfea26d8b68ed3da30f4dbf6dc0",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-before.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-before.json",
+          "original_sha256": "842cabc57336f09e9a861ad2e5d1c692495757ed055d6d7f3a8f8d6644a8194b",
+          "promoted_sha256": "842cabc57336f09e9a861ad2e5d1c692495757ed055d6d7f3a8f8d6644a8194b",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-after.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-after.json",
+          "original_sha256": "955e6708a98c48e262823674ec0c123816ff358ba4a05ddd03142ee1296ffa8a",
+          "promoted_sha256": "955e6708a98c48e262823674ec0c123816ff358ba4a05ddd03142ee1296ffa8a",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep4-after.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-after.json",
+          "original_sha256": "fa811d8f52b957badc2642b9c7339d2d0b0271a09bbbf1dd5892a16df0cdf78b",
+          "promoted_sha256": "fa811d8f52b957badc2642b9c7339d2d0b0271a09bbbf1dd5892a16df0cdf78b",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-run1/report-1.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-1.json",
+          "original_sha256": "954629c6b25c3888429a71f99144848b86dc65b36de9308de1b0d0e33d489749",
+          "promoted_sha256": "954629c6b25c3888429a71f99144848b86dc65b36de9308de1b0d0e33d489749",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-run1/report-2.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-2.json",
+          "original_sha256": "945c212c883c1b9f5412579c2f19ac7119fb5c2ec9f638003564fb99a2592d2b",
+          "promoted_sha256": "945c212c883c1b9f5412579c2f19ac7119fb5c2ec9f638003564fb99a2592d2b",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-run1/report-4.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/report-4.json",
+          "original_sha256": "43d60aaf4eeb8c24b58cd3244052b7e9542601e127c2389f7babf180df01e30b",
+          "promoted_sha256": "43d60aaf4eeb8c24b58cd3244052b7e9542601e127c2389f7babf180df01e30b",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep2-run1/receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep2-run1/receipt.json",
+          "original_sha256": "eb1f7c77b53db7272f6603d645e6d5d63590028a6f8cd2f5eb70dd293bb28225",
+          "promoted_sha256": "eb1f7c77b53db7272f6603d645e6d5d63590028a6f8cd2f5eb70dd293bb28225",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep4-run1/report-1.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-1.json",
+          "original_sha256": "3ed21705351ca3e2fb5faa024b64450f7bd7683215fad6fd05dad40b0e20b682",
+          "promoted_sha256": "3ed21705351ca3e2fb5faa024b64450f7bd7683215fad6fd05dad40b0e20b682",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep4-run1/report-2.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-2.json",
+          "original_sha256": "4e8a701369e594b1636cdc80aff15a948883a897f0985bc73d1c12509f2c3042",
+          "promoted_sha256": "4e8a701369e594b1636cdc80aff15a948883a897f0985bc73d1c12509f2c3042",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep4-run1/report-4.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/report-4.json",
+          "original_sha256": "4a4e06efe09b288a146cf7237af5d4cd9dd5b2130ea72d549fefed953751c06c",
+          "promoted_sha256": "4a4e06efe09b288a146cf7237af5d4cd9dd5b2130ea72d549fefed953751c06c",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device/keep4-run1/receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/evidence/keep4-run1/receipt.json",
+          "original_sha256": "506b67fb7b662d2586eceeb7ad26b5fab5cd406dd42ba041f0cdcd3445961dc4",
+          "promoted_sha256": "506b67fb7b662d2586eceeb7ad26b5fab5cd406dd42ba041f0cdcd3445961dc4",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/student_gru_benchmark.cpp",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/student_gru_benchmark.cpp",
+          "original_sha256": "d78de505c1b00ee8df42b2c02137af5f1697334758a8d052451cbc2da2ffe3c7",
+          "promoted_sha256": "d78de505c1b00ee8df42b2c02137af5f1697334758a8d052451cbc2da2ffe3c7",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/run_device.py",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/run_device.py",
+          "original_sha256": "fa59793418ef7dc02032764ca8ec7ca2d498a094645820ab7079a50a6a955536",
+          "promoted_sha256": "6f5e997fae1d9bcbe3a50a3e2bc9e26459203e5b19a75a3dee34b27dc78cf5d5",
+          "byte_identical_to_original": false
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/DEVICE_RESULT.md",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/DEVICE_RESULT.md",
+          "original_sha256": "348b7dcb2be3bb526770ab590122d96640ceaa473b06afd22cd6bda801698bd9",
+          "promoted_sha256": "348b7dcb2be3bb526770ab590122d96640ceaa473b06afd22cd6bda801698bd9",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/device-summary.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/device-summary.json",
+          "original_sha256": "a576ed78a0208b6eaf664e50cae4003adf33b3b518434eed37dba1b841715cc7",
+          "promoted_sha256": "a576ed78a0208b6eaf664e50cae4003adf33b3b518434eed37dba1b841715cc7",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/build-receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/build-receipt.json",
+          "original_sha256": "2755c1376b0e1b4c3159fc6dad9bf243b042cf7b4deb727d72a4a0ac7d996669",
+          "promoted_sha256": "2755c1376b0e1b4c3159fc6dad9bf243b042cf7b4deb727d72a4a0ac7d996669",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/compound-model.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/compound-model.json",
+          "original_sha256": "927a0e9f5e07ce5fa86c8880ce33f855ac6bd5e4c988ebe47e5e64c8b494ca15",
+          "promoted_sha256": "927a0e9f5e07ce5fa86c8880ce33f855ac6bd5e4c988ebe47e5e64c8b494ca15",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/context-before.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/context-before.json",
+          "original_sha256": "5d433161a434f04df90ac2791732685ec3b69afbcf6243cd9bebc134cbc4ebb0",
+          "promoted_sha256": "5d433161a434f04df90ac2791732685ec3b69afbcf6243cd9bebc134cbc4ebb0",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/report-1.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-1.json",
+          "original_sha256": "703873dfa2c1d4848fdb95ef62531e645b698a5d123943093c9d892945dc9f6e",
+          "promoted_sha256": "703873dfa2c1d4848fdb95ef62531e645b698a5d123943093c9d892945dc9f6e",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/report-2.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-2.json",
+          "original_sha256": "1caa9e4b8376d52bdeee860259053a33f28c5e84286873ff2f5440815e31816a",
+          "promoted_sha256": "1caa9e4b8376d52bdeee860259053a33f28c5e84286873ff2f5440815e31816a",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/report-4.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/report-4.json",
+          "original_sha256": "f50cadc9272a5ba10b1a1c78efe2400303451917a92eb67de1907b2f1cd96a19",
+          "promoted_sha256": "f50cadc9272a5ba10b1a1c78efe2400303451917a92eb67de1907b2f1cd96a19",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/context-after.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/context-after.json",
+          "original_sha256": "e2e239fa8b87d753d222e18c93c931319d3449dc90798029d93224b47dbd4f71",
+          "promoted_sha256": "e2e239fa8b87d753d222e18c93c931319d3449dc90798029d93224b47dbd4f71",
+          "byte_identical_to_original": true
+        },
+        {
+          "source": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/keep2-run1/receipt.json",
+          "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/evidence/keep2-run1/receipt.json",
+          "original_sha256": "0ea847c67a5e2b692bbd099e004cc8ffb26f399e7f1ee8ceaaf452ea4b066f04",
+          "promoted_sha256": "0ea847c67a5e2b692bbd099e004cc8ffb26f399e7f1ee8ceaaf452ea4b066f04",
+          "byte_identical_to_original": true
+        }
+      ],
+      "validation": [
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/build_resident.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/compare.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/compile_context.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/export_delta16.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/replay_sample.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/run_probe.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/build.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/run_device.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/run_device.py",
+          "syntax": "passed"
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/build.py",
+          "help_exit_code": 0
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/mlp/run_device.py",
+          "help_exit_code": 0
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student_device/gru/run_device.py",
+          "help_exit_code": 0
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/build_resident.py",
+          "help_exit_code": 0
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/compile_context.py",
+          "help_exit_code": 0
+        },
+        {
+          "path": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/run_probe.py",
+          "help_exit_code": 0
+        }
+      ],
+      "host_builds": {
+        "mlp": "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/mlp/build-receipt.json",
+        "gru": "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/gru/build-receipt.json",
+        "npu": "/mnt/cache/lami-qwen-next-20261116/promoted-device-build/npu/resident-arm64.build.json"
+      },
+      "compiled_sections_match_historical_device_executables": true,
+      "section_parity": {
+        "mlp": {
+          ".text": {
+            "old": {
+              "bytes": 4912924,
+              "sha256": "c66df388d37a8f548bd69b6cd7746d31723c796fc3d4859461bdcb48b1a5f68a"
+            },
+            "new": {
+              "bytes": 4912924,
+              "sha256": "c66df388d37a8f548bd69b6cd7746d31723c796fc3d4859461bdcb48b1a5f68a"
+            },
+            "identical": true
+          },
+          ".rodata": {
+            "old": {
+              "bytes": 42956,
+              "sha256": "4eae7b60c511961ec57123fe0824d0c0419bae8865cf170bd11f8991fa445f96"
+            },
+            "new": {
+              "bytes": 42956,
+              "sha256": "4eae7b60c511961ec57123fe0824d0c0419bae8865cf170bd11f8991fa445f96"
+            },
+            "identical": true
+          },
+          ".data": {
+            "old": {
+              "bytes": 13328,
+              "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+            },
+            "new": {
+              "bytes": 13328,
+              "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+            },
+            "identical": true
+          },
+          ".data.rel.ro": {
+            "old": {
+              "bytes": 104640,
+              "sha256": "60d11f34f2653e673cc2f84d62f9d990168a3bcfb282c6cfa876e7349744276e"
+            },
+            "new": {
+              "bytes": 104640,
+              "sha256": "60d11f34f2653e673cc2f84d62f9d990168a3bcfb282c6cfa876e7349744276e"
+            },
+            "identical": true
+          }
+        },
+        "gru": {
+          ".text": {
+            "old": {
+              "bytes": 4920548,
+              "sha256": "9ad5be1f9498ed08e5827ce039821f6f0e26fc85b74bf8f755cae5d3e000c722"
+            },
+            "new": {
+              "bytes": 4920548,
+              "sha256": "9ad5be1f9498ed08e5827ce039821f6f0e26fc85b74bf8f755cae5d3e000c722"
+            },
+            "identical": true
+          },
+          ".rodata": {
+            "old": {
+              "bytes": 43300,
+              "sha256": "957a9e2326cd4c19ea37d9cca87049262f12b9cb5aacca20dc1ecdb414619115"
+            },
+            "new": {
+              "bytes": 43300,
+              "sha256": "957a9e2326cd4c19ea37d9cca87049262f12b9cb5aacca20dc1ecdb414619115"
+            },
+            "identical": true
+          },
+          ".data": {
+            "old": {
+              "bytes": 13328,
+              "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+            },
+            "new": {
+              "bytes": 13328,
+              "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+            },
+            "identical": true
+          },
+          ".data.rel.ro": {
+            "old": {
+              "bytes": 104656,
+              "sha256": "b3e02037ee763aa99eb745cf5a1a762675d9ce23ccf0c5cbc9261b57e7be3286"
+            },
+            "new": {
+              "bytes": 104656,
+              "sha256": "b3e02037ee763aa99eb745cf5a1a762675d9ce23ccf0c5cbc9261b57e7be3286"
+            },
+            "identical": true
+          }
+        },
+        "npu": {
+          ".text": {
+            "old": {
+              "bytes": 449140,
+              "sha256": "f104ec877e93ff4a162eabed5e5c618b873be73946b9779bb96bce0bc74d05fe"
+            },
+            "new": {
+              "bytes": 449140,
+              "sha256": "f104ec877e93ff4a162eabed5e5c618b873be73946b9779bb96bce0bc74d05fe"
+            },
+            "identical": true
+          },
+          ".rodata": {
+            "old": {
+              "bytes": 25196,
+              "sha256": "32f3c970b608c8c22e6b727a768742ea4f3e1e6873bda2d2290dcc17cf540c3e"
+            },
+            "new": {
+              "bytes": 25196,
+              "sha256": "32f3c970b608c8c22e6b727a768742ea4f3e1e6873bda2d2290dcc17cf540c3e"
+            },
+            "identical": true
+          },
+          ".data": {
+            "old": {
+              "bytes": 512,
+              "sha256": "efaf8b724ddf751ad11be7a5b2d700c2f1c4a262013f485a56b569c0f5f07535"
+            },
+            "new": {
+              "bytes": 512,
+              "sha256": "efaf8b724ddf751ad11be7a5b2d700c2f1c4a262013f485a56b569c0f5f07535"
+            },
+            "identical": true
+          },
+          ".data.rel.ro": {
+            "old": {
+              "bytes": 29464,
+              "sha256": "a891899e29f34f3c434bd1cfdd1235d2813531d5f3086cf15d3bb65672a9b438"
+            },
+            "new": {
+              "bytes": 29464,
+              "sha256": "a891899e29f34f3c434bd1cfdd1235d2813531d5f3086cf15d3bb65672a9b438"
+            },
+            "identical": true
+          }
+        }
+      },
+      "device_activity_during_promotion": false,
+      "syntax_source_hardcoded_machine_paths_found": false,
+      "instruction_check": {
+        "AGENTS_paths_checked": [
+          "/AGENTS.md",
+          "/home/AGENTS.md",
+          "/home/sato/AGENTS.md",
+          "/home/sato/project/AGENTS.md",
+          "/home/sato/project/lami-android/AGENTS.md",
+          "/home/sato/project/lami-android/scripts/AGENTS.md",
+          "/home/sato/project/lami-android/scripts/voice/AGENTS.md",
+          "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/AGENTS.md"
+        ],
+        "existing_applicable_AGENTS": []
+      },
+      "performance_scope": "Historical phone timings cover only CP body or student components. Original model hashes are retained; no full voice quality, end-to-end realtime, concurrent LLM, or newly retrained model speed claim.",
+      "not_retested": "Promoted/relocated phone drivers were not executed on device; generic NPU compile wrapper not rerun end-to-end. Host builds/syntax/help and compiled section parity were verified."
+    },
+    "promotion-teacher-corpus.json": {
+      "passed": true,
+      "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/teacher_corpus",
+      "scope": "New durable research source directory only; app, build files, defaults and existing training artifacts unchanged",
+      "overwrite_existing_directory": false,
+      "agents_files_found_under_scripts": [],
+      "inventory_file": "SHA256SUMS",
+      "inventory_sha256": "b601c3282d8b8752ce55f94d124bb62de0d8cedd09d749d077a5655c8235c487",
+      "file_count": 10,
+      "total_bytes": 37095,
+      "files": [
+        {
+          "file": "ENVIRONMENT.json",
+          "bytes": 340,
+          "sha256": "8b759a8913dad8c4b67782efc23071f3de45b1b35c137d1e16d50ef8d792f74c"
+        },
+        {
+          "file": "LICENSE",
+          "bytes": 11338,
+          "sha256": "2c3569fd98aa55d1ad8e44b302afd7c620b0bbbfdee97f391c3411593edd30e9"
+        },
+        {
+          "file": "PROVENANCE.json",
+          "bytes": 1425,
+          "sha256": "e641a5e76ec73301058fc8c04d894868d9341ffc9188d0d3b6eff651f803e31a"
+        },
+        {
+          "file": "README.md",
+          "bytes": 5709,
+          "sha256": "a4837a49bc1b14ae282d26b2e67e9431b91cd0820c3ce54a57e86ab2664444c9"
+        },
+        {
+          "file": "SHA256SUMS",
+          "bytes": 778,
+          "sha256": "b601c3282d8b8752ce55f94d124bb62de0d8cedd09d749d077a5655c8235c487"
+        },
+        {
+          "file": "VALIDATION.json",
+          "bytes": 877,
+          "sha256": "b3eddd5d7f2adff17ac2d10abed9e1fdae065d5e2397a51ded6ce596ae038819"
+        },
+        {
+          "file": "collect_forced.py",
+          "bytes": 11672,
+          "sha256": "0d5bdd5e93d4707960980a9dd9b134eaf571d42de4b412b508984a34588ab096"
+        },
+        {
+          "file": "evidence/autoregressive-parity.json",
+          "bytes": 921,
+          "sha256": "c2dc3609c844013e2106dbd65944588af2ce9783a18898090e3d579c4d661289"
+        },
+        {
+          "file": "evidence/corpus-delivery.json",
+          "bytes": 1620,
+          "sha256": "22f940dae17896f3a21b2f2f6b5d85303f2b8efa679c80c2b349f3b9fb9280b0"
+        },
+        {
+          "file": "evidence/independent-review.json",
+          "bytes": 2415,
+          "sha256": "dd95b809eeebedc484b1bb95951440d894c1bb5dd0d9242df9e02e35df8ae3a4"
+        }
+      ],
+      "validation": {
+        "passed": true,
+        "scope": "CPU-only promotion validation; historical GPU numerical evidence is retained separately",
+        "syntax_compile": true,
+        "manifest_only_counts": {
+          "train": 445,
+          "validation": 26,
+          "test": 29
+        },
+        "manifest_records_equal_to_executed_run": true,
+        "protected_texts_not_bundled": true,
+        "no_absolute_local_dependency_paths_in_source": true,
+        "all_four_artifact_paths_required": true,
+        "test_collection_argument_rejected": true,
+        "reference_sha_checked": true,
+        "restricted_reference_load_passed": true,
+        "known_metadata_allowlist": [
+          "torch.torch_version.TorchVersion"
+        ],
+        "numerical_core_ast_identical": [
+          "frontend",
+          "forced_trace",
+          "compare_tensor"
+        ],
+        "promoted_source_sha256": "0d5bdd5e93d4707960980a9dd9b134eaf571d42de4b412b508984a34588ab096",
+        "main_app_or_build_changed": false,
+        "gpu_used": false
+      },
+      "preserved_training_directory": "/mnt/cache/lami-qwen-next-20261116/teacher-corpus/train-v1",
+      "excluded_artifacts": [
+        "audio",
+        "utterance texts",
+        "raw tensor traces",
+        "checkpoints",
+        "model binaries",
+        "training manifests"
+      ],
+      "gpu_work": false
+    },
+    "promotion-student.json": {
+      "schema": 1,
+      "destination": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student",
+      "files_including_inventory": 26,
+      "bytes_including_inventory": 99319,
+      "inventory_sha256": "d593c33507e5e0a26be800c1f29e389e77d4746089fb06007c9d2af53ffd88aa",
+      "validation": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/student/VALIDATION.json",
+      "status": "complete",
+      "app_or_default_changes": false,
+      "device_actions": false,
+      "GPU_actions_during_promotion": false,
+      "test8_evaluated": false,
+      "retained_candidate_checkpoint_sha256": "0f7b8c194886b0b3c659cbd2863459b2b7e3f00ef10f06869f12348a24063812",
+      "source_originals_retained": "/mnt/cache/lami-qwen-next-20261116/student"
+    },
+    "promotion-android-tail-runners.json": {
+      "passed": true,
+      "files": {
+        "run_case.py": "19065b79f953e1516b62087ac1fb77076b1cbba2f891d88338688b7ac6e06755",
+        "stage_model.py": "0ab44e4571aea591517b4db28ba73f31428302be07ace661b79c3bd10a8763ca"
+      },
+      "validation": "syntax/help plus final independent review; device execution pending",
+      "phone_pipeline_measured": false
+    },
+    "voice-alternative/voice-eval-promotion-receipt.json": {
+      "package": "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/voice_eval",
+      "files": {
+        "README.md": {
+          "sha256": "5ca034e6550e71d47989ce7139e3a6ed27f14421f4ccf79c415a87c0269529d2",
+          "bytes": 5408
+        },
+        "compare_matched.py": {
+          "sha256": "8de81e7874848ed9822f680e143552d581d43c550265c3bc027396d508fac127",
+          "bytes": 2899
+        },
+        "convert_cp_report.py": {
+          "sha256": "5e375a9c5e0bebd05a13b06dfe346bd72fa5486ac4fa07d1021e259aa4c01c17",
+          "bytes": 2433
+        },
+        "evaluate_wave_pairs.py": {
+          "sha256": "df5b4c54ce922b5be3b305404640b0d43eec139aa5337e65b764ce11a06b85b3",
+          "bytes": 10285
+        },
+        "evidence/metrics.json": {
+          "sha256": "3f9d0745003bb67bb45e799fd35b79f33a5354ee777fdd541c89465227f758e6",
+          "bytes": 11147
+        },
+        "tested-environment.json": {
+          "sha256": "91699fb8d5ceeb3a7ad3f0f2285456c1da60c0044899dc10887e7fbfed536bf1",
+          "bytes": 543
+        }
+      },
+      "bytes_total": 32715,
+      "ancestors_AGENTS_checked": true,
+      "AGENTS_found": [],
+      "new_package_only": true,
+      "app_source_or_default_changes_by_this_promotion": false,
+      "audio_checkpoints_or_datasets_included": false,
+      "gpu_or_device_operations_by_this_promotion": false,
+      "validation": [
+        {
+          "path": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/portable-validation/report.json",
+          "sha256": "84623b91e83c2b92f1a36f8561a9428e686f0c16b0dced5f2ec2c317047e1a7e"
+        },
+        {
+          "path": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/portable-validation-v2/report.json",
+          "sha256": "9dd5904c8241fb32577a36a531ab566441f941e459c4d700ef8f904586ccd1c5"
+        },
+        {
+          "path": "/mnt/cache/lami-qwen-next-20261116/voice-alternative/promoted-matched-verification.json",
+          "sha256": "26f919bd02ee884dce1c76e03ad07ff1c17ff75083930871124d672c79be9f4d"
+        }
+      ],
+      "independent_review": "temporal_review independently matched all six retained cohort entries to original reports, configurations, counts and means; requested configuration equality and key-collision checks were added and tested",
+      "source_evolution": "Measured original evaluator sources remain pinned in external reports. Portable source adds fail-closed -O and ID validation; converter avoids claiming seed relationships for unknown kinds; comparator enforces identical configurations. Metric formulas unchanged.",
+      "git_status_target": "?? scripts/voice/qwen3_tts_research/voice_eval/README.md\n?? scripts/voice/qwen3_tts_research/voice_eval/compare_matched.py\n?? scripts/voice/qwen3_tts_research/voice_eval/convert_cp_report.py\n?? scripts/voice/qwen3_tts_research/voice_eval/evaluate_wave_pairs.py\n?? scripts/voice/qwen3_tts_research/voice_eval/evidence/metrics.json\n?? scripts/voice/qwen3_tts_research/voice_eval/tested-environment.json\n"
+    }
+  },
+  "sources": {
+    "/mnt/cache/lami-qwen-next-20261116/cp-gpu/RESULTS.json": {
+      "sha256": "77bbb3ad09f048af6bf17d89bfcdee9bbbb538acb5b706f0bdb3db74be8e54df",
+      "bytes": 21668
+    },
+    "/mnt/cache/lami-qwen-next-20261116/student/candidate-status.json": {
+      "sha256": "1caf3bb4f8e55f5617ac0c63a2b2404672daf96ac27856f1aba48daada4782b8",
+      "bytes": 6355
+    },
+    "/mnt/cache/lami-qwen-next-20261116/student-device-gru/device-summary.json": {
+      "sha256": "a576ed78a0208b6eaf664e50cae4003adf33b3b518434eed37dba1b841715cc7",
+      "bytes": 23662
+    },
+    "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/export/manifest.json": {
+      "sha256": "1ef87578f9f06c85d937b8ef28d771e70d326365db9745f4de2982729d3a4e9c",
+      "bytes": 3987
+    },
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/npu_cp/evidence/quality.json": {
+      "sha256": "19e307b1554782dcf088803c36816b546053f25ac2b0fcb2c749130aea0a6ae8",
+      "bytes": 2568
+    },
+    "/mnt/cache/lami-qwen-next-20261116/voice-alternative/MATCHED_CONTROL_GRU2.json": {
+      "sha256": "ac27a668539840c5f5d85999ef317f669b61ce196103d0c39fdb9cc04af27263",
+      "bytes": 2716
+    },
+    "/mnt/cache/lami-qwen-next-20261116/installed-before.json": {
+      "sha256": "fd4978fe72f1e07279d44d800b496ba205a13dec59d231020e81cf7e8ff5e1ce",
+      "bytes": 467
+    },
+    "/mnt/cache/lami-qwen-next-20261116/candidate-apk-verification.json": {
+      "sha256": "f24849c6f409bbb5641b2d9a851c36086dd8e94555d4b215d22aa3ead6bd4be3",
+      "bytes": 926
+    },
+    "/mnt/cache/lami-qwen-next-20261116/tail-promotion/receipt.json": {
+      "sha256": "04e8b0d87afdde9c4d7e0bda78a9365d50101d57a60e2c8fdd0888c951b9a794",
+      "bytes": 807
+    },
+    "/mnt/cache/lami-qwen-next-20261116/android-tail/review/gru-audit.json": {
+      "sha256": "52c66e571b8659f1d14d737541f5a3d2bfc12d1c9963c7a890e8ab55e8a02bf6",
+      "bytes": 4279
+    },
+    "/mnt/cache/lami-qwen-next-20261116/stage-budget.json": {
+      "sha256": "8a6bef9d5bfd9d196a0ab33695235494ef4d57be9e9bc72a5714f99a66395a11",
+      "bytes": 1189
+    },
+    "/mnt/cache/lami-qwen-next-20261116/teacher-corpus/delivery.json": {
+      "sha256": "c8198bb7be94c1b3e45d0533c633d4c403272c3719cb69252f13997eaa4abd16",
+      "bytes": 1887
+    },
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/android_tail/review-receipt.json": {
+      "sha256": "b7e81f2973e396c25990bd9f0b92855d761bb3fc61c5a58e4865de0087a59dbc",
+      "bytes": 4974
+    },
+    "/home/sato/project/lami-android/scripts/voice/qwen3_tts_research/android_tail/helper-review-receipt.json": {
+      "sha256": "3253df253b4b52c1ddc1daae339a08739fe40581793df5a26ef4214df63126e4",
+      "bytes": 1574
+    },
+    "/mnt/cache/lami-qwen-next-20261116/promotion-gpu.json": {
+      "sha256": "28fc6c6a1c96f9a6613cb43248fcf2ea810b0496b90fecd2852be15750ad4264",
+      "bytes": 536
+    },
+    "/mnt/cache/lami-qwen-next-20261116/promotion-device-tools.json": {
+      "sha256": "a81306ff4400fb5a72c5f8ddd92c442409a041a92fa44b2f96f472c1369dd207",
+      "bytes": 40452
+    },
+    "/mnt/cache/lami-qwen-next-20261116/promotion-teacher-corpus.json": {
+      "sha256": "2cf3ad1db59eff4ff786407cfe51e81fcdf528ac0a3269c963b92a3e9e8e5913",
+      "bytes": 3272
+    },
+    "/mnt/cache/lami-qwen-next-20261116/promotion-student.json": {
+      "sha256": "4fde8feaf73018b7d84c9247a04b05695e95f9254223855e3d3fd73d604b3a00",
+      "bytes": 724
+    },
+    "/mnt/cache/lami-qwen-next-20261116/promotion-android-tail-runners.json": {
+      "sha256": "5576cff27a6b2a2ebefb136c90a8db9c713d8edd23642fbb609d19a97ee6e501",
+      "bytes": 338
+    },
+    "/mnt/cache/lami-qwen-next-20261116/voice-alternative/voice-eval-promotion-receipt.json": {
+      "sha256": "38366eb42a023b43ef2043ba10b68257b810030cd40669ecff382e870cc34112",
+      "bytes": 2804
+    }
+  }
+}

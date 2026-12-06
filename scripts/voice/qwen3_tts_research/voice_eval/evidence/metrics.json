@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "scope": "Independent CPU whole-utterance diagnostics, development data only; no perceptual quality or Android latency claim",
+  "full_eight_development": {
+    "matched_ids": [
+      "dev-000",
+      "dev-001",
+      "dev-002",
+      "dev-003",
+      "dev-004",
+      "dev-005",
+      "dev-006",
+      "dev-007"
+    ],
+    "reference_sha256": {
+      "dev-000": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+      "dev-001": "8e79ba7164539e04d3459b4d28fb73b3cf8cde2397966ec1d118f810fe275b1c",
+      "dev-002": "d4c015201f4e762cd044d905df85f9a9eed04cf50ef67caf0ee38a652a6c979b",
+      "dev-003": "d60915a851542742dd9e59d90426f427618494c497d5697140548b1ae02d9f39",
+      "dev-004": "bfc203d2d1aff64f95d4d2094180d5bd632b9ea2d09be4f7644084bacf14e200",
+      "dev-005": "0a4406b98e5de888ce9989b427a534fbd0dc61a423905eac4364fbbcd3e7d597",
+      "dev-006": "f0c942459802d18c513e5f7ece59a73dd9383a6d571d6f284b0471ace9969f9a",
+      "dev-007": "c8e6be1247f3016b12ed9fc9271c848619704bc895106a296ef7f56c101374bb"
+    },
+    "variants": {
+      "mlp-keep2": {
+        "cases": 8,
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.5977078452200425,
+            "valid_observations": 8
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 1.5499819493172682,
+            "valid_observations": 8
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 1.8054166666666678,
+            "valid_observations": 8
+          },
+          "duration_ratio": {
+            "mean": 1.3625262751062954,
+            "valid_observations": 8
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.40203142660573,
+            "valid_observations": 8
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.40203142660573,
+            "valid_observations": 8
+          }
+        },
+        "teacher_EOS_reached": 8,
+        "candidate_EOS_reached": 7,
+        "candidate_EOS_failures": [
+          "dev-003"
+        ],
+        "candidate_EOS_unknown": [],
+        "report_sha256": "01b43965b74463c50088a030b486228d0e0cfa04a79d877e93bd8c13938fc3e4",
+        "pairs_sha256": "a1a4f00393e0bcbadbc2403a01d59f37eb77e612f49697e0937ed73bf0fea57e",
+        "source_report_sha256": "2bf42d346a8d4fd9d1984ed96c928d928d4ab62201d5d9f3c05f3b919b38eff0",
+        "measured_evaluator_source_sha256": "f0109dab1071fc849bd6185c9e0fe287d28e97fe5a5503b52a8642e9a3e4275c"
+      },
+      "mlp-keep4": {
+        "cases": 8,
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.7160742975886654,
+            "valid_observations": 8
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 1.8562229241264652,
+            "valid_observations": 8
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 1.6802777777777766,
+            "valid_observations": 8
+          },
+          "duration_ratio": {
+            "mean": 1.1027278244554188,
+            "valid_observations": 8
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.08360975969335102,
+            "valid_observations": 8
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.06155093616393926,
+            "valid_observations": 8
+          }
+        },
+        "teacher_EOS_reached": 8,
+        "candidate_EOS_reached": 8,
+        "candidate_EOS_failures": [],
+        "candidate_EOS_unknown": [],
+        "report_sha256": "c36d664c0650a4f159cc3d2c3923d9e745daf4b215d7f0ae8f67ba46107f2c61",
+        "pairs_sha256": "bafefbb9b963ff1ba91fb8c83040371cc5b5b7eed0ae6ecc81431359b0bd63de",
+        "source_report_sha256": "960b03b45b80736f9b9e6d88693b23951fdb3fbd2d6829b710adc8a0116fd727",
+        "measured_evaluator_source_sha256": "aa009bf3fbbc04924aa184c942450f5b0b689dfba06ba49b9df530ad3fbd743f"
+      },
+      "gru256-expanded": {
+        "cases": 8,
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.7541959104957098,
+            "valid_observations": 8
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 1.4500000000000006,
+            "valid_observations": 8
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 1.5327777777777787,
+            "valid_observations": 8
+          },
+          "duration_ratio": {
+            "mean": 1.0372160395197794,
+            "valid_observations": 8
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.06540247678018576,
+            "valid_observations": 8
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.05804953560371517,
+            "valid_observations": 8
+          }
+        },
+        "teacher_EOS_reached": 8,
+        "candidate_EOS_reached": 8,
+        "candidate_EOS_failures": [],
+        "candidate_EOS_unknown": [],
+        "report_sha256": "00a7e70021c6d5f06b9d2bd037950b4ad2c025941e8dfcd61566e3e485cf8d64",
+        "pairs_sha256": "e836896aa7691d0069a11e2c12adc024397e53011a569c57ba763d9f5b50efed",
+        "source_report_sha256": "76e95558f6591b304183f0b76453b31e0cfb51ca6c94a3161e6c463162a1afeb",
+        "measured_evaluator_source_sha256": "aa009bf3fbbc04924aa184c942450f5b0b689dfba06ba49b9df530ad3fbd743f"
+      }
+    }
+  },
+  "matched_two_development": {
+    "scope": "Same explicit development IDs and byte-identical teacher WAVs; descriptive comparison, not a quality-pass threshold",
+    "matched_ids": [
+      "dev-000",
+      "dev-001"
+    ],
+    "variants": {
+      "teacher-control": {
+        "cases": 2,
+        "report_sha256": "ad1afdab26a3db6d1328250a7776a2caaa629d6e5d767c366121bf85455533e6",
+        "pairs_sha256": "250298ef67518e62431e8dbae034711d06186c89c2755dd6d6c00ff55e443fe4",
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.8433574387924854,
+            "valid_observations": 2
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 0.9250361013654711,
+            "valid_observations": 2
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 0.8294444444444456,
+            "valid_observations": 2
+          },
+          "duration_ratio": {
+            "mean": 0.9895833333333334,
+            "valid_observations": 2
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.02631578947368421,
+            "valid_observations": 2
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.02631578947368421,
+            "valid_observations": 2
+          }
+        },
+        "review_flags": {}
+      },
+      "gru256-expanded": {
+        "cases": 2,
+        "report_sha256": "00a7e70021c6d5f06b9d2bd037950b4ad2c025941e8dfcd61566e3e485cf8d64",
+        "pairs_sha256": "e836896aa7691d0069a11e2c12adc024397e53011a569c57ba763d9f5b50efed",
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.7623893600954323,
+            "valid_observations": 2
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 0.9249638986345379,
+            "valid_observations": 2
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 1.464444444444446,
+            "valid_observations": 2
+          },
+          "duration_ratio": {
+            "mean": 1.0520833333333335,
+            "valid_observations": 2
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.02631578947368421,
+            "valid_observations": 2
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.02631578947368421,
+            "valid_observations": 2
+          }
+        },
+        "review_flags": {}
+      },
+      "gru256-onpolicy": {
+        "cases": 2,
+        "report_sha256": "8dd29969834b58b16297972d133e1e77dd77e32d458334d690f045ef90537147",
+        "pairs_sha256": "fde681eb679e83a5f0038f92421780e188ce56857c3686532a36db2513999739",
+        "metrics": {
+          "paired_ECAPA_cosine": {
+            "mean": 0.7500293086998868,
+            "valid_observations": 2
+          },
+          "abs_median_F0_error_semitones": {
+            "mean": 1.6499999999999961,
+            "valid_observations": 2
+          },
+          "F0_distribution_error_semitones": {
+            "mean": 2.9966666666666706,
+            "valid_observations": 2
+          },
+          "duration_ratio": {
+            "mean": 1.1041666666666667,
+            "valid_observations": 2
+          },
+          "ASR_vs_text_character_distance": {
+            "mean": 0.02631578947368421,
+            "valid_observations": 2
+          },
+          "ASR_vs_teacher_hypothesis_distance": {
+            "mean": 0.0,
+            "valid_observations": 2
+          }
+        },
+        "review_flags": {}
+      }
+    },
+    "reference_sha256": {
+      "dev-000": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+      "dev-001": "8e79ba7164539e04d3459b4d28fb73b3cf8cde2397966ec1d118f810fe275b1c"
+    }
+  },
+  "decisions": {
+    "mlp-keep2": "Reject: dev-003 did not reach EOS and large content/speaker deviations were observed",
+    "mlp-keep4": "Closer than keep2; no quality certification",
+    "gru256-expanded": "Experimental speed candidate only; normal voice default is not promoted by these diagnostics",
+    "gru256-onpolicy": "Do not expand on this evidence: matched-two speaker/pitch metrics worsened; ASR teacher-hypothesis change was Japanese orthography"
+  },
+  "identity_smoke": {
+    "summary": {
+      "cases": 1,
+      "mean_paired_ECAPA_cosine": 1.0,
+      "mean_abs_median_F0_error_semitones": 0.0,
+      "mean_F0_distribution_error_semitones": 0.0,
+      "mean_duration_ratio": 1.0,
+      "mean_ASR_vs_text_character_distance": 0.05263157894736842,
+      "mean_ASR_vs_teacher_hypothesis_distance": 0.0,
+      "review_flags": {}
+    },
+    "report_sha256": "c58e6cf76268b51eeaccbe6c5a18ed00ec4785dee713e20e135cab42d4f4bcfd",
+    "scope": "Identical WAV versus itself; evaluator mechanics only"
+  },
+  "configuration": {
+    "ecapa_assets": "3ed7577909a201113e343945855c29fdb253ae27026811880615cfb2b8af4b59",
+    "whisper_assets": "14ade36ed196be8f8ca755f629b5ce0b4d620555bce5e6002164e44f5dd58945",
+    "torch": "2.8.0+rocm7.1.0.git7a520360",
+    "f0": "librosa.pyin16k_fmin65_fmax1000_frame1024_hop160",
+    "asr": {
+      "language": "ja",
+      "beam_size": 1,
+      "condition_on_previous_text": false,
+      "vad_filter": false
+    },
+    "device": "cpu",
+    "threads": 2,
+    "compute_type": "int8",
+    "packages": {
+      "librosa": "1.0.0",
+      "speechbrain": "1.1.2",
+      "faster-whisper": "1.2.1",
+      "ctranslate2": "4.8.5"
+    }
+  },
+  "test_split_evaluated": false,
+  "human_listening": "not_performed",
+  "natural_variation_control_limit": "Two seed+1 teacher utterances are descriptive only; no acceptance threshold is derived; compare only to those exact two candidate IDs",
+  "metadata_correction": "The control seed+1 scope was corrected in v2 pairs/evaluation. Numerical metrics did not change; original mislabeled artifacts remain preserved outside this package."
+}

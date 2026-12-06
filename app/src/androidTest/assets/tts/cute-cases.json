@@ -1,0 +1,149 @@
+[
+  {
+    "id": "bright-c-greeting",
+    "text": "おかえりなさい。今日も一日、おつかれさまでした。",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-greeting/audio/normal-trial.wav",
+    "reference_sha256": "d6c3bac2fa13a91cfc137fe1006f8f3996b4de0431d88a0d1b42ed191fb9859d",
+    "role": "development_reference"
+  },
+  {
+    "id": "bright-c-positive",
+    "text": "いいですね！一緒に、少しずつ進めていきましょう。",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-positive/audio/normal-trial.wav",
+    "reference_sha256": "6eb7b2bdcc425d97a7942579868f1a91baf32ae69b3ca902df503eb933b22c7a",
+    "role": "development_reference"
+  },
+  {
+    "id": "bright-c-question",
+    "text": "何かお手伝いできることはありますか？",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-question/audio/normal-trial.wav",
+    "reference_sha256": "c8cdd27d0e182a83df91b4807afc60d6a74af058b08006506821b2725826f824",
+    "role": "development_reference"
+  },
+  {
+    "id": "bright-c-ending",
+    "text": "確認は終わっています。いつでも始められます。",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-ending/audio/normal-trial.wav",
+    "reference_sha256": "2f286c157a5204a0e4c15f690141cc36590d089cc72e7316779d12a9618be0b5",
+    "role": "development_reference"
+  },
+  {
+    "id": "bright-c-battery",
+    "text": "バッテリーは十分にあります。安心してお使いください。",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-battery/audio/normal-trial.wav",
+    "reference_sha256": "2709654b2667e4ab8cfed1138f976ea700f6f9cd74ffcbe0651f7581edc64687",
+    "role": "development_reference"
+  },
+  {
+    "id": "bright-c-long",
+    "text": "急がなくても大丈夫です。まずは予定を確認して、それから一緒に次の準備を進めましょう。",
+    "reference": "/home/sato/project/lami-supertonic-voice/clone/reports/normal-reference-six-20261110/captures/bright-c-long/audio/normal-trial.wav",
+    "reference_sha256": "04b72dbf00f0cffee1555e3657eae431024df11c07ca1d70493a5f081233e14c",
+    "role": "development_reference"
+  },
+  {
+    "id": "term-history",
+    "text": "歴史",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-science",
+    "text": "科学",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-gladly",
+    "text": "喜んで",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-movie",
+    "text": "映画",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-music",
+    "text": "音楽",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-summary",
+    "text": "要約",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-search",
+    "text": "情報検索",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-writing",
+    "text": "文章の作成",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-knowledge",
+    "text": "知識",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-mail",
+    "text": "メール",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-planning",
+    "text": "企画",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-destination",
+    "text": "旅行先",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-story",
+    "text": "短い物語",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "term-fact",
+    "text": "事実",
+    "role": "pronunciation_regression"
+  },
+  {
+    "id": "reported-fact",
+    "text": "質問に答える（事実、知識など）。",
+    "role": "reported_regression"
+  },
+  {
+    "id": "masu-confirm",
+    "text": "確認します。",
+    "role": "clean-ending-regression"
+  },
+  {
+    "id": "masu-help",
+    "text": "お手伝いします。",
+    "role": "clean-ending-regression"
+  },
+  {
+    "id": "masu-imasu",
+    "text": "ラミィはここにいます。",
+    "role": "clean-ending-regression"
+  },
+  {
+    "id": "masu-yoroshiku",
+    "text": "今日もよろしくお願いします。",
+    "role": "clean-ending-regression"
+  },
+  {
+    "id": "history-context",
+    "text": "歴史についてお話しします。",
+    "role": "clean-ending-regression"
+  },
+  {
+    "id": "boundary-sequence",
+    "text": "こんにちは！お手伝いします。確認します。\n\n歴史、科学、事実。\nいつでも始められます。",
+    "role": "clean-ending-regression"
+  }
+]

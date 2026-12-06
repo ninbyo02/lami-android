@@ -1,0 +1,143 @@
+{
+  "scope": "Compare vendored fixed128 FP32 equations with the bounded-ring decoder; no GPU.",
+  "passed": true,
+  "checkpoint_sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+  "fixture_manifest_sha256": "683dfd046f2ec2d94d6dd3c7d98daf2c6565608a49f8155ee2390faf7924bc11",
+  "threads": 4,
+  "selected_fixture_ids": [
+    "preview",
+    "ack",
+    "walk",
+    "window83",
+    "boundary128"
+  ],
+  "cases": [
+    {
+      "id": "preview",
+      "frames": 35,
+      "samples": 67200,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_original_functional": {
+        "max_abs": 3.8836151361465454e-07,
+        "rms": 9.379922670369602e-09,
+        "float_snr_db": 135.904499931319,
+        "max_abs_pcm16": 1,
+        "different_samples": 7,
+        "rms_pcm16": 0.010206207261596576,
+        "snr_db": 105.47993056163938
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 109,
+        "rms_pcm16": 0.040274356723898265,
+        "snr_db": 93.5566488819896
+      },
+      "fresh_reset_exact": true,
+      "pcm_npy_sha256": "c84607bb8b3731a474cc4f3214052c750057e51a10e884cd9026ac8cc11d3828",
+      "passed": true
+    },
+    {
+      "id": "ack",
+      "frames": 39,
+      "samples": 74880,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_original_functional": {
+        "max_abs": 4.12575900554657e-07,
+        "rms": 1.671460632968095e-08,
+        "float_snr_db": 130.18096352432582,
+        "max_abs_pcm16": 1,
+        "different_samples": 10,
+        "rms_pcm16": 0.011556254088025608,
+        "snr_db": 103.69528230077579
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 122,
+        "rms_pcm16": 0.040364260234438884,
+        "snr_db": 92.83168568652155
+      },
+      "fresh_reset_exact": true,
+      "pcm_npy_sha256": "18225f9d01121ea02ab94a0ce472ee6f69dcaffd2a891ff03241e95d112b4f9a",
+      "passed": true
+    },
+    {
+      "id": "walk",
+      "frames": 61,
+      "samples": 117120,
+      "golden_scope": "Original Android CPU voice PCM16; real generated full16 codes",
+      "versus_original_functional": {
+        "max_abs": 2.5793269742280245e-09,
+        "rms": 1.7230466030565943e-10,
+        "float_snr_db": 170.46410374179874,
+        "max_abs_pcm16": 1,
+        "different_samples": 1,
+        "rms_pcm16": 0.0029220286388261527,
+        "snr_db": 116.18508845985932
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 1,
+        "different_samples": 228,
+        "rms_pcm16": 0.044121664876514005,
+        "snr_db": 92.60574015482669
+      },
+      "fresh_reset_exact": true,
+      "pcm_npy_sha256": "5cc6075c247b4c2a0583351e920fae65f3fb6c4a4fc6caaff47cee476e8f0db1",
+      "passed": true
+    },
+    {
+      "id": "window83",
+      "frames": 83,
+      "samples": 159360,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "versus_original_functional": {
+        "max_abs": 5.602487362921238e-09,
+        "rms": 1.7339114904634062e-10,
+        "float_snr_db": 171.53476305477145,
+        "max_abs_pcm16": 0,
+        "different_samples": 0,
+        "rms_pcm16": 0.0,
+        "snr_db": null
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 0,
+        "different_samples": 0,
+        "rms_pcm16": 0.0,
+        "snr_db": null
+      },
+      "fresh_reset_exact": true,
+      "pcm_npy_sha256": "030219d06140299c214876ae009d432e3e01d159607d8a4336f5de1caaa3bd72",
+      "passed": true
+    },
+    {
+      "id": "boundary128",
+      "frames": 128,
+      "samples": 245760,
+      "golden_scope": "Host FP32 ring, preflight equivalent to original full16 functional decoder; synthetic repeat for128, not phone voice listening evidence",
+      "versus_original_functional": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "float_snr_db": null,
+        "max_abs_pcm16": 0,
+        "different_samples": 0,
+        "rms_pcm16": 0.0,
+        "snr_db": null
+      },
+      "versus_fixture_golden": {
+        "max_abs_pcm16": 0,
+        "different_samples": 0,
+        "rms_pcm16": 0.0,
+        "snr_db": null
+      },
+      "fresh_reset_exact": true,
+      "pcm_npy_sha256": "905fac59182e3c920186184559114bbb3ae5a08dc3658fbab26b34709b6dbf67",
+      "passed": true
+    }
+  ],
+  "seconds": 12.534869227005402,
+  "source_sha256": {
+    "functional.py": "234eeb9028a5f686a48fc7008f7089c3efc250677e609b9994d72d84c86258b3",
+    "reader.py": "c32163b8ecc224e9e65e07b4348bb8a81e9fea93065355c969bea9fda6484fb7",
+    "gpu_stateful.py": "d438a702affebee2e26be1bfb096a08a22e1a11215480bddd955cb385f39f01f",
+    "state_shapes.json": "0790fe2eac929df38c774f752b1e560b58de3d62d5c40bd31caa52ebaf59c979"
+  }
+}

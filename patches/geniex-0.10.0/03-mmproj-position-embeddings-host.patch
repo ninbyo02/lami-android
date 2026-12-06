@@ -1,0 +1,49 @@
+diff --git a/tools/mtmd/clip.cpp b/tools/mtmd/clip.cpp
+index 333938d..d455900 100644
+--- a/tools/mtmd/clip.cpp
++++ b/tools/mtmd/clip.cpp
+@@ -161,6 +161,7 @@ struct clip_ctx {
+     ggml_backend_t backend = nullptr;
+     ggml_backend_t backend_cpu = nullptr;
+     ggml_backend_buffer_ptr buf;
++    ggml_backend_buffer_ptr position_embeddings_buf;
+ 
+ 
+     int max_nodes = 8192;
+@@ -4137,7 +4138,24 @@ struct clip_model_loader {
+                 total_data_size += ggml_nbytes(t);
+             }
+ 
+-            // alloc memory and offload data
++            // Hexagon tiles matrix weights. Positional embedding views used by
++            // image interpolation need the original logical layout on other backends.
++            ggml_tensor * position_embeddings = ctx_clip.model.position_embeddings;
++            ggml_backend_dev_t weight_device = ggml_backend_get_device(ctx_clip.backend);
++            if (ctx_clip.model.modality == CLIP_MODALITY_VISION && position_embeddings &&
++                    std::strncmp(ggml_backend_dev_name(weight_device), "HTP", 3) == 0) {
++                auto cpu_buft = ggml_backend_get_default_buffer_type(ctx_clip.backend_cpu);
++                ctx_clip.position_embeddings_buf.reset(ggml_backend_buft_alloc_buffer_n(cpu_buft, &position_embeddings, 1));
++                if (!ctx_clip.position_embeddings_buf) {
++                    throw std::runtime_error("failed to allocate vision position embeddings on CPU");
++                }
++                ggml_backend_buffer_set_usage(ctx_clip.position_embeddings_buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++                const size_t size = ggml_nbytes(position_embeddings);
++                ctx_clip.mem_usage[weight_device] -= size;
++                ctx_clip.mem_usage[ggml_backend_get_device(ctx_clip.backend_cpu)] += size;
++            }
++
++            // The bulk allocator skips the positional tensor if it was already allocated.
+             ggml_backend_buffer_type_t buft = ggml_backend_get_default_buffer_type(ctx_clip.backend);
+             ctx_clip.buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_clip.ctx_data.get(), buft));
+             if (!ctx_clip.buf) {
+@@ -4158,8 +4176,8 @@ struct clip_model_loader {
+                         throw std::runtime_error(string_format("%s: failed to seek for tensor %s\n", __func__, t->name));
+                     }
+                     size_t num_bytes = ggml_nbytes(cur);
+-                    if (ggml_backend_buft_is_host(buft)) {
+-                        // for the CPU and Metal backend, we can read directly into the tensor
++                    if (ggml_backend_buffer_is_host(cur->buffer)) {
++                        // Host-backed tensors can be read directly.
+                         fin.read(reinterpret_cast<char *>(cur->data), num_bytes);
+                     } else {
+                         // read into a temporary buffer first, then copy to device memory

@@ -11,9 +11,8 @@ import io.github.ninbyo02.lami.util.DebugTraceFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.ArrayDeque
 import java.util.Locale
-import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val DEFAULT_TTS_SPEECH_RATE = 0.92f
 private const val DEFAULT_TTS_PITCH = 1.18f
@@ -22,7 +21,7 @@ private const val TTS_REFERENCE_PHRASE_2 = "はい、了解しました。少し
 private const val TTS_REFERENCE_PHRASE_3 = "それでは設定内容を順番に説明しますね。まず最初に、必要な項目を確認しましょう。"
 private const val TTS_REFERENCE_PHRASE_4 = "大丈夫ですよ。落ち着いて進めれば、きっとうまくいきます。"
 
-class AndroidTtsController(context: Context) : LamiVoiceEngine {
+class AndroidTtsController(context: Context, private val requireOfflineJapanese: Boolean = false) : LamiVoiceEngine {
     companion object {
         const val DEFAULT_SPEECH_RATE: Float = DEFAULT_TTS_SPEECH_RATE
         const val DEFAULT_PITCH: Float = DEFAULT_TTS_PITCH
@@ -39,86 +38,111 @@ class AndroidTtsController(context: Context) : LamiVoiceEngine {
     private var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
     private var tts: TextToSpeech? = null
     private var isReady = false
-    private var pendingSpeakText: String? = null
-    private val queuedSpeechTexts = ArrayDeque<String>()
-    private var hasActiveUtterance = false
+    private var initializationFailed = false
+    private var isShutdown = false
     private var currentSpeechRate: Float = DEFAULT_TTS_SPEECH_RATE
     private var currentPitch: Float = DEFAULT_TTS_PITCH
+    @Volatile
     private var lastPlaybackEndedAtMs: Long = 0L
-    private var playbackGeneration: Long = 0L
+    private var playbackStateRevision = 0L
+    private val submittedAtMs = mutableMapOf<String, Long>()
+    private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
     private val _isSpeaking = MutableStateFlow(false)
     override val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+    private val playbackQueue = TtsPlaybackQueue(
+        submit = ::submitToEngine,
+        onBusyChanged = { busy ->
+            if (!busy) markPlaybackEnded()
+            notifyPlaybackState(busy)
+        },
+    )
 
     init {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                isReady = true
-                val languageResult = tts?.setLanguage(Locale.JAPANESE)
-                Log.i(LOG_TAG, "initialized status=success language_result=$languageResult")
-                trace("initialized status=success language_result=$languageResult")
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        if (!isCurrentPlaybackGeneration(utteranceId)) return
-                        Log.i(LOG_TAG, "playback_started utterance_id=$utteranceId")
-                        trace("playback_started utterance_id=$utteranceId")
-                        hasActiveUtterance = true
-                        notifyPlaybackState(true)
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        if (!isCurrentPlaybackGeneration(utteranceId)) return
-                        Log.i(LOG_TAG, "playback_done utterance_id=$utteranceId")
-                        trace("playback_done utterance_id=$utteranceId")
-                        hasActiveUtterance = false
-                        if (speakNextQueuedIfAvailable()) return
-                        markPlaybackEnded()
-                        notifyPlaybackState(false)
-                    }
-
-                    @Deprecated("Deprecated by Android; kept for compatibility with older TTS callbacks.")
-                    override fun onError(utteranceId: String?) {
-                        if (!isCurrentPlaybackGeneration(utteranceId)) return
-                        Log.w(LOG_TAG, "playback_error utterance_id=$utteranceId error_code=legacy")
-                        hasActiveUtterance = false
-                        if (speakNextQueuedIfAvailable()) return
-                        markPlaybackEnded()
-                        notifyPlaybackState(false)
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (!isCurrentPlaybackGeneration(utteranceId)) return
-                        Log.w(LOG_TAG, "playback_error utterance_id=$utteranceId error_code=$errorCode")
-                        hasActiveUtterance = false
-                        if (speakNextQueuedIfAvailable()) return
-                        markPlaybackEnded()
-                        notifyPlaybackState(false)
-                    }
-
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        if (!isCurrentPlaybackGeneration(utteranceId)) return
-                        hasActiveUtterance = false
-                        if (!interrupted && speakNextQueuedIfAvailable()) return
-                        markPlaybackEnded()
-                        notifyPlaybackState(false)
-                    }
-                })
-
-                val pendingText = pendingSpeakText
-                pendingSpeakText = null
-                if (!pendingText.isNullOrEmpty()) {
-                    speakInternal(pendingText, TextToSpeech.QUEUE_FLUSH)
-                }
-            } else {
-                Log.e(LOG_TAG, "initialized status=failure error_code=$status")
-                isReady = false
-                pendingSpeakText = null
-                notifyPlaybackState(false)
+        onMain {
+            tts = TextToSpeech(appContext) { status ->
+                // Posting also handles an engine that initializes before the constructor returns.
+                mainHandler.post { onInitialized(status) }
             }
         }
     }
 
+    private fun onInitialized(status: Int) {
+        if (isShutdown) return
+        if (status != TextToSpeech.SUCCESS) {
+            Log.e(LOG_TAG, "initialized status=failure error_code=$status")
+            isReady = false
+            initializationFailed = true
+            playbackQueue.setReady(false)
+            stopInternal()
+            return
+        }
+        initializationFailed = false
+        val languageResult = if (requireOfflineJapanese) {
+            val engine = tts
+            val voice = engine?.offlineJapaneseVoice()
+            if (engine == null || voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
+                Log.w(LOG_TAG, "initialized status=failure reason=offline_japanese_voice_unavailable")
+                initializationFailed = true
+                playbackQueue.setReady(false)
+                stopInternal()
+                return
+            }
+            TextToSpeech.SUCCESS
+        } else {
+            tts?.setLanguage(Locale.JAPANESE)
+        }
+        Log.i(LOG_TAG, "initialized status=success language_result=$languageResult")
+        trace("initialized status=success language_result=$languageResult")
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                val startedAt = SystemClock.elapsedRealtime()
+                mainHandler.post {
+                    if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
+                    val latency = startedAt - (submittedAtMs[utteranceId] ?: return@post)
+                    val message = "playback_started utterance_id=$utteranceId submit_to_start_ms=$latency"
+                    Log.i(LOG_TAG, message)
+                    trace(message)
+                }
+            }
+
+            override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                // Only the first PCM callback is needed for latency measurement. Do not
+                // post every audio buffer or retain/copy PCM on the application thread.
+                if (audio == null || audio.isEmpty() || utteranceId == null || !awaitingFirstAudio.remove(utteranceId)) return
+                val readyAt = SystemClock.elapsedRealtime()
+                mainHandler.post {
+                    val submittedAt = submittedAtMs[utteranceId] ?: return@post
+                    trace("first_audio_ready utterance_id=$utteranceId submit_to_audio_ms=${readyAt - submittedAt}")
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                mainHandler.post { finishUtterance(utteranceId, "playback_done") }
+            }
+
+            @Deprecated("Deprecated by Android; kept for compatibility with older TTS callbacks.")
+            override fun onError(utteranceId: String?) {
+                mainHandler.post { finishUtterance(utteranceId, "playback_error error_code=legacy") }
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                mainHandler.post { finishUtterance(utteranceId, "playback_error error_code=$errorCode") }
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                mainHandler.post {
+                    if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
+                    if (interrupted) stopInternal()
+                    else finishUtterance(utteranceId, "playback_stopped")
+                }
+            }
+        })
+        isReady = true
+        playbackQueue.setReady(true)
+    }
+
     override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) {
-        onPlaybackStateChanged = listener
+        onMain { onPlaybackStateChanged = listener }
     }
 
     override fun speak(text: String) {
@@ -146,19 +170,26 @@ class AndroidTtsController(context: Context) : LamiVoiceEngine {
     }
 
     fun setSpeechRate(rate: Float) {
-        currentSpeechRate = rate.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
+        onMain { currentSpeechRate = rate.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE) }
     }
 
     fun setPitch(pitch: Float) {
-        currentPitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH)
+        onMain { currentPitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH) }
     }
 
     fun setSpeechConfig(rate: Float, pitch: Float) {
-        currentSpeechRate = rate.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
-        currentPitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH)
+        onMain {
+            currentSpeechRate = rate.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
+            currentPitch = pitch.coerceIn(MIN_PITCH, MAX_PITCH)
+        }
     }
 
-    private fun speakWithQueueMode(text: String, queueMode: Int) {
+    private fun speakWithQueueMode(text: String, queueMode: Int) = onMain {
+        if (isShutdown) return@onMain
+        if (initializationFailed) {
+            Log.w(LOG_TAG, "request_rejected reason=initialization_failed")
+            return@onMain
+        }
         val cleanedSpeechText = SpeechTextBuilder.build(text)
         val finalSpeechText = TtsSummaryBuilder.build(
             rawDisplayText = text,
@@ -167,73 +198,64 @@ class AndroidTtsController(context: Context) : LamiVoiceEngine {
         ).trim()
         if (finalSpeechText.isEmpty()) {
             Log.w(LOG_TAG, "request_rejected reason=empty_after_sanitize")
-            return
+            return@onMain
         }
         val requestTrace =
             "request code_points=${finalSpeechText.codePointCount(0, finalSpeechText.length)} ready=$isReady queue_mode=$queueMode"
         Log.i(LOG_TAG, requestTrace)
         trace(requestTrace)
-        if (!isReady) {
-            pendingSpeakText = if (queueMode == TextToSpeech.QUEUE_ADD && !pendingSpeakText.isNullOrBlank()) {
-                "${pendingSpeakText.orEmpty()} $finalSpeechText".trim()
-            } else {
-                finalSpeechText
-            }
-            return
+        val replace = queueMode == TextToSpeech.QUEUE_FLUSH
+        if (replace) {
+            submittedAtMs.clear()
+            awaitingFirstAudio.clear()
         }
-        if (queueMode == TextToSpeech.QUEUE_ADD) {
-            if (hasActiveUtterance || tts?.isSpeaking == true || _isSpeaking.value) {
-                queuedSpeechTexts.add(finalSpeechText)
-                notifyPlaybackState(true)
-                return
-            }
-            notifyPlaybackState(true)
-            speakInternal(finalSpeechText, TextToSpeech.QUEUE_FLUSH)
-            return
-        }
-        queuedSpeechTexts.clear()
-        speakInternal(finalSpeechText, queueMode)
+        playbackQueue.enqueue(finalSpeechText, replace = replace)
     }
 
-    private fun speakNextQueuedIfAvailable(): Boolean {
-        val nextText = queuedSpeechTexts.pollFirst() ?: return false
-        notifyPlaybackState(true)
-        speakInternal(nextText, TextToSpeech.QUEUE_FLUSH)
-        return true
+    private fun finishUtterance(utteranceId: String?, event: String) {
+        if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return
+        submittedAtMs.remove(utteranceId)
+        awaitingFirstAudio.remove(utteranceId)
+        // Refill before logging/callback delivery so synthesis can overlap playback.
+        playbackQueue.onFinished(utteranceId)
+        Log.i(LOG_TAG, "$event utterance_id=$utteranceId")
+        trace("$event utterance_id=$utteranceId")
     }
 
-    private fun speakInternal(text: String, queueMode: Int) {
+    private fun submitToEngine(text: String, flush: Boolean, utteranceId: String): Boolean =
         runCatching {
             val engine = checkNotNull(tts) { "TTS engine unavailable" }
-            val utteranceId = nextUtteranceId()
             engine.setSpeechRate(currentSpeechRate)
             engine.setPitch(currentPitch)
+            submittedAtMs[utteranceId] = SystemClock.elapsedRealtime()
+            awaitingFirstAudio.add(utteranceId)
+            val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val result = engine.speak(text, queueMode, null, utteranceId)
             check(result == TextToSpeech.SUCCESS) { "TTS speak rejected with status=$result" }
-            Log.i(LOG_TAG, "speak_accepted utterance_id=$utteranceId")
-            trace("speak_accepted utterance_id=$utteranceId")
-            hasActiveUtterance = true
-            notifyPlaybackState(true)
+            Log.i(LOG_TAG, "speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
+            trace("speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
+            true
         }.onFailure { exception ->
+            submittedAtMs.remove(utteranceId)
+            awaitingFirstAudio.remove(utteranceId)
+            // A rejected replacement may not have flushed the engine's old audio.
+            if (flush) runCatching { tts?.stop() }
             Log.e(LOG_TAG, "speak_failed", exception)
-            hasActiveUtterance = false
-            notifyPlaybackState(false)
-        }
-    }
+        }.getOrDefault(false)
 
-    override fun stop() {
-        playbackGeneration += 1
-        pendingSpeakText = null
-        queuedSpeechTexts.clear()
-        hasActiveUtterance = false
-        runCatching {
-            tts?.stop()
-        }
+    override fun stop() = onMain { stopInternal() }
+
+    private fun stopInternal() {
+        playbackQueue.stop()
+        submittedAtMs.clear()
+        awaitingFirstAudio.clear()
+        runCatching { tts?.stop() }
         markPlaybackEnded()
-        notifyPlaybackState(false)
     }
 
-    fun isInCooldown(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+    override fun isInCooldown(): Boolean = isInCooldownAt(SystemClock.elapsedRealtime())
+
+    private fun isInCooldownAt(nowMs: Long): Boolean {
         return nowMs - lastPlaybackEndedAtMs < AUTO_SPEAK_COOLDOWN_MS
     }
 
@@ -241,22 +263,20 @@ class AndroidTtsController(context: Context) : LamiVoiceEngine {
         lastPlaybackEndedAtMs = 0L
     }
 
-    override fun shutdown() {
-        stop()
-        runCatching {
-            tts?.shutdown()
-        }
-        pendingSpeakText = null
-        queuedSpeechTexts.clear()
-        hasActiveUtterance = false
+    override fun shutdown() = onMain {
+        isShutdown = true
+        stopInternal()
+        playbackQueue.setReady(false)
+        runCatching { tts?.shutdown() }
         tts = null
         isReady = false
     }
 
     private fun notifyPlaybackState(isPlaying: Boolean) {
         _isSpeaking.value = isPlaying
+        val revision = ++playbackStateRevision
         mainHandler.post {
-            onPlaybackStateChanged?.invoke(isPlaying)
+            if (revision == playbackStateRevision) onPlaybackStateChanged?.invoke(isPlaying)
         }
     }
 
@@ -264,13 +284,12 @@ class AndroidTtsController(context: Context) : LamiVoiceEngine {
         lastPlaybackEndedAtMs = nowMs
     }
 
-    private fun nextUtteranceId(): String = "lami-tts-$playbackGeneration-${UUID.randomUUID()}"
-
     private fun trace(message: String) {
         DebugTraceFile.append(appContext, "${System.currentTimeMillis()} [LAMI_TTS] $message")
     }
 
-    private fun isCurrentPlaybackGeneration(utteranceId: String?): Boolean {
-        return utteranceId?.startsWith("lami-tts-$playbackGeneration-") == true
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action()
+        else mainHandler.post { action() }
     }
 }

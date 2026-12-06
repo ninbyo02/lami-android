@@ -1,0 +1,94 @@
+{
+  "mlp": {
+    ".text": {
+      "old": {
+        "bytes": 4912924,
+        "sha256": "c66df388d37a8f548bd69b6cd7746d31723c796fc3d4859461bdcb48b1a5f68a"
+      },
+      "new": {
+        "bytes": 4912924,
+        "sha256": "c66df388d37a8f548bd69b6cd7746d31723c796fc3d4859461bdcb48b1a5f68a"
+      },
+      "identical": true
+    },
+    ".rodata": {
+      "old": {
+        "bytes": 42956,
+        "sha256": "4eae7b60c511961ec57123fe0824d0c0419bae8865cf170bd11f8991fa445f96"
+      },
+      "new": {
+        "bytes": 42956,
+        "sha256": "4eae7b60c511961ec57123fe0824d0c0419bae8865cf170bd11f8991fa445f96"
+      },
+      "identical": true
+    },
+    ".data": {
+      "old": {
+        "bytes": 13328,
+        "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+      },
+      "new": {
+        "bytes": 13328,
+        "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+      },
+      "identical": true
+    },
+    ".data.rel.ro": {
+      "old": {
+        "bytes": 104640,
+        "sha256": "60d11f34f2653e673cc2f84d62f9d990168a3bcfb282c6cfa876e7349744276e"
+      },
+      "new": {
+        "bytes": 104640,
+        "sha256": "60d11f34f2653e673cc2f84d62f9d990168a3bcfb282c6cfa876e7349744276e"
+      },
+      "identical": true
+    }
+  },
+  "gru": {
+    ".text": {
+      "old": {
+        "bytes": 4920548,
+        "sha256": "9ad5be1f9498ed08e5827ce039821f6f0e26fc85b74bf8f755cae5d3e000c722"
+      },
+      "new": {
+        "bytes": 4920548,
+        "sha256": "9ad5be1f9498ed08e5827ce039821f6f0e26fc85b74bf8f755cae5d3e000c722"
+      },
+      "identical": true
+    },
+    ".rodata": {
+      "old": {
+        "bytes": 43300,
+        "sha256": "957a9e2326cd4c19ea37d9cca87049262f12b9cb5aacca20dc1ecdb414619115"
+      },
+      "new": {
+        "bytes": 43300,
+        "sha256": "957a9e2326cd4c19ea37d9cca87049262f12b9cb5aacca20dc1ecdb414619115"
+      },
+      "identical": true
+    },
+    ".data": {
+      "old": {
+        "bytes": 13328,
+        "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+      },
+      "new": {
+        "bytes": 13328,
+        "sha256": "3e409252cb727bb2448401a8f701edcd86ff8521a5be011c37935909d28896dd"
+      },
+      "identical": true
+    },
+    ".data.rel.ro": {
+      "old": {
+        "bytes": 104656,
+        "sha256": "b3e02037ee763aa99eb745cf5a1a762675d9ce23ccf0c5cbc9261b57e7be3286"
+      },
+      "new": {
+        "bytes": 104656,
+        "sha256": "b3e02037ee763aa99eb745cf5a1a762675d9ce23ccf0c5cbc9261b57e7be3286"
+      },
+      "identical": true
+    }
+  }
+}

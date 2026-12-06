@@ -1,0 +1,621 @@
+package io.github.ninbyo02.lami.tts
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import io.github.ninbyo02.lami.util.DebugTraceFile
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Plays a configured local voice through the same PCM path as the audition screen. */
+internal class LamiChatModelVoiceEngine(
+    context: Context,
+    private val modelId: String,
+    private val fallback: () -> LamiVoiceEngine,
+    private val resolveModel: suspend () -> VoiceAuditionModel?,
+    private val keepResident: Boolean = false,
+    private val playPcm: suspend (ReceiveChannel<FloatArray>, CompletableDeferred<Long>) -> Unit = ::playVoicePcm,
+    private val onLocalVoiceAvailable: (Boolean) -> Unit = {},
+    private val idleRetentionMillis: Long = 0L,
+    private val readAheadCompleteReply: Boolean = idleRetentionMillis > 0L,
+    private val captureFactory: (Context, String) -> SpeechQualityCapture? = SpeechQualityRuntime::begin,
+) : LamiReplyStreamVoiceEngine, LamiPreparedVoiceEngine {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(context.mainLooper)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val cleanupComplete = CompletableDeferred<Unit>()
+    private val playbackLock = Mutex()
+    private val playbackJobs = mutableSetOf<Job>()
+    private val speaking = MutableStateFlow(false)
+    override val isSpeaking = speaking.asStateFlow()
+    private var listener: ((Boolean) -> Unit)? = null
+    private var playbackStateRevision = 0L
+    private var closed = false
+
+    // These are confined to Main. The lock also serializes native and audio cleanup across requests.
+    private var residentModel: VoiceAuditionModel? = null
+    private var session: LamiResidentPcmSession? = null
+    private var fallbackEngine: LamiVoiceEngine? = null
+    private var prewarmJob: Job? = null
+    private val retainsIdleSession = !keepResident && idleRetentionMillis > 0L
+    private var idleReleaseJob: Job? = null
+    private var releaseOnIdle = false
+    private val queue = TtsPlaybackQueue(
+        submit = { text, _, id -> startPlayback(text, id) },
+        onBusyChanged = { publishBusy() },
+        maxInFlight = 1,
+    ).apply { setReady(true) }
+
+    override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) = onMain {
+        this.listener = listener
+    }
+
+    override fun speak(text: String) = enqueue(text, replace = true)
+
+    override fun speakQueued(text: String) = enqueue(text, replace = false)
+
+    override fun speakReplyStream(phrases: ReceiveChannel<String>) = speakStream(phrases)
+
+    /** One local PCM stream for the confirmed parts of a reply. Takes ownership of the input. */
+    fun speakStream(
+        phrases: ReceiveChannel<String>,
+        trace: LiveConversationTtsTrace? = null,
+        genieXNpu: LiveConversationGenieXNpu? = null,
+        replyMessageId: Int? = null,
+        onPresentationReady: () -> Unit = {},
+    ) = onMain {
+        val reported = AtomicBoolean()
+        fun report(audible: Boolean) {
+            if (replyMessageId == null || !reported.compareAndSet(false, true)) return
+            val elapsed = SystemClock.elapsedRealtime()
+            scope.launch(Dispatchers.IO) {
+                DebugTraceFile.append(appContext, "${System.currentTimeMillis()} [LAMI_TTS] " +
+                    "reply_audio message_id=$replyMessageId audible=$audible elapsed_ms=$elapsed")
+            }
+            onPresentationReady()
+        }
+        if (closed) {
+            phrases.cancel()
+            trace?.finish("closed")
+            report(false)
+            return@onMain
+        }
+        startPlayback(trace = trace ?: LiveConversationTtsTrace(), genieXNpu = genieXNpu, onCompletion = {
+            phrases.cancel()
+            report(false)
+        }) {
+            for (text in phrases) {
+                val speech = speechText(text)
+                if (speech.isNotBlank()) {
+                    playRequest(
+                        text, speech, phrases,
+                        bufferCompleteReply = replyMessageId != null && modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID,
+                        trackStreamingPresentation = replyMessageId != null &&
+                            modelId in setOf(LamiSupertonicNpuBundle.CPU_MODEL_ID, LamiSupertonicNpuBundle.MODEL_ID),
+                        onAudioStarted = { report(true) },
+                    )
+                    break
+                }
+            }
+        }
+    }
+
+    fun speakForReply(messageId: Int, text: String, onPresentationReady: () -> Unit) = onMain {
+        interruptPlayback()
+        val phrases = Channel<String>(capacity = 1)
+        phrases.trySend(text).getOrThrow()
+        phrases.close()
+        speakStream(phrases, replyMessageId = messageId, onPresentationReady = onPresentationReady)
+    }
+
+    fun speakLive(text: String, trace: LiveConversationTtsTrace) = onMain {
+        if (closed) {
+            trace.finish("closed")
+            return@onMain
+        }
+        startPlayback(trace = trace) {
+            val speech = speechText(text)
+            if (speech.isNotBlank()) playRequest(text, speech)
+        }
+    }
+
+    override fun prewarm() = onMain {
+        if (closed || prewarmJob?.isActive == true || queue.isBusy || playbackJobs.isNotEmpty()) return@onMain
+        cancelIdleRelease()
+        releaseOnIdle = false
+        prewarmJob = scope.launch {
+            playbackLock.withLock {
+                if (session?.hasPendingPrewarm == false) return@withLock
+                try {
+                    val active = openSession()?.second
+                    // A reply may arrive while resolving/opening the model.
+                    if (playbackJobs.isEmpty()) active?.prewarm()
+                    currentCoroutineContext().ensureActive()
+                    onLocalVoiceAvailable(active != null)
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { closeSession() }
+                    throw cancelled
+                } catch (failed: Exception) {
+                    prewarmFailed(failed)
+                } catch (failed: LinkageError) {
+                    prewarmFailed(failed)
+                }
+            }
+            scheduleIdleRelease()
+        }
+    }
+
+    private fun enqueue(text: String, replace: Boolean) = onMain {
+        if (!closed) {
+            if (replace) {
+                interruptPlayback()
+                if (keepResident) prewarmJob?.cancel()
+            }
+            queue.enqueue(text)
+        }
+    }
+
+    private fun startPlayback(text: String, id: String): Boolean = startPlayback(
+        onFinished = { queue.onFinished(id) },
+    ) {
+        val speech = speechText(text)
+        if (speech.isNotBlank()) playRequest(text, speech)
+    }
+
+    private fun startPlayback(
+        trace: LiveConversationTtsTrace? = null,
+        genieXNpu: LiveConversationGenieXNpu? = null,
+        onFinished: () -> Unit = {},
+        onCompletion: () -> Unit = {},
+        play: suspend () -> Unit,
+    ): Boolean {
+        session?.requestSpeechPriority()
+        trace?.mark("tts_queued")
+        val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext)
+        val request = scope.launch(context, start = CoroutineStart.LAZY) {
+            try {
+                playbackLock.withLock {
+                    try {
+                        play()
+                    } finally {
+                        // A stopped IPC session cannot be reused by the replacement request.
+                        if (!isActive && session?.canReuseAfterCancellation != true) {
+                            withContext(NonCancellable) { closeSession() }
+                        }
+                    }
+                }
+            } finally {
+                onFinished()
+                if (!keepResident && !retainsIdleSession && !queue.isBusy) withContext(NonCancellable) {
+                    playbackLock.withLock {
+                        if (!queue.isBusy) closeSession()
+                    }
+                }
+            }
+        }
+        playbackJobs += request
+        request.invokeOnCompletion { cause ->
+            trace?.finish(when (cause) {
+                null -> "no_speech"
+                is CancellationException -> "cancelled"
+                else -> "failed"
+            })
+            onCompletion()
+            onMain {
+                playbackJobs -= request
+                publishBusy()
+                scheduleIdleRelease()
+                if (!releaseOnIdle && session?.hasPendingPrewarm == true) prewarm()
+            }
+        }
+        publishBusy()
+        return request.start()
+    }
+
+    private fun speechText(text: String): String {
+        val layout = modelId.usesShortChatPhrases()
+        if (layout && text.isBlank()) return ChatReplyPacing.retainLayout(text, "")
+        val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text)).trim()
+        return if (layout) ChatReplyPacing.retainLayout(text, speech) else speech
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun playRequest(
+        text: String,
+        speech: String,
+        following: ReceiveChannel<String>? = null,
+        bufferCompleteReply: Boolean = false,
+        trackStreamingPresentation: Boolean = false,
+        onAudioStarted: () -> Unit = {},
+    ) {
+        val priority = SpeechQualityRuntime.prioritize()
+        val capture = captureFactory(appContext, modelId)
+        try {
+            withContext(capture ?: EmptyCoroutineContext) {
+                playRequestCore(text, speech, following, bufferCompleteReply, trackStreamingPresentation, onAudioStarted)
+            }
+        } finally {
+            capture?.finish()
+            priority?.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun playRequestCore(
+        text: String,
+        speech: String,
+        following: ReceiveChannel<String>? = null,
+        bufferCompleteReply: Boolean = false,
+        trackStreamingPresentation: Boolean = false,
+        onAudioStarted: () -> Unit = {},
+    ) {
+        cancelIdleRelease()
+        val trace = currentCoroutineContext()[LiveConversationTtsTrace]
+        val audioStarted = CompletableDeferred<Long>()
+        if (!bufferCompleteReply && !trackStreamingPresentation) {
+            audioStarted.invokeOnCompletion { failure -> if (failure == null) onAudioStarted() }
+        }
+        val pendingFallback = mutableListOf<String>()
+        val failure = try {
+            trace?.mark("tts_prepare_start")
+            val local = openSession()
+            trace?.mark("tts_prepare_end")
+            onLocalVoiceAvailable(local != null)
+            if (local == null) {
+                "model_unavailable"
+            } else {
+                val (model, active) = local
+                Log.i(TAG, "selected_model=$modelId route=local")
+                trace?.mark("tts_synthesis_start")
+                streamSpeech(active, audioStarted, renderAhead = following != null || readAheadCompleteReply,
+                    bufferCompleteReply = bufferCompleteReply, trackStreamingPresentation = trackStreamingPresentation,
+                    onAudioPresented = onAudioStarted) { synthesize ->
+                    val words = if (following != null && modelId.usesShortChatPhrases()) JapaneseSpeechStream() else null
+                    suspend fun offer(text: String, final: Boolean) {
+                        for (ready in words?.append(text, final) ?: listOf(text)) {
+                            for (phrase in model.splitText(ready)) synthesize(phrase)
+                        }
+                    }
+                    offer(speech, following == null || following.isClosedForReceive)
+                    if (following != null) {
+                        for (part in following) {
+                            val next = speechText(part)
+                            if (next.isEmpty()) continue
+                            if (next.isNotBlank() && !audioStarted.isCompleted) pendingFallback += part
+                            offer(next, following.isClosedForReceive)
+                        }
+                    }
+                    for (ready in words?.finish().orEmpty()) for (phrase in model.splitText(ready)) synthesize(phrase)
+                }
+                null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            failed.javaClass.simpleName
+        } catch (failed: LinkageError) {
+            failed.javaClass.simpleName
+        }
+        if (failure == null) {
+            SpeechQualityCapture.current()?.markComplete()
+            traceLocalSpeech("complete", speech)
+            trace?.finish("local_complete")
+            return
+        }
+        onLocalVoiceAvailable(false)
+        closeSession()
+        currentCoroutineContext().ensureActive()
+        // Once the local voice has begun, replaying the request would repeat spoken content.
+        if (audioStarted.isCompleted) {
+            Log.w(TAG, "selected_model=$modelId route=local result=interrupted reason=$failure")
+            traceLocalSpeech("interrupted reason=$failure", speech)
+            trace?.finish("local_interrupted")
+        } else {
+            Log.w(TAG, "selected_model=$modelId route=android-fallback reason=$failure")
+            trace?.mark("tts_android_fallback")
+            val engine = fallbackEngine ?: fallback().also { fallbackEngine = it }
+            try {
+                suspend fun playFallback(part: String) {
+                    engine.speak(part)
+                    engine.isSpeaking.first { !it }
+                }
+                playFallback(text)
+                for (part in pendingFallback) playFallback(part)
+                if (following != null) {
+                    for (part in following) if (speechText(part).isNotBlank()) playFallback(part)
+                }
+                trace?.finish("fallback_complete")
+            } finally {
+                if (!currentCoroutineContext().isActive) engine.stop()
+            }
+        }
+    }
+
+    private fun traceLocalSpeech(result: String, speech: String) {
+        DebugTraceFile.append(appContext, "${System.currentTimeMillis()} [LAMI_TTS] local_speech model=$modelId " +
+            "result=$result initial_code_points=${speech.codePointCount(0, speech.length)}")
+    }
+
+    private suspend fun streamSpeech(
+        session: LamiResidentPcmSession,
+        audioStarted: CompletableDeferred<Long>,
+        renderAhead: Boolean,
+        bufferCompleteReply: Boolean,
+        trackStreamingPresentation: Boolean,
+        onAudioPresented: () -> Unit,
+        produce: suspend (suspend (String) -> Unit) -> Unit,
+    ) {
+        if (bufferCompleteReply) {
+            playBufferedChatReply(session, audioStarted, onAudioPresented, produce)
+            return
+        }
+        if (trackStreamingPresentation) {
+            withContext(ChatReplyAudioPresentation(-1L, onAudioPresented)) {
+                streamSpeechAsRendered(session, audioStarted, renderAhead, produce)
+            }
+        } else streamSpeechAsRendered(session, audioStarted, renderAhead, produce)
+    }
+
+    /** The model can run slower than playback. Admit audio only when the supply is complete. */
+    private suspend fun playBufferedChatReply(
+        session: LamiResidentPcmSession,
+        audioStarted: CompletableDeferred<Long>,
+        onAudioPresented: () -> Unit,
+        produce: suspend (suspend (String) -> Unit) -> Unit,
+    ) = coroutineScope {
+        val prepared = withContext(Dispatchers.Default) {
+            val parts = mutableListOf<FloatArray>()
+            session.streamReply(flow { produce { emit(it) } }) { samples ->
+                currentCoroutineContext().ensureActive()
+                if (samples.isNotEmpty()) {
+                    require(samples.all { it.isFinite() && it in -1f..1f })
+                    parts += samples.copyOf()
+                }
+            }
+            ChatReplyPcm.prepare(parts)
+        }
+        val chunks = Channel<FloatArray>(capacity = LIVE_PCM_BUFFER_BLOCKS)
+        val feeder = launch(Dispatchers.Default) {
+            try {
+                for (samples in prepared.blocks()) chunks.send(samples)
+            } finally {
+                chunks.close()
+            }
+        }
+        try {
+            val presentation = ChatReplyAudioPresentation(prepared.presentationFrame(), onAudioPresented)
+            withContext(Dispatchers.IO + presentation) { playPcm(chunks, audioStarted) }
+        } finally {
+            feeder.cancel()
+            chunks.cancel()
+        }
+    }
+
+    private suspend fun streamSpeechAsRendered(
+        session: LamiResidentPcmSession,
+        audioStarted: CompletableDeferred<Long>,
+        renderAhead: Boolean,
+        produce: suspend (suspend (String) -> Unit) -> Unit,
+    ) = supervisorScope {
+        val trace = currentCoroutineContext()[LiveConversationTtsTrace]
+        val chunks = Channel<FloatArray>(capacity = if (renderAhead) LIVE_PCM_BUFFER_BLOCKS else 2)
+        val synthesis = async(Dispatchers.Default) {
+            try {
+                var hasSamples = false
+                val receive: suspend (FloatArray) -> Unit = { samples ->
+                    currentCoroutineContext().ensureActive()
+                    if (samples.isNotEmpty()) {
+                        require(samples.all { it.isFinite() && it in -1f..1f })
+                        if (!hasSamples) trace?.mark("tts_first_pcm")
+                        if (!renderAhead || samples.size <= LIVE_PCM_BLOCK_SAMPLES) {
+                            chunks.send(samples)
+                        } else {
+                            for (offset in samples.indices step LIVE_PCM_BLOCK_SAMPLES) {
+                                chunks.send(samples.copyOfRange(offset, minOf(offset + LIVE_PCM_BLOCK_SAMPLES, samples.size)))
+                            }
+                        }
+                        hasSamples = true
+                    }
+                }
+                if (renderAhead) {
+                    session.streamReply(flow { produce { emit(it) } }, receive)
+                } else {
+                    produce { phrase -> session.stream(phrase, receive) }
+                }
+                check(hasSamples) { "Voice model returned no audio" }
+            } finally {
+                chunks.close()
+            }
+        }
+        try {
+            withContext(Dispatchers.IO) { playPcm(chunks, audioStarted) }
+            // Drain PCM already handed to playback even if synthesis of a later segment fails.
+            chunks.cancel()
+            synthesis.await()
+        } catch (failed: Throwable) {
+            session.cancel()
+            throw failed
+        } finally {
+            chunks.cancel()
+            synthesis.cancel()
+        }
+    }
+
+    override fun stop() = onMain {
+        stopPlayback()
+        if (!closed && retainsIdleSession) releaseSession()
+    }
+
+    /** A new reply can reuse an idle prepared model after clearing previous speech. */
+    fun stopForNewReply() = onMain {
+        if (!retainsIdleSession || queue.isBusy || playbackJobs.isNotEmpty()) stop()
+    }
+
+    fun releaseResidentModel() = onMain {
+        if (closed || (!keepResident && !retainsIdleSession)) return@onMain
+        stopPlayback()
+        releaseSession()
+    }
+
+    /** Releases a prepared ordinary-chat model without interrupting current playback. */
+    override fun releaseWhenIdle() = onMain {
+        if (closed || !retainsIdleSession) return@onMain
+        prewarmJob?.cancel()
+        cancelIdleRelease()
+        releaseOnIdle = true
+        scheduleIdleRelease()
+    }
+
+    private fun scheduleIdleRelease() {
+        if (!retainsIdleSession || closed || idleReleaseJob != null || queue.isBusy || playbackJobs.isNotEmpty()) return
+        val expected = session
+        if (expected == null) {
+            releaseOnIdle = false
+            return
+        }
+        val retention = if (releaseOnIdle) 0L else idleRetentionMillis
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            delay(retention)
+            playbackLock.withLock {
+                if (idleReleaseJob !== coroutineContext[Job]) return@withLock
+                idleReleaseJob = null
+                if (!closed && !queue.isBusy && playbackJobs.isEmpty() && session === expected) {
+                    releaseOnIdle = false
+                    withContext(NonCancellable) { closeSession() }
+                }
+            }
+        }
+        idleReleaseJob = job
+        job.start()
+    }
+
+    private fun cancelIdleRelease() {
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
+    }
+
+    private fun stopPlayback() {
+        interruptPlayback()
+        if (keepResident || retainsIdleSession) prewarmJob?.cancel()
+        cancelIdleRelease()
+        releaseOnIdle = false
+    }
+
+    private fun releaseSession() {
+        scope.launch {
+            playbackLock.withLock {
+                cancelIdleRelease()
+                withContext(NonCancellable) { closeSession() }
+            }
+        }
+    }
+
+    private fun interruptPlayback() {
+        queue.stop()
+        val pending = playbackJobs.toList()
+        pending.forEach { it.cancel() }
+        if (pending.isNotEmpty()) session?.cancel()
+        fallbackEngine?.stop()
+    }
+
+    private suspend fun openSession(): Pair<VoiceAuditionModel, LamiResidentPcmSession>? {
+        val model = residentModel ?: resolveModel()?.takeIf { it.unavailableReason == null } ?: return null
+        val active = session ?: model.open().also {
+            residentModel = model
+            session = it
+        }
+        return model to active
+    }
+
+    private suspend fun prewarmFailed(failure: Throwable) {
+        closeSession()
+        onLocalVoiceAvailable(false)
+        Log.w(TAG, "selected_model=$modelId result=prewarm_failed reason=${failure.javaClass.simpleName}")
+    }
+
+    private suspend fun closeSession() {
+        val previous = session
+        session = null
+        residentModel = null
+        runCatching { previous?.close() }.onFailure { failure ->
+            Log.w(TAG, "selected_model=$modelId result=cleanup_failed reason=${failure.javaClass.simpleName}")
+        }
+    }
+
+    override fun shutdown() = onMain {
+        if (closed) return@onMain
+        closed = true
+        stop()
+        val warming = prewarmJob
+        warming?.cancel()
+        val pending = playbackJobs.toList()
+        scope.launch {
+            try {
+                warming?.join()
+                pending.joinAll()
+                playbackLock.withLock { closeSession() }
+                fallbackEngine?.shutdownAndAwait()
+            } finally {
+                cleanupComplete.complete(Unit)
+                scope.cancel()
+            }
+        }
+    }
+
+    override suspend fun shutdownAndAwait() {
+        shutdown()
+        cleanupComplete.await()
+    }
+
+    private fun publishBusy() {
+        val busy = queue.isBusy || playbackJobs.isNotEmpty()
+        if (speaking.value == busy) return
+        speaking.value = busy
+        val revision = ++playbackStateRevision
+        mainHandler.post {
+            if (revision == playbackStateRevision) listener?.invoke(busy)
+        }
+    }
+
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == mainHandler.looper) action()
+        else mainHandler.post { action() }
+    }
+
+    private companion object {
+        const val TAG = "LamiChatTts"
+        // Bound the live read-ahead queue to at most 12 seconds of mono PCM.
+        const val LIVE_PCM_BUFFER_BLOCKS = 24
+        const val LIVE_PCM_BLOCK_SAMPLES = LamiPcmContract.SAMPLE_RATE / 2
+    }
+}

@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "scope": "Model-free checks only; no checkpoint, model conversion or inference",
+  "fixtures": 5,
+  "fixture_samples": 664320,
+  "original_math_ast_unchanged": true,
+  "shape_totals": [
+    132352,
+    9120
+  ],
+  "cli_help": {
+    "export_stateful.py": {
+      "passed": true,
+      "usage": "usage: export_stateful.py [-h] --checkpoint CHECKPOINT --output-dir OUTPUT_DIR",
+      "dependency_scope": "NumPy only"
+    },
+    "check_ring.py": {
+      "passed": true,
+      "usage": "usage: check_ring.py [-h] --checkpoint CHECKPOINT --output-dir OUTPUT_DIR",
+      "dependency_scope": "NumPy only"
+    },
+    "validate_litert_cpu.py": {
+      "passed": true,
+      "usage": "usage: validate_litert_cpu.py [-h] --model MODEL --controls-dir CONTROLS_DIR",
+      "dependency_scope": "NumPy only"
+    },
+    "inspect_fix_broadcast.py": {
+      "passed": true,
+      "usage": "usage: inspect_fix_broadcast.py [-h] [--report REPORT]",
+      "dependency_scope": "export schema packages"
+    }
+  },
+  "runtime_absolute_path_dependencies": [],
+  "large_artifacts_included": false
+}

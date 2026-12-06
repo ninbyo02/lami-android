@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="InfraredRemoteTheme" parent="InfraredRemoteTheme.Light" />
+    <style name="InfraredRemoteTheme.Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#6650A4</item>
+        <item name="android:colorControlActivated">#6650A4</item>
+        <item name="android:textColorPrimary">#1F1F1F</item>
+        <item name="android:textColorSecondary">#49454F</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+    </style>
+    <style name="InfraredRemoteTheme.Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#D0BCFF</item>
+        <item name="android:colorControlActivated">#D0BCFF</item>
+        <item name="android:textColorPrimary">#E6E0E9</item>
+        <item name="android:textColorSecondary">#CAC4D0</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#141218</item>
+        <item name="android:statusBarColor">#141218</item>
+        <item name="android:navigationBarColor">#141218</item>
+    </style>
+</resources>

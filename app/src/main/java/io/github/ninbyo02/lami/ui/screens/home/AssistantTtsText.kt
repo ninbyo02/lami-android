@@ -1,35 +1,60 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.tts.readCelsiusForJapaneseVoice
+import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
+import io.github.ninbyo02.lami.tts.ChatReplyPacing
+import io.github.ninbyo02.lami.tts.hasSpeechLettersOrDigits
+import io.github.ninbyo02.lami.tts.prepareSpeechUnicode
+import io.github.ninbyo02.lami.tts.withoutWebSearchSources
+import io.github.ninbyo02.lami.tts.JapaneseCodeSpeechText
+import io.github.ninbyo02.lami.tts.SpeechTextBuilder
+import io.github.ninbyo02.lami.tts.SpeechInlineCode
+
+private val standaloneTtsCall = Regex("[A-Za-z_][A-Za-z0-9_.]*\\([^\\n]*\\)\\s*;?")
+private val standaloneTtsAssignment = Regex("(?:(?:val|var|let|const)\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s*=(?!=)[^\\n]+")
+
 /**
  * Normalizes assistant text for Text-to-Speech only.
  *
  * Display text intentionally keeps emoji/decorative symbols, but TTS should not read
  * sparkle/emoji artifacts such as "キラキラ" or emoji descriptions aloud.
  */
-internal fun sanitizeAssistantTextForTts(text: String): String {
-    val normalized = text
+internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean = false): String {
+    val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(withoutWebSearchSources(text))))
+        .let { SpeechTextBuilder.prepareHeadingsForSpeech(it) }
         .replace("\r\n", "\n")
         .replace("\r", "\n")
-        .filterNot { it.isTtsDecorativeSymbolOrEmoji() }
         .replace("*", "")
         .lineSequence()
         .joinToString("\n") { line ->
             line.replace(Regex("[ \\t]+"), " ").trimEnd()
         }
         .replace(Regex("[ \\t]+([。、！？,.!?])"), "\$1")
-        .replace(Regex("([。、！？,.!?])\\s+"), "\$1")
+        .replace(Regex(if (preserveLayout) "([。、！？,.!?])[ \\t]+" else "([。、！？,.!?])\\s+"), "\$1")
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
-    if (normalized.all { !it.isLetterOrDigit() }) return ""
-    return normalized
+    if (!normalized.hasSpeechLettersOrDigits()) return ""
+    // Classify long inline commands before pronunciation expands their identifiers.
+    // Both replay and streaming use this projection, so chunking cannot change meaning.
+    return JapaneseCodeSpeechText.normalize(SpeechInlineCode.render(normalized, final = true,
+        keepIsoDelimiters = true, keepShortDelimiters = true))
 }
 
-private fun Char.isTtsDecorativeSymbolOrEmoji(): Boolean {
-    if (this == '☺' || this == '☻' || this == '✨' || this == '⭐' || this == '★' || this == '☆') {
-        return true
-    }
-    val type = Character.getType(this)
-    return type == Character.SURROGATE.toInt() ||
-        type == Character.OTHER_SYMBOL.toInt() ||
-        type == Character.NON_SPACING_MARK.toInt()
+internal fun sanitizeAssistantStreamingTextForTts(text: String, preserveLayout: Boolean = false): String =
+    sanitizeAssistantStreamingProseForTts(assistantStreamingSpeechText(text, final = true), preserveLayout)
+
+/** Fences were removed from the cumulative response before this fragment was split. */
+internal fun sanitizeAssistantStreamingProseForTts(text: String, preserveLayout: Boolean = false): String {
+    val prose = SpeechTextBuilder.prepareHeadingsForSpeech(readMarkdownLinkLabelsForSpeech(text))
+        .lineSequence()
+        .map(String::trim)
+        .filterNot { line ->
+            (!preserveLayout && line.isBlank()) || line == "コード生成中…" ||
+                line.matches(Regex("^[`*_#>\\-\\s]+$")) ||
+                line.matches(Regex("^[\\p{Punct}\\s]+$")) ||
+                standaloneTtsCall.matches(line) || standaloneTtsAssignment.matches(line)
+        }
+        .joinToString(if (preserveLayout) "\n" else " ")
+    val speech = sanitizeAssistantTextForTts(prose, preserveLayout)
+    return if (preserveLayout) ChatReplyPacing.retainLayout(prose, speech) else speech
 }
