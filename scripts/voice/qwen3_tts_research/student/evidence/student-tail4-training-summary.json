@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "kind": "tail",
+  "keep_original_codebooks": 4,
+  "width": 256,
+  "parameters": 8026880,
+  "selected_on": "dev top50/temperature0.9 target KL only; test never used for model selection",
+  "best_epoch": 5,
+  "epochs_completed": 41,
+  "train": {
+    "frames": 1168,
+    "sampling_kl": 2.3620285334652418,
+    "raw_logit_kl": 1.4966951722968114,
+    "sampled_code_nll": 4.271913665614716,
+    "teacher_top1_agreement": 0.30729167347084985,
+    "sampled_code_top1_agreement": 0.24700342874004416,
+    "teacher_top1_by_book": [
+      0.3912671208381653,
+      0.36386987566947937,
+      0.35102739930152893,
+      0.35359588265419006,
+      0.34332191944122314,
+      0.3047945201396942,
+      0.33476027846336365,
+      0.25513699650764465,
+      0.2748287618160248,
+      0.2422945201396942,
+      0.24828767776489258,
+      0.22431506216526031
+    ]
+  },
+  "dev": {
+    "frames": 365,
+    "sampling_kl": 3.7268027011662315,
+    "raw_logit_kl": 2.2325782285977716,
+    "sampled_code_nll": 6.81799422224907,
+    "teacher_top1_agreement": 0.0504566211712687,
+    "sampled_code_top1_agreement": 0.033561644550055676,
+    "teacher_top1_by_book": [
+      0.0712328776717186,
+      0.09589041024446487,
+      0.07671232521533966,
+      0.06301369518041611,
+      0.013698630034923553,
+      0.03835616260766983,
+      0.0986301377415657,
+      0.04109589010477066,
+      0.019178081303834915,
+      0.027397260069847107,
+      0.024657534435391426,
+      0.0356164388358593
+    ]
+  },
+  "test": {
+    "evaluated": false,
+    "reason": "Reserved until architecture/checkpoint selection on dev"
+  },
+  "elapsed_seconds": 3.178471825987799,
+  "scope": "Teacher-forced/offline pilot; not perceptual proof or closed-loop quality. Fresh utterance-disjoint train/dev/test; original3goldens excluded.",
+  "checkpoint_sha256": "a8d89a2f04df53575bf5add3cfc1e4944a83b669a12381d750e74039908c9c4c"
+}

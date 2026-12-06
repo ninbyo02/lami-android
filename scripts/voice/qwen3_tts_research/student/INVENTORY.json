@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "EXPERIMENT_RESULTS.md",
+      "bytes": 7628,
+      "sha256": "d7990a5332843cc8e2a2168db7d21d670795ea4dbcf271ea392cc0d4de638ec2"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5716,
+      "sha256": "aa017c1d33b8f6837dc9f95dcce9304a7ac4931ef6e23e13db2c4732a9c357c3"
+    },
+    {
+      "path": "SOURCE_PROVENANCE.json",
+      "bytes": 5144,
+      "sha256": "446b79e5d93eff352df8606dbf5a69242ee03191d10e91fbdb88a2e4e562a0a1"
+    },
+    {
+      "path": "VALIDATION.json",
+      "bytes": 2854,
+      "sha256": "2362b2cf199bcb6643430aeeeec7533d1280d0fe5418f35588c7bb55dfd73c42"
+    },
+    {
+      "path": "collect_teacher.py",
+      "bytes": 3872,
+      "sha256": "de3390adb5f96c33abf67ce3c3f9496ffdbf8064eb96208746fc62fb2cc73a6e"
+    },
+    {
+      "path": "evaluate_closed_loop.py",
+      "bytes": 5722,
+      "sha256": "2a9f439d17d5a2f16cb032ff11c26c75d2d3ce3898212a7dfab1d164951941a7"
+    },
+    {
+      "path": "evidence/candidate-status.json",
+      "bytes": 6355,
+      "sha256": "1caf3bb4f8e55f5617ac0c63a2b2404672daf96ac27856f1aba48daada4782b8"
+    },
+    {
+      "path": "evidence/provenance.json",
+      "bytes": 1317,
+      "sha256": "70811af01d4ebc9304c52fab951ab685756d9bc53ae25ca0bd60089318e0197e"
+    },
+    {
+      "path": "evidence/runtime-provenance.json",
+      "bytes": 3356,
+      "sha256": "9037dbc4ef77649b85e55458fb3c60454e8172dc90b9541170ec79f6ebef9a5a"
+    },
+    {
+      "path": "evidence/student-tail2-export-manifest.json",
+      "bytes": 3754,
+      "sha256": "b0b4aece10b33190aa062f688fa90b05cc38902ea9f635fd71398706843aaef8"
+    },
+    {
+      "path": "evidence/student-tail2-training-summary.json",
+      "bytes": 2003,
+      "sha256": "de2826f246eb235821bcf5cf880acd1c172173b5ed20f1c2ee59076b96f303ed"
+    },
+    {
+      "path": "evidence/student-tail4-export-manifest.json",
+      "bytes": 3642,
+      "sha256": "d5516b262cc011f7c8d775019e795965a81950ae6ac7f5db346194cceecbcd81"
+    },
+    {
+      "path": "evidence/student-tail4-training-summary.json",
+      "bytes": 1897,
+      "sha256": "ac63753057c92095942824aad7844227f833d69ccedfeee53782aa40d8a8db76"
+    },
+    {
+      "path": "evidence/student-tailgru2-corpus-export-manifest.json",
+      "bytes": 3987,
+      "sha256": "1ef87578f9f06c85d937b8ef28d771e70d326365db9745f4de2982729d3a4e9c"
+    },
+    {
+      "path": "evidence/student-tailgru2-corpus-training-summary.json",
+      "bytes": 2334,
+      "sha256": "934ba7357f20e1150fca96c621a44387fd3163053fb455f20637db7b43b5f35a"
+    },
+    {
+      "path": "evidence/student-tailgru2-export-manifest.json",
+      "bytes": 3988,
+      "sha256": "74e9f52e64c579a17746e100da56ad5c6b2ab67850eaac1304cb71370eaf98ed"
+    },
+    {
+      "path": "evidence/student-tailgru2-onpolicy-training-summary.json",
+      "bytes": 4780,
+      "sha256": "1c0a7cac2958d4aff29f8ffd9c52ad26550f10d1bb4736c0ddef03a353d34e6b"
+    },
+    {
+      "path": "evidence/student-tailgru2-training-summary.json",
+      "bytes": 2003,
+      "sha256": "d145ee1802e3d93e528128d662e843a3d16a1232149054f329655ea37e86fa28"
+    },
+    {
+      "path": "evidence/teacher-reference-parity.json",
+      "bytes": 333,
+      "sha256": "def721280a14540b8561f8880968d2e67668288430287a9aa9e07fda98160f5e"
+    },
+    {
+      "path": "export_student.py",
+      "bytes": 3926,
+      "sha256": "8cc39341c02cee62ab86046103d4c394fe82380d19f6a8c664a19f82bf24fc11"
+    },
+    {
+      "path": "export_tail_gru.py",
+      "bytes": 5875,
+      "sha256": "e13299787ea146c2c9a247f2c498409bb3a836c901fd1aefc6c3018e1eb00b0b"
+    },
+    {
+      "path": "generate_variation_control.py",
+      "bytes": 2170,
+      "sha256": "7fd04e8bc0555a2b0092a8bbd50b910912b5ed64fee010e9de11a66a043f8c2d"
+    },
+    {
+      "path": "prepare_codes.py",
+      "bytes": 1401,
+      "sha256": "f5a8713c51f62d9887c8a46510476b564fc879017366695b5baed2ccc88ffea0"
+    },
+    {
+      "path": "student_model.py",
+      "bytes": 2898,
+      "sha256": "2ecf21ab15fbd78c08e0cf947137fd35a2a63b42fa851ea151802e6ea329f262"
+    },
+    {
+      "path": "train_student.py",
+      "bytes": 8041,
+      "sha256": "dc93ec7f932d58ea464097e43120ce16d38de8ce5909a7cd6fdca35ba4f53b20"
+    }
+  ],
+  "total_bytes_excluding_inventory": 94996,
+  "excludes": "All model weights, corpus files, audio, traces, PTEs, SDKs and compiled caches"
+}

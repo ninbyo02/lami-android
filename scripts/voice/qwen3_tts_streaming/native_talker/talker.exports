@@ -1,0 +1,4 @@
+{
+  global: lami_talker_*;
+  local: *;
+};

@@ -20,3 +20,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "lami-android"
 include(":app")
+include(":remo-test")
+include(":infrared")
+include(":denken-keyboard")

@@ -1,0 +1,51 @@
+{
+  "scope": "Isolated opt-in compiled-program cache; no main edit, APK build, device command, or inference run by this task.",
+  "options": {
+    "precision": 2,
+    "serialization_dir": "canonical app-private root / identity SHA256",
+    "model_cache_key": "SHA256 schema + model + exact rotary tables + verified runtime libraries + Android build/partitions/SOC/SDK/security patch/ABIs",
+    "serialize_program_cache": true,
+    "cache_only_compiled_programs": true,
+    "serialize_external_tensors": false
+  },
+  "runtime_sha256": {
+    "libLiteRt.so": "e5b7e3413a8b428b1a1b669f368cf613058868bc7b63e10d0b9c2e6ba55c97d8",
+    "libLiteRtClGlAccelerator.so": "c200369269a3994b646a8d0ac56ff29127c6ce742abcfd345a7d478eab3b6c6d"
+  },
+  "native_compile_scope": "CreateCompiledModel includes graph preparation, GPU program compilation and weight setup/upload. Cache does not remove model hashing, all parsing, or state buffer allocation.",
+  "timings": [
+    "artifact_verify_ms",
+    "native_environment_ms",
+    "native_model_load_ms",
+    "native_compile_ms",
+    "native_buffer_allocation_ms",
+    "native_open_ms"
+  ],
+  "observable_cache_hit": "Only a captured delegate Loaded compiled cache from ... num_entries=N with N>0 confirms load. CacheSnapshot files/bytes and compile-time improvement are separate evidence. Native evidence deliberately says cache_hit=unobserved; diagnosticCacheLogging=true emits verbose delegate logs for GPU-only cold tests.",
+  "corruption_behavior": [
+    "gpu_backend_opencl_litert.cc:171-177 catches UploadCompiledCache status, logs warning, continues GPU backend construction.",
+    "program_cache.cc:149-166 verifies FlatBuffer and compares exact OpenCL driver version before loading binaries.",
+    "program_cache.cc:81-105 compiles programs missing from the in-memory program map.",
+    "gpu_backend_opencl_litert.cc:352-413 schedules/flushes regenerated compiled programs; destructor179-184 flushes pending data.",
+    "SimpleCache::Store uses truncating write; lifetime exclusive .lock prevents concurrent writers in this adapter. Interrupted/corrupt writes are recoverable by the above validation path."
+  ],
+  "gates": {
+    "native_append_code_unchanged": true,
+    "FP32_full_GPU_resident_state_checks_preserved": true,
+    "no_CPU_fallback_added": true,
+    "diagnostic_logging_default_off": true,
+    "cache_default_off": true,
+    "CXX17_syntax_check": "passed",
+    "Kotlin23_Android35_compile": "passed"
+  },
+  "source_sha256": {
+    "litert/c/options/litert_gpu_options.h": "34071b35dda03892e926ca2a99ad985ddc2dd39c9bfbf02f620785aa6b4620bb",
+    "litert/runtime/accelerators/gpu/ml_drift_delegate_create.cc": "3f5dc6fdc20c24f892aa08ef6e0a7f020a2399f92e160b4eec43025418ff7d65",
+    "ml_drift_delegate/delegate/delegate_opencl.cc": "cff2ec8131f1f5ddf9785fd32d68b7e3248cb5abb3d1761c51fb811cc3a22562",
+    "ml_drift_delegate/delegate/gpu_backend_opencl_litert.cc": "b8e16c81e0da1c9ab29c792111b62713165e46e1181d1d40da1726ae7c8d45af",
+    "ml_drift_delegate/delegate/cache/simple_cache.cc": "1d7abe989cd7f1c74805cce464d5810b37aa9e4e636d0ded43a8912ba1c7829b",
+    "tflite/delegates/gpu/cl/program_cache.cc": "553e327271d019430e60559b068e020ab1388ab68315e223b5385241cbe9d61d",
+    "litert/c/internal/litert_logging.cc": "221b8058b076b70c1de8848cca81cd1b6b6fab62b180b3bc625722bf157f2f20"
+  },
+  "remaining": "Parent-owned APK integration and four process-restart cold trials; include an explicit corruption replay if validating recovery on device."
+}

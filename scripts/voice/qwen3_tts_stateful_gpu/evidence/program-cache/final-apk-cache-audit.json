@@ -1,0 +1,30 @@
+{
+  "passed": true,
+  "installed_candidate_apk": "/mnt/cache/lami-qwen-realtime-native-20261116/apk-realtime-final/app-standard-debug-preserved.apk",
+  "apk_sha256": "1d82ee7a16bd35138e5b22ebf17b7ac9eb0f9668493ab62626834697a4980aaf",
+  "native_bytes": 347784,
+  "native_sha256": "bfd78823bf01721ec11f04b523b078daa61f0294de60e55704180208fa531cec",
+  "native_machine": "ELF64/AArch64",
+  "cache_wrapper_dex": [
+    "classes11.dex"
+  ],
+  "all_dex_identical_to_gradle_built_apk": true,
+  "waveform_native_identical_to_gradle_built_apk": true,
+  "blocked_root_report_sha256": "1715bb2f01b578d768ce652d294a509b3f8878dd224dea8683f8588e96cd44e9",
+  "blocked_root": {
+    "actual_cache_disabled": true,
+    "actual_full_fp32_gpu": true,
+    "cpu_fallback_excluded": true,
+    "cache_failure_reason": "prepare:IllegalArgumentException:Expected a canonical app-private waveform cache root",
+    "samples": 67200,
+    "max_abs_pcm16_vs_original_cpu": 1,
+    "raw_sha256": "62e31b3eb6c94942ffbd596dc91aa5c66a820e44c936dca84a092cdbba157a4f",
+    "raw_identical_to_all_four_prior_cache_trials": true,
+    "closed": true
+  },
+  "limits": [
+    "No direct SDK cache-hit counter was observed in prior cache trials.",
+    "This test validates cache-directory unavailability; model/runtime identity failures intentionally remain fatal.",
+    "This is waveform-only same-code evidence, not human listening or request-to-audio latency."
+  ]
+}

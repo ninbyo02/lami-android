@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.24)
+project(lami_qwen_talker LANGUAGES C CXX ASM)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(EXECUTORCH_ROOT "" CACHE PATH "Pinned ExecuTorch source with initialized submodules")
+if(NOT EXISTS "${EXECUTORCH_ROOT}/extension/module/module.h")
+  message(FATAL_ERROR "Set EXECUTORCH_ROOT to the ExecuTorch source checkout")
+endif()
+set(EXECUTORCH_ARCHIVE_REVISION "" CACHE STRING "Explicit revision for a source archive without Git metadata")
+execute_process(COMMAND git -C "${EXECUTORCH_ROOT}" rev-parse HEAD
+  OUTPUT_VARIABLE et_revision OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE et_status ERROR_QUIET)
+if(et_status EQUAL 0)
+  if(NOT et_revision STREQUAL "3dd7ccd1d863fad22639dd2d918ae34a41ce45f0")
+    message(FATAL_ERROR "Talker requires ExecuTorch revision 3dd7ccd1d863fad22639dd2d918ae34a41ce45f0")
+  endif()
+else()
+  if(NOT EXECUTORCH_ARCHIVE_REVISION STREQUAL "3dd7ccd1d863fad22639dd2d918ae34a41ce45f0")
+    message(FATAL_ERROR "Archive input needs explicit EXECUTORCH_ARCHIVE_REVISION=3dd7ccd1d863fad22639dd2d918ae34a41ce45f0")
+  endif()
+  # These entrypoint fingerprints supplement the caller's archive provenance;
+  # they do not claim to certify every source/submodule file.
+  set(source_identity
+    "CMakeLists.txt|911861caf45d3eff8c5b65a5259cdd2c385a0c93fce63b764b11954b1dd8879c"
+    "extension/module/module.cpp|4f8da8f85be020b249f86594d0ed772fdfa3a1bcc1210185e1ded618ed40a173"
+    "extension/threadpool/threadpool.cpp|f7e79c0ce69427666f9a6a460cec2561a6d1f9d69fe0fd2bd95d62c934172a2b"
+    "runtime/executor/method.cpp|87528b3834b599d3302a7e90beae1bd30ecaa29fd67ba243bd0e75e06122d6ab"
+    "backends/xnnpack/third-party/XNNPACK/CMakeLists.txt|9e4d944fbacf0e5160872d57417fb6ab763073c809647fdd48a1054826e081fb"
+    "backends/xnnpack/third-party/pthreadpool/src/pthreads.c|b8a9cb944ecc7d6b685c60ae70911df137b1b23c71bd9190e4633055f8d24b56")
+  foreach(identity IN LISTS source_identity)
+    string(REPLACE "|" ";" identity_parts "${identity}")
+    list(GET identity_parts 0 relative_source)
+    list(GET identity_parts 1 expected_sha)
+    file(SHA256 "${EXECUTORCH_ROOT}/${relative_source}" actual_sha)
+    if(NOT actual_sha STREQUAL expected_sha)
+      message(FATAL_ERROR "Pinned archive source mismatch: ${relative_source}")
+    endif()
+  endforeach()
+endif()
+set(EXECUTORCH_BUILD_XNNPACK ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_PTHREADPOOL ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_EXTENSION_MODULE ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_EXTENSION_NAMED_DATA_MAP ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_EXTENSION_TENSOR ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_KERNELS_OPTIMIZED ON CACHE BOOL "")
+set(EXECUTORCH_BUILD_EXECUTOR_RUNNER OFF CACHE BOOL "")
+set(EXECUTORCH_BUILD_ANDROID_JNI OFF CACHE BOOL "")
+add_subdirectory("${EXECUTORCH_ROOT}" executorch)
+if(ANDROID)
+  if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR "The Android Talker runtime targets arm64-v8a")
+  endif()
+  add_library(lami_qwen_talker SHARED ../android_talker/lami_qwen_adaptive_talker.cpp)
+  set(talker_target lami_qwen_talker)
+  set(talker_exports "${CMAKE_CURRENT_SOURCE_DIR}/../android_talker/talker_jni.exports")
+  target_link_options(${talker_target} PRIVATE -Wl,-z,max-page-size=16384)
+else()
+  add_library(lami_talker_host SHARED talker_capi.cpp)
+  set(talker_target lami_talker_host)
+  set(talker_exports "${CMAKE_CURRENT_SOURCE_DIR}/talker.exports")
+endif()
+target_compile_features(${talker_target} PRIVATE cxx_std_20)
+target_include_directories(${talker_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(${talker_target} PRIVATE -ffp-contract=off
+  -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_options(${talker_target} PRIVATE -Wl,--exclude-libs,ALL
+  "-Wl,--version-script=${talker_exports}")
+set_property(TARGET ${talker_target} APPEND PROPERTY LINK_DEPENDS "${talker_exports}")
+target_link_libraries(${talker_target} PRIVATE
+  extension_module extension_tensor extension_threadpool executorch_kernels executorch_backends)

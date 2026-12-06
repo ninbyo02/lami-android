@@ -1,0 +1,186 @@
+package io.github.ninbyo02.lami.assistant
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavBackStackEntry
+import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
+import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
+import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
+import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * One explicit assistant invocation produces at most one transcript. This does not
+ * start the camera conversation or a background microphone service.
+ *
+ * [busy] describes other app work (LLM/TTS/camera/microphone), not this request's
+ * own isBusy state. The caller must show state.status and expose cancel(id) while
+ * a request is pending or active, and guard the normal composer before submitting.
+ */
+@Composable
+internal fun AssistantCaptureEffect(
+    busy: Boolean,
+    microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
+    onTranscript: (text: String, autoSubmit: Boolean, requestId: Long) -> Unit,
+    onFailure: (message: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycle = lifecycleOwner.lifecycle
+    val destinationId = (lifecycleOwner as? NavBackStackEntry)?.id
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val requests by IntegratedAssistantRequests.state.collectAsState()
+    // An outgoing screen must never claim or cancel the incoming screen's request.
+    val request = (requests.active ?: requests.pending).takeIf { requests.captureDestinationId == destinationId }
+    val requestId = request?.id
+    val latestOnTranscript by rememberUpdatedState(onTranscript)
+    val latestOnFailure by rememberUpdatedState(onFailure)
+    var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
+    var permissionRequestId by remember { mutableStateOf<Long?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val permissionOwner = permissionRequestId
+        permissionRequestId = null
+        microphoneGranted = granted && hasMicrophonePermission(context)
+        if (!microphoneGranted && permissionOwner != null &&
+            IntegratedAssistantRequests.finish(permissionOwner)
+        ) {
+            latestOnFailure("音声入力にはマイクの許可が必要です。アプリの権限設定から許可してください。")
+        }
+    }
+
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                microphoneGranted = hasMicrophonePermission(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    // Leaving this screen, including during a permission request, invalidates it.
+    DisposableEffect(requestId) {
+        onDispose {
+            if (Log.isLoggable("LamiAssistantCapture", Log.DEBUG))
+                Log.d("LamiAssistantCapture", "dispose request=$requestId destination=$destinationId")
+            requestId?.let(IntegratedAssistantRequests::cancelIfInFlight)
+        }
+    }
+
+    LaunchedEffect(requestId, resumed, microphoneGranted, permissionRequestId, busy, microphone) {
+        if (Log.isLoggable("LamiAssistantCapture", Log.DEBUG))
+            Log.d("LamiAssistantCapture", "effect request=$requestId destination=$destinationId resumed=$resumed microphone_granted=$microphoneGranted permission=$permissionRequestId busy=$busy microphone=$microphone")
+        val current = request ?: return@LaunchedEffect
+        if (!resumed) return@LaunchedEffect
+        if (busy) {
+            if (IntegratedAssistantRequests.finish(current.id)) {
+                latestOnFailure("処理中のため音声入力を開始できません。完了してからもう一度呼び出してください。")
+            }
+            return@LaunchedEffect
+        }
+        if (!microphoneGranted) {
+            if (permissionRequestId == null) {
+                permissionRequestId = current.id
+                IntegratedAssistantRequests.updateStatus(current.id, "マイクの許可を確認しています…")
+                try {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } catch (_: RuntimeException) {
+                    permissionRequestId = null
+                    if (IntegratedAssistantRequests.finish(current.id)) {
+                        latestOnFailure("マイクの許可画面を開けませんでした。アプリの権限設定を確認してください。")
+                    }
+                }
+            }
+            return@LaunchedEffect
+        }
+
+        val owned = IntegratedAssistantRequests.claim(current.id, destinationId) ?: return@LaunchedEffect
+        try {
+            val result = captureOnce(context, microphone, owned.id)
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            // Finishing is conditional: an old result must not clear a new request.
+            if (!IntegratedAssistantRequests.finish(owned.id) ||
+                !IntegratedAssistantRequests.isLatest(owned.id)
+            ) return@LaunchedEffect
+            when (result) {
+                is ChatLiveSpeechResult.Recognized ->
+                    latestOnTranscript(result.text, owned.autoSubmit, owned.id)
+                ChatLiveSpeechResult.NoSpeech ->
+                    latestOnFailure("声を聞き取れませんでした。もう一度呼び出して話しかけてください。")
+                ChatLiveSpeechResult.Unavailable ->
+                    latestOnFailure("端末内の日本語音声認識を利用できません。端末の音声認識設定を確認してください。")
+                is ChatLiveSpeechResult.Failed -> latestOnFailure(result.message)
+                null -> latestOnFailure("音声入力が時間切れになりました。もう一度呼び出してください。")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            if (IntegratedAssistantRequests.finish(owned.id)) {
+                latestOnFailure("音声入力を開始または完了できませんでした。もう一度お試しください。")
+            }
+        } finally {
+            // An interrupted capture invalidates its ID. Normal finish already
+            // removed active ownership, so its transcript remains deliverable.
+            IntegratedAssistantRequests.cancelIfInFlight(owned.id)
+        }
+    }
+}
+
+private fun hasMicrophonePermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+private suspend fun captureOnce(
+    context: Context,
+    microphone: LiveConversationMicPreference,
+    requestId: Long,
+): ChatLiveSpeechResult? = withTimeoutOrNull(25_000L) {
+    val route = ChatLiveConversationAudioRoute.open(context, microphone)
+    try {
+        IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
+        val routeStatus = route.status.first { it.canListen || it.error != null }
+        if (!routeStatus.canListen) {
+            return@withTimeoutOrNull ChatLiveSpeechResult.Failed(
+                routeStatus.error ?: "マイクの音声経路を選択できませんでした。",
+            )
+        }
+        ChatLiveSpeechRecognizer.recognize(
+            context = context,
+            onListening = {
+                IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください")
+            },
+            onSpeechStart = {
+                IntegratedAssistantRequests.updateStatus(requestId, "聞き取っています…")
+            },
+            onSpeechEnd = {
+                IntegratedAssistantRequests.updateStatus(requestId, "音声を認識しています…")
+            },
+            onPartialTranscript = { text ->
+                IntegratedAssistantRequests.updateStatus(requestId, "聞き取り中：$text")
+            },
+        )
+    } finally {
+        route.close()
+    }
+}

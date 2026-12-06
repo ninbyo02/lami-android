@@ -1,0 +1,46 @@
+package io.github.ninbyo02.lami.viewmodels
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [34])
+class CodexExecutionSettingsTest {
+    @Test
+    fun executionPreservesTheChosenServiceAndModelAndUsesSeparateBridgeCredentials() {
+        val settings = CodexExecutionSettings(true, StrataConnectionSettings("http://pc.test:18081/v1", "pc-fixture"))
+        for (provider in listOf(RemoteProvider.STRATA, RemoteProvider.LEMONADE, RemoteProvider.OLLAMA)) {
+            val url = when (provider) {
+                RemoteProvider.STRATA -> "http://pc.test:18080/v1"
+                RemoteProvider.OLLAMA -> "http://pc.test:11434"
+                else -> "http://pc.test:13305"
+            }
+            val source = provider.toOpenAiCompatibleConfig(url)
+            val request = buildOpenAiCompatibleChatRequest("chosen-local-model", "作業して")
+            val endpoint = prepareCodexRequest(request, provider, source, settings, "phone:chat1")
+            assertEquals("chosen-local-model", request.getString("model"))
+            assertEquals(provider.storageValue, request.getJSONObject("lami_codex").getString("provider"))
+            assertEquals(source.baseUrl, request.getJSONObject("lami_codex").getString("base_url"))
+            assertEquals("http://pc.test:18081/v1/", endpoint.baseUrl)
+            assertEquals("pc-fixture", endpoint.defaultApiKey)
+            assertEquals("phone:chat1", request.getString("user"))
+            assertFalse(request.toString().contains("pc-fixture"))
+        }
+    }
+
+    @Test
+    fun unsupportedProvidersAndMissingConnectionCannotExecute() {
+        assertFalse(CodexExecutionSettings(false).isActive(RemoteProvider.STRATA))
+        assertFalse(CodexExecutionSettings(true).isActive(RemoteProvider.LM_STUDIO))
+        assertTrue(CodexExecutionSettings(true).isActive(RemoteProvider.OLLAMA))
+        assertTrue(CodexExecutionSettings(true).isActive(RemoteProvider.LEMONADE))
+        assertThrows(IllegalStateException::class.java) {
+            prepareCodexRequest(JSONObject(), RemoteProvider.STRATA,
+                RemoteProvider.STRATA.toOpenAiCompatibleConfig("http://pc.test:18080/v1"), CodexExecutionSettings(true), null)
+        }
+    }
+}

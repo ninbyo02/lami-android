@@ -182,11 +182,22 @@ internal object LocalInferenceOutputPolicy {
         userPrompt: String,
         result: NpuStandardRouteS1Result,
         localStopRequested: Boolean,
+        hasImageInput: Boolean = false,
+        hasAudioInput: Boolean = false,
     ): LocalInferenceOutputDecision {
         if (result.successCriteriaMet) {
             return LocalInferenceOutputDecision(
                 disposition = LocalInferenceOutputDisposition.ACCEPT,
                 acceptedText = result.actualDisplayText.trim(),
+            )
+        }
+
+        if (hasImageInput || hasAudioInput) {
+            val failureMessage = if (hasAudioInput) NpuImageInputPolicy.AUDIO_FAILURE_MESSAGE else NpuImageInputPolicy.FAILURE_MESSAGE
+            return LocalInferenceOutputDecision(
+                disposition = if (localStopRequested) LocalInferenceOutputDisposition.STOPPED else LocalInferenceOutputDisposition.REJECT,
+                terminalText = if (localStopRequested) null else failureMessage,
+                rejectionReason = npuRejectionReason(result),
             )
         }
 

@@ -72,6 +72,8 @@ private val STREAMING_NO_JOIN_PREVIOUS_CHARS = setOf(
 private val STREAMING_NO_JOIN_NEXT_CHARS = setOf(
     ')', ']', '}', '"', '\'', '`', '.', ',', ':', ';', '!', '?', '/', '\\',
 )
+private val STREAMING_ISO_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+private val STREAMING_ISO_DATE_TIME = Regex("${STREAMING_ISO_DATE.pattern}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 
 internal interface LocalStreamingRunner<T> {
     suspend fun run(
@@ -8708,8 +8710,27 @@ internal fun shouldInsertMinimalJoinBetween(
     if (!previousLast.isAsciiWordLike() || !nextFirst.isAsciiWordLike()) return false
     if (previousLast in STREAMING_NO_JOIN_PREVIOUS_CHARS) return false
     if (nextFirst in STREAMING_NO_JOIN_NEXT_CHARS) return false
+    if (continuesStreamingNumber(previous, next)) return false
     if (isLikelyCodeJoinContext(previous, next)) return false
     return true
+}
+
+private fun continuesStreamingNumber(previous: String, next: String): Boolean {
+    val last = previous.last()
+    val first = next.first()
+    val startsWithDigit = first in '0'..'9'
+    if (last in '0'..'9' && (startsWithDigit || first == '-')) return true
+    if (startsWithDigit && last == '-' && previous.getOrNull(previous.length - 2)?.let { it in '0'..'9' } == true) {
+        return true
+    }
+    if (first == 'T' && (next.length == 1 || next[1] in '0'..'9')) {
+        return STREAMING_ISO_DATE.matches(previous.takeLast(10))
+    }
+    if (last == 'T' && startsWithDigit) {
+        return STREAMING_ISO_DATE.matches(previous.dropLast(1).takeLast(10))
+    }
+    return first == 'Z' && (next.length == 1 || !next[1].isAsciiWordLike()) &&
+        STREAMING_ISO_DATE_TIME.matches(previous.takeLast(19))
 }
 
 internal fun appendMarkdownStreamingChunk(

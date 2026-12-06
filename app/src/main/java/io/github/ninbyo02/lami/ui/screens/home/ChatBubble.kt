@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
@@ -42,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -63,6 +65,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,12 +87,21 @@ import io.github.ninbyo02.lami.ui.text.PythonCodeWarning
 import io.github.ninbyo02.lami.ui.text.PythonCodeWarningType
 import io.github.ninbyo02.lami.ui.util.buildInferenceSummary
 import io.github.ninbyo02.lami.ui.text.Segment
+import io.github.ninbyo02.lami.ui.text.isHtmlCode
+import io.github.ninbyo02.lami.ui.text.canDownloadHtml
+import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
+import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
+import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
+import io.github.ninbyo02.lami.util.ChatAttachmentVideoPreparer
+import io.github.ninbyo02.lami.util.ChatCameraCapture
 import dev.jeziellago.compose.markdowntext.MarkdownText
 import org.json.JSONArray
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -132,7 +144,11 @@ fun ChatBubble(
 ) {
     val clipboardManager: ClipboardManager = LocalClipboardManager.current
     val segments = remember(message) { parseFencedCodeSegments(message) }
-    val attachmentUris = remember(attachmentUriStrings) { attachmentUriStrings.map(Uri::parse) }
+    val (audioUris, videoUris, attachmentUris) = remember(attachmentUriStrings) {
+        val (audio, other) = attachmentUriStrings.map(Uri::parse).partition(::isChatAudio)
+        val (video, images) = other.partition(::isChatVideo)
+        Triple(audio, video, images)
+    }
     var selectedAttachmentIndex by remember { mutableStateOf<Int?>(null) }
     val timestampText = remember(createdAtEpochMs) { formatMessageTimestamp(createdAtEpochMs) }
     Row(
@@ -175,6 +191,16 @@ fun ChatBubble(
                         )
                     }
 
+                    audioUris.forEach { uri ->
+                        val name = uri.path?.let { ChatAttachmentAudioPreparer.displayName(File(it)) }
+                            ?: uri.lastPathSegment.orEmpty()
+                        Text("音声 • $name", style = MaterialTheme.typography.labelMedium)
+                    }
+                    videoUris.forEach { uri ->
+                        val name = uri.path?.let { ChatAttachmentVideoPreparer.displayName(File(it)) }
+                            ?: uri.lastPathSegment.orEmpty()
+                        Text("動画 • $name", style = MaterialTheme.typography.labelMedium)
+                    }
                     if (message.isNotBlank()) {
                         MessageSegments(segments = segments)
                     }
@@ -264,6 +290,18 @@ private fun AttachmentGallery(
     }
 
     Spacer(modifier = Modifier.height(8.dp))
+}
+
+@Composable
+internal fun rememberChatCameraPreview(uri: Uri, maxLongEdgePx: Int): Bitmap? {
+    val context = LocalContext.current.applicationContext
+    var bitmap by remember(context, uri, maxLongEdgePx) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(context, uri, maxLongEdgePx) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching { ChatAttachmentImagePreparer.decodeScaled(context, uri, maxLongEdgePx) }.getOrNull()
+        }
+    }
+    return bitmap
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -454,6 +492,8 @@ private fun ZoomableAttachmentPage(
     resetToken: Int,
     onZoomChanged: (Boolean) -> Unit,
 ) {
+    val isCameraCapture = ChatCameraCapture.owns(LocalContext.current, attachmentUri)
+    val cameraPreview = if (isCameraCapture) rememberChatCameraPreview(attachmentUri, 2048) else null
     var scale by remember(attachmentUri, resetToken) { mutableFloatStateOf(1f) }
     var offset by remember(attachmentUri, resetToken) { mutableStateOf(Offset.Zero) }
 
@@ -513,7 +553,9 @@ private fun ZoomableAttachmentPage(
                         )
                     }
                 },
-                update = { imageView -> imageView.setImageURI(attachmentUri) },
+                update = { imageView ->
+                    if (isCameraCapture) imageView.setImageBitmap(cameraPreview) else imageView.setImageURI(attachmentUri)
+                },
                 modifier = Modifier
                     .pointerInput(attachmentUri, resetToken) {
                         awaitEachGesture {
@@ -735,6 +777,15 @@ fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
+        if (!isStreaming) assistantGenerationLimitLabel(inferenceStats?.finishReason)?.let { label ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = label,
+                modifier = Modifier.testTag("assistantGenerationLimit"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (lifecycleLabel != null && !isStreaming) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -808,6 +859,11 @@ fun PlainAssistantMessage(
             }
         }
     }
+}
+
+internal fun assistantGenerationLimitLabel(finishReason: String?): String? = when (finishReason) {
+    "length", "context_length" -> "出力の制限に達したため、回答が途中で終了しました。"
+    else -> null
 }
 
 internal fun assistantLifecycleLabel(status: String): String? = when (status) {
@@ -1108,7 +1164,9 @@ private fun MessageSegments(
         segments.forEach { segment ->
             when (segment) {
                 is Segment.Text -> {
-                    if (segment.text.isNotEmpty()) {
+                    if (segment.text == UNEXECUTED_EDIT_WARNING) {
+                        Text(segment.text, style = markdownTextStyle, color = MaterialTheme.colorScheme.error)
+                    } else if (segment.text.isNotEmpty()) {
                         val textComposable: @Composable () -> Unit = {
                             MarkdownText(
                                 segment.text,
@@ -1142,6 +1200,7 @@ private fun MessageSegments(
                         ),
                         isStreamingCodeBlock = isStreamingCodeBlock,
                         showLineNumbers = shouldShowCodeLineNumbers,
+                        allowHtmlDownload = canDownloadHtml(segment, isStreaming),
                     )
                 }
             }
@@ -1309,8 +1368,13 @@ private fun CodeBlockCard(
     isClosed: Boolean = true,
     isStreamingCodeBlock: Boolean = false,
     showLineNumbers: Boolean = true,
+    allowHtmlDownload: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val codeLines = remember(code) { buildCodeLinesForDisplay(code) }
+    var expanded by remember(code) { mutableStateOf(false) }
+    val collapsible = showLineNumbers && codeLines.size > 24
+    val visibleLines = if (collapsible && !expanded) codeLines.take(12) else codeLines
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -1381,6 +1445,9 @@ private fun CodeBlockCard(
                             )
                         }
                     }
+                    if (allowHtmlDownload && isHtmlCode(lang, code)) {
+                        HtmlCodeDownloadActions(code)
+                    }
                     if (!showLineNumbers) {
                         Row(
                             modifier = Modifier
@@ -1395,7 +1462,6 @@ private fun CodeBlockCard(
                             )
                         }
                     } else {
-                        val codeLines = remember(code) { buildCodeLinesForDisplay(code) }
                         val lineNumberDigits = remember(codeLines) {
                             calculateCodeLineNumberDigits(codeLines.size)
                         }
@@ -1404,7 +1470,7 @@ private fun CodeBlockCard(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                         ) {
-                            codeLines.forEachIndexed { index, line ->
+                            visibleLines.forEachIndexed { index, line ->
                                 Row(verticalAlignment = Alignment.Top) {
                                     Text(
                                         text = (index + 1).toString().padStart(lineNumberDigits, ' '),
@@ -1422,6 +1488,14 @@ private fun CodeBlockCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                    if (collapsible) {
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.testTag("expandCodeBlock"),
+                        ) {
+                            Text(if (expanded) "コードを折りたたむ" else "コード全体を表示（${codeLines.size}行）")
                         }
                     }
                 }

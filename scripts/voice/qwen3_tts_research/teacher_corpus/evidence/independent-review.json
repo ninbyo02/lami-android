@@ -1,0 +1,59 @@
+{
+  "reviewer": "tail_review",
+  "passed": true,
+  "scope": "Independent source/shape/causal/split audit, plus read-only inspection of numerical probe; no GPU/device run by reviewer",
+  "source_sha256": "2832eee524228105fc448119e5ecaa1d5af546ae2955f23ea90262b466b9b3af",
+  "checks": {
+    "actual_japanese_non_streaming_frontend": true,
+    "main_prefix_feedback_alignment": "prefill + reference embeddings frames0..N-2 -> mainHidden[P-1:] predicts0..N-1",
+    "cp_alignment": "[mainHidden, embedded books0..14], normalized hidden positions1..15 predictbooks1..15",
+    "causal_masks_verified_in_actual_model_source": true,
+    "future_code_leak_into_inputs_found": false,
+    "source_split_counts": {
+      "train": 445,
+      "validation": 26,
+      "test": 29
+    },
+    "source_unique_ids": 500,
+    "normalized_text_overlap_between_each_split_pair": 0,
+    "original3_and_fresh40_exact_normalized_texts_excluded": true
+  },
+  "probe": {
+    "schema": 1,
+    "passed": true,
+    "scope": "Full causal teacher forcing versus saved autoregressive teacher trace, same generated train utterance",
+    "reference_id": "train-000",
+    "reference_sha256": "114bb8ab6f43c2d218e3b2d6876be86165677920fa7dca1d9e61beaeb68de6c9",
+    "frames": 42,
+    "seconds": 0.721494719007751,
+    "frames_per_second": 58.21248429615851,
+    "comparison": {
+      "inputs": {
+        "max_abs": 9.393692016601562e-05,
+        "relative_l2": 2.290042698600631e-06,
+        "rms": 3.2729904035069122e-06
+      },
+      "hidden": {
+        "max_abs": 0.00113677978515625,
+        "relative_l2": 6.317695751003469e-06,
+        "rms": 2.2549980274610614e-05
+      },
+      "logits": {
+        "max_abs": 0.00028896331787109375,
+        "relative_l2": 2.5600556546498277e-06,
+        "rms": 3.4504501589962064e-05
+      }
+    },
+    "teacher_argmax_equal": 630,
+    "teacher_argmax_total": 630,
+    "prefill_positions": 22,
+    "cp_batch": 64
+  },
+  "limitations": [
+    "The numerical probe covers one42frame utterance; full-batch FP32 accumulation is not claimed bit-identical.",
+    "Corpus traces follow reference/GT prefixes, not newly generated LAMI0.6B samples.",
+    "The teacher has previously seen the corpus; these splits are held out from student fitting, notteacherpretraining.",
+    "No Android INT4 conditioning-domain or perceptualquality claim."
+  ],
+  "source_api": "Qwen3-TTS/qwen_tts/core/models/modeling_qwen3_tts.py"
+}

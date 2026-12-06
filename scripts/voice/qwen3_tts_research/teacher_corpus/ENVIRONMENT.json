@@ -1,0 +1,12 @@
+{
+  "python": "3.12",
+  "torch_runtime": "2.8.0+rocm7.1.0.git7a520360",
+  "validation_scope": "CPU import and manifest validation only; no GPU call during promotion",
+  "packages": {
+    "torch": "2.8.0+rocm7.1.0.lw.git7a520360",
+    "numpy": "2.5.3",
+    "qwen-tts": "0.1.1",
+    "transformers": "4.57.3",
+    "safetensors": "0.8.0"
+  }
+}

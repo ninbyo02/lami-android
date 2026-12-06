@@ -1,0 +1,568 @@
+{
+  "schema": 1,
+  "scope": "PC-only full TTS and genuine incremental PCM. Warmup separate; no human voice-quality acceptance implied. Concurrent LLM results are separate.",
+  "baseline_original_offline": {
+    "mode": "unchanged original FP32 teacher, full final GPU waveform decode",
+    "text": "星がよく見えるね。空気が澄んでいるのかな。",
+    "seed": 1100,
+    "load_seconds": 1.2674475529929623,
+    "sampling": "top50 temp0.9, main repeat1.05, original15 CPbooks",
+    "warmup_separate": true,
+    "timing_note": "CP GPU synchronized per frame for profiling; no streaming callbacks",
+    "runs": [
+      {
+        "run": 0,
+        "warmup": true,
+        "elapsed_seconds": 10.646341707004467,
+        "audio_seconds": 3.84,
+        "rtf": 2.7724848195324134,
+        "cp_total_ms": 3910.2601769263856,
+        "cp_median_ms": 78.3262159966398,
+        "waveform_ms": 4893.190199014498,
+        "other_ms": 1842.8913310635835,
+        "frames": 48,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/baseline-full-0.wav",
+        "sha256": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+        "eos_reached": true,
+        "sequence_tokens": 49
+      },
+      {
+        "run": 1,
+        "warmup": false,
+        "elapsed_seconds": 4.447019524988718,
+        "audio_seconds": 3.84,
+        "rtf": 1.1580780012991454,
+        "cp_total_ms": 2984.9173559923656,
+        "cp_median_ms": 62.01688799774274,
+        "waveform_ms": 571.501974016428,
+        "other_ms": 890.6001949799247,
+        "frames": 48,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/baseline-full-1.wav",
+        "sha256": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+        "eos_reached": true,
+        "sequence_tokens": 49
+      },
+      {
+        "run": 2,
+        "warmup": false,
+        "elapsed_seconds": 4.4489420510071795,
+        "audio_seconds": 3.84,
+        "rtf": 1.158578659116453,
+        "cp_total_ms": 2983.3957208902575,
+        "cp_median_ms": 62.021253499551676,
+        "waveform_ms": 571.82161801029,
+        "other_ms": 893.7247121066321,
+        "frames": 48,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/baseline-full-2.wav",
+        "sha256": "943ec233943d460b998dcd23577aa94b18b847ad261adbe0c0ed1fab625b8c23",
+        "eos_reached": true,
+        "sequence_tokens": 49
+      }
+    ]
+  },
+  "streaming_initial_profile": {
+    "config": {
+      "teacher_model": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+      "student_checkpoint": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2-corpus/student.pt",
+      "mode": "student",
+      "device": "cuda:0",
+      "torch_threads": 2,
+      "max_frames": 128,
+      "decoder_batch_frames": 4,
+      "first_decoder_batch_frames": 1,
+      "codec_queue_batches": 4,
+      "decoder_kind": "packed",
+      "seed": 1100,
+      "join_timeout": 10.0
+    },
+    "load_ms": 1460.879449,
+    "runs": [
+      {
+        "index": 0,
+        "mode": "teacher",
+        "warmup": true,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-teacher-0.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/full-reference-teacher-0.wav",
+        "wav_sha256": "0880a091a6d2fcb7cd7903f3637ff721822ae199789f627c84acbf935f7b821e",
+        "reference_wav_sha256": "44d41fd27ffa97c87c1f76ed039cd16439467103b2786ea890c763a0879d25d2",
+        "codes_match_previous_closedloop": true,
+        "stream_full_max_abs_error": 1.3187527656555176e-06,
+        "stream_full_rms_error": 7.491357933986365e-08,
+        "stream_full_pcm16_max_units": 1,
+        "first_callback_ms": 925.40799,
+        "rtf": 1.6383429572916666,
+        "frames": 48,
+        "audio_seconds": 3.84,
+        "elapsed_ms": 6291.236956,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 92160,
+        "pcm_chunks": 13,
+        "pcm_before_eos": true,
+        "cp_host_ms": 4268.689016,
+        "cp_gpu_stream_interval_ms": 4268.360252380371,
+        "waveform_append_ms": 1210.1970589999999,
+        "codec_queue_wait_ms": 0.123117,
+        "decoder_state": {
+          "decoded_frames": 48,
+          "kv_frames_by_layer": [
+            48,
+            48,
+            48,
+            48,
+            48,
+            48,
+            48,
+            48
+          ],
+          "state_payload_bytes": 3711616,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 35,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "index": 1,
+        "mode": "student",
+        "warmup": true,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-student-1.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/full-reference-student-1.wav",
+        "wav_sha256": "0e1ad83acb92f5a5814b10e01ce02f7a41858c20faf18f725cd9cd3f35e97450",
+        "reference_wav_sha256": "d3f35bbce7532c6250dc375a5e582e2cf4cd92f7e1537e805913d785893ee558",
+        "codes_match_previous_closedloop": true,
+        "stream_full_max_abs_error": 1.0789372026920319e-05,
+        "stream_full_rms_error": 2.005630364010358e-07,
+        "stream_full_pcm16_max_units": 1,
+        "first_callback_ms": 123.589411,
+        "rtf": 0.47132824772727266,
+        "frames": 55,
+        "audio_seconds": 4.4,
+        "elapsed_ms": 2073.84429,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 105600,
+        "pcm_chunks": 15,
+        "pcm_before_eos": true,
+        "cp_host_ms": 503.00022,
+        "cp_gpu_stream_interval_ms": 574.7520446777344,
+        "waveform_append_ms": 1196.533251,
+        "codec_queue_wait_ms": 0.142839,
+        "decoder_state": {
+          "decoded_frames": 55,
+          "kv_frames_by_layer": [
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55
+          ],
+          "state_payload_bytes": 4170368,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 70,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "index": 2,
+        "mode": "teacher",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-teacher-2.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/full-reference-teacher-2.wav",
+        "wav_sha256": "0880a091a6d2fcb7cd7903f3637ff721822ae199789f627c84acbf935f7b821e",
+        "reference_wav_sha256": "44d41fd27ffa97c87c1f76ed039cd16439467103b2786ea890c763a0879d25d2",
+        "codes_match_previous_closedloop": true,
+        "stream_full_max_abs_error": 1.3187527656555176e-06,
+        "stream_full_rms_error": 7.491357933986365e-08,
+        "stream_full_pcm16_max_units": 1,
+        "first_callback_ms": 193.017096,
+        "rtf": 1.323673328125,
+        "frames": 48,
+        "audio_seconds": 3.84,
+        "elapsed_ms": 5082.90558,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 92160,
+        "pcm_chunks": 13,
+        "pcm_before_eos": true,
+        "cp_host_ms": 3832.526468,
+        "cp_gpu_stream_interval_ms": 3832.3703842163086,
+        "waveform_append_ms": 1055.0423660000001,
+        "codec_queue_wait_ms": 0.113497,
+        "decoder_state": {
+          "decoded_frames": 48,
+          "kv_frames_by_layer": [
+            48,
+            48,
+            48,
+            48,
+            48,
+            48,
+            48,
+            48
+          ],
+          "state_payload_bytes": 3711616,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 105,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "index": 3,
+        "mode": "student",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-student-3.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/full-reference-student-3.wav",
+        "wav_sha256": "0e1ad83acb92f5a5814b10e01ce02f7a41858c20faf18f725cd9cd3f35e97450",
+        "reference_wav_sha256": "d3f35bbce7532c6250dc375a5e582e2cf4cd92f7e1537e805913d785893ee558",
+        "codes_match_previous_closedloop": true,
+        "stream_full_max_abs_error": 1.0789372026920319e-05,
+        "stream_full_rms_error": 2.005630364010358e-07,
+        "stream_full_pcm16_max_units": 1,
+        "first_callback_ms": 113.462009,
+        "rtf": 0.4675083097727272,
+        "frames": 55,
+        "audio_seconds": 4.4,
+        "elapsed_ms": 2057.036563,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 105600,
+        "pcm_chunks": 15,
+        "pcm_before_eos": true,
+        "cp_host_ms": 507.219912,
+        "cp_gpu_stream_interval_ms": 571.2415103912354,
+        "waveform_append_ms": 1193.231211,
+        "codec_queue_wait_ms": 0.144829,
+        "decoder_state": {
+          "decoded_frames": 55,
+          "kv_frames_by_layer": [
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55
+          ],
+          "state_payload_bytes": 4170368,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 140,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "index": 4,
+        "mode": "student",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-student-4.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/full-reference-student-4.wav",
+        "wav_sha256": "0e1ad83acb92f5a5814b10e01ce02f7a41858c20faf18f725cd9cd3f35e97450",
+        "reference_wav_sha256": "d3f35bbce7532c6250dc375a5e582e2cf4cd92f7e1537e805913d785893ee558",
+        "codes_match_previous_closedloop": true,
+        "stream_full_max_abs_error": 1.0789372026920319e-05,
+        "stream_full_rms_error": 2.005630364010358e-07,
+        "stream_full_pcm16_max_units": 1,
+        "first_callback_ms": 110.87157,
+        "rtf": 0.46623855590909086,
+        "frames": 55,
+        "audio_seconds": 4.4,
+        "elapsed_ms": 2051.449646,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 105600,
+        "pcm_chunks": 15,
+        "pcm_before_eos": true,
+        "cp_host_ms": 499.92323,
+        "cp_gpu_stream_interval_ms": 566.1093873977661,
+        "waveform_append_ms": 1186.552373,
+        "codec_queue_wait_ms": 0.14178,
+        "decoder_state": {
+          "decoded_frames": 55,
+          "kv_frames_by_layer": [
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55
+          ],
+          "state_payload_bytes": 4170368,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 175,
+            "max_geometries_per_module": 2
+          }
+        }
+      }
+    ]
+  },
+  "streaming_final_validation": {
+    "source_sha256": "cd5c683ad5f4cfa333e1282ba4b56f41bf48c16578560f4891f4bafa3db946bd",
+    "runs": [
+      {
+        "id": "dev-000",
+        "text": "星がよく見えるね。空気が澄んでいるのかな。",
+        "warmup": true,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-000-stream.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-000-full.wav",
+        "rtf": 0.6497256454545454,
+        "first_callback_ms": 881.308634,
+        "pcm16_max_difference": 1,
+        "codes_match_prior_closedloop": true,
+        "frames": 55,
+        "audio_seconds": 4.4,
+        "elapsed_ms": 2858.79284,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 105600,
+        "pcm_chunks": 15,
+        "pcm_before_eos": true,
+        "cp_host_ms": 531.191281,
+        "cp_gpu_stream_interval_ms": 611.2511014938354,
+        "waveform_append_ms": 1371.335192,
+        "codec_queue_wait_ms": 0.16112,
+        "decoder_state": {
+          "decoded_frames": 55,
+          "kv_frames_by_layer": [
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55,
+            55
+          ],
+          "state_payload_bytes": 4170368,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 35,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "id": "dev-001",
+        "text": "写真を撮るなら、こっちの場所が明るいよ。",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-001-stream.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-001-full.wav",
+        "rtf": 0.553340677173913,
+        "first_callback_ms": 113.750844,
+        "pcm16_max_difference": 1,
+        "codes_match_prior_closedloop": true,
+        "frames": 46,
+        "audio_seconds": 3.68,
+        "elapsed_ms": 2036.293692,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 88320,
+        "pcm_chunks": 13,
+        "pcm_before_eos": true,
+        "cp_host_ms": 581.449094,
+        "cp_gpu_stream_interval_ms": 667.9031562805176,
+        "waveform_append_ms": 1108.1688570000001,
+        "codec_queue_wait_ms": 0.12684,
+        "decoder_state": {
+          "decoded_frames": 46,
+          "kv_frames_by_layer": [
+            46,
+            46,
+            46,
+            46,
+            46,
+            46,
+            46,
+            46
+          ],
+          "state_payload_bytes": 3580544,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 35,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "id": "dev-002",
+        "text": "忘れ物がないか、一緒に確かめよう。",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-002-stream.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-002-full.wav",
+        "rtf": 0.4967499643292684,
+        "first_callback_ms": 114.958385,
+        "pcm16_max_difference": 1,
+        "codes_match_prior_closedloop": true,
+        "frames": 41,
+        "audio_seconds": 3.28,
+        "elapsed_ms": 1629.339883,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 78720,
+        "pcm_chunks": 11,
+        "pcm_before_eos": true,
+        "cp_host_ms": 388.01945,
+        "cp_gpu_stream_interval_ms": 452.38460636138916,
+        "waveform_append_ms": 858.536606,
+        "codec_queue_wait_ms": 0.11338,
+        "decoder_state": {
+          "decoded_frames": 41,
+          "kv_frames_by_layer": [
+            41,
+            41,
+            41,
+            41,
+            41,
+            41,
+            41,
+            41
+          ],
+          "state_payload_bytes": 3252864,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 35,
+            "max_geometries_per_module": 2
+          }
+        }
+      },
+      {
+        "id": "dev-combined-long",
+        "text": "星がよく見えるね。空気が澄んでいるのかな。写真を撮るなら、こっちの場所が明るいよ。",
+        "warmup": false,
+        "wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-combined-long-stream.wav",
+        "reference_wav": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-dev-combined-long-full.wav",
+        "rtf": 0.425910155946602,
+        "first_callback_ms": 116.206795,
+        "pcm16_max_difference": 1,
+        "codes_match_prior_closedloop": null,
+        "frames": 103,
+        "audio_seconds": 8.24,
+        "elapsed_ms": 3509.499685,
+        "eos_reached": true,
+        "codebooks": 16,
+        "pcm_samples": 197760,
+        "pcm_chunks": 27,
+        "pcm_before_eos": true,
+        "cp_host_ms": 924.134509,
+        "cp_gpu_stream_interval_ms": 1022.2157688140869,
+        "waveform_append_ms": 2232.134566,
+        "codec_queue_wait_ms": 0.27581,
+        "decoder_state": {
+          "decoded_frames": 103,
+          "kv_frames_by_layer": [
+            71,
+            71,
+            71,
+            71,
+            71,
+            71,
+            71,
+            71
+          ],
+          "state_payload_bytes": 5218944,
+          "finished": true,
+          "failed": false,
+          "codebooks": 16,
+          "samples_per_frame": 1920,
+          "packed_convolutions": {
+            "packed_geometries": 70,
+            "packed_weight_logical_bytes": 464934144,
+            "fallback_calls": 70,
+            "max_geometries_per_module": 2
+          }
+        }
+      }
+    ],
+    "lifecycle": [
+      {
+        "case": "cancel_after_first_pcm",
+        "passed": true,
+        "callbacks": 1,
+        "after_cancel_ms": 7.497787
+      },
+      {
+        "case": "callback_failure_propagates",
+        "passed": true,
+        "error": "Waveform worker failed: injected_pcm_callback_failure"
+      },
+      {
+        "case": "non_EOS_is_failure",
+        "passed": true
+      },
+      {
+        "case": "recovery_after_cancel_callback_and_limit",
+        "passed": true,
+        "codes_match_prior_closedloop": true,
+        "eos_reached": true
+      }
+    ],
+    "reserved_test_used": false
+  },
+  "source_reports": [
+    {
+      "path": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/baseline-full-report.json",
+      "sha256": "883069d51cb113abc69365d389f85db721e16f4791392c2d1f59322d4c68ba4f"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/stream-profile-report.json",
+      "sha256": "904c4bf20776eaadae1b409d34b6f9392d5c1bef18e1ca8ecf9cca645fd198b4"
+    },
+    {
+      "path": "/mnt/cache/lami-qwen-pc-realtime-20261116/pc_core/validation-report.json",
+      "sha256": "76940f0e3d816d1f6b9d88440a131726a68c8ac899af3e1b848b9c432a0e93d9"
+    }
+  ]
+}

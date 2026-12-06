@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "syntax_pass": [
+    "student_model.py",
+    "collect_teacher.py",
+    "prepare_codes.py",
+    "train_student.py",
+    "evaluate_closed_loop.py",
+    "generate_variation_control.py",
+    "export_student.py",
+    "export_tail_gru.py"
+  ],
+  "cli_checks": [
+    {
+      "file": "collect_teacher.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root",
+        "--teacher-model"
+      ],
+      "help_output_sha256": "2dbfbfa02e65b947430d8f11e1fb0e3766aa3a316afbc942bdae438078b2cbd2",
+      "python": "/home/sato/.local/share/qwen3-tts-rocm/bin/python"
+    },
+    {
+      "file": "prepare_codes.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root",
+        "--teacher-weights"
+      ],
+      "help_output_sha256": "b2dfb5978257809e1a04e1e86af48acefeb021c8b8efef030ddb1370c395b58d",
+      "python": "/home/sato/.local/share/qwen3-tts-rocm/bin/python"
+    },
+    {
+      "file": "train_student.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root"
+      ],
+      "help_output_sha256": "d301b5882cd19e4441d66927bf69224f0227695225a8665c59065d7bf982e61a",
+      "python": "/home/sato/.local/share/qwen3-tts-rocm/bin/python"
+    },
+    {
+      "file": "evaluate_closed_loop.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root",
+        "--teacher-model"
+      ],
+      "help_output_sha256": "f4f07637c743e688fa9ac42d190fca3f33cc4c5917996037081729c71e6e73e5",
+      "python": "/home/sato/.local/share/qwen3-tts-rocm/bin/python"
+    },
+    {
+      "file": "generate_variation_control.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--baseline-report",
+        "--teacher-model",
+        "--output"
+      ],
+      "help_output_sha256": "520acf254a7ef88bcbc22fa9939affe4a146c3002fa500451db86b6053e62e87",
+      "python": "/home/sato/.local/share/qwen3-tts-rocm/bin/python"
+    },
+    {
+      "file": "export_student.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root"
+      ],
+      "help_output_sha256": "ec1dcb0f7f54e6cdbe4b0ce0f81798730e33898055920e38af57d98d80b4238d",
+      "python": "/home/sato/.local/share/lami-executorch-1.4/bin/python"
+    },
+    {
+      "file": "export_tail_gru.py",
+      "exit_code": 0,
+      "required_explicit_flags": [
+        "--data-root"
+      ],
+      "help_output_sha256": "d2e062db3c650dfd815be887dbaf0a92ffd5252cd3969f586046b91d5b1fd718",
+      "python": "/home/sato/.local/share/lami-executorch-1.4/bin/python"
+    }
+  ],
+  "function_class_AST_unchanged_count": 13,
+  "promoted_hashes_match": true,
+  "no_weights_traces_audio_or_PTE_files": true,
+  "elapsed_seconds": 9.43482929901802,
+  "scope": "CLI/path-only promotion checks; previously recorded export/audio/device results remain separate. No GPU/model generation performed."
+}

@@ -1,0 +1,784 @@
+{
+  "schema": 1,
+  "device": "Nubia Z70S Ultra SM8750",
+  "serial": "192.168.52.52:40453",
+  "scope": "Standalone init plus actual full GRU state-feedback chain; teacher embedding inputs; no audio/model quality or concurrent LLM claim",
+  "source_file": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/student_gru_benchmark.cpp",
+  "source_sha256": "d78de505c1b00ee8df42b2c02137af5f1697334758a8d052451cbc2da2ffe3c7",
+  "binary_sha256": "5604367977ba142df9a99eead88483318d2de82e629a1755757cadad1e396a3d",
+  "source_manifest_sha256": "74e9f52e64c579a17746e100da56ad5c6b2ab67850eaac1304cb71370eaf98ed",
+  "compound_identity_scheme": "SHA256 of compact JSON artifact array in init,step-0..step-13 order, each with file/bytes/sha256; keys sorted; UTF-8",
+  "compound_sha256": "03c86e929e6a1d0c82a42119a854aa17c1e3a0ee76c6b244871ef1115b254c77",
+  "compound_artifacts": [
+    {
+      "file": "init.pte",
+      "bytes": 3175168,
+      "sha256": "491b16e8d505fb19ff09bdbca2111e045a9755b6d73cf6444e3fb7aecebf41f1"
+    },
+    {
+      "file": "step-0.pte",
+      "bytes": 3922048,
+      "sha256": "04af45a2d5523188cc85f26141d0f77c9a1bfd5df07a1f1074db775b4e040974"
+    },
+    {
+      "file": "step-1.pte",
+      "bytes": 3922048,
+      "sha256": "8420a4d388d23aa5d512e2804e23145683e5c45b015b09a5a44d919f2d409ee3"
+    },
+    {
+      "file": "step-2.pte",
+      "bytes": 3922048,
+      "sha256": "247416a39e107f1302485ed52fe872133ce0094d75b318aab4ef94b66222bba3"
+    },
+    {
+      "file": "step-3.pte",
+      "bytes": 3922048,
+      "sha256": "e9ebc0e43a14194835fbe01b1e00ad2845c462a3ff4613293f5f1245c6cbaf7c"
+    },
+    {
+      "file": "step-4.pte",
+      "bytes": 3922048,
+      "sha256": "04d63f6b3f1af1e07c3f2e310af2af9429d028728dca0d1978d6de094e2293c9"
+    },
+    {
+      "file": "step-5.pte",
+      "bytes": 3922048,
+      "sha256": "3870f907963a2a50f020e807ea0c1efc9d6c8a25fc243fe67f29c06483b7b06d"
+    },
+    {
+      "file": "step-6.pte",
+      "bytes": 3922048,
+      "sha256": "62462472e7866bdff099b99c07a46b594e5a362c7347caf27c396f9c5fbf5622"
+    },
+    {
+      "file": "step-7.pte",
+      "bytes": 3922048,
+      "sha256": "3f8a9746d34b8d0752050d705439756e26106eddda1306d3b0f1a833d94b6f70"
+    },
+    {
+      "file": "step-8.pte",
+      "bytes": 3922048,
+      "sha256": "c843ede33d2a2a614ba0bc9524051090c222a493e84a644116d3fc0e420919d8"
+    },
+    {
+      "file": "step-9.pte",
+      "bytes": 3922048,
+      "sha256": "c0b2d41efedb8e5e872b4c179dbd9ac410a2eabad5ae7ecac681a9ffe0bf690b"
+    },
+    {
+      "file": "step-10.pte",
+      "bytes": 3922048,
+      "sha256": "2d873440be0e6cf1577c30a2bd752709a28ca036e988b872e762ef89fcf20352"
+    },
+    {
+      "file": "step-11.pte",
+      "bytes": 3922048,
+      "sha256": "47484d7faf008a60db42fd97122d941bf0fa95a79d5dcd255661960ec1651964"
+    },
+    {
+      "file": "step-12.pte",
+      "bytes": 3922048,
+      "sha256": "00e6f13c82bade457a5a55346e10f5e8b01fc4136db2930ff48417c644071d70"
+    },
+    {
+      "file": "step-13.pte",
+      "bytes": 3922048,
+      "sha256": "30f1ef0aa58573bacde04e987c24aadc8e5475d5bacff41e3bf4f7269d6b6cac"
+    }
+  ],
+  "total_pte_bytes": 58083840,
+  "inputs": {
+    "runner": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student-device-gru/student-gru-benchmark-arm64",
+      "bytes": 5897296,
+      "sha256": "5604367977ba142df9a99eead88483318d2de82e629a1755757cadad1e396a3d"
+    },
+    "init.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/init.pte",
+      "bytes": 3175168,
+      "sha256": "491b16e8d505fb19ff09bdbca2111e045a9755b6d73cf6444e3fb7aecebf41f1"
+    },
+    "step-0.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-0.pte",
+      "bytes": 3922048,
+      "sha256": "04af45a2d5523188cc85f26141d0f77c9a1bfd5df07a1f1074db775b4e040974"
+    },
+    "step-1.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-1.pte",
+      "bytes": 3922048,
+      "sha256": "8420a4d388d23aa5d512e2804e23145683e5c45b015b09a5a44d919f2d409ee3"
+    },
+    "step-2.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-2.pte",
+      "bytes": 3922048,
+      "sha256": "247416a39e107f1302485ed52fe872133ce0094d75b318aab4ef94b66222bba3"
+    },
+    "step-3.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-3.pte",
+      "bytes": 3922048,
+      "sha256": "e9ebc0e43a14194835fbe01b1e00ad2845c462a3ff4613293f5f1245c6cbaf7c"
+    },
+    "step-4.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-4.pte",
+      "bytes": 3922048,
+      "sha256": "04d63f6b3f1af1e07c3f2e310af2af9429d028728dca0d1978d6de094e2293c9"
+    },
+    "step-5.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-5.pte",
+      "bytes": 3922048,
+      "sha256": "3870f907963a2a50f020e807ea0c1efc9d6c8a25fc243fe67f29c06483b7b06d"
+    },
+    "step-6.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-6.pte",
+      "bytes": 3922048,
+      "sha256": "62462472e7866bdff099b99c07a46b594e5a362c7347caf27c396f9c5fbf5622"
+    },
+    "step-7.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-7.pte",
+      "bytes": 3922048,
+      "sha256": "3f8a9746d34b8d0752050d705439756e26106eddda1306d3b0f1a833d94b6f70"
+    },
+    "step-8.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-8.pte",
+      "bytes": 3922048,
+      "sha256": "c843ede33d2a2a614ba0bc9524051090c222a493e84a644116d3fc0e420919d8"
+    },
+    "step-9.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-9.pte",
+      "bytes": 3922048,
+      "sha256": "c0b2d41efedb8e5e872b4c179dbd9ac410a2eabad5ae7ecac681a9ffe0bf690b"
+    },
+    "step-10.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-10.pte",
+      "bytes": 3922048,
+      "sha256": "2d873440be0e6cf1577c30a2bd752709a28ca036e988b872e762ef89fcf20352"
+    },
+    "step-11.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-11.pte",
+      "bytes": 3922048,
+      "sha256": "47484d7faf008a60db42fd97122d941bf0fa95a79d5dcd255661960ec1651964"
+    },
+    "step-12.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-12.pte",
+      "bytes": 3922048,
+      "sha256": "00e6f13c82bade457a5a55346e10f5e8b01fc4136db2930ff48417c644071d70"
+    },
+    "step-13.pte": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/step-13.pte",
+      "bytes": 3922048,
+      "sha256": "30f1ef0aa58573bacde04e987c24aadc8e5475d5bacff41e3bf4f7269d6b6cac"
+    },
+    "fixture-inputs.f32": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/fixture-inputs.f32",
+      "bytes": 196608,
+      "sha256": "fdcb599e93ba75a959618f53bd189ed981790a8584470ff058c5370a8e4e742e"
+    },
+    "fixture-embeddings.f32": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/fixture-embeddings.f32",
+      "bytes": 917504,
+      "sha256": "31745b902ea4936f1f7eb49bc9557a392e4c95ecbc6fa859ebbe7ab1ace33b1f"
+    },
+    "fixture-reference-logits.f32": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/fixture-reference-logits.f32",
+      "bytes": 1835008,
+      "sha256": "a635d2910815de56afad7998ef48193f5a1d178d4984f3b1b753f18843934225"
+    },
+    "fixture-reference-states.f32": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/fixture-reference-states.f32",
+      "bytes": 245760,
+      "sha256": "e27b940ec425c56528814da358f84fe0fbe15c73de9ddd6af1d2ce72e05e09e2"
+    },
+    "manifest.json": {
+      "path": "/mnt/cache/lami-qwen-next-20261116/student/student-tailgru2/export/manifest.json",
+      "bytes": 3988,
+      "sha256": "74e9f52e64c579a17746e100da56ad5c6b2ab67850eaac1304cb71370eaf98ed"
+    }
+  },
+  "runs": [
+    {
+      "passed": true,
+      "pid": 21715,
+      "scope": "Full init plus sequential GRU state feedback; teacher previous-code embeddings; no sampler, embedding lookup, or TTS audio",
+      "threads": 1,
+      "tail_steps": 14,
+      "fixture_rows": 16,
+      "warmup_rounds": 2,
+      "timed_rounds": 5,
+      "load_ms": 43.827188,
+      "module_load_ms": [
+        3.213802,
+        3.653125,
+        3.689948,
+        3.397084,
+        3.433281,
+        2.909323,
+        2.623438,
+        2.655729,
+        2.645,
+        2.645885,
+        2.570625,
+        2.693855,
+        2.5775,
+        2.589062,
+        2.527031
+      ],
+      "first_checked_chain_ms": 2.495625,
+      "init_forward": {
+        "count": 80,
+        "median_ms": 0.139479,
+        "p95_ms": 0.160937,
+        "min_ms": 0.108854,
+        "max_ms": 0.205625
+      },
+      "step_forward_sum": {
+        "count": 80,
+        "median_ms": 2.0626815,
+        "p95_ms": 2.444843,
+        "min_ms": 1.841665,
+        "max_ms": 2.577186
+      },
+      "all_forward_sum": {
+        "count": 80,
+        "median_ms": 2.203046,
+        "p95_ms": 2.574791,
+        "min_ms": 1.950624,
+        "max_ms": 2.725157
+      },
+      "checked_chain": {
+        "count": 80,
+        "median_ms": 2.250599,
+        "p95_ms": 2.640625,
+        "min_ms": 1.992969,
+        "max_ms": 2.78724
+      },
+      "per_step_forward": [
+        {
+          "count": 80,
+          "median_ms": 0.152448,
+          "p95_ms": 0.172969,
+          "min_ms": 0.130156,
+          "max_ms": 0.187031
+        },
+        {
+          "count": 80,
+          "median_ms": 0.162813,
+          "p95_ms": 0.191719,
+          "min_ms": 0.130208,
+          "max_ms": 0.226979
+        },
+        {
+          "count": 80,
+          "median_ms": 0.160781,
+          "p95_ms": 0.180573,
+          "min_ms": 0.130365,
+          "max_ms": 0.228177
+        },
+        {
+          "count": 80,
+          "median_ms": 0.148776,
+          "p95_ms": 0.182032,
+          "min_ms": 0.13026,
+          "max_ms": 0.221718
+        },
+        {
+          "count": 80,
+          "median_ms": 0.162344,
+          "p95_ms": 0.173802,
+          "min_ms": 0.130365,
+          "max_ms": 0.232812
+        },
+        {
+          "count": 80,
+          "median_ms": 0.156432,
+          "p95_ms": 0.170937,
+          "min_ms": 0.130625,
+          "max_ms": 0.177343
+        },
+        {
+          "count": 80,
+          "median_ms": 0.152448,
+          "p95_ms": 0.176563,
+          "min_ms": 0.132344,
+          "max_ms": 0.203229
+        },
+        {
+          "count": 80,
+          "median_ms": 0.1542705,
+          "p95_ms": 0.173229,
+          "min_ms": 0.130364,
+          "max_ms": 0.198698
+        },
+        {
+          "count": 80,
+          "median_ms": 0.136667,
+          "p95_ms": 0.171875,
+          "min_ms": 0.130573,
+          "max_ms": 0.184166
+        },
+        {
+          "count": 80,
+          "median_ms": 0.1359895,
+          "p95_ms": 0.181042,
+          "min_ms": 0.130157,
+          "max_ms": 0.248802
+        },
+        {
+          "count": 80,
+          "median_ms": 0.136016,
+          "p95_ms": 0.170781,
+          "min_ms": 0.130104,
+          "max_ms": 0.24375
+        },
+        {
+          "count": 80,
+          "median_ms": 0.154661,
+          "p95_ms": 0.170313,
+          "min_ms": 0.130364,
+          "max_ms": 0.201458
+        },
+        {
+          "count": 80,
+          "median_ms": 0.14026,
+          "p95_ms": 0.16948,
+          "min_ms": 0.130469,
+          "max_ms": 0.202396
+        },
+        {
+          "count": 80,
+          "median_ms": 0.157005,
+          "p95_ms": 0.169427,
+          "min_ms": 0.129219,
+          "max_ms": 0.202396
+        }
+      ],
+      "timing_scope": "checked_chain measures actual init plus all steps with copies, state feedback, shape and finite checks; file IO and reference comparisons excluded",
+      "expected_logits_present": true,
+      "expected_states_present": true,
+      "logit_comparison": {
+        "max_abs": 4.291534424e-06,
+        "relative_l2": 3.098217584e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 224,
+        "top1_comparisons": 224
+      },
+      "state_comparison": {
+        "max_abs": 6.347894669e-06,
+        "relative_l2": 3.998694116e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 0,
+        "top1_comparisons": 0
+      },
+      "output_sha256": {
+        "logits": "6c89de0973418ec1591a2c9a087174d4d0b80eb930507ea65ff73fc169bc3a29",
+        "states": "9db5df378b3bfeafbe40b877796b644027120aab21ef7c78a863510dc329b060"
+      }
+    },
+    {
+      "passed": true,
+      "pid": 21727,
+      "scope": "Full init plus sequential GRU state feedback; teacher previous-code embeddings; no sampler, embedding lookup, or TTS audio",
+      "threads": 2,
+      "tail_steps": 14,
+      "fixture_rows": 16,
+      "warmup_rounds": 2,
+      "timed_rounds": 5,
+      "load_ms": 44.517812,
+      "module_load_ms": [
+        2.399844,
+        3.002813,
+        3.461771,
+        3.335416,
+        3.576198,
+        3.729896,
+        3.409844,
+        2.905469,
+        2.929792,
+        2.828073,
+        2.5975,
+        2.568802,
+        2.629063,
+        2.663125,
+        2.477656
+      ],
+      "first_checked_chain_ms": 2.052812,
+      "init_forward": {
+        "count": 80,
+        "median_ms": 0.079427,
+        "p95_ms": 0.089843,
+        "min_ms": 0.066459,
+        "max_ms": 0.112656
+      },
+      "step_forward_sum": {
+        "count": 80,
+        "median_ms": 1.288645,
+        "p95_ms": 1.629634,
+        "min_ms": 1.065571,
+        "max_ms": 1.659481
+      },
+      "all_forward_sum": {
+        "count": 80,
+        "median_ms": 1.3704965,
+        "p95_ms": 1.729479,
+        "min_ms": 1.132446,
+        "max_ms": 1.748543
+      },
+      "checked_chain": {
+        "count": 80,
+        "median_ms": 1.4219275,
+        "p95_ms": 1.795573,
+        "min_ms": 1.173906,
+        "max_ms": 1.814531
+      },
+      "per_step_forward": [
+        {
+          "count": 80,
+          "median_ms": 0.088672,
+          "p95_ms": 0.114167,
+          "min_ms": 0.073542,
+          "max_ms": 0.136302
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0972655,
+          "p95_ms": 0.127604,
+          "min_ms": 0.077969,
+          "max_ms": 0.149063
+        },
+        {
+          "count": 80,
+          "median_ms": 0.088698,
+          "p95_ms": 0.119375,
+          "min_ms": 0.074636,
+          "max_ms": 0.143958
+        },
+        {
+          "count": 80,
+          "median_ms": 0.089661,
+          "p95_ms": 0.117136,
+          "min_ms": 0.073385,
+          "max_ms": 0.362188
+        },
+        {
+          "count": 80,
+          "median_ms": 0.08901,
+          "p95_ms": 0.118906,
+          "min_ms": 0.075,
+          "max_ms": 0.251614
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0887245,
+          "p95_ms": 0.115781,
+          "min_ms": 0.074323,
+          "max_ms": 0.130781
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0926305,
+          "p95_ms": 0.121093,
+          "min_ms": 0.077656,
+          "max_ms": 0.126562
+        },
+        {
+          "count": 80,
+          "median_ms": 0.090573,
+          "p95_ms": 0.121927,
+          "min_ms": 0.075,
+          "max_ms": 0.132188
+        },
+        {
+          "count": 80,
+          "median_ms": 0.089714,
+          "p95_ms": 0.119895,
+          "min_ms": 0.07427,
+          "max_ms": 0.126302
+        },
+        {
+          "count": 80,
+          "median_ms": 0.087318,
+          "p95_ms": 0.120156,
+          "min_ms": 0.072552,
+          "max_ms": 0.123438
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0897915,
+          "p95_ms": 0.119844,
+          "min_ms": 0.074479,
+          "max_ms": 0.12375
+        },
+        {
+          "count": 80,
+          "median_ms": 0.088516,
+          "p95_ms": 0.117968,
+          "min_ms": 0.073333,
+          "max_ms": 0.143958
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0942185,
+          "p95_ms": 0.123282,
+          "min_ms": 0.076354,
+          "max_ms": 0.153802
+        },
+        {
+          "count": 80,
+          "median_ms": 0.088593,
+          "p95_ms": 0.116718,
+          "min_ms": 0.073437,
+          "max_ms": 0.124218
+        }
+      ],
+      "timing_scope": "checked_chain measures actual init plus all steps with copies, state feedback, shape and finite checks; file IO and reference comparisons excluded",
+      "expected_logits_present": true,
+      "expected_states_present": true,
+      "logit_comparison": {
+        "max_abs": 4.291534424e-06,
+        "relative_l2": 3.098217584e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 224,
+        "top1_comparisons": 224
+      },
+      "state_comparison": {
+        "max_abs": 6.347894669e-06,
+        "relative_l2": 3.998694116e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 0,
+        "top1_comparisons": 0
+      },
+      "output_sha256": {
+        "logits": "6c89de0973418ec1591a2c9a087174d4d0b80eb930507ea65ff73fc169bc3a29",
+        "states": "9db5df378b3bfeafbe40b877796b644027120aab21ef7c78a863510dc329b060"
+      }
+    },
+    {
+      "passed": true,
+      "pid": 21740,
+      "scope": "Full init plus sequential GRU state feedback; teacher previous-code embeddings; no sampler, embedding lookup, or TTS audio",
+      "threads": 4,
+      "tail_steps": 14,
+      "fixture_rows": 16,
+      "warmup_rounds": 2,
+      "timed_rounds": 5,
+      "load_ms": 44.409323,
+      "module_load_ms": [
+        2.233906,
+        2.728542,
+        2.825209,
+        3.516354,
+        3.438385,
+        3.735156,
+        3.710312,
+        3.247083,
+        3.037812,
+        3.081041,
+        2.589532,
+        2.685937,
+        2.594844,
+        2.458125,
+        2.524583
+      ],
+      "first_checked_chain_ms": 2.714531,
+      "init_forward": {
+        "count": 80,
+        "median_ms": 0.062656,
+        "p95_ms": 0.079843,
+        "min_ms": 0.054688,
+        "max_ms": 0.094166
+      },
+      "step_forward_sum": {
+        "count": 80,
+        "median_ms": 1.024299,
+        "p95_ms": 1.296407,
+        "min_ms": 0.92208,
+        "max_ms": 1.987342
+      },
+      "all_forward_sum": {
+        "count": 80,
+        "median_ms": 1.084898,
+        "p95_ms": 1.377914,
+        "min_ms": 0.977809,
+        "max_ms": 2.056092
+      },
+      "checked_chain": {
+        "count": 80,
+        "median_ms": 1.1355725,
+        "p95_ms": 1.454531,
+        "min_ms": 1.020312,
+        "max_ms": 2.115104
+      },
+      "per_step_forward": [
+        {
+          "count": 80,
+          "median_ms": 0.073047,
+          "p95_ms": 0.091667,
+          "min_ms": 0.066719,
+          "max_ms": 0.10474
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0738805,
+          "p95_ms": 0.093438,
+          "min_ms": 0.066407,
+          "max_ms": 0.132083
+        },
+        {
+          "count": 80,
+          "median_ms": 0.072213,
+          "p95_ms": 0.091302,
+          "min_ms": 0.064843,
+          "max_ms": 0.130313
+        },
+        {
+          "count": 80,
+          "median_ms": 0.072448,
+          "p95_ms": 0.091875,
+          "min_ms": 0.064948,
+          "max_ms": 0.197187
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0719795,
+          "p95_ms": 0.091823,
+          "min_ms": 0.064844,
+          "max_ms": 0.109531
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0734635,
+          "p95_ms": 0.09,
+          "min_ms": 0.065208,
+          "max_ms": 0.218281
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0742705,
+          "p95_ms": 0.091771,
+          "min_ms": 0.06698,
+          "max_ms": 0.114063
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0728125,
+          "p95_ms": 0.091614,
+          "min_ms": 0.065938,
+          "max_ms": 0.129062
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0743495,
+          "p95_ms": 0.092032,
+          "min_ms": 0.065781,
+          "max_ms": 0.535781
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0709635,
+          "p95_ms": 0.090417,
+          "min_ms": 0.064062,
+          "max_ms": 0.248645
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0722135,
+          "p95_ms": 0.093021,
+          "min_ms": 0.065937,
+          "max_ms": 0.199219
+        },
+        {
+          "count": 80,
+          "median_ms": 0.072188,
+          "p95_ms": 0.090886,
+          "min_ms": 0.064323,
+          "max_ms": 0.10052
+        },
+        {
+          "count": 80,
+          "median_ms": 0.071641,
+          "p95_ms": 0.088073,
+          "min_ms": 0.063698,
+          "max_ms": 0.095625
+        },
+        {
+          "count": 80,
+          "median_ms": 0.0740625,
+          "p95_ms": 0.090156,
+          "min_ms": 0.065989,
+          "max_ms": 0.095052
+        }
+      ],
+      "timing_scope": "checked_chain measures actual init plus all steps with copies, state feedback, shape and finite checks; file IO and reference comparisons excluded",
+      "expected_logits_present": true,
+      "expected_states_present": true,
+      "logit_comparison": {
+        "max_abs": 4.291534424e-06,
+        "relative_l2": 3.098217584e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 224,
+        "top1_comparisons": 224
+      },
+      "state_comparison": {
+        "max_abs": 6.347894669e-06,
+        "relative_l2": 3.998694116e-07,
+        "outside_tolerance": 0,
+        "atol": 0.001,
+        "rtol": 0.0001,
+        "top1_matches": 0,
+        "top1_comparisons": 0
+      },
+      "output_sha256": {
+        "logits": "6c89de0973418ec1591a2c9a087174d4d0b80eb930507ea65ff73fc169bc3a29",
+        "states": "9db5df378b3bfeafbe40b877796b644027120aab21ef7c78a863510dc329b060"
+      }
+    }
+  ],
+  "passed": true,
+  "temporary_files_removed": true,
+  "contexts": [
+    {
+      "source": "keep2-run1/context-before.json",
+      "time_ns": 1794869088275259571,
+      "battery_percent": 80,
+      "battery_celsius": 33.0,
+      "shell_cpuset": "/",
+      "shell_cpu_allowed": "0-7",
+      "shell_uid": "2000\t2000\t2000\t2000",
+      "thermal_status_lines": [
+        "Thermal Status: 0"
+      ]
+    },
+    {
+      "source": "keep2-run1/context-after.json",
+      "time_ns": 1794869090578121373,
+      "battery_percent": 80,
+      "battery_celsius": 33.0,
+      "shell_cpuset": "/",
+      "shell_cpu_allowed": "0-7",
+      "shell_uid": "2000\t2000\t2000\t2000",
+      "thermal_status_lines": [
+        "Thermal Status: 0"
+      ]
+    }
+  ],
+  "thread_outputs_byte_identical": {
+    "logits": true,
+    "states": true
+  },
+  "limits": [
+    "All actual 14 sequential calls are timed with returned state feedback; no multiplication of an isolated single-step timing.",
+    "Teacher previous-code embeddings are fixed fixtures; no sampled-code feedback or sampling/embedding lookup cost is included.",
+    "Source-reference comparison establishes runtime parity, not teacher agreement, voice quality, or TTS completeness.",
+    "Short ADB shell process measurements do not establish sustained thermals, foreground app speed, or concurrent LLM performance.",
+    "Context snapshots are read-only sibling shell processes before/after, not an in-process scheduler trace; no affinity/scheduling/app/UI changes were made."
+  ]
+}

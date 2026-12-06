@@ -1,0 +1,58 @@
+{
+  "scope": "Real captured embeddings with recurrent candidate KV; teacher-forced embedding replay, not closed-loop speech generation",
+  "candidate": "/mnt/cache/lami-qwen-next-20261116/cp-gpu/custom/device/custom-b1-l64.hidden.f32",
+  "frames": 9,
+  "steps": 144,
+  "max_abs_hidden": 0.000926971435546875,
+  "max_relative_l2": 1.4038680369080267e-05,
+  "same_draw_code_comparisons": 135,
+  "same_draw_code_mismatches": [],
+  "rows": [
+    {
+      "frame": 0,
+      "max_abs_hidden": 0.0002574920654296875,
+      "max_relative_l2": 7.824648115567577e-06
+    },
+    {
+      "frame": 1,
+      "max_abs_hidden": 0.00045013427734375,
+      "max_relative_l2": 1.0483025162317558e-05
+    },
+    {
+      "frame": 2,
+      "max_abs_hidden": 0.00034737586975097656,
+      "max_relative_l2": 8.24300237732343e-06
+    },
+    {
+      "frame": 3,
+      "max_abs_hidden": 0.0007815361022949219,
+      "max_relative_l2": 1.4038680369080267e-05
+    },
+    {
+      "frame": 4,
+      "max_abs_hidden": 0.0006427764892578125,
+      "max_relative_l2": 1.0573684288436182e-05
+    },
+    {
+      "frame": 5,
+      "max_abs_hidden": 0.0006759166717529297,
+      "max_relative_l2": 1.0614418241446376e-05
+    },
+    {
+      "frame": 6,
+      "max_abs_hidden": 0.0004482269287109375,
+      "max_relative_l2": 9.402163399041153e-06
+    },
+    {
+      "frame": 7,
+      "max_abs_hidden": 0.000926971435546875,
+      "max_relative_l2": 1.3573626188678386e-05
+    },
+    {
+      "frame": 8,
+      "max_abs_hidden": 0.000579833984375,
+      "max_relative_l2": 9.742772624609931e-06
+    }
+  ],
+  "preliminary_pass": true
+}

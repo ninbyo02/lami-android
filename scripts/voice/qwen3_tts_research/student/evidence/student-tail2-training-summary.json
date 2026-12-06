@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "kind": "tail",
+  "keep_original_codebooks": 2,
+  "width": 256,
+  "parameters": 9079552,
+  "selected_on": "dev top50/temperature0.9 target KL only; test never used for model selection",
+  "best_epoch": 5,
+  "epochs_completed": 41,
+  "train": {
+    "frames": 1168,
+    "sampling_kl": 2.3692118076428974,
+    "raw_logit_kl": 1.5753312780432505,
+    "sampled_code_nll": 4.353925789872261,
+    "teacher_top1_agreement": 0.27813112899048686,
+    "sampled_code_top1_agreement": 0.20957682067400787,
+    "teacher_top1_by_book": [
+      0.3912671208381653,
+      0.34246575832366943,
+      0.329623281955719,
+      0.3107876777648926,
+      0.30993151664733887,
+      0.30650684237480164,
+      0.2705479562282562,
+      0.25342464447021484,
+      0.284246563911438,
+      0.22688356041908264,
+      0.24486301839351654,
+      0.21832191944122314,
+      0.20291095972061157,
+      0.20205479860305786
+    ]
+  },
+  "dev": {
+    "frames": 365,
+    "sampling_kl": 3.715555614967869,
+    "raw_logit_kl": 2.339106978455635,
+    "sampled_code_nll": 6.767458267734475,
+    "teacher_top1_agreement": 0.057534249045260964,
+    "sampled_code_top1_agreement": 0.03502935535491329,
+    "teacher_top1_by_book": [
+      0.13972602784633636,
+      0.09041095525026321,
+      0.04931506887078285,
+      0.07397260516881943,
+      0.07397260516881943,
+      0.05205479636788368,
+      0.024657534435391426,
+      0.03835616260766983,
+      0.09315068274736404,
+      0.0356164388358593,
+      0.04657534137368202,
+      0.030136985704302788,
+      0.030136985704302788,
+      0.027397260069847107
+    ]
+  },
+  "test": {
+    "evaluated": false,
+    "reason": "Reserved until architecture/checkpoint selection on dev"
+  },
+  "elapsed_seconds": 3.49038183799712,
+  "scope": "Teacher-forced/offline pilot; not perceptual proof or closed-loop quality. Fresh utterance-disjoint train/dev/test; original3goldens excluded.",
+  "checkpoint_sha256": "4ab546ec3989ba8ce7b71dc71a13fa6053f5dc92a007e0a872bf1404a06424db"
+}

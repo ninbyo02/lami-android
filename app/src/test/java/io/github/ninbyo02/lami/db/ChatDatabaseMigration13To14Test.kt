@@ -49,7 +49,7 @@ class ChatDatabaseMigration13To14Test {
             ChatDatabase::class.java,
             TEST_DATABASE,
         )
-            .addMigrations(ChatDatabase.MIGRATION_13_14)
+            .addMigrations(ChatDatabase.MIGRATION_13_14, ChatDatabase.MIGRATION_14_15)
             .allowMainThreadQueries()
             .build()
 
@@ -57,7 +57,7 @@ class ChatDatabaseMigration13To14Test {
             migrated.openHelper.writableDatabase.query(
                 """
                 SELECT messageID, message, completionTokens, createdAtEpochMs,
-                       status, errorCode, updatedAtEpochMs
+                       status, errorCode, updatedAtEpochMs, localWeatherMemory
                 FROM chat_table
                 WHERE messageID = 7
                 """.trimIndent(),
@@ -70,6 +70,7 @@ class ChatDatabaseMigration13To14Test {
                 assertEquals(MessageStatus.COMPLETED, cursor.getString(cursor.getColumnIndexOrThrow("status")))
                 assertNull(cursor.getString(cursor.getColumnIndexOrThrow("errorCode")))
                 assertEquals(123_456L, cursor.getLong(cursor.getColumnIndexOrThrow("updatedAtEpochMs")))
+                assertNull(cursor.getString(cursor.getColumnIndexOrThrow("localWeatherMemory")))
             }
         } finally {
             migrated.close()

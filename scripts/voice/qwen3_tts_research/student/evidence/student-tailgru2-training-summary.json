@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "kind": "tailgru",
+  "keep_original_codebooks": 2,
+  "width": 256,
+  "parameters": 8614208,
+  "selected_on": "dev top50/temperature0.9 target KL only; test never used for model selection",
+  "best_epoch": 10,
+  "epochs_completed": 46,
+  "train": {
+    "frames": 1168,
+    "sampling_kl": 2.4787299600366044,
+    "raw_logit_kl": 1.5411681051123631,
+    "code_label_nll": 4.735505541710005,
+    "teacher_top1_agreement": 0.25911204476062566,
+    "code_label_top1_agreement": 0.1901296560894953,
+    "teacher_top1_by_book": [
+      0.45890411734580994,
+      0.4118150770664215,
+      0.3912671208381653,
+      0.34246575832366943,
+      0.34417808055877686,
+      0.3193493187427521,
+      0.2765410840511322,
+      0.21917808055877686,
+      0.2140410989522934,
+      0.16352739930152893,
+      0.15753424167633057,
+      0.10787671059370041,
+      0.1258561611175537,
+      0.09503424912691116
+    ]
+  },
+  "dev": {
+    "frames": 365,
+    "sampling_kl": 3.5361917123402633,
+    "raw_logit_kl": 2.1722428406754584,
+    "code_label_nll": 6.6223000905285145,
+    "teacher_top1_agreement": 0.05772994472964169,
+    "code_label_top1_agreement": 0.036007829286056024,
+    "teacher_top1_by_book": [
+      0.15342465043067932,
+      0.08493150770664215,
+      0.060273971408605576,
+      0.06849315017461777,
+      0.0712328776717186,
+      0.057534247636795044,
+      0.027397260069847107,
+      0.04383561760187149,
+      0.10410959273576736,
+      0.024657534435391426,
+      0.0356164388358593,
+      0.0356164388358593,
+      0.016438355669379234,
+      0.024657534435391426
+    ]
+  },
+  "test": {
+    "evaluated": false,
+    "reason": "Reserved until architecture/checkpoint selection on dev"
+  },
+  "elapsed_seconds": 6.888097029994242,
+  "scope": "Teacher-forced/offline pilot; not perceptual proof or closed-loop quality. Fresh utterance-disjoint train/dev/test; original3goldens excluded.",
+  "checkpoint_sha256": "1fa63e1e02f07e36da357b37afa8e0433cf1c43e58756de6596f93f1510c25d2"
+}

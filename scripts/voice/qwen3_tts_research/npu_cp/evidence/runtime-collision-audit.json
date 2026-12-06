@@ -1,0 +1,97 @@
+{
+  "apk": "/mnt/cache/lami-qwen-realtime-native-20261116/apk-realtime-final/app-standard-debug-preserved.apk",
+  "scope": "Read-only ZIP/ELF identity audit, no device or app changes",
+  "libraries": [
+    {
+      "entry": "lib/arm64-v8a/libQnnHtp.so",
+      "sha256": "090e993822564851eab1405aff171643b21e644e3f696c95c96f2732aaed813a",
+      "sdk_exact_matches": {
+        "2.44.0.260225": true,
+        "2.50.40.260831": false
+      },
+      "dynamic": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libm.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libdl.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [liblog.so]",
+        "0x000000000000000e (SONAME)             Library soname: [libQnnHtp.so]"
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/libQnnSystem.so",
+      "sha256": "7e69258e1278cc9b2bb62dbc6e2a52c227a100d6505a13fd6324a87993d0bba8",
+      "sdk_exact_matches": {
+        "2.44.0.260225": true,
+        "2.50.40.260831": false
+      },
+      "dynamic": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libm.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libdl.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [liblog.so]",
+        "0x000000000000000e (SONAME)             Library soname: [libQnnSystem.so]"
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/libQnnHtpPrepare.so",
+      "sha256": "09b1c15c62b6875af49ffd3d841961c098b85c367f584fee370f986c62511298",
+      "sdk_exact_matches": {
+        "2.44.0.260225": true,
+        "2.50.40.260831": false
+      },
+      "dynamic": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libm.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libdl.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [liblog.so]",
+        "0x000000000000000e (SONAME)             Library soname: [libQnnHtpPrepare.so]"
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/libQnnHtpV79Stub.so",
+      "sha256": "005bd3de462851ce3dde55260d7d8560d6d07dbc309f554780b1f6412e6d9df1",
+      "sdk_exact_matches": {
+        "2.44.0.260225": true,
+        "2.50.40.260831": false
+      },
+      "dynamic": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libm.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libdl.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [liblog.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libcdsprpc.so]",
+        "0x000000000000000e (SONAME)             Library soname: [libQnnHtpV79Stub.so]"
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/libQnnHtpV79Skel.so",
+      "sha256": "41f83395ed4b1bcfc43417a1b82f3f137c825747711c9ab4c9d50034ed198f98",
+      "sdk_exact_matches": {
+        "2.44.0.260225": true,
+        "2.50.40.260831": false
+      },
+      "dynamic": [
+        "0x00000001 (NEEDED)                     Shared library: [libc++.so.1]",
+        "0x00000001 (NEEDED)                     Shared library: [libc++abi.so.1]",
+        "0x0000000e (SONAME)                     Library soname: [libQnnHtpV79Skel.so]"
+      ]
+    },
+    {
+      "entry": "lib/arm64-v8a/liblami_qairt244_npu_jni.so",
+      "sha256": "b418295b5d08253bb70f5f084d217eab1b70b835011e78e9db27666a220085ea",
+      "sdk_exact_matches": {},
+      "dynamic": [
+        "0x000000000000000e (SONAME)             Library soname: [liblami_qairt244_npu_jni.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libGemmaModelConstraintProvider.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libdl.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [liblog.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libandroid.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libGLESv3.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libEGL.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libm.so]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so]"
+      ]
+    }
+  ],
+  "recommendation": "Keep production QNN 2.44 payload unchanged. A future SDK2.50 CP integration should use a dedicated non-exported Android service process with bounded SharedMemory IPC, not same-process RTLD_LOCAL alone. Separate host process still needs actual concurrent NPU resource/latency validation."
+}

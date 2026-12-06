@@ -1,0 +1,34 @@
+{
+  "onnx": {
+    "path": "/mnt/cache/lami-tts-next-20261115/qwen-w8a16/cp-delta16.onnx",
+    "bytes": 314659501,
+    "sha256": "a742004062f38b4567a78754b3e5374771ab04e355cb42cb2f3d3efa0b9b649f"
+  },
+  "input": {
+    "path": "/mnt/cache/lami-tts-next-20261115/qwen-w8a16/heldout/replay-input.f32",
+    "bytes": 491520,
+    "sha256": "8e35f77ad20131eb171054141c453cbfb17c909cb8afa8ffa40b65433acd9640"
+  },
+  "teacher": {
+    "path": "/mnt/cache/lami-tts-next-20261115/qwen-w8a16/heldout/replay-teacher.f32",
+    "bytes": 4325376,
+    "sha256": "5f27c2b0a1f548642ba0a04e060e6abcab9e39afcd72f4b6406f79b9b7d638bc"
+  },
+  "context": {
+    "path": "/mnt/cache/lami-qwen-next-20261116/cp-npu/fp32/context.bin",
+    "bytes": 157668624,
+    "sha256": "04455195513d8f99eb17f93aec8af370f183ee823e3df1f9bbb0bab4e6213b50"
+  },
+  "tested_runner": {
+    "path": "/mnt/cache/lami-qwen-next-20261116/cp-npu/resident-owned-arm64",
+    "bytes": 6102552,
+    "sha256": "f916335edf82f593b5ffa61c402942d3ac85a33ee6e2ca2ac0c0fb9e9b03f74e"
+  },
+  "tested_source": {
+    "path": "/mnt/cache/lami-qwen-next-20261116/cp-npu/resident-owned.cpp",
+    "bytes": 14751,
+    "sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37"
+  },
+  "scope": "No weights, proprietary SDK binaries or captured data embedded in portable source package",
+  "source_copied_exactly": true
+}

@@ -32,5 +32,25 @@ fun resolveEffectiveMarkdownStreamingMode(
 }
 
 fun processEdgeGalleryCompatibleMarkdown(text: String): String {
-    return text.replace("\\n", "\n")
+    if (!text.contains("\\n")) return text
+    var fenceMarker: Char? = null
+    var fenceLength = 0
+    return text.split('\n').joinToString("\n") { line ->
+        val trimmed = line.trimStart()
+        val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
+        val length = if (marker == null) 0 else trimmed.takeWhile { it == marker }.length
+        if (length >= 3 && fenceMarker == null) {
+            fenceMarker = marker
+            fenceLength = length
+            line
+        } else if (fenceMarker != null && marker == fenceMarker && length >= fenceLength && trimmed.drop(length).isBlank()) {
+            fenceMarker = null
+            line
+        } else if (fenceMarker != null) {
+            // In JavaScript/Python/regular expressions, \\n is source, not a display escape.
+            line
+        } else {
+            line.replace("\\n", "\n")
+        }
+    }
 }

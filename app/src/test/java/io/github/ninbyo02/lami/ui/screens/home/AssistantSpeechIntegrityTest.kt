@@ -1,0 +1,122 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import io.github.ninbyo02.lami.tts.LamiSupertonicJapaneseText
+import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
+import java.text.Normalizer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AssistantSpeechIntegrityTest {
+    @Test fun decomposedDakutenAndHandakutenKeepTheirPronunciation() {
+        val expected = "がくせいです。パンを食べます。"
+        val decomposed = Normalizer.normalize(expected, Normalizer.Form.NFD)
+        assertEquals(expected, sanitizeAssistantTextForTts(decomposed))
+        assertEquals(expected, sanitizeAssistantStreamingTextForTts(decomposed))
+        // Not all Japanese combining marks have a precomposed Unicode character.
+        assertEquals("か\u309A", sanitizeAssistantTextForTts("か\u309A"))
+    }
+
+    @Test fun supplementaryKanjiAndTheirStandaloneLabelsSurviveEveryTextStage() {
+        for (text in listOf("𠮷", "𠮷野へ行きます。", "𠮟る")) {
+            assertEquals(text, sanitizeAssistantTextForTts(text))
+            assertEquals(text, sanitizeAssistantStreamingTextForTts(text))
+            assertEquals(text, LamiSupertonicJapaneseText.split(text).joinToString(""))
+        }
+        assertEquals("𠮷", sanitizeAssistantTextForTts("𠮷\uDB40\uDD00"))
+    }
+
+    @Test fun emojiSequencesDisappearWithoutRemovingNeighbouringJapanese() {
+        assertEquals("がんばります。", sanitizeAssistantTextForTts("がんばります。👩🏽‍🔬✨⭐️"))
+        assertEquals("", sanitizeAssistantTextForTts("👩🏽‍🔬✨⭐️"))
+        assertEquals("1項目です。", sanitizeAssistantTextForTts("1️⃣項目です。"))
+    }
+
+    @Test fun proseBeforeBetweenAndAfterFencesIsRetainedAcrossEveryTokenPartition() {
+        verify("最初の説明です。\n```python\n絶対に読まないコード。\n```\n後ろの説明です。",
+            "最初の説明です。後ろの説明です。")
+        verify("前の説明。\n~~~json\n読まない設定。\n~~~\n中間の説明。\n```\n読まないコード。\n```\n最後の説明。",
+            "前の説明。中間の説明。最後の説明。")
+    }
+
+    @Test fun longerFencesDoNotCloseOnAnEmbeddedShorterFence() {
+        verify("前の文。\n````markdown\n```\n読まない内容。\n```\n````\n最後の文。", "前の文。最後の文。")
+        verify("前の文。\n~~~\n```\n読まない内容。\n~~~\n最後の文。", "前の文。最後の文。")
+    }
+
+    @Test fun unfinishedFencesNeverLeakTheirBodyAndDoNotCancelEarlierSpeech() {
+        verify("最初の説明は読みます。\n```python\n読まない内容。", "最初の説明は読みます。")
+        verify("```python\n読まない内容。\n```\nここから説明します。", "ここから説明します。")
+    }
+
+    @Test fun indentedFencesAndWindowsLineEndingsKeepTheFollowingParagraph() {
+        verify("最初の説明。\r\n  ```python\r\n読まない内容。\r\n  ```\r\n\r\n次の説明。",
+            "最初の説明。次の説明。")
+        verify("前の文。\n    ```python\n    読まない内容。\n    ```\n後の文。", "前の文。後の文。")
+        verify("前の文。\n\t```python\n\t読まない内容。\n\t```\n後の文。", "前の文。後の文。")
+    }
+
+    @Test fun fencesInsideListsAndQuotationsDoNotExposeCodeOrHideTheFollowingProse() {
+        verify("前の文。\n- ```python\n    読まない内容。\n    ```\n後の文。", "前の文。後の文。")
+        verify("前の文。\n> ```python\n> 読まない内容。\n> ```\n後の文。", "前の文。後の文。")
+        verify("前の文。\n> ```python\n> 読まない内容。\n後の文。", "前の文。後の文。")
+    }
+
+    @Test fun pendingClosingFenceCannotExposeCodeWhenMoreCharactersArrive() {
+        val prefix = "前の文。\n```\n読まない文。\n```"
+        assertEquals("前の文。\n", assistantStreamingProse(prefix, final = false))
+        assertEquals("前の文。\n", assistantStreamingProse(prefix + "not-a-closer\nまだコード。", final = false))
+        verify(prefix + "not-a-closer\nまだコード。\n```\n後の文。", "前の文。後の文。")
+    }
+
+    @Test fun shortLiteralBackticksAndLinksAreNotMistakenForFencedCode() {
+        assertEquals("前の文。\n`", assistantStreamingProse("前の文。\n`", final = true))
+        assertEquals("前の文。\n", assistantStreamingProse("前の文。\n`", final = false))
+        verify("[前の説明](https://example.test)です。\n```\n読まない。\n```\n[後の説明](https://example.test)です。",
+            "前の説明です。後の説明です。")
+        assertEquals("文章内の```はそのままです。", assistantStreamingProse("文章内の```はそのままです。", final = true))
+    }
+
+    @Test fun leadingProseIsAvailableBeforeTheCodeBlockOrResponseFinishes() {
+        val source = "今から手順を説明します。\n```python\nまだコードを生成中"
+        val projected = assistantStreamingProse(source, final = false)
+        assertTrue(projected.startsWith("今から手順を説明します。"))
+        val ready = splitQwenRealtimeStreamingText(projected, false, 0, null, shortPhrases = true)
+        assertNotNull(ready)
+        assertTrue(ready!!.texts.isNotEmpty())
+        assertFalse(ready.texts.joinToString("").contains("生成中"))
+    }
+
+    @Test fun combiningMarksAreRetainedAcrossStreamingChunkBoundaries() {
+        val expected = "がくせいです。" + "パンを食べます。".repeat(8) + "𠮷野へ行きます。"
+        verify(Normalizer.normalize(expected, Normalizer.Form.NFD), expected)
+    }
+
+    private fun verify(source: String, expected: String) {
+        for (short in listOf(false, true)) for (size in listOf(1, 2, 3, 7, 31, 32, source.length)) {
+            var consumed = 0
+            var prefix: String? = null
+            val spoken = mutableListOf<String>()
+            fun update(raw: String, final: Boolean) {
+                val text = assistantStreamingSpeechText(raw, final)
+                val chunks = requireNotNull(splitQwenRealtimeStreamingText(text, final, consumed, prefix, shortPhrases = short)) {
+                    "A fence revised spoken prose: size=$size; short=$short; raw=$raw"
+                }
+                spoken += chunks.texts.map { sanitizeAssistantStreamingProseForTts(it, preserveLayout = true) }
+                consumed = chunks.consumedLength
+                prefix = text.trimStart().take(consumed)
+            }
+            var partial = ""
+            for (delta in source.chunked(size)) { partial += delta; update(partial, false) }
+            update(source, true)
+            assertEquals("partition=$size; short=$short; spoken=$spoken", compact(expected), compact(spoken.joinToString("")))
+            val count = spoken.size
+            update(source, true)
+            assertEquals("The final callback must not repeat speech", count, spoken.size)
+        }
+    }
+
+    private fun compact(text: String) = text.filterNot(Char::isWhitespace)
+}

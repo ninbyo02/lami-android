@@ -79,3 +79,15 @@ scripts/logs/
 # Generated/staged native libraries for the trueEngineNpuProbe debug flavor.
 # Recreate via the QAIRT/LiteRT staging scripts; do not commit large .so files.
 app/src/trueEngineNpuProbeDebug/jniLibs/
+
+# Local build products and private development captures
+**/build/
+**/__pycache__/
+*.pyc
+*.hprof
+.codex-attachments/
+*.so.bak*
+
+# Rebuilt Supertonic overlay is regenerated from the pinned source script.
+/app/libs/sherpa-onnx-1.13.6-lami-stream.aar
+/app/libs/sherpa-onnx-1.13.6-lami-stream.build.json

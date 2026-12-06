@@ -1,0 +1,30 @@
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
+@@ -36,7 +36,7 @@
+ extern "C" JNIEXPORT jint JNICALL
+ Java_io_github_ninbyo02_lami_tts_LamiSupertonicStreamingRuntime_version(
+     JNIEnv *, jobject) {
+-  return 3;
++  return 4;
+ }
+ #endif
+ 
+@@ -243,6 +243,18 @@
+ GeneratedAudio OfflineTtsSupertonicImpl::Generate(
+     const std::string &text, const GenerationConfig &config,
+     GeneratedAudioCallback callback) const {
++#if __ANDROID_API__ >= 9
++  const int32_t prepare = config.GetExtraInt("lami_supertonic_npu_prepare", 0);
++  if (prepare != 0) {
++    const auto context_dir = config.GetExtraString("lami_supertonic_npu_dir", "");
++    const auto native_dir = config.GetExtraString("lami_supertonic_npu_native_dir", "");
++    const bool ready = text.empty() && config.sid == 0 && config.num_steps == 5 &&
++        (prepare == 1 || prepare == 2) &&
++        lami_supertonic::Prepare(this, context_dir.c_str(), native_dir.c_str(), prepare == 2);
++    // Return a private status result without invoking a PCM callback.
++    return {{0.f}, ready ? SampleRate() : 0};
++  }
++#endif
+   // Supported extra options in config.extra:
+   //   - "speed" (float): Speech speed factor (default: 1.05)
+   //   - "num_steps" (int): Number of denoising steps.

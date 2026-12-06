@@ -1,0 +1,10 @@
+{
+  "original_sha256": "00ba0e6eccb16815a3a3041fdd2a547dc490602ffab456778db15618bc71af8f",
+  "candidate_sha256": "18747f1aa1e617add5dcdaae0acb601435ed85ca39ecb8311645b4f4a9254a37",
+  "changes": [
+    "Owned tensor metadata, explicit tensor initializer, released metadata before graph restore",
+    "Matching SDK 2.50 headers/runtime/context",
+    "Bounded repetition option; no math or cache algorithm changes"
+  ],
+  "note": "Prior I/O order already matched graph metadata. Original crash cause not established; this is a diagnostic candidate, not a proven fix."
+}

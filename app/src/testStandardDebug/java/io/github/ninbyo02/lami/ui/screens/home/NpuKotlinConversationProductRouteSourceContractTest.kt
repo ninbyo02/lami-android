@@ -29,6 +29,7 @@ class NpuKotlinConversationProductRouteSourceContractTest {
         assertTrue(source.contains("activeConversation.cancelProcess()"))
         assertTrue(source.contains("catch (cancelled: CancellationException)"))
         assertTrue(source.contains("LocalConversationPolicy.conversationConfig(initialTurns)"))
+        assertTrue(source.contains("if (!retainConversation) {\n                    closeConversationLocked(\"turn-context-discarded\", trace)"))
         assertTrue(source.contains("conversationApiUsed = true"))
         assertTrue(source.contains("appTemplateUsed = false"))
         assertFalse(source.contains("renderForNativeAdapter"))
@@ -45,6 +46,7 @@ class NpuKotlinConversationProductRouteSourceContractTest {
         assertTrue(kotlinRouteIndex >= 0)
         assertTrue(chat.contains("if (NpuKotlinConversationProductRoute.enabled)"))
         assertTrue(chat.contains("npu_product_route=KOTLIN_CONVERSATION_API"))
+        assertTrue(chat.contains("retainConversation = replyContext == null"))
         assertTrue(chat.contains("KOTLIN_CONVERSATION_API_FALLBACK_LOCAL"))
         assertFalse(chat.contains("KOTLIN_CONVERSATION_API_FALLBACK_NATIVE"))
         assertTrue(chat.contains("adapter_failure:kotlin_conversation_product_route:"))
@@ -52,7 +54,8 @@ class NpuKotlinConversationProductRouteSourceContractTest {
         assertTrue(chat.contains("STREAM room checkpoint"))
         assertTrue(chat.contains("source=in-memory"))
         assertTrue(chat.contains("LOCAL_STREAMING_ROOM_CHECKPOINT_INTERVAL_MS"))
-        assertTrue(chat.contains("val fullText = streamingResponseTextForRender ?: streamingResponseText"))
+        // Speech consumes the same in-memory response before display batching can delay it.
+        assertTrue(chat.contains("val fullText = streamingResponseText ?: return@LaunchedEffect"))
         assertTrue(chat.contains("npuStandardRouteNativeStreamingUsed"))
         assertTrue(chat.contains("phase8_native_streaming_pending_db"))
     }

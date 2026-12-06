@@ -111,6 +111,7 @@ object Qairt244ModelPathResolver {
     fun cleanupOrphanedCompatibleCopies(
         localModelsDir: File,
         selectedModelPath: String,
+        protectedModelPath: String? = null,
     ): CleanupResult {
         val selectedResolution = resolve(localModelsDir, selectedModelPath)
         if (!selectedResolution.resolved) {
@@ -122,10 +123,14 @@ object Qairt244ModelPathResolver {
         }
 
         val selected = File(requireNotNull(selectedResolution.path)).canonicalFile
+        val protected = protectedModelPath?.let { runCatching { File(it).canonicalFile }.getOrNull() }
         val orphaned = selectedResolution.candidates
             .map(::File)
             .filter { candidate ->
-                runCatching { candidate.canonicalFile != selected }.getOrDefault(false)
+                runCatching {
+                    val canonical = candidate.canonicalFile
+                    canonical != selected && canonical != protected
+                }.getOrDefault(false)
             }
         val deleted = mutableListOf<String>()
         val failed = mutableListOf<String>()

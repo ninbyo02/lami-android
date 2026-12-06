@@ -1,0 +1,42 @@
+{
+  "format": "LUD2",
+  "source": "UniDic Kana Accent 2.1.2 via Kuromoji0.9.0",
+  "source_rows": 756463,
+  "source_sha256": "3ddcbb73db2cf8255e694ea146856353f18fc1d9460a6c49bfd1027560e468a9",
+  "source_artifacts": [
+    {
+      "file": "kuromoji-unidic-kanaaccent-0.9.0.jar",
+      "URL": "https://repo.maven.apache.org/maven2/com/atilika/kuromoji/kuromoji-unidic-kanaaccent/0.9.0/kuromoji-unidic-kanaaccent-0.9.0.jar",
+      "bytes": 48938705,
+      "sha256": "3fa196f1593c2b8d974743e07d2239e06b3aa5a250204be3c1cc0b35bec32c70",
+      "verified_official_sha1": true
+    },
+    {
+      "file": "kuromoji-unidic-kanaaccent-0.9.0-sources.jar",
+      "URL": "https://repo.maven.apache.org/maven2/com/atilika/kuromoji/kuromoji-unidic-kanaaccent/0.9.0/kuromoji-unidic-kanaaccent-0.9.0-sources.jar",
+      "bytes": 9481,
+      "sha256": "daa1bf123f366c9a616a60ae964752e9e0509244a8b0ad800cd04ddd91c2f6fa",
+      "verified_official_sha1": true
+    },
+    {
+      "file": "kuromoji-unidic-kanaaccent-0.9.0.pom",
+      "URL": "https://repo.maven.apache.org/maven2/com/atilika/kuromoji/kuromoji-unidic-kanaaccent/0.9.0/kuromoji-unidic-kanaaccent-0.9.0.pom",
+      "bytes": 7681,
+      "sha256": "1be3ea0aaf171df5390a90dc0fe3ded35e1682954c3c2c7a4dcf7d60d700e485",
+      "verified_official_sha1": true
+    }
+  ],
+  "entries": 327819,
+  "ambiguous_surfaces_excluded": 15707,
+  "uncompressed_bytes": 16496529,
+  "compressed_bytes": 3459070,
+  "sha256": "ab9845bcca9bf3be42256f337eadcc7354cbaf4e2ee4629ca27a3d5b8eadf940",
+  "fields": [
+    "exact_written_form",
+    "pronunciation",
+    "model_spelling",
+    "accent_types"
+  ],
+  "license": "UniDic modified BSD; Kuromoji Apache2.0",
+  "policy": "Unambiguous exact forms only; contextual token boundaries use existing IPADIC. Unknown/ambiguous/proper names and numeric compounds stay in original script."
+}

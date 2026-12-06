@@ -1,0 +1,544 @@
+package io.github.ninbyo02.lami.geniex
+
+import android.app.Service
+import android.content.ComponentCallbacks2
+import android.content.Intent
+import android.os.Build
+import android.os.Process
+import android.os.RemoteException
+import android.util.Log
+import com.geniex.sdk.GenieXSdk
+import com.geniex.sdk.LlmWrapper
+import com.geniex.sdk.bean.ChatMessage
+import com.geniex.sdk.bean.ChatTemplateGrammar
+import com.geniex.sdk.bean.GenerationConfig
+import com.geniex.sdk.bean.LlmCreateInput
+import com.geniex.sdk.bean.ModelConfig
+import com.geniex.sdk.bean.SamplerConfig
+import com.geniex.sdk.bean.VlmChatMessage
+import com.geniex.sdk.bean.VlmContent
+import com.geniex.sdk.bean.VlmCreateInput
+import io.github.ninbyo02.lami.util.LocalChatVideoPreparer
+import java.io.Closeable
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Bound only by LAMI. Native faults here leave the chat process running. */
+class GenieXService : Service() {
+    private data class ModelFile(val file: File, val bytes: Long = file.length(), val modified: Long = file.lastModified())
+    private data class ResidentKey(val ownerId: Long, val model: ModelFile, val projector: ModelFile?)
+    private data class PrepareRequest(val ownerId: Long, val modelPath: String, val projectorPath: String)
+    private data class Preparation(val request: PrepareRequest, val job: Job)
+    private data class ResidentSession(
+        val serviceToken: Any,
+        val key: ResidentKey,
+        val session: Closeable,
+        val requestId: Long,
+        val needsReset: Boolean,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceToken = Any()
+    private var activeId: Long? = null
+    private var activeResidentOwner = 0L
+    private var activeResidentText = false
+    private var generation: Job? = null
+    private var preparation: Preparation? = null
+
+    private val binder = object : IGenieXService.Stub() {
+        override fun generate(
+            requestId: Long,
+            modelPath: String,
+            projectorPath: String,
+            compute: String,
+            history: String,
+            residentOwnerId: Long,
+            maxOutputTokens: Int,
+            callback: IGenieXCallback,
+        ) {
+            logGenieXTiming(requestId, "geniex_service_accepted")
+            val matchingPreparation = if (residentOwnerId != 0L && compute == ComputeTarget.NPU.value) {
+                PrepareRequest(residentOwnerId, modelPath, projectorPath)
+            } else null
+            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation) {
+                runInference(requestId, modelPath, projectorPath, compute, history, residentOwnerId, maxOutputTokens, callback)
+            }
+        }
+
+        override fun probeToolCalling(requestId: Long, modelPath: String, compute: String, callback: IGenieXCallback) =
+            startRequest(requestId, compute, callback) {
+                closeResident()
+                val model = requireModel(modelPath, compute)
+                initializeSdk()
+                var engine: LlmWrapper? = null
+                try {
+                    withContext(NonCancellable) {
+                        engine = openLlm(model, compute, modelConfig(model, ComputeTarget.entries.single { it.value == compute }))
+                    }
+                    currentCoroutineContext().ensureActive()
+                    GenieXReply(probeGenieXToolCalling(requireNotNull(engine)).name)
+                } finally {
+                    engine?.close()
+                }
+            }
+
+        override fun cancel(requestId: Long) {
+            scope.launch {
+                if (activeId == requestId) {
+                    cancelPreparation(activeResidentOwner)
+                    generation?.cancel()
+                }
+            }
+        }
+
+        override fun releaseResident(ownerId: Long) {
+            scope.launch {
+                if (activeResidentOwner == ownerId && activeResidentText) {
+                    // Preserve matching preparation and the submitted reply when chat is
+                    // backgrounded. Its independent request binding owns the remaining work.
+                    generation?.join()
+                } else {
+                    cancelPreparation(ownerId)
+                    if (activeResidentOwner == ownerId) generation?.cancel()
+                }
+                releaseIdleResident(ownerId)
+            }
+        }
+
+        override fun prepareResident(ownerId: Long, modelPath: String, projectorPath: String) {
+            val request = PrepareRequest(ownerId, modelPath, projectorPath)
+            scope.launch {
+                if (ownerId == 0L || generation?.isCompleted == false || preparation?.request == request) return@launch
+                cancelPreparation()
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        withContext(Dispatchers.IO) { nativeMutex.withLock { prepareSession(request) } }
+                    } catch (cancelled: CancellationException) {
+                        logGenieXTiming(request.ownerId, "geniex_session_prepare_cancelled")
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        logGenieXTiming(request.ownerId, "geniex_session_prepare_failed")
+                        Log.w(TAG, "GenieX model preparation failed", failure)
+                    } catch (failure: LinkageError) {
+                        logGenieXTiming(request.ownerId, "geniex_session_prepare_failed")
+                        Log.w(TAG, "GenieX model preparation could not load native libraries", failure)
+                    } finally {
+                        if (preparation?.request === request) preparation = null
+                    }
+                }
+                preparation = Preparation(request, job)
+                job.start()
+            }
+        }
+    }
+
+    private fun startRequest(
+        requestId: Long,
+        compute: String,
+        callback: IGenieXCallback,
+        residentOwnerId: Long = 0L,
+        matchingPreparation: PrepareRequest? = null,
+        run: suspend () -> GenieXReply,
+    ) {
+        scope.launch {
+            if (generation?.isCompleted == false) {
+                notifyFailure(callback, "前回の GenieX 推論を終了しています")
+                return@launch
+            }
+            val preparing = preparation?.takeIf { it.request == matchingPreparation }
+            if (preparing == null) cancelPreparation()
+            activeId = requestId
+            activeResidentOwner = residentOwnerId
+            activeResidentText = residentOwnerId != 0L && matchingPreparation?.projectorPath == ""
+            generation = scope.launch {
+                var delivered = false
+                try {
+                    preparing?.job?.join()
+                    val answer = withContext(Dispatchers.IO) { nativeMutex.withLock { run() } }
+                    callback.onFinished(answer.text, answer.completion?.finishReason.orEmpty(),
+                        answer.completion?.inputTokens ?: -1L, answer.completion?.outputTokens ?: -1L)
+                    delivered = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.e(TAG, "GenieX inference failed on $compute", failure)
+                    notifyFailure(callback, failure.localizedMessage?.take(240) ?: "GenieX 推論に失敗しました")
+                } catch (failure: LinkageError) {
+                    Log.e(TAG, "GenieX native libraries could not load", failure)
+                    notifyFailure(callback, "端末で GenieX の推論ライブラリを読み込めません")
+                } finally {
+                    if (!delivered && residentOwnerId != 0L) {
+                        withContext(NonCancellable) { releaseIdleResident(residentOwnerId) }
+                    }
+                    activeId = null
+                    activeResidentOwner = 0L
+                    activeResidentText = false
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent) = binder
+
+    override fun onUnbind(intent: Intent): Boolean {
+        cancelPreparation()
+        generation?.cancel()
+        return false
+    }
+
+    override fun onDestroy() {
+        cancelPreparation()
+        scope.cancel()
+        CoroutineScope(Dispatchers.IO).launch { releaseIdleResident() }
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            cancelPreparation()
+            scope.launch { releaseIdleResident() }
+        }
+    }
+
+    private fun cancelPreparation(ownerId: Long? = null) {
+        val active = preparation ?: return
+        if (ownerId != null && active.request.ownerId != ownerId) return
+        preparation = null
+        active.job.cancel()
+    }
+
+    private suspend fun releaseIdleResident(ownerId: Long? = null) = withContext(Dispatchers.IO) {
+        nativeMutex.withLock {
+            val resident = residentSession
+            if (resident != null && resident.serviceToken === serviceToken && (ownerId == null || resident.key.ownerId == ownerId)) {
+                closeResident()
+            }
+        }
+    }
+
+    // Call with nativeMutex held and detach before closing, including after native errors.
+    private fun closeResident() {
+        val resident = residentSession ?: return
+        residentSession = null
+        resident.session.close()
+        logGenieXTiming(resident.requestId, "geniex_session_released")
+    }
+
+    // The native lock protects both the session and ownership during idle eviction.
+    private fun retainResident(key: ResidentKey, session: Closeable, requestId: Long, needsReset: Boolean) {
+        val resident = ResidentSession(serviceToken, key, session, requestId, needsReset)
+        residentSession = resident
+        scope.launch {
+            delay(if (key.projector == null) TEXT_RESIDENT_IDLE_TIMEOUT_MS else RESIDENT_IDLE_TIMEOUT_MS)
+            withContext(Dispatchers.IO) {
+                nativeMutex.withLock {
+                    if (residentSession === resident) closeResident()
+                }
+            }
+        }
+    }
+
+    private fun notifyFailure(callback: IGenieXCallback, message: String) {
+        try {
+            callback.onError(message)
+        } catch (disconnected: RemoteException) {
+            Log.d(TAG, "Chat disconnected", disconnected)
+        }
+    }
+
+    private fun appFile(path: String, directory: String): File {
+        val root = filesDir.resolve(directory).canonicalFile
+        val file = File(path).canonicalFile
+        require(file.toPath().startsWith(root.toPath()) && file.isFile && file.canRead()) {
+            "登録したファイルを読み込めません。ファイルを選び直してください"
+        }
+        return file
+    }
+
+    private fun requireModel(modelPath: String, compute: String): File {
+        check(Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")) {
+            "この端末では GenieX を使用できません"
+        }
+        val target = ComputeTarget.entries.single { it.value == compute }
+        require(target != ComputeTarget.NPU || isSnapdragon()) {
+            "GenieX の NPU 推論には対応する Snapdragon 端末が必要です"
+        }
+        val model = appFile(modelPath, "local_models/geniex")
+        GgufModelPolicy.requireUsableModel(model, target)
+        return model
+    }
+
+    private fun inspectProjector(model: File, projector: File): GgufProjectorCapabilities {
+        require(projector.isGenieXProjectorFor(model)) {
+            "モデル本体と mmproj の組み合わせが一致しません"
+        }
+        return requireNotNull(GgufModelPolicy.inspectProjector(projector)) {
+            "登録した mmproj を読み込めません。ファイルを選び直してください"
+        }.also { GgufModelPolicy.requireCompatibleProjector(model, it) }
+    }
+
+    private fun initializeSdk() {
+        val sdk = GenieXSdk.getInstance()
+        var initError: String? = null
+        sdk.init(applicationContext, object : GenieXSdk.InitCallback {
+            override fun onSuccess() = Unit
+            override fun onFailure(reason: String) { initError = reason }
+        })
+        check(initError == null) { "GenieX の初期化に失敗しました ($initError)" }
+    }
+
+    private fun usesLimitedGpuOffload(model: File, target: ComputeTarget): Boolean =
+        target == ComputeTarget.GPU && model.length() >= LARGE_GPU_GGUF_BYTES
+
+    private fun modelConfig(model: File, target: ComputeTarget): ModelConfig {
+        // Full OpenCL offload can terminate the process while loading large weights on Android.
+        val limitedGpuOffload = usesLimitedGpuOffload(model, target)
+        return ModelConfig(
+            nCtx = 4096, nThreads = 4, nThreadsBatch = 4, nBatch = 512,
+            nUBatch = if (limitedGpuOffload) 64 else 256,
+            nGpuLayers = if (limitedGpuOffload) 4 else -1,
+        )
+    }
+
+    private suspend fun openLlm(model: File, compute: String, config: ModelConfig): LlmWrapper =
+        LlmWrapper.builder().llmCreateInput(
+            LlmCreateInput(model_path = model.path, config = config, runtime_id = "llama_cpp", compute_unit = compute),
+        ).build().getOrThrow()
+
+    private fun openVision(model: File, projector: File, target: ComputeTarget): GenieXVlmSession =
+        GenieXVlmSession(
+            VlmCreateInput(
+                model_path = model.path, mmproj_path = projector.path,
+                config = modelConfig(model, target), runtime_id = "llama_cpp", compute_unit = target.value,
+                // Leave OpenCL memory for the language model when it only partly fits.
+                vit_device_id = "CPU".takeIf { usesLimitedGpuOffload(model, target) },
+            ),
+        )
+
+    // Called with nativeMutex held. A cancellation during open still owns the session until it can be closed.
+    private suspend fun prepareSession(request: PrepareRequest) {
+        val target = ComputeTarget.NPU
+        val model = requireModel(request.modelPath, target.value)
+        val projector = request.projectorPath.takeIf(String::isNotBlank)?.let { appFile(it, "local_models/geniex") }
+        if (projector != null) require(inspectProjector(model, projector).supportsImage) { "登録した mmproj は画像入力に対応していません" }
+        val key = ResidentKey(request.ownerId, ModelFile(model), projector?.let(::ModelFile))
+        val retained = residentSession
+        if (retained != null && retained.serviceToken === serviceToken && retained.key == key) return
+        currentCoroutineContext().ensureActive()
+        closeResident()
+        logGenieXTiming(request.ownerId, "geniex_session_prepare_start")
+        initializeSdk()
+        var session: Closeable? = null
+        try {
+            withContext(NonCancellable) {
+                session = if (projector == null) openLlm(model, target.value, modelConfig(model, target))
+                    else openVision(model, projector, target)
+            }
+            currentCoroutineContext().ensureActive()
+            val opened = checkNotNull(session)
+            if (opened is GenieXVlmSession) check(opened.capabilities.supportsVision) { "このモデルと mmproj では画像入力を初期化できません" }
+            currentCoroutineContext().ensureActive()
+            retainResident(key, opened, request.ownerId, needsReset = false)
+            session = null
+            logGenieXTiming(request.ownerId, if (projector == null) "geniex_text_session_prepared" else "geniex_session_prepared")
+        } finally {
+            session?.close()
+        }
+    }
+
+    private suspend fun runInference(
+        requestId: Long,
+        modelPath: String,
+        projectorPath: String,
+        compute: String,
+        history: String,
+        residentOwnerId: Long,
+        maxOutputTokens: Int,
+        callback: IGenieXCallback,
+    ): GenieXReply {
+        require(maxOutputTokens in 1..GENIEX_CHAT_MAX_OUTPUT_TOKENS)
+        logGenieXTiming(requestId, "geniex_service_start")
+        val model = requireModel(modelPath, compute)
+        val target = ComputeTarget.entries.single { it.value == compute }
+        val turns = decodeGenieXTurns(history)
+        require(turns.isNotEmpty() && turns.last().role == "user")
+        val imagePaths = turns.flatMap { it.orderedImagePaths }
+        val imageCount = imagePaths.size
+        val audioCount = turns.count { it.audioPath != null }
+        require(imageCount <= MAX_IMAGE_INPUTS && audioCount <= 1) {
+            "GenieX には画像を${MAX_IMAGE_INPUTS}件、音声を1件まで送れます"
+        }
+        val hasMedia = imageCount > 0 || audioCount > 0
+        val projector = projectorPath.takeIf { hasMedia && it.isNotBlank() }
+            ?.let { appFile(it, "local_models/geniex") }
+        val capabilities = projector?.let { inspectProjector(model, it) }
+        require(imageCount == 0 || capabilities?.supportsImage == true) { "登録した mmproj は画像入力に対応していません" }
+        require(audioCount == 0 || capabilities?.supportsAudio == true) { "登録した mmproj は音声入力に対応していません" }
+        val residentKey = if (residentOwnerId != 0L && target == ComputeTarget.NPU &&
+            (!hasMedia || projector != null && imageCount > 0 && audioCount == 0)
+        ) ResidentKey(residentOwnerId, ModelFile(model), projector?.let(::ModelFile)) else null
+        imagePaths.forEach { appFile(it, "chat_attachments") }
+        turns.forEach { turn ->
+            turn.audioPath?.let { appFile(it, "chat_attachments") }
+        }
+        currentCoroutineContext().ensureActive()
+        logGenieXTiming(requestId, "geniex_inputs_ready")
+        initializeSdk()
+        logGenieXTiming(requestId, "geniex_sdk_ready")
+
+        val requestContext = currentCoroutineContext()
+        var wrapper: Closeable? = null
+        try {
+            // Keep ownership even if the caller stops during native model creation.
+            withContext(NonCancellable) {
+                val retained = residentSession
+                if (retained != null && retained.serviceToken === serviceToken && retained.key == residentKey) {
+                    residentSession = null
+                    wrapper = retained.session
+                    if (!retained.needsReset) {
+                        logGenieXTiming(requestId, "geniex_session_prepared_used")
+                    } else {
+                        logGenieXTiming(requestId, "geniex_session_reset_start")
+                        val failure = runCatching {
+                            when (val session = retained.session) {
+                                is LlmWrapper -> check(session.reset() == 0) { "GenieX text reset failed" }
+                                is GenieXVlmSession -> session.reset()
+                                else -> error("Unknown resident GenieX session")
+                            }
+                        }.exceptionOrNull()
+                        if (failure == null) {
+                            logGenieXTiming(requestId, "geniex_session_reused")
+                        } else {
+                            if (failure is CancellationException || (failure !is RuntimeException && failure !is LinkageError)) {
+                                throw failure
+                            }
+                            wrapper = null
+                            retained.session.close()
+                            logGenieXTiming(requestId, "geniex_session_reset_failed")
+                        }
+                    }
+                }
+                if (wrapper == null) {
+                    requestContext.ensureActive()
+                    closeResident()
+                    logGenieXTiming(requestId, "geniex_session_open_start")
+                    wrapper = if (projector == null) {
+                        openLlm(model, compute, modelConfig(model, target))
+                    } else {
+                        openVision(model, projector, target)
+                    }
+                    logGenieXTiming(requestId, "geniex_session_open_end")
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val output = StringBuilder()
+            val maxTokens = maxOutputTokens
+            var firstToken = true
+            val emit: suspend (String) -> Unit = { text ->
+                if (firstToken) {
+                    firstToken = false
+                    logGenieXTiming(requestId, "geniex_first_token")
+                }
+                output.append(text)
+                callback.onToken(text)
+            }
+            val profile = when (val engine = checkNotNull(wrapper)) {
+                is LlmWrapper -> {
+                    val template = engine.applyChatTemplate(
+                        turns.map { ChatMessage(role = it.role, content = it.text) }.toTypedArray(), null, false,
+                    ).getOrThrow()
+                    logGenieXTiming(requestId, "geniex_prompt_ready")
+                    consumeGenieXStream(
+                        stream = engine.generateStreamFlow(template.formattedText, config = generationConfig(maxTokens, template.chatTemplateGrammar)),
+                        maxTokens = maxTokens,
+                        stopStream = { engine.stopStream().getOrThrow() },
+                        onToken = emit,
+                    )
+                }
+                is GenieXVlmSession -> {
+                    if (imageCount > 0 || audioCount > 0) {
+                        val actual = engine.capabilities
+                        check(imageCount == 0 || actual.supportsVision) { "このモデルと mmproj では画像入力を初期化できません" }
+                        check(audioCount == 0 || actual.supportsAudio) { "このモデルと mmproj では音声入力を初期化できません" }
+                    }
+                    val messages = turns.map { it.toVlmMessage() }.toTypedArray()
+                    val template = engine.applyChatTemplate(messages)
+                    logGenieXTiming(requestId, "geniex_media_mapping_start")
+                    val config = engine.injectMediaPathsToConfig(messages, generationConfig(maxTokens, template.chatTemplateGrammar))
+                    check(config.imagePaths.orEmpty().toList() == imagePaths && config.audioCount == audioCount) {
+                        "GenieX が添付ファイルを読み込めませんでした"
+                    }
+                    logGenieXTiming(requestId, "geniex_media_ready")
+                    consumeGenieXStream(
+                        stream = engine.generateStreamFlow(template.formattedText, config = config),
+                        maxTokens = maxTokens,
+                        stopStream = { engine.stopStream() },
+                        onToken = emit,
+                    )
+                }
+                else -> error("Unknown GenieX session")
+            }
+            val completion = genieXCompletion(profile?.stopReason, profile?.promptTokens, profile?.generatedTokens, maxTokens)
+            Log.i(TAG, "Generation finished: reason=${completion.finishReason} input_tokens=${completion.inputTokens} " +
+                "output_tokens=${completion.outputTokens} output_limit=$maxTokens")
+            logGenieXTiming(requestId, "geniex_generation_done")
+            val reply = output.toString().trim()
+            check(reply.isNotBlank()) { "GenieX の応答が空でした" }
+            currentCoroutineContext().ensureActive()
+            val session = wrapper
+            if (residentKey != null && session != null) {
+                retainResident(residentKey, session, requestId, needsReset = true)
+                wrapper = null
+                logGenieXTiming(requestId, "geniex_session_retained")
+            }
+            return GenieXReply(reply, completion)
+        } finally {
+            wrapper?.close()
+        }
+    }
+
+    private fun GenieXTurn.toVlmMessage() = VlmChatMessage(role = role, contents = buildList {
+        // Gemma 4's tested template places the image before text and audio after it.
+        orderedImagePaths.forEach { add(VlmContent(type = "image", text = it)) }
+        add(VlmContent(type = "text", text = text))
+        audioPath?.let { add(VlmContent(type = "audio", text = it)) }
+    })
+
+    private fun generationConfig(maxTokens: Int, grammar: ChatTemplateGrammar?) = GenerationConfig(
+        maxTokens = maxTokens,
+        samplerConfig = SamplerConfig(
+            temperature = 0.1f, topK = 50, repetitionPenalty = 1.1f, chatTemplateGrammar = grammar,
+        ),
+    )
+
+    private companion object {
+        const val TAG = "LamiGenieX"
+        const val MAX_IMAGE_INPUTS = LocalChatVideoPreparer.MAX_FRAMES
+        const val LARGE_GPU_GGUF_BYTES = 4L * 1024 * 1024 * 1024
+        const val RESIDENT_IDLE_TIMEOUT_MS = 40_000L
+        const val TEXT_RESIDENT_IDLE_TIMEOUT_MS = 120_000L
+        // A new bind can arrive while the previous service instance closes JNI.
+        val nativeMutex = Mutex()
+        private var residentSession: ResidentSession? = null
+    }
+}
+
+internal fun isSnapdragon(): Boolean =
+    Build.SOC_MANUFACTURER.equals("Qualcomm", ignoreCase = true) ||
+        Build.SOC_MODEL.startsWith("SM", ignoreCase = true)

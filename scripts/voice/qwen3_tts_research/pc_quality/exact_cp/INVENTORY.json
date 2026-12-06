@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 3994,
+      "sha256": "a070ad545076329280b3facaf71e4666a3bdf186bebba7f8720be2db2df40be1"
+    },
+    {
+      "path": "benchmark.py",
+      "bytes": 7504,
+      "sha256": "7538015c0e6412c73bfe982b485a07db23e64d755abb9b0e2cf1c9e8e7490960"
+    },
+    {
+      "path": "evidence.json",
+      "bytes": 25412,
+      "sha256": "1451fc22d08aee5fb900ec7868c10edffe12cefa03ead3661ce75e1d109a022d"
+    },
+    {
+      "path": "fixed_books.py",
+      "bytes": 4343,
+      "sha256": "0b32bf7b13261ae779f2d0de93e60843d46e814ed7b30d3515463b3ed6879025"
+    }
+  ]
+}

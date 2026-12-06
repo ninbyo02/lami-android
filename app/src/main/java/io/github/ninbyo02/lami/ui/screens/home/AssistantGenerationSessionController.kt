@@ -28,6 +28,12 @@ internal class AssistantGenerationSessionController {
     fun complete(messageId: Int): AssistantGenerationSession? =
         session?.complete(messageId)?.also { session = it }
 
+    /** Native completion can release the streaming UI before later delivery/cleanup callbacks. */
+    fun messageIdForFinalization(chatId: Int, streamingMessageId: Int?): Int? =
+        streamingMessageId ?: session?.takeIf {
+            it.chatId == chatId && it.streamingOwner == AssistantGenerationSession.StreamingOwner.NPU_NATIVE
+        }?.messageId
+
     fun cancel(): AssistantGenerationSession? =
         session?.cancel()?.also { session = it }
 

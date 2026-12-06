@@ -3,8 +3,29 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application android:extractNativeLibs="true">
+        <activity
+            android:name=".tts.LamiQwenForegroundBenchmarkActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <service
+            android:name=".laya.LayaDecisionService"
+            android:exported="false"
+            android:process=":laya_htp" />
+        <service
+            android:name=".tts.LamiQwenBenchmarkTtsService"
+            android:enabled="false"
+            android:exported="true"
+            android:label="LAMI Qwen3-TTS benchmark">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
         <service
             android:name="io.github.ninbyo02.lami.gpu.LiteRtLmGpuBenchmarkService"
             android:exported="true"

@@ -1,0 +1,111 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.geniex.decodeGenieXTurns
+import io.github.ninbyo02.lami.geniex.toRequestJson
+import java.io.File
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GenieXChatInputTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun followUpRetainsTheMostRecentImageAndAudio() {
+        val image = temp.newFile("image.jpg")
+        val audio = temp.newFile("audio.wav")
+        val current = GenieXTurn("user", "What did it say?")
+        val previous = mediaMessage(image, audio)
+        val result = buildGenieXConversation(listOf(previous, reply), current, imageSupported = true, audioSupported = true)
+        assertEquals(image.absolutePath, result.first().imagePath)
+        assertEquals(audio.absolutePath, result.first().audioPath)
+        assertEquals(current, result.last())
+    }
+
+    @Test
+    fun recordedVideoIsNeverReplayedAsAnImage() {
+        val video = temp.newFile("recording.mp4")
+        val image = temp.newFile("image.jpg")
+        val current = GenieXTurn("user", "Continue")
+        val result = buildGenieXConversation(
+            listOf(mediaMessage(video, image), reply),
+            current,
+            imageSupported = true,
+            audioSupported = false,
+        )
+        assertEquals(image.absolutePath, result.first().imagePath)
+    }
+
+    @Test
+    fun newAttachmentAndTextOnlyModelsDoNotResendOlderMedia() {
+        val image = temp.newFile("image.jpg")
+        val audio = temp.newFile("audio.mp3")
+        val history = listOf(mediaMessage(image, audio), reply)
+        val newImage = GenieXTurn("user", "Describe this", imagePath = image.absolutePath)
+        val followUp = GenieXTurn("user", "Continue")
+        for (turn in listOf(
+            buildGenieXConversation(history, newImage, imageSupported = true, audioSupported = true).first(),
+            buildGenieXConversation(history, followUp, imageSupported = false, audioSupported = false).first(),
+        )) {
+            assertNull(turn.imagePath)
+            assertNull(turn.audioPath)
+        }
+    }
+
+    @Test
+    fun videoFramesStayInOrderInOneUserTurnAndSuppressOlderMedia() {
+        val oldImage = temp.newFile("old.jpg")
+        val oldAudio = temp.newFile("old.wav")
+        val framePaths = listOf("/frames/02.jpg", "/frames/01.jpg", "/frames/03.jpg")
+        val current = GenieXTurn("user", "Describe this video", imagePaths = framePaths)
+
+        val turns = buildGenieXConversation(
+            listOf(mediaMessage(oldImage, oldAudio)), current,
+            imageSupported = true, audioSupported = true,
+        )
+
+        val restored = decodeGenieXTurns(turns.toRequestJson()).single()
+        assertEquals("Describe the attachments\n\nDescribe this video", restored.text)
+        assertEquals(framePaths, restored.orderedImagePaths)
+        assertNull(restored.imagePath)
+        assertNull(restored.audioPath)
+    }
+
+    @Test
+    fun legacySingleImageAndAudioPayloadKeepsTheSameFields() {
+        val legacy = """[{"role":"user","text":"Describe this","image":"/image.jpg","audio":"/audio.wav"}]"""
+        val turn = decodeGenieXTurns(legacy).single()
+
+        assertEquals(listOf("/image.jpg"), turn.orderedImagePaths)
+        assertEquals("/audio.wav", turn.audioPath)
+        val encoded = JSONArray(listOf(turn).toRequestJson()).getJSONObject(0)
+        assertEquals("/image.jpg", encoded.getString("image"))
+        assertEquals("/audio.wav", encoded.getString("audio"))
+        assertNull(encoded.optJSONArray("images"))
+    }
+
+    @Test
+    fun aStoppedReplyStillProducesAlternatingRoles() {
+        val previous = Message(chatId = 1, message = "First prompt", isSendbyMe = true)
+        val current = GenieXTurn("user", "Second prompt")
+        val turns = buildGenieXConversation(listOf(previous), current, imageSupported = false, audioSupported = false)
+        assertEquals(listOf(GenieXTurn("user", "First prompt\n\nSecond prompt")), turns)
+    }
+
+    private val reply = Message(chatId = 1, message = "My answer", isSendbyMe = false)
+
+    private fun mediaMessage(vararg files: File) = Message(
+        chatId = 1, message = "Describe the attachments", isSendbyMe = true,
+        attachmentUriStringsJson = JSONArray(files.map { it.toURI().toString() }).toString(),
+    )
+}

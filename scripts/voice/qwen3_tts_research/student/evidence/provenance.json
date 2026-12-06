@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "teacher": "/home/sato/project/lami-android-voice-dataset/releases/lami-cute-0.6b-partial-v1-rc1/model",
+  "teacher_model_sha256": "c569a8502034a7aa1c4524f83bd9f0923378a3347e325bccc87ec43f2a4744b9",
+  "teacher_config_sha256": "9309a5ec37dd3c02788d3934b40bb496a6f2f1364ecfce372d412912b300ab57",
+  "teacher_generation_config_sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa",
+  "teacher_model_card_license": "apache-2.0",
+  "speaker": "lami_cute",
+  "corpus_sha256": "59498708a2b3272c2190c7c5d6ca8ad842592ba5befddbfe6ac8ec83b4281888",
+  "corpus_source": "40 task-authored public synthetic Japanese phrases, no user conversation; fixed24train8dev8test",
+  "excluded_quality_goldens": [
+    "preview",
+    "ack",
+    "walk"
+  ],
+  "collection_torch": "2.8.0+rocm7.1.0.git7a520360",
+  "teacher_precision": "fp32",
+  "gpu": "AMD Radeon AI PRO R9700",
+  "sampling": {
+    "seed_per_utterance": "corpus.json",
+    "top_k": 50,
+    "top_p": 1.0,
+    "temperature": 0.9,
+    "repetition_penalty": 1.05,
+    "subtalker_dosample": true,
+    "max_new_tokens": 128
+  },
+  "termination": "Originalcollection records framecount<128 but no directEOSflag; explicittermination addedfutureclosedloop eval",
+  "scope": "Development prototype only. No model uploaded, published or deployed."
+}

@@ -38,4 +38,5 @@ data class Message(
     val errorCode: String? = null,
     @ColumnInfo(defaultValue = "0")
     val updatedAtEpochMs: Long = createdAtEpochMs,
+    val localWeatherMemory: String? = null,
 )

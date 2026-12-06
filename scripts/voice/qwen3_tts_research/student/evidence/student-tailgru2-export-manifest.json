@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "kind": "experimental hybrid conditional TailGRU",
+  "keep_original_codebooks": 2,
+  "width": 256,
+  "tail_steps": 14,
+  "parameters": 8614208,
+  "checkpoint_sha256": "1fa63e1e02f07e36da357b37afa8e0433cf1c43e58756de6596f93f1510c25d2",
+  "init_inputs": [
+    [
+      1,
+      1024
+    ],
+    [
+      1,
+      1024
+    ],
+    [
+      1,
+      1024
+    ]
+  ],
+  "init_output": [
+    1,
+    256
+  ],
+  "step_inputs": [
+    [
+      1,
+      256
+    ],
+    [
+      1,
+      1024
+    ]
+  ],
+  "step_outputs_in_order": [
+    [
+      1,
+      2048
+    ],
+    [
+      1,
+      256
+    ]
+  ],
+  "artifacts": [
+    {
+      "name": "init",
+      "file": "init.pte",
+      "bytes": 3175168,
+      "sha256": "491b16e8d505fb19ff09bdbca2111e045a9755b6d73cf6444e3fb7aecebf41f1"
+    },
+    {
+      "name": "step-0",
+      "file": "step-0.pte",
+      "bytes": 3922048,
+      "sha256": "04af45a2d5523188cc85f26141d0f77c9a1bfd5df07a1f1074db775b4e040974"
+    },
+    {
+      "name": "step-1",
+      "file": "step-1.pte",
+      "bytes": 3922048,
+      "sha256": "8420a4d388d23aa5d512e2804e23145683e5c45b015b09a5a44d919f2d409ee3"
+    },
+    {
+      "name": "step-2",
+      "file": "step-2.pte",
+      "bytes": 3922048,
+      "sha256": "247416a39e107f1302485ed52fe872133ce0094d75b318aab4ef94b66222bba3"
+    },
+    {
+      "name": "step-3",
+      "file": "step-3.pte",
+      "bytes": 3922048,
+      "sha256": "e9ebc0e43a14194835fbe01b1e00ad2845c462a3ff4613293f5f1245c6cbaf7c"
+    },
+    {
+      "name": "step-4",
+      "file": "step-4.pte",
+      "bytes": 3922048,
+      "sha256": "04d63f6b3f1af1e07c3f2e310af2af9429d028728dca0d1978d6de094e2293c9"
+    },
+    {
+      "name": "step-5",
+      "file": "step-5.pte",
+      "bytes": 3922048,
+      "sha256": "3870f907963a2a50f020e807ea0c1efc9d6c8a25fc243fe67f29c06483b7b06d"
+    },
+    {
+      "name": "step-6",
+      "file": "step-6.pte",
+      "bytes": 3922048,
+      "sha256": "62462472e7866bdff099b99c07a46b594e5a362c7347caf27c396f9c5fbf5622"
+    },
+    {
+      "name": "step-7",
+      "file": "step-7.pte",
+      "bytes": 3922048,
+      "sha256": "3f8a9746d34b8d0752050d705439756e26106eddda1306d3b0f1a833d94b6f70"
+    },
+    {
+      "name": "step-8",
+      "file": "step-8.pte",
+      "bytes": 3922048,
+      "sha256": "c843ede33d2a2a614ba0bc9524051090c222a493e84a644116d3fc0e420919d8"
+    },
+    {
+      "name": "step-9",
+      "file": "step-9.pte",
+      "bytes": 3922048,
+      "sha256": "c0b2d41efedb8e5e872b4c179dbd9ac410a2eabad5ae7ecac681a9ffe0bf690b"
+    },
+    {
+      "name": "step-10",
+      "file": "step-10.pte",
+      "bytes": 3922048,
+      "sha256": "2d873440be0e6cf1577c30a2bd752709a28ca036e988b872e762ef89fcf20352"
+    },
+    {
+      "name": "step-11",
+      "file": "step-11.pte",
+      "bytes": 3922048,
+      "sha256": "47484d7faf008a60db42fd97122d941bf0fa95a79d5dcd255661960ec1651964"
+    },
+    {
+      "name": "step-12",
+      "file": "step-12.pte",
+      "bytes": 3922048,
+      "sha256": "00e6f13c82bade457a5a55346e10f5e8b01fc4136db2930ff48417c644071d70"
+    },
+    {
+      "name": "step-13",
+      "file": "step-13.pte",
+      "bytes": 3922048,
+      "sha256": "30f1ef0aa58573bacde04e987c24aadc8e5475d5bacff41e3bf4f7269d6b6cac"
+    }
+  ],
+  "total_pte_bytes": 58083840,
+  "fixture_rows": 16,
+  "fixture_shapes": {
+    "fixture-inputs.f32": [
+      16,
+      3,
+      1024
+    ],
+    "fixture-embeddings.f32": [
+      16,
+      14,
+      1024
+    ],
+    "fixture-reference-logits.f32": [
+      16,
+      14,
+      2048
+    ],
+    "fixture-reference-states.f32": [
+      16,
+      15,
+      256
+    ]
+  },
+  "max_abs_logit_error": 4.76837158203125e-06,
+  "max_abs_state_error": 6.3478946685791016e-06,
+  "all_argmax_equal": true,
+  "cpu_host_complete_frame_ms": {
+    "median": 1.2566549994517118,
+    "p95": 1.6843819757923484
+  },
+  "scope": "Sequential student-state feedback with teacher previous-code embeddings; numerical parity only, not free-running audio quality or phone performance",
+  "torch": "2.14.0+cu130"
+}

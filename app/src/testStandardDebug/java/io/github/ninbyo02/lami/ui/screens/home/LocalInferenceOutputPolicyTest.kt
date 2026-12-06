@@ -9,6 +9,29 @@ import org.junit.Test
 
 class LocalInferenceOutputPolicyTest {
     @Test
+    fun `image or audio failure never starts text fallback or returns canned greeting`() {
+        listOf(mixedLanguageFailureResult(), questionEchoFailureResult()).forEach { result ->
+            val imageDecision = LocalInferenceOutputPolicy.evaluateNpu("こんにちは", result, false, hasImageInput = true)
+            val audioDecision = LocalInferenceOutputPolicy.evaluateNpu("こんにちは", result, false, hasAudioInput = true)
+            assertEquals(NpuImageInputPolicy.FAILURE_MESSAGE, imageDecision.terminalText)
+            assertEquals(NpuImageInputPolicy.AUDIO_FAILURE_MESSAGE, audioDecision.terminalText)
+            listOf(imageDecision, audioDecision).forEach { decision ->
+                assertEquals(LocalInferenceOutputDisposition.REJECT, decision.disposition)
+                assertFalse(decision.shouldRunGenericFallback)
+                assertFalse(decision.shouldFinalizeAsAssistantResponse)
+            }
+        }
+    }
+
+    @Test
+    fun `image cancellation suppresses fallback and terminal text`() {
+        val decision = LocalInferenceOutputPolicy.evaluateNpu("look", questionEchoFailureResult(), true, hasImageInput = true)
+        assertEquals(LocalInferenceOutputDisposition.STOPPED, decision.disposition)
+        assertNull(decision.terminalText)
+        assertFalse(decision.shouldRunGenericFallback)
+    }
+
+    @Test
     fun `successful NPU output is the only accepted display text`() {
         val decision = LocalInferenceOutputPolicy.evaluateNpu(
             userPrompt = "こんにちは",
