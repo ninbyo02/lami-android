@@ -12,7 +12,7 @@ import org.json.JSONObject
 
 /** A loopback-only HTTP fixture using APIs also present on the Android test compile classpath. */
 internal class LocalStreamingChatServer(
-    private val nativeGenerate: ((JSONObject, BufferedWriter) -> Unit)? = null,
+    private val nativeChat: ((JSONObject, BufferedWriter) -> Unit)? = null,
     private val chat: (JSONObject, BufferedWriter) -> Unit,
 ) : Closeable {
     private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -43,9 +43,9 @@ internal class LocalStreamingChatServer(
                         if (headers.startsWith("POST /v1/chat/completions ")) {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
                             chat(JSONObject(body.toString(Charsets.UTF_8)), out)
-                        } else if (headers.startsWith("POST /api/generate ") && nativeGenerate != null) {
+                        } else if (headers.startsWith("POST /api/chat ") && nativeChat != null) {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")
-                            nativeGenerate.invoke(JSONObject(body.toString(Charsets.UTF_8)), out)
+                            nativeChat.invoke(JSONObject(body.toString(Charsets.UTF_8)), out)
                         } else out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                     }
                 }

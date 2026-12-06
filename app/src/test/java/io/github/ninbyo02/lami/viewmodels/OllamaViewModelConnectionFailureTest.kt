@@ -132,12 +132,12 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
-    fun `Ollama Codex toggle routes the same model to the bridge or native generate`() = runTest(dispatcher) {
+    fun `Ollama Codex toggle routes the same model to the bridge or native chat`() = runTest(dispatcher) {
         val nativeRequests = CopyOnWriteArrayList<JSONObject>()
         val codexRequests = CopyOnWriteArrayList<JSONObject>()
-        val source = LocalStreamingChatServer(nativeGenerate = { request, output ->
+        val source = LocalStreamingChatServer(nativeChat = { request, output ->
             nativeRequests += request
-            output.write("{\"model\":\"gpt-oss:20b\",\"response\":\"native reply\",\"done\":true}\n")
+            output.write("{\"model\":\"gpt-oss:20b\",\"message\":{\"role\":\"assistant\",\"content\":\"native reply\"},\"done\":true}\n")
             output.flush()
         }) { _, _ -> error("Ollama OFF must use its native API") }
         val bridge = LocalStreamingChatServer { request, output ->
@@ -175,6 +175,11 @@ class OllamaViewModelConnectionFailureTest {
             model.sendPrompt("通常の会話", "gpt-oss:20b", conversationId = "phone:ollama")
             assertEquals("native reply", (model.uiState.value as UiState.Success).outputText)
             assertEquals("gpt-oss:20b", nativeRequests.single().getString("model"))
+            val nativeRequest = nativeRequests.single()
+            val nativeMessages = nativeRequest.getJSONArray("messages")
+            assertEquals("通常の会話", nativeMessages.getJSONObject(nativeMessages.length() - 1).getString("content"))
+            assertTrue(nativeRequest.getJSONObject("options").getInt("num_predict") > 0)
+            assertFalse(nativeRequest.has("lami_codex"))
             assertEquals(1, codexRequests.size)
             assertEquals(RemoteProvider.OLLAMA, settings.remoteProviderFlow.first())
             assertEquals("gpt-oss:20b", model.selectedModel.value)
