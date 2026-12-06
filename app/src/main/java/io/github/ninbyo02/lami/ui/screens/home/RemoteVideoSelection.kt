@@ -52,6 +52,7 @@ import io.github.ninbyo02.lami.viewmodels.canProbeRemoteVideo
 import io.github.ninbyo02.lami.viewmodels.fetchIdleLemonadeVideoModel
 import io.github.ninbyo02.lami.viewmodels.probeRemoteVideoAudioSupport
 import io.github.ninbyo02.lami.viewmodels.probeRemoteVideoSupport
+import io.github.ninbyo02.lami.viewmodels.remoteToolProbeUrl
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,12 +67,37 @@ internal data class RemoteVideoSelection(
     val baseUrl: String,
     val modelName: String,
     val configuration: String?,
+    val audioTrack: Boolean = false,
 ) {
     private val key = "${provider.storageValue}\n${baseUrl.trim().trimEnd('/')}\n$modelName\n$configuration"
     private val failureKey = "$key\nlast_failure"
 
     fun forAudioTrack(transcribesSeparately: Boolean): RemoteVideoSelection =
-        copy(configuration = configuration?.let { "$it:audio-v1:$transcribesSeparately" })
+        copy(configuration = configuration?.let { "$it:audio-v1:$transcribesSeparately" }, audioTrack = true)
+
+    fun historySubject(): ModelCheckSubject? = remoteToolProbeUrl(provider, baseUrl)?.let { endpoint ->
+        ModelCheckSubject.remote(provider, endpoint.toString(), modelName, configuration?.substringBefore(":audio-v1:"))
+    }
+
+    fun recordHistory(context: Context, result: RemoteVideoProbeResult, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (result.failure == RemoteVideoProbeFailure.DEFERRED) return true
+        val subject = historySubject() ?: return true
+        val audio = audioTrack || configuration?.contains(":audio-v1:") == true
+        return ModelCheckHistoryStore(context).record(subject, ModelCheckHistoryEntry(
+            feature = if (audio) ModelCheckFeature.VIDEO_AUDIO else ModelCheckFeature.VIDEO,
+            outcome = when (result.support) {
+                RemoteVideoSupport.SUPPORTED -> ModelCheckOutcome.PASSED
+                RemoteVideoSupport.UNSUPPORTED -> ModelCheckOutcome.UNSUPPORTED
+                RemoteVideoSupport.UNAVAILABLE -> ModelCheckOutcome.FAILED
+            },
+            checkedAtMs = nowMs,
+            detail = result.failureMessage(audio) ?: if (result.support == RemoteVideoSupport.UNSUPPORTED) {
+                if (audio) "この実行環境では動画の音声入力を利用できません。"
+                else "この実行環境では動画の直接入力を利用できません。"
+            } else null,
+            resultCode = listOfNotNull(result.failure?.name ?: result.support.name, result.httpCode?.toString()).joinToString(":"),
+        ))
+    }
 
     fun loadVerification(context: Context, nowMs: Long = System.currentTimeMillis()): RemoteVideoSupport? {
         val (timestamp, status) = loadEntry(context, key) ?: return null
@@ -104,21 +130,24 @@ internal data class RemoteVideoSelection(
         nowMs - timestamp in 0 until TRANSIENT_VALIDITY_MS
 
     fun saveVerification(context: Context, result: RemoteVideoSupport, nowMs: Long = System.currentTimeMillis()) {
-        if (configuration == null) return
         val status = when (result) {
             RemoteVideoSupport.SUPPORTED -> "supported"
             RemoteVideoSupport.UNSUPPORTED -> "unsupported"
             RemoteVideoSupport.UNAVAILABLE -> return
         }
+        recordHistory(context, RemoteVideoProbeResult(result), nowMs)
+        if (configuration == null) return
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-            .putString(key, "$nowMs\n$status").remove(failureKey).apply()
+            .putString(key, "$nowMs\n$status").remove(failureKey).commit()
     }
 
     fun saveFailure(context: Context, result: RemoteVideoProbeResult, nowMs: Long = System.currentTimeMillis()) {
         val failure = result.failure ?: return
-        if (configuration == null || failure == RemoteVideoProbeFailure.DEFERRED) return
+        if (failure == RemoteVideoProbeFailure.DEFERRED) return
+        recordHistory(context, result, nowMs)
+        if (configuration == null) return
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-            .putString(failureKey, "$nowMs\n${failure.name}:${result.httpCode ?: ""}").apply()
+            .putString(failureKey, "$nowMs\n${failure.name}:${result.httpCode ?: ""}").commit()
     }
 
     private companion object {
@@ -133,7 +162,7 @@ private data class SavedVideoVerification(
     val failure: RemoteVideoProbeResult?,
 )
 
-private fun RemoteVideoProbeResult.failureMessage(audioTrack: Boolean = false): String? = when (failure) {
+internal fun RemoteVideoProbeResult.failureMessage(audioTrack: Boolean = false): String? = when (failure) {
     RemoteVideoProbeFailure.TIMEOUT -> "サーバーの応答が時間内に届きませんでした。モデルの読み込み後に再確認できます"
     RemoteVideoProbeFailure.NETWORK -> "動画確認中にサーバーとの通信が途切れました"
     RemoteVideoProbeFailure.SERVER_ERROR -> httpCode?.let { "サーバーがエラーを返しました（HTTP $it）" }

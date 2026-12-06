@@ -52,6 +52,17 @@ private class ToolCheckState {
     var loaded by mutableStateOf(false)
     var checking by mutableStateOf(false)
     var result by mutableStateOf<ToolProbeResult?>(null)
+    var saveError by mutableStateOf<String?>(null)
+}
+
+private suspend fun runToolCheckSafely(probe: suspend () -> ToolProbeResult): ToolProbeResult = try {
+    RemoteControlChatModelLease.run { probe() }
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    ToolProbeResult.ERROR
+} catch (_: LinkageError) {
+    ToolProbeResult.ERROR
 }
 
 @Composable
@@ -59,6 +70,7 @@ internal fun rememberModelToolCheckUi(
     configuration: ModelToolCheckConfiguration?,
     declared: Boolean?,
     canStart: Boolean,
+    modelDisplayName: String? = null,
     runCheck: suspend () -> ToolProbeResult,
 ): ModelToolCheckUi? {
     val context = LocalContext.current.applicationContext
@@ -77,7 +89,14 @@ internal fun rememberModelToolCheckUi(
         state.result = withContext(Dispatchers.IO) {
             configuration.storageKey()?.let { key ->
                 val stored = store.getString(key, null)
-                ToolProbeResult.entries.firstOrNull { it.name == stored }
+                val previous = ToolProbeResult.entries.firstOrNull { it.name == stored }
+                val subject = configuration.historySubject(key, modelDisplayName)
+                val history = ModelCheckHistoryStore(context)
+                if (previous != null) history.seedLegacy(subject, ModelCheckFeature.TOOLS, previous.historyOutcome(),
+                    key, previous.name, previous.failureMessage())
+                history.read(subject).lastOrNull {
+                    it.feature == ModelCheckFeature.TOOLS && it.configurationKey == subject.configurationKey
+                }?.resultCode?.let { code -> ToolProbeResult.entries.firstOrNull { it.name == code } } ?: previous
             }
         }
         state.loaded = true
@@ -99,13 +118,8 @@ internal fun rememberModelToolCheckUi(
         },
         reason = when {
             state.checking -> null
-            result == ToolProbeResult.NOT_SUPPORTED -> "この実行環境で関数呼び出しを利用できません。"
-            result == ToolProbeResult.NO_CALL -> "モデルから関数の呼び出しが返りませんでした。"
-            result == ToolProbeResult.INVALID_CALL -> "関数名または引数がテストの指定と一致しませんでした。"
-            result == ToolProbeResult.RESULT_NOT_USED -> "モデルが関数の戻り値を回答に使えませんでした。"
-            result == ToolProbeResult.TIMEOUT -> "確認がタイムアウトしました。"
-            result == ToolProbeResult.ERROR -> "モデルの応答を取得できませんでした。"
-            else -> null
+            state.saveError != null -> state.saveError
+            else -> result?.failureMessage()
         },
         showBadge = result == ToolProbeResult.VERIFIED || (declared == true && result != ToolProbeResult.NOT_SUPPORTED),
         onCheck = if (state.loaded && ready && !state.checking) {
@@ -117,14 +131,22 @@ internal fun rememberModelToolCheckUi(
                         val job = currentCoroutineContext().job
                         state.job = job
                         state.checking = true
+                        state.saveError = null
                         try {
                             val key = withContext(Dispatchers.IO) { configuration.storageKey() }
-                            val checked = RemoteControlChatModelLease.run { probe() }
+                            val checked = runToolCheckSafely { probe() }
                             currentCoroutineContext().ensureActive()
-                            if (key != null) withContext(Dispatchers.IO) {
-                                if (key == configuration.storageKey()) store.edit().putString(key, checked.name).apply()
-                            }
                             state.result = checked
+                            if (key != null) withContext(Dispatchers.IO) {
+                                if (key == configuration.storageKey()) {
+                                    val saved = ModelCheckHistoryStore(context).record(configuration.historySubject(key, modelDisplayName),
+                                        ModelCheckHistoryEntry(feature = ModelCheckFeature.TOOLS, outcome = checked.historyOutcome(),
+                                            detail = checked.failureMessage(), resultCode = checked.name))
+                                    if (!store.edit().putString(key, checked.name).commit() || !saved) {
+                                        state.saveError = "テスト結果を保存できませんでした。"
+                                    }
+                                }
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {

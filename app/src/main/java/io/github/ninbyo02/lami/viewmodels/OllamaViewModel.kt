@@ -126,7 +126,7 @@ internal fun fetchOpenAiCompatibleModelsFromServer(
         connection.requestMethod = "GET"
         connection.connectTimeout = 5000
         connection.readTimeout = 10000
-        if (provider == RemoteProvider.STRATA) connection.instanceFollowRedirects = false
+        if (provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
         val apiKey = config.defaultApiKey
         if (!apiKey.isNullOrBlank()) {
             connection.setRequestProperty("Authorization", "Bearer $apiKey")
@@ -296,7 +296,7 @@ class OllamaViewModel(
     private val shouldAutoLoadModels: Boolean = true,
     private val availableModelsFetcher: suspend (String, RemoteProvider) -> List<ModelInfo> = { baseUrl, provider ->
         withContext(Dispatchers.IO) {
-            val strata = if (provider == RemoteProvider.STRATA) settingsPreferences.strataConnectionSettingsFlow.first()
+            val strata = if (provider.usesConnectionApiKey()) settingsPreferences.remoteConnectionSettingsFlow.first()
             else StrataConnectionSettings()
             fetchAvailableModelsFromServer(baseUrl, provider, strata)
         }
@@ -457,6 +457,7 @@ class OllamaViewModel(
                 .distinctUntilChanged()
                 .collect { provider ->
                     remoteProvider = provider
+                    updateAvailableModelsSource(currentModelSource())
                     if (provider != RemoteProvider.LEMONADE) {
                         cancelScheduledLemonadeUnload()
                         settingsPreferences.clearPendingLemonadeAutoUnload()
@@ -482,9 +483,9 @@ class OllamaViewModel(
             viewModelScope.launch {
                 val remoteModelListSettings = combine(
                     settingsPreferences.remoteProviderFlow,
-                    settingsPreferences.strataConnectionSettingsFlow,
+                    settingsPreferences.remoteConnectionSettingsFlow,
                 ) { provider, strata ->
-                    provider to strata.takeIf { provider == RemoteProvider.STRATA }
+                    provider to strata.takeIf { provider.usesConnectionApiKey() }
                 }
                 combine(baseUrl, settingsPreferences.inferenceTargetFlow, remoteModelListSettings) { url, target, remote ->
                     Triple(url, target, remote)
@@ -496,9 +497,7 @@ class OllamaViewModel(
                             loadAvailableModels()
                         } else {
                             modelLoadGeneration += 1
-                            if (availableModelsSource != currentModelSource()) {
-                                _availableModels.value = emptyList()
-                            }
+                            updateAvailableModelsSource(currentModelSource())
                             _isLoadingModels.value = false
                         }
                     }
@@ -508,6 +507,7 @@ class OllamaViewModel(
 
     fun applyInitialSelectedModel(initialModelName: String? = null) {
         if (!initialModelName.isNullOrBlank()) {
+            availableModelsSource = currentModelSource()
             _selectedModel.value = initialModelName
         }
     }
@@ -655,6 +655,7 @@ class OllamaViewModel(
         includeVideoAudio: Boolean = false,
         replyContext: RetrievedReplyContext? = null,
         chatId: Int? = null,
+        conversationId: String? = null,
         onAttachmentPrepared: ((List<String>?) -> Unit)? = null,
         onRequestPrepared: (suspend (List<String>?) -> Unit)? = null,
         onInferenceStarting: (suspend () -> Unit)? = null,
@@ -665,6 +666,8 @@ class OllamaViewModel(
         val requestGeneration = beginRemoteRequestGeneration()
         val activeRemoteProvider = remoteProvider
         val activeBaseUrl = RetrofitClient.currentBaseUrl()
+        val codexSettings = settingsPreferences.codexExecutionSettingsFlow.first()
+        val useCodex = codexSettings.isActive(activeRemoteProvider)
         onPromptSubmitted()
         cancelScheduledLemonadeUnload()
         _uiState.value = UiState.Loading
@@ -677,10 +680,14 @@ class OllamaViewModel(
                 _uiState.value = UiState.Success("Please Choose A model")
                 return
             }
+            check(activeRemoteProvider != RemoteProvider.CODEX) { "推論サービスを選び、CodexでPC作業をオンにしてください。" }
+            check(!useCodex || videoAttachmentUri == null) {
+                "動画を直接送る場合はCodexでのPC作業をオフにしてください。"
+            }
             check(videoAttachmentUri == null || activeRemoteProvider == RemoteProvider.LEMONADE) {
                 "動画は対応するLemonadeサーバーで送信できます。"
             }
-            val nativeApi = if (activeRemoteProvider.usesOpenAiCompatibleApi()) null else RetrofitClient.instance
+            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null else RetrofitClient.instance
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
                 val appContext = checkNotNull(context) { "添付ファイルを読み込めませんでした。" }.applicationContext
                 withContext(Dispatchers.IO) {
@@ -700,8 +707,8 @@ class OllamaViewModel(
             }
             val effectivePrompt = replyContext?.withPrompt(basePrompt) ?: basePrompt
             val audioFile = prepared?.audioFile
-            val useLocalTranscript = audioFile != null &&
-                resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT
+            val useLocalTranscript = audioFile != null && (useCodex ||
+                resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT)
             val transcript = if (useLocalTranscript) {
                 transcribeRemoteAudioLocally(
                     checkNotNull(context).applicationContext,
@@ -773,7 +780,7 @@ class OllamaViewModel(
                     }
                     collectOpenAiCompatibleStreamingResponse(
                         baseUrl = activeBaseUrl,
-                        provider = if (useLocalTranscript) RemoteProvider.LM_STUDIO else activeRemoteProvider,
+                        provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
                         base64Images = encodedImages,
@@ -784,6 +791,8 @@ class OllamaViewModel(
                         maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
                         requestStartedAtMs = generationStartedAtMs,
                         requestGeneration = requestGeneration,
+                        conversationId = conversationId,
+                        codexSettings = codexSettings.takeIf { useCodex },
                     )
                 } else {
                     val request = OllamaRequest(
@@ -1049,13 +1058,15 @@ class OllamaViewModel(
         maxOutputTokens: Int,
         requestStartedAtMs: Long,
         requestGeneration: Long,
+        conversationId: String? = null,
+        codexSettings: CodexExecutionSettings? = null,
     ): StreamingResult {
-        val strata = if (provider == RemoteProvider.STRATA) {
-            settingsPreferences.strataConnectionSettingsFlow.first()
+        val strata = if (provider.usesConnectionApiKey()) {
+            settingsPreferences.remoteConnectionSettingsFlow.first()
         } else {
             StrataConnectionSettings()
         }
-        val config = provider.toOpenAiCompatibleConfig(baseUrl, strata)
+        val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, strata)
         val request = buildOpenAiCompatibleChatRequest(
             model, prompt, base64Images, base64Wav, base64Mp4, includesExtractedVideoAudio,
         )
@@ -1063,7 +1074,9 @@ class OllamaViewModel(
         for (message in history) messages.put(JSONObject().put("role", message.role).put("content", message.content))
         messages.put(request.getJSONArray("messages").getJSONObject(0))
         request.put("messages", messages).put("max_tokens", maxOutputTokens)
-        val deviceTimeTool = if (provider == RemoteProvider.STRATA) DeviceTimeTool() else null
+        val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
+        val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
+        val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
         var finishReason: String
@@ -1078,7 +1091,7 @@ class OllamaViewModel(
 
         while (true) {
             finishReason = withOpenAiCompatibleChatResponse(
-                baseUrl, provider, request, base64Mp4 != null, requestGeneration, config = config,
+                baseUrl, transportProvider, request, base64Mp4 != null, requestGeneration, config = config,
             ) { responseStream ->
                 var streamFinishReason: String? = null
                 responseStream.bufferedReader().use { reader ->
@@ -1096,7 +1109,9 @@ class OllamaViewModel(
                             if (timeToFirstTokenMs == null) {
                                 timeToFirstTokenMs = (SystemClock.elapsedRealtime() - requestStartedAtMs).coerceAtLeast(0L)
                             }
-                            textBuilder.append(processEdgeGalleryCompatibleMarkdown(chunkText))
+                            // JSON has decoded the transport escapes. Keep source literals intact
+                            // in both direct-chat and Codex execution modes.
+                            textBuilder.append(chunkText)
                             val currentText = textBuilder.toString()
                             val nowMs = System.currentTimeMillis()
                             val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
@@ -1196,9 +1211,9 @@ class OllamaViewModel(
             ensureRemoteRequestGenerationActive(requestGeneration)
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
-            connection.readTimeout = if (provider == RemoteProvider.STRATA) 300_000 else 120_000
+            connection.readTimeout = if (provider.usesConnectionApiKey()) 300_000 else 120_000
             connection.doOutput = true
-            if (fixedLength || provider == RemoteProvider.STRATA) connection.instanceFollowRedirects = false
+            if (fixedLength || provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "application/json")
             config.defaultApiKey?.takeIf(String::isNotBlank)?.let {
                 connection.setRequestProperty("Authorization", "Bearer $it")
@@ -1867,15 +1882,20 @@ class OllamaViewModel(
         val doneReason: String? = null,
     )
 
+    private fun updateAvailableModelsSource(source: ModelSource) {
+        if (availableModelsSource != source) {
+            availableModelsSource = source
+            _availableModels.value = emptyList()
+            _selectedModel.value = null
+        }
+    }
+
     fun loadAvailableModels() {
         viewModelScope.launch {
             val generation = ++modelLoadGeneration
             _isLoadingModels.value = true
             val source = currentModelSource()
-            if (availableModelsSource != source) {
-                availableModelsSource = source
-                _availableModels.value = emptyList()
-            }
+            updateAvailableModelsSource(source)
             if (source.baseUrl.isBlank()) {
                 _availableModels.value = emptyList()
                 _isLoadingModels.value = false
@@ -1972,7 +1992,7 @@ class OllamaViewModel(
 
     fun updateSelectedModel(modelName: String) {
         viewModelScope.launch {
-            val baseUrl = RetrofitClient.currentBaseUrl().trimEnd('/')
+            val baseUrl = currentModelSource().baseUrl
             _selectedModel.value = modelName
             prefetchEffectiveContextWindow(modelName)
             // 永続化はユーザーが明示的に updateSelectedModel を呼び出した場合のみ行う

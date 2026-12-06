@@ -40,7 +40,9 @@ private val toolProbeClient = OkHttpClient.Builder()
     .readTimeout(120, TimeUnit.SECONDS)
     .followRedirects(false)
     .followSslRedirects(false)
-    .retryOnConnectionFailure(false)
+    // This probe only exchanges synthetic data. Recover stale pooled connections
+    // without restarting the validated tool-call round trip.
+    .retryOnConnectionFailure(true)
     .build()
 
 internal fun remoteToolProbeUrl(provider: RemoteProvider, baseUrl: String): HttpUrl? {
@@ -131,6 +133,7 @@ private class RemoteToolProbeDialect(private val provider: RemoteProvider) {
                 } else {
                     put("tool_choice", if (resolvingToolResult) "none" else "auto").put("max_tokens", 256)
                     if (provider == RemoteProvider.LEMONADE) {
+                        put("temperature", 0)
                         put("cache_prompt", false)
                         put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
                     }

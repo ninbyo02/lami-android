@@ -36,8 +36,10 @@ abstract class StageBundledAgentSkills : DefaultTask() {
     fun stage() {
         project.sync {
             from(sourceDirectory) {
-                include("SKILL.md", "references/**")
-                into("skills/web-search")
+                include("web-search/SKILL.md", "web-search/references/**",
+                    "google-calendar/SKILL.md", "google-calendar/references/**",
+                    "device-motion/SKILL.md", "device-motion/references/**")
+                into("skills")
             }
             into(outputDirectory)
             includeEmptyDirs = false
@@ -84,7 +86,7 @@ abstract class StripStandardReleaseFastRpcManifest : DefaultTask() {
 }
 
 val stageBundledAgentSkills = tasks.register<StageBundledAgentSkills>("stageBundledAgentSkills") {
-    sourceDirectory.set(rootProject.layout.projectDirectory.dir("skills/web-search"))
+    sourceDirectory.set(rootProject.layout.projectDirectory.dir("skills"))
     outputDirectory.set(layout.buildDirectory.dir("generated/bundled-agent-skills/assets"))
 }
 
@@ -2024,6 +2026,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     implementation("com.google.mediapipe:tasks-vision:1.2.2")
     //Variables
     val navVersion = "2.8.6"

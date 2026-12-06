@@ -54,6 +54,7 @@ private class LocalVideoModalityState {
     var checking by mutableStateOf(false)
     var verified by mutableStateOf(false)
     var failure by mutableStateOf<String?>(null)
+    var saveError by mutableStateOf<String?>(null)
 
     val state: ModelCheckState get() = when {
         checking -> ModelCheckState.CHECKING
@@ -62,7 +63,7 @@ private class LocalVideoModalityState {
         else -> ModelCheckState.IDLE
     }
 
-    val reason: String? get() = if (checking) null else failure?.let {
+    val reason: String? get() = if (checking) null else saveError ?: failure?.let {
         if (verified) "今回の再確認はできませんでした。$it" else it
     }
 
@@ -84,10 +85,21 @@ private class LocalVideoCheckState {
     val audio = LocalVideoModalityState()
 }
 
+private suspend fun runLocalVideoCheckSafely(check: suspend () -> LocalVideoCheckResult): LocalVideoCheckResult = try {
+    check()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    LocalVideoCheckResult.Failed("ローカルモデルの動作を確認できませんでした")
+} catch (_: LinkageError) {
+    LocalVideoCheckResult.Failed("ローカル推論エンジンを起動できませんでした")
+}
+
 @Composable
 internal fun rememberLocalVideoCheckUi(
     configuration: LocalVideoCheckConfiguration?,
     canStart: Boolean,
+    modelDisplayName: String? = null,
     runCheck: suspend (LocalVideoCheck, LocalVideoCheckConfiguration, includeAudio: Boolean) -> LocalVideoCheckResult,
 ): VideoCheckUi? {
     val context = LocalContext.current.applicationContext
@@ -102,17 +114,47 @@ internal fun rememberLocalVideoCheckUi(
     }
     if (configuration == null) return null
     val hasAudio = configuration.audioBackend != null
+    val history = remember(context) { ModelCheckHistoryStore(context) }
+    fun subject(key: String) = ModelCheckSubject.local(configuration.model.absolutePath,
+        modelDisplayName ?: configuration.model.name, "${configuration.runtime} · ${configuration.backend}", key)
     LaunchedEffect(configuration) {
-        val (picture, audio) = withContext(Dispatchers.IO) {
-            checker.hasPassed(configuration.storageKey()) to checker.hasPassed(configuration.audioStorageKey())
+        withContext(Dispatchers.IO) {
+            for ((feature, key, modality) in listOf(
+                Triple(ModelCheckFeature.VIDEO, configuration.storageKey(), state.picture),
+                Triple(ModelCheckFeature.VIDEO_AUDIO, configuration.audioStorageKey(), state.audio),
+            )) {
+                if (key == null) continue
+                val target = subject(key)
+                modality.verified = checker.hasPassed(key)
+                if (modality.verified) history.seedLegacy(target, feature, ModelCheckOutcome.PASSED, key)
+                val latest = history.read(target).lastOrNull { it.feature == feature && it.configurationKey == key }
+                if (latest?.outcome == ModelCheckOutcome.PASSED) modality.verified = true
+                else if (latest != null) modality.failure = latest.detail ?: "ローカルモデルの動作を確認できませんでした"
+            }
         }
-        state.picture.verified = picture
-        state.audio.verified = audio
         state.loaded = true
     }
     suspend fun runModality(modality: LocalVideoModalityState, includeAudio: Boolean) {
         try {
-            modality.record(runCheck(checker, configuration, includeAudio))
+            modality.saveError = null
+            val historyKey = withContext(Dispatchers.IO) {
+                if (includeAudio) configuration.audioStorageKey() else configuration.storageKey()
+            }
+            val checked = runLocalVideoCheckSafely {
+                runCheck(checker, configuration, includeAudio)
+            }
+            modality.record(checked)
+            withContext(Dispatchers.IO) {
+                val key = historyKey
+                if (key != null) {
+                    val saved = history.record(subject(key), ModelCheckHistoryEntry(
+                        feature = if (includeAudio) ModelCheckFeature.VIDEO_AUDIO else ModelCheckFeature.VIDEO,
+                        outcome = if (checked == LocalVideoCheckResult.Passed) ModelCheckOutcome.PASSED else ModelCheckOutcome.FAILED,
+                        detail = (checked as? LocalVideoCheckResult.Failed)?.detail,
+                    ))
+                    if (!saved) modality.saveError = "テスト結果を保存できませんでした。"
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

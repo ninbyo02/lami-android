@@ -338,7 +338,7 @@ private suspend fun probeRemoteVideoSample(
         base64Mp4 = Base64.encodeToString(clip, Base64.NO_WRAP),
     ).put("stream", false)
         .put("temperature", 0)
-        .put("max_tokens", 32)
+        .put("max_tokens", 128)
         .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
     return client.sendVideoProbeRequest(url, apiKey, requestJson) { code, body ->
         interpretRemoteVideoProbeResponse(code, body, sample)
@@ -404,7 +404,7 @@ internal fun classifyVideoProbeIOException(error: IOException): RemoteVideoProbe
     ) RemoteVideoProbeFailure.TIMEOUT else RemoteVideoProbeFailure.NETWORK
 
 private val probeAnswer = Regex(
-    """(?:(?:the )?(?:correct )?answer(?: is|:)\s*)?\(?([AB])\)?(?:\s*[:—-]\s*(blue then red|red then blue))?[.!]?""",
+    """(?:(?:the )?(?:correct )?answer(?: is|:)\s*)?\(?([AB])\)?(?:\s*[:.—-]\s*(blue then red|red then blue))?[.!]?""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -414,24 +414,27 @@ private val competingProbeAnswer = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val describedProbeSequence = Regex(
-    """\b(blue|red)(?:\s+screen)?\s*,?\s+(?:(?:and\s+)?then|followed by)\s+""" +
+    """\b(blue|red)(?:\s+screen)?\s*(?:,?\s+(?:(?:and\s+)?then|followed by)\s+|(?:→|->)\s*)""" +
         """(?:(?:switches|changes)\s+to\s+)?(?:a\s+)?(blue|red)\b""",
     RegexOption.IGNORE_CASE,
 )
 
 internal fun matchesVideoProbeAnswer(content: String, sample: VideoProbeSample): Boolean {
     val normalized = content.replace("**", "").trim()
-    probeAnswer.matchEntire(normalized)?.let { match ->
-        val (choice, sequence) = match.destructured
-        return choice.equals(sample.choice, ignoreCase = true) &&
-            (sequence.isEmpty() || sequence.equals(sample.sequence, ignoreCase = true))
-    }
-
     val lines = normalized.lines().map(String::trim).filter(String::isNotEmpty)
-    val conclusion = lines.lastOrNull()?.let(standaloneProbeAnswer::matchEntire) ?: return false
-    if (!conclusion.groupValues[1].equals(sample.choice, ignoreCase = true)) return false
-    val explanation = lines.dropLast(1)
-    if (explanation.any { probeAnswer.matches(it) || competingProbeAnswer.containsMatchIn(it) }) return false
+    val answers = lines.map { probeAnswer.matchEntire(it) ?: standaloneProbeAnswer.matchEntire(it) }
+    if (answers.firstOrNull() == null && answers.lastOrNull() == null) return false
+    // Some models state the answer before explaining it, then repeat it at the end.
+    // Every explicit answer and color sequence must still agree with the clip.
+    if (answers.filterNotNull().any { match ->
+            val choice = match.groupValues[1]
+            val sequence = match.groupValues.getOrNull(2).orEmpty()
+            !choice.equals(sample.choice, ignoreCase = true) ||
+                (sequence.isNotEmpty() && !sequence.equals(sample.sequence, ignoreCase = true))
+        }
+    ) return false
+    val explanation = lines.filterIndexed { index, _ -> answers[index] == null }
+    if (explanation.any { competingProbeAnswer.containsMatchIn(it) }) return false
     return describedProbeSequence.findAll(explanation.joinToString(" ")).all { sequence ->
         val (start, end) = sequence.destructured
         "$start then $end".equals(sample.sequence, ignoreCase = true)
@@ -453,7 +456,8 @@ internal fun interpretRemoteVideoProbeResponse(
     val error = json.videoProbeError()
     val explicitVideoRejection = error == "video input is not supported" ||
         error.startsWith("video input is not supported - hint:") ||
-        error == "video decoding is not supported"
+        error == "video decoding is not supported" ||
+        error == "content part type must be text, image_url, or video_url"
     return if (
         when (httpCode) {
             400, 415, 422, 501 -> explicitVideoRejection || "unsupported content[].type" in error

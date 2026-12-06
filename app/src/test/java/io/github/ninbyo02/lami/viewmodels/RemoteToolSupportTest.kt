@@ -1,11 +1,17 @@
 package io.github.ninbyo02.lami.viewmodels
 
 import java.io.DataInputStream
+import java.io.EOFException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -42,7 +48,11 @@ class RemoteToolSupportTest {
                 val messages = request.body.getJSONArray("messages")
                 val firstRequest = messages.length() == 1
                 if (native) assertFalse(request.body.has("tool_choice"))
-                else assertEquals(if (firstRequest) "auto" else "none", request.body.getString("tool_choice"))
+                else {
+                    assertEquals(if (firstRequest) "auto" else "none", request.body.getString("tool_choice"))
+                    if (provider == RemoteProvider.LEMONADE) assertEquals(0, request.body.getInt("temperature"))
+                    else assertFalse(request.body.has("temperature"))
+                }
                 if (native && !firstRequest) {
                     assertFalse(request.body.has("tools"))
                 } else {
@@ -75,6 +85,52 @@ class RemoteToolSupportTest {
                 assertEquals(RemoteToolProbeResult(RemoteToolSupport.SUPPORTED), result)
                 assertEquals(2, server.requests.get())
             }
+        }
+    }
+
+    @Test
+    fun `recovers a reused connection that closes before the tool result reply`() = runBlocking {
+        val references = mutableListOf<String>()
+        ToolServer(keepAlive = true, disconnectRequest = 2) { request ->
+            val messages = request.body.getJSONArray("messages")
+            if (messages.length() == 1) {
+                val reference = probeReference(messages)
+                references += reference
+                assistant(RemoteProvider.LEMONADE, JSONObject()
+                    .put("tool_calls", JSONArray().put(call(native = false, reference = reference))))
+            } else {
+                val marker = JSONObject(messages.getJSONObject(2).getString("content")).getString("code")
+                assistant(RemoteProvider.LEMONADE, JSONObject().put("content", marker))
+            }
+        }.use { server ->
+            val result = withTimeout(5_000) { probeRemoteToolSupport(RemoteProvider.LEMONADE, server.origin, "test-model") }
+            assertEquals(RemoteToolProbeResult(RemoteToolSupport.SUPPORTED), result)
+            assertEquals(3, server.requests.get())
+            assertEquals("The validated tool call is not repeated", 1, references.size)
+            assertEquals("Recovery uses a fresh connection", 2, server.connections.get())
+        }
+    }
+
+    @Test
+    fun `cancelling a failed connection prevents recovery and further requests`() = runBlocking {
+        lateinit var check: Deferred<RemoteToolProbeResult>
+        ToolServer(keepAlive = true, disconnectRequest = 2, beforeDisconnect = { check.cancel() }) { request ->
+            assistant(RemoteProvider.LEMONADE, JSONObject().put("tool_calls", JSONArray().put(
+                call(native = false, reference = probeReference(request.body.getJSONArray("messages"))),
+            )))
+        }.use { server ->
+            check = async(start = CoroutineStart.LAZY) {
+                probeRemoteToolSupport(RemoteProvider.LEMONADE, server.origin, "test-model")
+            }
+            val cancelled = try {
+                withTimeout(5_000) { check.await() }
+                false
+            } catch (_: CancellationException) {
+                check.isCancelled
+            }
+            assertTrue(cancelled)
+            assertEquals(2, server.requests.get())
+            assertEquals(1, server.connections.get())
         }
     }
 
@@ -159,36 +215,51 @@ class RemoteToolSupportTest {
     private class ToolServer(
         status: Int = 200,
         headers: String = "",
+        keepAlive: Boolean = false,
+        disconnectRequest: Int? = null,
+        beforeDisconnect: () -> Unit = {},
         reply: (WireRequest) -> String,
     ) : AutoCloseable {
         private val listener = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
         val origin = "http://127.0.0.1:${listener.localPort}"
         val requests = AtomicInteger()
+        val connections = AtomicInteger()
+        @Volatile private var activeConnection: Socket? = null
         private val failure = AtomicReference<Throwable?>()
         private val worker = Thread({
             try {
                 while (!listener.isClosed) {
                     listener.accept().use { connection ->
+                        activeConnection = connection
+                        connections.incrementAndGet()
                         connection.soTimeout = 2_000
                         val input = DataInputStream(connection.getInputStream())
-                        val first = readLine(input)
-                        val requestHeaders = mutableMapOf<String, String>()
                         while (true) {
-                            val header = readLine(input)
-                            if (header.isEmpty()) break
-                            requestHeaders[header.substringBefore(':').lowercase()] = header.substringAfter(':').trim()
+                            val first = try { readLine(input) } catch (_: EOFException) { break }
+                            val requestHeaders = mutableMapOf<String, String>()
+                            while (true) {
+                                val header = readLine(input)
+                                if (header.isEmpty()) break
+                                requestHeaders[header.substringBefore(':').lowercase()] = header.substringAfter(':').trim()
+                            }
+                            val body = ByteArray(requestHeaders.getValue("content-length").toInt()).also(input::readFully)
+                            if (requests.incrementAndGet() == disconnectRequest) {
+                                beforeDisconnect()
+                                break
+                            }
+                            val content = reply(WireRequest(first, requestHeaders, JSONObject(body.toString(Charsets.UTF_8))))
+                                .toByteArray(Charsets.UTF_8)
+                            val connectionHeader = if (keepAlive) "keep-alive" else "close"
+                            val prefix = "HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
+                                "Content-Length: ${content.size}\r\nConnection: $connectionHeader\r\n$headers\r\n"
+                            connection.getOutputStream().apply {
+                                write(prefix.toByteArray(Charsets.US_ASCII))
+                                write(content)
+                                flush()
+                            }
+                            if (!keepAlive) break
                         }
-                        val body = ByteArray(requestHeaders.getValue("content-length").toInt()).also(input::readFully)
-                        requests.incrementAndGet()
-                        val content = reply(WireRequest(first, requestHeaders, JSONObject(body.toString(Charsets.UTF_8))))
-                            .toByteArray(Charsets.UTF_8)
-                        val prefix = "HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
-                            "Content-Length: ${content.size}\r\nConnection: close\r\n$headers\r\n"
-                        connection.getOutputStream().apply {
-                            write(prefix.toByteArray(Charsets.US_ASCII))
-                            write(content)
-                            flush()
-                        }
+                        activeConnection = null
                     }
                 }
             } catch (error: Throwable) {
@@ -198,6 +269,7 @@ class RemoteToolSupportTest {
 
         override fun close() {
             listener.close()
+            activeConnection?.close()
             worker.join(2_000)
             assertTrue("Loopback worker stopped", !worker.isAlive)
             failure.get()?.let { throw AssertionError("Loopback failed", it) }

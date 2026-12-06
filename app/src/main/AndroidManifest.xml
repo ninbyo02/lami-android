@@ -7,6 +7,9 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
+        <package android:name="com.google.android.calendar" />
+        <package android:name="com.google.android.syncadapters.calendar" />
+        <provider android:authorities="com.android.calendar" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -122,6 +125,14 @@
                 android:value="user_started_headset_assistant_button_standby_up_to_60_minutes_no_recording" />
         </service>
         <service
+            android:name=".util.HtmlBrowserPlayerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_started_local_only_html_browser_player_for_offline_games_and_sensor_access" />
+        </service>
+        <service
             android:name=".assistant.JabraUsbButtonService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
@@ -140,6 +151,8 @@
     </application>
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />

@@ -2,8 +2,16 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
+import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
+import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
+import io.github.ninbyo02.lami.skills.calendar.isCalendarScheduleRequest
+import io.github.ninbyo02.lami.skills.calendar.isCalendarSkillRequest
+import io.github.ninbyo02.lami.skills.calendar.calendarReadIntent
+import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
 import io.github.ninbyo02.lami.skills.web.webSearchRequest
 import io.github.ninbyo02.lami.skills.web.webSearchQueryProblem
+import io.github.ninbyo02.lami.skills.motion.AndroidDeviceAccelerationSource
+import io.github.ninbyo02.lami.skills.motion.deviceMotionRequest
 
 import androidx.compose.runtime.SideEffect
 import io.github.ninbyo02.lami.assistant.AssistantCaptureEffect
@@ -1145,6 +1153,7 @@ fun Home(
     val snackbarHostState = LocalAppSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val calendarStore = remember(context.applicationContext) { AndroidGoogleCalendarStore(context.applicationContext) }
     val remoteHomeBindings = LocalRemoteControlHomeBindings.current
     val remoteFocusManager = LocalFocusManager.current
     val remoteKeyboard = LocalSoftwareKeyboardController.current
@@ -5124,7 +5133,7 @@ fun Home(
                             requestBaseUrl,
                             settingsPreferences.remoteProviderFlow.first(),
                             modelName,
-                            strata = settingsPreferences.strataConnectionSettingsFlow.first(),
+                            strata = settingsPreferences.remoteConnectionSettingsFlow.first(),
                         ).also { server = it }
                         active.generate(plan)
                     } catch (cancel: CancellationException) { throw cancel }
@@ -5231,6 +5240,74 @@ fun Home(
             }
         }
     })
+    val calendarMessages = remember(viewModel) {
+        val insertAssistant: suspend (Int, String) -> Message = { id, text ->
+            val row = Message(chatId = id, message = text, isSendbyMe = false)
+            val messageId = viewModel.insertAssistantMessageAndReturnId(row).toInt()
+            row.copy(messageID = messageId)
+        }
+        CalendarMessagePorts(
+            user = { id, text, images ->
+                viewModel.insertMessage(Message(chatId = id, message = text, isSendbyMe = true,
+                    attachmentUriString = images.singleOrNull(),
+                    attachmentUriStringsJson = images.takeIf { it.isNotEmpty() }?.toAttachmentUriStringsJson()))
+            },
+            assistant = { id, text -> insertAssistant(id, text); Unit },
+            assistantWithSpeech = { id, text, speech ->
+                val row = insertAssistant(id, text)
+                // Voice failure must not turn a saved calendar result into a history failure.
+                runCatching { speakRemoteResult(row, speech) }
+                Unit
+            },
+        )
+    }
+    val calendarScheduling = remember(effectiveChatId, viewModel, coroutineScope, context.applicationContext) {
+        val reader = CalendarImageReader(context.applicationContext)
+        CalendarSchedulingConversation(coroutineScope, reader::prepare, calendarStore, calendarMessages)
+    }
+    val calendarReading = remember(effectiveChatId, calendarStore, calendarMessages, coroutineScope) {
+        CalendarReadingConversation(coroutineScope, calendarStore, calendarMessages) { hasCalendarReadPermission(context.applicationContext) }
+    }
+    DisposableEffect(calendarScheduling) { onDispose { calendarScheduling.close() } }
+    DisposableEffect(calendarReading) { onDispose { calendarReading.close() } }
+    val motionView = androidx.compose.ui.platform.LocalView.current
+    val deviceMotion = remember(effectiveChatId, viewModel, coroutineScope) {
+        DeviceMotionConversation(
+            scope = coroutineScope,
+            newSource = {
+                io.github.ninbyo02.lami.skills.BundledAgentSkills(context.applicationContext).load("device-motion")
+                AndroidDeviceAccelerationSource(context.applicationContext)
+            },
+            messages = DeviceMotionMessagePorts(
+                user = { id, text -> viewModel.insertMessage(Message(chatId = id, message = text, isSendbyMe = true)) },
+                start = { id, text -> viewModel.insertAssistantMessageAndReturnId(Message(
+                    chatId = id, message = text, isSendbyMe = false, modelName = DEVICE_MOTION_MODEL_NAME,
+                )).toInt() },
+                finish = { id, text ->
+                    val row = viewModel.getMessageById(id)
+                    check(row != null && row.modelName == DEVICE_MOTION_MODEL_NAME && !row.isSendbyMe)
+                    viewModel.updateMessage(row.copy(message = text, updatedAtEpochMs = System.currentTimeMillis()))
+                },
+                speak = { id, speech, current ->
+                    val row = viewModel.getMessageById(id)
+                    if (row != null && current()) { speakRemoteResult(row, speech); true } else false
+                },
+                speechBusy = { ttsController.isSpeaking.value || isTtsPlaying },
+                stopSpeech = { stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false) },
+            ),
+            displayRotation = { motionView.display?.rotation ?: 0 },
+            foreground = { !remoteControlChatOpen && remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+        )
+    }
+    DisposableEffect(deviceMotion, remoteLifecycleOwner) {
+        val lifecycle = remoteLifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY)
+                deviceMotion.stop("画面を離れたため測定を終了しました。")
+        }
+        lifecycle.addObserver(observer)
+        onDispose { deviceMotion.close(); lifecycle.removeObserver(observer) }
+    }
     val remoteApiFactory: (() -> Boolean) -> RemoteControlApi = remember(context.applicationContext, remoteHomeBindings?.apiFactory) {
         remoteHomeBindings?.apiFactory ?: { active -> createAndroidRemoteControlApi(context.applicationContext, active) }
     }
@@ -5362,6 +5439,7 @@ fun Home(
     val localVideoCheckUi = rememberLocalVideoCheckUi(
         configuration = localVideoCheckConfiguration,
         canStart = canCheckModel,
+        modelDisplayName = controlLocalModelName,
     ) { checker, configuration, includeAudio ->
         val appContext = context.applicationContext
         val key = withContext(Dispatchers.IO) {
@@ -5451,6 +5529,7 @@ fun Home(
         configuration = toolCheckPlan,
         declared = selectedModelCapabilities?.tools,
         canStart = canCheckModel && !remoteVideo.checking,
+        modelDisplayName = controlLocalModelName,
     ) {
         if (selectedInferenceTarget == InferenceTarget.SERVER) {
             remoteVideo.cancelAutomaticCheck()
@@ -5458,7 +5537,7 @@ fun Home(
                 activeRemoteProvider,
                 baseUrl,
                 requireNotNull(serverModelName),
-                strata = settingsPreferences.strataConnectionSettingsFlow.first(),
+                strata = settingsPreferences.remoteConnectionSettingsFlow.first(),
             )
             when (result.support) {
                 RemoteToolSupport.SUPPORTED -> ToolProbeResult.VERIFIED
@@ -5484,6 +5563,17 @@ fun Home(
                     requireNotNull(plan.liteRtBackend),
                 )
             }
+        }
+    }
+    val modelCheckHistorySubject = when (selectedInferenceTarget) {
+        InferenceTarget.SERVER -> serverModelName?.let { name ->
+            remoteToolProbeUrl(activeRemoteProvider, baseUrl)?.let { endpoint ->
+                ModelCheckSubject.remote(activeRemoteProvider, endpoint.toString(), name,
+                    availableModels.firstOrNull { it.name == name }?.videoConfigurationKey)
+            }
+        }
+        InferenceTarget.LOCAL -> composerLocalModelPath?.let { path ->
+            ModelCheckSubject.local(path, controlLocalModelName ?: File(path).name, "ローカル")
         }
     }
     fun selectInferenceTarget(target: InferenceTarget) {
@@ -5583,15 +5673,26 @@ fun Home(
                         headlineContent = { Text("家電操作") },
                         supportingContent = { Text("登録した家電に指示を送ります") },
                     )
+                    ListItem(
+                        modifier = Modifier.testTag("calendar-compose").clickable {
+                            attachSheetOpen = false
+                            webSearchMode = false
+                            if (userPrompt.isBlank()) userPrompt = "この予約をGoogleカレンダーに登録して"
+                            else if (!isCalendarScheduleRequest(userPrompt)) userPrompt += "\nGoogleカレンダーに登録して"
+                        },
+                        headlineContent = { Text("カレンダーに登録") },
+                        supportingContent = { Text("予約画像や文章からGoogleカレンダーに追加") },
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            attachSheetOpen = false
+                            val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            if (genieXActiveInChat && canAttachChatImage) genieXImagePicker.launch(request) else pickImageLauncher.launch(request)
+                        },
+                        headlineContent = { Text("画像を添付") },
+                        supportingContent = if (!canAttachChatImage) ({ Text("予約画像はカレンダー登録に使えます") }) else null,
+                    )
                     if (canAttachChatImage) {
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                attachSheetOpen = false
-                                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                if (genieXActiveInChat) genieXImagePicker.launch(request) else pickImageLauncher.launch(request)
-                            },
-                            headlineContent = { Text("画像を添付") },
-                        )
                         ListItem(
                             modifier = Modifier.testTag("chat-camera-open").clickable(enabled = pendingCameraUriString == null) {
                                 attachSheetOpen = false
@@ -5732,6 +5833,7 @@ fun Home(
                             if (canCheckModel) it else it.copy(onCheck = null)
                         },
                         modelToolCheck = modelToolCheckUi,
+                        modelCheckHistoryContent = { ModelCheckHistoryPanel(modelCheckHistorySubject) },
                         localInferenceAvailable = localInferenceAvailable,
                         localInferenceEngineState = localInferenceEngineState,
                         debugOverlayEnabled = false,
@@ -5771,6 +5873,7 @@ fun Home(
                         openLamiControlRequestKey += 1
                     },
                     statusTitleOverride = when {
+                        deviceMotion.active -> "傾き・揺れを測定中"
                         webSearch.busy -> webSearch.statusTitle
                         inlineRemoteState.busy -> if (inlineRemoteState.card?.timer == true) "タイマーを処理中" else
                             inlineRemoteState.card?.readoutLabel?.let { "${it}を取得中" } ?: "家電を操作中"
@@ -6240,6 +6343,8 @@ fun Home(
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
                                             cancelAssistantCapture()
+                                            if (calendarScheduling.active || calendarReading.active) return@send
+                                            if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearch.busy) { webSearch.cancel(); return@send }
                                             if (pendingWeatherQuestion != null || pendingLayaWeatherTurn != null || pendingCurrentLocationQuestion != null || pendingTimerQuestion != null) return@send
                                             if (voiceQuestion != null) {
@@ -6322,6 +6427,52 @@ fun Home(
                                                 }
                                             }
                                             if (RemoteControlChatModelLease.normalDraining.value) return@send
+                                            val motionQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) deviceMotionRequest(userPrompt) else null
+                                            if (motionQuestion != null) {
+                                                val id = effectiveChatId ?: return@send
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                if (deviceMotion.submit(id, userPrompt, motionQuestion)) {
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    prompt = ""
+                                                    userPrompt = ""
+                                                    placeholder = "Enter your prompt..."
+                                                    toggle = false
+                                                }
+                                                return@send
+                                            }
+                                            val calendarQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) calendarReadIntent(userPrompt) else null
+                                            if (calendarQuestion != null) {
+                                                val id = effectiveChatId ?: return@send
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                if (calendarReading.submit(id, userPrompt, calendarQuestion)) {
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    prompt = ""
+                                                    userPrompt = ""
+                                                    placeholder = "Enter your prompt..."
+                                                    toggle = false
+                                                }
+                                                return@send
+                                            }
+                                            if (voiceQuestion == null && !webSearchMode && isCalendarScheduleRequest(userPrompt)) {
+                                                if (selectedAudioUriString != null || remoteVideo.hasDraft) {
+                                                    coroutineScope.launch { snackbarHostState.showSnackbar("カレンダー登録は予約画像または文章で利用できます。音声・動画の添付を取り除いてください。") }
+                                                    return@send
+                                                }
+                                                val id = effectiveChatId ?: return@send
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                if (calendarScheduling.open(id, userPrompt, selectedImageUris)) {
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    prompt = ""
+                                                    userPrompt = ""
+                                                    selectedImageUriStrings = emptyList()
+                                                    placeholder = "Enter your prompt..."
+                                                    toggle = false
+                                                }
+                                                return@send
+                                            }
                                             val sendAvailability = resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
                                                 localImageCleanupPending = localImageRunState.busy && localInferenceJob == null,
@@ -6500,6 +6651,7 @@ fun Home(
                                                             hasAudio = requestAudioUri != null,
                                                         )
                                                         if (requestPrompt.isBlank()) return@send
+                                                        val sensorAwarePrompt = promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.orEmpty(), currentChatId)
                                                         pendingAssistantImageInputCount = requestAttachmentUris.size
                                                         placeholder = "I'm thinking ... "
                                                         toggle = true
@@ -6520,8 +6672,9 @@ fun Home(
                                                             var userMessageSaved = false
                                                             try {
                                                                 viewModel.sendPrompt(
-                                                                    prompt = requestPrompt,
+                                                                    prompt = sensorAwarePrompt,
                                                                     chatId = currentChatId,
+                                                                    conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId",
                                                                     replyContext = preparedWebSearch,
                                                                     model = selectedModel,
                                                                     attachmentUris = requestAttachmentUris,
@@ -10777,7 +10930,7 @@ fun Home(
                                         if (webSearch.ready?.owner == webSearchOwner && webSearch.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantExternalBusy = webSearch.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
+                                    val assistantExternalBusy = deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearch.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
@@ -10829,6 +10982,8 @@ fun Home(
                                         val submission = pendingAssistantSubmission ?: return@LaunchedEffect
                                         val available = remoteCatalogLoaded && (
                                             remoteHomeBindings != null ||
+                                                (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                 resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
@@ -10907,7 +11062,7 @@ fun Home(
                                         }
                                     }
                                     IconButton(
-                                        enabled = !webSearch.busy && !isComposerStopActive && !inlineRemoteState.busy && !isRemoteControlModelBusy &&
+                                        enabled = !deviceMotion.active && !webSearch.busy && !isComposerStopActive && !inlineRemoteState.busy && !isRemoteControlModelBusy &&
                                             !hasComposerMedia,
                                         onClick = { cancelAssistantCapture(); webSearch.cancel(); webSearchMode = !webSearchMode },
                                         modifier = Modifier.testTag("chat-web-search-toggle").size(ComposerButtonSize).align(Alignment.Bottom),
@@ -10920,6 +11075,8 @@ fun Home(
                                         enabled = webSearch.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
+                                                (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
                                                 localImageCleanupPending = localImageRunState.busy && localInferenceJob == null,
@@ -13312,6 +13469,9 @@ fun Home(
         }
     }
 
+    DeviceMotionDialog(deviceMotion)
+    CalendarReadDialog(calendarReading)
+    CalendarScheduleDialog(calendarScheduling)
     attachmentSheetContent()
 
     if (groupPhotoOpen) {

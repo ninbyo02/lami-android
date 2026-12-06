@@ -40,7 +40,7 @@ private val lmStudioProbeClient = OkHttpClient.Builder()
 
 internal suspend fun resolveRemoteAudioDelivery(provider: RemoteProvider, baseUrl: String): RemoteAudioDelivery =
     when (provider) {
-        RemoteProvider.LM_STUDIO -> RemoteAudioDelivery.LOCAL_TRANSCRIPT
+        RemoteProvider.LM_STUDIO, RemoteProvider.CODEX -> RemoteAudioDelivery.LOCAL_TRANSCRIPT
         RemoteProvider.OPENAI_COMPATIBLE -> if (probeLmStudio(baseUrl)) {
             RemoteAudioDelivery.LOCAL_TRANSCRIPT
         } else {

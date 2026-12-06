@@ -63,6 +63,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.migrateLegacyCodexConnection
 import io.github.ninbyo02.lami.ui.screens.settings.Settings
 import io.github.ninbyo02.lami.ui.screens.settings.NoticeScreen
 import io.github.ninbyo02.lami.ui.screens.settings.LocalBaseModelScreen
@@ -142,8 +143,10 @@ class MainActivity : ComponentActivity() {
         val baseUrlDataBase = AppDatabase.getDatabase(this) // 'this' is the Application context
         val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
         val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())
+        val settingsPreferences = SettingsPreferences(applicationContext)
 
         val initializationState = runBlocking {
+            migrateLegacyCodexConnection(baseUrlDataBase, settingsPreferences)
             RetrofitClient.initialize(baseUrlRepository, modelPreferenceRepository)
         }
         val resolvedBaseUrl = initializationState.baseUrl.trimEnd('/')
@@ -154,7 +157,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val settingsPreferences = SettingsPreferences(applicationContext)
         // Initialize ViewModel with Factory
         val factory = OllamaViewModelFactory(
             repository,

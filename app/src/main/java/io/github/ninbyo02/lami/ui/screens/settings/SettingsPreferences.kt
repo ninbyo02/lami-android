@@ -33,6 +33,7 @@ import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.AndroidTtsController
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -496,6 +497,9 @@ class SettingsPreferences(private val context: Context) {
     private val remoteProviderKey = stringPreferencesKey("remote_provider")
     private val strataBaseUrlKey = stringPreferencesKey("strata_base_url")
     private val strataApiKey = stringPreferencesKey("strata_api_key")
+    private val codexBaseUrlKey = stringPreferencesKey("codex_base_url")
+    private val codexApiKey = stringPreferencesKey("codex_api_key")
+    private val codexEnabledKey = booleanPreferencesKey("codex_enabled")
     private val lemonadeAutoUnloadModeKey = stringPreferencesKey("lemonade_auto_unload_mode")
     private val pendingLemonadeAutoUnloadBaseUrlKey = stringPreferencesKey("pending_lemonade_auto_unload_base_url")
     private val pendingLemonadeAutoUnloadModelKey = stringPreferencesKey("pending_lemonade_auto_unload_model")
@@ -785,6 +789,22 @@ class SettingsPreferences(private val context: Context) {
         StrataConnectionSettings(
             baseUrl = preferences[strataBaseUrlKey].orEmpty(),
             apiKey = preferences[strataApiKey].orEmpty(),
+        )
+    }.distinctUntilChanged()
+
+    // Keep Codex and Strata credentials separate when switching providers.
+    internal val remoteConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
+        if (RemoteProvider.fromStorage(preferences[remoteProviderKey]) == RemoteProvider.CODEX) {
+            StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty())
+        } else {
+            StrataConnectionSettings(preferences[strataBaseUrlKey].orEmpty(), preferences[strataApiKey].orEmpty())
+        }
+    }.distinctUntilChanged()
+
+    internal val codexExecutionSettingsFlow: Flow<CodexExecutionSettings> = context.dataStore.data.map { preferences ->
+        CodexExecutionSettings(
+            enabled = preferences[codexEnabledKey] ?: false,
+            connection = StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty()),
         )
     }.distinctUntilChanged()
 
@@ -1241,6 +1261,17 @@ class SettingsPreferences(private val context: Context) {
             preferences[strataBaseUrlKey] = settings.baseUrl
             preferences[strataApiKey] = settings.apiKey.trim()
         }
+    }
+
+    internal suspend fun saveCodexConnectionSettings(settings: StrataConnectionSettings) {
+        context.dataStore.edit { preferences ->
+            preferences[codexBaseUrlKey] = settings.baseUrl
+            preferences[codexApiKey] = settings.apiKey.trim()
+        }
+    }
+
+    internal suspend fun saveCodexEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences -> preferences[codexEnabledKey] = enabled }
     }
 
     suspend fun saveLemonadeAutoUnloadMode(mode: LemonadeAutoUnloadMode) {

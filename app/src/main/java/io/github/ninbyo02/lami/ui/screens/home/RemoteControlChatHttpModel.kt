@@ -26,7 +26,7 @@ internal class RemoteControlChatHttpModel(
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build(),
     private val strata: StrataConnectionSettings = StrataConnectionSettings(),
 ) : RemoteControlChatModel {
-    private val client = if (provider == RemoteProvider.STRATA) {
+    private val client = if (provider.usesConnectionApiKey()) {
         client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     } else {
         client

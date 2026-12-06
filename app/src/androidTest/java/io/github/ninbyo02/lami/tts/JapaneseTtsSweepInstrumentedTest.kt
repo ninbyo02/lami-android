@@ -77,8 +77,9 @@ class JapaneseTtsSweepInstrumentedTest {
         fun decode(text: String) = text.replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\")
         val prefixes = args.getString("ttsSweepCasePrefixes")?.split(',')?.filter(String::isNotBlank).orEmpty()
         val casesAsset = args.getString("ttsSweepCasesAsset") ?: "tts/cases.tsv"
-        require(casesAsset in listOf("tts/cases.tsv", "tts/unidic-cases.tsv", "tts/gloom-context-cases.tsv"))
+        require(casesAsset in listOf("tts/cases.tsv", "tts/unidic-cases.tsv", "tts/gloom-context-cases.tsv", "tts/calendar-cases.tsv"))
         val useUniDic = args.getString("ttsSweepUniDic") != "false"
+        val generationSteps = args.getString("ttsSweepGenerationSteps")?.toInt()?.also { require(it in 5..10) }
         val allCases = instrumentation.context.assets.open(casesAsset).bufferedReader().use { it.readLines() }
             .drop(1).filter(String::isNotBlank).map { line -> line.split('\t').map(::decode).let {
                 Case(it[0], it[1], it[2], it[3], it[4], it[5])
@@ -110,7 +111,8 @@ class JapaneseTtsSweepInstrumentedTest {
         try {
             withTimeout(600_000) {
                 val options = withContext(Dispatchers.IO) {
-                    if (backend == "android") androidAuditionModels(context) else supertonicAuditionModels(context, normalChatPlayback = true, useUniDic = useUniDic)
+                    if (backend == "android") androidAuditionModels(context) else supertonicAuditionModels(context,
+                        normalChatPlayback = true, useUniDic = useUniDic, generationStepsOverride = generationSteps)
                 }
                 val id = when (backend) {
                     "cpu" -> LamiSupertonicNpuBundle.CPU_MODEL_ID
@@ -213,6 +215,7 @@ class JapaneseTtsSweepInstrumentedTest {
             val report = JSONObject().put("directory", directory.path).put("backend", backend).put("cases", rows)
                 .put("source_cases", cases.size).put("unique_plans", planCache.size).put("unique_phrases", phraseCache.size)
                 .put("failures", JSONArray(failures)).put("unidic", useUniDic && backend != "android")
+                .put("generation_steps_override", generationSteps ?: JSONObject.NULL)
                 .put("scope", "Synthetic finite corpus synthesis; no AudioTrack playback or LLM timing")
             directory.resolve("report.json").writeText(report.toString(2))
             instrumentation.sendStatus(0, Bundle().apply { putString("tts_sweep_report", JSONObject().put("directory", directory.path)

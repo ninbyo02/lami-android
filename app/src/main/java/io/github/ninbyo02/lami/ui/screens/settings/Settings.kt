@@ -120,6 +120,9 @@ import io.github.ninbyo02.lami.util.normalizeUrlInput
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
+import io.github.ninbyo02.lami.viewmodels.validateCodexPcConnection
+import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -233,12 +236,17 @@ fun Settings(
     var isSavingServerSettings by remember { mutableStateOf(false) }
     val settingsPreferences = remember { SettingsPreferences(context) }
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
-    val strataSettings by settingsPreferences.strataConnectionSettingsFlow.collectAsState(
+    val strataSettings by settingsPreferences.remoteConnectionSettingsFlow.collectAsState(
         initial = StrataConnectionSettings(),
     )
-    val strataSelectedUrl = (serverInputs.firstOrNull { it.isActive } ?: serverInputs.firstOrNull())?.url.orEmpty()
-    val savedStrataKey = strataSettings.apiKey.takeIf { strataSettings.matches(strataSelectedUrl) }.orEmpty()
-    var strataKeyDraft by remember(strataSelectedUrl, savedStrataKey) { mutableStateOf(savedStrataKey) }
+    val codexSettings by settingsPreferences.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
+    var codexUrlDraft by remember(codexSettings.connection.baseUrl) { mutableStateOf(codexSettings.connection.baseUrl) }
+    var codexKeyDraft by remember(codexSettings.connection.apiKey) { mutableStateOf(codexSettings.connection.apiKey) }
+    var codexSaving by remember { mutableStateOf(false) }
+    var codexConnectionMessage by remember { mutableStateOf<String?>(null) }
+    val selectedServerUrl = (serverInputs.firstOrNull { it.isActive } ?: serverInputs.firstOrNull())?.url.orEmpty()
+    val savedStrataKey = strataSettings.apiKey.takeIf { strataSettings.matches(selectedServerUrl) }.orEmpty()
+    var strataKeyDraft by remember(selectedServerUrl, savedStrataKey) { mutableStateOf(savedStrataKey) }
     val savedLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow
         .collectAsState(initial = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP)
     val localRouting by settingsPreferences.localModelRoutingSettingsFlow.collectAsState(initial = LocalModelRoutingSettings())
@@ -1244,15 +1252,19 @@ fun Settings(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "プロバイダー",
+                            text = "プロバイダー（API形式）",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "サーバーAPI形式を選択します。LemonadeはOpenAI互換プリセットとして扱います。",
+                            text = "API形式を変更しても接続先URLは切り替わりません。接続先は下のサーバー一覧で選択して保存してください。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        RemoteProvider.entries.forEach { provider ->
+                        Text(
+                            text = "選択中の接続先: ${selectedServerUrl.ifBlank { "未設定" }}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        RemoteProvider.entries.filter { it != RemoteProvider.CODEX }.forEach { provider ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1282,17 +1294,17 @@ fun Settings(
                                 }
                             }
                         }
-                        if (settingsData.remoteProvider == RemoteProvider.STRATA) {
+                        if (settingsData.remoteProvider.usesConnectionApiKey()) {
                             OutlinedTextField(
                                 value = strataKeyDraft,
                                 onValueChange = { strataKeyDraft = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Strata APIキー") },
+                                label = { Text("${settingsData.remoteProvider.displayName} 接続キー") },
                                 supportingText = { Text("選択中のサーバーに使用します。") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                enabled = strataSelectedUrl.isNotBlank() && !isSavingServerSettings,
+                                enabled = selectedServerUrl.isNotBlank() && !isSavingServerSettings,
                             )
                             Text(
                                 "ウェブ検索はチャットの地球ボタン、または「ネットで調べて」で利用できます。検索はAndroid側で行います。",
@@ -1300,6 +1312,38 @@ fun Settings(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        CodexExecutionControl(
+                            settings = codexSettings,
+                            supported = settingsData.remoteProvider.supportsCodexExecution(),
+                            busy = codexSaving || isSavingServerSettings,
+                            onCheckedChange = { enabled -> scope.launch { settingsPreferences.saveCodexEnabled(enabled) } },
+                        )
+                        OutlinedTextField(
+                            value = codexUrlDraft, onValueChange = { codexUrlDraft = it },
+                            label = { Text("CodexのPC接続先") },
+                            supportingText = { Text("推論サービスとモデルは選択中のものを使います。") },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !codexSaving,
+                        )
+                        OutlinedTextField(
+                            value = codexKeyDraft, onValueChange = { codexKeyDraft = it },
+                            label = { Text("CodexのPC接続キー") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !codexSaving,
+                        )
+                        TextButton(enabled = !codexSaving && codexUrlDraft.isNotBlank() && codexKeyDraft.isNotBlank(),
+                            onClick = {
+                                codexSaving = true
+                                scope.launch {
+                                    try {
+                                        val connection = StrataConnectionSettings(normalizeUrlInput(codexUrlDraft), codexKeyDraft.trim())
+                                        val valid = validateUrlFormat(connection.baseUrl).isValid && validateCodexPcConnection(connection)
+                                        if (valid) settingsPreferences.saveCodexConnectionSettings(connection)
+                                        codexConnectionMessage = if (valid) "CodexのPC接続を保存しました" else "PCの接続先と接続キーを確認してください"
+                                    } finally { codexSaving = false }
+                                }
+                            },
+                        ) { Text(if (codexSaving) "接続を確認中…" else "PC接続を確認して保存") }
+                        codexConnectionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (settingsData.remoteProvider == RemoteProvider.LEMONADE) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
@@ -1412,11 +1456,11 @@ fun Settings(
                                         val inputsForValidation = normalizedInputs
                                         val provider = settingsData.remoteProvider
                                         val strata = StrataConnectionSettings(
-                                            baseUrl = strataSelectedUrl,
+                                            baseUrl = selectedServerUrl,
                                             apiKey = strataKeyDraft.trim(),
                                         )
-                                        if (provider == RemoteProvider.STRATA && strata.apiKey.any { it !in '!'..'~' }) {
-                                            showSuccessSnackbarShort("Strata APIキーの形式を確認してください")
+                                        if (provider.usesConnectionApiKey() && strata.apiKey.any { it !in '!'..'~' }) {
+                                            showSuccessSnackbarShort("${provider.displayName} 接続キーの形式を確認してください")
                                             return@launch
                                         }
                                         isValidatingConnections = true
@@ -1434,9 +1478,9 @@ fun Settings(
                                         val warningMessages = validationResults.values.mapNotNull { it.warningMessage }
                                         if (unreachableConnections.isNotEmpty()) {
                                             snackbarHostState.showSnackbar(
-                                                message = if (provider == RemoteProvider.STRATA) {
+                                                message = if (provider.usesConnectionApiKey()) {
                                                     unreachableConnections.values.first().errorMessage
-                                                        ?: "選択中の Strata サーバーに接続できません"
+                                                        ?: "選択中の ${provider.displayName} サーバーに接続できません"
                                                 } else {
                                                     "選択中のサーバーに接続できません。入力内容を確認してください"
                                                 },
@@ -1467,8 +1511,9 @@ fun Settings(
                                             baseUrlRepository,
                                             modelPreferenceRepository,
                                             saveConnectionSettings = { state ->
-                                                if (provider == RemoteProvider.STRATA && strata.matches(state.baseUrl)) {
-                                                    settingsPreferences.saveStrataConnectionSettings(strata)
+                                                if (provider.usesConnectionApiKey() && strata.matches(state.baseUrl)) {
+                                                    if (provider == RemoteProvider.CODEX) settingsPreferences.saveCodexConnectionSettings(strata)
+                                                    else settingsPreferences.saveStrataConnectionSettings(strata)
                                                 }
                                             },
                                             refreshBaseUrl = RetrofitClient::refreshBaseUrl,
@@ -1856,12 +1901,12 @@ internal suspend fun isValidURL(
         client.newCall(request).execute().use { response ->
             val code = response.code
             val isSuccess = code in 200..299
-            if (code == 401 && provider == RemoteProvider.STRATA) {
+            if (code == 401 && provider.usesConnectionApiKey()) {
                 return ConnectionValidationResult(
                     normalizedUrl = formatResult.normalizedUrl,
                     isSuccess = false,
                     isReachable = false,
-                    errorMessage = "Strata APIキーを確認してください (HTTP 401)",
+                    errorMessage = "${provider.displayName} 接続キーを確認してください (HTTP 401)",
                 )
             }
             val warningMessage = when (code) {

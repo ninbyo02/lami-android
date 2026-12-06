@@ -9,11 +9,16 @@ sealed class Segment {
     ) : Segment()
 }
 
-private data class OpeningFence(val lang: String?)
+internal const val UNEXECUTED_EDIT_WARNING = "編集指示が実行されませんでした。この出力は完成したHTMLではありません。"
+
+private data class OpeningFence(val lang: String?, val marker: String, val inlineCode: String? = null)
 
 fun parseFencedCodeSegments(input: String): List<Segment> {
     if (input.isEmpty()) {
         return listOf(Segment.Text(input))
+    }
+    if (isHtmlCode(lang = null, code = input)) {
+        return listOf(Segment.Code(lang = "html", code = input))
     }
 
     val lines = input.split("\n")
@@ -24,6 +29,18 @@ fun parseFencedCodeSegments(input: String): List<Segment> {
 
     while (index < lines.size) {
         val line = lines[index]
+        if (line.trimStart().startsWith("<tool_call>", ignoreCase = true)) {
+            if (textBuffer.isNotEmpty()) {
+                segments.add(Segment.Text(textBuffer.toString()))
+                textBuffer.clear()
+            }
+            foundExplicitFence = true
+            val end = (index until lines.size).firstOrNull { lines[it].trimEnd().endsWith("</tool_call>", ignoreCase = true) }
+            segments.add(Segment.Text(UNEXECUTED_EDIT_WARNING))
+            segments.add(Segment.Code("未実行の編集指示", lines.subList(index, (end ?: lines.lastIndex) + 1).joinToString("\n"), end != null))
+            index = (end ?: lines.lastIndex) + 1
+            continue
+        }
         val openingFence = parseOpeningFence(line)
 
         if (openingFence == null) {
@@ -36,7 +53,7 @@ fun parseFencedCodeSegments(input: String): List<Segment> {
         var closingIndex = -1
         var searchIndex = index + 1
         while (searchIndex < lines.size) {
-            if (isClosingFence(lines[searchIndex])) {
+            if (isClosingFence(lines[searchIndex], openingFence.marker)) {
                 closingIndex = searchIndex
                 break
             }
@@ -49,11 +66,11 @@ fun parseFencedCodeSegments(input: String): List<Segment> {
         }
 
         if (closingIndex == -1) {
-            val code = lines.subList(index + 1, lines.size).joinToString("\n")
+            val code = (listOfNotNull(openingFence.inlineCode) + lines.subList(index + 1, lines.size)).joinToString("\n")
             segments.add(Segment.Code(openingFence.lang, code, isClosed = false))
             index = lines.size
         } else {
-            val code = lines.subList(index + 1, closingIndex).joinToString("\n")
+            val code = (listOfNotNull(openingFence.inlineCode) + lines.subList(index + 1, closingIndex)).joinToString("\n")
             segments.add(Segment.Code(openingFence.lang, code))
             index = closingIndex + 1
         }
@@ -72,17 +89,24 @@ fun parseFencedCodeSegments(input: String): List<Segment> {
 
 private fun parseOpeningFence(line: String): OpeningFence? {
     val trimmed = line.trim()
-    if (!trimmed.startsWith("```")) {
+    val markerChar = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
+    val marker = trimmed.takeWhile { it == markerChar }.takeIf { it.length >= 3 } ?: return null
+    val suffix = trimmed.drop(marker.length).trim()
+    // Older stored replies may have lost the newline after the HTML language tag.
+    Regex("^(html|htm|text/html)[ \\t]*(<.*)$", RegexOption.IGNORE_CASE).matchEntire(suffix)?.let {
+        return OpeningFence(lang = it.groupValues[1], marker = marker, inlineCode = it.groupValues[2])
+    }
+    if (markerChar == '`' && suffix.contains('`')) {
         return null
     }
-    val suffix = trimmed.removePrefix("```").trim()
-    if (suffix.contains("`") || suffix.contains(' ')) {
-        return null
-    }
-    return OpeningFence(lang = suffix.ifBlank { null })
+    return OpeningFence(lang = suffix.substringBefore(' ').substringBefore('\t').ifBlank { null }, marker = marker)
 }
 
-private fun isClosingFence(line: String): Boolean = line.trim() == "```"
+private fun isClosingFence(line: String, openingMarker: String): Boolean {
+    val trimmed = line.trim()
+    val marker = trimmed.takeWhile { it == openingMarker.first() }
+    return marker.length >= openingMarker.length && trimmed.drop(marker.length).isBlank()
+}
 
 private fun appendLine(buffer: StringBuilder, line: String) {
     if (buffer.isNotEmpty()) {
@@ -92,6 +116,9 @@ private fun appendLine(buffer: StringBuilder, line: String) {
 }
 
 private fun parseImplicitCodeSegments(input: String): List<Segment> {
+    if (isHtmlCode(lang = null, code = input)) {
+        return listOf(Segment.Code(lang = "html", code = input))
+    }
     val lines = input.split("\n")
     val segments = mutableListOf<Segment>()
     val textBuffer = StringBuilder()

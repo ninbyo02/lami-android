@@ -31,6 +31,9 @@ internal object LamiSupertonicProsody {
         // The native kanji blurred /byo:/ into /ryo:/; its compared kana needs
         // seven steps in labels and sentences, at the common speed and gain.
         if (LamiSupertonicJapaneseText.hasDepictionReading(text)) return clearReading
+        // Japanese names and alphabet readings retain their syllables at seven
+        // steps on the learned LAMI voice, including the NPU-selected route.
+        if (LamiSupertonicJapaneseText.hasAppointmentReading(text) || LamiJapaneseLoanwords.hasReading(text)) return clearReading
         // Keep the clock's number/counter boundaries clear at the common pace.
         if (SpeechJapaneseDateTime.hasClockReading(text) || SpeechJapaneseDateTime.hasCalendarReading(text)) return clearReading
         // Five steps repeated a consonant in にせんメートル; seven retained

@@ -1,0 +1,4 @@
+<resources>
+    <item name="practice_editor" type="id" />
+    <item name="keyboard_status" type="id" />
+</resources>

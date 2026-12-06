@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">電験キーボード</string>
+    <string name="keyboard_subtype">数式・変数・電気の単位</string>
+    <string name="ascii_option">ASCII表記で入力</string>
+    <string name="haptics_option">キーを押したときの振動</string>
+</resources>

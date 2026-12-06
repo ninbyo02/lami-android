@@ -20,7 +20,7 @@ class BundledAgentSkills internal constructor(private val readAsset: (String) ->
 
     companion object {
         private const val MAX_ASSET_BYTES = 256 * 1024
-        private val bundledNames = setOf("web-search")
+        private val bundledNames = setOf("web-search", "google-calendar", "device-motion")
         private val referencePath = Regex("references/[A-Za-z0-9_-]+\\.md")
     }
 

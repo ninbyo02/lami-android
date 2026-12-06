@@ -12,9 +12,12 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.os.ParcelFileDescriptor
+import android.os.Build
 import android.view.Choreographer
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -28,6 +31,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -43,6 +47,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -116,6 +121,11 @@ import io.github.ninbyo02.remotest.RemoSignal
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import io.github.ninbyo02.lami.skills.calendar.CalendarAppointmentDraft
+import io.github.ninbyo02.lami.skills.calendar.hasCalendarPermissions
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -160,7 +170,8 @@ class HomeRemoteControlInstrumentedTest {
         }
         if (optIn != null && InstrumentationRegistry.getArguments().getString(optIn) != "true") return
         if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
-            testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel") {
+            testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
+            testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel") {
             val isolated = IsolatedHomeContext(compose.activity)
             isolatedContext = isolated
             fixture = Fixture(isolated, seedHistory = testName.methodName != REAL_NPU_TEXT_FIRST_TEST,
@@ -1750,7 +1761,227 @@ class HomeRemoteControlInstrumentedTest {
         gate.complete(Unit)
     }
 
-    private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null) {
+    @Test fun calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val image = createCalendarComposerTestImage(context)
+        try {
+            show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
+            compose.onNode(hasContentDescription("Tools")).performClick()
+            compose.onNodeWithText("画像を添付").performClick()
+            send("カレンダーに予定して下さい。")
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("calendar-start-date").assertTextContains("2026-12-19")
+            compose.onNodeWithTag("calendar-start-time").assertTextContains("09:30")
+            compose.onNodeWithTag("calendar-end-time").assertTextContains("10:30")
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            saveNativeScreenshot("home-calendar-schedule-wording.png")
+            compose.onNodeWithText("キャンセル").performClick()
+            compose.waitUntil(5_000) {
+                fixture.messages().any { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+            }
+            assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
+        } finally { context.contentResolver.delete(image, null, null) }
+    }
+
+    @Test fun travelTimeTextOpensRegistrationBeforeTheSelectedServerModel() {
+        fixture.configureServerSearch()
+        show()
+        val today = LocalDate.now()
+        val date = YearMonth.from(today).atDay(19).let { if (it < today) it.plusMonths(1) else it }
+        send("8時45分から9時30分まで移動時間を入れてください。19日。")
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("calendar-title").assertTextContains("移動時間")
+        compose.onNodeWithTag("calendar-start-date").assertTextContains(date.toString())
+        compose.onNodeWithTag("calendar-start-time").assertTextContains("08:45")
+        compose.onNodeWithTag("calendar-end-time").assertTextContains("09:30")
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.models.get())
+        assertEquals(0, fixture.modelCalls.get())
+        assertTrue(fixture.signals.isEmpty())
+        saveNativeScreenshot("home-calendar-travel-time-text.png")
+        compose.onNodeWithText("キャンセル").performClick()
+        compose.waitForIdle()
+        assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
+    }
+
+    @Test fun calendarDateQuestionsReadTheSavedAppointmentWithoutCallingTheNormalModel() {
+        verifyCalendarDateQuestions(speechEnabled = false)
+    }
+
+    @Test fun calendarRegistrationSpeaksTheVerifiedReceiptOnlyOnce() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        val image = createCalendarComposerTestImage(context)
+        try {
+            fixture.enableResultSpeech()
+            show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
+            compose.onNode(hasContentDescription("Tools")).performClick()
+            compose.onNodeWithText("画像を添付").performClick()
+            send("カレンダーに予定して下さい。")
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { enabled("calendar-save") }
+            assertTrue(fixture.spokenResults.isEmpty())
+            compose.onNodeWithTag("calendar-save").performClick()
+            compose.waitUntil(10_000) { fixture.spokenResults.size == 1 }
+            assertTrue(fixture.spokenResults.single().startsWith("グーグルカレンダーに予定を保存したよ。"))
+            assertTrue(fixture.spokenResults.single().contains("9時30分から10時30分まで、診察"))
+            assertTrue(fixture.spokenResults.single().contains("19階の総合受付"))
+            compose.onNodeWithText("閉じる").performClick()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(1, fixture.spokenResults.size)
+        } finally {
+            context.contentResolver.delete(image, null, null)
+            sandbox.close()
+        }
+    }
+
+    @Test fun calendarDateQuestionsSpeakOnceAndDoNotReplayAfterRecompositionOrResume() {
+        verifyCalendarDateQuestions(speechEnabled = true)
+    }
+
+    private fun verifyCalendarDateQuestions(speechEnabled: Boolean) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        val today = LocalDate.now()
+        val date = YearMonth.from(today).atDay(19).let { if (it < today) it.plusMonths(1) else it }
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        try {
+            runBlocking {
+                sandbox.store.save(sandbox.id, CalendarAppointmentDraft("登録済みの診察（照会テスト）", date.toString(), "09:30", date.toString(), "10:30",
+                    ZoneId.systemDefault().id, "テスト医院", "受付場所: 19階総合受付").event())
+            }
+            fixture.enableResultSpeech(speechEnabled)
+            show()
+            for ((index, prompt) in listOf("${date.monthValue}月19日の予定を教えて。", "19日の予定を教えて。").withIndex()) {
+                val previous = fixture.messages().size
+                send(prompt)
+                compose.waitUntil(15_000) {
+                    fixture.messages().drop(previous).any { !it.isSendbyMe && it.message.contains("09:30〜10:30　登録済みの診察（照会テスト）") }
+                }
+                val reply = fixture.messages().last { !it.isSendbyMe }.message
+                assertTrue(reply.contains("${date.year}年${date.monthValue}月19日"))
+                assertTrue(reply.contains("受付場所: 19階総合受付"))
+                assertFalse(reply.contains("アクセスする権限がありません"))
+                if (speechEnabled) {
+                    compose.waitUntil(5_000) { fixture.spokenResults.size == index + 1 }
+                    assertTrue(fixture.spokenResults.last().contains("9時30分から10時30分まで、登録済みの診察（照会テスト）"))
+                    assertTrue(fixture.spokenResults.last().contains("受付場所は、19階の総合受付"))
+                    assertFalse(fixture.spokenResults.last().contains("Asia/Tokyo"))
+                } else assertTrue(fixture.spokenResults.isEmpty())
+            }
+            val speechBeforeResume = fixture.spokenResults.toList()
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+            assertEquals(speechBeforeResume, fixture.spokenResults.toList())
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            compose.onNodeWithTag(LIST).performScrollToIndex(fixture.messages().lastIndex)
+            saveNativeScreenshot("home-calendar-read-result.png")
+        } finally { sandbox.close() }
+    }
+
+    @Test fun phoneLevelQuestionUsesThePhysicalSensorWithoutCallingAnyChatModel() {
+        fixture.enableResultSpeech()
+        show()
+        send("今スマホは水平？")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("device-motion-status").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { fixture.messages().any { it.modelName == "端末の加速度センサー" && it.message.contains("測定日時") } }
+        val result = fixture.messages().single { it.modelName == "端末の加速度センサー" }
+        assertTrue(result.message.contains("実測"))
+        assertTrue(result.message.contains("サンプル"))
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.models.get())
+        compose.waitUntil(5_000) { fixture.spokenResults.size == 1 }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(1, fixture.spokenResults.size)
+    }
+
+    @Test fun phoneLevelGuideStopButtonEndsThePhysicalMeasurementWithoutInference() {
+        show()
+        send("水平になるまで教えて")
+        compose.onNodeWithTag("device-motion-stop").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == "端末の加速度センサー" && it.message.contains("停止しました") } }
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+    }
+
+    @Test fun continuousLevelMeterRepeatsBeyondThirtySecondsSupportsSettingsAndReleasesScreenOnStop() {
+        fixture.enableResultSpeech()
+        show()
+        val before = anyHomeWindowKeepsScreenOn()
+        send("水平器モードを開始して")
+        val startedAt = SystemClock.elapsedRealtime()
+        compose.onNodeWithTag("device-motion-status").assertTextContains("測定中", substring = true)
+        compose.waitUntil(5_000) { anyHomeWindowKeepsScreenOn() }
+        compose.waitUntil(40_000) { SystemClock.elapsedRealtime() - startedAt >= 31_000 }
+        assertTrue(fixture.spokenResults.isNotEmpty())
+        compose.onNodeWithTag("device-motion-stop").assertIsDisplayed()
+        assertTrue(fixture.messages().none { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("測定日時") })
+        compose.onNodeWithTag("device-motion-interval-3").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("device-motion-tolerance-0.5").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("device-motion-interval-3").assertIsSelected()
+        compose.onNodeWithTag("device-motion-angles").assertIsDisplayed()
+        saveNativeScreenshot("home-continuous-level-meter.png")
+        compose.onNodeWithTag("device-motion-stop").performClick()
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("停止しました") } }
+        val result = fixture.messages().single { it.modelName == DEVICE_MOTION_MODEL_NAME }
+        assertTrue(result.message.contains("実測"))
+        assertTrue(result.message.contains("音声間隔3秒"))
+        assertTrue(result.message.contains("目安0.5°以内"))
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertEquals(before, anyHomeWindowKeepsScreenOn())
+        assertTrue(fixture.normalMessages.isEmpty())
+        assertEquals(0, fixture.modelCalls.get())
+        assertEquals(0, fixture.models.get())
+    }
+
+    @Test fun continuousLevelMeterStopsOnBackgroundWithoutReplayingOrRestartingOnResume() {
+        fixture.enableResultSpeech()
+        show()
+        send("水平器モードを開始して")
+        compose.waitUntil(8_000) { fixture.spokenResults.isNotEmpty() }
+        val count = fixture.spokenResults.size
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitUntil(5_000) { fixture.messages().any { it.modelName == DEVICE_MOTION_MODEL_NAME && it.message.contains("画面を離れた") } }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.onNodeWithTag("device-motion-stop").assertDoesNotExist()
+        assertEquals(count, fixture.spokenResults.size)
+        assertTrue(fixture.normalMessages.isEmpty())
+    }
+
+    private fun anyHomeWindowKeepsScreenOn(): Boolean {
+        fun keepsOn(view: android.view.View): Boolean = view.keepScreenOn ||
+            (view is android.view.ViewGroup && (0 until view.childCount).any { keepsOn(view.getChildAt(it)) })
+        var result = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            result = android.view.inspector.WindowInspector.getGlobalWindowViews().any(::keepsOn)
+        }
+        return result
+    }
+
+    private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
+        activityResultRegistryOwner: ActivityResultRegistryOwner? = null) {
         compose.setContent {
             MaterialTheme {
                 val snackbar = remember { SnackbarHostState() }
@@ -1759,6 +1990,7 @@ class HomeRemoteControlInstrumentedTest {
                     LocalAppSnackbarHostState provides snackbar,
                     LocalRemoteControlHomeBindings provides fixture.bindings,
                     LocalWebSearchHomeBindings provides webSearchBindings,
+                    LocalActivityResultRegistryOwner provides (activityResultRegistryOwner ?: compose.activity),
                 ) {
                     val nav = rememberNavController()
                     LaunchedEffect(nav) {
@@ -1972,8 +2204,8 @@ class HomeRemoteControlInstrumentedTest {
             }
         }
 
-        fun enableResultSpeech() {
-            runBlocking { settings.setTtsEnabled(true) }
+        fun enableResultSpeech(enabled: Boolean = true) {
+            runBlocking { settings.setTtsEnabled(enabled) }
             bindings = bindings.copy(playRemoteResult = { spokenResults.add(it) })
         }
 

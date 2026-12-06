@@ -17,6 +17,12 @@ internal object LamiSupertonicJapaneseText {
     private val counterReadings = listOf("じゅうしちにち", "ぜろふん")
     private val readings = mapOf(
         "足立区" to "あだちく",
+        // Compared appointment names need their Japanese compound reading.
+        // Keep other surnames and medical nouns in their original context.
+        "お茶の水・井上眼科" to "おちゃのみず、いのうえがんか",
+        "お茶の水" to "おちゃのみず", "井上眼科" to "いのうえがんか",
+        "担当医師" to "たんとういし", "新患医師" to "しんかんいし",
+        "受付場所" to "うけつけばしょ", "総合受付" to "そうごううけつけ", "受付" to "うけつけ",
         // Keep the conditional /ba/ with its adjective through both streaming
         // and synthesis limits; the unchanged hiragana is clear when complete.
         "よろしければ" to "よろしければ", "宜しければ" to "よろしければ",
@@ -70,6 +76,7 @@ internal object LamiSupertonicJapaneseText {
 
     /** Keep a reading token together, including a prefix still waiting for its next token. */
     fun splitsReading(text: String, boundary: Int): Boolean = readingBoundary.splits(text, boundary) ||
+        LamiJapaneseLoanwords.splits(text, boundary) ||
         SpeechJapaneseDateTime.splitsReading(text, boundary) ||
         SpeechUnits.splitsReading(text, boundary) ||
         SpeechQualityRuntime.currentSnapshot.splits(text, boundary) ||
@@ -79,6 +86,9 @@ internal object LamiSupertonicJapaneseText {
 
     internal fun hasDepictionReading(text: String): Boolean =
         listOf("描写", "びょうしゃ", "ビョウシャ").any(text::contains)
+
+    internal fun hasAppointmentReading(text: String): Boolean =
+        listOf("井上眼科", "いのうえがんか", "総合受付", "そうごううけつけ", "受付場所", "うけつけばしょ").any(text::contains)
 
     internal fun pronunciationProtectedRanges(text: String): List<IntRange> =
         protectedSpans.findAll(text).map { it.range }.toList() + pronunciationOverrides.findAll(text).map { it.range }.toList()
@@ -151,7 +161,7 @@ internal object LamiSupertonicJapaneseText {
             LamiUniDicPronunciation.synthesisWordRanges(line) else emptyList()
         val dates = SpeechJapaneseDateTime.spokenTokenRanges(line)
         VoiceAuditionTextChunks.split(line) { source, end ->
-            !normalizedBoundary.splits(source, end) && !learned.splits(source, end) &&
+            !normalizedBoundary.splits(source, end) && !LamiJapaneseLoanwords.splits(source, end) && !learned.splits(source, end) &&
                 words.none { end > it.first && end <= it.last } && dates.none { end > it.first && end <= it.last }
         }
             .flatMap(ChatReplyPacing::splitExampleOpening)
@@ -224,7 +234,7 @@ internal object LamiSupertonicJapaneseText {
         // clear aside reading; ordinary connected mail phrases keep メール.
         val mail = mailAside.replace(search) { "${it.groupValues[1]}めえる" }
         val writing = writingLabel.replace(mail, WRITING_READING)
-        return readingWords.replace(writing) { readings.getValue(it.value) }
+        return LamiJapaneseLoanwords.render(readingWords.replace(writing) { readings.getValue(it.value) })
     }
 
     private fun kanjiNumber(number: Long): String {

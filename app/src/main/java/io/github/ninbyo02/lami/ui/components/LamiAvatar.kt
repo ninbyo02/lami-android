@@ -62,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,16 +100,13 @@ import io.github.ninbyo02.lami.viewmodels.LamiStatus
 import io.github.ninbyo02.lami.viewmodels.ModelCapability
 import io.github.ninbyo02.lami.viewmodels.ModelInfo
 import io.github.ninbyo02.lami.viewmodels.ModelInputCapabilities
-import kotlinx.coroutines.Dispatchers
+import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.os.SystemClock
 import kotlin.math.roundToInt
 
 enum class ModelCheckState { IDLE, CHECKING, VERIFIED, FAILED, UNSUPPORTED }
@@ -158,6 +156,7 @@ fun LamiAvatar(
     modelInputCapabilities: ModelInputCapabilities? = null,
     videoCheck: VideoCheckUi? = null,
     modelToolCheck: ModelToolCheckUi? = null,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val selectModelAndKeepSheetOpen: (String) -> Unit = { modelName ->
@@ -168,6 +167,10 @@ fun LamiAvatar(
     val context = LocalContext.current
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
+    val remoteProvider by settingsPreferences.remoteProviderFlow.collectAsState(initial = RemoteProvider.OLLAMA)
+    val codexSettings by settingsPreferences.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
+    val strataSettings by settingsPreferences.remoteConnectionSettingsFlow.collectAsState(initial = StrataConnectionSettings())
+    val connectionSettings = strataSettings.takeIf { remoteProvider.usesConnectionApiKey() } ?: StrataConnectionSettings()
     var replacementEnabled by rememberSaveable { mutableStateOf(true) }
     // 左上アバターもセンターと同じ Ready アニメになるよう既定は true
     var blinkEffectEnabled by rememberSaveable { mutableStateOf(true) }
@@ -211,19 +214,30 @@ fun LamiAvatar(
             availableModels = availableModels,
         )
     }
-    val latencyMs by produceState<Long?>(
+    val connectionMeasurement by produceState<ConnectionMeasurement?>(
         initialValue = null,
         showSheet,
         baseUrl,
         lamiStatus,
         selectedInferenceTarget,
+        remoteProvider,
+        connectionSettings,
     ) {
-        value = if (showSheet && selectedInferenceTarget == InferenceTarget.SERVER) {
-            measureConnectionLatency(baseUrl = baseUrl, lamiStatus = lamiStatus)
-        } else {
-            null
+        value = null
+        if (showSheet && selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank()) {
+            value = ConnectionMeasurement(
+                latencyMs = measureConnectionLatency(baseUrl, remoteProvider, connectionSettings),
+                checkedAtEpochMs = System.currentTimeMillis(),
+            )
         }
     }
+    val latencyMs = connectionMeasurement?.latencyMs
+    val connectionLabel = if (selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank()) {
+        connectionMeasurementLabel(connectionMeasurement)
+    } else {
+        controlUiText.connectionLabel
+    }
+    val connectionLastUpdated = connectionMeasurement?.let { formatter.format(Date(it.checkedAtEpochMs)) } ?: lastUpdated
     val latencyQualityLevel = remember(latencyMs) { latencyMsToQualityLevel(latencyMs) }
     val latencyText = remember(latencyMs) { formatLatencyText(latencyMs) }
     LaunchedEffect(baseUrl, selectedModel, lastError, fallbackActive, fallbackMessage) {
@@ -374,7 +388,9 @@ fun LamiAvatar(
                                     )
                                 }
                                 Text(
-                                    text = activeModelName ?: "未選択",
+                                    text = if (selectedInferenceTarget == InferenceTarget.SERVER)
+                                        "${remoteProvider.displayName} ／ ${activeModelName ?: "未選択"}"
+                                    else activeModelName ?: "未選択",
                                     modifier = Modifier.padding(horizontal = 20.dp),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -391,6 +407,7 @@ fun LamiAvatar(
                                         capabilities = activeModelCapabilities ?: ModelInputCapabilities(),
                                         videoCheck = videoCheck,
                                         modelToolCheck = modelToolCheck,
+                                        modelCheckHistoryContent = modelCheckHistoryContent,
                                         modifier = Modifier.padding(horizontal = 20.dp),
                                     )
                                 }
@@ -402,7 +419,7 @@ fun LamiAvatar(
                     item {
                         ConnectionSummaryStatusRow(
                             label = "接続状態",
-                            value = controlUiText.connectionLabel,
+                            value = connectionLabel,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 lineHeight = 20.sp,
@@ -414,9 +431,19 @@ fun LamiAvatar(
                             showLatency = selectedInferenceTarget == InferenceTarget.SERVER && baseUrl.isNotBlank(),
                         )
                     }
+                    if (selectedInferenceTarget == InferenceTarget.SERVER) {
+                        item {
+                            CodexExecutionControl(
+                                settings = codexSettings,
+                                supported = remoteProvider.supportsCodexExecution(),
+                                busy = lamiState != LamiState.Idle,
+                                onCheckedChange = { enabled -> scope.launch { settingsPreferences.saveCodexEnabled(enabled) } },
+                            )
+                        }
+                    }
                     item {
                         StatusInfoItem(
-                            label = "接続先",
+                            label = "推論サーバー",
                             value = controlUiText.destinationLabel,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -429,7 +456,7 @@ fun LamiAvatar(
                     item {
                         StatusInfoItem(
                             label = "最終更新",
-                            value = lastUpdated,
+                            value = connectionLastUpdated,
                             valueStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 lineHeight = 20.sp,
@@ -648,6 +675,7 @@ private fun ModelCapabilitiesSummary(
     capabilities: ModelInputCapabilities,
     videoCheck: VideoCheckUi?,
     modelToolCheck: ModelToolCheckUi?,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var showDetails by rememberSaveable(modelName) { mutableStateOf(false) }
@@ -690,7 +718,7 @@ private fun ModelCapabilitiesSummary(
             onDismissRequest = { showDetails = false },
             title = { Text("モデルの対応項目") },
             text = {
-                ModelCapabilitiesDetails(capabilities, videoCheck, modelToolCheck)
+                ModelCapabilitiesDetails(capabilities, videoCheck, modelToolCheck, modelCheckHistoryContent)
             },
             confirmButton = { TextButton(onClick = { showDetails = false }) { Text("閉じる") } },
         )
@@ -702,6 +730,7 @@ private fun ModelCapabilitiesDetails(
     capabilities: ModelInputCapabilities,
     videoCheck: VideoCheckUi?,
     toolCheck: ModelToolCheckUi?,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
 ) {
     val videoExplanation = capabilities.reasons[ModelCapability.VIDEO]
     val videoAudioAvailable = when {
@@ -770,6 +799,7 @@ private fun ModelCapabilitiesDetails(
                 }
             }
         }
+        modelCheckHistoryContent?.invoke()
     }
 }
 
@@ -1042,39 +1072,6 @@ internal fun latencyMsToQualityLevel(latencyMs: Long?): Int = when {
 }
 
 internal fun formatLatencyText(latencyMs: Long?): String = latencyMs?.let { "${it}ms" } ?: "--ms"
-
-private suspend fun measureConnectionLatency(
-    baseUrl: String,
-    lamiStatus: LamiStatus,
-): Long? {
-    if (baseUrl.isBlank()) return null
-    if (lamiStatus == LamiStatus.OFFLINE || lamiStatus == LamiStatus.ERROR) return null
-    return withContext(Dispatchers.IO) {
-        val normalizedBaseUrl = baseUrl.trimEnd('/')
-        val requestUrl = "$normalizedBaseUrl/api/tags"
-        var connection: HttpURLConnection? = null
-        runCatching {
-            connection = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 1500
-                readTimeout = 1500
-                setRequestProperty("Accept", "application/json")
-                useCaches = false
-            }
-            val startMs = SystemClock.elapsedRealtime()
-            connection.connect()
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                return@runCatching null
-            }
-            val stream = connection.inputStream
-            stream.close()
-            (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
-        }.getOrNull().also {
-            connection?.disconnect()
-        }
-    }
-}
 
 @Composable
 private fun LamiControlSearchPill(

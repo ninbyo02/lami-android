@@ -30,6 +30,11 @@ enum class RemoteProvider(
         displayName = "Strata",
         description = "Strata サーバー向け。標準ポートは 8080 です。",
     ),
+    CODEX(
+        storageValue = "codex",
+        displayName = "Codex（PC）",
+        description = "PCにインストールしたCodexで作業を実行します。接続先と接続キーを設定してください。",
+    ),
     LM_STUDIO(
         storageValue = "lm_studio",
         displayName = "LM Studio",
@@ -40,18 +45,22 @@ enum class RemoteProvider(
 
     internal fun supportsOllamaModelDetails(): Boolean = this == OLLAMA || this == LEMONADE
 
+    internal fun usesConnectionApiKey(): Boolean = this == STRATA || this == CODEX
+
+    internal fun supportsCodexExecution(): Boolean = this == STRATA || this == LEMONADE || this == OLLAMA
+
     internal fun toOpenAiCompatibleConfig(
         rawBaseUrl: String,
         strata: StrataConnectionSettings = StrataConnectionSettings(),
     ): OpenAiCompatibleConfig {
-        val strataUrl = if (this == STRATA) strataEndpoint(rawBaseUrl) else null
+        val strataUrl = if (usesConnectionApiKey()) strataEndpoint(rawBaseUrl) else null
         val normalized = strataUrl?.toString() ?: normalizeOpenAiCompatibleBaseUrl(rawBaseUrl, this)
         val useStrataSettings = strataUrl != null && strata.matches(rawBaseUrl)
         return OpenAiCompatibleConfig(
             baseUrl = normalized,
             defaultApiKey = when (this) {
                 LEMONADE -> "lemonade"
-                STRATA -> strata.apiKey.takeIf { useStrataSettings && it.isNotBlank() }
+                STRATA, CODEX -> strata.apiKey.takeIf { useStrataSettings && it.isNotBlank() }
                 else -> null
             },
         )
@@ -170,7 +179,7 @@ internal fun parseOpenAiCompatibleModels(
         val model = data.getJSONObject(index)
         val id = model.optString("id").takeIf { it.isNotBlank() }
         if (id != null) {
-            if (provider == RemoteProvider.LEMONADE) {
+            if (provider == RemoteProvider.LEMONADE && model.hasLemonadeMetadata()) {
                 val video = readLemonadeVideoMetadata(model)
                 models.add(ModelInfo(
                     name = id,
@@ -181,12 +190,39 @@ internal fun parseOpenAiCompatibleModels(
                     transcribesVideoAudioSeparately = hasLemonadeGemma4AudioProjector(model),
                 ))
             } else {
-                models.add(ModelInfo(name = id, contextWindow = model.optInt("context_length").takeIf { it > 0 }))
+                models.add(ModelInfo(name = id, contextWindow = model.optInt("context_length").takeIf { it > 0 },
+                    capabilities = parseDeclaredModelCapabilities(model)))
             }
         }
     }
     return models
 }
+
+private fun JSONObject.hasLemonadeMetadata(): Boolean =
+    listOf("labels", "recipe", "checkpoints", "checkpoint_status").any(::has)
+
+/** Read capabilities advertised by Strata, llama-swap and other OpenAI-compatible servers. */
+private fun parseDeclaredModelCapabilities(model: JSONObject): ModelInputCapabilities {
+    val capabilities = model.optJSONObject("capabilities")
+    val modalities = model.optJSONObject("modalities")
+    val inputs = model.optJSONObject("architecture")?.optStringSet("input_modalities")
+    val parameters = model.optStringSet("supported_parameters")
+    return ModelInputCapabilities(
+        text = modalities.declaredBoolean("text") ?: capabilities.declaredBoolean("text", "completion")
+            ?: inputs?.contains("text"),
+        image = modalities.declaredBoolean("image", "vision") ?: capabilities.declaredBoolean("vision", "image")
+            ?: inputs?.contains("image"),
+        audio = modalities.declaredBoolean("audio") ?: capabilities.declaredBoolean("audio")
+            ?: inputs?.contains("audio"),
+        // An image declaration alone does not establish support for video files.
+        video = modalities.declaredBoolean("video") ?: capabilities.declaredBoolean("video")
+            ?: inputs?.contains("video"),
+        tools = capabilities.declaredBoolean("function_calling", "tools") ?: parameters?.contains("tools"),
+    )
+}
+
+private fun JSONObject?.declaredBoolean(vararg names: String): Boolean? =
+    names.firstNotNullOfOrNull { name -> this?.opt(name) as? Boolean }
 
 private fun parseLemonadeModelCapabilities(
     model: JSONObject,
@@ -258,8 +294,9 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
     val delta = choice?.optJSONObject("delta")
     val finishReason = choice?.optNullableStringCompat("finish_reason")
     return OpenAiCompatibleStreamChunk(
-        text = delta?.optNullableStreamText("content"),
-        reasoningText = delta?.optNullableStreamText("reasoning_content"),
+        // A delta containing only a space or newline is still part of the source.
+        text = delta?.opt("content") as? String,
+        reasoningText = delta?.opt("reasoning_content") as? String,
         done = finishReason != null,
         finishReason = finishReason,
         model = json.optNullableStringCompat("model"),
@@ -283,9 +320,6 @@ private fun normalizeOpenAiCompatibleBaseUrl(rawBaseUrl: String, provider: Remot
     }
     return "$withVersionPath/"
 }
-
-private fun JSONObject.optNullableStreamText(name: String): String? =
-    if (has(name) && !isNull(name)) optString(name).takeIf { it.isNotEmpty() } else null
 
 private fun JSONObject.optNullableStringCompat(name: String): String? =
     if (has(name) && !isNull(name)) optString(name).takeIf { it.isNotBlank() } else null

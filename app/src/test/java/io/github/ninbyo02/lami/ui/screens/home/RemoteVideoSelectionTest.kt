@@ -90,6 +90,21 @@ class RemoteVideoSelectionTest {
         assertNull(audio.loadFailure(context, now + 1))
     }
 
+    @Test
+    fun `unknown configuration retains dated history without claiming reusable verification`() {
+        val unknown = model.copy(configuration = null)
+        val audio = unknown.forAudioTrack(transcribesSeparately = true)
+        unknown.saveVerification(context, RemoteVideoSupport.SUPPORTED, now)
+        audio.saveFailure(context, RemoteVideoProbeResult(RemoteVideoSupport.UNAVAILABLE, RemoteVideoProbeFailure.NETWORK), now + 1)
+
+        assertNull(unknown.loadVerification(context, now))
+        assertNull(audio.loadFailure(context, now + 1))
+        val entries = ModelCheckHistoryStore(context).read(requireNotNull(unknown.historySubject()))
+        assertEquals(listOf(ModelCheckFeature.VIDEO, ModelCheckFeature.VIDEO_AUDIO), entries.map { it.feature })
+        assertEquals(listOf(ModelCheckOutcome.PASSED, ModelCheckOutcome.FAILED), entries.map { it.outcome })
+        assertEquals(listOf(now, now + 1), entries.map { it.checkedAtMs })
+    }
+
     private companion object {
         const val DAY_MS = 24 * 60 * 60 * 1000L
     }

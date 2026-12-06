@@ -152,6 +152,38 @@ class RemoteVideoSupportTest {
     }
 
     @Test
+    fun `accepts observed Qwen4 explanations with consistent repeated answers`() {
+        val answer = "A. blue then red.\n\n" +
+            "The video starts with a solid blue frame (0.0s and 1.0s), then transitions to a solid red frame " +
+            "(2.0s and 3.0s). So the sequence is blue → red.\n\nAnswer: A"
+        assertEquals(RemoteVideoSupport.SUPPORTED, probeAnswer(answer, BLUE_THEN_RED))
+        assertEquals(RemoteVideoSupport.UNAVAILABLE, probeAnswer(answer, RED_THEN_BLUE))
+        assertEquals(RemoteVideoSupport.SUPPORTED, probeAnswer("B. red then blue.", RED_THEN_BLUE))
+        assertEquals(RemoteVideoSupport.UNAVAILABLE, probeAnswer("B. red then blue.", BLUE_THEN_RED))
+    }
+
+    @Test
+    fun `repeated answers must agree with each other and every described sequence`() {
+        for (answer in listOf(
+            "B. red then blue.\nAnswer: A",
+            "A. red then blue.\nAnswer: A",
+            "A. blue then red.\nThe sequence is red → blue.\nAnswer: A",
+            "A. blue then red.\nThe sequence is red then blue.\nAnswer: A",
+            "A. blue then red. B. red then blue.\nAnswer: A",
+        )) {
+            assertEquals(answer, RemoteVideoSupport.UNAVAILABLE, probeAnswer(answer, BLUE_THEN_RED))
+        }
+    }
+
+    @Test
+    fun `reports Loom rejection of the MP4 content type as unsupported`() {
+        val response = """{"error":{"code":"INVALID_ARGUMENT","message":
+            "content part type must be text, image_url, or video_url","type":"loom_request_error"}}"""
+        assertEquals(RemoteVideoSupport.UNSUPPORTED, interpretRemoteVideoProbeResponse(400, response, BLUE_THEN_RED).support)
+        assertEquals(RemoteVideoSupport.UNAVAILABLE, interpretRemoteVideoProbeResponse(503, response, BLUE_THEN_RED).support)
+    }
+
+    @Test
     fun `requires both video samples to get the expected answer`() = runBlocking {
         val checked = mutableListOf<VideoProbeSample>()
         assertEquals(RemoteVideoSupport.SUPPORTED, verifyRemoteVideoSamples {

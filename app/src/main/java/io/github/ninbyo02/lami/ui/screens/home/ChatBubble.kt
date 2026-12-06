@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -86,6 +87,9 @@ import io.github.ninbyo02.lami.ui.text.PythonCodeWarning
 import io.github.ninbyo02.lami.ui.text.PythonCodeWarningType
 import io.github.ninbyo02.lami.ui.util.buildInferenceSummary
 import io.github.ninbyo02.lami.ui.text.Segment
+import io.github.ninbyo02.lami.ui.text.isHtmlCode
+import io.github.ninbyo02.lami.ui.text.canDownloadHtml
+import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
@@ -1160,7 +1164,9 @@ private fun MessageSegments(
         segments.forEach { segment ->
             when (segment) {
                 is Segment.Text -> {
-                    if (segment.text.isNotEmpty()) {
+                    if (segment.text == UNEXECUTED_EDIT_WARNING) {
+                        Text(segment.text, style = markdownTextStyle, color = MaterialTheme.colorScheme.error)
+                    } else if (segment.text.isNotEmpty()) {
                         val textComposable: @Composable () -> Unit = {
                             MarkdownText(
                                 segment.text,
@@ -1194,6 +1200,7 @@ private fun MessageSegments(
                         ),
                         isStreamingCodeBlock = isStreamingCodeBlock,
                         showLineNumbers = shouldShowCodeLineNumbers,
+                        allowHtmlDownload = canDownloadHtml(segment, isStreaming),
                     )
                 }
             }
@@ -1361,8 +1368,13 @@ private fun CodeBlockCard(
     isClosed: Boolean = true,
     isStreamingCodeBlock: Boolean = false,
     showLineNumbers: Boolean = true,
+    allowHtmlDownload: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val codeLines = remember(code) { buildCodeLinesForDisplay(code) }
+    var expanded by remember(code) { mutableStateOf(false) }
+    val collapsible = showLineNumbers && codeLines.size > 24
+    val visibleLines = if (collapsible && !expanded) codeLines.take(12) else codeLines
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -1433,6 +1445,9 @@ private fun CodeBlockCard(
                             )
                         }
                     }
+                    if (allowHtmlDownload && isHtmlCode(lang, code)) {
+                        HtmlCodeDownloadActions(code)
+                    }
                     if (!showLineNumbers) {
                         Row(
                             modifier = Modifier
@@ -1447,7 +1462,6 @@ private fun CodeBlockCard(
                             )
                         }
                     } else {
-                        val codeLines = remember(code) { buildCodeLinesForDisplay(code) }
                         val lineNumberDigits = remember(codeLines) {
                             calculateCodeLineNumberDigits(codeLines.size)
                         }
@@ -1456,7 +1470,7 @@ private fun CodeBlockCard(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                         ) {
-                            codeLines.forEachIndexed { index, line ->
+                            visibleLines.forEachIndexed { index, line ->
                                 Row(verticalAlignment = Alignment.Top) {
                                     Text(
                                         text = (index + 1).toString().padStart(lineNumberDigits, ' '),
@@ -1474,6 +1488,14 @@ private fun CodeBlockCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                    if (collapsible) {
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.testTag("expandCodeBlock"),
+                        ) {
+                            Text(if (expanded) "コードを折りたたむ" else "コード全体を表示（${codeLines.size}行）")
                         }
                     }
                 }

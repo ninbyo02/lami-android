@@ -16,6 +16,32 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [34])
 class OpenAiCompatibleProtocolTest {
     @Test
+    fun `streaming preserves whitespace-only deltas and JavaScript escapes`() {
+        val fragments = listOf("```html", "\n", "<!doctype html>", "\n", "<style>nav{grid-template-columns:1fr", " ", "90px", " ", "1fr}</style>", "\n", "<script>const rows = text.split('\\n');</script>", "\n", "</html>", "\n", "```")
+        val actual = fragments.joinToString("") { fragment ->
+            val json = JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("delta",
+                JSONObject().put("content", fragment).put("reasoning_content", "\n\t "))))
+            val chunk = requireNotNull(parseOpenAiCompatibleStreamingLine("data: $json"))
+            assertEquals("\n\t ", chunk.reasoningText)
+            requireNotNull(chunk.text)
+        }
+        assertEquals(fragments.joinToString(""), actual)
+        assertTrue(actual.contains("```html\n<!doctype html>"))
+        assertTrue(actual.contains("1fr 90px 1fr"))
+        assertTrue(actual.contains("split('\\n')"))
+    }
+
+    @Test
+    fun `PC Codex scopes its key to the configured endpoint`() {
+        val credentials = StrataConnectionSettings("http://pc.local:18081/v1", "codex-fixture")
+        val config = RemoteProvider.CODEX.toOpenAiCompatibleConfig("http://pc.local:18081/v1/", credentials)
+        assertEquals("codex-fixture", config.defaultApiKey)
+        assertEquals("http://pc.local:18081/v1/", config.baseUrl)
+        assertNull(RemoteProvider.CODEX.toOpenAiCompatibleConfig("http://other.local:18081/v1", credentials).defaultApiKey)
+        assertEquals(RemoteProvider.CODEX, RemoteProvider.fromStorage("codex"))
+    }
+
+    @Test
     fun `keeps text-only chat content as a string`() {
         val payload = buildOpenAiCompatibleChatRequest("local-model", "こんにちは")
         val message = payload.getJSONArray("messages").getJSONObject(0)

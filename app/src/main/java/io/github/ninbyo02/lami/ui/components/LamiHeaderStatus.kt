@@ -10,6 +10,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -118,6 +125,7 @@ fun HeaderAvatar(
     modelInputCapabilities: ModelInputCapabilities? = null,
     videoCheck: VideoCheckUi? = null,
     modelToolCheck: ModelToolCheckUi? = null,
+    modelCheckHistoryContent: (@Composable () -> Unit)? = null,
 ) {
     val avatarModifier = if (applyHeaderAvatarModifier) {
         modifier.headerAvatarModifier()
@@ -148,6 +156,7 @@ fun HeaderAvatar(
         modelInputCapabilities = modelInputCapabilities,
         videoCheck = videoCheck,
         modelToolCheck = modelToolCheck,
+        modelCheckHistoryContent = modelCheckHistoryContent,
         modifier = avatarModifier
             // 上端見切れを抑えるため、アバター側で安全マージンを追加確保
             .padding(top = 3.dp),
@@ -164,6 +173,10 @@ fun HeaderStatusText(
     onOpenControl: () -> Unit,
     statusTitleOverride: String? = null,
 ) {
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsPreferences(context) }
+    val provider by settings.remoteProviderFlow.collectAsState(initial = RemoteProvider.OLLAMA)
+    val codex by settings.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
     val statusUi = rememberLamiStatusUi(
         status = lamiStatus,
         lamiState = lamiState
@@ -208,8 +221,10 @@ fun HeaderStatusText(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val subtitleText = statusUi.subtitle.orEmpty()
-        val subtitleAlpha = if (statusUi.subtitle == null) 0f else 1f
+        val subtitleText = if (selectedInferenceTarget == InferenceTarget.SERVER)
+            "${provider.displayName} · Codex ${if (codex.isActive(provider)) "ON" else "OFF"}"
+        else statusUi.subtitle.orEmpty()
+        val subtitleAlpha = if (subtitleText.isEmpty()) 0f else 1f
         Text(
             text = subtitleText,
             style = MaterialTheme.typography.bodySmall.copy(
@@ -218,7 +233,7 @@ fun HeaderStatusText(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(subtitleAlpha)
+            modifier = Modifier.alpha(subtitleAlpha).testTag("inferenceServiceStatus")
         )
     }
 }

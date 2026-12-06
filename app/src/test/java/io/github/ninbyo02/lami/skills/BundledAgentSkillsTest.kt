@@ -7,7 +7,22 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class BundledAgentSkillsTest {
+    @Test fun deviceMotionSkillAndNativeContractAreBundled() {
+        val loader = BundledAgentSkills { path -> java.io.File("../$path").readText() }
+        assertEquals("device-motion", loader.load("device-motion").name)
+        assertTrue(loader.readReference("device-motion", "references/android.md").contains("TYPE_ACCELEROMETER"))
+        assertEquals(listOf("device-motion"), loader.activeCatalog(setOf("device-motion")).map { it.name })
+    }
     private val document = "---\nname: web-search\ndescription: Explicit public search.\n---\nUse web_search."
+
+    @Test fun calendarSkillAndAndroidContractAreBundledAlongsideSearch() {
+        val loader = BundledAgentSkills { path -> java.io.File("../$path").readText() }
+        val definition = loader.load("google-calendar")
+        assertEquals("google-calendar", definition.name)
+        assertTrue(definition.allowedTools.orEmpty().contains("calendar_create"))
+        assertTrue(loader.readReference("google-calendar", "references/android.md").contains("CalendarContract.Events"))
+        assertEquals(listOf("google-calendar", "web-search"), loader.activeCatalog(setOf("google-calendar", "web-search")).map { it.name })
+    }
 
     @Test fun disabledCatalogDoesNotReadInstructionsOrAnyOtherAssets() {
         val loader = BundledAgentSkills { error("Disabled skills must not be read") }
