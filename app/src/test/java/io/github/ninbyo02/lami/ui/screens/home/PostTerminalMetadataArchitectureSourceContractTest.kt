@@ -31,7 +31,14 @@ class PostTerminalMetadataArchitectureSourceContractTest {
             .substringBefore("remoteControlResultSpeech(")
         assertTrue(remoteCardWrite.contains("check(row.isRemoteControlCard())"))
         assertEquals(1, Regex("viewModel\\.updateMessage\\(").findAll(remoteCardWrite).count())
-        assertFalse(chat.replace(remoteCardWrite, "").contains("viewModel.updateMessage("))
+        // Native measurements also own a mutable result row, never a generated answer.
+        val motionWrite = chat.substringAfter("finish = { id, text ->")
+            .substringBefore("speak = { id, speech, current ->")
+        assertTrue(motionWrite.contains("row.modelName == DEVICE_MOTION_MODEL_NAME"))
+        assertTrue(motionWrite.contains("!row.isSendbyMe"))
+        assertTrue(motionWrite.contains("check(row != null"))
+        assertEquals(1, Regex("viewModel\\.updateMessage\\(").findAll(motionWrite).count())
+        assertFalse(chat.replace(remoteCardWrite, "").replace(motionWrite, "").contains("viewModel.updateMessage("))
         assertFalse(chat.contains("message.copy(localSourceSummary ="))
     }
 

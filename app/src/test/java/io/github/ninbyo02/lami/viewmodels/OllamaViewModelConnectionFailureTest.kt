@@ -21,6 +21,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -74,6 +76,10 @@ class OllamaViewModelConnectionFailureTest {
         Dispatchers.resetMain()
     }
 
+    private suspend fun closeModel(model: OllamaViewModel?) {
+        model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
+    }
+
     @Test
     fun `PC Codex keeps exact HTML source across whitespace and escape deltas`() = runTest(dispatcher) {
         val chunks = listOf("```html", "\n", "<!doctype html>\n<html><style>nav{grid-template-columns:1fr", " ", "90px", " ", "1fr}</style>", "\n", "<script>const lines = text.split('\\n');</script>\n</html>", "\n", "```")
@@ -122,7 +128,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals("selected-qwen-model", requests.last().getString("model"))
             assertFalse(requests.last().has("lami_codex"))
         } finally {
-            vm?.viewModelScope?.cancel()
+            closeModel(vm)
             server.close()
             settings.saveCodexConnectionSettings(previousCodex.connection)
             settings.saveCodexEnabled(previousCodex.enabled)
@@ -184,7 +190,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(RemoteProvider.OLLAMA, settings.remoteProviderFlow.first())
             assertEquals("gpt-oss:20b", model.selectedModel.value)
         } finally {
-            vm?.viewModelScope?.cancel()
+            closeModel(vm)
             source.close()
             bridge.close()
             settings.saveCodexConnectionSettings(previousCodex.connection)
@@ -216,14 +222,18 @@ class OllamaViewModelConnectionFailureTest {
             throw IOException("server disconnected")
         }
 
-        viewModel.loadAvailableModels()
-        advanceUntilIdle()
+        try {
+            viewModel.loadAvailableModels()
+            advanceUntilIdle()
 
-        val uiState = viewModel.uiState.value
-        assertTrue(uiState is UiState.Error)
-        assertTrue((uiState as UiState.Error).errorMessage.contains("server disconnected"))
-        assertEquals("saved-server-model", viewModel.selectedModel.value)
-        assertEquals("saved-server-model", modelPreferenceDao.selected["http://localhost:13511"]?.modelName)
+            val uiState = viewModel.uiState.value
+            assertTrue(uiState is UiState.Error)
+            assertTrue((uiState as UiState.Error).errorMessage.contains("server disconnected"))
+            assertEquals("saved-server-model", viewModel.selectedModel.value)
+            assertEquals("saved-server-model", modelPreferenceDao.selected["http://localhost:13511"]?.modelName)
+        } finally {
+            closeModel(viewModel)
+        }
     }
 
     @Test
@@ -265,7 +275,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals("lemonade-model", preferences.selected[oldUrl]?.modelName)
             assertEquals("saved-new-model", preferences.selected[newUrl]?.modelName)
         } finally {
-            model?.viewModelScope?.cancel()
+            closeModel(model)
             settings.saveRemoteProvider(previousProvider)
             settings.saveInferenceTarget(previousTarget)
         }
@@ -321,7 +331,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(listOf(ModelInfo("strata-model")), vm.availableModels.value)
             assertEquals("strata-model", vm.selectedModel.value)
         } finally {
-            model?.viewModelScope?.cancel()
+            closeModel(model)
             settings.saveRemoteProvider(previousProvider)
             settings.saveInferenceTarget(previousTarget)
         }
@@ -387,7 +397,7 @@ class OllamaViewModelConnectionFailureTest {
             observer.cancel()
         } finally {
             finish.countDown()
-            model?.viewModelScope?.cancel()
+            closeModel(model)
             server.close()
             settings.saveRemoteProvider(previousProvider)
             settings.saveStrataConnectionSettings(previousStrata)
