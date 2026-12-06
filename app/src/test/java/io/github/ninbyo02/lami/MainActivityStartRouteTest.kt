@@ -10,7 +10,7 @@ class MainActivityStartRouteTest {
     fun resolveStartRoute_returnsChatRoot_whenRestoredIsNullOrInvalid() {
         val allowed = setOf(
             Routes.HOME,
-            Routes.CHATS,
+            "chats",
             Routes.CHAT_ROOT,
             Routes.SETTINGS,
             Routes.ABOUT,
@@ -23,7 +23,7 @@ class MainActivityStartRouteTest {
 
     @Test
     fun settingsAndOtherUtilityPagesNeverBecomeTheStartupScreen() {
-        val pages = setOf(Routes.SETTINGS, Routes.ABOUT, Routes.NOTICE, Routes.CHATS,
+        val pages = setOf(Routes.SETTINGS, Routes.ABOUT, Routes.NOTICE, "chats",
             SettingsRoute.LocalBaseModel.route, SettingsRoute.LocalGenericFallbackModel.route,
             SettingsRoute.SpriteSettings.route, SettingsRoute.SpriteEditor.route)
         for (page in pages) assertEquals(page, Routes.CHAT_ROOT, resolveStartRoute(page, pages))
