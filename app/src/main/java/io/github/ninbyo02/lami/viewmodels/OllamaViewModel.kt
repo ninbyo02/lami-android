@@ -11,6 +11,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.OllamaApiService
 import io.github.ninbyo02.lami.api.OllamaRequest
+import io.github.ninbyo02.lami.api.OllamaChatMessage
+import io.github.ninbyo02.lami.api.OllamaOptions
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
@@ -56,6 +58,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import okhttp3.ResponseBody
 import org.json.JSONObject
+import org.json.JSONArray
 import retrofit2.Call
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -68,6 +71,7 @@ data class ModelInfo(
     val videoConfigurationKey: String? = null,
     val isVideoProbeCandidate: Boolean = false,
     val transcribesVideoAudioSeparately: Boolean = false,
+    val contextWindow: Int? = null,
 )
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
@@ -626,12 +630,13 @@ class OllamaViewModel(
         }
     }
 
-    fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null) {
+    fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null, chatId: Int? = null) {
         viewModelScope.launch {
             sendPrompt(
                 prompt = prompt,
                 model = model,
                 attachmentUris = listOfNotNull(attachmentUri),
+                chatId = chatId,
                 context = context,
                 onAttachmentPrepared = onAttachmentPrepared?.let { callback ->
                     { prepared -> callback(prepared?.firstOrNull()) }
@@ -649,6 +654,7 @@ class OllamaViewModel(
         videoAttachmentUri: Uri? = null,
         includeVideoAudio: Boolean = false,
         replyContext: RetrievedReplyContext? = null,
+        chatId: Int? = null,
         conversationId: String? = null,
         onAttachmentPrepared: ((List<String>?) -> Unit)? = null,
         onRequestPrepared: (suspend (List<String>?) -> Unit)? = null,
@@ -718,6 +724,22 @@ class OllamaViewModel(
                 prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
                 else -> effectivePrompt
             }
+            val priorMessages = chatId?.let { chatRepository.getMessagesSnapshot(it) }.orEmpty()
+            val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
+                resolveEffectiveContextWindowForRequest(model)
+            } else getCachedEffectiveContextWindow(model)
+            val remoteTokenBudget = resolveRemoteChatTokenBudget(
+                contextWindow = effectiveContextWindow,
+                currentContent = preparedPrompt,
+                currentImageCount = prepared?.base64Images.orEmpty().size,
+                history = priorMessages,
+            )
+            val remoteMessages = buildRemoteChatMessages(
+                history = priorMessages.map { it.copy(message = io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) },
+                currentContent = preparedPrompt,
+                currentImages = prepared?.base64Images.orEmpty(),
+                inputTokenBudget = remoteTokenBudget.inputTokenBudget,
+            )
             val encodedImages = prepared?.base64Images.orEmpty()
             val encodedAudio = prepared?.base64Audio?.takeUnless { useLocalTranscript }
             val encodedVideo = prepared?.base64Video
@@ -740,7 +762,6 @@ class OllamaViewModel(
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
             val generationStartedAtMs = SystemClock.elapsedRealtime()
-            val effectiveContextWindow = getCachedEffectiveContextWindow(model)
             val contextWindowFetchState = resolveContextWindowFetchState(model)
             prefetchEffectiveContextWindow(model)
             val streamingResult = withContext(Dispatchers.IO) {
@@ -759,13 +780,15 @@ class OllamaViewModel(
                     }
                     collectOpenAiCompatibleStreamingResponse(
                         baseUrl = activeBaseUrl,
-                        provider = if (useLocalTranscript && !useCodex && activeRemoteProvider != RemoteProvider.CODEX) RemoteProvider.LM_STUDIO else activeRemoteProvider,
+                        provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
                         base64Images = encodedImages,
                         base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
                         base64Mp4 = encodedVideo,
                         includesExtractedVideoAudio = !transcribeVideoAudio && prepared?.includesExtractedVideoAudio == true,
+                        history = remoteMessages.dropLast(1),
+                        maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
                         requestStartedAtMs = generationStartedAtMs,
                         requestGeneration = requestGeneration,
                         conversationId = conversationId,
@@ -774,9 +797,9 @@ class OllamaViewModel(
                 } else {
                     val request = OllamaRequest(
                         model = model,
-                        prompt = preparedPrompt,
+                        messages = remoteMessages,
                         stream = true,
-                        images = (encodedImages + listOfNotNull(encodedAudio)).ifEmpty { null },
+                        options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
                     )
                     collectStreamingResponse(nativeApi, request, generationStartedAtMs, requestGeneration)
                 }
@@ -1031,6 +1054,8 @@ class OllamaViewModel(
         base64Wav: String?,
         base64Mp4: String?,
         includesExtractedVideoAudio: Boolean,
+        history: List<OllamaChatMessage>,
+        maxOutputTokens: Int,
         requestStartedAtMs: Long,
         requestGeneration: Long,
         conversationId: String? = null,
@@ -1045,6 +1070,10 @@ class OllamaViewModel(
         val request = buildOpenAiCompatibleChatRequest(
             model, prompt, base64Images, base64Wav, base64Mp4, includesExtractedVideoAudio,
         )
+        val messages = JSONArray()
+        for (message in history) messages.put(JSONObject().put("role", message.role).put("content", message.content))
+        messages.put(request.getJSONArray("messages").getJSONObject(0))
+        request.put("messages", messages).put("max_tokens", maxOutputTokens)
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
         val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
@@ -1876,6 +1905,14 @@ class OllamaViewModel(
                 val models = availableModelsFetcher(source.baseUrl, source.provider)
                 if (!isCurrentModelLoad(generation, source)) return@launch
                 _availableModels.value = models
+                for (model in models) {
+                    model.contextWindow?.let { window ->
+                        val key = ModelDetailsKey(source, model.name)
+                        val previous = modelDetailsCache[key]
+                        modelDetailsCache[key] = RemoteModelDetails(window, previous?.capabilities)
+                        effectiveContextWindowRequestState[key] = ContextWindowResolutionState.RESOLVED_WITH_VALUE
+                    }
+                }
                 refreshSelectedModel(models, source, generation)
                 if (isCurrentModelLoad(generation, source)) _uiState.value = UiState.Initial
             } catch (cancelled: CancellationException) {
@@ -1985,6 +2022,28 @@ class OllamaViewModel(
 
     private fun getCachedEffectiveContextWindow(modelName: String): Int? {
         return modelDetailsCache[buildContextWindowCacheKey(modelName)]?.contextWindow
+    }
+
+    private suspend fun resolveEffectiveContextWindowForRequest(modelName: String): Int? {
+        val cacheKey = buildContextWindowCacheKey(modelName.trim())
+        if (modelDetailsCache.containsKey(cacheKey)) return modelDetailsCache[cacheKey]?.contextWindow
+        effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
+        val details = withContext(Dispatchers.IO) {
+            try {
+                fetchRemoteModelDetails(cacheKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.d("OllamaViewModel", "Failed to resolve model context before request", error)
+                null
+            }
+        }
+        modelDetailsCache[cacheKey] = details
+        applyOllamaModelCapabilities(cacheKey, details?.capabilities)
+        effectiveContextWindowRequestState[cacheKey] = if (details?.contextWindow != null) {
+            ContextWindowResolutionState.RESOLVED_WITH_VALUE
+        } else ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
+        return details?.contextWindow
     }
 
     private fun prefetchEffectiveContextWindow(modelName: String?) {
@@ -2110,57 +2169,4 @@ class OllamaViewModel(
         private const val AUTO_DELETE_DELAY_MS = 10 * 60 * 1000L
     }
 
-}
-
-private val NUM_CTX_PATTERN = Regex("""(^|[\s\\n])num_ctx\s+(\d+)""", RegexOption.MULTILINE)
-private val OPTIONS_NUM_CTX_PATTERN = Regex(""""options"\s*:\s*\{[^}]*"num_ctx"\s*:\s*(\d+)""")
-private val JSON_PARAMETERS_PATTERN = Regex(""""parameters"\s*:\s*"((?:\\.|[^"\\])*)"""", RegexOption.DOT_MATCHES_ALL)
-private val MODEL_INFO_CONTEXT_PATTERN = Regex(""""model_info"\s*:\s*\{[^}]*"[^"]*context_length"\s*:\s*(\d+)""", RegexOption.DOT_MATCHES_ALL)
-private val CONTEXT_WINDOW_PATTERN = Regex(""""context_window"\s*:\s*(\d+)""")
-private val ROOT_CONTEXT_LENGTH_PATTERN = Regex(""""context_length"\s*:\s*(\d+)""")
-private val DETAILS_CONTEXT_LENGTH_PATTERN = Regex(""""details"\s*:\s*\{[^}]*"context_length"\s*:\s*(\d+)""", RegexOption.DOT_MATCHES_ALL)
-
-private fun JSONObject.optNullableIntCompat(name: String): Int? =
-    if (has(name) && !isNull(name)) runCatching { getInt(name) }.getOrNull() else null
-
-@VisibleForTesting
-internal fun extractEffectiveContextWindowFromShowResponse(response: String): Int? {
-    extractFirstPositiveInt(OPTIONS_NUM_CTX_PATTERN, response)?.let { return it }
-
-    JSON_PARAMETERS_PATTERN.find(response)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.let(::unescapeJsonStringForContextWindow)
-        ?.let { parameters ->
-            NUM_CTX_PATTERN.find(parameters)
-                ?.groupValues
-                ?.getOrNull(2)
-                ?.toIntOrNull()
-                ?.takeIf { it > 0 }
-                ?.let { return it }
-        }
-
-    extractFirstPositiveInt(MODEL_INFO_CONTEXT_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(CONTEXT_WINDOW_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(ROOT_CONTEXT_LENGTH_PATTERN, response)?.let { return it }
-    extractFirstPositiveInt(DETAILS_CONTEXT_LENGTH_PATTERN, response)?.let { return it }
-
-    return null
-}
-
-private fun extractFirstPositiveInt(pattern: Regex, text: String): Int? {
-    return pattern.find(text)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.toIntOrNull()
-        ?.takeIf { it > 0 }
-}
-
-private fun unescapeJsonStringForContextWindow(value: String): String {
-    return value
-        .replace("\\n", "\n")
-        .replace("\\r", "\r")
-        .replace("\\t", "\t")
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\")
 }

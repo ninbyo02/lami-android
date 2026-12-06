@@ -288,16 +288,17 @@ fun LamiAvatar(
         LamiStatusSprite(
             status = avatarStatusState,
             lamiState = lamiState,
-            sizeDp = avatarSize.dp,
+            layout = LamiStatusSpriteLayout(sizeDp = avatarSize.dp, contentOffsetDp = 0.dp),
             modifier = Modifier
                 .offset(x = adjustedOffsetDp)
                 .fillMaxWidth()
                 .drawWithContent { drawContent() },
-            contentOffsetDp = 0.dp,
-            animationsEnabled = animationsEnabled,
-            replacementEnabled = replacementEnabled,
-            blinkEffectEnabled = blinkEffectEnabled,
-            debugOverlayEnabled = debugOverlayEnabled,
+            options = LamiStatusSpriteOptions(
+                animationsEnabled = animationsEnabled,
+                replacementEnabled = replacementEnabled,
+                blinkEffectEnabled = blinkEffectEnabled,
+                debugOverlayEnabled = debugOverlayEnabled,
+            ),
             syncEpochMs = syncEpochMs,
         )
         if (debugEnabled && debugOverlayEnabled) {
@@ -638,28 +639,31 @@ internal fun resolveLamiControlUiText(
         )
     }
 
-    val connectionLabel = when (lamiStatus) {
-        LamiStatus.CONNECTING -> "接続中"
-        LamiStatus.READY,
-        LamiStatus.TALKING,
-        LamiStatus.NO_MODELS -> "接続OK"
-        LamiStatus.DEGRADED,
-        LamiStatus.OFFLINE,
-        LamiStatus.ERROR -> "接続失敗"
+    val hasAvailableModels = availableModels.isNotEmpty()
+    val connectionFailed = !hasAvailableModels && (
+        lamiStatus == LamiStatus.DEGRADED ||
+            lamiStatus == LamiStatus.OFFLINE ||
+            lamiStatus == LamiStatus.ERROR
+        )
+    val connectionLabel = when {
+        hasAvailableModels -> "接続OK"
+        lamiStatus == LamiStatus.CONNECTING -> "接続中"
+        lamiStatus == LamiStatus.READY ||
+            lamiStatus == LamiStatus.THINKING ||
+            lamiStatus == LamiStatus.TALKING ||
+            lamiStatus == LamiStatus.NO_MODELS -> "接続OK"
+        else -> "接続失敗"
     }
-    val connectionFailed = lamiStatus == LamiStatus.DEGRADED ||
-        lamiStatus == LamiStatus.OFFLINE ||
-        lamiStatus == LamiStatus.ERROR
     return LamiControlUiText(
         connectionLabel = connectionLabel,
         destinationLabel = normalizedBaseUrl,
         modelListTitle = "利用可能なモデル",
         modelListMessage = when {
-            connectionFailed -> "モデルを取得できませんでした"
-            availableModels.isEmpty() -> "モデルを取得できませんでした"
-            else -> null
+            hasAvailableModels -> null
+            lamiStatus == LamiStatus.NO_MODELS -> "利用可能なモデルがありません"
+            else -> "モデルを取得できませんでした"
         },
-        showModelSearch = !connectionFailed && availableModels.isNotEmpty(),
+        showModelSearch = hasAvailableModels,
         showSettingsButton = connectionFailed,
     )
 }

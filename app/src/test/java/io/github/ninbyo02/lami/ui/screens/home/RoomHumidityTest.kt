@@ -18,7 +18,7 @@ class RoomHumidityTest {
 
     @Test fun routesCommonCurrentHumidityRequestsWithoutAChatModel() {
         val policy = RemoteControlConversationPolicy()
-        for (text in listOf("湿度を教えて", "今の湿度は何パーセントですか", "部屋の湿度は何％？", "現在の室内の湿度を教えてください", 
+        for (text in listOf("湿度を教えて", "今の湿度は何パーセントですか", "部屋の湿度は何％？", "現在の室内の湿度を教えてください",
             "Nature Remoから湿度を教えて", "ネイチャーリモの湿度はどのくらい", "湿度", "ラミィ、湿度を教えて")) {
             assertTrue(text, isRoomHumidityRequest(text)); assertFalse(isRoomTemperatureRequest(text))
             assertTrue(policy.canRouteWithoutChatModel(text, emptyList()))
@@ -28,7 +28,7 @@ class RoomHumidityTest {
     }
 
     @Test fun doesNotReadHumidityForSetpointRequestsDefinitionsQuotationsOrMixedCommands() {
-        for (text in listOf("湿度を50％にして", "湿度とは何ですか", "外の湿度を教えて", "『湿度を教えて』を英訳して", 
+        for (text in listOf("湿度を50％にして", "湿度とは何ですか", "外の湿度を教えて", "『湿度を教えて』を英訳して",
             "湿度を教えないで", "湿度を教えて照明を消して", "今の室温は何度ですか")) assertFalse(text, isRoomHumidityRequest(text))
     }
 

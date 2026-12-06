@@ -74,11 +74,11 @@ class SpeechSemanticsRegressionTest {
         for (code in listOf("name", "getValue()", "https://example.test/path", "git status", "abcdefghijklmnopqrstuvwxyz argument", "first\nsecond",
             "[x](http://a)", "x[0]")) {
             val source = "操作は`$code`です。"
-            verify(source, SpeechTextBuilder.build(source))
+            verify(source, SpeechTextBuilder.build(sanitizeAssistantTextForTts(source, true)))
         }
         for (offset in 25..33) {
             val source = "あ".repeat(offset) + "`name`です。"
-            verify(source, "あ".repeat(offset) + "nameです。")
+            verify(source, "あ".repeat(offset) + "ネームです。")
         }
     }
 
@@ -87,13 +87,13 @@ class SpeechSemanticsRegressionTest {
         assertEquals("設定は", assistantStreamingSpeechText("設定は`name``", false))
         assertEquals("設定はname", SpeechTextBuilder.build(assistantStreamingSpeechText("設定は`name`", true)))
         assertEquals("設定は`name", assistantStreamingSpeechText("設定は`name", true))
-        verify("設定は``name`literal``です。", SpeechTextBuilder.build("設定は``name`literal``です。"))
+        verify("設定は``name`literal``です。", "設定はネーム`literalです。")
     }
 
     @Test fun quotedJapaneseIsoDatesKeepBothDelimitersUntilFormatting() {
         for (offset in listOf(0, 20, 29, 31)) {
             val source = "あ".repeat(offset) + "時刻は`2026-11-16T23:29:15+09:00`です。"
-            verify(source, SpeechTextBuilder.build(source))
+            verify(source, SpeechTextBuilder.build(sanitizeAssistantTextForTts(source, true)))
         }
     }
 

@@ -19,6 +19,7 @@ class SpeechTextBuilder private constructor() {
         private val rawUrlRegex = Regex("""(?:https?://|www\.)[^\s\p{Z}。、｡､！？…「」『』【】〈〉《》＜＞（）［］｛｝<>"“”]+""")
         private val markdownDecorationLineRegex = Regex("(?m)^\\s*([#=\\-*`_])\\1{2,}\\s*$")
         private val atxHeadingRegex = Regex("^(\\s{0,3})#{1,6}\\s+(.+?)\\s*$")
+        private val terminalHeadingNoteRegex = Regex("^(.+?)（([^（）\\n]+)）(?:。)?$")
         private val repeatedSymbolRegex = Regex("([=\\-*#])\\1{2,}")
         private val multiBlankLineRegex = Regex("\\n{3,}")
         private val unorderedListMarkerRegex = Regex("^(\\s*)[•\\-*]\\s+")
@@ -30,6 +31,10 @@ class SpeechTextBuilder private constructor() {
         private val forecastAttributionRegex = Regex(
             """(?:\A|\n(?:\h*\n)*|(?<=[。！？]))\h*出典[:：]\h*([^\n。！？「」『』:：\[\]]+?)\h*の予報を要約(?:[。.]|(?=\h*$))""",
             RegexOption.MULTILINE,
+        )
+        private val spacedDigitsBeforeJapaneseCounterRegex = Regex(
+            "(?<![A-Za-z0-9])\\d(?:[ \\u3000]+\\d)+" +
+                "(?=(?:か月|ヶ月|カ月|年|月|日|時間|時|分|秒|人|個|回|円|歳|台|本|枚|件|階|度))"
         )
         private val leadingDecorativeEmojis = listOf(
             "☑️", "✔️", "✅", "☑", "✔",
@@ -62,7 +67,7 @@ class SpeechTextBuilder private constructor() {
             val dateConverted = if (readJapaneseDates) SpeechIsoDateTime.readInJapanese(unitConverted) else unitConverted
             val lineBreakNormalized = readCelsiusForJapaneseSpeech(dateConverted).replace("\r\n", "\n")
             val headingEmojiNormalized = removeLeadingDecorativeEmoji(lineBreakNormalized)
-            val atxHeadingStripped = stripAtxHeadings(headingEmojiNormalized)
+            val atxHeadingStripped = prepareHeadingsForSpeech(headingEmojiNormalized)
             val headingEmojiRenormalized = removeLeadingDecorativeEmoji(atxHeadingStripped)
             val emphasisStripped = stripMarkdownEmphasis(headingEmojiRenormalized)
 
@@ -75,7 +80,7 @@ class SpeechTextBuilder private constructor() {
             val blankCollapsed = symbolReduced
                 .replace(multiBlankLineRegex, "\n\n")
             val listMarkerNormalized = normalizeListMarkers(blankCollapsed)
-            val normalized = listMarkerNormalized
+            val normalized = normalizeCounterNumbers(listMarkerNormalized)
                 .trim()
             val trailingSmileNormalized = removeTrailingDecorativeSmile(normalized)
             val attributionSpoken = forecastAttributionRegex.replace(trailingSmileNormalized) { match ->
@@ -103,6 +108,11 @@ class SpeechTextBuilder private constructor() {
             }
             return url.substring(end)
         }
+
+        fun normalizeCounterNumbers(text: String): String =
+            spacedDigitsBeforeJapaneseCounterRegex.replace(text) { match ->
+                match.value.replace(" ", "").replace("\u3000", "")
+            }
 
         private fun classifyFencedCodeLanguage(rawLanguage: String): String {
             val language = rawLanguage
@@ -159,13 +169,25 @@ class SpeechTextBuilder private constructor() {
                 }
         }
 
-        private fun stripAtxHeadings(text: String): String {
+        internal fun stripAtxHeadings(text: String): String = mapAtxHeadings(text) { it }
+
+        /** A heading's trailing parenthetical is a spoken aside, not a compound noun. */
+        internal fun prepareHeadingsForSpeech(text: String): String = mapAtxHeadings(text) { body ->
+            val note = terminalHeadingNoteRegex.matchEntire(body)
+            if (note == null) body else {
+                val title = note.groupValues[1].trimEnd().trimEnd('、', '：', ':')
+                val aside = note.groupValues[2].trim()
+                if (title.isBlank() || aside.isBlank()) body else "$title、$aside。"
+            }
+        }
+
+        private fun mapAtxHeadings(text: String, transform: (String) -> String): String {
             return text
                 .lineSequence()
                 .joinToString("\n") { line ->
                     val match = atxHeadingRegex.matchEntire(line)
                     if (match != null) {
-                        match.groupValues[1] + match.groupValues[2]
+                        match.groupValues[1] + transform(match.groupValues[2])
                     } else {
                         line
                     }

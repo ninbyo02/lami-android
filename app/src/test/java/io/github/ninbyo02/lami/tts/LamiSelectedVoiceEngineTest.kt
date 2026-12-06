@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.tts
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,31 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LamiSelectedVoiceEngineTest {
+    @Test
+    fun microphoneBarrierWaitsForNativeVoiceCleanup() = runTest {
+        val allowClose = CompletableDeferred<Unit>()
+        val voice = FakeVoice(allowClose)
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow("kokoro-stage17"), { voice }, StandardTestDispatcher(testScheduler),
+        )
+        try {
+            engine.speak("読み上げ中です。")
+            runCurrent()
+            val barrier = async { engine.stopForVoiceInput() }
+            runCurrent()
+            assertFalse(barrier.isCompleted)
+            assertFalse(voice.cleanupComplete)
+            allowClose.complete(Unit)
+            runCurrent()
+            barrier.await()
+            assertTrue(voice.cleanupComplete)
+            assertFalse(engine.isSpeaking.value)
+        } finally {
+            allowClose.complete(Unit)
+            engine.shutdownAndAwait()
+        }
+    }
+
     @Test
     fun qwenPlaybackIsCreatedOnSpeechInsteadOfDuringAnswerGeneration() = runTest {
         val selections = MutableStateFlow(QWEN_LAMI_GPU_VOICE_MODEL_ID)
@@ -388,6 +414,7 @@ class LamiSelectedVoiceEngineTest {
         override val isSpeaking = MutableStateFlow(false)
         val requests = mutableListOf<String>()
         var closed = false
+        var cleanupComplete = false
         private var listener: (Boolean) -> Unit = {}
 
         override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) { this.listener = listener }
@@ -404,6 +431,7 @@ class LamiSelectedVoiceEngineTest {
         }
         override suspend fun shutdownAndAwait() {
             allowClose?.await()
+            cleanupComplete = true
             shutdown()
         }
         fun finish() {

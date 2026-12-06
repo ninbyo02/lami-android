@@ -54,7 +54,7 @@ internal fun liveSupertonicNpuPreparation(): LamiSupertonicNpuPreparation = when
 }
 
 internal fun liveSupertonicCpuOpeningEnabled(): Boolean =
-    BuildConfig.DEBUG && Log.isLoggable("LamiSupertonicCpuOpening", Log.DEBUG)
+    BuildConfig.DEBUG && Log.isLoggable("LamiSupertonicCpuOpen", Log.DEBUG)
 
 internal fun supertonicAuditionModels(
     context: Context,

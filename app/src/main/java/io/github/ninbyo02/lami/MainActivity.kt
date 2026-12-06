@@ -57,7 +57,6 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
-import io.github.ninbyo02.lami.ui.screens.chats.Chats
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
@@ -238,7 +237,6 @@ class MainActivity : ComponentActivity() {
                 val restored = settingsPreferences.lastRoute.first()
                 val allowedRoutes = setOf(
                     Routes.HOME,
-                    Routes.CHATS,
                     Routes.CHAT_ROOT,
                     Routes.SETTINGS,
                     Routes.ABOUT,
@@ -295,9 +293,6 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                         composable(Routes.HOME) {
                                             Home(navController, viewModel)
-                                        }
-                                        composable(Routes.CHATS) {
-                                            Chats(navController, viewModel)
                                         }
                                         composable(route = Routes.CHAT_ROOT) {
                                             Home(navController, viewModel, chatId = null)

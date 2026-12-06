@@ -28,6 +28,12 @@ import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private val integratedAssistantCaptureMutex = Mutex()
+
+private const val ASSISTANT_CAPTURE_LOG_TAG = "LamiAssistantCapture"
 
 /**
  * One explicit assistant invocation produces at most one transcript. This does not
@@ -41,6 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun AssistantCaptureEffect(
     busy: Boolean,
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
+    prepareCapture: suspend () -> Unit = {},
     onTranscript: (text: String, autoSubmit: Boolean, requestId: Long) -> Unit,
     onFailure: (message: String) -> Unit,
 ) {
@@ -56,6 +63,7 @@ internal fun AssistantCaptureEffect(
     val requestId = request?.id
     val latestOnTranscript by rememberUpdatedState(onTranscript)
     val latestOnFailure by rememberUpdatedState(onFailure)
+    val latestPrepareCapture by rememberUpdatedState(prepareCapture)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
 
@@ -83,15 +91,15 @@ internal fun AssistantCaptureEffect(
     // Leaving this screen, including during a permission request, invalidates it.
     DisposableEffect(requestId) {
         onDispose {
-            if (Log.isLoggable("LamiAssistantCapture", Log.DEBUG))
-                Log.d("LamiAssistantCapture", "dispose request=$requestId destination=$destinationId")
+            if (Log.isLoggable(ASSISTANT_CAPTURE_LOG_TAG, Log.DEBUG))
+                Log.d(ASSISTANT_CAPTURE_LOG_TAG, "dispose request=$requestId destination=$destinationId")
             requestId?.let(IntegratedAssistantRequests::cancelIfInFlight)
         }
     }
 
     LaunchedEffect(requestId, resumed, microphoneGranted, permissionRequestId, busy, microphone) {
-        if (Log.isLoggable("LamiAssistantCapture", Log.DEBUG))
-            Log.d("LamiAssistantCapture", "effect request=$requestId destination=$destinationId resumed=$resumed microphone_granted=$microphoneGranted permission=$permissionRequestId busy=$busy microphone=$microphone")
+        if (Log.isLoggable(ASSISTANT_CAPTURE_LOG_TAG, Log.DEBUG))
+            Log.d(ASSISTANT_CAPTURE_LOG_TAG, "effect request=$requestId destination=$destinationId resumed=$resumed microphone_granted=$microphoneGranted permission=$permissionRequestId busy=$busy microphone=$microphone")
         val current = request ?: return@LaunchedEffect
         if (!resumed) return@LaunchedEffect
         if (busy) {
@@ -118,6 +126,9 @@ internal fun AssistantCaptureEffect(
 
         val owned = IntegratedAssistantRequests.claim(current.id, destinationId) ?: return@LaunchedEffect
         try {
+            latestPrepareCapture()
+            if (!IntegratedAssistantRequests.isLatest(owned.id) ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
             val result = captureOnce(context, microphone, owned.id)
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
             // Finishing is conditional: an old result must not clear a new request.
@@ -156,6 +167,7 @@ private suspend fun captureOnce(
     microphone: LiveConversationMicPreference,
     requestId: Long,
 ): ChatLiveSpeechResult? = withTimeoutOrNull(25_000L) {
+    integratedAssistantCaptureMutex.withLock {
     val route = ChatLiveConversationAudioRoute.open(context, microphone)
     try {
         IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
@@ -182,5 +194,6 @@ private suspend fun captureOnce(
         )
     } finally {
         route.close()
+    }
     }
 }

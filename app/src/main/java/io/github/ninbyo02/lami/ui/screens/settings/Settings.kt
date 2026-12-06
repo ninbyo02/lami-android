@@ -141,7 +141,9 @@ internal data class ConnectionValidationResult(
     val isSuccess: Boolean,
     val isReachable: Boolean,
     val warningMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val detectedProvider: RemoteProvider? = null,
+    val attemptedProviders: List<RemoteProvider> = emptyList(),
 )
 
 private fun normalizeUrlForSave(url: String): String {
@@ -271,9 +273,9 @@ fun Settings(
     fun onBackRequested() {
         val popped = navgationController.popBackStack()
         if (!popped) {
-            navgationController.navigate(Routes.CHATS) {
+            navgationController.navigate(Routes.CHAT_ROOT) {
                 launchSingleTop = true
-                popUpTo(Routes.CHATS) { inclusive = true }
+                popUpTo(Routes.CHAT_ROOT) { inclusive = true }
             }
         }
     }

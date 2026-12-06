@@ -1,5 +1,10 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
+
+import io.github.ninbyo02.lami.tts.TtsEngineChoice
+
 import android.content.Context
 import android.os.Process
 import android.util.Log
@@ -366,6 +371,54 @@ internal data class LocalModelRoutingSettings(
 )
 
 class SettingsPreferences(private val context: Context) {
+    private val asrStableDetectionKey = booleanPreferencesKey("asr_stable_detection")
+    private val asrStartThresholdKey = intPreferencesKey("asr_start_threshold_rms")
+    private val asrEndSilenceKey = intPreferencesKey("asr_end_silence_millis")
+    private val asrNoSpeechTimeoutKey = intPreferencesKey("asr_no_speech_timeout_millis")
+    private val wakeWordPhraseKey = stringPreferencesKey("asr_wake_word_phrase")
+    private val voiceInputAutoSendKey = booleanPreferencesKey("voice_input_auto_send")
+    private val voiceInputSilenceSecondsKey = intPreferencesKey("voice_input_silence_seconds")
+    val voiceInputAutoSendFlow = context.dataStore.data.map { it[voiceInputAutoSendKey] ?: false }
+    val voiceInputSilenceSecondsFlow = context.dataStore.data.map { (it[voiceInputSilenceSecondsKey] ?: 2).coerceIn(1, 5) }
+    suspend fun setVoiceInputAutoSend(autoSend: Boolean) {
+        context.dataStore.edit { it[voiceInputAutoSendKey] = autoSend }
+    }
+    suspend fun setVoiceInputSubmissionSettings(autoSend: Boolean, silenceSeconds: Int) {
+        require(silenceSeconds in 1..5)
+        context.dataStore.edit {
+            it[voiceInputAutoSendKey] = autoSend
+            it[voiceInputSilenceSecondsKey] = silenceSeconds
+        }
+    }
+
+    val asrListeningSettingsFlow = context.dataStore.data.map { preferences ->
+        AsrListeningSettings(
+            stableDetection = preferences[asrStableDetectionKey] ?: false,
+            startThresholdRms = (preferences[asrStartThresholdKey] ?: 650).coerceIn(100, 4_000),
+            endSilenceMillis = ((preferences[asrEndSilenceKey] ?: 800).coerceIn(420, 800) / 20) * 20,
+            noSpeechTimeoutMillis = ((preferences[asrNoSpeechTimeoutKey] ?: 10_000).coerceIn(3_000, 10_000) / 20) * 20,
+        )
+    }
+
+    val wakeWordPhraseFlow = context.dataStore.data.map { preferences ->
+        preferences[wakeWordPhraseKey] ?: "ラミ"
+    }
+
+    suspend fun setAsrListeningSettings(value: AsrListeningSettings) {
+        context.dataStore.edit { preferences ->
+            preferences[asrStableDetectionKey] = value.stableDetection
+            preferences[asrStartThresholdKey] = value.startThresholdRms
+            preferences[asrEndSilenceKey] = value.endSilenceMillis
+            preferences[asrNoSpeechTimeoutKey] = value.noSpeechTimeoutMillis
+        }
+    }
+
+    suspend fun setWakeWordPhrase(value: String) {
+        WakeWordMatcher(value)
+        context.dataStore.edit { preferences -> preferences[wakeWordPhraseKey] = value.trim() }
+    }
+
+
 
     private val npuStandardRoutePreferences = NpuStandardRoutePreferences(context.dataStore)
     private val defaultSpriteSheetConfig = SpriteSheetConfig.default3x3()
@@ -419,6 +472,8 @@ class SettingsPreferences(private val context: Context) {
     private val lastRouteKey = stringPreferencesKey("last_route")
     private val ttsSpeechRateKey = floatPreferencesKey("tts_speech_rate")
     private val ttsPitchKey = floatPreferencesKey("tts_pitch")
+    private val genieXComputeKey = stringPreferencesKey("geniex_compute")
+    private val ttsEngineKey = stringPreferencesKey("tts_engine")
     private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
     private val ttsVoiceModelIdKey = stringPreferencesKey("tts_voice_model_id")
     private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
@@ -604,6 +659,26 @@ class SettingsPreferences(private val context: Context) {
     val ttsPitchFlow: Flow<Float> = context.dataStore.data.map { preferences ->
         (preferences[ttsPitchKey] ?: AndroidTtsController.DEFAULT_PITCH)
             .coerceIn(AndroidTtsController.MIN_PITCH, AndroidTtsController.MAX_PITCH)
+    }
+
+    // Retain the saved engine preference used by the existing comparison screen.
+    val ttsEngineFlow: Flow<TtsEngineChoice> = context.dataStore.data.map { preferences ->
+        TtsEngineChoice.fromStoredValue(preferences[ttsEngineKey])
+    }
+
+    suspend fun setTtsEngine(value: TtsEngineChoice) {
+        context.dataStore.edit { preferences -> preferences[ttsEngineKey] = value.storedValue }
+    }
+
+    val genieXCompute: Flow<String> = context.dataStore.data.map { preferences ->
+        GenieXComputeChoice.fromStoredValue(preferences[genieXComputeKey]).storedValue
+    }
+
+    suspend fun saveGenieXCompute(value: String) {
+        require(GenieXComputeChoice.entries.any { it.storedValue == value })
+        context.dataStore.edit { preferences ->
+            preferences[genieXComputeKey] = value
+        }
     }
 
     val ttsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->

@@ -46,7 +46,9 @@ internal fun findStreamingTtsBreakIndex(remaining: String): Int {
     if (sentenceBreakIndex in 0 until STREAMING_TTS_TARGET_CHARS) return sentenceBreakIndex
     val isoTokens = SpeechIsoDateTime.streamingTokenRanges(remaining) + SpeechJapaneseDateTime.streamingTokenRanges(remaining)
     val clauseBreakIndex = remaining.indices.firstOrNull { index ->
-        remaining[index] in "、,，;；:：" && isoTokens.none { index in it }
+        remaining[index] in "、,，;；:：" && isoTokens.none { index in it } &&
+            !(remaining[index] in ",，:：" && remaining.getOrNull(index - 1)?.isDigit() == true &&
+                remaining.getOrNull(index + 1)?.isDigit() != false)
     } ?: -1
     if (clauseBreakIndex in 0 until STREAMING_TTS_TARGET_CHARS) return clauseBreakIndex
     if (remaining.length >= STREAMING_TTS_TARGET_CHARS) {

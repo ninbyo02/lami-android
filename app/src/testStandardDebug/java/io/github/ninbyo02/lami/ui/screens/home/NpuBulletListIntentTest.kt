@@ -55,9 +55,9 @@ class NpuBulletListIntentTest {
 
     @Test fun explicitNegationFormsDoNotCreateAnAffirmativeRequirement() {
         for (input in listOf(
-            "箇条書きを使わず本文で", "箇条書きは使わないでください", "箇条書きを使用しないで", 
-            "箇条書きを使用せず", "箇条書きを用いず", "箇条書きにしないで", "箇条書きではなく本文で", 
-            "箇条書きでなく本文で", "箇条書きなしで", "箇条書きは不要", "箇条書きを避けて", "箇条書きの形式を使わず", 
+            "箇条書きを使わず本文で", "箇条書きは使わないでください", "箇条書きを使用しないで",
+            "箇条書きを使用せず", "箇条書きを用いず", "箇条書きにしないで", "箇条書きではなく本文で",
+            "箇条書きでなく本文で", "箇条書きなしで", "箇条書きは不要", "箇条書きを避けて", "箇条書きの形式を使わず",
         )) assertFalse(input, npuPromptRequiresBulletList(input))
     }
 

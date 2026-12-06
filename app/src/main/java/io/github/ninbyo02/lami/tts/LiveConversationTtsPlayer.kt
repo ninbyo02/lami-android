@@ -117,7 +117,7 @@ internal class LiveConversationModelTts(
         usesQwenRealtimePhrases -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         modelId == QWEN_LAMI_GPU_VOICE_MODEL_ID && qwenEarlyPcmEnabled() -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         genieXNpu != null && (earlyPlaybackEnabled ||
-            (BuildConfig.DEBUG && Log.isLoggable("LamiSupertonicSecondSentence", Log.DEBUG))) -> 2
+            (BuildConfig.DEBUG && Log.isLoggable("LamiSupertonicSecond", Log.DEBUG))) -> 2
         else -> 1
     }
 
@@ -144,6 +144,9 @@ internal class LiveConversationTtsPlayer(
     private val allowDefaultOutput: Boolean = true,
     private val preferredOutput: () -> AudioDeviceInfo?,
 ) : LiveConversationSpeech, LamiVoiceEngine {
+    // Android initializes the offline engine in the constructor.
+    override fun prewarm() = Unit
+
     private data class Utterance(val id: String, val file: File)
 
     private val appContext = context.applicationContext

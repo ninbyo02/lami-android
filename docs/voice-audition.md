@@ -770,7 +770,7 @@ NX733J で各方式を3回ずつ交互に実行し、事前準備の後に1秒�
 
 GenieX の NPU 推論と重ねた各1回では、最初の文の合成依頼から無音再生開始まで、追加準備なし3.31秒、試し実行あり3.31秒でした。後者は初回のコンテキスト読み込みが約431 msから0.001 msになり、初回の HTP 実行は2.58秒と3.00秒でした。346,395サンプルの PCM16 は一致しました。単独の短文では事前準備が有効でしたが、この会話試験で短縮を確認できなかったため、事前準備はデバッグ設定としました。記録は同じディレクトリの `supertonic-live-baseline.log`、`supertonic-live-warm.log` と同名のイベントログです。
 
-同じターンの GenieX NPU リクエスト中に生成を始める短い冒頭だけ、CPU の5ステップ版を使えるようにしました。対象は最初の読み上げ区間が16コードポイント以下の場合です。後続は同じ音声セッションの HTP で合成します。デバッグ版では `log.tag.LamiSupertonicCpuOpening=DEBUG` で選択し、同時に `log.tag.LamiSupertonicSecondSentence=DEBUG` を指定すると、確定した通常文を先頭2文まで合成へ渡します。Markdown などを含む箇所は確定を待ちます。
+同じターンの GenieX NPU リクエスト中に生成を始める短い冒頭だけ、CPU の5ステップ版を使えるようにしました。対象は最初の読み上げ区間が16コードポイント以下の場合です。後続は同じ音声セッションの HTP で合成します。デバッグ版では `log.tag.LamiSupertonicCpuOpen=DEBUG` で選択し、同時に `log.tag.LamiSupertonicSecond=DEBUG` を指定すると、確定した通常文を先頭2文まで合成へ渡します。Markdown などを含む箇所は確定を待ちます。
 
 NX733J の GenieX 実演を HTP、CPU 冒頭、CPU 冒頭、HTP の順で比較しました。最初の文の合成依頼から無音再生開始までは中央値3.27→1.13秒、推定最大 PCM 供給待ちは0→1.33秒、供給不足カウンタは1→2回でした。同じプロンプトを使い、CPU 冒頭の片方は別の返答になりました。固定文の検証では混合版の冒頭 PCM が CPU 版、後続 PCM が HTP 版の参照と一致し、合成中に取り消した後の HTP 出力も確認しました。記録は `/mnt/cache/lami-tts-next-20261115/next-continuity/device/` の `01-supertonic-htp.log` から `04-supertonic-htp.log` と `supertonic-mixed-parity.log`。
 

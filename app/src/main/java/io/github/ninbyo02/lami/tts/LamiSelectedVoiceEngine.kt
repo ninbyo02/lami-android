@@ -27,6 +27,7 @@ internal class LamiSelectedVoiceEngine(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : LamiVoiceEngine {
     private sealed interface Command {
+        data class StopForVoiceInput(val finished: kotlinx.coroutines.CompletableDeferred<Unit>) : Command
         data class Speak(val text: String, val replace: Boolean) : Command
         data class SpeakReply(val messageId: Int, val text: String) : Command
         data class AppendReply(val messageId: Int, val text: String) : Command
@@ -85,6 +86,18 @@ internal class LamiSelectedVoiceEngine(
                     }
                     Command.ReleaseIdlePreparedModel ->
                         (delegate as? LamiPreparedVoiceEngine)?.releaseWhenIdle()
+                    is Command.StopForVoiceInput -> {
+                        try {
+                            finishReply()
+                            queueStopped = true
+                            disposeDelegate()
+                            publishBusy(false)
+                            command.finished.complete(Unit)
+                        } catch (error: Throwable) {
+                            command.finished.completeExceptionally(error)
+                            throw error
+                        }
+                    }
                     is Command.Stop -> delegate?.let {
                         finishReply()
                         queueStopped = true
@@ -113,6 +126,24 @@ internal class LamiSelectedVoiceEngine(
     override fun speakQueued(text: String) = enqueue(Command.Speak(text, replace = false))
     override fun isInCooldown(): Boolean = delegate?.isInCooldown() ?: false
     override fun stop() = enqueue(Command.Stop(keepIdleVoice = false))
+    override suspend fun stopForVoiceInput() {
+        if (closed.get()) {
+            worker.join()
+            return
+        }
+        val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+        if (commands.trySend(Command.StopForVoiceInput(finished)).isFailure) {
+            worker.join()
+            return
+        }
+        kotlinx.coroutines.selects.select<Unit> {
+            finished.onAwait { }
+            worker.onJoin {
+                if (finished.isCompleted) finished.await()
+                else check(closed.get()) { "Voice worker stopped before microphone preparation completed" }
+            }
+        }
+    }
     fun stopForNewReply() = enqueue(Command.Stop(keepIdleVoice = true))
     fun speakForReply(messageId: Int, text: String) = enqueue(Command.SpeakReply(messageId, text))
     fun appendReplySpeech(messageId: Int, text: String) = enqueue(Command.AppendReply(messageId, text))

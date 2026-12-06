@@ -1,0 +1,38 @@
+package io.github.ninbyo02.lami.assistant
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+
+class AssistantSubmissionWiringTest {
+    private val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
+    private val chat = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
+    @Test fun assistTrampolineCannotShareTheChatTaskAffinity() {
+        val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val ns = "http://schemas.android.com/apk/res/android"
+        val activities = xml.getElementsByTagName("activity")
+        val entry = (0 until activities.length).map { activities.item(it) as org.w3c.dom.Element }
+            .single { it.getAttributeNS(ns, "name") == ".assistant.AssistantEntryActivity" }
+        assertTrue(entry.hasAttributeNS(ns, "taskAffinity"))
+        assertEquals("", entry.getAttributeNS(ns, "taskAffinity"))
+        assertEquals("true", entry.getAttributeNS(ns, "excludeFromRecents"))
+    }
+    @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
+        val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
+        assertTrue(entry.contains("IntegratedAssistantRequests.request(autoSubmit)"))
+        val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
+        assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
+        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id)"))
+        assertTrue(capture.contains("!IntegratedAssistantRequests.finish(owned.id)"))
+    }
+    @Test fun delayedSubmissionChecksLatestRequestAndUnchangedComposer() {
+        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id ->").substringBefore("onFailure =")
+        assertTrue(collector.indexOf("IntegratedAssistantRequests.isLatest(id)") < collector.indexOf("userPrompt = text"))
+        assertTrue(collector.contains("captureOwner.acceptsTranscript(assistantComposer)"))
+        assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))
+        assertTrue(chat.contains("submission.autoSendDecision(assistantComposer, assistantExternalBusy,"))
+        assertTrue(chat.indexOf("submission.autoSendDecision(") < chat.indexOf("pendingAssistantSubmission = null", chat.indexOf("submission.autoSendDecision(")))
+    }
+}

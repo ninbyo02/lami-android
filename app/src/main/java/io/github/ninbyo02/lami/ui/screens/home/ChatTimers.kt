@@ -260,7 +260,7 @@ internal class AndroidChatTimerNotifications(context: Context) : ChatTimerNotifi
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_timer_notification)
             .setContentTitle("タイマー終了").setContentText("${chatTimerDurationLabel(record.durationMs)}のタイマーが終了しました。")
-            .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_ALARM).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open).setDeleteIntent(stop).setAutoCancel(false)
             .addAction(0, "停止", stop)
             .setTimeoutAfter(60_000).setSilent(!audible).build()

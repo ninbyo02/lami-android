@@ -13,7 +13,7 @@ enum class RemoteProvider(
     OLLAMA(
         storageValue = "ollama",
         displayName = "Ollama",
-        description = "Ollama の /api/generate と /api/tags を使います。",
+        description = "Ollama の /api/chat と /api/tags を使います。",
     ),
     OPENAI_COMPATIBLE(
         storageValue = "openai_compatible",
@@ -42,6 +42,8 @@ enum class RemoteProvider(
     );
 
     internal fun usesOpenAiCompatibleApi(): Boolean = this != OLLAMA
+
+    internal fun supportsOllamaModelDetails(): Boolean = this == OLLAMA || this == LEMONADE
 
     internal fun usesConnectionApiKey(): Boolean = this == STRATA || this == CODEX
 
@@ -181,13 +183,15 @@ internal fun parseOpenAiCompatibleModels(
                 val video = readLemonadeVideoMetadata(model)
                 models.add(ModelInfo(
                     name = id,
+                    contextWindow = model.optInt("context_length").takeIf { it > 0 },
                     capabilities = parseLemonadeModelCapabilities(model, video),
                     videoConfigurationKey = video.configurationKey,
                     isVideoProbeCandidate = video.isProbeCandidate,
                     transcribesVideoAudioSeparately = hasLemonadeGemma4AudioProjector(model),
                 ))
             } else {
-                models.add(ModelInfo(id, capabilities = parseDeclaredModelCapabilities(model)))
+                models.add(ModelInfo(name = id, contextWindow = model.optInt("context_length").takeIf { it > 0 },
+                    capabilities = parseDeclaredModelCapabilities(model)))
             }
         }
     }

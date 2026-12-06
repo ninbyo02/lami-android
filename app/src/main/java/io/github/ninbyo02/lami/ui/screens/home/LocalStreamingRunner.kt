@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -41,13 +42,13 @@ private const val TOKENIZER_COUNT_UNAVAILABLE_NOTE =
 private const val MEDIAPIPE_TOKEN_COUNT_MODE = "mediapipe_tokenizer_recount"
 private const val LITERT_TOKEN_COUNT_MODE = "tokenizer_recount"
 private const val LOCAL_STREAMING_WHITESPACE_LOG_TAG = "LocalWsTrace"
-private const val GPU_PREFILL_PROBE_DEFAULT_TIMEOUT_MS = 15_000L
-private const val GPU_PREFILL_PROBE_DEFAULT_PROMPT = "こんにちは"
-private const val GPU_PREFILL_PROBE_DEFAULT_MAX_TOKENS = 1
-private const val GPU_PREFILL_PROBE_CACHE_DIR_NULL = "null"
-private const val GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE = "app_cache"
-private const val GPU_PREFILL_PROBE_SAMPLER_NONE = "no_sampler"
-private const val GPU_PREFILL_PROBE_SAMPLER_GALLERY_DEFAULT = "gallery_default_sampler"
+internal const val GPU_PREFILL_PROBE_DEFAULT_TIMEOUT_MS = 15_000L
+internal const val GPU_PREFILL_PROBE_DEFAULT_PROMPT = "こんにちは"
+internal const val GPU_PREFILL_PROBE_DEFAULT_MAX_TOKENS = 1
+internal const val GPU_PREFILL_PROBE_CACHE_DIR_NULL = "null"
+internal const val GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE = "app_cache"
+internal const val GPU_PREFILL_PROBE_SAMPLER_NONE = "no_sampler"
+internal const val GPU_PREFILL_PROBE_SAMPLER_GALLERY_DEFAULT = "gallery_default_sampler"
 internal const val GPU_GENERATE_PROBE_MODE_NORMAL = "normal"
 internal const val GPU_GENERATE_PROBE_MODE_ASCII_PROMPT = "ascii_prompt"
 internal const val GPU_GENERATE_PROBE_MODE_MAX_TOKENS_1 = "max_tokens_1"
@@ -238,7 +239,7 @@ internal fun resolveGpuHeldEnginePrefillProbeRequestForDebug(
     )
 }
 
-private fun buildGpuPrefillProbeRequestFromDebugProperties(
+internal fun buildGpuPrefillProbeRequestFromDebugProperties(
     modelPath: String,
     cacheDirPath: String?,
     propertyReader: (String) -> String?,
@@ -524,7 +525,7 @@ internal fun resolveGpuCallbackStreamingPathReasonForDebug(
         else -> "not_selected"
     }
 
-private fun usesDirectGpuCallbackAppendForDebug(
+internal fun usesDirectGpuCallbackAppendForDebug(
     probeMode: String,
     normalRouteUseCallbackStreaming: Boolean,
 ): Boolean =
@@ -534,11 +535,11 @@ private fun usesDirectGpuCallbackAppendForDebug(
             normalRouteUseCallbackStreaming = normalRouteUseCallbackStreaming,
         )
 
-private fun suppressesGpuStreamingUiForDebug(probeMode: String): Boolean =
+internal fun suppressesGpuStreamingUiForDebug(probeMode: String): Boolean =
     probeMode == GPU_GENERATE_PROBE_MODE_RAW_CALLBACK_ONLY ||
         probeMode == GPU_GENERATE_PROBE_MODE_NO_STREAMING_UI
 
-private fun resolveGpuExperimentOverrideForGenerateProbeMode(
+internal fun resolveGpuExperimentOverrideForGenerateProbeMode(
     probeMode: String,
 ): String? =
     when (probeMode) {
@@ -586,7 +587,7 @@ internal fun overrideGpuConfigForGenerateProbeMode(
         else -> diagnostics
     }
 
-private fun readGpuPrefillProbeDebugProperty(key: String): String? {
+internal fun readGpuPrefillProbeDebugProperty(key: String): String? {
     val jvmProperty = runCatching {
         System.getProperty(key)?.trim()?.takeIf { it.isNotBlank() }
     }.getOrNull()
@@ -675,7 +676,11 @@ internal suspend fun runGpuPrefillProbe(
         delay(100L)
     }
     if (deferred.isCompleted) {
-        runCatching { deferred.await() }
+        try {
+            deferred.await()
+        } catch (_: Throwable) {
+            // Diagnostic probe completion failures are already recorded in state.
+        }
     }
     val text = buildGpuPrefillProbeDiagnosticsText(state)
     safeAppendTrace(appendTrace, text)
@@ -756,16 +761,20 @@ internal suspend fun runGpuHeldEnginePrefillProbe(
         delay(100L)
     }
     if (deferred.isCompleted) {
-        runCatching { deferred.await() }
+        try {
+            deferred.await()
+        } catch (_: Throwable) {
+            // Diagnostic probe completion failures are already recorded in state.
+        }
     }
     val text = buildGpuPrefillProbeDiagnosticsText(state)
     safeAppendTrace(appendTrace, text)
     return text
 }
 
-private class GpuPrefillProbeFirstToken : RuntimeException()
+internal class GpuPrefillProbeFirstToken : RuntimeException()
 
-private suspend fun runGpuPrefillProbeGenerate(
+internal suspend fun runGpuPrefillProbeGenerate(
     conversation: Any,
     request: GpuPrefillProbeRequest,
     state: GpuPrefillProbeState,
@@ -823,7 +832,7 @@ private suspend fun runGpuPrefillProbeGenerate(
     }
 }
 
-private fun createGpuPrefillProbeConversation(
+internal fun createGpuPrefillProbeConversation(
     engine: Any,
     request: GpuPrefillProbeRequest,
 ): Any? {
@@ -846,7 +855,7 @@ private fun createGpuPrefillProbeConversation(
     return createConversationMethod.invoke(engine, config)
 }
 
-private fun resolveGpuPrefillProbeCacheDir(request: GpuPrefillProbeRequest): String? =
+internal fun resolveGpuPrefillProbeCacheDir(request: GpuPrefillProbeRequest): String? =
     if (request.cacheDirMode == GPU_PREFILL_PROBE_CACHE_DIR_APP_CACHE) request.cacheDirPath else null
 
 internal fun buildGpuPrefillProbeDiagnosticsText(state: GpuPrefillProbeState): String {
@@ -1055,14 +1064,14 @@ internal fun resolveGpuPrefillProbeTimeoutStage(
         else -> "unknown"
     }
 
-private fun resolveGpuPrefillProbePromptVariant(prompt: String): String =
+internal fun resolveGpuPrefillProbePromptVariant(prompt: String): String =
     when (prompt) {
         "hi" -> "single_ascii"
         "." -> "single_token_like"
         else -> "empty_or_minimal"
     }
 
-private fun escapeGpuPrefillProbeValue(value: String): String =
+internal fun escapeGpuPrefillProbeValue(value: String): String =
     value.replace('\n', ' ').replace('\r', ' ').trim().ifBlank { "none" }
 
 internal data class HeldEngineRunResult(
@@ -4006,7 +4015,7 @@ internal fun probeLocalOfficialConversationApi(): LocalOfficialConversationApiPr
     return fallback.copy(fallbackNamespaceMatched = fallback.isAvailable)
 }
 
-private fun probeSingleOfficialConversationNamespace(
+internal fun probeSingleOfficialConversationNamespace(
     namespace: String,
     engineClassName: String,
 ): LocalOfficialConversationApiProbeResult {
@@ -4147,7 +4156,7 @@ private data class LocalOfficialDirectBlockingResult(
     val closeLifecycleSummary: RunCloseLifecycleSummary? = null,
 )
 
-private fun ensureCloseLifecycleSummary(
+internal fun ensureCloseLifecycleSummary(
     summary: RunCloseLifecycleSummary?,
     path: String,
     successReturned: Boolean,
@@ -4199,14 +4208,14 @@ private class MeasuredTokenTimingCollector(
     }
 }
 
-private data class LocalLiteRtTimingSnapshot(
+internal data class LocalLiteRtTimingSnapshot(
     val startedAtMs: Long,
     val firstNonEmptyChunkAtMs: Long?,
     val lastChunkAtMs: Long?,
     val endedAtMs: Long,
 )
 
-private fun mergeTokenizerRecountSnapshot(
+internal fun mergeTokenizerRecountSnapshot(
     base: LocalInferenceMeasuredTokenSnapshot?,
     conversation: Any?,
     tokenizerSessionSource: Any? = null,
@@ -4216,6 +4225,8 @@ private fun mergeTokenizerRecountSnapshot(
     fullResponseText: String?,
     timing: LocalLiteRtTimingSnapshot,
     appendTrace: (String) -> Unit,
+    deferMediaPipeRecount: Boolean = true,
+    allowStandaloneGpu: Boolean = false,
 ): LocalInferenceMeasuredTokenSnapshot? {
     val sanitizedPrompt = promptText
     val sanitizedResponse = fullResponseText.orEmpty()
@@ -4228,11 +4239,18 @@ private fun mergeTokenizerRecountSnapshot(
         fullResponseText = sanitizedResponse,
         timing = timing,
         appendTrace = appendTrace,
+        deferMediaPipeRecount = deferMediaPipeRecount,
+        allowStandaloneGpu = allowStandaloneGpu,
     ) ?: return base
     return if (base == null) {
         tokenizerSnapshot
     } else {
         base.copy(
+            deferredTokenizerInput = tokenizerSnapshot.deferredTokenizerInput,
+            tokenizerRecountStatus = tokenizerSnapshot.tokenizerRecountStatus,
+            recountProvider = tokenizerSnapshot.recountProvider,
+            recountFallbackReason = tokenizerSnapshot.recountFallbackReason,
+            recountCacheHit = tokenizerSnapshot.recountCacheHit,
             inputTokens = tokenizerSnapshot.inputTokens ?: base.inputTokens,
             outputTokens = tokenizerSnapshot.outputTokens ?: base.outputTokens,
             totalTokens = tokenizerSnapshot.totalTokens ?: base.totalTokens,
@@ -4271,6 +4289,8 @@ private fun readTokenizerRecountSnapshotFromConversation(
     fullResponseText: String,
     timing: LocalLiteRtTimingSnapshot,
     appendTrace: (String) -> Unit,
+    deferMediaPipeRecount: Boolean = true,
+    allowStandaloneGpu: Boolean = false,
 ): LocalInferenceMeasuredTokenSnapshot? {
     return runCatching {
         if (BuildConfig.DEBUG && promptText.isBlank()) {
@@ -4290,7 +4310,38 @@ private fun readTokenizerRecountSnapshotFromConversation(
             null
         }?.takeIf { it.isFinite() }
 
+        if (deferMediaPipeRecount) {
+            return LocalInferenceMeasuredTokenSnapshot(
+                tokenizerRecountStatus = "deferred-post-completion",
+                deferredTokenizerInput = DeferredTokenizerInput(promptText, fullResponseText),
+                charsPerSecond = charsPerSecond,
+                ttftMs = ttftMs,
+                decodeDurationMs = decodeDurationMs,
+                totalDurationMs = totalDurationMs,
+            )
+        }
+
         val tokenizerCountStartedAtElapsedMs = SystemClock.elapsedRealtime()
+        val legacyCacheHit = exactCountKey(mediaPipeProbeModelPath, promptText, fullResponseText)
+            ?.let { mediaPipeExactCountCache.get(it) } != null
+        val standaloneAttempt = if (allowStandaloneGpu && !legacyCacheHit) {
+            tryStandaloneGpuTokenCount(mediaPipeProbeModelPath, promptText, fullResponseText)
+        } else StandaloneGpuCountAttempt(status = if (legacyCacheHit) "legacy-cache" else "route-ineligible")
+        standaloneAttempt.counts?.let { counts ->
+            val finished = SystemClock.elapsedRealtime()
+            return LocalInferenceMeasuredTokenSnapshot(
+                inputTokens = counts.input, outputTokens = counts.output, totalTokens = counts.input + counts.output,
+                tokenizerRecountStatus = "success(standalone-sentencepiece)",
+                recountProvider = "standalone_sentencepiece", recountCacheHit = standaloneAttempt.cacheHit,
+                mediaPipeTokenizerStatus = "not-attempted(standalone-sentencepiece)",
+                tokenCountMode = STANDALONE_TOKEN_COUNT_MODE,
+                tokensPerSecond = decodeDurationMs?.takeIf { it > 0 }?.let { counts.output / (it / 1000.0) },
+                charsPerSecond = charsPerSecond, ttftMs = ttftMs, decodeDurationMs = decodeDurationMs,
+                totalDurationMs = totalDurationMs, tokenizerCountStartedAtElapsedMs = tokenizerCountStartedAtElapsedMs,
+                tokenizerCountFinishedAtElapsedMs = finished,
+                tokenizerCountDurationMs = (finished - tokenizerCountStartedAtElapsedMs).coerceAtLeast(0L),
+            )
+        }
         val tokenizerRecountOutcome = if (conversation is Conversation) {
             tryReadTokenizerRecountViaReflection(
                 conversation = conversation,
@@ -4350,6 +4401,9 @@ private fun readTokenizerRecountSnapshotFromConversation(
             outputTokens = outputTokenCount,
             totalTokens = totalTokenCount,
             tokenizerRecountStatus = tokenizerRecountOutcome.status,
+            recountProvider = if (mediaPipeProbeOutcome.succeeded) "mediapipe" else null,
+            recountFallbackReason = standaloneAttempt.status.takeUnless { it in setOf("route-ineligible", "legacy-cache", "disabled") },
+            recountCacheHit = legacyCacheHit,
             tokenizerSourceTraceSummary = tokenizerRecountOutcome.sourceTraceSummary,
             mediaPipeTokenizerStatus = mediaPipeProbeOutcome.status,
             mediaPipeTokenizerSummary = mediaPipeProbeOutcome.summary,
@@ -4368,6 +4422,7 @@ private fun readTokenizerRecountSnapshotFromConversation(
             tokenizerCountDurationMs = tokenizerCountDurationMs,
         )
     }.onFailure { throwable ->
+        if (throwable is java.util.concurrent.CancellationException) throw throwable
         safeAppendTrace(
             appendTrace,
             "UPSTREAM tokenizer-recount failed ${throwable.javaClass.simpleName}:${throwable.message}",
@@ -4638,18 +4693,8 @@ private fun tryReadTokenizerRecountViaReflection(
             )
         }
     }
-    val engineSessionAttempt = tryCreateTokenizerSessionFromEngineViaReflection(
-        tokenizerSessionSource = tokenizerSessionSource,
-        appendTrace = appendTrace,
-    )
-    val createdSessionResolution = inspectCreatedSessionForTokenizer(
-        createdSession = engineSessionAttempt.session,
-        createdSessionPath = engineSessionAttempt.createdSessionPath,
-    )
-    if (engineSessionAttempt.session != null) {
-        safeAppendTrace(appendTrace, "UPSTREAM tokenizer-recount session-created-but-not-used path=engine-createSession")
-        tryCloseTokenizerSession(engineSessionAttempt.session, appendTrace)
-    }
+    val engineSessionAttempt = EngineCreateSessionAttempt(status = "skipped-count-only")
+    val createdSessionResolution: CreatedTokenizerSessionResolution? = null
     val existingSessionResolution = tryResolveExistingSessionForTokenizer(
         conversation = conversation,
         tokenizerSessionSource = tokenizerSessionSource,
@@ -4823,6 +4868,17 @@ private fun tryReadMediaPipeTokenizerProbeViaReflection(
         }.trimEnd(),
     )
 
+    val modelFile = File(modelPath)
+    val cacheKey = ExactTokenCountKey(
+        modelPath = modelFile.absolutePath,
+        modelSize = modelFile.length(),
+        modelModified = modelFile.lastModified(),
+        promptDigest = tokenTextDigest(promptText),
+        responseDigest = tokenTextDigest(fullResponseText),
+    )
+    mediaPipeExactCountCache.get(cacheKey)?.let { cached ->
+        return cached.copy(summary = cached.summary + "\nMediaPipe result cache hit: true")
+    }
     return runCatching {
         val inferenceOutcome = createMediaPipeLlmInferenceInstance(
             llmInferenceClass = llmInferenceClass,
@@ -4973,6 +5029,8 @@ private fun tryReadMediaPipeTokenizerProbeViaReflection(
                 append("MediaPipe failure: ${throwable.javaClass.simpleName}:${throwable.message}")
             }.trimEnd(),
         )
+    }.also { result ->
+        if (result.succeeded) mediaPipeExactCountCache.put(cacheKey, result)
     }
 }
 
@@ -6565,12 +6623,12 @@ internal fun tryRunOfficialLiteRtBlockingConversation(
     return null
 }
 
-private class OfficialFlowFallbackException(
+internal class OfficialFlowFallbackException(
     val reasonCode: String,
     cause: Throwable? = null,
 ) : RuntimeException(reasonCode, cause)
 
-private fun failureStageForOfficialReason(reasonCode: String): String {
+internal fun failureStageForOfficialReason(reasonCode: String): String {
     return when (reasonCode) {
         "conversation_create_failed" -> "conversation-create"
         "flow_collect_failed" -> "streaming-callback"
@@ -6584,7 +6642,7 @@ private fun failureStageForOfficialReason(reasonCode: String): String {
     }
 }
 
-private data class LocalOfficialNamespaceSpec(
+internal data class LocalOfficialNamespaceSpec(
     val namespace: String,
     val engineClassName: String,
     val optionsCandidates: List<String>,
@@ -6903,6 +6961,15 @@ private suspend fun <T> runWithConversation(
             )
         }
         block(conversation)
+    } catch (cancelled: CancellationException) {
+        (conversation as? Conversation)?.let { activeConversation ->
+            runCatching { activeConversation.cancelProcess() }
+                .onSuccess { safeAppendTrace(appendTrace, "UPSTREAM held-conversation cancelProcess success") }
+                .onFailure { failure ->
+                    safeAppendTrace(appendTrace, "UPSTREAM held-conversation cancelProcess failed ${failure.javaClass.simpleName}:${failure.message}")
+                }
+        }
+        throw cancelled
     } finally {
         safeAppendTrace(
             appendTrace,
@@ -7040,9 +7107,10 @@ private fun invokeBlockingSend(
     }.getOrNull()
 }
 
-private suspend fun runOfficialFlowStreamingSingleNamespace(
+internal suspend fun runOfficialFlowStreamingSingleNamespace(
     spec: LocalOfficialNamespaceSpec,
     prompt: String,
+    localImageFilePaths: List<String> = emptyList(),
     modelPath: String,
     cacheDirPath: String,
     mediaPipeProbeContext: Context?,
@@ -7058,6 +7126,7 @@ private suspend fun runOfficialFlowStreamingSingleNamespace(
     if (spec.namespace == "com.google.ai.edge.litertlm") {
         return runOfficialLiteRtLmDirect(
             prompt = prompt,
+            localImageFilePaths = localImageFilePaths,
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
             mediaPipeProbeContext = mediaPipeProbeContext,
@@ -7078,7 +7147,7 @@ private suspend fun runOfficialFlowStreamingSingleNamespace(
         conversationClass.methods.firstOrNull { method ->
             method.name == "sendMessageAsync" &&
                 method.parameterTypes.size == 2 &&
-                method.parameterTypes[0] == String::class.java &&
+                method.parameterTypes[0] == (if (localImageFilePaths.isNotEmpty()) Contents::class.java else String::class.java) &&
                 Map::class.java.isAssignableFrom(method.parameterTypes[1]) &&
                 Flow::class.java.isAssignableFrom(method.returnType)
         }?.also {
@@ -7094,6 +7163,7 @@ private suspend fun runOfficialFlowStreamingSingleNamespace(
         createOfficialLiteRtLmEngineInstance(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
+            imageInputCount = localImageFilePaths.size,
             nativeLibraryDir = mediaPipeProbeContext?.applicationInfo?.nativeLibraryDir,
             appendTrace = appendTrace,
             preferredBackendDryRunSetting = preferredBackendDryRunSetting,
@@ -7132,9 +7202,14 @@ private suspend fun runOfficialFlowStreamingSingleNamespace(
             throw OfficialFlowFallbackException("conversation_create_failed", throwable)
         } ?: throw OfficialFlowFallbackException("conversation_create_failed")
         val flowValue = if (spec.namespace == "com.google.ai.edge.litertlm") {
-            safeAppendTrace(appendTrace, "UPSTREAM official-flow invoke promptLength=${prompt.length} mapSize=0")
+            safeAppendTrace(appendTrace, "UPSTREAM official-flow invoke promptLength=${prompt.length} imageCount=${localImageFilePaths.size} mapSize=0")
             runCatching {
-                sendMessageAsyncMethod.invoke(conversation, prompt, emptyMap<String, Any>())
+                val argument = if (localImageFilePaths.isNotEmpty()) {
+                    buildLiteRtLmContents(prompt, localImageFilePaths)
+                } else {
+                    prompt
+                }
+                sendMessageAsyncMethod.invoke(conversation, argument, emptyMap<String, Any>())
             }.getOrElse { throwable ->
                 throw OfficialFlowFallbackException("send_message_async_missing", throwable)
             }
@@ -7304,9 +7379,10 @@ private suspend fun runOfficialFlowStreamingSingleNamespace(
     return finalResult
 }
 
-private fun runOfficialBlockingConversationSingleNamespace(
+internal fun runOfficialBlockingConversationSingleNamespace(
     spec: LocalOfficialNamespaceSpec,
     prompt: String,
+    localImageFilePaths: List<String> = emptyList(),
     modelPath: String,
     cacheDirPath: String,
     mediaPipeProbeContext: Context?,
@@ -7318,6 +7394,7 @@ private fun runOfficialBlockingConversationSingleNamespace(
     if (spec.namespace == "com.google.ai.edge.litertlm") {
         val result = runOfficialLiteRtLmBlocking(
             prompt = prompt,
+            localImageFilePaths = localImageFilePaths,
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
             mediaPipeProbeContext = mediaPipeProbeContext,
@@ -7494,6 +7571,7 @@ private fun runOfficialBlockingConversationSingleNamespace(
 
 private suspend fun runOfficialLiteRtLmDirect(
     prompt: String,
+    localImageFilePaths: List<String> = emptyList(),
     modelPath: String,
     cacheDirPath: String,
     mediaPipeProbeContext: Context?,
@@ -7511,7 +7589,8 @@ private suspend fun runOfficialLiteRtLmDirect(
         appendTrace,
         "UPSTREAM ${LocalConversationPolicy.promptTemplateOwnershipDiagnostics()}",
     )
-    safeAppendTrace(appendTrace, "UPSTREAM official-direct backend=text=GPU vision=GPU audio=CPU")
+    val imageCapacity = localImageCapacity(localImageFilePaths, LocalConversationHistoryPolicy.bounded(initialTurns))
+    safeAppendTrace(appendTrace, "UPSTREAM official-direct requested=$preferredBackendDryRunSetting imageCount=${localImageFilePaths.size} imageCapacity=$imageCapacity")
     safeAppendTrace(appendTrace, "UPSTREAM official-direct cacheDirPresent=${cacheDirPath.isNotBlank()}")
 
     var preferredBackendApplyResult: PreferredBackendApplyResult? = null
@@ -7520,6 +7599,7 @@ private suspend fun runOfficialLiteRtLmDirect(
         val engineConfig = buildLiteRtEngineConfig(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
+            imageInputCount = imageCapacity,
             nativeLibraryDir = mediaPipeProbeContext?.applicationInfo?.nativeLibraryDir,
             preferredBackendDryRunSetting = preferredBackendDryRunSetting,
             appendTrace = appendTrace,
@@ -7546,12 +7626,14 @@ private suspend fun runOfficialLiteRtLmDirect(
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-start")
             failureStage = "engine-initialize"
             engine.initialize()
+            currentCoroutineContext().ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineInitialized")
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
+            currentCoroutineContext().ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
 
@@ -7563,10 +7645,18 @@ private suspend fun runOfficialLiteRtLmDirect(
             var partialCount = 0
             var firstPartialMs: Long? = null
             var lastNonEmptyChunkAtMs: Long? = null
-            conversation.sendMessageAsync(
-                prompt,
-                LocalConversationPolicy.generationExtraContext,
-            ).collect { message ->
+            val messageFlow = if (localImageFilePaths.isNotEmpty()) {
+                conversation.sendMessageAsync(
+                    buildLiteRtLmContents(prompt, localImageFilePaths),
+                    LocalConversationPolicy.generationExtraContext,
+                )
+            } else {
+                conversation.sendMessageAsync(
+                    prompt,
+                    LocalConversationPolicy.generationExtraContext,
+                )
+            }
+            messageFlow.collect { message ->
                 currentCoroutineContext().ensureActive()
                 val chunkArrivalElapsedMs = SystemClock.elapsedRealtime()
                 val rawContents = message.contents.toString()
@@ -7655,6 +7745,19 @@ private suspend fun runOfficialLiteRtLmDirect(
                 measuredTokenSnapshot = measuredTokenSnapshot,
             )
         } finally {
+            if (imageCapacity > 0) {
+                val imageCloseStarted = SystemClock.elapsedRealtime()
+                if (!successReached) runCatching { (conversation as? Conversation)?.cancelProcess() }
+                releaseLocalImageResources(
+                    conversation = conversation,
+                    engine = engine,
+                    closeConversation = { conversation?.let { (it as Conversation).close() } },
+                    closeEngine = { engine?.takeIf { it.isInitialized() }?.close() },
+                )
+                conversation = null
+                engine = null
+                safeAppendTrace(appendTrace, "LOCAL_IMAGE native_release_ms=${SystemClock.elapsedRealtime() - imageCloseStarted} confirmed=true")
+            }
             if (!successReached) {
                 (conversation as? Conversation)?.let { activeConversation ->
                     runCatching { activeConversation.cancelProcess() }
@@ -7716,6 +7819,7 @@ private suspend fun runOfficialLiteRtLmDirect(
         result
     }.getOrElse { throwable ->
         if (throwable is CancellationException) throw throwable
+        if (throwable is LocalImageReleaseException) throw throwable
         val npuPreferredBackendApplyResult = preferredBackendApplyResult
             ?.takeIf { it.appliedPreferredBackend == PreferredBackendDryRunSetting.NPU.name }
         if (npuPreferredBackendApplyResult != null) {
@@ -7765,6 +7869,7 @@ private suspend fun runOfficialLiteRtLmDirect(
 
 private fun runOfficialLiteRtLmBlocking(
     prompt: String,
+    localImageFilePaths: List<String> = emptyList(),
     modelPath: String,
     cacheDirPath: String,
     mediaPipeProbeContext: Context?,
@@ -7779,7 +7884,8 @@ private fun runOfficialLiteRtLmBlocking(
         appendTrace,
         "UPSTREAM ${LocalConversationPolicy.promptTemplateOwnershipDiagnostics()}",
     )
-    safeAppendTrace(appendTrace, "UPSTREAM official-direct backend=text=GPU vision=GPU audio=CPU")
+    val imageCapacity = localImageCapacity(localImageFilePaths, LocalConversationHistoryPolicy.bounded(initialTurns))
+    safeAppendTrace(appendTrace, "UPSTREAM official-direct requested=$preferredBackendDryRunSetting imageCount=${localImageFilePaths.size} imageCapacity=$imageCapacity")
     safeAppendTrace(appendTrace, "UPSTREAM official-direct cacheDirPresent=${cacheDirPath.isNotBlank()}")
 
     var preferredBackendApplyResult: PreferredBackendApplyResult? = null
@@ -7788,6 +7894,7 @@ private fun runOfficialLiteRtLmBlocking(
         val engineConfig = buildLiteRtEngineConfig(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
+            imageInputCount = imageCapacity,
             nativeLibraryDir = mediaPipeProbeContext?.applicationInfo?.nativeLibraryDir,
             preferredBackendDryRunSetting = preferredBackendDryRunSetting,
             appendTrace = appendTrace,
@@ -7820,16 +7927,23 @@ private fun runOfficialLiteRtLmBlocking(
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
 
             failureStage = "generate-response"
             val startedAtMs = SystemClock.elapsedRealtime()
-            val message = conversation.sendMessage(
-                prompt,
-                LocalConversationPolicy.generationExtraContext,
-            )
+            val message = if (localImageFilePaths.isNotEmpty()) {
+                conversation.sendMessage(
+                    buildLiteRtLmContents(prompt, localImageFilePaths),
+                    LocalConversationPolicy.generationExtraContext,
+                )
+            } else {
+                conversation.sendMessage(
+                    prompt,
+                    LocalConversationPolicy.generationExtraContext,
+                )
+            }
             val rawContents = message.contents.toString()
             val normalizedContents = rawContents.trim()
             val rawMessage = message.toString()
@@ -7944,6 +8058,7 @@ private fun runOfficialLiteRtLmBlocking(
             )
             return runOfficialLiteRtLmBlocking(
                 prompt = prompt,
+                localImageFilePaths = localImageFilePaths,
                 modelPath = modelPath,
                 cacheDirPath = cacheDirPath,
                 mediaPipeProbeContext = mediaPipeProbeContext,
@@ -7994,6 +8109,7 @@ private fun createOfficialEngineInstance(
 private fun createOfficialLiteRtLmEngineInstance(
     modelPath: String,
     cacheDirPath: String? = null,
+    imageInputCount: Int = 0,
     nativeLibraryDir: String? = null,
     appendTrace: (String) -> Unit,
     preferredBackendDryRunSetting: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
@@ -8007,6 +8123,7 @@ private fun createOfficialLiteRtLmEngineInstance(
         val engineConfig = buildLiteRtEngineConfig(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
+            imageInputCount = imageInputCount,
             nativeLibraryDir = nativeLibraryDir,
             preferredBackendDryRunSetting = preferredBackendDryRunSetting,
             appendTrace = appendTrace,
@@ -8036,6 +8153,7 @@ private fun createOfficialLiteRtLmEngineInstance(
             return createOfficialLiteRtLmEngineInstance(
                 modelPath = modelPath,
                 cacheDirPath = cacheDirPath,
+                imageInputCount = imageInputCount,
                 nativeLibraryDir = nativeLibraryDir,
                 appendTrace = appendTrace,
                 preferredBackendDryRunSetting = PreferredBackendDryRunSetting.GPU,
@@ -8051,6 +8169,7 @@ private fun createOfficialLiteRtLmEngineInstance(
 internal fun buildLiteRtEngineConfig(
     modelPath: String,
     cacheDirPath: String?,
+    imageInputCount: Int = 0,
     nativeLibraryDir: String? = null,
     preferredBackendDryRunSetting: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
     appendTrace: (String) -> Unit = {},
@@ -8093,6 +8212,10 @@ internal fun buildLiteRtEngineConfig(
         PreferredBackendDryRunSetting.NPU -> createDisabledNpuGpuFallback().backend
         PreferredBackendDryRunSetting.QUALCOMM_QNN_NPU -> createDisabledNpuGpuFallback().backend
     }
+    val visionBackend = if (imageInputCount > 0) backend else if (edgeGalleryLike || textOnlyNullModalities) null else Backend.GPU()
+    val audioBackend = if (imageInputCount > 0 || edgeGalleryLike || textOnlyNullModalities) null else Backend.CPU()
+    val maxNumTokens = if (imageInputCount > 0) NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT
+        else if (edgeGalleryLike) gpuConfigDiagnostics.maxTokens.toIntOrNull() else null
     onPreferredBackendApplied(
         PreferredBackendApplyResult(
             requestedPreferredBackend = preferredBackendDryRunSetting.name,
@@ -8117,7 +8240,7 @@ internal fun buildLiteRtEngineConfig(
     )
     safeAppendTrace(
         appendTrace,
-        "UPSTREAM gpu-engine-config modelPathTail=${gpuConfigDiagnostics.modelPathTail} cacheDir=${gpuConfigDiagnostics.cacheDir} backend=${gpuConfigDiagnostics.backend} visionBackend=${gpuConfigDiagnostics.visionBackend} audioBackend=${gpuConfigDiagnostics.audioBackend} maxTokens=${gpuConfigDiagnostics.maxTokens} samplerEnabled=${gpuConfigDiagnostics.samplerConfigEnabled} samplerPolicy=${gpuConfigDiagnostics.samplerAccelerationPolicy} gpuOptionsConfigured=${gpuConfigDiagnostics.gpuOptionsConfigured}",
+        "UPSTREAM gpu-engine-config modelPathTail=${gpuConfigDiagnostics.modelPathTail} cacheDir=${gpuConfigDiagnostics.cacheDir} backend=${backend.name} visionBackend=${visionBackend?.name ?: "none"} audioBackend=${audioBackend?.name ?: "none"} maxTokens=${if (imageInputCount > 0) maxNumTokens else gpuConfigDiagnostics.maxTokens} maxImages=${imageInputCount.takeIf { it > 0 } ?: "default"} samplerEnabled=${gpuConfigDiagnostics.samplerConfigEnabled} samplerPolicy=${gpuConfigDiagnostics.samplerAccelerationPolicy} gpuOptionsConfigured=${gpuConfigDiagnostics.gpuOptionsConfigured}",
     )
     if (preferredBackendDryRunSetting == PreferredBackendDryRunSetting.NPU || preferredBackendDryRunSetting == PreferredBackendDryRunSetting.QUALCOMM_QNN_NPU) {
         safeAppendTrace(
@@ -8128,9 +8251,10 @@ internal fun buildLiteRtEngineConfig(
     return EngineConfig(
         modelPath = modelPath,
         backend = backend,
-        visionBackend = if (edgeGalleryLike || textOnlyNullModalities) null else Backend.GPU(),
-        audioBackend = if (edgeGalleryLike || textOnlyNullModalities) null else Backend.CPU(),
-        maxNumTokens = if (edgeGalleryLike) gpuConfigDiagnostics.maxTokens.toIntOrNull() else null,
+        visionBackend = visionBackend,
+        audioBackend = audioBackend,
+        maxNumTokens = maxNumTokens,
+        maxNumImages = imageInputCount.takeIf { it > 0 },
         cacheDir = resolveLiteRtEngineConfigCacheDir(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
@@ -8702,17 +8826,10 @@ internal fun shouldInsertMinimalJoinBetween(
     previous: String,
     next: String,
 ): Boolean {
-    if (previous.isEmpty() || next.isEmpty()) return false
-    if (next.first().isWhitespace()) return false
-    if (previous.last().isWhitespace()) return false
-    val previousLast = previous.last()
-    val nextFirst = next.first()
-    if (!previousLast.isAsciiWordLike() || !nextFirst.isAsciiWordLike()) return false
-    if (previousLast in STREAMING_NO_JOIN_PREVIOUS_CHARS) return false
-    if (nextFirst in STREAMING_NO_JOIN_NEXT_CHARS) return false
-    if (continuesStreamingNumber(previous, next)) return false
-    if (isLikelyCodeJoinContext(previous, next)) return false
-    return true
+    // LiteRT-LM callback chunks preserve their tokenizer-decoded whitespace.
+    // Guessing a word boundary from adjacent ASCII chunks corrupts subword
+    // sequences such as "RE" + "COVER" + "ED".
+    return false
 }
 
 private fun continuesStreamingNumber(previous: String, next: String): Boolean {
@@ -8839,7 +8956,7 @@ internal fun appendStreamingChunk(
     return join
 }
 
-private fun appendStreamingChunkForCode(
+internal fun appendStreamingChunkForCode(
     builder: StringBuilder,
     extractedRaw: String,
     context: StreamingAppendContext,
@@ -8927,7 +9044,7 @@ private fun appendStreamingChunkForCode(
     return ""
 }
 
-private fun appendStreamingCodeChunkBody(
+internal fun appendStreamingCodeChunkBody(
     builder: StringBuilder,
     extractedRaw: String,
     context: StreamingAppendContext,
@@ -8960,12 +9077,12 @@ private fun appendStreamingCodeChunkBody(
     }
 }
 
-private fun isFenceBoundaryChunk(chunk: String): Boolean {
+internal fun isFenceBoundaryChunk(chunk: String): Boolean {
     val trimmed = chunk.trim()
     return trimmed.startsWith("```")
 }
 
-private fun appendFenceChunk(
+internal fun appendFenceChunk(
     builder: StringBuilder,
     fenceChunk: String,
     appendTrailingNewline: Boolean = true,
@@ -8979,7 +9096,7 @@ private fun appendFenceChunk(
     }
 }
 
-private fun clearCodeLanePendingState(context: StreamingAppendContext) {
+internal fun clearCodeLanePendingState(context: StreamingAppendContext) {
     context.pendingCodeLanguageTag = null
     context.pendingCodeLineBuffer = null
     context.lastCommittedCodeLine = null
@@ -9002,13 +9119,13 @@ internal data class StreamingAppendContext(
 )
 
 
-private fun updateFencedCodeState(current: Boolean, chunk: String): Boolean {
+internal fun updateFencedCodeState(current: Boolean, chunk: String): Boolean {
     val fenceCount = FENCED_MARKER_REGEX.findAll(chunk).count()
     if (fenceCount == 0) return current
     return if (fenceCount % 2 == 0) current else !current
 }
 
-private fun shouldEnterCodeLane(next: String, context: StreamingAppendContext?): Boolean {
+internal fun shouldEnterCodeLane(next: String, context: StreamingAppendContext?): Boolean {
     if (next.isEmpty()) return false
     if (context?.inFencedCodeBlock == true) return true
     val nextTrimmedStart = next.trimStart()
@@ -9017,7 +9134,7 @@ private fun shouldEnterCodeLane(next: String, context: StreamingAppendContext?):
     return isStrongCodeLikeChunk(next)
 }
 
-private fun codeLaneReason(next: String, context: StreamingAppendContext?): String = when {
+internal fun codeLaneReason(next: String, context: StreamingAppendContext?): String = when {
     context?.inFencedCodeBlock == true -> "fenced_block"
     next.trimStart().startsWith("```") -> "fenced_chunk"
     context?.pendingCodeLanguageTag != null && isLikelyCodeAfterLanguageTag(next) -> "language_tag_and_strong_code"
@@ -9025,13 +9142,13 @@ private fun codeLaneReason(next: String, context: StreamingAppendContext?): Stri
     else -> "unknown"
 }
 
-private fun shouldLeaveCodeLane(next: String, context: StreamingAppendContext): Boolean {
+internal fun shouldLeaveCodeLane(next: String, context: StreamingAppendContext): Boolean {
     if (context.inFencedCodeBlock) return false
     return isProseLikeChunk(next)
 }
 
 
-private fun isProseLikeChunk(text: String): Boolean {
+internal fun isProseLikeChunk(text: String): Boolean {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return false
     if (trimmed.startsWith("```")) return false
@@ -9052,13 +9169,13 @@ private fun isProseLikeChunk(text: String): Boolean {
     return hasJapanese || hasSentencePunctuation || isQuotedNaturalText
 }
 
-private fun isCommandLikeCodeChunk(text: String): Boolean =
+internal fun isCommandLikeCodeChunk(text: String): Boolean =
     CODE_COMMAND_CHUNK_REGEX.containsMatchIn(text)
 
-private fun isCodeArtifactLikeChunk(text: String): Boolean =
+internal fun isCodeArtifactLikeChunk(text: String): Boolean =
     CODE_ARTIFACT_CHUNK_REGEX.containsMatchIn(text)
 
-private fun flushPendingCodeLanguageTagAsProse(
+internal fun flushPendingCodeLanguageTagAsProse(
     builder: StringBuilder,
     context: StreamingAppendContext,
     appendTrace: ((String) -> Unit)? = null,
@@ -9073,7 +9190,7 @@ private fun flushPendingCodeLanguageTagAsProse(
     }
 }
 
-private fun flushPendingCodeLanguageTagAsCodeLine(
+internal fun flushPendingCodeLanguageTagAsCodeLine(
     builder: StringBuilder,
     context: StreamingAppendContext,
     appendTrace: ((String) -> Unit)? = null,
@@ -9092,10 +9209,10 @@ private fun flushPendingCodeLanguageTagAsCodeLine(
     }
 }
 
-private val STREAMING_CODE_LANGUAGE_TAGS = setOf("python", "kotlin", "bash", "json")
-private val FENCED_MARKER_REGEX = Regex("```")
-private val FENCED_PYTHON_ASSIGNMENT_STARTER_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*\\s*(?:[+\\-*/%:]?=)")
-private val FENCED_PYTHON_STRONG_STARTERS = listOf(
+internal val STREAMING_CODE_LANGUAGE_TAGS = setOf("python", "kotlin", "bash", "json")
+internal val FENCED_MARKER_REGEX = Regex("```")
+internal val FENCED_PYTHON_ASSIGNMENT_STARTER_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*\\s*(?:[+\\-*/%:]?=)")
+internal val FENCED_PYTHON_STRONG_STARTERS = listOf(
     "import ",
     "from ",
     "class ",
@@ -9117,7 +9234,7 @@ private val FENCED_PYTHON_STRONG_STARTERS = listOf(
     "async with ",
 )
 
-private fun preSplitFencedPythonChunk(context: StreamingAppendContext, raw: String): List<String> {
+internal fun preSplitFencedPythonChunk(context: StreamingAppendContext, raw: String): List<String> {
     if (!isFencedPythonCodeContext(context)) return listOf(raw)
     if (raw.isEmpty() || raw.contains('\n')) return listOf(raw)
     if (isFenceBoundaryChunk(raw)) return listOf(raw)
@@ -9136,7 +9253,7 @@ private fun preSplitFencedPythonChunk(context: StreamingAppendContext, raw: Stri
     return splitFencedPythonChunkSequentially(normalizedRaw)
 }
 
-private fun splitFencedPythonChunkSequentially(raw: String): List<String> {
+internal fun splitFencedPythonChunkSequentially(raw: String): List<String> {
     val chunks = mutableListOf<String>()
     var remainder = raw
     while (remainder.isNotEmpty()) {
@@ -9155,14 +9272,14 @@ private fun splitFencedPythonChunkSequentially(raw: String): List<String> {
     return chunks.filter { it.isNotEmpty() }
 }
 
-private fun findNextFencedPythonSplitIndex(text: String): Int? {
+internal fun findNextFencedPythonSplitIndex(text: String): Int? {
     for (index in 1 until text.length) {
         if (shouldSplitAtFencedPythonIndex(text, index)) return index
     }
     return null
 }
 
-private fun shouldSplitAtFencedPythonIndex(raw: String, index: Int): Boolean {
+internal fun shouldSplitAtFencedPythonIndex(raw: String, index: Int): Boolean {
     if (index !in 1 until raw.length) return false
     if (isInsideQuotedString(raw, index)) return false
     if (isInsidePythonComment(raw, index)) return isFencedPythonCommentTailBoundaryAt(raw, index)
@@ -9177,7 +9294,7 @@ private fun shouldSplitAtFencedPythonIndex(raw: String, index: Int): Boolean {
     return isFencedPythonLiteralToAssignmentBoundaryAt(raw, index)
 }
 
-private fun isFencedPythonTailToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonTailToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isFencedPythonStrongStarterAt(text, index)) return false
     val before = text[index - 1]
@@ -9185,7 +9302,7 @@ private fun isFencedPythonTailToStrongStarterBoundaryAt(text: String, index: Int
     return true
 }
 
-private fun isFencedPythonIdentifierToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonIdentifierToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     val before = text[index - 1]
     if (!isIdentifierPart(before)) return false
@@ -9197,28 +9314,28 @@ private fun isFencedPythonIdentifierToStrongStarterBoundaryAt(text: String, inde
     return isFencedPythonAssignmentTargetListStarterAt(text, index)
 }
 
-private fun isFencedPythonLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isFencedPythonAssignmentTargetListStarterAt(text, index)) return false
     val before = text[index - 1]
     return before.isDigit() || before in listOf(']', ')', '}', '"', '\'')
 }
 
-private fun isFencedPythonBooleanLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonBooleanLiteralToAssignmentBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isLooseFencedPythonAssignmentStarterAt(text, index)) return false
     val prefix = text.substring(0, index)
     return prefix.endsWith("True") || prefix.endsWith("False")
 }
 
-private fun isFencedPythonBooleanLiteralToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonBooleanLiteralToStrongStarterBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!matchesFencedPythonStrongStarterAt(text, index, requireBoundary = false)) return false
     val prefix = text.substring(0, index)
     return prefix.endsWith("True") || prefix.endsWith("False")
 }
 
-private fun isFencedPythonImportTailBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonImportTailBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     val trimmed = text.trimStart()
     if (!trimmed.startsWith("import ") && !trimmed.startsWith("from ")) return false
@@ -9252,7 +9369,7 @@ private fun isFencedPythonImportTailBoundaryAt(text: String, index: Int): Boolea
     return isAsciiIdentifierStart(text[index]) || isFencedPythonStrongStarterAt(text, index)
 }
 
-private fun isFencedPythonNumericLiteralTailBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonNumericLiteralTailBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isIdentifierStart(text[index])) return false
     val before = text[index - 1]
@@ -9260,7 +9377,7 @@ private fun isFencedPythonNumericLiteralTailBoundaryAt(text: String, index: Int)
     return true
 }
 
-private fun isFencedPythonStrongStarterAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonStrongStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     val before = text[index - 1]
     val prevPrev = text.getOrNull(index - 2)
@@ -9270,12 +9387,12 @@ private fun isFencedPythonStrongStarterAt(text: String, index: Int): Boolean {
     return matchesFencedPythonStrongStarterAt(text, index)
 }
 
-private fun isFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     return isFencedPythonAssignmentTargetListStarterAt(text, index)
 }
 
-private fun isFencedPythonAssignmentTargetListStarterAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonAssignmentTargetListStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isIdentifierStart(text[index])) return false
     val before = text[index - 1]
@@ -9304,7 +9421,7 @@ private fun isFencedPythonAssignmentTargetListStarterAt(text: String, index: Int
     return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
 }
 
-private fun isFencedPythonCommentTailBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonCommentTailBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     val before = text[index - 1]
     if (before == '\n') return false
@@ -9314,7 +9431,7 @@ private fun isFencedPythonCommentTailBoundaryAt(text: String, index: Int): Boole
     return isCommentStrongStarterAt(text, index)
 }
 
-private fun isFencedPythonClosingBracketTailBoundaryAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonClosingBracketTailBoundaryAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     val before = text[index - 1]
     if (before !in listOf(')', ']', '}')) return false
@@ -9326,25 +9443,25 @@ private fun isFencedPythonClosingBracketTailBoundaryAt(text: String, index: Int)
     return isAsciiAssignmentStarterAt(text, index)
 }
 
-private fun pythonCommentTailHasCodeBoundary(text: String, hashIndex: Int): Boolean {
+internal fun pythonCommentTailHasCodeBoundary(text: String, hashIndex: Int): Boolean {
     for (index in (hashIndex + 1) until text.length) {
         if (isFencedPythonCommentTailBoundaryAt(text, index)) return true
     }
     return false
 }
 
-private fun isFencedPythonClassOrDefStarterAt(text: String, index: Int): Boolean {
+internal fun isFencedPythonClassOrDefStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     return text.regionMatches(index, "class ", 0, "class ".length) ||
         text.regionMatches(index, "def ", 0, "def ".length)
 }
 
-private fun isInsideQuotedString(text: String, targetIndex: Int): Boolean {
+internal fun isInsideQuotedString(text: String, targetIndex: Int): Boolean {
     if (targetIndex <= 0 || targetIndex >= text.length) return false
     return hasUnclosedQuotedString(text.substring(0, targetIndex))
 }
 
-private fun isInsidePythonComment(text: String, targetIndex: Int): Boolean {
+internal fun isInsidePythonComment(text: String, targetIndex: Int): Boolean {
     if (targetIndex <= 0 || targetIndex > text.length) return false
     var inSingleQuote = false
     var inDoubleQuote = false
@@ -9370,7 +9487,7 @@ private fun isInsidePythonComment(text: String, targetIndex: Int): Boolean {
     return inComment
 }
 
-private fun matchesFencedPythonStrongStarterAt(
+internal fun matchesFencedPythonStrongStarterAt(
     text: String,
     index: Int,
     requireBoundary: Boolean = true,
@@ -9383,15 +9500,15 @@ private fun matchesFencedPythonStrongStarterAt(
     }
 }
 
-private fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch.isLetter()
+internal fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch.isLetter()
 
-private fun isIdentifierPart(ch: Char): Boolean = isIdentifierStart(ch) || ch.isDigit()
+internal fun isIdentifierPart(ch: Char): Boolean = isIdentifierStart(ch) || ch.isDigit()
 
-private fun isAsciiIdentifierPart(ch: Char): Boolean = ch == '_' || ch.isDigit() || ch in 'a'..'z' || ch in 'A'..'Z'
+internal fun isAsciiIdentifierPart(ch: Char): Boolean = ch == '_' || ch.isDigit() || ch in 'a'..'z' || ch in 'A'..'Z'
 
-private fun isAsciiIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'
+internal fun isAsciiIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'
 
-private fun isCommentStrongStarterAt(text: String, index: Int): Boolean {
+internal fun isCommentStrongStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     return text.regionMatches(index, "class ", 0, "class ".length) ||
         text.regionMatches(index, "def ", 0, "def ".length) ||
@@ -9399,19 +9516,19 @@ private fun isCommentStrongStarterAt(text: String, index: Int): Boolean {
         text.regionMatches(index, "from ", 0, "from ".length)
 }
 
-private fun isCommentStarterAt(text: String, index: Int): Boolean =
+internal fun isCommentStarterAt(text: String, index: Int): Boolean =
     index in 1 until text.length && text[index] == '#'
 
-private fun isUpperSnakeAssignmentStarterAt(text: String, index: Int): Boolean {
+internal fun isUpperSnakeAssignmentStarterAt(text: String, index: Int): Boolean {
     return upperSnakeAssignmentPrefixEnd(text, index) != null
 }
 
-private fun isUpperSnakeAssignmentListStarterAt(text: String, index: Int): Boolean {
+internal fun isUpperSnakeAssignmentListStarterAt(text: String, index: Int): Boolean {
     val end = upperSnakeAssignmentPrefixEnd(text, index) ?: return false
     return text.substring(index, end).contains(',')
 }
 
-private fun upperSnakeAssignmentPrefixEnd(text: String, index: Int): Int? {
+internal fun upperSnakeAssignmentPrefixEnd(text: String, index: Int): Int? {
     if (index !in text.indices) return null
     if (!text[index].isUpperCase()) return null
     var cursor = index
@@ -9437,7 +9554,7 @@ private fun upperSnakeAssignmentPrefixEnd(text: String, index: Int): Int? {
     return if (op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '=') cursor else null
 }
 
-private fun isAsciiAssignmentStarterAt(text: String, index: Int): Boolean {
+internal fun isAsciiAssignmentStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isAsciiIdentifierStart(text[index])) return false
     var cursor = index + 1
@@ -9451,7 +9568,7 @@ private fun isAsciiAssignmentStarterAt(text: String, index: Int): Boolean {
     return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
 }
 
-private fun isLooseFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
+internal fun isLooseFencedPythonAssignmentStarterAt(text: String, index: Int): Boolean {
     if (index !in 1 until text.length) return false
     if (!isIdentifierStart(text[index])) return false
     var cursor = index
@@ -9476,26 +9593,26 @@ private fun isLooseFencedPythonAssignmentStarterAt(text: String, index: Int): Bo
     return op in charArrayOf('+', '-', '*', '/', '%', ':') && eq == '='
 }
 
-private fun isStandaloneLanguageTag(text: String): Boolean {
+internal fun isStandaloneLanguageTag(text: String): Boolean {
     val normalized = text.trim()
     return normalized in STREAMING_CODE_LANGUAGE_TAGS
 }
 
-private fun isStandaloneCodeLanguageTag(text: String): Boolean = isStandaloneLanguageTag(text)
+internal fun isStandaloneCodeLanguageTag(text: String): Boolean = isStandaloneLanguageTag(text)
 
-private fun String.startsWithStandaloneStreamingLanguageTagLine(): Boolean {
+internal fun String.startsWithStandaloneStreamingLanguageTagLine(): Boolean {
     val firstLine = lineSequence().firstOrNull()?.trim().orEmpty()
     return firstLine in STREAMING_CODE_LANGUAGE_TAGS
 }
 
-private fun isLikelyCodeAfterLanguageTag(text: String): Boolean {
+internal fun isLikelyCodeAfterLanguageTag(text: String): Boolean {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return false
     return isStrongCodeLikeChunk(trimmed) ||
         trimmed.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*"))
 }
 
-private fun isStrongCodeLineStart(text: String): Boolean {
+internal fun isStrongCodeLineStart(text: String): Boolean {
     val trimmedStart = text.trimStart()
     if (trimmedStart.isEmpty()) return false
     val lower = trimmedStart.lowercase(Locale.ROOT)
@@ -9519,10 +9636,10 @@ private fun isStrongCodeLineStart(text: String): Boolean {
     return assignmentPattern.containsMatchIn(trimmedStart)
 }
 
-private fun isStrongCodeLikeChunk(text: String): Boolean =
+internal fun isStrongCodeLikeChunk(text: String): Boolean =
     isStrongCodeLineStart(text) || text.startsWith("    ")
 
-private fun shouldCommitPendingCodeLine(
+internal fun shouldCommitPendingCodeLine(
     context: StreamingAppendContext,
     pendingLine: String,
     nextChunk: String?,
@@ -9545,7 +9662,7 @@ private fun shouldCommitPendingCodeLine(
         isStrongCodeLikeChunk(pendingLine)
 }
 
-private fun shouldKeepPythonCommentOnSameLogicalLine(
+internal fun shouldKeepPythonCommentOnSameLogicalLine(
     context: StreamingAppendContext,
     pendingLine: String,
     nextChunk: String,
@@ -9557,7 +9674,7 @@ private fun shouldKeepPythonCommentOnSameLogicalLine(
     return !isFencedPythonLogicalLineStarter(nextChunk)
 }
 
-private fun isFencedPythonCommentCarryOverLine(
+internal fun isFencedPythonCommentCarryOverLine(
     context: StreamingAppendContext,
     pendingLine: String,
 ): Boolean {
@@ -9567,7 +9684,7 @@ private fun isFencedPythonCommentCarryOverLine(
     return findPythonCommentHashIndex(pendingLine) >= 0
 }
 
-private fun findPythonCommentHashIndex(line: String): Int {
+internal fun findPythonCommentHashIndex(line: String): Int {
     var inSingleQuote = false
     var inDoubleQuote = false
     var escaped = false
@@ -9586,7 +9703,7 @@ private fun findPythonCommentHashIndex(line: String): Int {
     return -1
 }
 
-private fun shouldStartNewFencedPythonLogicalLine(
+internal fun shouldStartNewFencedPythonLogicalLine(
     context: StreamingAppendContext,
     pendingLine: String,
     nextChunk: String,
@@ -9601,7 +9718,7 @@ private fun shouldStartNewFencedPythonLogicalLine(
     return !isQuoteOrBracketCarryOverLine(pendingLine)
 }
 
-private fun shouldCommitAfterFencedPythonComment(
+internal fun shouldCommitAfterFencedPythonComment(
     context: StreamingAppendContext,
     pendingLine: String,
     nextChunk: String,
@@ -9618,25 +9735,25 @@ private fun shouldCommitAfterFencedPythonComment(
         isFencedPythonClassOrDefStarter(nextChunk)
 }
 
-private fun isFencedPythonCommentLine(line: String): Boolean = line.trimStart().startsWith("#")
+internal fun isFencedPythonCommentLine(line: String): Boolean = line.trimStart().startsWith("#")
 
-private fun isFencedPythonAssignmentStarter(chunk: String): Boolean {
+internal fun isFencedPythonAssignmentStarter(chunk: String): Boolean {
     val trimmedStart = chunk.trimStart()
     return FENCED_PYTHON_ASSIGNMENT_STARTER_REGEX.containsMatchIn(trimmedStart)
 }
 
-private fun isFencedPythonClassOrDefStarter(chunk: String): Boolean {
+internal fun isFencedPythonClassOrDefStarter(chunk: String): Boolean {
     val trimmedStart = chunk.trimStart()
     return trimmedStart.startsWith("class ") || trimmedStart.startsWith("def ")
 }
 
-private fun isFencedPythonCodeContext(context: StreamingAppendContext): Boolean {
+internal fun isFencedPythonCodeContext(context: StreamingAppendContext): Boolean {
     if (!context.inFencedCodeBlock) return false
     val normalized = context.fencedCodeLanguageTag?.trim()?.lowercase(Locale.ROOT) ?: return false
     return normalized == "python" || normalized == "py"
 }
 
-private fun isStrongFencedPythonLogicalLineStarter(chunk: String): Boolean {
+internal fun isStrongFencedPythonLogicalLineStarter(chunk: String): Boolean {
     val trimmed = chunk.trimStart()
     if (trimmed.isEmpty()) return false
     val strongKeywords = listOf(
@@ -9660,23 +9777,23 @@ private fun isStrongFencedPythonLogicalLineStarter(chunk: String): Boolean {
     return strongKeywords.any { matchesFencedPythonStarterKeyword(trimmed, it) }
 }
 
-private fun isFencedPythonLogicalLineStarter(chunk: String): Boolean =
+internal fun isFencedPythonLogicalLineStarter(chunk: String): Boolean =
     isStrongFencedPythonLogicalLineStarter(chunk) || isFencedPythonUpperSnakeAssignmentListStarter(chunk)
 
-private fun isFencedPythonUpperSnakeAssignmentListStarter(chunk: String): Boolean {
+internal fun isFencedPythonUpperSnakeAssignmentListStarter(chunk: String): Boolean {
     val trimmed = chunk.trimStart()
     val end = upperSnakeAssignmentPrefixEnd(trimmed, 0) ?: return false
     return trimmed.substring(0, end).contains(',')
 }
 
-private fun matchesFencedPythonStarterKeyword(text: String, keyword: String): Boolean {
+internal fun matchesFencedPythonStarterKeyword(text: String, keyword: String): Boolean {
     if (!text.startsWith(keyword)) return false
     if (text.length == keyword.length) return true
     val next = text[keyword.length]
     return next.isWhitespace() || next == ':'
 }
 
-private fun isQuoteOrBracketCarryOverLine(pendingLine: String): Boolean {
+internal fun isQuoteOrBracketCarryOverLine(pendingLine: String): Boolean {
     val trimmedEnd = pendingLine.trimEnd()
     if (trimmedEnd.isEmpty()) return false
     if (hasUnclosedQuotedString(trimmedEnd)) return true
@@ -9687,7 +9804,7 @@ private fun isQuoteOrBracketCarryOverLine(pendingLine: String): Boolean {
         trimmedEnd.endsWith("{")
 }
 
-private fun extractFencedCodeLanguageTag(chunk: String): String? {
+internal fun extractFencedCodeLanguageTag(chunk: String): String? {
     val trimmed = chunk.trim()
     if (!trimmed.startsWith("```")) return null
     val markerTail = trimmed.removePrefix("```").trim()
@@ -9695,7 +9812,7 @@ private fun extractFencedCodeLanguageTag(chunk: String): String? {
     return markerTail.lineSequence().first().trim().ifEmpty { null }
 }
 
-private fun shouldHoldPendingCodeLine(pendingLine: String): Boolean {
+internal fun shouldHoldPendingCodeLine(pendingLine: String): Boolean {
     val trimmedEnd = pendingLine.trimEnd()
     if (trimmedEnd.isEmpty()) return false
     if (isQuoteOrBracketContinuationLine(pendingLine)) return true
@@ -9704,7 +9821,7 @@ private fun shouldHoldPendingCodeLine(pendingLine: String): Boolean {
         trimmedEnd.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*"))
 }
 
-private fun shouldAppendToCurrentCodeLine(
+internal fun shouldAppendToCurrentCodeLine(
     pendingLine: String,
     nextChunk: String,
 ): Boolean {
@@ -9741,7 +9858,7 @@ private fun shouldAppendToCurrentCodeLine(
     return false
 }
 
-private fun isQuoteOrBracketContinuationLine(pendingLine: String): Boolean {
+internal fun isQuoteOrBracketContinuationLine(pendingLine: String): Boolean {
     val trimmedEnd = pendingLine.trimEnd()
     if (trimmedEnd.isEmpty()) return false
     if (hasUnclosedQuotedString(trimmedEnd)) return true
@@ -9753,7 +9870,7 @@ private fun isQuoteOrBracketContinuationLine(pendingLine: String): Boolean {
         trimmedEnd.matches(Regex(".*[+\\-*/%&|^<>!]$"))
 }
 
-private fun hasUnclosedQuotedString(text: String): Boolean {
+internal fun hasUnclosedQuotedString(text: String): Boolean {
     var index = 0
     var single = false
     var double = false
@@ -9805,7 +9922,7 @@ private fun hasUnclosedQuotedString(text: String): Boolean {
     return single || double || tripleSingle || tripleDouble
 }
 
-private fun hasUnclosedBrackets(text: String): Boolean {
+internal fun hasUnclosedBrackets(text: String): Boolean {
     var round = 0
     var square = 0
     var curly = 0
@@ -9872,7 +9989,7 @@ private fun hasUnclosedBrackets(text: String): Boolean {
     return round > 0 || square > 0 || curly > 0
 }
 
-private fun commitPendingCodeLine(
+internal fun commitPendingCodeLine(
     builder: StringBuilder,
     context: StreamingAppendContext,
     appendTrace: ((String) -> Unit)? = null,
@@ -9893,12 +10010,12 @@ private fun commitPendingCodeLine(
 }
 
 
-private val JAPANESE_TEXT_REGEX = Regex("[\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}]")
-private val JAPANESE_SENTENCE_PUNCTUATION = listOf("。", "、", "！", "？")
-private val CODE_COMMAND_CHUNK_REGEX = Regex("^(python|python3|bash|sh|node|ruby|java|kotlinc)\\b", RegexOption.IGNORE_CASE)
-private val CODE_ARTIFACT_CHUNK_REGEX = Regex("^[A-Za-z0-9_./-]+\\.(py|kt|kts|sh|json|yaml|yml|xml|txt|md)$", RegexOption.IGNORE_CASE)
+internal val JAPANESE_TEXT_REGEX = Regex("[\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}]")
+internal val JAPANESE_SENTENCE_PUNCTUATION = listOf("。", "、", "！", "？")
+internal val CODE_COMMAND_CHUNK_REGEX = Regex("^(python|python3|bash|sh|node|ruby|java|kotlinc)\\b", RegexOption.IGNORE_CASE)
+internal val CODE_ARTIFACT_CHUNK_REGEX = Regex("^[A-Za-z0-9_./-]+\\.(py|kt|kts|sh|json|yaml|yml|xml|txt|md)$", RegexOption.IGNORE_CASE)
 
-private val STREAMING_STRONG_CODE_SIGNALS = listOf(
+internal val STREAMING_STRONG_CODE_SIGNALS = listOf(
     "import ",
     "from ",
     "def ",
@@ -9954,7 +10071,7 @@ private fun buildRunnerWhitespaceTraceBlock(
     }
 }
 
-private fun summarizeWhitespaceForUi(text: String?): String {
+internal fun summarizeWhitespaceForUi(text: String?): String {
     if (text == null) return "len=null\nspaces=0\nnewlines=0\ntabs=0\ntext=\"null\""
     val spaces = text.count { it == ' ' }
     val newlines = text.count { it == '\n' }
@@ -9984,14 +10101,14 @@ private fun isMeaningfulToStringFallback(source: Any, value: String): Boolean {
     return !identityPattern.matches(trimmed)
 }
 
-private fun safeAppendTrace(
+internal fun safeAppendTrace(
     appendTrace: (String) -> Unit,
     message: String,
 ) {
     runCatching { appendTrace(message) }
 }
 
-private fun closeQuietly(
+internal fun closeQuietly(
     target: Any?,
     appendTrace: ((String) -> Unit)? = null,
 ) {
@@ -10128,7 +10245,7 @@ internal fun tryCloseWithOutcome(
         )
 }
 
-private fun emitCloseSummaryTrace(
+internal fun emitCloseSummaryTrace(
     appendTrace: (String) -> Unit,
     path: String,
     outcome: RunCloseTargetOutcome,
@@ -10255,3 +10372,12 @@ private fun extractPartialTextFromListenerArgs(args: Array<out Any?>?): String? 
     }
     return null
 }
+
+
+private val mediaPipeExactCountCache = ExactTokenCountCache<MediaPipeTokenizerProbeOutcome>(16)
+
+
+internal fun buildLiteRtLmContents(
+    prompt: String,
+    localImageFilePaths: List<String>,
+): Contents = NpuImageInputPolicy.contents(prompt, localImageFilePaths)

@@ -18,7 +18,7 @@ class RoomTemperatureTest {
 
     @Test fun recognizesTheScreenshotQuestionAndOrdinarySensorQueriesWithoutAModel() {
         val policy = RemoteControlConversationPolicy()
-        for (text in listOf("今の室温は何度ですか", "室温を教えて。", "現在の部屋の温度は何度？", "室内の温度を教えてください", 
+        for (text in listOf("今の室温は何度ですか", "室温を教えて。", "現在の部屋の温度は何度？", "室内の温度を教えてください",
             "Nature Remoの室温を教えて", "ネイチャーリモの温度は何度", "ラミィ、室温を教えて", "室温", "今の室温は？", "室温は何℃ですか")) {
             assertTrue(text, isRoomTemperatureRequest(text))
             assertTrue(policy.canRouteWithoutChatModel(text, emptyList()))
@@ -28,7 +28,7 @@ class RoomTemperatureTest {
     }
 
     @Test fun doesNotTurnSetpointsWeatherQuotationsOrCompoundRequestsIntoSensorReads() {
-        for (text in listOf("エアコンを27.5℃にして", "エアコンの設定温度は何度", "外の気温は何度", "今何度ですか", "室温を25度にして", 
+        for (text in listOf("エアコンを27.5℃にして", "エアコンの設定温度は何度", "外の気温は何度", "今何度ですか", "室温を25度にして",
             "『室温を教えて』を翻訳して", "室温を教えて、照明を消して", "室温を教えないで", "室温のセンサーを実装して")) {
             assertFalse(text, isRoomTemperatureRequest(text))
         }

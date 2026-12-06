@@ -6,6 +6,12 @@ import io.github.ninbyo02.lami.tts.ChatReplyPacing
 import io.github.ninbyo02.lami.tts.hasSpeechLettersOrDigits
 import io.github.ninbyo02.lami.tts.prepareSpeechUnicode
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
+import io.github.ninbyo02.lami.tts.JapaneseCodeSpeechText
+import io.github.ninbyo02.lami.tts.SpeechTextBuilder
+import io.github.ninbyo02.lami.tts.SpeechInlineCode
+
+private val standaloneTtsCall = Regex("[A-Za-z_][A-Za-z0-9_.]*\\([^\\n]*\\)\\s*;?")
+private val standaloneTtsAssignment = Regex("(?:(?:val|var|let|const)\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s*=(?!=)[^\\n]+")
 
 /**
  * Normalizes assistant text for Text-to-Speech only.
@@ -15,6 +21,7 @@ import io.github.ninbyo02.lami.tts.withoutWebSearchSources
  */
 internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean = false): String {
     val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(withoutWebSearchSources(text))))
+        .let { SpeechTextBuilder.prepareHeadingsForSpeech(it) }
         .replace("\r\n", "\n")
         .replace("\r", "\n")
         .replace("*", "")
@@ -27,7 +34,10 @@ internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean =
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
     if (!normalized.hasSpeechLettersOrDigits()) return ""
-    return normalized
+    // Classify long inline commands before pronunciation expands their identifiers.
+    // Both replay and streaming use this projection, so chunking cannot change meaning.
+    return JapaneseCodeSpeechText.normalize(SpeechInlineCode.render(normalized, final = true,
+        keepIsoDelimiters = true, keepShortDelimiters = true))
 }
 
 internal fun sanitizeAssistantStreamingTextForTts(text: String, preserveLayout: Boolean = false): String =
@@ -35,13 +45,14 @@ internal fun sanitizeAssistantStreamingTextForTts(text: String, preserveLayout: 
 
 /** Fences were removed from the cumulative response before this fragment was split. */
 internal fun sanitizeAssistantStreamingProseForTts(text: String, preserveLayout: Boolean = false): String {
-    val prose = readMarkdownLinkLabelsForSpeech(text)
+    val prose = SpeechTextBuilder.prepareHeadingsForSpeech(readMarkdownLinkLabelsForSpeech(text))
         .lineSequence()
         .map(String::trim)
         .filterNot { line ->
             (!preserveLayout && line.isBlank()) || line == "コード生成中…" ||
                 line.matches(Regex("^[`*_#>\\-\\s]+$")) ||
-                line.matches(Regex("^[\\p{Punct}\\s]+$"))
+                line.matches(Regex("^[\\p{Punct}\\s]+$")) ||
+                standaloneTtsCall.matches(line) || standaloneTtsAssignment.matches(line)
         }
         .joinToString(if (preserveLayout) "\n" else " ")
     val speech = sanitizeAssistantTextForTts(prose, preserveLayout)

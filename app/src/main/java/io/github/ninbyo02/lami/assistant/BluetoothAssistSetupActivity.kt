@@ -101,6 +101,15 @@ class BluetoothAssistSetupActivity : Activity() {
             text = "音声入力を試す"
             setOnClickListener { AssistantLauncher.launchAssist(this@BluetoothAssistSetupActivity) }
         })
+        if (io.github.ninbyo02.lami.BuildConfig.DEBUG) {
+            layout.addView(Button(this).apply {
+                text = "マイク確認"
+                setOnClickListener {
+                    startActivity(Intent().setClassName(packageName,
+                        "io.github.ninbyo02.lami.assistant.BluetoothMicSetupActivity"))
+                }
+            })
+        }
         setContentView(ScrollView(this).apply { addView(layout) })
     }
 

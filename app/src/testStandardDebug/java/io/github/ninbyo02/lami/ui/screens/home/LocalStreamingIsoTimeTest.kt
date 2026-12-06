@@ -12,12 +12,13 @@ class LocalStreamingIsoTimeTest {
     }
 
     @Test
-    fun `preserves provided spaces and supplies joins between ordinary words`() {
-        val chunks = listOf("The", "date", "is", "2026", " - ", "11", "-", "16")
+    fun `preserves only provided spaces without changing decoded subwords`() {
+        val chunks = listOf("The", " ", "date", " ", "is", " ", "2026", " - ", "11", "-", "16")
 
         assertEquals("The date is 2026 - 11-16", render(chunks))
         assertEquals("1 2", render(listOf("1", " ", "2")))
-        assertEquals("Page 2 Today", render(listOf("Page 2", "Today")))
+        assertEquals("Page 2 Today", render(listOf("Page 2", " ", "Today")))
+        assertEquals("RECOVERED", render(listOf("RE", "COVER", "ED")))
     }
 
     private fun render(chunks: List<String>): String {

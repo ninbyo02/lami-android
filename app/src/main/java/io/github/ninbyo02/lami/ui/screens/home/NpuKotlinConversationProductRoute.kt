@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -42,6 +43,58 @@ internal data class NpuKotlinConversationProductAttempt(
         get() = result?.successCriteriaMet == true
 }
 
+internal const val NPU_ENGINE_CREATE_MAX_ATTEMPTS = 2
+internal const val NPU_ENGINE_CREATE_RETRY_DELAY_MS = 500L
+
+internal fun shouldRetryNpuEngineCreateFailure(
+    attemptNumber: Int,
+    throwable: Throwable,
+): Boolean {
+    if (attemptNumber >= NPU_ENGINE_CREATE_MAX_ATTEMPTS) return false
+    if (throwable.javaClass.simpleName != "LiteRtLmJniException") return false
+    return throwable.message.orEmpty().contains("Failed to create engine", ignoreCase = true)
+}
+
+/** Throttle visible updates, but deliver the latest safe text when native streaming reaches EOS. */
+internal class NpuConversationStreamingPartials(
+    private val inputPrompt: String,
+    private val startedAtMs: Long,
+    private val onPartial: (String) -> Unit,
+    private val dispatchIntervalMs: Long = 100L,
+) {
+    var chunkCount: Int = 0
+        private set
+    var timeToFirstChunkMs: Long? = null
+        private set
+    private var lastDispatchMs: Long? = null
+    private var lastDispatchedText: String? = null
+
+    fun offer(accumulated: String, nowMs: Long) = dispatch(accumulated, nowMs, force = false)
+
+    /** Re-evaluate the final raw text; never flush a previously safe prefix of an unsafe result. */
+    fun finish(accumulated: String, nowMs: Long) = dispatch(accumulated, nowMs, force = true)
+
+    private fun dispatch(accumulated: String, nowMs: Long, force: Boolean) {
+        val quality = evaluateNpuStandardRouteQualityCandidate(
+            rawOutput = accumulated,
+            sanitizedOutput = accumulated.trim(),
+            inputPrompt = inputPrompt,
+            conversationApiUsed = true,
+        )
+        val safePartial = quality.preparedOutput.takeIf {
+            quality.status == NPU_S1_OUTPUT_QUALITY_CANDIDATE_PASS && it.isNotBlank()
+        } ?: return
+        if (safePartial == lastDispatchedText) return
+        val previousDispatch = lastDispatchMs
+        if (!force && previousDispatch != null && nowMs - previousDispatch < dispatchIntervalMs) return
+        if (timeToFirstChunkMs == null) timeToFirstChunkMs = (nowMs - startedAtMs).coerceAtLeast(0L)
+        chunkCount += 1
+        lastDispatchMs = nowMs
+        lastDispatchedText = safePartial
+        onPartial(safePartial)
+    }
+}
+
 internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     const val ROUTE_ID = "npu_kotlin_conversation_product_candidate_v1"
     const val NATIVE_PATCH_MARKER = "qairt244_kotlin_npu_conversation_sampler_v1"
@@ -61,6 +114,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     private var engineAudioEnabled = false
     private var conversation: Conversation? = null
     private var conversationChatId: Int? = null
+    private var unsafeReleaseFailure: LocalImageReleaseException? = null
 
     val enabled: Boolean
         get() = (BuildConfig.DEBUG || BuildConfig.STANDARD_NPU_RUNTIME_ENABLED) &&
@@ -105,6 +159,8 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         }
 
         mutex.withLock {
+            unsafeReleaseFailure?.let { throw it }
+            currentCoroutineContext().ensureActive()
             maybeReleaseExpiredLocked(SystemClock.elapsedRealtime(), trace)
             var engineReused = false
             var conversationReused = false
@@ -182,6 +238,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     trace("$ROUTE_ID conversation_reused=true chat_id=$chatId")
                 }
 
+                currentCoroutineContext().ensureActive()
                 val activeConversation = requireNotNull(conversation)
                 val audioInputCount = if (audioFilePath != null) 1 else 0
                 val visionBackend = imageExecutor?.name ?: "none"
@@ -196,10 +253,8 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     val builder = StringBuilder()
                     val appendContext = StreamingAppendContext()
                     var nativeChunkCount = 0
-                    var visibleChunkCount = 0
                     var firstNativeChunkMs: Long? = null
-                    var firstVisibleChunkMs: Long? = null
-                    var lastVisibleDispatchMs = 0L
+                    val visiblePartials = NpuConversationStreamingPartials(prompt, sendStartedAt, onPartial)
                     activeConversation.sendMessageAsync(
                         contents,
                         LocalConversationPolicy.generationExtraContext,
@@ -224,40 +279,22 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                                 appendTrace = trace,
                             )
                             if (builder.isNotEmpty()) {
-                                val accumulated = builder.toString()
-                                val provisionalQuality = evaluateNpuStandardRouteQualityCandidate(
-                                    rawOutput = accumulated,
-                                    sanitizedOutput = accumulated.trim(),
-                                    inputPrompt = prompt,
-                                    conversationApiUsed = true,
-                                )
-                                val safePartial = provisionalQuality.preparedOutput
-                                    .takeIf {
-                                        provisionalQuality.status == NPU_S1_OUTPUT_QUALITY_CANDIDATE_PASS &&
-                                            it.isNotBlank()
-                                    }
-                                if (safePartial != null) {
-                                    val nowMs = SystemClock.elapsedRealtime()
-                                    if (firstVisibleChunkMs == null) {
-                                        firstVisibleChunkMs = (nowMs - sendStartedAt).coerceAtLeast(0L)
-                                    }
-                                    if (lastVisibleDispatchMs == 0L || nowMs - lastVisibleDispatchMs >= PARTIAL_UI_DISPATCH_INTERVAL_MS) {
-                                        visibleChunkCount += 1
-                                        lastVisibleDispatchMs = nowMs
-                                        onPartial(safePartial)
-                                    }
-                                }
+                                visiblePartials.offer(builder.toString(), SystemClock.elapsedRealtime())
                             }
                         }
                     }
+                    // collect must complete normally, and cancellation must still be
+                    // inactive, before a throttled final update can reach the UI.
+                    currentCoroutineContext().ensureActive()
+                    visiblePartials.finish(builder.toString(), SystemClock.elapsedRealtime())
                     NpuConversationGenerationResult(
                         response = builder.toString().trim(),
                         durationMs = (SystemClock.elapsedRealtime() - sendStartedAt).coerceAtLeast(0L),
                         nativeStreamingUsed = true,
                         nativeStreamingChunkCount = nativeChunkCount,
-                        streamingChunkCount = visibleChunkCount,
+                        streamingChunkCount = visiblePartials.chunkCount,
                         timeToFirstNativeChunkMs = firstNativeChunkMs,
-                        timeToFirstChunkMs = firstVisibleChunkMs,
+                        timeToFirstChunkMs = visiblePartials.timeToFirstChunkMs,
                     )
                 } else {
                     val message = activeConversation.sendMessage(
@@ -269,6 +306,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                         durationMs = (SystemClock.elapsedRealtime() - sendStartedAt).coerceAtLeast(0L),
                     )
                 }
+                currentCoroutineContext().ensureActive()
                 val sendMs = streamingResult.durationMs
                 val response = streamingResult.response
                 if (videoCheck) {
@@ -303,10 +341,9 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     )
                 }
 
-                val effectiveMaxOutputTokens = NpuStandardRouteS1Contract.maxOutputTokensForPrompt(
-                    userPrompt = prompt,
-                    requestedMaxOutputTokens = requestedMaxOutputTokens,
-                )
+                // Public Conversation API exposes no per-generation output cap. Report the
+                // configured total capacity rather than a post-hoc prompt-dependent cap.
+                val effectiveMaxOutputTokens = NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT
                 val mapped = NpuStandardRouteS1Mapper.map(
                     NpuStandardRouteS1RawResult(
                         status = NpuStandardRouteS1Contract.STATUS_SUCCESS,
@@ -379,6 +416,55 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         }
     }
 
+    private suspend fun createNpuEngineWithBoundedRetry(
+        context: Context,
+        modelPath: String,
+        visionEnabled: Boolean,
+        trace: (String) -> Unit,
+    ): Engine {
+        val cacheDir = context.applicationContext.cacheDir
+            .resolve("litertlm_npu_product_candidate")
+            .apply { mkdirs() }
+        for (attemptNumber in 1..NPU_ENGINE_CREATE_MAX_ATTEMPTS) {
+            currentCoroutineContext().ensureActive()
+            val startedAt = SystemClock.elapsedRealtime()
+            var candidate: Engine? = null
+            try {
+                candidate = Engine(
+                    EngineConfig(
+                        modelPath = modelPath,
+                        backend = Backend.NPU(context.applicationInfo.nativeLibraryDir),
+                        visionBackend = if (visionEnabled) Backend.CPU() else null,
+                        audioBackend = null,
+                        maxNumTokens = NPU_S1_PERSISTENT_ENGINE_OFFICIAL_TOTAL_TOKEN_LIMIT,
+                        maxNumImages = if (visionEnabled) NpuImageInputPolicy.MAX_IMAGES else null,
+                        cacheDir = cacheDir.absolutePath,
+                    ),
+                )
+                candidate.initialize()
+                trace(
+                    "$ROUTE_ID engine_created_ms=${SystemClock.elapsedRealtime() - startedAt} " +
+                        "attempt=$attemptNumber retried=${attemptNumber > 1}",
+                )
+                return candidate
+            } catch (cancelled: CancellationException) {
+                if (visionEnabled) releaseLocalImageResources(null, candidate, {}, { candidate?.takeIf { it.isInitialized() }?.close() })
+                else runCatching { candidate?.close() }
+                throw cancelled
+            } catch (throwable: Throwable) {
+                if (visionEnabled) releaseLocalImageResources(null, candidate, {}, { candidate?.takeIf { it.isInitialized() }?.close() })
+                else runCatching { candidate?.close() }
+                val retry = shouldRetryNpuEngineCreateFailure(attemptNumber, throwable)
+                trace(
+                    "$ROUTE_ID engine_create_failed=true attempt=$attemptNumber retry=$retry " +
+                        "error=${throwable.javaClass.simpleName}:${throwable.message.orEmpty()}",
+                )
+                if (!retry) throw throwable
+                delay(NPU_ENGINE_CREATE_RETRY_DELAY_MS)
+            }
+        }
+        error("NPU engine create retry loop exhausted")
+    }
 
     private data class NpuConversationGenerationResult(
         val response: String,
@@ -432,7 +518,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         mutex.withLock {
             backgroundReleaseJob?.cancel()
             backgroundReleaseJob = null
-            maybeReleaseExpiredLocked(nowElapsedMs)
+            runLocalImageLifecycleCleanup { maybeReleaseExpiredLocked(nowElapsedMs) }
             appInForeground = true
             backgroundedAtElapsedMs = null
         }
@@ -448,7 +534,8 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
 
     override suspend fun notifyLowMemory() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            closeLocked("low-memory", {})
+            runLocalImageLifecycleCleanup { closeLocked("low-memory", {}) }
+            Unit
         }
     }
 
@@ -466,7 +553,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         backgroundReleaseJob = lifecycleScope.launch {
             delay(NPU_RESIDENT_BACKGROUND_TIMEOUT_MS)
             mutex.withLock {
-                maybeReleaseExpiredLocked(SystemClock.elapsedRealtime())
+                runLocalImageLifecycleCleanup { maybeReleaseExpiredLocked(SystemClock.elapsedRealtime()) }
             }
         }
     }
@@ -490,13 +577,22 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         reason: String,
         trace: (String) -> Unit,
     ) {
+        unsafeReleaseFailure?.let { throw it }
         val activeConversation = conversation
+        if (activeConversation != null) {
+            try {
+                activeConversation.close()
+            } catch (failure: Throwable) {
+                val releaseFailure = LocalImageReleaseException("conversation", failure)
+                unsafeReleaseFailure = releaseFailure
+                localImageRunCoordinator.quarantine("npu-conversation-close", listOfNotNull(activeConversation, engine))
+                runCatching { trace("$ROUTE_ID conversation_closed=false reason=$reason") }
+                throw releaseFailure
+            }
+        }
         conversation = null
         conversationChatId = null
-        if (activeConversation != null) {
-            runCatching { activeConversation.close() }
-            trace("$ROUTE_ID conversation_closed=true reason=$reason")
-        }
+        if (activeConversation != null) runCatching { trace("$ROUTE_ID conversation_closed=true reason=$reason") }
     }
 
     private fun closeLocked(
@@ -513,9 +609,21 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         backgroundReleaseJob?.cancel()
         backgroundReleaseJob = null
         if (activeEngine != null) {
-            runCatching { activeEngine.close() }
-            trace("$ROUTE_ID engine_closed=true reason=$reason")
+            try {
+                activeEngine.close()
+            } catch (failure: Throwable) {
+                val releaseFailure = LocalImageReleaseException("engine", failure)
+                unsafeReleaseFailure = releaseFailure
+                localImageRunCoordinator.quarantine("npu-engine-close", listOf(activeEngine))
+                runCatching { trace("$ROUTE_ID engine_closed=false reason=$reason") }
+                throw releaseFailure
+            }
         }
+        engine = null
+        engineModelPath = null
+        engineVisionEnabled = false
+        lastUsedAtElapsedMs = null
+        if (activeEngine != null) runCatching { trace("$ROUTE_ID engine_closed=true reason=$reason") }
     }
 
     private fun writeGenerationTelemetry(

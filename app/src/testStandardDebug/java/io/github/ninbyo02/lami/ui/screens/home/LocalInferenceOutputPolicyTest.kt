@@ -166,8 +166,8 @@ class LocalInferenceOutputPolicyTest {
 
         assertTrue(source.contains("LocalInferenceOutputPolicy.evaluateNpu("))
         assertEquals(
-            "GPU/CPU fallback must validate both provisional streaming partials and final candidates.",
-            4,
+            "Text and media routes must validate provisional streaming partials and final candidates.",
+            6,
             "LocalInferenceOutputPolicy.evaluateLocalCandidate(".countIn(source),
         )
         assertTrue(source.contains("npuOutputDecision.acceptedText.trim()"))

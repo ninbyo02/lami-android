@@ -2,7 +2,7 @@ package io.github.ninbyo02.lami.tts
 
 /** Preparation does not enqueue speech or take ownership of a reply. */
 internal interface LamiPreparedVoiceEngine : LamiVoiceEngine {
-    fun prewarm()
+    override fun prewarm()
     fun releaseWhenIdle()
 }
 
