@@ -8,7 +8,7 @@ LAMI（ラミィ）は、Edge AI、LiteRT、オンデバイス推論、Qualcomm 
 
 LAMI は、Android端末上でローカルAIアシスタント体験を作るためのAndroidアプリプロジェクトです。AndroidネイティブのチャットUI、オンデバイス推論、Qualcomm NPU アクセラレーション、キャラクターUI、音声インタラクション、開発者向け診断、将来的な共有可能AIパーソナリティ形式を主な対象にしています。
 
-Ollama連携もサポート対象ですが、LAMIはOllama専用クライアントではありません。Ollamaはバックエンドの1つであり、LiteRT / MediaPipe系ローカルLLM APIや Qualcomm NPU development preview と並ぶ選択肢として扱います。
+Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへのリモート接続と、LiteRT-LM・GenieXによる端末内推論を扱います。Qualcomm NPUを含むアクセラレーター経路は、対応ビルド・モデル・端末の条件を満たした場合に利用する実験機能です。
 
 パッケージ名:
 
@@ -22,61 +22,76 @@ LAMIはOllama用UIだけを目的にしたアプリではありません。Andro
 
 ## 機能
 
+**2026-12-08確認**。対象は[PR #2773](https://github.com/ninbyo02/lami-android/pull/2773)のマージコミットと一致するmain `6e9fcb7`です。**実装済み**は利用導線と処理がソースに存在することを表し、すべての端末・モデル・サーバーでの動作保証ではありません。**実験段階**は実装があり、追加のランタイムや検証条件があるものです。**未実装 / 計画**は一連の機能がまだ揃っていないものです。
+
 ### 実装済み / 利用可能
 
-- Jetpack ComposeベースのAndroidチャットUI
-- Ollamaバックエンド連携
-- ストリーミング応答UI
-- Android Text-to-Speech対応
-- **NPU開発検証**としてのSM8750 Qualcomm NPUローカル推論
-- UI表示、TTS、DB保存、Markdown、疑似ストリーミングのStandard route契約（Standard Release昇格は未完了）
-- ローカル推論連携用のフックとプローブ
-- 推論統計と開発者向け診断
-- スプライトアニメーションの状態管理とデバッグ設定
+| 分野 | 実装されている範囲 |
+|---|---|
+| チャットと履歴 | Jetpack Composeのチャット、ストリーミング表示、Markdown・コードブロック、添付、Roomによる会話保存、チャットタイトル検索。 |
+| リモートモデル | Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続とモデル選択。メディア・ツール対応は選択したサーバー／モデルと機能確認結果に依存。 |
+| ローカルモデルの操作 | モデルの取り込み・選択、バックエンド選択、ライフサイクル管理、推論統計、診断。推論ランタイム自体は下記の実験段階。 |
+| エージェントのツールとスキル | 回数に上限のあるツール実行、Web検索、端末時刻・天気ツール、対象を限定した家電操作。同梱の `web-search`・`google-calendar`・`device-motion` スキルをアプリから読み込み。 |
+| カレンダー | 日本語の文章／端末内日本語OCRから、確認後に日時指定の単発予定を登録。端末に同期されているカレンダーの予定を照会。 |
+| 水平器 | 加速度センサーによる傾き・揺れの測定、継続測定、音声案内、中心保持中の無音化。 |
+| HTML | 完成したHTMLを「ダウンロード → LAMI」へ保存し、インストール済みブラウザで実行。センサーAPI向けのローカル実行経路も実装。 |
+| PCのCodex | 選択中のStrata・Lemonade・Ollamaとモデルを使う、認証付きのCodex CLIブリッジ。PC側の別途設定が必要。 |
+| 音声入出力 | 対応端末のAndroid端末内日本語音声認識、Android TTS、音声選択、返答の再生制御。 |
+| スプライト | 状態別アニメーション、設定の永続化、設定 → デバッグツール内のPNGスプライトエディタ。 |
+| モデル動作確認 | 画像・動画の映像・動画の音声トラック・関数呼び出しの結果を永続化。各項目の最新50件を保持。 |
 
-### Googleカレンダーへの予定登録
+### 実験段階
 
-予約画像を添付して「予約したのでスケジュールして下さい」「この予約をGoogleカレンダーに登録して」と送信すると、日時・場所・担当医・受付などを端末内の日本語OCRで読み取り、登録内容の確認画面を開きます。文章だけでも利用でき、選択中のチャットモデルに画像処理機能は必要ありません。入力欄の「＋」→「カレンダーに登録」からも利用できます。
+- LiteRT-LMによるローカルCPU／GPU推論、モデルに依存する画像・音声・動画入力、エンジン保持・再利用、性能調整。
+- Qualcomm NPU推論。条件付きのConversation API経路と非同期の部分応答を実装。Automaticの選択候補にも適格な設定済みNPUモデルを含みますが、対応ビルド・native runtime・モデル・端末が必要です。
+- GenieXによるGGUF推論とストリーミング。バックエンド・モデル・端末ごとに利用条件があります。
+- Qwen・Supertonicなどのニューラル音声、ストリーミング発話、読み・韻律調整、アクセラレーター別の音声ランタイム。対応するモデル資産とランタイムが必要です。
+- 独立したReazonSpeech／Sherpa ASRの基盤。現在のチャットのマイク導線はAndroidの端末内認識を使い、この基盤を標準の認識器とはしていません。
+- モデルとツールの互換性、対応端末の拡大。機能確認の成功は、その確認時の構成に対する証拠です。
 
-確認画面で内容を修正し、カレンダーの読み書き権限を許可して、保存先を選んで「登録」を押してください。書き込み可能で同期が有効な端末のGoogleカレンダーが対象です。アカウントが見つからない場合は、Androidの設定でGoogleアカウントを追加し、カレンダー同期を有効にします。
+### 未実装 / 計画
 
-画像の医療機関名は拡大して読み取り直し、元画像の切り抜きを確認画面に表示します。「元画像を拡大して確認」で正式名を照合し、確認欄にチェックしてください。読み取り候補が一致しない場合は名前を自動で決めません。「医療機関名」を直すと、自動生成したタイトルと場所にも反映されます。
+- 汎用的なTask／Step／承認を永続化する実行エンジンと長期記憶マネージャー。会話履歴と個別用途のキャッシュは実装済みです。
+- ADK Kotlinランタイムの統合。
+- 任意の外部スキルパッケージの取り込みと実行。
+- QRによるスプライト／パーソナリティ共有と、キャラクター画像・アニメーション・設定・スキルをまとめた共有形式。
+- コントリビューションとリリース手順の追加整備。
 
-文章だけで「8時45分から9時30分まで移動時間を入れてください。19日。」と送っても登録画面を開きます。「移動時間」という45分の予定を作り、行き先や出発地の入力は必須にしません。「19日」のように月を省略した場合は、端末の今日以降で次に来る指定日を使い、確認画面に補った年月日を表示します。既存の診察などの予定は変更しません。
+### Googleカレンダーへの予定登録と照会
 
-保存した予定を読み返せた場合だけ完了と表示し、同じ保存先・タイトル・日時・場所の予定は重複登録しません。保存後は表示更新とGoogleアカウントへの即時同期を要求します。通信状況やOSの制限で反映まで時間がかかる場合があります。「予定を開く」はGoogleカレンダーを優先し、詳細を開けない場合は予定日の表示へ切り替えます。日時が不明な場合は確認画面で入力してください。現在は日時を指定した単発予定に対応しています。
+予約画像を添付して「この予約をGoogleカレンダーに登録して」と送信するか、**＋ → カレンダーに登録**を選んでください。同梱の端末内日本語OCRで予定の情報を読み取り、選択中のチャットモデルに画像処理機能は必要ありません。文章だけでも利用できます。下書きを確認・修正し、カレンダーの読み書き権限を許可して、書き込み可能で同期が有効なGoogleカレンダーを選び、**登録**を押してください。
 
-端末側でGoogleカレンダーを「強制停止」している場合は、Googleカレンダーを一度手動で起動してください。
+医療機関名は元画像の切り抜きを確認画面に表示し、照合を求めます。OCR候補が一致しない場合は自動で決めません。医療機関名を直すと、自動生成したタイトルと場所にも反映されます。日時が不明・曖昧な場合は保存前に確定してください。
 
-登録した後は「12月19日の予定を教えて」「19日の予定を教えて」「今日の予定は？」「来週の予定一覧」で、端末に同期されている実際の予定を照会できます。読み取り専用カレンダー、終日予定、繰り返し予定も対象です。月を省略した場合は次に来る指定日を使い、回答に実際の年・月・日を表示します。照会にはカレンダーの読み取り権限を使い、モデルを介さず読み出した結果をチャットに直接表示します。
+「8時45分から9時30分まで移動時間を入れてください。19日。」でも、場所の指定なしで45分の移動予定の下書きを作れます。「19日」のように月を省略した場合は、端末の今日以降で次に来る指定日を使い、補った年月日を確認画面に表示します。
 
-TTSの読み上げがオンの場合、照会した予定と登録完了の内容を選択中の音声で読み上げます。日付・時間・予定名・場所・受付などのメモが対象で、同期状態やタイムゾーンIDなどの表示用情報は読み上げません。画面を開き直しても過去の結果を自動で再生しません。
+AndroidのCalendar Providerへ保存後、読み返して内容を確認し、同じ保存先・タイトル・日時・場所の予定は重複登録しません。同期を要求しますが、Google側への同期完了を保証するものではありません。登録は日時指定の単発予定に対応します。この導線では既存予定の編集・削除、繰り返し予定・終日予定の新規作成は提供していません。
 
-ラミィのSupertonic音声は「井上眼科」を「いのうえがんか」、Google・ICL・AI・TTSなどを日本語のカタカナ読みに補正します。予定の案内は柔らかい話し方にし、担当医や受付のメモは短い文に分けて読みます。画面の表記はそのまま表示します。
+「今日の予定は？」「来週の予定一覧」で、端末に同期された実際の予定をモデルの生成回答を介さずチャットへ表示します。読み取り専用のGoogleカレンダー、終日予定、繰り返し予定の各回も対象です。照会は読み取り権限を使い、最大100件を表示して、超過時は省略を知らせます。Googleカレンダーを強制停止している場合は、一度手動で起動してください。
 
-### HTMLプログラムのダウンロード
+TTSがオンの場合は、照会結果と保存確認済みの内容を選択中の音声で読み上げます。同期状態・タイムゾーンなどの表示用情報は省き、画面を開き直しても過去の結果は自動再生しません。Supertonicの日本語読み補正は音声に適用し、画面表記は変更しません。
 
-チャットに表示されたHTMLコードの「ダウンロード」を押すと、端末の「ダウンロード → LAMI」に `.html` ファイルを保存します。保存後の「ブラウザで開く」から、Chromeなどのインストール済みブラウザを選んで実行できます。ファイルアプリから開くこともできます。
+### HTMLの保存とブラウザ実行
 
-HTML内のCSS・JavaScriptもそのまま保存します。単体で動作するHTMLはオフラインで利用でき、外部ライブラリやAPIを使うプログラムには通信やブラウザ側の対応が必要です。生成中のコードにはダウンロードボタンを表示しません。
+完成したHTMLコードの**ダウンロード**から、**ダウンロード → LAMI**にUTF-8の `.html` ファイルを保存します。インラインのCSS・JavaScriptも保持します。生成中のコードにはこれらの操作を表示しません。保存後の**保存ファイルを開く**はAndroidのアプリ選択画面から開きます。
 
-### Experimental
+**ブラウザで実行（センサー対応）**は、端末内のloopback限定プレイヤーを介して現在のHTMLをインストール済みブラウザで実行します。先に保存する必要はありません。**センサー診断**も利用できます。センサー機能の可否はブラウザの許可・API対応・端末のセンサーに依存します。単体で動作するHTMLはオフラインで使えますが、外部ライブラリ・APIには通信やブラウザ側の対応が必要です。プレイヤーは通知からの終了操作またはセッション期限で停止し、期限後の再読み込みにはLAMIから開き直してください。
 
-- LiteRT / MediaPipe系ローカルLLMフロー
-- ローカル推論エンジンの保持とライフサイクル最適化
-- tokenizerベースのローカル推論統計
-- 文単位のストリーミングTTS
-- スプライトアニメーション / デバッグ設定ツール
-- GPU Experimental backend
-- native token streaming研究
+### 水平器と音声案内
 
-### Planned
+「水平器を開始して」などの依頼で、加速度センサーによる継続測定を開始します。傾きと揺れを表示し、音声間隔は3／5／10秒、水平の目安は0.5／1／2度を選べます。中心を保持している間は繰り返し発話を抑えます。測定画面から停止でき、角度は端末センサーによる目安です。
 
-- LAMI ASR連携
-- ユーザー向けスプライトキャラクターエディタ
-- QRによるスプライト / パーソナリティ共有
-- 共有可能なローカルAIパーソナリティ形式
-- コントリビューションガイドと公開ドキュメントの整理
+### エージェントのツールとCodex
+
+用途を限定したツールの処理と、回数に上限のある家電操作エージェントを実装しています。実行可能な操作は、設定したサービス・権限・モデルの対応・各処理の確認ルールに依存します。同梱スキル文書の読み込みは、任意のスクリプトや外部スキルを実行する仕組みではありません。
+
+**CodexでPC作業**をオンにすると、PCブリッジが選択中のStrata・Lemonade・Ollamaとモデルを専用のCodex app-serverプロセスへ渡します。オフにすると通常の推論接続へ戻ります。PCにインストールしたCodex CLIでファイル編集・コマンド実行を行う機能で、PC接続先・接続キーと、Responses APIおよびツール呼び出しに対応したサービスが必要です。[PC側の設定と制約](tools/codex_bridge/README.md)を参照してください。
+
+### スプライト編集とアニメーション設定
+
+**設定 → デバッグツール**から**Sprite Editor**と**Sprite Settings**を開けます。エディタではPNG取り込み、選択領域の編集、コピー／貼り付け、Undo／Redo、パレット・色の調整、背景除去、リサイズ、ローカル保存、PNG書き出し、現在のスプライトへの適用ができます。端末内のSaveとPNGのExportは別の操作です。
+
+Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメーションを調整し、プレビュー・保存・設定JSONのコピーができます。これらのツールは実装済みで、QR共有とパーソナリティ一式の共有形式は計画段階です。
 
 ## Current Focus
 
@@ -85,7 +100,7 @@ HTML内のCSS・JavaScriptもそのまま保存します。単体で動作する
 - スプライト状態システムとキャラクターフィードバック
 - チャット、ローカル推論、TTS向けのストリーミングUX
 - ローカル推論診断とランタイム可視化
-- NPU development routeの検証証跡と互換性cleanup
+- NPU／GPU／GenieXの実装・検証証拠と配布条件の整合
 
 ## Why LAMI?
 
@@ -108,106 +123,78 @@ LAMIは、単一の大きなAI機能よりも、小さく理解しやすい要�
 
 ## Edge AI / Local Inference
 
-### Current
+ローカルモデルの選択と推論実行は実装されていますが、ランタイムの互換性・性能は実験段階です。LiteRT-LMは取り込んだローカルモデル、会話履歴、ストリーミングUI、診断、モデルに応じたメディア入力経路を扱います。GenieXによるGGUF経路もあります。
 
-- Ollamaバックエンド対応
-- Androidローカル推論実験
-- LiteRT / MediaPipe探索
-- ストリーミング応答UI
-- 推論診断と開発者向け統計
-- `customBuildExperimentDebug`の隔離経路で検証済みのSM8750 Qualcomm NPU推論
-- Markdown / TTS / DB保存 / 疑似ストリーミング契約（Standard Releaseでの結合検証は未完了）
+Automaticはビルド／ランタイムの条件を満たす場合に、適格な設定済みNPUモデルを候補に含めます。汎用モデルの推論ではGPUを試し、CPUへフォールバックします。通常のStandard Release APKでNPUが利用可能になったという意味ではありません。条件付きのNPU Conversation経路には `sendMessageAsync` による非同期の部分応答を実装し、旧診断経路には確定テキスト・疑似ストリーミングを使うものも残っています。
 
-### Future / Experimental
+ランタイムの実装、プローブの成功、配布APKの検証を区別してください。既存のSM8750での証拠は、すべてのSnapdragon端末の対応を示しません。
 
-- native token streaming研究
-- ローカルASR連携
-- 共有可能なAIパーソナリティ
+## 検証状況
 
-NPUは明示選択のdevelopment previewであり、Automaticのデフォルトではありません。SM8750でのハードウェア推論は隔離Debugフレーバーで検証済みですが、Standard Release接続、対応端末拡大、native token streamingは未完了です。
+main `6e9fcb7`に対する12月6日の[Android CI](https://github.com/ninbyo02/lami-android/actions/runs/47610663340)で、Standard Debug／Standard Releaseのユニットテスト・lint・ビルドが成功しています。[Tokenizer native CI](https://github.com/ninbyo02/lami-android/actions/runs/47610663359)も成功しています。2026-12-08に既存結果を確認したもので、この確認ではテストを再実行していません。
 
-## Research Status
+[PR #2773](https://github.com/ninbyo02/lami-android/pull/2773)には別途、Standard Debug 4,001件・Standard Release 3,164件、各失敗0・スキップ6件と、追加のローカル・エミュレーター・実機検証が報告されています。この件数はPR本文の報告値であり、成功時のXML成果物を独立に再集計した値ではありません。
 
-| Area | Status |
-|---|---|
-| Ollama backend | Available |
-| LiteRT integration | Experimental |
-| Local inference diagnostics | Active development |
-| Streaming TTS | Experimental |
-| Qualcomm NPU route | DEV検証済み / Standard昇格待ち |
-| GPU backend | Experimental |
-| ASR integration | Planned |
-| Sprite personality sharing | Planned |
+ホストCIのdebug APKはNPUを含まないスモーク検証用で、通常ReleaseのpackagingチェックもNPUランタイムの同梱無効を確認しています。CI成功は、端末固有の推論性能・音声品質・すべての画面操作を保証しません。
 
-## Non-Goals / Current Limitations
+## 現在の制約
 
-- NPU development previewを含むローカル推論対応はまだExperimentalであり、モデル、ランタイム、端末によって挙動が変わる可能性があります。
-- Edge AIやアクセラレータ関連の実験では、端末互換性に差が出る可能性があります。
-- NPU development previewは明示選択であり、Automatic backendにはまだ含めていません。
-- NPU の疑似ストリーミングは安全な finalized text を使います。native token streaming は未実装です。
-- GPU は引き続き Experimental で、production-ready とは扱いません。
-- 完全にオフラインだけで完結するワークフローは、まだ発展中です。
-- このREADMEはプロジェクトの方向性と現在の統合作業を説明するもので、完成済みの安定版を示すものではありません。
+- ローカルCPU／GPU／NPUとGenieXの互換性は、モデル・native runtime・ビルド種別・端末に依存します。ハードウェアアクセラレーションは実験段階です。
+- 通常のStandard Releaseでは、ローカルで用意するQAIRT NPUランタイムを有効にしません。実験ビルドや条件付きのAutomatic選択は、汎用的なNPU対応を意味しません。
+- 条件付きNPU Conversation経路のnative部分応答ストリーミングは実装済みです。全ランタイム・モデル・キャンセル経路・端末の検証は引き続き必要です。
+- Android音声入力には、動作する端末内日本語認識サービスが必要です。ニューラルTTSには対応資産／ランタイムが必要で、音質は評価を継続しています。
+- リモートモデル・Web検索・PCのCodex・カレンダーのクラウド同期には、それぞれ設定した接続が必要です。すべての処理がオフラインで完結するわけではありません。
+- 会話履歴・タイトル検索・個別用途のキャッシュは利用可能です。汎用的な長期記憶と永続的な自律タスク実行は計画段階です。
+- スプライト編集はデバッグツールで利用可能です。QR共有とパーソナリティ一式の交換形式は未実装です。
+- LAMIは開発中のプロジェクトであり、すべての実験経路の製品品質を保証するものではありません。
 
 ## ユーザー向けバックエンド
 
-| Backend | Status | Notes |
+| バックエンド | 状態 | 補足 |
 |---|---|---|
-| Automatic | 推奨デフォルト | 最も安全な既定経路を使います。NPU はまだ Automatic には入りません。 |
-| CPU | stable候補 | ローカル fallback / usable route 候補です。 |
-| GPU Experimental | Experimental | GPU route は出力品質の問題により promotion blocked のままです。 |
-| NPU Preview | DEV検証済み | SM8750のハードウェア推論は隔離Debugフレーバーで検証済みです。UI、TTS、DB、Markdown、疑似ストリーミングを含むStandard Release統合は未完了です。 |
+| Automatic | 選択処理は実装済み・ランタイム依存 | 対応する有効化済みビルドでは適格な設定済みNPUモデルを候補に含みます。汎用モデルではGPUを試し、CPUへフォールバック。 |
+| CPU | 実装済み・ローカル推論は実験段階 | 互換性・速度はモデルとランタイムに依存。フォールバック経路でも使用。 |
+| GPU | 実験段階 | 明示選択とAutomaticの経路があります。ソースの接続だけで出力品質・安定性を保証せず、モデル／端末ごとに確認。 |
+| Qualcomm NPU | 実験段階・ビルド条件あり | ConversationストリーミングとStandardソースへの接続は実装済み。通常のStandard Release配布物はNPU有効版ではありません。 |
+| GenieX | 実験段階のGGUFランタイム | モデル選択とCPU／GPU／NPUの経路選択があり、バックエンド・端末・モデルの条件に依存。 |
+| Ollama / Strata / Lemonade / LM Studio / OpenAI-compatible | リモート連携は実装済み | サーバーの設定が必要。メディア／ツール対応はモデル・Providerごとに確認。 |
 
-## Architecture Overview
+## アーキテクチャ概要
 
-```text
-Android UI (Jetpack Compose, sprite character UI, TTS)
-  |
-  v
-Backend abstraction and runtime selection
-  |
-  +-- Ollama backend (available)
-  |
-  +-- LiteRT / MediaPipe local inference path (experimental)
-  |
-  +-- CPU local route (stable candidate)
-  |
-  +-- GPU backend (experimental)
-  |
-  +-- NPU development route (Qualcomm NPU, explicit selection)
-        |
-        +-- SM8750隔離ハードウェア検証: 完了
-        +-- UI / TTS / DB / Markdown契約: 実装済み
-        +-- Standard Release結合昇格: 未完了
-```
+| 層 | 現在の実装 |
+|---|---|
+| Android UI | Composeチャット、スプライト編集・設定、音声操作、カレンダー・水平器・HTMLの導線 |
+| 保存 | Roomのチャット・メッセージ履歴、設定、機能ごとの診断履歴 |
+| 推論 | リモートProvider、LiteRT-LM CPU／GPU、条件付きNPU Conversation、GenieX |
+| ツール | 同梱スキル、対象を限定したツール実行、家電操作ループ、任意のPC Codexブリッジ |
 
-現在の構成では、Android UIとバックエンド側の作業を分けています。これにより、Ollama連携、ローカル推論実験、診断、将来的なアクセラレータ経路を、アプリ全体をOllama専用クライアントにせず発展させやすくしています。
+これらは既存の構成要素です。汎用的な永続タスクエンジン・長期記憶マネージャー・ADK統合は、別の計画項目です。
 
 ## アーキテクチャ / バックエンド
 
-### Ollamaバックエンド
+### リモートバックエンド
 
-Ollamaバックエンドは、Ollama互換のモデルサービスを利用しているユーザー向けの連携経路です。LAMIではこれを製品全体の中心ではなく、複数あるバックエンド選択肢の1つとして扱います。
+Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続を実装しています。モデル・メディア・ツール対応はProviderに依存します。任意のPC Codexブリッジは、選択した対応サービス／モデルを使い、専用のPC接続先と認証が必要です。
 
-### Local LiteRT / MediaPipeバックエンド
+### ローカルLiteRT-LM / MediaPipeバックエンド
 
-ローカル推論対応はExperimentalです。リポジトリには、LiteRT-LM / MediaPipe系のプローブ、エンジンライフサイクル、ストリーミング試行、ローカル推論統計のための実装が含まれています。モデル互換性、実行時挙動、性能は継続的な開発対象です。
+モデル取り込み・選択、Engine／Conversation接続、非同期応答、エンジン保持と解放、メディア入力経路、推論統計を実装しています。将来用のフックやプローブだけではありませんが、モデル・端末の互換性は実験段階です。
 
 ### Qualcomm NPU開発経路
 
-Qualcomm NPU routeは、`customBuildExperimentDebug`隔離フレーバーでのSM8750ハードウェア生成と、UI表示、TTS、DB保存、Markdown、疑似ストリーミングのStandard route契約を別々に検証しています。両者はまだStandard Release実機で結合検証されていないため、development previewとして扱い、Automatic backendには含めません。
+Standardソースには、nativeの非同期部分応答を扱うNPU Conversation候補を実装しています。実行はビルド設定・モデル適格性・nativeライブラリの有無に依存し、対応する実験ビルドではAutomaticの候補にもなります。
 
-development routeにはkill switchと互換性診断を残しています。コピーした診断には parser compatibility のため、`selected_backend=NPU_S5` や `route_family=npu_s5` などの内部互換値が出る場合があります。
+既存のSM8750検証記録には、隔離Custom Debugと、明示的に有効化したローカルStandard Debug／Release候補が含まれます。通常のStandard Releaseはローカルで用意するQAIRTランタイムを除外します。対応端末拡大、製品全体とライフサイクルの結合検証、配布条件は、引き続き別の昇格条件です。
 
-現在のrelease境界は`docs/npu_release_boundary.md`、過去の段階的milestoneは`docs/release_notes_npu_beta_milestone.md`を参照してください。
+既存成果物と昇格条件は[NPUの配布・検証境界](docs/npu_release_boundary.md)、実装は[現在のConversation経路](app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/NpuKotlinConversationProductRoute.kt)を参照してください。境界文書には旧native-adapter経路の記述もあり、古いテンプレート・ストリーミング説明を全経路に当てはめないでください。
 
-### GenieX ローカル推論
+### GenieXローカル推論
 
-統合デバッグ版では、コンパニオンを追加するとGenieXでLFM3-1.7Bのテキスト会話を利用できます。設定の初期値はオフです。 [ビルドと導入手順](docs/geniex-android.md)
+GenieXには、本体アプリのサービスを使うGGUFモデル・ストリーミングの実験経路を実装しています。モデルとバックエンドの選択は端末・native runtimeとの互換性に依存し、単一固定モデルのデモに限定されません。[ランタイム実装](app/src/main/java/io/github/ninbyo02/lami/geniex/GenieXClient.kt)
 
-### ASR、TTS、パーソナリティ
+### 音声とスプライト
 
-TTSは利用可能です。ASR連携、より豊かなスプライト編集、QR共有、共有可能なローカルAIパーソナリティ形式は今後の方向性です。
+現在のチャットのマイクはAndroidの端末内日本語認識を使用します。Android TTSと音声選択は実装済みで、Qwen／Supertonicなどのニューラルランタイム候補は対応資産・検証条件に依存します。PNGスプライト編集と状態別アニメーション設定はデバッグツールで利用可能です。QR共有とパーソナリティ一式の共有形式は計画段階です。
 
 ## 対応プラットフォーム
 
@@ -221,13 +208,13 @@ TTSは利用可能です。ASR連携、より豊かなスプライト編集、QR
 | Device | Status | Notes |
 |---|---|---|
 | Nubia Z70S Ultra | NPU development-preview validation device | SM8750隔離Qualcomm NPU route validation |
-| Android Emulator | Supported | Development and testing |
+| Android Emulator | UI・開発テスト | アクセラレーター利用の証拠とは区別 |
 
 Androidローカル推論、LiteRT / MediaPipe挙動、アクセラレータ診断に関するdevice reportを歓迎します。
 
 ## スクリーンショット
 
-以下は現在のLAMI Androidアプリから取得したスクリーンショットです。マーケティング用の合成画像ではなく、実際のAndroid UIと開発中の方向性を示すためのものです。
+以下はリポジトリにあるLAMI Androidのスクリーンショットです。機能の例として掲載しており、最新mainのすべての画面状態と一致することを確認したものではありません。
 
 ### チャット + スプライトUI
 
@@ -264,75 +251,85 @@ Androidローカル推論、LiteRT / MediaPipe挙動、アクセラレータ診�
 - Shareable personality direction
 - Developer diagnostics for mobile AI runtimes
 
-## Future Directions
+## 今後の方向性
 
-- ローカルASR連携（Planned）
-- NPU Standard Release昇格と対応端末検証の拡大
-- native token streaming研究
-- 共有可能なスプライトパーソナリティ（Planned）
-- QRベースの共有形式（Planned）
-- 複数バックエンドによるローカル推論（Experimental direction）
-- より表情豊かなスプライト状態（Planned）
-- ローカルメモリシステム（Planned / Research）
+- ローカル推論・メディア入力・モデルとツールの互換性を安定化する
+- NPU Conversation／Automatic経路を意図する配布ビルドで検証する
+- NPU／GPUの対応端末とストリーミング・ライフサイクル検証を広げる
+- ニューラル音声の品質・遅延と、独立したローカルASR統合を改善する
+- 会話履歴を超える永続タスク実行と長期記憶を実装する
+- スプライト編集とキャラクター表現を拡張する
+- パーソナリティ共有形式とQR共有を定義する
 
 ## ロードマップ
 
-- [ ] 古いスクリーンショットを現在のLAMI Android UIへ置き換える
-- [x] SM8750隔離NPU development milestoneを完了する
-- [ ] 結合検証を伴うStandard ReleaseへNPUを昇格する
-- [ ] NPUの対応端末検証を広げる
-- [ ] NPU を将来 Automatic backend に入れるか評価する
-- [ ] NPU native token streaming を研究する
-- [ ] 残りの LiteRTローカル推論経路を安定化する
-- [ ] ローカル推論統計を改善する
-- [ ] LAMI ASR連携を追加する
-- [ ] ユーザー向けスプライトエディタを追加する
-- [ ] QRによるスプライト / パーソナリティ共有形式を追加する
-- [ ] 共有可能なローカルAIパーソナリティ形式を定義する
-- [ ] コントリビューションガイドを用意する
-- [ ] リリース手順と公開ドキュメントを整理する
+- [ ] 配布対象ビルドに合わせてスクリーンショットを確認する
+- [x] SM8750隔離NPU開発milestoneを完了する
+- [x] 条件付きNPU ConversationストリーミングとAutomatic選択を実装する
+- [ ] NPU配布昇格と製品全体・ライフサイクルの結合検証を完了する
+- [ ] NPU／GPUの対応端末検証を広げる
+- [ ] ローカル推論・メディア・ツール互換性を安定化する
+- [x] Android端末内日本語音声入力を接続する
+- [ ] 独立したローカルASRランタイムの統合と検証を完了する
+- [x] デバッグツールでPNGスプライト編集・書き出しと状態別アニメーション設定を提供する
+- [x] カレンダー登録・照会、水平器、HTML保存・ブラウザ実行を提供する
+- [x] 選択中のリモートサービス／モデルを使う任意のPC Codexブリッジを接続する
+- [ ] 汎用的な永続タスクエンジンと長期記憶マネージャーを実装する
+- [ ] QR共有とパーソナリティ一式の共有形式を追加する
+- [ ] コントリビューションとリリース手順を整備する
 
 ## 開発
 
-Android Studioでプロジェクトを開くか、リポジトリルートからGradle wrapperを使ってください。
-GenieX のネイティブライブラリをビルドするには、Android NDK 28.2.13676358、CMake 3.22 以降、Ninja、Python 3.9 以降、Git、tar が必要です。初回は固定バージョンのソースを取得します。
+Android StudioまたはリポジトリのGradle wrapperを、**JDK 21以上**で使ってください。CIはJDK 21を使用します。アプリのJava／Kotlinバイトコード対象は11のままで、Gradleとテストを実行するJDK要件とは別です。
 
-現在のAndroid設定:
+現在の設定は[app/build.gradle.kts](app/build.gradle.kts)、[build.gradle.kts](build.gradle.kts)、[version catalog](gradle/libs.versions.toml)、[wrapper properties](gradle/wrapper/gradle-wrapper.properties)で定義しています。
 
 - Application ID: `io.github.ninbyo02.lami`
 - Minimum SDK: 34
-- Target SDK: 35
-- Compile SDK: 35
-- Java compatibility: 11
+- Target SDK: 36
+- Compile SDK: 36
+- Android Build Tools: 36.0.0
+- Gradle wrapper: 8.13、Android Gradle Plugin: 8.13.2、Kotlin: 2.3.0
+- Gradle／テスト実行: JDK 21以上（CI: 21）
+- Java source／target compatibility・Kotlin JVM target: 11
+- Android NDK: 28.2.13676358、CMake: 3.22以上、Ninja、Python: 3.11以上、Git、tar
 
-debug APKをビルド:
+初回ビルドでは、固定バージョンのnativeソース・依存・音声資産を取得します。アプリのビルド中に行う音声資産の準備にPython 3.11以上が必要です。
 
-```bash
-./gradlew :app:assembleDebug
-```
-
-ユニットテストを実行:
-
-```bash
-./gradlew test
-```
-
-このリポジトリには、ローカルでのupdate、build、install、test、publishを補助する single-developer helper script として `update.sh` も含まれています。利用は任意で、実行前に内容を確認してください。
+QAIRT JNIをローカルに配置していないクリーンな取得状態から、Standard Debugのスモーク検証用APKをビルド:
 
 ```bash
-./update.sh
-./update.sh publish -m "docs: update README"
+./gradlew -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug
 ```
 
-ローカル更新時の挙動は `docs/update_sh_local_workflow.md` を参照してください。
-デフォルトの `./update.sh update` は、dirty worktree で自動 WIP commit を作らず停止します。
+この指定はローカルJNI入力の欠落を許可するもので、常にNPUを無効にするスイッチではありません。QAIRT JNI未配置の場合は、ホストCIと同じNPUなしのスモーク検証用構成です。
+
+Standardのユニットテストを実行:
+
+```bash
+./gradlew :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
+```
+
+通常のStandard Release成果物をビルド:
+
+```bash
+./gradlew :app:assembleStandardRelease :app:bundleStandardRelease
+```
+
+これらはビルド／ユニットテスト用で、実機テストのコマンドではありません。通常Releaseでは `lami.standardNpuRuntimeEnabled` を初期値 `false` のままにします。CIの検証タスクは[.github/workflows/ci.yml](.github/workflows/ci.yml)、ローカルNPU候補の作成条件は[NPU検証境界](docs/npu_release_boundary.md)を参照してください。
+
+任意の単独開発者向け補助スクリプト `update.sh` には、更新・ビルド・インストール・テスト・公開の機能があります。利用前に引数と動作を確認してください。[ローカル更新方針](docs/update_sh_local_workflow.md)のとおり、`./update.sh update` はdirty worktreeで自動WIP commitを作らず停止します。
 
 ## ドキュメント
 
-- [ADK Kotlin 導入評価と実装計画](docs/adk_kotlin_adoption_plan_ja.md): 実装済み範囲、Spark / Tool / Memoryとの接続契約、互換性ゲート、段階的な実装バックログ。
-- `docs/update_sh_local_workflow.md`: ローカル `update.sh` の dirty worktree 方針。
-- `docs/ui/LAMI_STANDARD_LAYOUT.md`: LAMI UIの密度、余白、inset設計ガイド。
-- `docs/qualcomm-qnn-npu-setup.md`: 現在のQNN / NPUセットアップメモと制限事項。
+- [PC Codexブリッジ](tools/codex_bridge/README.md): 選択したサービス／モデルでの実行、PC要件、接続設定、テスト範囲。
+- [NPUリリース境界](docs/npu_release_boundary.md): 配布条件と既存の検証成果物。過去の経路説明は現在のソースと区別してください。
+- [現在のNPU Conversation実装](app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/NpuKotlinConversationProductRoute.kt): ビルド条件、ストリーミング、ライフサイクル。
+- [ADK Kotlin導入評価](docs/adk_kotlin_adoption_plan_ja.md): 評価時点の設計案であり、最新の実装一覧ではありません。
+- [音声試聴](docs/voice-audition.md): モデル資産と実験音声。
+- [ローカル更新方針](docs/update_sh_local_workflow.md)
+- [UIレイアウト方針](docs/ui/LAMI_STANDARD_LAYOUT.md)
+- [Android CI](.github/workflows/ci.yml)
 
 ## コミュニティ
 
