@@ -81,7 +81,7 @@ private data class LatexPage(val markdown: String, val color: Int, val link: Int
 
 private const val MATH_HOST = "lami-math.invalid"
 private const val BRIDGE = "LamiMath"
-private val mathFont = Regex("""katex/fonts/KaTeX_[A-Za-z-]+\.woff2""")
+private val mathFont = Regex("""katex/fonts/KaTeX_[A-Za-z0-9-]+\.woff2""")
 
 private class LatexWebView(context: Context) : WebView(context) {
     var onHeight: ((Int) -> Unit)? = null
