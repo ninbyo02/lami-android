@@ -1,0 +1,29 @@
+<resources>
+    <string name="drive_lite_open">Verify a number</string>
+    <string name="drive_lite_hint">Enter the values and the answer to check. Use decimals or fractions such as 1/3.</string>
+    <string name="drive_lite_kind">Check type</string>
+    <string name="drive_lite_arithmetic">Arithmetic</string>
+    <string name="drive_lite_conversion">Unit conversion</string>
+    <string name="drive_lite_threshold">Threshold comparison</string>
+    <string name="drive_lite_left">Left operand</string>
+    <string name="drive_lite_right">Right operand</string>
+    <string name="drive_lite_operator">Operation</string>
+    <string name="drive_lite_claimed">Answer to check</string>
+    <string name="drive_lite_value">Value</string>
+    <string name="drive_lite_from">From unit</string>
+    <string name="drive_lite_to">To unit</string>
+    <string name="drive_lite_comparison">Comparison</string>
+    <string name="drive_lite_limit">Threshold</string>
+    <string name="drive_lite_true">True</string>
+    <string name="drive_lite_false">False</string>
+    <string name="drive_lite_selection">%1$s: %2$s</string>
+    <string name="drive_lite_verify">Check</string>
+    <string name="drive_lite_close">Close</string>
+    <string name="drive_lite_verified">Verified</string>
+    <string name="drive_lite_corrected">Corrected</string>
+    <string name="drive_lite_could_not_verify">Could not verify</string>
+    <string name="drive_lite_expected">Expected result: %1$s</string>
+    <string name="drive_lite_invalid_number">Enter a valid decimal or fraction.</string>
+    <string name="drive_lite_division_by_zero">Division by zero is undefined.</string>
+    <string name="drive_lite_incompatible_units">The units must measure the same quantity.</string>
+</resources>

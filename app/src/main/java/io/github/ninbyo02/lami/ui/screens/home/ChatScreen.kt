@@ -172,6 +172,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontSynthesis
@@ -1165,6 +1166,7 @@ fun Home(
     var toggle by remember { mutableStateOf(false) }
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
@@ -5995,6 +5997,13 @@ fun Home(
                         },
                         headlineContent = { Text("カレンダーに登録") },
                         supportingContent = { Text("予約画像や文章からGoogleカレンダーに追加") },
+                    )
+                    ListItem(
+                        modifier = Modifier.testTag("drive_lite_open").clickable {
+                            attachSheetOpen = false
+                            driveLiteVerificationOpen = true
+                        },
+                        headlineContent = { Text(stringResource(R.string.drive_lite_open)) },
                     )
                     ListItem(
                         modifier = Modifier.clickable {
@@ -11384,7 +11393,7 @@ fun Home(
                                         liveCameraOpen || groupPhotoOpen || savingLiveCameraFrames ||
                                         liveConversation.sessionId != null || liveConversation.turn != null ||
                                         liveConversation.pendingQuestion != null || conversationAudio.speaking ||
-                                        attachSheetOpen || expandDialogOpen || hasComposerMedia ||
+                                        attachSheetOpen || driveLiteVerificationOpen || expandDialogOpen || hasComposerMedia ||
                                         pendingWeatherQuestion != null || pendingLayaWeatherTurn != null || pendingCurrentLocationQuestion != null
                                     val assistantComposer = AssistantComposerSnapshot(
                                         effectiveChatId, userPrompt, selectedInferenceTarget.toString(),
@@ -14129,6 +14138,10 @@ fun Home(
     CalendarReadPermissionEffect(liveCalendarReading)
     CalendarScheduleDialog(calendarScheduling)
     attachmentSheetContent()
+
+    if (driveLiteVerificationOpen) {
+        DriveLiteVerificationDialog(onDismiss = { driveLiteVerificationOpen = false })
+    }
 
     if (groupPhotoOpen) {
         GroupPhotoDialog(
