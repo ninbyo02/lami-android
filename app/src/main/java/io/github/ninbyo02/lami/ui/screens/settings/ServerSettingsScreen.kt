@@ -1,0 +1,654 @@
+package io.github.ninbyo02.lami.ui.screens.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import io.github.ninbyo02.lami.db.AppDatabase
+import io.github.ninbyo02.lami.db.entity.BaseUrl
+import io.github.ninbyo02.lami.db.entity.ServerHost
+import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
+import io.github.ninbyo02.lami.util.validateUrlFormat
+import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
+import io.github.ninbyo02.lami.viewmodels.ReleasableModel
+import io.github.ninbyo02.lami.viewmodels.RemoteModelRelease
+import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
+import io.github.ninbyo02.lami.viewmodels.fetchAvailableModelsFromServer
+import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
+import io.github.ninbyo02.lami.viewmodels.supportsAutoRelease
+import io.github.ninbyo02.lami.viewmodels.supportsManualRelease
+import io.github.ninbyo02.lami.viewmodels.validateCodexPcConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class ServiceEditorTarget(val host: ServerHost, val endpoint: BaseUrl? = null)
+private data class DeleteTarget(val name: String, val action: suspend () -> Unit)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteRequest: () -> Boolean) {
+    val context = LocalContext.current
+    val profiles = remember(context) { ServerProfiles(AppDatabase.getDatabase(context)) }
+    val preferences = remember(context) { SettingsPreferences(context) }
+    val groups by profiles.groups.collectAsState(initial = emptyList())
+    val activeProfile by remember(preferences) { preferences.remoteConnectionProfileFlow }.collectAsState(initial = null)
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var addingPc by remember { mutableStateOf(false) }
+    var hostEditor by remember { mutableStateOf<ServerHost?>(null) }
+    var endpointEditor by remember { mutableStateOf<ServiceEditorTarget?>(null) }
+    var releaseTarget by remember { mutableStateOf<ServiceEditorTarget?>(null) }
+    var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
+    var scanningSetup by remember { mutableStateOf(false) }
+    var setupRegistration by remember { mutableStateOf<ServerSetupRegistration?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+
+    fun operate(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        notice = ""
+        scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IllegalArgumentException) {
+                notice = error.message ?: "入力内容を確認してください"
+            } catch (_: Exception) {
+                notice = "接続または保存に失敗しました。設定を確認してください。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (!addingPc && hostEditor == null && endpointEditor == null) {
+        Scaffold(topBar = { SettingsTopAppBar("サーバー設定") { navController.popBackStack() } }) { padding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.padding(padding).fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { notice = ""; scanningSetup = true }, enabled = !busy) { Text("QRでPCを追加") }
+                        TextButton(onClick = { notice = ""; addingPc = true }, enabled = !busy) { Text("PCを追加") }
+                    }
+                }
+                if (groups.isEmpty()) item { Text("PCを追加して、利用するサービスを選択してください。") }
+                if (groups.any { group -> group.connections.any { it.isActive } }) {
+                    item {
+                        CodexExecutionControl(
+                            settings = activeProfile?.codex ?: CodexExecutionSettings(),
+                            supported = activeProfile?.provider?.supportsCodexExecution() == true,
+                            busy = busy,
+                            onCheckedChange = { value -> operate { preferences.saveCodexEnabled(value) } },
+                        )
+                    }
+                }
+                if (notice.isNotBlank()) item { Text(notice) }
+                items(groups, key = { it.host.id }) { group ->
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(group.host.name, style = MaterialTheme.typography.titleMedium)
+                                    if (group.host.name != group.host.address) Text(group.host.address)
+                                }
+                                TextButton(enabled = !busy, onClick = { notice = ""; hostEditor = group.host }) { Text("PCの編集") }
+                            }
+                            group.connections.sortedWith(compareBy<BaseUrl> {
+                                serverServiceChoices.indexOf(RemoteProvider.fromStorage(it.provider))
+                            }.thenBy { it.id }).forEach { endpoint ->
+                                val provider = RemoteProvider.fromStorage(endpoint.provider)
+                                ListItem(
+                                    modifier = Modifier.clickable(enabled = !busy) {
+                                        notice = ""
+                                        endpointEditor = ServiceEditorTarget(group.host, endpoint)
+                                    },
+                                    headlineContent = { Text(endpoint.label ?: provider.displayName) },
+                                    supportingContent = { Text(endpoint.url, style = MaterialTheme.typography.bodySmall) },
+                                    leadingContent = {
+                                        RadioButton(
+                                            selected = endpoint.isActive,
+                                            enabled = !busy,
+                                            onClick = { operate { profiles.selectEndpoint(endpoint.id) } },
+                                        )
+                                    },
+                                    trailingContent = { Text("詳細") },
+                                )
+                            }
+                            if (group.host.codexUrl.isNotBlank()) {
+                                ListItem(
+                                    modifier = Modifier.clickable(enabled = !busy) { notice = ""; hostEditor = group.host },
+                                    headlineContent = { Text("CodexのPC接続") },
+                                    supportingContent = { Text(group.host.codexUrl, style = MaterialTheme.typography.bodySmall) },
+                                )
+                            }
+                            TextButton(enabled = !busy, onClick = {
+                                notice = ""
+                                endpointEditor = ServiceEditorTarget(group.host)
+                            }) { Text("サービスを追加") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (scanningSetup) {
+        ServerSetupScannerDialog(
+            onRead = { text ->
+                val registration = parseServerSetupQr(text)
+                scanningSetup = false
+                if (registration == null) notice = "LAMIのPC登録用QRを読み取ってください。"
+                else setupRegistration = registration
+            },
+            onDismiss = { scanningSetup = false },
+        )
+    }
+
+    setupRegistration?.let { setup ->
+        ServerSetupServiceDialog(
+            setup = setup,
+            busy = busy,
+            notice = notice,
+            onConfirm = { selected ->
+                operate {
+                    val verified = verifyServerSetupServices(setup, selected)
+                    if (verified.isNotEmpty()) profiles.registerFromSetup(setup, verified)
+                    val failed = selected - verified.toSet()
+                    if (failed.isEmpty()) {
+                        setupRegistration = null
+                        notice = "${verified.size}件のバックエンドを登録しました。"
+                    } else {
+                        setupRegistration = setup.copy(services = setup.services - verified.toSet())
+                        val failedNames = failed.joinToString("・") { it.provider.displayName }
+                        notice = buildString {
+                            if (verified.isNotEmpty()) append("${verified.size}件を登録しました。")
+                            append("${failedNames}の接続を確認できません。PC側の起動状態とLAN接続を確認してください。")
+                        }
+                    }
+                }
+            },
+            onDismiss = { setupRegistration = null; notice = "" },
+        )
+    }
+
+    if (addingPc || hostEditor != null) {
+        val saved = hostEditor
+        HostEditor(
+            host = saved, notice = notice, busy = busy,
+            onDismiss = { addingPc = false; hostEditor = null },
+            onSave = { name, address, presets, mode, codexUrl, codexKey ->
+                operate {
+                    if (saved == null) profiles.addHost(name, address, presets)
+                    else {
+                        profiles.saveHost(saved.copy(
+                            name = name, address = address, unloadMode = mode.storageValue,
+                            codexUrl = codexUrl, codexKey = codexKey,
+                        ))
+                        scope.launch { profiles.recognizeLegacyYasakaniConnections() }
+                    }
+                    addingPc = false
+                    hostEditor = null
+                }
+            },
+            onCheckCodex = { url, key ->
+                operate {
+                    notice = if (validateUrlFormat(url).isValid && validateCodexPcConnection(StrataConnectionSettings(url, key))) {
+                        "Codexブリッジに接続できました"
+                    } else {
+                        "Codexブリッジの起動状態、URL、PC接続キーを確認してください"
+                    }
+                }
+            },
+            onDelete = saved?.let { host ->
+                { deleteTarget = DeleteTarget(host.name) { profiles.deleteHost(host.id); hostEditor = null } }
+            },
+        )
+    }
+
+    endpointEditor?.let { editor ->
+        val saved = editor.endpoint
+        ServiceEditor(
+            target = editor, notice = notice, busy = busy,
+            onDismiss = { endpointEditor = null },
+            onSave = { endpoint ->
+                operate { profiles.saveEndpoint(endpoint); endpointEditor = null }
+            },
+            onCheck = { provider, url, key ->
+                operate {
+                    val models = withContext(Dispatchers.IO) {
+                        fetchAvailableModelsFromServer(url, provider, StrataConnectionSettings(url, key, exactApiPath = true))
+                    }
+                    notice = "接続できました（モデル ${models.size} 件）"
+                }
+            },
+            onRelease = saved?.let { endpoint ->
+                { releaseTarget = ServiceEditorTarget(editor.host, endpoint) }
+            },
+            onDelete = saved?.let { endpoint ->
+                {
+                    deleteTarget = DeleteTarget(endpoint.label ?: RemoteProvider.fromStorage(endpoint.provider).displayName) {
+                        profiles.deleteEndpoint(endpoint.id)
+                        endpointEditor = null
+                    }
+                }
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("登録を削除") },
+            text = { Text("「${target.name}」の接続設定を削除しますか？") },
+            confirmButton = { TextButton(onClick = {
+                deleteTarget = null
+                operate(target.action)
+            }) { Text("削除") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("キャンセル") } },
+        )
+    }
+    releaseTarget?.let { saved ->
+        ModelReleaseDialog(saved, hasActiveRemoteRequest, onDismiss = { releaseTarget = null })
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HostEditor(
+    host: ServerHost?,
+    notice: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String, Set<RemoteProvider>, LemonadeAutoUnloadMode, String, String) -> Unit,
+    onCheckCodex: (String, String) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var name by remember(host) { mutableStateOf(host?.name.orEmpty()) }
+    var address by remember(host) { mutableStateOf(host?.address.orEmpty()) }
+    var presets by remember(host) { mutableStateOf(emptySet<RemoteProvider>()) }
+    var mode by remember(host) { mutableStateOf(LemonadeAutoUnloadMode.fromStorage(host?.unloadMode)) }
+    var codexUrl by remember(host) { mutableStateOf(host?.codexUrl.orEmpty()) }
+    var codexKey by remember(host) { mutableStateOf(host?.codexKey.orEmpty()) }
+    val defaultCodexUrl = runCatching { defaultCodexBridgeUrl(address) }.getOrDefault("")
+    val bridgeUrl = codexUrl.trim().ifBlank { defaultCodexUrl.takeIf { codexKey.isNotBlank() }.orEmpty() }
+    ServerEditorLayout(
+        title = if (host == null) "PCを追加" else "PCの編集",
+        busy = busy,
+        canSave = address.isNotBlank(),
+        onDismiss = onDismiss,
+        onSave = { onSave(name, address, presets, mode, bridgeUrl, codexKey) },
+    ) {
+        ServerTextField(name, { name = it }, "PCの名前（任意）")
+        ServerTextField(address, { address = it }, "IPアドレスまたはホスト名")
+        if (host == null) {
+            Text("追加するサービス", style = MaterialTheme.typography.titleSmall)
+            ServerPresetGrid(serverInferencePresets, presets, multiple = true) { preset ->
+                presets = if (preset in presets) presets - preset else presets + preset
+            }
+        } else {
+            Text("PC共通の自動解放", style = MaterialTheme.typography.titleSmall)
+            Text("Ollama・Lemonade・LM Studio", style = MaterialTheme.typography.bodySmall)
+            ServerChoice(mode, LemonadeAutoUnloadMode.entries, ::unloadModeLabel) { mode = it }
+            Text("CodexのPC接続（任意）", style = MaterialTheme.typography.titleSmall)
+            Text("PCにLAMI Codexブリッジをセットアップし、発行されたキーを入力します。",
+                style = MaterialTheme.typography.bodySmall)
+            ServerTextField(codexUrl, { codexUrl = it }, "CodexブリッジURL", placeholder = defaultCodexUrl)
+            ServerTextField(codexKey, { codexKey = it }, "PC接続キー", secret = true)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = !busy && bridgeUrl.isNotBlank() && codexKey.isNotBlank(),
+                    onClick = { onCheckCodex(bridgeUrl, codexKey.trim()) }) { Text("Codexの接続を確認") }
+                onDelete?.let { TextButton(onClick = it, enabled = !busy) { Text("PCの登録を削除") } }
+            }
+        }
+        if (notice.isNotBlank()) Text(notice)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ServiceEditor(
+    target: ServiceEditorTarget,
+    notice: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (BaseUrl) -> Unit,
+    onCheck: (RemoteProvider, String, String) -> Unit,
+    onRelease: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
+    val saved = target.endpoint
+    val originalProvider = RemoteProvider.fromStorage(saved?.provider)
+    val address = saved?.let {
+        val effective = if (originalProvider.usesOpenAiCompatibleApi() && !it.exactApiPath) {
+            originalProvider.toOpenAiCompatibleConfig(it.url).baseUrl
+        } else it.url
+        parseConnectionUrl(effective)
+    }
+    var provider by remember(target) { mutableStateOf(originalProvider) }
+    var name by remember(target) { mutableStateOf(saved?.label.orEmpty()) }
+    var scheme by remember(target) { mutableStateOf(address?.scheme ?: defaultServerScheme(target.host.address)) }
+    var port by remember(target) { mutableStateOf(address?.port?.toString() ?: provider.defaultPort?.toString().orEmpty()) }
+    var path by remember(target) { mutableStateOf(address?.encodedPath?.trimEnd('/')?.ifEmpty { "/" } ?: provider.defaultApiPath) }
+    var key by remember(target) { mutableStateOf(saved?.apiKey.orEmpty()) }
+    var mode by remember(target) { mutableStateOf(saved?.unloadMode?.let(LemonadeAutoUnloadMode::fromStorage)) }
+    val preview = runCatching { serverServiceUrl(target.host.address, scheme, port, path) }.getOrNull()
+    val savedProvider = RemoteProvider.fromStorage(saved?.provider)
+    val canRelease = savedProvider == provider && provider.supportsManualRelease() &&
+        preview != null && preview == address?.toString()?.trimEnd('/') && key.trim() == saved?.apiKey.orEmpty()
+    ServerEditorLayout(
+        title = if (saved == null) "サービスを追加" else "サービスの詳細",
+        busy = busy,
+        canSave = preview != null,
+        onDismiss = onDismiss,
+        onSave = {
+            onSave((saved ?: BaseUrl(url = "")).copy(
+                hostId = target.host.id, provider = provider.storageValue, url = requireNotNull(preview),
+                label = name, apiKey = key, exactApiPath = true,
+                unloadMode = mode?.storageValue?.takeIf { provider.supportsAutoRelease() },
+            ))
+        },
+    ) {
+        Text(target.host.name, style = MaterialTheme.typography.titleSmall)
+        ServerPresetGrid(serverServiceChoices, setOf(provider), multiple = false) { selected ->
+            if (saved == null || port == provider.defaultPort?.toString().orEmpty()) {
+                port = selected.defaultPort?.toString().orEmpty()
+            }
+            if (saved == null || path == provider.defaultApiPath) path = selected.defaultApiPath
+            provider = selected
+        }
+        ServerTextField(name, { name = it }, "サービス名（任意）", placeholder = provider.displayName)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val inlinePath = maxWidth >= 320.dp * LocalDensity.current.fontScale
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ServerChoice(scheme, listOf("http", "https"), String::uppercase) { scheme = it }
+                    ServerTextField(port, { port = it }, "ポート", modifier = Modifier.weight(1f), numeric = true,
+                        placeholder = provider.defaultPort?.toString().orEmpty())
+                    if (inlinePath) ServerTextField(path, { path = it }, "APIパス", modifier = Modifier.weight(1.6f))
+                }
+                if (!inlinePath) ServerTextField(path, { path = it }, "APIパス")
+            }
+        }
+        ServerTextField(key, { key = it }, "接続キー（任意）", secret = true)
+        Text(preview ?: "ポートまたはAPIパスを確認してください", style = MaterialTheme.typography.bodySmall)
+        if (provider.supportsAutoRelease()) {
+            val configured = LemonadeAutoUnloadMode.fromStorage(target.host.unloadMode)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("自動解放", modifier = Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleSmall)
+                ServerChoice(mode, listOf(null) + LemonadeAutoUnloadMode.entries, { choice ->
+                    val selectedMode = choice ?: configured
+                    val label = if (provider == RemoteProvider.LM_STUDIO && selectedMode == LemonadeAutoUnloadMode.AFTER_RESPONSE) {
+                        "アイドル1秒後"
+                    } else unloadModeLabel(selectedMode)
+                    if (choice == null) "PC共通（$label）" else label
+                }) { mode = it }
+            }
+            if (provider == RemoteProvider.LM_STUDIO) {
+                Text("自動解放はAPIから自動ロードされたモデルに適用されます。", style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (provider == RemoteProvider.VLLM) {
+            Text("VRAMの解放と復帰はvLLMサーバーで管理します。", style = MaterialTheme.typography.bodySmall)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(enabled = !busy && preview != null, onClick = { onCheck(provider, requireNotNull(preview), key.trim()) }) {
+                Text("接続を確認")
+            }
+            TextButton(enabled = !busy, onClick = { port = provider.defaultPort?.toString().orEmpty(); path = provider.defaultApiPath }) {
+                Text("ポートとパスを標準に戻す")
+            }
+            if (canRelease && onRelease != null) {
+                TextButton(enabled = !busy, onClick = onRelease) { Text("モデルを解放") }
+            }
+            onDelete?.let { TextButton(onClick = it, enabled = !busy) { Text("登録を削除") } }
+        }
+        if (notice.isNotBlank()) Text(notice)
+    }
+}
+
+@Composable
+private fun ServerPresetGrid(
+    choices: List<RemoteProvider>, checked: Set<RemoteProvider>, multiple: Boolean,
+    onChoose: (RemoteProvider) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 300.dp * LocalDensity.current.fontScale) 2 else 1
+        Column(Modifier.fillMaxWidth()) {
+            choices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { choice ->
+                        val selected = choice in checked
+                        val action = if (multiple) {
+                            Modifier.toggleable(selected, role = Role.Checkbox) { onChoose(choice) }
+                        } else {
+                            Modifier.selectable(selected, role = Role.RadioButton) { onChoose(choice) }
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(action).padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (multiple) Checkbox(selected, onCheckedChange = null) else RadioButton(selected, onClick = null)
+                            Column {
+                                Text(choice.displayName, style = MaterialTheme.typography.bodyMedium)
+                                if (multiple) {
+                                    Text(choice.defaultPort.toString(), style = MaterialTheme.typography.bodySmall)
+                                } else if (choice == RemoteProvider.OPENAI_COMPATIBLE) {
+                                    Text("カスタム", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    if (row.size < columns) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerEditorLayout(
+    title: String,
+    busy: Boolean,
+    canSave: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler { if (!busy) onDismiss() }
+    Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = { SettingsTopAppBar(title) { if (!busy) onDismiss() } },
+        bottomBar = {
+            Surface(tonalElevation = 2.dp) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss, enabled = !busy) { Text("キャンセル") }
+                    Button(onClick = onSave, enabled = !busy && canSave) { Text(if (busy) "処理中…" else "保存") }
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun ModelReleaseDialog(target: ServiceEditorTarget, hasActiveRemoteRequest: () -> Boolean, onDismiss: () -> Unit) {
+    val endpoint = requireNotNull(target.endpoint)
+    val provider = RemoteProvider.fromStorage(endpoint.provider)
+    val controller = remember(target) {
+        RemoteModelRelease(
+            provider, endpoint.url, StrataConnectionSettings(endpoint.url, endpoint.apiKey.orEmpty(), endpoint.exactApiPath),
+            StrataConnectionSettings(target.host.codexUrl, target.host.codexKey),
+        )
+    }
+    val scope = rememberCoroutineScope()
+    var models by remember(target) { mutableStateOf<List<ReleasableModel>>(emptyList()) }
+    var selected by remember(target) { mutableStateOf<String?>(null) }
+    var busy by remember(target) { mutableStateOf(true) }
+    var status by remember(target) { mutableStateOf("モデルの状態を確認中…") }
+    LaunchedEffect(controller) {
+        try {
+            models = controller.models()
+            selected = models.singleOrNull()?.takeUnless { it.busy }?.id
+            status = if (models.isEmpty()) "解放できるモデルはありません" else ""
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            status = error.message ?: "モデルの状態を確認できませんでした"
+        } finally {
+            busy = false
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("モデルを解放") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text("${target.host.name} · ${endpoint.label ?: provider.displayName}")
+                if (provider == RemoteProvider.LM_STUDIO) {
+                    Text("他のアプリの生成も完了してから解放してください。", style = MaterialTheme.typography.bodySmall)
+                }
+                models.forEach { model ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected == model.id, { selected = model.id }, enabled = !busy && !model.busy)
+                        Text(if (model.busy) "${model.id}（使用中または固定）" else model.id)
+                    }
+                }
+                if (status.isNotBlank()) Text(status)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && selected != null, onClick = {
+                val model = selected ?: return@TextButton
+                if (provider == RemoteProvider.LM_STUDIO && hasActiveRemoteRequest()) {
+                    status = "LAMIの生成が終わってから解放してください。"
+                    return@TextButton
+                }
+                busy = true
+                status = "解放要求を送信中…"
+                scope.launch {
+                    try {
+                        val complete = controller.release(model) { status = "解放の完了を待っています…" }
+                        if (complete) {
+                            models = models.filterNot { it.id == model }
+                            status = "解放済み"
+                        } else {
+                            status = "サーバーで解放の完了を待っています"
+                        }
+                        selected = null
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        status = error.message ?: "モデルを解放できませんでした"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text("解放する") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}
+
+private fun unloadModeLabel(mode: LemonadeAutoUnloadMode): String =
+    if (mode == LemonadeAutoUnloadMode.OFF) "サーバーの設定に従う" else mode.displayName
+
+@Composable
+private fun <T> ServerChoice(value: T, choices: List<T>, label: (T) -> String, onChange: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        TextButton(onClick = { expanded = true }) { Text("${label(value)} ▾") }
+        DropdownMenu(expanded, { expanded = false }) {
+            choices.forEach { choice ->
+                DropdownMenuItem(text = { Text(label(choice)) }, onClick = { expanded = false; onChange(choice) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerTextField(
+    value: String, onChange: (String) -> Unit, label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(), placeholder: String = "", secret: Boolean = false, numeric: Boolean = false,
+) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, label = { Text(label) }, modifier = modifier, singleLine = true,
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
+        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = when {
+            secret -> KeyboardType.Password
+            numeric -> KeyboardType.Number
+            else -> KeyboardType.Uri
+        }),
+    )
+}

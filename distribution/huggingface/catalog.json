@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "prepared_at": "2026-12-10",
+  "namespace": "takaX15",
+  "components": {
+    "supertonic3-light5": {
+      "repo_id": "takaX15/lami-supertonic3-light5",
+      "card": "supertonic3-light5.md",
+      "status": "local_candidate",
+      "license": "openrail",
+      "files": [
+        {
+          "name": "duration_predictor.int8.onnx",
+          "bytes": 3700147,
+          "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+          "source": "supertonic",
+          "source_path": "duration_predictor.int8.onnx"
+        },
+        {
+          "name": "text_encoder.int8.onnx",
+          "bytes": 36416150,
+          "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+          "source": "supertonic",
+          "source_path": "text_encoder.int8.onnx"
+        },
+        {
+          "name": "tts.json",
+          "bytes": 8253,
+          "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+          "source": "supertonic",
+          "source_path": "tts.json"
+        },
+        {
+          "name": "unicode_indexer.bin",
+          "bytes": 262144,
+          "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30",
+          "source": "supertonic",
+          "source_path": "unicode_indexer.bin"
+        },
+        {
+          "name": "vector_estimator.int8.onnx",
+          "bytes": 78400833,
+          "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd",
+          "source": "supertonic",
+          "source_path": "vector_estimator.int8.onnx"
+        },
+        {
+          "name": "vocoder.int8.onnx",
+          "bytes": 25991073,
+          "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152",
+          "source": "supertonic",
+          "source_path": "vocoder.int8.onnx"
+        },
+        {
+          "name": "voice.bin",
+          "bytes": 517168,
+          "sha256": "45caed700f66663368ee21a6ca3f93e98d5d1461a397596004e40930ca9aa159",
+          "source": "voice",
+          "source_path": "voice.bin"
+        }
+      ],
+      "bundle_sha256": "a5317c54287f8760a5ea66b1261ae0e680c35975ced82c2217ca264f7d93400f",
+      "licenses": [
+        "Supertonic-OpenRAIL-M.txt",
+        "Supertonic-conversion-MIT.txt"
+      ],
+      "runtime": {
+        "engine": "sherpa-onnx",
+        "reference_version": "1.13.6",
+        "steps": 5,
+        "sid": 0,
+        "language": "ja",
+        "sample_rate_hz": 44100,
+        "install_directory": "files/local_models/tts_audition/supertonic3/light5",
+        "npu_requires_separate_addon": true
+      },
+      "provenance": {
+        "converted_from": {
+          "repo_id": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+          "revision": "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4"
+        },
+        "modified_files": [
+          "voice.bin"
+        ],
+        "selected_voice": "qwen-clear-high-20261124/clear-high/step-0150",
+        "training_reference": "Qwen3-TTS generated LAMI reference; see model card"
+      }
+    },
+    "laya-sm8750": {
+      "repo_id": "takaX15/lami-laya-sm8750",
+      "card": "laya-sm8750.md",
+      "status": "local_candidate",
+      "license": "apache-2.0",
+      "files": [
+        {
+          "name": "router.bin",
+          "source": "laya",
+          "source_path": "router.bin",
+          "bytes": 525954968,
+          "sha256": "ae4b461b9d785a27884954a6eecaf218507450ba74141fbeb269284475046dc9"
+        },
+        {
+          "name": "context-info.json",
+          "source": "laya",
+          "source_path": "context-info.json",
+          "bytes": 10175,
+          "sha256": "177e6007099a31c71c9c326dd0496ad63ed4bbbe5d03556a2e5a9baef9000e87"
+        },
+        {
+          "name": "tokenizer.json",
+          "source": "laya-tokenizer",
+          "source_path": "tokenizer.json",
+          "bytes": 3583228,
+          "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
+        }
+      ],
+      "licenses": [
+        "Apache-2.0.txt"
+      ],
+      "runtime": {
+        "soc": "SM8750",
+        "htp_arch": 79,
+        "qairt_version": "2.50.40.260831",
+        "qairt_build_id": "v2.50.40.260831140417",
+        "graph": "laya_enc87_finite_qnn",
+        "install_directory": "files/laya",
+        "model_directory": "qairt-2.50.40.260831",
+        "token_count": 256,
+        "markers": 5,
+        "required_vendor_files": {
+          "runtime/libQnnHexagonSkel_dspApp.so": {
+            "sha256": "ba133ec0f6427fb07ae8c0975ebfe4975abb6a21784af40c5394be04c6bef135",
+            "size": 31004
+          },
+          "runtime/libQnnHtp.so": {
+            "sha256": "d299323d79868adbb18997c8e99ae18f961005589ab137f56a51d27e67d6bf0f",
+            "size": 3979248
+          },
+          "runtime/libQnnHtpV79.so": {
+            "sha256": "f07b3e9d3f4709d5fa4a9573e7368143f716b311ba722157fd03729544576764",
+            "size": 12969720
+          },
+          "runtime/libQnnHtpV79Skel.so": {
+            "sha256": "53ad8cde08c1ca2c95bdde7f6f10ab8855f5423edb16e1e7fd6e724ffc27c32b",
+            "size": 12563756
+          },
+          "runtime/libQnnHtpV79Stub.so": {
+            "sha256": "166a3bb724c448e9425aa8f98f16b25aa1465eae6334553e408da7256d76fc99",
+            "size": 791424
+          },
+          "runtime/libQnnSystem.so": {
+            "sha256": "b30bd9880dc48f6c5349185a7d45b326f8a064b10072e60094354fa23d9a2027",
+            "size": 4068024
+          }
+        },
+        "vendor_binaries_included": false,
+        "app_support": "debug integration; public release setup pending"
+      },
+      "provenance": {
+        "base_model": "convaiinnovations/laya-multilingual",
+        "base_checkpoint_revision": null,
+        "license_observed_revision": "d271d5625fc09acfb6e28398584275fdbec9134f",
+        "changes": [
+          "LAMI routing derivative",
+          "finite attention-mask correction",
+          "QAIRT 2.50.40 quantization and SM8750 HTP v79 compilation"
+        ]
+      }
+    }
+  },
+  "upstream_models": {
+    "nemotron-bolt-e4b-q4-0": {
+      "repo_id": "bartowski/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF",
+      "revision": "7a243bc11b80212594a71d2ecddde5798a43e265",
+      "status": "download_candidate_pair_runtime_not_verified",
+      "license_source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+      "files": [
+        {
+          "name": "NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf",
+          "bytes": 5223863648,
+          "sha256": "576045a32183bd9945ecf4b7b007592da8eaa9f277beb7de566101571b1b6628"
+        },
+        {
+          "name": "mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-f16.gguf",
+          "bytes": 990373664,
+          "sha256": "64c6e621ee6a791765ad251f808b3981da5a1722c52b0ed473f0e4156617e6e2"
+        }
+      ],
+      "reupload": false,
+      "reason": "Existing local Q4_0 matches upstream artifact identity; no LAMI-specific weight change established"
+    },
+    "nemotron-bolt-e4b-official-q4-k-m": {
+      "repo_id": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
+      "revision": "f42033d1f1cbbb6c01610ee05d33644e7a611f49",
+      "status": "cpu_gpu_reference_pair_runtime_not_verified",
+      "license": "other",
+      "license_name": "openmdw-1.1",
+      "license_link": "https://openmdw.ai/license/1-1/",
+      "files": [
+        {
+          "name": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+          "bytes": 6180446624,
+          "sha256": "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514"
+        },
+        {
+          "name": "Nemotron-3.5-Bolt-E4B-mmproj-BF16.gguf",
+          "bytes": 991551840,
+          "sha256": "c63a6789192d19d8880b0a63c2d56cbda10a3e8f647ed3fd25deceb0bd00244b"
+        }
+      ],
+      "reupload": false,
+      "npu_eligible_in_current_lami": false
+    },
+    "reazonspeech-k2-v2": {
+      "status": "existing_app_import",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2",
+      "app_manifest": "app/src/main/java/io/github/ninbyo02/lami/asr/platform/model/ReazonSpeechModel.kt",
+      "reupload": false,
+      "total_bytes": 169180699
+    }
+  },
+  "optional_addons": {
+    "supertonic3-light5-npu": {
+      "status": "source_directory_not_located",
+      "soc": "SM8750",
+      "htp_arch": 79,
+      "qairt_version": "2.44.0.260225",
+      "total_bytes": 270061568,
+      "manifest_required": true,
+      "files": [
+        {
+          "name": "ve-edge-t32-l64.bin",
+          "bytes": 133033984,
+          "sha256": "96a4039b75bb1059557a4be6abc823f08a43a71a35e53c196abda07b24ca5d0a"
+        },
+        {
+          "name": "ve-edge-t64-l128.bin",
+          "bytes": 137027584,
+          "sha256": "86facb118fb3b5ccf5cbd656ba3e72a3b53e80ece52425d014309fb4ab3b9bdd"
+        }
+      ],
+      "source_estimator_sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd",
+      "vendor_binaries_included": false
+    }
+  }
+}

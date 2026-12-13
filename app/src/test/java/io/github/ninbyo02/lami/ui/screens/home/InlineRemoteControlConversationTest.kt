@@ -731,6 +731,76 @@ class InlineRemoteControlConversationTest {
         } finally { fixture.close() }
     }
 
+    @Test fun liveFanAliasesAndRelativeChangesSendOneStateAndKeepModeAndTemperature() = runBlocking {
+        for (linked in listOf(false, true)) {
+            val fixture = Fixture()
+            fixture.configureAc(linked)
+            val running = ToshibaAcState(true, ToshibaAcMode.HEAT, 28.0, ToshibaAcFan.QUIET)
+            fixture.acState = ToshibaAcSavedState(running, running)
+            try {
+                val cases = listOf("エアコン風量台にして。" to ToshibaAcFan.HIGH,
+                    "エアコン風量小にして" to ToshibaAcFan.LOW, "エアコン風量中にして" to ToshibaAcFan.MEDIUM,
+                    "エアコンの風量を大きくして" to ToshibaAcFan.HIGH,
+                    "エアコンの風量を2段下げて" to ToshibaAcFan.LOW,
+                    "エアコンの風量を5にして" to ToshibaAcFan.POWERFUL,
+                    "エアコンの風量を自動にして" to ToshibaAcFan.AUTO)
+                for ((index, entry) in cases.withIndex()) {
+                    val (text, fan) = entry
+                    val route = fixture.policy.routeLiveRemoteControl(text, fixture.catalog(), 1_000)
+                    assertNotNull((route as? RemoteControlConversationRoute.Operation)?.directAcMode)
+                    assertTrue(fixture.controller.submit(route, text, 7))
+                    fixture.idle()
+                    val expected = running.copy(fan = fan)
+                    assertEquals(ToshibaAcSavedState(expected, expected), fixture.acState)
+                    assertEquals(index + 1, fixture.sent.size + fixture.cloudStates.size)
+                    assertEquals(expected, if (linked) fixture.cloudStates.last() else identifyToshibaAcState(fixture.sent.last()))
+                    assertTrue(fixture.rows.last().message.contains("送信要求を受け付けました"))
+                    assertFalse(fixture.rows.last().message.contains("風量「台」"))
+                }
+                assertEquals(0, fixture.factories.get())
+            } finally { fixture.close() }
+        }
+    }
+
+    @Test fun unsupportedFanRequestsReturnPersistedNoSendRepliesWithoutAnImageOrPlannerFallback() = runBlocking {
+        val fixture = Fixture()
+        fixture.configureAc(linked = false)
+        val running = ToshibaAcState(true, ToshibaAcMode.HEAT, 28.0, ToshibaAcFan.QUIET)
+        fixture.acState = ToshibaAcSavedState(running, running)
+        try {
+            for (text in listOf("エアコン風量を不明にして", "エアコン風量を調整して", "エアコンの風量を変えて")) {
+                val route = fixture.policy.routeLiveRemoteControl(text, fixture.catalog(), 1_000)
+                assertTrue(fixture.controller.submit(route, text, 7))
+                fixture.idle()
+                assertTrue(fixture.rows.last().message.contains("送信は行っていません"))
+            }
+            assertEquals(ToshibaAcSavedState(running, running), fixture.acState)
+            assertTrue(fixture.sent.isEmpty())
+            assertTrue(fixture.cloudStates.isEmpty())
+            assertEquals(0, fixture.factories.get())
+        } finally { fixture.close() }
+    }
+
+    @Test fun trailingSpeechCannotBecomeAModelGeneratedAcReceiptWithoutSending() = runBlocking {
+        val fixture = Fixture()
+        fixture.configureAc(linked = false)
+        val state = ToshibaAcState(false, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.HIGH)
+        fixture.acState = ToshibaAcSavedState(state, state)
+        try {
+            for (text in listOf("エアコン暖房27度にしてこれ。", "エアコン風量静かにして。別の音声が混ざっていますか？")) {
+                val route = fixture.policy.routeLiveRemoteControl(text, fixture.catalog(), 1_000)
+                assertTrue(fixture.controller.submit(route, text, 7))
+                fixture.idle()
+                assertTrue(fixture.rows.last().message.contains("送信は行っていません"))
+                assertFalse(fixture.rows.last().message.contains("受け付けました"))
+            }
+            assertEquals(ToshibaAcSavedState(state, state), fixture.acState)
+            assertEquals(0, fixture.factories.get())
+            assertTrue(fixture.sent.isEmpty())
+            assertTrue(fixture.cloudStates.isEmpty())
+        } finally { fixture.close() }
+    }
+
     @Test fun naturalAcRequestsSendOneCombinedStateAndReportTheReceiptWithoutAPlanner() = runBlocking {
         val fixture = Fixture()
         fixture.configureAc()

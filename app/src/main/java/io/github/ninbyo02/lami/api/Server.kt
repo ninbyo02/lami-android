@@ -66,6 +66,26 @@ object RetrofitClient {
         get() = retrofit?.create(OllamaApiService::class.java)
             ?: error("Server is not configured")
 
+    internal fun forEndpoint(url: String, apiKey: String): OllamaApiService {
+        val endpoint = normalizeBaseUrl(url)
+        require(endpoint.isNotEmpty()) { "サーバーを選択してください" }
+        val cached = retrofit
+        if (cached?.baseUrl()?.toString() == endpoint && apiKey.isBlank()) {
+            return cached.create(OllamaApiService::class.java)
+        }
+        val endpointClient = if (apiKey.isBlank()) client else client.newBuilder()
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiKey").build())
+            }.build()
+        return Retrofit.Builder()
+            .baseUrl(endpoint)
+            .client(endpointClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(OllamaApiService::class.java)
+    }
+
     private fun normalizeBaseUrl(activeUrl: String?): String {
         val normalizedInput = normalizeUrlInput(activeUrl ?: "")
         val cleanedUrl = normalizedInput.trimEnd('/').takeIf { it.isNotBlank() } ?: return ""

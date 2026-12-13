@@ -151,12 +151,13 @@ internal class InlineRemoteControlConversation(
     }
 
     /** False means no inline job started. A non-Chat route must never fall back to ordinary inference. */
-    fun submit(route: RemoteControlConversationRoute, text: String, chatId: Int): Boolean {
+    fun submit(route: RemoteControlConversationRoute, text: String, chatId: Int,
+        beforeOperation: suspend () -> String? = { null }): Boolean {
         if (route is RemoteControlConversationRoute.Chat) return false
         val modelFactory = if (route is RemoteControlConversationRoute.Operation &&
-            route.directAcMode == null && route.directTvButton == null && route.directLightingBrightness == null && route.directLightingPercent == null
+            route.directAcMode == null && route.directTvButton == null && route.directLightingBrightness == null && route.directLightingPercent == null && route.directLightingButton == null
         ) newModel else null
-        return startRequest(route, text, chatId, modelFactory)
+        return startRequest(route, text, chatId, modelFactory, beforeOperation = beforeOperation)
     }
 
     /** Accept the chat turn before checking whether it can reach the lighting confirmation. */
@@ -201,6 +202,7 @@ internal class InlineRemoteControlConversation(
         chatId: Int,
         modelFactory: (() -> RemoteControlChatModel)?,
         sparkLighting: SparkLightingRequest? = null,
+        beforeOperation: suspend () -> String? = { null },
     ): Boolean {
         synchronized(monitor) {
             if (session != null || !open.get() || !foreground.get() || !isForeground() || !isChatCurrent(chatId) ||
@@ -210,7 +212,7 @@ internal class InlineRemoteControlConversation(
                 try { Result.success(factory()) }
                 catch (error: Exception) { Result.failure(error) }
             }
-            val next = Session(chatId, route, text, preparedModel, sparkLighting)
+            val next = Session(chatId, route, text, preparedModel, sparkLighting, beforeOperation)
             session = next
             mutableState.value = InlineRemoteControlState(busy = true, chatId = chatId, active = true,
                 card = initialCard(next), message = next.initialMessage)
@@ -309,7 +311,11 @@ internal class InlineRemoteControlConversation(
                         if (reply.success) InlineRemoteControlPhase.COMPLETED else InlineRemoteControlPhase.FAILED,
                         if (reply.success) "取得済み" else "取得できませんでした") to reply.message
                 }
-                is RemoteControlConversationRoute.Operation -> operate(current, route)
+                is RemoteControlConversationRoute.Operation -> {
+                    val blocked = current.beforeOperation()
+                    ensureActive(current)
+                    if (blocked != null) noSend(blocked) else operate(current, route)
+                }
                 is RemoteControlConversationRoute.Chat -> error("Ordinary chat cannot enter the remote controller")
             }
             ensureActive(current)
@@ -608,6 +614,16 @@ internal class InlineRemoteControlConversation(
                 ?: return noSend("照明の登録内容が変わりました。")
             return operateLightingPercent(current, direct, device, active)
         }
+        route.directLightingButton?.let { direct ->
+            val fresh = RemoteControlConversationPolicy().route(route.originalCommand, catalog.devices, nowMs = clock())
+                as? RemoteControlConversationRoute.Operation
+            if (fresh?.directLightingButton != direct) return noSend("依頼と照明の操作が一致することを確認できません。")
+            val device = catalog.devices.singleOrNull { it.id == direct.deviceId && it.revision == direct.revision }
+                ?: return noSend("照明の登録内容が変わりました。")
+            val action = device.actions.singleOrNull { it.id == direct.actionId && verifiedBasicLightingAction(device, it) }
+                ?: return noSend("照明の操作を確認できません。")
+            return operateDirectButton(current, device, action, action.semantic.label!!.substringBefore(" / CH"), active)
+        }
         route.directLightingBrightness?.let { direct ->
             val fresh = RemoteControlConversationPolicy().route(route.originalCommand, catalog.devices, nowMs = clock())
                 as? RemoteControlConversationRoute.Operation
@@ -724,14 +740,16 @@ internal class InlineRemoteControlConversation(
     ): Pair<InlineRemoteControlCardMetadata, String> {
         val label = if (power != null) "電源切替" else action.semantic.label ?: return noSend("テレビの操作を確認できません。")
         val confirmation = power?.let {
-            val instruction = when (it) {
-                RemoteTvPowerRequest.OFF -> "テレビがついている場合だけ、電源を切り替えてください。"
-                RemoteTvPowerRequest.ON -> "テレビが消えている場合だけ、電源を切り替えてください。"
-                RemoteTvPowerRequest.TOGGLE -> "電源ボタンの信号を1回送ります。"
-            }
-            RemoteChatConfirmation(current.requestId, device.name, label,
-                "現在の電源状態は確認できません。\n$instruction", confirmLabel = "電源を切り替える")
+            RemoteChatConfirmation(current.requestId, device.name, label, it.confirmationMessage(),
+                confirmLabel = "電源を切り替える")
         }
+        return operateDirectButton(current, device, action, label, active, confirmation)
+    }
+
+    private suspend fun operateDirectButton(
+        current: Session, device: RemoteControlDeviceInfo, action: RemoteControlActionInfo, label: String,
+        active: () -> Boolean, confirmation: RemoteChatConfirmation? = null,
+    ): Pair<InlineRemoteControlCardMetadata, String> {
         val authorization = when (val decision = authorize(current, device, label, isDailyRemoteChatAction(device, action), active, confirmation)) {
             is RemoteChatAuthorization.Allowed -> decision
             is RemoteChatAuthorization.Denied -> return noSend(decision.reason)
@@ -739,14 +757,17 @@ internal class InlineRemoteControlConversation(
         return withContext(NonCancellable + Dispatchers.IO) {
             if (!active()) throw CancellationException("Inline remote request is no longer active")
             if (!authorization.isCurrent()) return@withContext noSend("家電操作の許可が変わりました。")
+            if (device.category == "照明") lightingCalibration.invalidate(device.id)
             val api = apiFactory { active() && authorization.isCurrent() }
             current.writeStarted.set(true)
-            publish(current, working(writeAttempted = true), "テレビへ送信しています…")
+            publish(current, working(writeAttempted = true).copy(target = RemoteControlCardTarget(device.id, device.name, label)),
+                "${device.name}へ送信しています…")
             val result = api.press(device.id, action.id, current.requestId, expectedRevision = device.revision)
             val terminal = if (!result.emitted && result.status != RemoteControlStatus.INDETERMINATE) {
-                noSend(result.message)
+                val (card, message) = noSend(result.message)
+                card.copy(target = RemoteControlCardTarget(device.id, device.name, label)) to message
             } else {
-                val outcome = remoteControlSendOutcome(result, current.requestId, 0, device.name, label)
+                val outcome = remoteControlSendOutcome(result, current.requestId, 0, device.name, label, device.id)
                 metadata(outcome) to fallbackRemoteControlConversationReply(outcome)
             }
             current.completedResult.set(terminal)
@@ -1074,7 +1095,7 @@ internal class InlineRemoteControlConversation(
         active: () -> Boolean,
     ): Pair<InlineRemoteControlCardMetadata, String> {
         val label = direct.fixedButton?.label ?: direct.settings?.let { settings ->
-            listOfNotNull(direct.mode?.label ?: "運転".takeIf { settings.start },
+            listOfNotNull(direct.mode?.label ?: settings.expectedMode?.label ?: "運転".takeIf { settings.start },
                 settings.temperatureC?.let { "温度${it}℃" },
                 "温度を${kotlin.math.abs(settings.temperatureStepHalfDegrees) / 2.0}℃${if (settings.temperatureStepHalfDegrees > 0) "上げる" else "下げる"}".takeIf { settings.temperatureStepHalfDegrees != 0 },
                 settings.fan?.let { fan -> "風量${fan.natureCloudLevel?.let { "${it}段階目" } ?: fan.label}" },
@@ -1093,15 +1114,7 @@ internal class InlineRemoteControlConversation(
             val mode = direct.mode
             val settings = direct.settings
             val fixedButton = direct.fixedButton
-            val result = when {
-                fixedButton != null -> api.sendAcFixedButton(direct.deviceId, fixedButton, current.requestId, direct.revision)
-                settings != null -> api.changeAcSettings(
-                    direct.deviceId, current.requestId, direct.revision, mode = mode, temperatureC = settings.temperatureC,
-                    fan = settings.fan, start = settings.start, temperatureStepHalfDegrees = settings.temperatureStepHalfDegrees, fanStep = settings.fanStep,
-                )
-                mode != null -> api.setAcMode(direct.deviceId, mode, current.requestId, direct.revision)
-                else -> api.stopAc(direct.deviceId, current.requestId, direct.revision)
-            }
+            val result = direct.execute(api, current.requestId)
             val terminal = if (result.ok && !result.emitted) {
                 InlineRemoteControlCardMetadata(InlineRemoteControlPhase.COMPLETED, "設定を保存") to result.message
             } else if (!result.emitted && result.status != RemoteControlStatus.INDETERMINATE) {
@@ -1113,7 +1126,7 @@ internal class InlineRemoteControlConversation(
                     null -> result.acState?.let { remoteControlAcStateLabel(it, result.remoCloudAccepted) } ?: mode?.label
                         ?: if (settings != null) "設定変更" else "停止"
                 }
-                val outcome = remoteControlSendOutcome(result, current.requestId, 0, device.name, operation)
+                val outcome = remoteControlSendOutcome(result, current.requestId, 0, device.name, operation, device.id)
                 metadata(outcome) to fallbackRemoteControlConversationReply(outcome)
             }
             current.completedResult.set(terminal)
@@ -1133,14 +1146,17 @@ internal class InlineRemoteControlConversation(
                 writeAttempted = true, emitted = true, remoReceipt = receipt,
                 cloudOperationLabel = outcome.executionSummary?.takeIf { it.remoCloudAccepted }
                     ?.operationLabel?.let(::cleanRemoteControlReplyLabel),
+                target = outcome.target,
             )
         }
         val phase = when {
-            outcome.writeAttempted && !outcome.sendCompleted -> InlineRemoteControlPhase.UNKNOWN
+            outcome.writeAttempted && !outcome.sendCompleted &&
+                (outcome.emitted || outcome.deliveryStatus == null || outcome.deliveryStatus == RemoteControlStatus.INDETERMINATE) ->
+                InlineRemoteControlPhase.UNKNOWN
             outcome.diagnosticCode != null -> InlineRemoteControlPhase.FAILED
             else -> InlineRemoteControlPhase.COMPLETED
         }
-        return InlineRemoteControlCardMetadata(phase, outcome.statusLabel, outcome.writeAttempted, outcome.emitted)
+        return InlineRemoteControlCardMetadata(phase, outcome.statusLabel, outcome.writeAttempted, outcome.emitted, target = outcome.target)
     }
 
     private fun valid(current: Session): Boolean = open.get() && foreground.get() && isForeground() &&
@@ -1198,6 +1214,7 @@ internal class InlineRemoteControlConversation(
         val text: String,
         val model: Result<RemoteControlChatModel>?,
         val sparkLighting: SparkLightingRequest?,
+        val beforeOperation: suspend () -> String?,
         val requestId: String = newRemoteControlRequestId(),
         val valid: AtomicBoolean = AtomicBoolean(true),
         val writeStarted: AtomicBoolean = AtomicBoolean(false),

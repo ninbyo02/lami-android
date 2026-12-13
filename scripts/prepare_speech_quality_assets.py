@@ -25,13 +25,13 @@ def prepare(manifest, cache, output, offline=False):
                 if valid(cache / name, row):
                     continue
                 if offline:
-                    raise RuntimeError("Phoneme recognition assets are missing from the local cache.")
+                    raise RuntimeError("Pinned model assets are missing from the local cache. Run once without --offline.")
                 temporary = cache / (name + ".download")
                 try:
                     with urllib.request.urlopen(row["url"], timeout=120) as source, temporary.open("wb") as target:
                         shutil.copyfileobj(source, target, 256 * 1024)
                     if not valid(temporary, row):
-                        raise RuntimeError("Phoneme asset hash mismatch: " + name)
+                        raise RuntimeError("Pinned model asset hash mismatch: " + name)
                     os.replace(temporary, cache / name)
                 finally:
                     temporary.unlink(missing_ok=True)
@@ -39,7 +39,7 @@ def prepare(manifest, cache, output, offline=False):
             for name, row in rows.items():
                 if not valid(output / name, row):
                     shutil.copyfile(cache / name, output / name)
-            print("Verified and prepared offline phoneme recognition assets.")
+            print("Verified and prepared offline model assets.")
             return
         archive = cache / "model.tar.bz2"
         if not valid(archive, data["archive"]):

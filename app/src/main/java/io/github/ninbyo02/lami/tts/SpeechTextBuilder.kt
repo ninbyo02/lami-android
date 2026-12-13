@@ -46,18 +46,23 @@ class SpeechTextBuilder private constructor() {
         )
         private val trailingDecorativeSmileEmojis = listOf("😊", "😊\uFE0E", "😊\uFE0F")
 
-        fun build(displayText: String): String {
+        fun build(displayText: String): String = build(displayText, replacePlaceNames = false)
+
+        internal fun build(displayText: String, replacePlaceNames: Boolean = false, keepInlineCode: Boolean = false): String {
             if (displayText.isBlank()) {
                 return EMPTY_FALLBACK
             }
 
             val fencedConverted = fencedCodeRegex.replace(displayText) { match ->
-                classifyFencedCodeLanguage(match.groupValues[1])
+                describeCodeLanguage(match.groupValues[1])
             }
 
             val readJapaneseDates = SpeechIsoDateTime.usesJapaneseReading(displayText)
-            val linkLabels = readMarkdownLinkLabelsForSpeech(fencedConverted)
-            val inlineConverted = SpeechInlineCode.render(linkLabels, final = true, preserveIsoDates = readJapaneseDates)
+            val linkLabels = JisX0213SpeechText.normalize(readMarkdownLinkLabelsForSpeech(fencedConverted), forSynthesis = replacePlaceNames)
+            val readings = if (replacePlaceNames) LamiContextualPronunciation.render(LamiPostalPronunciation.renderIfPrepared(linkLabels))
+                else linkLabels
+            val inlineConverted = SpeechInlineCode.render(readings, final = true, preserveIsoDates = readJapaneseDates,
+                keepShortDelimiters = keepInlineCode)
 
             val urlConverted = rawUrlRegex.replace(inlineConverted) { match ->
                 "リンクがあります${trailingUrlPunctuation(match.value)}"
@@ -114,7 +119,7 @@ class SpeechTextBuilder private constructor() {
                 match.value.replace(" ", "").replace("\u3000", "")
             }
 
-        private fun classifyFencedCodeLanguage(rawLanguage: String): String {
+        internal fun describeCodeLanguage(rawLanguage: String): String {
             val language = rawLanguage
                 .trim()
                 .lowercase(Locale.ROOT)

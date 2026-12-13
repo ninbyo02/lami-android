@@ -47,7 +47,9 @@ internal object ChatAttachmentImagePreparer {
     }
 
     suspend fun saveCapturedJpegs(context: Context, images: List<ByteArray>): List<File> {
-        require(images.isNotEmpty() && images.size <= MAX_ATTACHMENTS)
+        require(images.size <= MAX_ATTACHMENTS)
+        // A live turn can contain only the recognized question when its camera is off.
+        if (images.isEmpty()) return emptyList()
         val directory = attachmentDirectory(context, persistent = true)
         val files = mutableListOf<File>()
         try {

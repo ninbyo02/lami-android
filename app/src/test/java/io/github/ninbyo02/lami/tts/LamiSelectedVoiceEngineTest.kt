@@ -16,6 +16,32 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class LamiSelectedVoiceEngineTest {
     @Test
+    fun aBusyQueueStaysVisuallySilentUntilPlaybackAndStopRevokesTheTrack() = runTest {
+        val playback = LiveVoicePlayback()
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow("kokoro-stage17"), { FakeVoice() }, StandardTestDispatcher(testScheduler),
+            playback = playback,
+        )
+        try {
+            engine.speakQueued("あとで読み上げます。")
+            runCurrent()
+            assertTrue(engine.isSpeaking.value)
+            assertEquals(LiveVoicePlaybackState(), engine.playbackState.value)
+            val old = requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY))
+            old.present(LiveVoiceMouth.OPEN)
+            assertEquals(LiveVoiceMouth.OPEN, engine.playbackState.value.mouth)
+
+            engine.stop()
+            runCurrent()
+            old.present(LiveVoiceMouth.OPEN)
+            old.close()
+            assertEquals(LiveVoicePlaybackState(), engine.playbackState.value)
+        } finally {
+            engine.shutdownAndAwait()
+        }
+    }
+
+    @Test
     fun microphoneBarrierWaitsForNativeVoiceCleanup() = runTest {
         val allowClose = CompletableDeferred<Unit>()
         val voice = FakeVoice(allowClose)

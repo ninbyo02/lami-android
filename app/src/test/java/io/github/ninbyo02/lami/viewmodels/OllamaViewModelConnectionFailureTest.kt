@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.viewmodels
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.db.entity.BaseUrl
+import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.repository.BaseUrlProvider
 import io.github.ninbyo02.lami.skills.AgentSkillParser
 import io.github.ninbyo02.lami.skills.web.WebSearchContext
@@ -12,6 +13,9 @@ import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
 import io.github.ninbyo02.lami.skills.web.WebSearchSource
 import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
+import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.liveAudioOnlyPrompt
 import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -25,9 +29,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import io.github.ninbyo02.lami.db.dao.ChatDao
+import io.github.ninbyo02.lami.db.dao.ChatMessageRow
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
 import io.github.ninbyo02.lami.db.dao.ModelPreferenceDao
@@ -78,6 +85,85 @@ class OllamaViewModelConnectionFailureTest {
 
     private suspend fun closeModel(model: OllamaViewModel?) {
         model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
+    }
+
+    @Test fun `live audio discusses specifications on the selected server even with Codex enabled`() = runTest(dispatcher) {
+        val requests = CopyOnWriteArrayList<JSONObject>()
+        val codexRequests = CopyOnWriteArrayList<JSONObject>()
+        val server = LocalStreamingChatServer { request, output ->
+            requests += request
+            output.write("data: {\"choices\":[{\"delta\":{\"content\":\"どの画面に表示しますか？\"}}]}\n\n")
+            output.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"); output.flush()
+        }
+        val bridge = LocalStreamingChatServer { request, output ->
+            codexRequests += request
+            output.write("data: {\"choices\":[{\"delta\":{\"content\":\"依頼を受け付けました。\"}}]}\n\n")
+            output.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"); output.flush()
+        }
+        fun urls(address: String) = object : BaseUrlProvider {
+            override suspend fun getActiveOrFirst() = BaseUrl(url = address, isActive = true)
+            override suspend fun getAll() = listOf(getActiveOrFirst())
+            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+        }
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val beforeProvider = settings.remoteProviderFlow.first()
+        val beforeCodex = settings.codexExecutionSettingsFlow.first()
+        val beforeTarget = settings.inferenceTargetFlow.first()
+        val beforeUrl = RetrofitClient.currentBaseUrl()
+        val modelName = "voice-model"
+        var model: OllamaViewModel? = null
+        try {
+            settings.saveInferenceTarget(InferenceTarget.SERVER)
+            settings.saveRemoteProvider(RemoteProvider.OPENAI_COMPATIBLE)
+            settings.saveCodexConnectionSettings(StrataConnectionSettings(bridge.url, "bridge-fixture"))
+            settings.saveCodexEnabled(true)
+            RetrofitClient.initialize(urls(server.url))
+            val old = Message(chatId = 1, message = "以前の画像を説明して", isSendbyMe = true,
+                attachmentUriString = "file:///old-camera-image.jpg")
+            val vm = OllamaViewModel(
+                ChatRepository(FakeMessageDao(listOf(old)), FakeChatDao()),
+                ModelPreferenceRepository(FakeModelPreferenceDao()),
+                settings,
+                modelName,
+                MutableStateFlow(server.url),
+                availableModelsFetcher = { _, provider ->
+                    if (provider == RemoteProvider.OPENAI_COMPATIBLE) listOf(ModelInfo(modelName)) else emptyList()
+                },
+            )
+            model = vm
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    vm.availableModels.first { models -> models.any { it.name == modelName } }
+                    vm.isLoadingModels.first { !it }
+                }
+            }
+            vm.sendPrompt(liveAudioOnlyPrompt("設定に検索欄を追加して"), modelName,
+                chatId = 1, conversationId = "fixture:live:1:2", includeHistory = false,
+                systemInstructions = LIVE_CONVERSATION_INSTRUCTIONS, isLiveConversation = true)
+            assertEquals("どの画面に表示しますか？", (vm.uiState.value as? UiState.Success)?.outputText)
+            val request = requests.single()
+            assertFalse(request.has("lami_codex"))
+            assertTrue(codexRequests.isEmpty())
+            val messages = request.getJSONArray("messages")
+            assertEquals(2, messages.length())
+            assertEquals("system", messages.getJSONObject(0).getString("role"))
+            assertEquals("$LIVE_CONVERSATION_INSTRUCTIONS\n\n$LIVE_SPECIFICATION_INSTRUCTIONS",
+                messages.getJSONObject(0).getString("content"))
+            assertEquals("user", messages.getJSONObject(1).getString("role"))
+            assertFalse(messages.toString().contains("以前の画像")); assertFalse(messages.toString().contains("old-camera-image"))
+            assertTrue(messages.getJSONObject(1).toString().contains("画像は添付されていません"))
+
+            vm.sendPrompt("設定画面の上部に検索欄を実装してください。", modelName, chatId = 1, conversationId = "fixture:1")
+            assertEquals("依頼を受け付けました。", (vm.uiState.value as? UiState.Success)?.outputText)
+            assertEquals(1, requests.size)
+            assertEquals("openai_compatible", codexRequests.single().getJSONObject("lami_codex").getString("provider"))
+            assertTrue(settings.codexExecutionSettingsFlow.first().enabled)
+        } finally {
+            closeModel(model); server.close(); bridge.close(); settings.saveRemoteProvider(beforeProvider)
+            settings.saveCodexConnectionSettings(beforeCodex.connection); settings.saveCodexEnabled(beforeCodex.enabled)
+            settings.saveInferenceTarget(beforeTarget)
+            RetrofitClient.initialize(urls(beforeUrl))
+        }
     }
 
     @Test
@@ -177,11 +263,20 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals("ollama", codexRequests.single().getJSONObject("lami_codex").getString("provider"))
             assertEquals(source.url + "/v1/", codexRequests.single().getJSONObject("lami_codex").getString("base_url"))
             assertTrue(nativeRequests.isEmpty())
+
+            model.sendPrompt("次は仕様を相談したい", "gpt-oss:20b", isLiveConversation = true)
+            assertEquals("native reply", (model.uiState.value as UiState.Success).outputText)
+            val liveSystem = nativeRequests.single().getJSONArray("messages").getJSONObject(0)
+            assertEquals("system", liveSystem.getString("role"))
+            assertEquals(LIVE_SPECIFICATION_INSTRUCTIONS, liveSystem.getString("content"))
+            assertEquals(1, codexRequests.size)
+
             settings.saveCodexEnabled(false)
             model.sendPrompt("通常の会話", "gpt-oss:20b", conversationId = "phone:ollama")
             assertEquals("native reply", (model.uiState.value as UiState.Success).outputText)
-            assertEquals("gpt-oss:20b", nativeRequests.single().getString("model"))
-            val nativeRequest = nativeRequests.single()
+            assertEquals(2, nativeRequests.size)
+            val nativeRequest = nativeRequests.last()
+            assertEquals("gpt-oss:20b", nativeRequest.getString("model"))
             val nativeMessages = nativeRequest.getJSONArray("messages")
             assertEquals("通常の会話", nativeMessages.getJSONObject(nativeMessages.length() - 1).getString("content"))
             assertTrue(nativeRequest.getJSONObject("options").getInt("num_predict") > 0)
@@ -379,6 +474,9 @@ class OllamaViewModelConnectionFailureTest {
             } }
             val generation = async { vm.sendPrompt("図書館の開館時間をネットで調べて", "fixture-model", replyContext = evidence) }
             assertEquals("確認した資料では、", firstText.await())
+            val progress = requireNotNull(vm.remoteInferenceProgress.value)
+            assertEquals("確認した資料では、", progress.displayText.value)
+            assertFalse(progress.progress.isComplete)
             assertFalse(generation.isCompleted)
             assertEquals(1, requests.size)
             val request = requests.single()
@@ -393,6 +491,8 @@ class OllamaViewModelConnectionFailureTest {
             assertTrue(answer.contains(hit.url))
             assertEquals("確認した資料では、午前9時に開館します。", sanitizeAssistantTextForTts(answer))
             assertEquals("stop", vm.latestInferenceStats.value?.finishReason)
+            assertNull(vm.remoteInferenceProgress.value)
+            assertTrue(progress.progress.isComplete)
             assertEquals(1, requests.size)
             observer.cancel()
         } finally {
@@ -416,11 +516,23 @@ private class FakeChatDao : ChatDao {
     override suspend fun deleteChat(chat: Chat) = Unit
 }
 
-private class FakeMessageDao : MessageDao {
+private class FakeMessageDao(private val initial: List<Message> = emptyList()) : MessageDao {
     override suspend fun insertMessage(message: Message) = Unit
     override suspend fun insertMessageAndReturnId(message: Message): Long = 1L
-    override fun getAllMessages(chatId: Int) = flowOf(emptyList<Message>())
-    override suspend fun getMessageById(messageId: Int): Message? = null
+    override fun getAllMessages(chatId: Int) = flowOf(initial)
+    override fun observeHistoryPreviews(chatId: Int) = getAllMessages(chatId)
+    override suspend fun getRecentModelMessageRows(chatId: Int, limit: Int, calendarPrefix: String, maxBodyBytes: Long): List<ChatMessageRow> =
+        initial.filter { row ->
+            row.chatId == chatId && row.message.isNotBlank() &&
+                (row.isSendbyMe || row.status == MessageStatus.COMPLETED && row.localSourceSummary?.startsWith(calendarPrefix) != true)
+        }.takeLast(limit)
+            .map { ChatMessageRow(it, it.message.toByteArray().size.toLong()) }
+
+    override suspend fun readHistoryBodyChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
+
+    override suspend fun getMessageRowById(messageId: Int): ChatMessageRow? = null
+
+    override suspend fun getFirstMessageRow(chatId: Int, userOnly: Boolean): ChatMessageRow? = null
     override suspend fun updateMessage(message: Message) = Unit
     override suspend fun transitionAssistantMessageStatus(
         messageId: Int,

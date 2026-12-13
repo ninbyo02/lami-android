@@ -2,9 +2,17 @@ package io.github.ninbyo02.lami.db.repository
 
 import androidx.room.Room
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.dao.CHAT_HISTORY_PREVIEW_LENGTH
+import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.viewmodels.buildRemoteChatMessages
+import io.github.ninbyo02.lami.viewmodels.remoteChatHistoryByteLimit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -37,6 +45,63 @@ class ChatRepositoryMessageLifecycleTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `completing a large response updates history without loading every body`() = runTest {
+        val prefix = "```html\n<img src=\"data:image/png;base64,"
+        val longReply = prefix + "A".repeat(262_142 - prefix.length) + "🍀" + "A".repeat(2_538_000) + "\">\n```"
+        val olderId = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = longReply, isSendbyMe = false),
+        ).toInt()
+        val newId = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = longReply, isSendbyMe = false, status = MessageStatus.GENERATING),
+        ).toInt()
+        assertEquals(longReply, repository.getMessageById(newId)?.message)
+
+        val history = repository.getMessages(1).onEach { rows ->
+            if (rows.last().status == MessageStatus.GENERATING) {
+                assertTrue(repository.completeAssistantMessage(newId, longReply))
+            }
+        }.take(2).toList()
+
+        assertEquals(listOf(olderId, newId), history.last().map(Message::messageID))
+        assertEquals(listOf(CHAT_HISTORY_PREVIEW_LENGTH + 1, CHAT_HISTORY_PREVIEW_LENGTH + 1), history.last().map { it.message.length })
+        assertEquals(MessageStatus.COMPLETED, history.last().last().status)
+        assertEquals(longReply, repository.getMessageById(newId)?.message)
+        assertEquals(longReply, repository.readHistoryBody(olderId))
+        assertEquals(longReply, repository.readHistoryBody(newId))
+        val displayHistory = repository.observeChatHistory(1).first()
+        assertEquals(longReply, displayHistory.recentBodies[displayHistory.rows.last()])
+        assertTrue(repository.getLatestMessagesByChatIds(listOf(1)).single().message.length <= 256)
+    }
+
+    @Test
+    fun `inference only loads the latest eligible chat rows in order`() = runTest {
+        repository.insert(Message(chatId = 1, message = "old", isSendbyMe = true))
+        repository.insert(Message(chatId = 1, message = "latest prompt", isSendbyMe = true))
+        val longReply = "A".repeat(CHAT_HISTORY_PREVIEW_LENGTH + 100)
+        repository.insert(Message(chatId = 1, message = longReply, isSendbyMe = false))
+        repository.insert(Message(chatId = 1, message = "\u3000\t\n", isSendbyMe = true))
+        repository.insert(Message(chatId = 1, message = "draft", isSendbyMe = false, status = MessageStatus.GENERATING))
+        repository.insert(Message(chatId = 1, message = "calendar", isSendbyMe = false, localSourceSummary = CALENDAR_HISTORY_SOURCE_PREFIX))
+        repository.insert(Message(chatId = 2, message = "other conversation", isSendbyMe = true))
+
+        assertEquals(listOf("latest prompt", longReply), repository.getRecentModelMessages(1, 2).map(Message::message))
+    }
+
+    @Test
+    fun `oversized history is still a context boundary and its full text stays available`() = runTest {
+        repository.insert(Message(chatId = 1, message = "Original prompt", isSendbyMe = true))
+        val fullReply = "あ".repeat(950_000)
+        val replyId = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = fullReply, isSendbyMe = false),
+        ).toInt()
+        val maxBytes = remoteChatHistoryByteLimit(8_192)
+        val history = repository.getRecentModelMessages(1, 24, maxBytes)
+        assertEquals(fullReply.toByteArray().copyOf(maxBytes.toInt()).toString(Charsets.UTF_8), history.last().message)
+        assertEquals(listOf("Continue"), buildRemoteChatMessages(history, "Continue", inputTokenBudget = 8_192).map { it.content })
+        assertEquals(fullReply, repository.getMessageById(replyId)?.message)
     }
 
     @Test

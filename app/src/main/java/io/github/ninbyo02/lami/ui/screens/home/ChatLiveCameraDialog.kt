@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -42,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,7 +74,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -107,6 +104,8 @@ internal fun ChatLiveCameraDialog(
     maxFrames: Int,
     onVoiceQuestion: ((List<ChatLiveCameraFrame>, ByteArray) -> Unit)? = null,
     conversation: ChatLiveConversationConfig? = null,
+    previewContent: (@Composable () -> Unit)? = null,
+    recognition: ChatLiveSpeechRecognition? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -118,9 +117,12 @@ internal fun ChatLiveCameraDialog(
     var permissionRequested by rememberSaveable { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionGranted = granted
+        if (!granted) conversation?.camera?.let { it.fail("カメラの権限がありません。音声のみで続けられます。", it.epoch) }
     }
-    LaunchedEffect(Unit) {
-        if (!permissionGranted && !permissionRequested) {
+    val cameraEnabled = conversation?.camera?.enabled ?: true
+    LaunchedEffect(cameraEnabled, conversation?.camera?.epoch) {
+        if (!cameraEnabled) permissionRequested = false
+        if (cameraEnabled && !permissionGranted) {
             permissionRequested = true
             permissionLauncher.launch(cameraPermission)
         }
@@ -133,62 +135,52 @@ internal fun ChatLiveCameraDialog(
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
+    LiveConversationDialogFrame(isLiveConversation = conversation != null, onDismiss = onDismiss) {
+        conversation?.takeIf { it.camera != null }?.let { config ->
+            val camera = checkNotNull(config.camera)
+            ChatLiveConversationControls(config, camera.ready,
+                framesAt = { start, end -> camera.frames(start, end).takeLast(maxFrames) }, recognition = recognition)
+            LiveConversationCameraControls(config)
+        }
+        if (!cameraEnabled) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("音声だけで会話しています。", style = MaterialTheme.typography.bodyMedium)
+            }
+        } else if (permissionGranted) {
+            if (previewContent != null && conversation != null) {
+                previewContent()
+            } else {
+                ChatLiveCameraPreview(
+                    maxFrames = maxFrames,
+                    onFramesSelected = onFramesSelected,
+                    onVoiceQuestion = onVoiceQuestion,
+                    conversation = conversation,
+                    showConversationControls = conversation?.camera == null,
+                    cameraController = conversation?.camera,
+                )
+            }
+        } else {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (conversation == null) "ライブカメラ" else "ライブ会話",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag(if (conversation == null) "chat-live-camera-close" else "chat-live-conversation-end"),
-                    ) {
-                        Text(if (conversation == null) "閉じる" else "会話を終了")
-                    }
+                Text("ライブカメラを使うにはカメラの権限が必要です。", textAlign = TextAlign.Center)
+                Button(onClick = {
+                    permissionRequested = true
+                    permissionLauncher.launch(cameraPermission)
+                }) {
+                    Text("権限を許可")
                 }
-                if (permissionGranted) {
-                    ChatLiveCameraPreview(
-                        maxFrames = maxFrames,
-                        onFramesSelected = onFramesSelected,
-                        onVoiceQuestion = onVoiceQuestion,
-                        conversation = conversation,
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                    ) {
-                        Text("ライブカメラを使うにはカメラの権限が必要です。", textAlign = TextAlign.Center)
-                        Button(onClick = {
-                            permissionRequested = true
-                            permissionLauncher.launch(cameraPermission)
-                        }) {
-                            Text("権限を許可")
-                        }
-                        if (permissionRequested) {
-                            TextButton(onClick = {
-                                val settings = Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", context.packageName, null),
-                                )
-                                context.startActivity(settings)
-                            }) {
-                                Text("アプリの設定を開く")
-                            }
-                        }
+                if (permissionRequested) {
+                    TextButton(onClick = {
+                        val settings = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        context.startActivity(settings)
+                    }) {
+                        Text("アプリの設定を開く")
                     }
                 }
             }
@@ -202,10 +194,12 @@ private fun ColumnScope.ChatLiveCameraPreview(
     onFramesSelected: (List<ChatLiveCameraFrame>) -> Unit,
     onVoiceQuestion: ((List<ChatLiveCameraFrame>, ByteArray) -> Unit)?,
     conversation: ChatLiveConversationConfig?,
+    showConversationControls: Boolean = true,
+    cameraController: LiveConversationCamera? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val buffer = remember { ChatLiveCameraBuffer() }
+    val buffer = remember(cameraController) { cameraController?.buffer ?: ChatLiveCameraBuffer() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var frameCount by remember { mutableIntStateOf(0) }
     var cameraFailure by remember { mutableStateOf<String?>(null) }
@@ -231,7 +225,7 @@ private fun ColumnScope.ChatLiveCameraPreview(
     }
 
     if (conversation != null) {
-        ChatLiveConversationControls(
+        if (showConversationControls) ChatLiveConversationControls(
             config = conversation,
             cameraReady = cameraFailure == null && maxFrames > 0 && frameCount > 0,
             framesAt = { start, end -> framesForUtterance(start, end) },
@@ -299,7 +293,8 @@ private fun ColumnScope.ChatLiveCameraPreview(
     }
 
     previewView?.let { view ->
-        DisposableEffect(view, lifecycleOwner) {
+        DisposableEffect(view, lifecycleOwner, cameraController?.epoch) {
+            val cameraEpoch = cameraController?.epoch
             val mainExecutor = ContextCompat.getMainExecutor(context)
             val analyzerExecutor = Executors.newSingleThreadExecutor()
             val lifecycle = lifecycleOwner.lifecycle
@@ -328,6 +323,7 @@ private fun ColumnScope.ChatLiveCameraPreview(
                         "カメラが空くのを待っています。"
                     }
                 }
+                if (cameraEpoch != null) cameraController?.fail(cameraFailure, cameraEpoch)
             }
             val lifecycleObserver = LifecycleEventObserver { _, event ->
                 when (event) {
@@ -335,7 +331,7 @@ private fun ColumnScope.ChatLiveCameraPreview(
                     Lifecycle.Event.ON_STOP -> {
                         isStarted.set(false)
                         captureGeneration.incrementAndGet()
-                        buffer.clear()
+                        if (cameraEpoch != null) cameraController?.clearFrames(cameraEpoch) else buffer.clear()
                         frameCount = 0
                         sampleFailed = false
                     }
@@ -368,9 +364,14 @@ private fun ColumnScope.ChatLiveCameraPreview(
                     }
                     mainExecutor.execute {
                         samplePending.set(false)
-                        if (!disposed && isStarted.get() && captureGeneration.get() == generation) {
+                        if (!disposed && isStarted.get() && captureGeneration.get() == generation &&
+                            (cameraController == null || cameraController.enabled && cameraController.epoch == cameraEpoch)) {
                             sampleFailed = frame == null
-                            if (frame != null) buffer.offer(frame)
+                            if (frame == null && cameraEpoch != null)
+                                cameraController?.fail("映像を読み取れませんでした。音声のみで続けられます。", cameraEpoch)
+                            if (frame != null) {
+                                if (cameraEpoch != null) cameraController?.offer(frame, cameraEpoch) else buffer.offer(frame)
+                            }
                             frameCount = buffer.snapshot(SystemClock.elapsedRealtime()).size
                         }
                     }
@@ -397,12 +398,14 @@ private fun ColumnScope.ChatLiveCameraPreview(
                         } catch (failure: Exception) {
                             Log.w(CAMERA_LOG_TAG, "Unable to bind the live camera", failure)
                             cameraFailure = "カメラを起動できませんでした。"
+                            if (cameraEpoch != null) cameraController?.fail(cameraFailure, cameraEpoch)
                         }
                     }
                 }, mainExecutor)
             } catch (failure: IllegalStateException) {
                 Log.w(CAMERA_LOG_TAG, "Unable to initialize CameraX", failure)
                 cameraFailure = "カメラを起動できませんでした。"
+                if (cameraEpoch != null) cameraController?.fail(cameraFailure, cameraEpoch)
             }
             onDispose {
                 disposed = true
@@ -413,7 +416,7 @@ private fun ColumnScope.ChatLiveCameraPreview(
                 analysis.clearAnalyzer()
                 cameraProvider?.unbind(preview, analysis)
                 analyzerExecutor.shutdown()
-                buffer.clear()
+                if (cameraEpoch != null) cameraController?.clearFrames(cameraEpoch) else buffer.clear()
             }
         }
     }

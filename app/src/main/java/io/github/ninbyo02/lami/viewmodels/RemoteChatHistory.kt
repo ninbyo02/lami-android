@@ -3,11 +3,12 @@ package io.github.ninbyo02.lami.viewmodels
 import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import org.json.JSONObject
 import org.json.JSONArray
 import kotlin.math.min
 
-private const val REMOTE_CHAT_HISTORY_MESSAGE_LIMIT = 24
+internal const val REMOTE_CHAT_HISTORY_MESSAGE_LIMIT = 24
 
 private const val REMOTE_CHAT_FALLBACK_CONTEXT_WINDOW = 8_192
 
@@ -22,6 +23,13 @@ private const val REMOTE_CHAT_CONTEXT_SAFETY_TOKENS = 64
 private const val REMOTE_CHAT_MIN_OUTPUT_TOKENS = 512
 
 private const val REMOTE_CHAT_IMAGE_RESERVE_TOKENS = 1_024
+
+private fun remoteContextWindowOrDefault(contextWindow: Int?): Int =
+    contextWindow?.takeIf { it > 0 } ?: REMOTE_CHAT_FALLBACK_CONTEXT_WINDOW
+
+// Keep enough bytes for a longer message to exceed the context budget and break the retained suffix.
+internal fun remoteChatHistoryByteLimit(contextWindow: Int?): Long =
+    remoteContextWindowOrDefault(contextWindow).toLong() * 2 + 1
 
 internal data class RemoteChatTokenBudget(
     val contextWindow: Int,
@@ -49,7 +57,7 @@ private fun eligibleRemoteChatHistory(
     historyLimit: Int,
 ): List<OllamaChatMessage> = history.asSequence()
     .filter { message ->
-        message.message.isNotBlank() &&
+        !message.isCalendarReadHistory() && message.message.isNotBlank() &&
             (message.isSendbyMe || message.status == MessageStatus.COMPLETED)
     }
     .map { message ->
@@ -70,9 +78,7 @@ internal fun resolveRemoteChatTokenBudget(
     historyLimit: Int = REMOTE_CHAT_HISTORY_MESSAGE_LIMIT,
 ): RemoteChatTokenBudget {
     require(currentContent.isNotBlank()) { "Current remote chat message must not be blank" }
-    val effectiveContextWindow = contextWindow
-        ?.takeIf { it > 0 }
-        ?: REMOTE_CHAT_FALLBACK_CONTEXT_WINDOW
+    val effectiveContextWindow = remoteContextWindowOrDefault(contextWindow)
     val requested = requestedOutputTokens.coerceAtLeast(1)
     val currentMessage = OllamaChatMessage(
         role = "user",

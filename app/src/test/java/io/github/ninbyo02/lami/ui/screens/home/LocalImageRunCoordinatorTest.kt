@@ -141,6 +141,37 @@ class LocalImageRunCoordinatorTest {
         assertNull(coordinator.begin(Any(), 1, "next", "CPU"))
     }
 
+    @Test fun closingLiveConversationDuringTerminalWriteAllowsTheNextRequest() = runBlocking {
+        val coordinator = LocalImageRunCoordinator()
+        val lease = coordinator.begin()
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<Unit>()
+        var stored = false
+        val job = launch(start = CoroutineStart.LAZY) {
+            assertTrue(lease.claimCompletion())
+            lease.persistTerminal {
+                writing.complete(Unit)
+                finishWrite.await()
+                stored = true
+            }
+        }
+        lease.bindJob(job)
+        job.start()
+        writing.await()
+        try {
+            job.cancel()
+            kotlinx.coroutines.yield()
+            assertEquals(LocalImageRunPhase.FINALIZING, coordinator.state.value.phase)
+            assertNull(coordinator.begin(Any(), 1, "next", "NPU"))
+        } finally {
+            finishWrite.complete(Unit)
+        }
+        job.join()
+        assertTrue(stored)
+        assertEquals(LocalImageRunPhase.IDLE, coordinator.state.value.phase)
+        assertTrue(coordinator.begin().acceptsCallbacks)
+    }
+
     @Test fun quarantineStillAllowsOneFailurePersistenceButNeverSuccessOrReuse() {
         val coordinator = LocalImageRunCoordinator()
         val lease = coordinator.begin()

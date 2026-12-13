@@ -300,10 +300,11 @@ class SpeechQualityLearningInstrumentedTest {
                 store.adoptFingerprint(fingerprint)
                 val cases = JSONArray()
                 SpeechQualityRecognizer(context) { true }.use { recognizer ->
-                    for (kana in listOf("こんにちは", "れきし")) {
-                        store.addUserReading("Nature Remo", kana)
+                    for ((kana, save) in listOf("こんにちは" to true, "れきし" to true, "こんにちは" to false)) {
+                        if (save) store.addUserReading("Nature Remo", kana)
                         val saved = store.read()
-                        val snapshot = SpeechQualitySnapshot(fingerprint, saved.rules)
+                        val snapshot = if (save) SpeechQualitySnapshot(fingerprint, saved.rules)
+                            else store.previewReading(fingerprint, "Nature Remo", kana)
                         blocks.clear()
                         withContext(Dispatchers.Main.immediate) { assertTrue(controller.play("Nature Remo", snapshot)) }
                         val result = withTimeout(30_000) {
@@ -313,8 +314,11 @@ class SpeechQualityLearningInstrumentedTest {
                         val pcm = FloatArray(blocks.sumOf { it.size }); var at = 0
                         for (part in blocks) { part.copyInto(pcm, at); at += part.size }
                         val text = recognizer.recognize(pcm)
-                        cases.put(JSONObject().put("saved_reading", kana).put("recognized", text).put("samples", pcm.size))
+                        val row = JSONObject().put("recognized", text).put("samples", pcm.size)
+                        if (save) cases.put(row.put("saved_reading", kana))
+                        else report.put("draft", row.put("draft_reading", kana))
                         assertEquals(SpeechQualityReading.reading(kana, strict = false), SpeechQualityReading.reading(text, strict = false))
+                        assertEquals(saved, store.read())
                     }
                 }
                 assertTrue("Preview must not add training recordings", store.read().tasks.isEmpty())

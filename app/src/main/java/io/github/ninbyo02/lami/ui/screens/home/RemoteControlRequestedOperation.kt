@@ -15,9 +15,18 @@ import java.util.Locale
 
 internal enum class RemoteTvPowerRequest { ON, OFF, TOGGLE }
 
+internal fun RemoteTvPowerRequest.confirmationMessage(): String {
+    val instruction = when (this) {
+        RemoteTvPowerRequest.OFF -> "テレビがついている場合だけ、電源を切り替えてください。"
+        RemoteTvPowerRequest.ON -> "テレビが消えている場合だけ、電源を切り替えてください。"
+        RemoteTvPowerRequest.TOGGLE -> "電源ボタンの信号を1回送ります。"
+    }
+    return "現在の電源状態は確認できません。\n$instruction"
+}
+
 internal fun remoteTvPowerRequest(command: String, device: RemoteControlDeviceInfo): RemoteTvPowerRequest? {
     if (device.category != "テレビ") return null
-    val phrase = remoteTvRequestPhrase(command)?.replace(POLITE_ENDING, "") ?: return null
+    val phrase = remoteTvRequestPhrase(command, listOf(device))?.replace(POLITE_ENDING, "") ?: return null
     val body = addressedOperationClause(phrase, device) ?: return null
     return remoteTvPowerRequestForBody(body)
 }
@@ -36,9 +45,9 @@ internal fun isVerifiedRemoteTvPowerAction(device: RemoteControlDeviceInfo, acti
 internal fun hasRemoteTvPowerSemantic(action: RemoteControlActionInfo): Boolean =
     action.semantic.kind == RemoteControlSemanticKind.TOGGLE && action.semantic.label == SonyTvOperation.POWER.displayName
 
-internal fun remoteTvRequestPhrase(command: String): String? {
+internal fun remoteTvRequestPhrase(command: String, devices: List<RemoteControlDeviceInfo>): String? {
     if (command.any(Char::isISOControl)) return null
-    return normalizeOperation(command).trimEnd('。', '!', '！').replaceFirst(VOCATIVE, "")
+    return stripRemoteControlAddress(normalizeOperation(command).trimEnd('。', '!', '！'), devices)
         .replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, "").replace(APPLIANCE_POLITE_REQUEST, "")
         .takeUnless { phrase -> phrase.any { it in "\"'「」『』“”`?？" } }
 }
@@ -56,11 +65,11 @@ internal fun remoteControlOperationMatchesRequest(
     state: ToshibaAcState?,
 ): Boolean {
     val phrase = if (device.category == "テレビ") {
-        remoteTvRequestPhrase(command) ?: return false
+        remoteTvRequestPhrase(command, listOf(device)) ?: return false
     } else {
         if (command.any { it.isISOControl() || it in "\"'「」『』“”`?？" }) return false
         val corrected = if (device.category == "照明") correctLightingCommandHomophones(command, listOf(device.name)) else command
-        val addressed = normalizeOperation(corrected).trimEnd('。', '!', '！').replaceFirst(VOCATIVE, "")
+        val addressed = stripRemoteControlAddress(normalizeOperation(corrected).trimEnd('。', '!', '！'), listOf(device))
         if (device.category == "エアコン") addressed.replaceFirst(IMMEDIATE_APPLIANCE_PREFIX, "") else addressed
     }
     val request = phrase.replace(POLITE_ENDING, "")
@@ -94,7 +103,7 @@ internal fun remoteControlOperationMatchesRequest(
     }
 
     val category = device.category
-    val requested = buttonLabel(category, body) ?: explicitName?.let { buttonLabel(category, it) }
+    val requested = remoteRequestedButtonLabel(category, body) ?: explicitName?.let { remoteRequestedButtonLabel(category, it) }
     if (requested == null) return namedAction?.id == action.id
 
     // The Sony power and mute signals toggle. A request for an absolute state does not authorize them.
@@ -147,10 +156,10 @@ private fun addressedOperationClause(phrase: String, device: RemoteControlDevice
 
 private fun catalogButtonLabel(category: String, action: RemoteControlActionInfo): String? {
     val label = action.semantic.label?.substringBefore(" / CH") ?: return null
-    return buttonLabel(category, normalizeOperation(label)) ?: label
+    return remoteRequestedButtonLabel(category, normalizeOperation(label)) ?: label
 }
 
-private fun buttonLabel(category: String, phrase: String): String? = when (category) {
+internal fun remoteRequestedButtonLabel(category: String, phrase: String): String? = when (category) {
     "照明" -> when (phrase) {
         in GENERIC_LIGHT_ON, "点灯にして", "普段にして", "普段の明るさで点灯して" -> PanasonicLightingOperation.PREFERRED_ON.label
         "全灯して" -> PanasonicLightingOperation.FULL_ON.label
@@ -174,7 +183,6 @@ private fun normalizeOperation(value: String): String =
     Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
         .replace(Regex("\\s+"), "").replace("−", "-").replace("°c", "℃")
 
-private val VOCATIVE = Regex("^(?:ラミィ|ラミー|らみぃ|らみー|ラミ|らみ|lami)[、,:]?")
 internal val REMOTE_TV_TARGET_NAMES = listOf("テレビ", "tv", "ブラビア", "bravia")
 internal val IMMEDIATE_APPLIANCE_PREFIX = Regex("^(?:そろそろ|じゃあ|それじゃ|ねえ|ちょっと|すみません)[、,]?")
 internal val APPLIANCE_POLITE_REQUEST = Regex("(?<=て)(?:くれる|くれますか|くれませんか|もらえる|もらえますか|もらえませんか|いただける|いただけますか)(?:かな)?[?？]?$")

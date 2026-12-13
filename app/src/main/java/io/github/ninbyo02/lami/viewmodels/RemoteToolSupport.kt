@@ -45,19 +45,21 @@ private val toolProbeClient = OkHttpClient.Builder()
     .retryOnConnectionFailure(true)
     .build()
 
-internal fun remoteToolProbeUrl(provider: RemoteProvider, baseUrl: String): HttpUrl? {
+internal fun remoteToolProbeUrl(
+    provider: RemoteProvider, baseUrl: String, connection: StrataConnectionSettings = StrataConnectionSettings(),
+): HttpUrl? {
     val input = baseUrl.trim().trimEnd('/')
     if (input.isEmpty()) return null
     val origin = (if ("://" in input) input else "http://$input").toHttpUrlOrNull() ?: return null
     if (origin.username.isNotEmpty() || origin.password.isNotEmpty() || origin.query != null || origin.fragment != null) {
         return null
     }
-    return if (provider == RemoteProvider.OLLAMA) {
+    return if (!provider.usesOpenAiCompatibleApi()) {
         val path = origin.encodedPath.trimEnd('/')
         val apiPath = if (path.endsWith("/api")) "$path/chat" else "$path/api/chat"
         origin.newBuilder().encodedPath(apiPath).build()
     } else {
-        provider.toOpenAiCompatibleConfig(origin.toString()).baseUrl.toHttpUrlOrNull()?.resolve("chat/completions")
+        provider.toOpenAiCompatibleConfig(origin.toString(), connection).baseUrl.toHttpUrlOrNull()?.resolve("chat/completions")
     }
 }
 
@@ -67,10 +69,11 @@ internal suspend fun probeRemoteToolSupport(
     modelName: String,
     strata: StrataConnectionSettings = StrataConnectionSettings(),
 ): RemoteToolProbeResult {
-    val url = remoteToolProbeUrl(provider, baseUrl)
+    val url = remoteToolProbeUrl(provider, baseUrl, strata)
     if (url == null || modelName.isBlank()) return failedToolProbe(RemoteToolProbeFailure.INVALID_TARGET)
     val dialect = RemoteToolProbeDialect(provider)
-    val apiKey = provider.toOpenAiCompatibleConfig(baseUrl, strata).defaultApiKey
+    val apiKey = if (!provider.usesOpenAiCompatibleApi()) strata.apiKeyFor(baseUrl)
+        else provider.toOpenAiCompatibleConfig(baseUrl, strata).defaultApiKey
     val challenge = RemoteToolProbeChallenge(freshProbeValue("ref"), freshProbeValue("result"))
     val messages = JSONArray().put(challenge.userMessage())
     val first = postRemoteToolProbe(url, apiKey, dialect.request(modelName, messages))
@@ -116,7 +119,7 @@ private data class RemoteToolProbeChallenge(val reference: String, val marker: S
 }
 
 private class RemoteToolProbeDialect(private val provider: RemoteProvider) {
-    private val isOllama = provider == RemoteProvider.OLLAMA
+    private val isOllama = !provider.usesOpenAiCompatibleApi()
 
     fun request(model: String, messages: JSONArray, resolvingToolResult: Boolean = false): JSONObject {
         val function = JSONObject().put("name", PROBE_FUNCTION)

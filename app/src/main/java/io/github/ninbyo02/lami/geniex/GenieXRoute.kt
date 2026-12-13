@@ -1,8 +1,20 @@
 package io.github.ninbyo02.lami.geniex
 
+import android.os.Build
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
+import java.io.File
 
-internal data class GenieXRoute(val model: GenieXModel, val compute: ComputeTarget)
+internal data class GenieXRoute(val model: GenieXModel, val compute: ComputeTarget) {
+    val usesGpuTextProfile: Boolean
+        get() = compute == ComputeTarget.GPU && isGenieXGpuTextModel(model.path)
+    val supportsTextResidency: Boolean
+        get() = compute == ComputeTarget.NPU || usesGpuTextProfile
+}
+
+/** Imported GenieX models use their verified SHA-256 as the filename. */
+internal fun isGenieXGpuTextModel(path: String): Boolean =
+    Build.MODEL.equals("NX733J", ignoreCase = true) && Build.SOC_MODEL.equals("SM8750", ignoreCase = true) &&
+        File(path).name == "${GenieXModelPair.BOLT.modelSha256}.gguf"
 
 internal data class GenieXDeviceCapabilities(
     val cpu: Boolean,

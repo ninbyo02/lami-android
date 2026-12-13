@@ -30,8 +30,9 @@ This migration covers Laya's direct QNN path on SM8750 / HTP V79.
 The shared `runtime/` directory can already exist after installing the weather
 router while the lighting route model `router.bin` is still missing. The presence
 of the two packaged JNI libraries alone does not establish that lighting
-classification is ready. The lighting path also needs the versioned `router.bin`
-above, the existing `files/laya/tokenizer.json`, and the separate reply model
+classification is ready. Classification also needs the versioned `router.bin`
+above and the existing `files/laya/tokenizer.json`. The ordinary lighting trial's
+generated acknowledgment additionally uses the separate reply model
 `files/laya/gemma-4-E2B-it_qualcomm_sm8750.litertlm`.
 
 For a partial installation, verify the existing six runtime hashes against the
@@ -65,7 +66,28 @@ falling through to ordinary LLM chat. A normal model response copying an older
 Nature Remo receipt is not evidence that a new transmission occurred; inspect
 the current row's remote-control metadata and actual send result.
 
-Brightness adjustment has a typed route that does not call Laya or the chat LLM.
+Normal chat and live conversation follow the same Laya decision gate in the
+existing `lighting` mode for lighting, AC, TV and typed brightness requests.
+The persisted mode name is retained for compatibility; it now covers the common
+appliance-operation route, including AC power, mode, temperature and fan settings
+and typed TV buttons. It awaits `DEVICE_ACTION` before
+submitting a verified registered button to the common executor. The executor then
+rechecks the current catalog, operation and chat permission; its app-authored
+receipt does not require a generative planner or reply model. A different or
+unavailable decision (including a timeout or runtime failure) produces a persisted
+no-send reply. Backgrounding the app, ending the live session or changing its owning chat during
+classification invalidates the request before submission. The existing `off` and
+`observe` trial modes retain their behavior. `LiveConversationRemoteControlInstrumentedTest`
+with `liveRemoteControl=true` exercises the real installed Laya classifier and
+catalog through fake transmission ports, reporting Laya-inclusive timing without
+physical IR or HTTP, permission changes or chat database writes.
+`LiveConversationLayaDevicesInstrumentedTest` with `layaDevices=true` adds opt-in
+AC and TV classification checks with an in-memory catalog and fake transmission.
+Classifier rejection/cancellation and both chat entry points also have JVM
+regressions. These checks do not establish appliance reception.
+
+Brightness adjustment has a typed executor. It awaits Laya classification in
+`lighting` mode and does not call a generative chat planner.
 `照明を明るくして` / `照明を暗くして` sends one registered button press;
 `照明を5つ明るくして` / `照明の明るさを五段階下げて` requests that many
 presses. Arabic/full-width digits and 一〜十 are accepted, with an application

@@ -7,9 +7,14 @@ internal object LamiUniDicPronunciation {
     data class Change(val start: Int, val end: Int, val surface: String, val reading: String, val accentTypes: String)
     data class Result(val text: String, val changes: List<Change>, val wordRanges: List<IntRange>, val pendingPrefix: IntRange?)
     private data class Word(val start: Int, val end: Int, val tokens: List<Token>)
-    @Volatile private var dictionary: UniDicPronunciationLexicon? = null
-    private val cache = object : LinkedHashMap<String, Result>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result>?) = size > 128
+    private data class Dictionaries(val base: UniDicPronunciationLexicon, val contemporary: UniDicPronunciationLexicon) {
+        val entryCount: Int get() = base.entryCount + contemporary.entryCount
+        fun lookup(surface: String) = base.lookup(surface) ?: contemporary.lookup(surface)
+        fun hasLongerPrefix(surface: String) = base.hasLongerPrefix(surface) || contemporary.hasLongerPrefix(surface)
+    }
+    @Volatile private var dictionary: Dictionaries? = null
+    private val cache = object : LinkedHashMap<Pair<String, Boolean>, Result>(128, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Boolean>, Result>?) = size > 128
     }
     val isPrepared: Boolean get() = dictionary != null
     val entryCount: Int get() = dictionary?.entryCount ?: 0
@@ -17,14 +22,24 @@ internal object LamiUniDicPronunciation {
     /** Called on the TTS worker, never from the streaming text/UI callback. */
     @Synchronized fun prepare(): Int {
         dictionary?.let { return it.entryCount }
-        val stream = checkNotNull(javaClass.getResourceAsStream("/lami/tts/unidic/ja-pronunciation.bin.gz"))
-        val loaded = UniDicPronunciationLexicon.read(stream)
+        val loaded = Dictionaries(load("ja-pronunciation.bin.gz"), load("ja-cwj-202512.bin.gz"))
         JapaneseMorphology.tokenize("音声")
         dictionary = loaded
         return loaded.entryCount
     }
 
+    private fun load(name: String): UniDicPronunciationLexicon =
+        UniDicPronunciationLexicon.read(checkNotNull(javaClass.getResourceAsStream("/lami/tts/unidic/$name")))
+
     fun render(text: String): String = analyze(text).text
+
+    fun renderContemporary(text: String): String = analyze(text, contemporaryOnly = true).text
+
+    /** Background inspection only: ambiguous spellings are absent from this lexicon. */
+    internal fun unambiguousReading(surface: String): String? {
+        prepare()
+        return dictionary?.lookup(surface)?.modelSpelling
+    }
 
     /** Worker-only word protection at the synthesis limit; no UniDic loading. */
     internal fun synthesisWordRanges(text: String): List<IntRange> {
@@ -48,11 +63,15 @@ internal object LamiUniDicPronunciation {
         return last.start
     }
 
-    fun analyze(text: String): Result {
+    fun analyze(text: String): Result = analyze(text, contemporaryOnly = false)
+
+    private fun analyze(text: String, contemporaryOnly: Boolean): Result {
         if (text.length > 512 || text.none(::isHan)) return Result(text, emptyList(), emptyList(), null)
-        synchronized(cache) { cache[text]?.let { return it } }
+        val key = text to contemporaryOnly
+        synchronized(cache) { cache[key]?.let { return it } }
         prepare()
         val lexicon = checkNotNull(dictionary)
+        val lookup = if (contemporaryOnly) lexicon.contemporary::lookup else lexicon::lookup
         val tokens = JapaneseMorphology.tokenize(text)
         val words = words(tokens)
         val protected = LamiSupertonicJapaneseText.pronunciationProtectedRanges(text)
@@ -70,7 +89,7 @@ internal object LamiUniDicPronunciation {
             if (surface.none(::isHan)) continue
             // A short-unit dictionary must not invent rendaku or counter readings
             // by concatenating unrelated readings of a noun compound.
-            val entry = lexicon.lookup(surface)
+            val entry = lookup(surface)
             if (entry != null) {
                 val reading = hiragana(entry.modelSpelling)
                 val extra = reading.codePointCount(0, reading.length) - surface.codePointCount(0, surface.length)
@@ -83,7 +102,7 @@ internal object LamiUniDicPronunciation {
                 // Use each inflected written form, not its dictionary-form lemma.
                 for (token in word.tokens) {
                     if (token.surface.none(::isHan)) continue
-                    val value = lexicon.lookup(token.surface) ?: continue
+                    val value = lookup(token.surface) ?: continue
                     val reading = hiragana(value.modelSpelling)
                     val extra = reading.codePointCount(0, reading.length) - token.surface.codePointCount(0, token.surface.length)
                     if (extra <= remaining) {
@@ -107,7 +126,7 @@ internal object LamiUniDicPronunciation {
         val last = words.lastOrNull()
         val pending = last?.takeIf { it.end == text.length && it.end - it.start <= 24 &&
             lexicon.hasLongerPrefix(text.substring(it.start, it.end)) }?.let { it.start..it.end }
-        return Result(spoken, changes, ranges, pending).also { synchronized(cache) { cache[text] = it } }
+        return Result(spoken, changes, ranges, pending).also { synchronized(cache) { cache[key] = it } }
     }
 
     /** No dictionary I/O or initialization is permitted on this path. */

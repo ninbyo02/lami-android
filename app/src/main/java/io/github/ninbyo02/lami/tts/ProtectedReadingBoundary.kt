@@ -22,5 +22,13 @@ internal class ProtectedReadingBoundary(words: Collection<String>, private val i
         }
     }
 
+    fun pendingStart(text: String, end: Int = text.length): Int? {
+        if (end == 0) return null
+        return endings[key(text[end - 1])].orEmpty().mapNotNull { prefix ->
+            val start = end - prefix.text.length
+            start.takeIf { it >= 0 && text.regionMatches(it, prefix.text, 0, prefix.text.length, ignoreCase) }
+        }.minOrNull()
+    }
+
     private fun key(char: Char): Char = if (ignoreCase) char.lowercaseChar() else char
 }

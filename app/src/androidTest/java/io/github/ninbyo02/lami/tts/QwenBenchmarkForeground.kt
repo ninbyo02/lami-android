@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import android.view.Gravity
+import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,6 +41,7 @@ internal class QwenBenchmarkForeground private constructor(
     }
 
     override fun close() {
+        if (shared === this) return
         try {
             scenario.close()
         } catch (failure: Throwable) {
@@ -48,6 +51,7 @@ internal class QwenBenchmarkForeground private constructor(
     }
 
     companion object {
+        @Volatile private var shared: QwenBenchmarkForeground? = null
         const val ACTIVITY = "io.github.ninbyo02.lami.tts.LamiQwenForegroundBenchmarkActivity"
         const val SCOPE = "Synthetic plain debug Activity only; the Activity does not load chat UI, history, settings or models"
 
@@ -58,6 +62,7 @@ internal class QwenBenchmarkForeground private constructor(
             } ?: false
 
         suspend fun launch(context: Context): QwenBenchmarkForeground {
+            shared?.let { it.requireVisible(); return it }
             var created: QwenBenchmarkForeground? = null
             try {
                 val scenario = ActivityScenario.launch<Activity>(Intent().apply {
@@ -81,6 +86,14 @@ internal class QwenBenchmarkForeground private constructor(
                 runCatching { finishBenchmarkActivities() }.exceptionOrNull()?.let(failure::addSuppressed)
                 throw failure
             }
+        }
+
+        /** Keep one visible surface through successive hardware checks; guards stay active. */
+        suspend fun <T> withSharedForeground(context: Context, block: suspend (QwenBenchmarkForeground) -> T): T {
+            check(shared == null)
+            val owner = launch(context)
+            shared = owner
+            return try { block(owner) } finally { shared = null; owner.close() }
         }
 
         fun schedulerSnapshot(): JSONObject {
@@ -111,6 +124,21 @@ internal class QwenBenchmarkForeground private constructor(
                     .filter { it.javaClass.name == ACTIVITY }.distinct()
                 ours.forEach { it.finishAndRemoveTask() }
             }
+        }
+    }
+
+    fun showProgress(
+        message: String,
+        title: String = "Light5 GPU 最終検証",
+        estimatedDuration: String = "全体で約3分です。",
+    ) {
+        requireVisible()
+        scenario.onActivity { activity ->
+            activity.setContentView(TextView(activity).apply {
+                text = "$title\n\n$message\n\n終了までこの画面のままお待ちください。\n$estimatedDuration"
+                gravity = Gravity.CENTER
+                textSize = 18f
+            })
         }
     }
 }

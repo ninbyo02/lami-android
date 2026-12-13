@@ -1,0 +1,22 @@
+{
+  "format": "LPR1",
+  "date": "2026-12-12",
+  "source": {
+    "url": "https://www.edrdg.org/pub/Nihongo/JMnedict.xml.gz",
+    "license": "CC BY-SA 4.0",
+    "sha256": "f7155cdbc6cb347dbc6ae7c979cdc34e629361b0a5552d776fffba2ee68ebbaf"
+  },
+  "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "modifications": "LAMI selected exact forms, projected readings and contexts, and marked ambiguous readings.",
+  "entries": {
+    "C": 5385,
+    "F": 231424,
+    "H": 49650,
+    "T": 280,
+    "W": 749
+  },
+  "ambiguous_entries": 46038,
+  "payload_bytes": 3898571,
+  "packed_bytes": 2406019,
+  "sha256": "caaa3a33a96520d1a7e9e3f8399635f0528241d146577a92195b3877250d7edc"
+}

@@ -6,6 +6,7 @@ sealed class Segment {
         val lang: String?,
         val code: String,
         val isClosed: Boolean = true,
+        val htmlFileName: String? = null,
     ) : Segment()
 }
 

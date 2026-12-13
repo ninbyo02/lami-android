@@ -2,8 +2,10 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 internal enum class LocalImageRunPhase { IDLE, RUNNING, FINALIZING, CANCELLING, RELEASING, RELEASE_FAILED }
 private enum class LocalImageTerminalClaim { ACTIVE, CANCELLED, FINALIZING }
@@ -112,7 +114,9 @@ internal class LocalImageRunLease internal constructor(
     suspend fun <T> persistTerminal(block: suspend () -> T): T {
         check(terminalClaim.get() == LocalImageTerminalClaim.FINALIZING)
         return try {
-            block()
+            // The terminal claim has already won. Finish the database write even if the
+            // conversation closes, so normal cancellation cannot quarantine the runtime.
+            withContext(NonCancellable) { block() }
         } catch (failure: Throwable) {
             coordinator.quarantine("terminal-persistence:${failure.javaClass.simpleName}", emptyList())
             if (failure is kotlinx.coroutines.CancellationException) throw failure

@@ -37,11 +37,20 @@ internal fun isCalendarSkillRequest(prompt: String, hasAttachments: Boolean): Bo
 
 internal fun isCalendarReadRequest(prompt: String): Boolean {
     if (prompt.length !in 1..12_000 || isCalendarScheduleRequest(prompt)) return false
-    val text = Normalizer.normalize(prompt, Normalizer.Form.NFKC)
-    if (Regex("削除|取り消|キャンセル|変更して|使い方|方法|仕組み|立て方|とは").containsMatchIn(text)) return false
+    val text = Normalizer.normalize(prompt, Normalizer.Form.NFKC).trim()
+    if (Regex("削除|取り消|キャンセル|変更して|使い方|方法|仕組み|立て方|とは|確認しないで|見せないで|教えないで|読まないで|読み上げないで").containsMatchIn(text)) return false
     return Regex("予定|スケジュール|カレンダー|(?i)\\bcalendar\\b").containsMatchIn(text) &&
-        Regex("教えて|おしえて|見せて|みせて|確認して|確認したい|見たい|調べて|読み上げて|読んで|一覧|何がある|なにがある|入ってる|入っています|入っている|予定は[?？。\\s]*$|(?i)\\b(?:show|list|what)\\b").containsMatchIn(text)
+        (calendarBriefReadRequest.matches(text) ||
+            Regex("教えて|おしえて|見せて|みせて|確認|見たい|調べて|読み上げて|読んで|一覧|何がある|なにがある|入ってる|入っています|入っている|どうなって|ありますか|ある(?:かな|[?？])|予定は[?？。\\s]*$|(?i)\\b(?:show|list|what)\\b").containsMatchIn(text))
 }
+
+private val calendarRelativeWeek = Regex("再来週|先々週|今週|来週|先週")
+private val calendarRelativeMonth = Regex("再来月|先々月|今月|来月|先月")
+private val calendarBriefReadRequest = Regex(
+    "(?:(?:今日|きょう|明日|あした|明後日|あさって|昨日|きのう|再来週|先々週|今週|来週|先週|再来月|先々月|今月|来月|先月|[0-9年月日/.-]+)の?)?" +
+        "(?:(?:私|自分)の)?(?:予定|スケジュール|(?:Google|グーグル)?カレンダー)(?:一覧|は)?[?？。!！\\s]*",
+    RegexOption.IGNORE_CASE,
+)
 
 /** Resolve dates from the device clock; an omitted month means the next occurrence of that day. */
 internal fun calendarReadIntent(prompt: String, clock: Clock = Clock.systemDefaultZone()): CalendarReadIntent? {
@@ -85,13 +94,16 @@ internal fun calendarReadIntent(prompt: String, clock: Clock = Clock.systemDefau
         if (unique.size == 1) return result(unique.single())
         if (unique.size == 2 && Regex("から|まで|[〜～~]").containsMatchIn(text)) return result(unique[0], unique[1].plusDays(1))
         if (unique.size > 1) return CalendarReadIntent.Invalid("確認する日付を1つ、または開始日から終了日までの期間で指定してください。予定はまだ読み取っていません。")
-        Regex("今週|来週|先週").find(text)?.let {
+        val weeks = calendarRelativeWeek.findAll(text).map { it.value }.distinct().toList()
+        val months = calendarRelativeMonth.findAll(text).map { it.value }.distinct().toList()
+        if (weeks.size + months.size > 1) return CalendarReadIntent.Invalid("確認する期間を1つ、または開始日から終了日までで指定してください。予定はまだ読み取っていません。")
+        weeks.singleOrNull()?.let {
             val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                .plusWeeks(when (it.value) { "来週" -> 1; "先週" -> -1; else -> 0 })
+                .plusWeeks(when (it) { "再来週" -> 2; "来週" -> 1; "先々週" -> -2; "先週" -> -1; else -> 0 })
             return result(monday, monday.plusWeeks(1))
         }
-        Regex("今月|来月|先月").find(text)?.let {
-            val month = YearMonth.from(today).plusMonths(when (it.value) { "来月" -> 1; "先月" -> -1; else -> 0 })
+        months.singleOrNull()?.let {
+            val month = YearMonth.from(today).plusMonths(when (it) { "再来月" -> 2; "来月" -> 1; "先々月" -> -2; "先月" -> -1; else -> 0 })
             return result(month.atDay(1), month.plusMonths(1).atDay(1))
         }
         Regex("(?:([0-9]{4})年)?([0-9]{1,2})月").find(text)?.let {

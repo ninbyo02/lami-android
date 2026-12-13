@@ -81,6 +81,7 @@ data class PendingLemonadeAutoUnload(
     val targetModel: String,
     val mode: LemonadeAutoUnloadMode,
     val deadlineEpochMs: Long,
+    val expectedLastUse: Long? = null,
 ) {
     fun isValid(): Boolean =
         baseUrl.isNotBlank() && targetModel.isNotBlank() && mode.delayMs != null && deadlineEpochMs > 0L

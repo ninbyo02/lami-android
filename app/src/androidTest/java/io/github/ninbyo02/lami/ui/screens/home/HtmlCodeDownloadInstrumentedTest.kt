@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
@@ -23,10 +25,13 @@ import io.github.ninbyo02.lami.util.HtmlCodeDownload
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assume.assumeTrue
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipInputStream
 
 class HtmlCodeDownloadInstrumentedTest {
     @get:Rule
@@ -41,6 +46,7 @@ class HtmlCodeDownloadInstrumentedTest {
             }
         }
         composeTestRule.onNodeWithTag("downloadHtmlCode").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("shareHtmlCode").assertIsDisplayed()
     }
 
     /** Opt-in recovery of the exact response reported by the user. */
@@ -99,6 +105,7 @@ class HtmlCodeDownloadInstrumentedTest {
             assertEquals("text/html", intent.type)
             assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
             assertEquals(uri, intent.clipData!!.getItemAt(0).uri)
+
         } finally {
             resolver.delete(uri, null, null)
         }
@@ -127,6 +134,79 @@ class HtmlCodeDownloadInstrumentedTest {
     }
 
     @Test
+    fun largeGameSourceUsesABoundedPreviewAndDownloadsTheFullHtml() {
+        val code = "<html>\n<body>\n<!-- ${"x".repeat(1_400_000)} -->\n<button>ゲームを開始</button>\n</body>\n</html>"
+        val before = downloads()
+        try {
+            composeTestRule.setContent {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlainAssistantMessage("```html\n$code\n```")
+                    }
+                }
+            }
+            composeTestRule.onNodeWithTag("htmlCodePreview").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("openHtmlSensorPlayer").assertIsDisplayed()
+            composeTestRule.onNodeWithText("ゲームを開始", substring = true).assertDoesNotExist()
+            composeTestRule.onNodeWithTag("downloadHtmlCode").performClick()
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("openDownloadedHtml"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            val uri = (downloads() - before).single()
+            val saved = resolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            assertTrue("The saved HTML must include the entire source", saved == "\uFEFF$code")
+        } finally {
+            (downloads() - before).forEach { resolver.delete(it, null, null) }
+        }
+    }
+
+    @Test
+    fun shareButtonPackagesTheNamedHtmlAndOpensTheSharesheet() {
+        val code = "<html><button onclick=\"this.textContent='プレイ中'\">スタート</button></html>"
+        val fileName = "lami-share-${System.nanoTime()}.html"
+        val before = downloads(HtmlCodeDownload.ZIP_MIME_TYPE)
+        val share = AtomicReference<Intent>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                share.set(intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            composeTestRule.setContent {
+                MaterialTheme {
+                    PlainAssistantMessage("ダウンロード用HTML（PCの保存ファイル）: $fileName\n\n```html\n$code\n```")
+                }
+            }
+            composeTestRule.onNodeWithTag("shareHtmlCode").assertIsDisplayed().performClick()
+            composeTestRule.waitUntil(10_000) { share.get() != null }
+            val uri = (downloads(HtmlCodeDownload.ZIP_MIME_TYPE) - before).single()
+            val intent = share.get()
+            assertEquals(Intent.ACTION_SEND, intent.action)
+            assertEquals("application/zip", intent.type)
+            assertEquals(uri, intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+            assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(uri, intent.clipData!!.getItemAt(0).uri)
+            resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(fileName.removeSuffix(".html") + ".zip", it.getString(0))
+            }
+            ZipInputStream(resolver.openInputStream(uri)!!).use { archive ->
+                assertEquals(fileName, archive.nextEntry.name)
+                assertArrayEquals(("\uFEFF" + code).toByteArray(Charsets.UTF_8), archive.readBytes())
+                assertNull(archive.nextEntry)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            (downloads(HtmlCodeDownload.ZIP_MIME_TYPE) - before).forEach { resolver.delete(it, null, null) }
+        }
+    }
+
+    @Test
     fun streamingClosedCodeDoesNotOfferAnIncompleteDownload() {
         composeTestRule.setContent {
             MaterialTheme {
@@ -134,6 +214,7 @@ class HtmlCodeDownloadInstrumentedTest {
             }
         }
         composeTestRule.onNodeWithTag("downloadHtmlCode").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("shareHtmlCode").assertDoesNotExist()
     }
 
     @Test
@@ -178,12 +259,12 @@ class HtmlCodeDownloadInstrumentedTest {
         composeTestRule.onNodeWithTag("downloadHtmlCode").assertDoesNotExist()
     }
 
-    private fun downloads(): Set<Uri> {
+    private fun downloads(mimeType: String = HtmlCodeDownload.MIME_TYPE): Set<Uri> {
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         return resolver.query(
             collection, arrayOf(MediaStore.Downloads._ID),
             "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.MIME_TYPE} = ?",
-            arrayOf(HtmlCodeDownload.relativePath, HtmlCodeDownload.MIME_TYPE), null,
+            arrayOf(HtmlCodeDownload.relativePath, mimeType), null,
         )!!.use { cursor ->
             buildSet {
                 while (cursor.moveToNext()) add(Uri.withAppendedPath(collection, cursor.getLong(0).toString()))

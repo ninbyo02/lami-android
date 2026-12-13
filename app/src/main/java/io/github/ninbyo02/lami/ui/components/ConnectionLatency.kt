@@ -34,7 +34,8 @@ internal suspend fun measureConnectionLatency(
                 readTimeout = 1500
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
-                config?.defaultApiKey?.takeIf { it.isNotBlank() }?.let {
+                val apiKey = if (config != null) config.defaultApiKey else strata.apiKeyFor(baseUrl)
+                apiKey?.let {
                     setRequestProperty("Authorization", "Bearer $it")
                 }
                 useCaches = false

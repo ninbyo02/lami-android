@@ -55,7 +55,7 @@ class NpuKotlinConversationProductRouteSourceContractTest {
         assertTrue(chat.contains("source=in-memory"))
         assertTrue(chat.contains("LOCAL_STREAMING_ROOM_CHECKPOINT_INTERVAL_MS"))
         // Speech consumes the same in-memory response before display batching can delay it.
-        assertTrue(chat.contains("val fullText = streamingResponseText ?: return@LaunchedEffect"))
+        assertTrue(chat.contains("?: streamingResponseText ?: return@LaunchedEffect"))
         assertTrue(chat.contains("npuStandardRouteNativeStreamingUsed"))
         assertTrue(chat.contains("phase8_native_streaming_pending_db"))
     }

@@ -6,6 +6,7 @@ import io.github.ninbyo02.lami.infrared.RemoteControlActionInfo
 import io.github.ninbyo02.lami.infrared.RemoteControlDeviceInfo
 import io.github.ninbyo02.lami.infrared.RemoteControlResult
 import io.github.ninbyo02.lami.infrared.RemoteControlStatus
+import io.github.ninbyo02.remotest.RemoErrorKind
 import io.github.ninbyo02.lami.infrared.ToshibaAcFan
 import io.github.ninbyo02.lami.infrared.ToshibaAcMode
 import io.github.ninbyo02.lami.infrared.ToshibaAcState
@@ -49,6 +50,7 @@ internal data class RemoteControlChatOutcome(
     val deliveryStatus: RemoteControlStatus? = null,
     val executionSummary: RemoteControlExecutionSummary? = null,
     val executionWarnings: List<String> = emptyList(),
+    val target: RemoteControlCardTarget? = null,
 ) {
     val sendCompleted: Boolean
         get() = deliveryStatus == RemoteControlStatus.OK && writeAttempted && emitted
@@ -60,6 +62,7 @@ internal fun remoteControlSendOutcome(
     rounds: Int,
     deviceName: String,
     operationLabel: String,
+    deviceId: String? = null,
 ): RemoteControlChatOutcome {
     val warnings = listOfNotNull(result.stateWarning, result.historyWarning)
     val remoAccepted = result.ok && result.emitted && result.transmitSource == InfraredTransmitSource.NATURE_REMO
@@ -76,6 +79,9 @@ internal fun remoteControlSendOutcome(
         statusLabel = when {
             remoCloudAccepted -> INLINE_REMO_CLOUD_ACCEPTED_STATUS
             result.ok -> "送信処理済み（受信未確認）"
+            result.status == RemoteControlStatus.INDETERMINATE &&
+                result.transmitSource == InfraredTransmitSource.NATURE_REMO &&
+                result.remoErrorKind == RemoErrorKind.TIMEOUT -> "Remoの応答なし"
             result.status == RemoteControlStatus.INDETERMINATE || result.emitted -> "送信結果不明（自動再送なし）"
             else -> "送信なし"
         },
@@ -86,6 +92,7 @@ internal fun remoteControlSendOutcome(
             remoCloudAccepted = remoCloudAccepted,
         ),
         executionWarnings = warnings,
+        target = deviceId?.let { RemoteControlCardTarget(it, deviceName, operationLabel, result.transmitSource) },
     )
 }
 
@@ -266,7 +273,7 @@ internal class RemoteControlChatAgent(
                             else tools.setAcState(id, state, requestId, revision)
                         }
                         val operationLabel = actionLabel ?: remoteControlAcStateLabel(checkNotNull(state), result.remoCloudAccepted)
-                        return remoteControlSendOutcome(result, requestId, round, safeLabel(device.name), operationLabel)
+                        return remoteControlSendOutcome(result, requestId, round, safeLabel(device.name), operationLabel, id)
                     }
                     else -> return RemoteControlChatOutcome("対応する操作を特定できません。送信は行っていません。", requestId, round)
                 }

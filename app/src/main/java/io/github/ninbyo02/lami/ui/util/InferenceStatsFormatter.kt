@@ -4,6 +4,8 @@ import io.github.ninbyo02.lami.ui.model.InferenceStats
 import java.text.NumberFormat
 import java.util.Locale
 
+private const val CHARACTER_RATE_UNIT = "chars/s"
+
 private fun resolveOutputTokens(stats: InferenceStats): Int? =
     stats.outputTokens ?: stats.completionTokens
 
@@ -29,8 +31,8 @@ fun formatTokenPerSec(stats: InferenceStats): String? {
         if (seconds <= 0.0) return null
         tokens / seconds
     }
-    if (!tokensPerSec.isFinite() || tokensPerSec < 0.0) return null
-    return String.format(Locale.US, "⚡%.1f token/s", tokensPerSec)
+    val unit = if (stats.tokenCountMode == "estimated_code_points") CHARACTER_RATE_UNIT else "token/s"
+    return formatInferenceRate(tokensPerSec, unit)
 }
 
 fun formatGenerationTime(stats: InferenceStats): String? {
@@ -41,16 +43,24 @@ fun formatGenerationTime(stats: InferenceStats): String? {
 }
 
 fun buildInferenceSummary(stats: InferenceStats): String? {
-    val tokenPerSec = formatTokenPerSec(stats)
-    val generationTime = formatGenerationTime(stats)
-    return when {
-        tokenPerSec != null && generationTime != null -> "$tokenPerSec · $generationTime"
-        generationTime != null -> generationTime
-        tokenPerSec != null -> tokenPerSec
-        else -> null
-    }
+    val rate = formatTokenPerSec(stats) ?: formatInferenceRate(stats.charsPerSecond, CHARACTER_RATE_UNIT)
+    val duration = resolveInferenceSeconds(stats)?.let { String.format(Locale.US, "Total %.1fs", it) }
+    return listOfNotNull(rate, duration).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
+internal fun buildLiveInferenceSummary(
+    elapsedMs: Long,
+    firstVisibleMs: Long?,
+    tokensPerSecond: Double?,
+    charactersPerSecond: Double?,
+): String = listOfNotNull(
+    formatInferenceRate(tokensPerSecond, "token/s") ?: formatInferenceRate(charactersPerSecond, CHARACTER_RATE_UNIT),
+    String.format(Locale.US, "Elapsed %.1fs", elapsedMs / 1000.0),
+    firstVisibleMs?.let { String.format(Locale.US, "First text %.1fs", it / 1000.0) },
+).joinToString(" · ")
+
+private fun formatInferenceRate(rate: Double?, unit: String): String? =
+    rate?.takeIf { it.isFinite() && it >= 0.0 }?.let { String.format(Locale.US, "⚡%.1f %s", it, unit) }
 
 fun formatTimeToFirstToken(stats: InferenceStats): String? {
     val latencyMs = stats.timeToFirstTokenMs ?: return null
@@ -63,19 +73,22 @@ fun formatTimeToFirstToken(stats: InferenceStats): String? {
 }
 
 fun formatInferenceTime(stats: InferenceStats): String? {
+    val seconds = resolveInferenceSeconds(stats) ?: return null
+    if (seconds > 0.0 && seconds < 0.1) return "<0.1 s"
+    return String.format(Locale.US, "%.1f s", seconds)
+}
+
+private fun resolveInferenceSeconds(stats: InferenceStats): Double? {
     // canonical priority（総応答時間）:
     // 1. totalDurationMs(request start ～ response complete)
     // 2. inferenceTimeSec(persisted)
     // 3. generationTimeMs(legacy fallback)
-    val seconds = when {
+    return when {
         stats.totalDurationMs != null && stats.totalDurationMs >= 0L -> stats.totalDurationMs / 1000.0
         stats.inferenceTimeSec != null -> stats.inferenceTimeSec
         stats.generationTimeMs != null && stats.generationTimeMs >= 0L -> stats.generationTimeMs / 1000.0
         else -> null
-    } ?: return null
-    if (!seconds.isFinite() || seconds < 0.0) return null
-    if (seconds > 0.0 && seconds < 0.1) return "<0.1 s"
-    return String.format(Locale.US, "%.1f s", seconds)
+    }?.takeIf { it.isFinite() && it >= 0.0 }
 }
 
 fun formatModelLoadDuration(stats: InferenceStats): String? =

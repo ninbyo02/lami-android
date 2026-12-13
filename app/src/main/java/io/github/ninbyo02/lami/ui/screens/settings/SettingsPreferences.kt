@@ -21,9 +21,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.geniex.isLiteRtModelName
+import io.github.ninbyo02.lami.ui.animation.SpriteAnimationDefaults
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteMode
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRoutePreferences
@@ -31,12 +33,17 @@ import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.resolveEffectiveMarkdownStreamingMode
 import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.AndroidTtsController
+import io.github.ninbyo02.lami.tts.LamiSupertonicGpuBundle
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
+import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
+import io.github.ninbyo02.lami.viewmodels.resolveErrorKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import org.json.JSONArray
@@ -182,8 +189,8 @@ data class ReadyAnimationSettings(
         )
         // ERROR のデフォルト: per-state JSON の ErrorLight に合わせる
         val ERROR_DEFAULT = ReadyAnimationSettings(
-            frameSequence = listOf(4, 6, 7, 6, 4),
-            intervalMs = 390,
+            frameSequence = SpriteAnimationDefaults.ERROR_LIGHT_FRAMES,
+            intervalMs = SpriteAnimationDefaults.ERROR_LIGHT_INTERVAL_MS,
         )
         val DEFAULT = READY_DEFAULT
 
@@ -312,6 +319,8 @@ data class PerStateAnimationConfig(
     val baseIntervalMs: Int,
     val insertion: InsertionConfig,
 )
+
+internal data class ErrorSpriteAnimation(val key: String, val json: String?)
 
 data class InsertionConfig(
     val enabled: Boolean,
@@ -479,6 +488,11 @@ class SettingsPreferences(private val context: Context) {
     private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
     private val liveConversationReadAloudKey = booleanPreferencesKey("live_conversation_read_aloud")
     private val liveConversationEarlyPlaybackKey = booleanPreferencesKey("live_conversation_early_playback")
+    private val liveConversationBackchannelKey = booleanPreferencesKey("live_conversation_backchannel")
+    private val liveConversationRequireAddressKey = booleanPreferencesKey("live_conversation_require_address")
+    private val liveConversationFollowUpKey = booleanPreferencesKey("live_conversation_follow_up")
+    private val liveConversationLatencyKey = booleanPreferencesKey("live_conversation_latency")
+    private val liveConversationCameraKey = booleanPreferencesKey("live_conversation_camera")
     private val devEnableStreamingSentenceTtsKey = booleanPreferencesKey("dev_enable_streaming_sentence_tts")
     private val chatLamiAvatarSizeDpKey = intPreferencesKey("chat_lami_avatar_size_dp")
     private val localBaseModelDisplayNameKey = stringPreferencesKey(LOCAL_BASE_MODEL_DISPLAY_NAME_DATASTORE_KEY)
@@ -497,6 +511,8 @@ class SettingsPreferences(private val context: Context) {
     private val remoteProviderKey = stringPreferencesKey("remote_provider")
     private val strataBaseUrlKey = stringPreferencesKey("strata_base_url")
     private val strataApiKey = stringPreferencesKey("strata_api_key")
+    private val openAiBaseUrlKey = stringPreferencesKey("openai_compatible_base_url")
+    private val openAiApiKey = stringPreferencesKey("openai_compatible_api_key")
     private val codexBaseUrlKey = stringPreferencesKey("codex_base_url")
     private val codexApiKey = stringPreferencesKey("codex_api_key")
     private val codexEnabledKey = booleanPreferencesKey("codex_enabled")
@@ -505,6 +521,7 @@ class SettingsPreferences(private val context: Context) {
     private val pendingLemonadeAutoUnloadModelKey = stringPreferencesKey("pending_lemonade_auto_unload_model")
     private val pendingLemonadeAutoUnloadModeKey = stringPreferencesKey("pending_lemonade_auto_unload_mode")
     private val pendingLemonadeAutoUnloadDeadlineEpochMsKey = longPreferencesKey("pending_lemonade_auto_unload_deadline_epoch_ms")
+    private val pendingLemonadeAutoUnloadLastUseKey = longPreferencesKey("pending_lemonade_auto_unload_last_use")
     private val screenOrientationModeKey = stringPreferencesKey("screen_orientation_mode")
     private val developerAccessEnabledKey = booleanPreferencesKey("developer_access_enabled")
     private val devEnableNpuChatScreenRouteKey = booleanPreferencesKey("dev_enable_npu_chatscreen_route")
@@ -626,6 +643,35 @@ class SettingsPreferences(private val context: Context) {
         perState?.takeIf { it.isNotBlank() } ?: legacy?.takeIf { it.isNotBlank() }
     }
 
+    internal fun resolvedErrorSpriteAnimationFlow(
+        cause: ErrorCause?,
+        keyOverride: String?,
+    ): Flow<ErrorSpriteAnimation> = context.dataStore.data.map { preferences ->
+        val storedKey = preferences[selectedKeyPreferencesKey(SpriteState.ERROR)]
+        val errorCause = cause ?: ErrorCause.fromStorage(preferences[errorCauseKey])
+        val key = keyOverride?.let(::normalizeErrorKey) ?: resolveErrorKey(storedKey, errorCause)
+        val savedJson = preferences[spriteAnimationJsonPreferencesKey(SpriteState.ERROR)]?.let { json ->
+            runCatching {
+                val root = JSONObject(json)
+                val savedKey = root.optString(JSON_ANIMATION_KEY).trim()
+                    .ifBlank { root.optString("key").trim() }
+                    .ifBlank { root.optJSONObject(JSON_META_KEY)?.optString(JSON_ANIMATION_KEY)?.trim().orEmpty() }
+                    .ifBlank { normalizeErrorKey(storedKey) }
+                if (savedKey == key && root.optJSONObject(JSON_BASE_KEY) != null) {
+                    root.put(JSON_ANIMATION_KEY, key).toString()
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+        val json = savedJson ?: preferences[spriteAnimationsJsonKey]?.let { legacy ->
+            runCatching {
+                extractPerStateJsonFromAllAnimationsJson(legacy, SpriteState.ERROR, candidateKeys = listOf(key))
+            }.getOrNull()
+        }
+        ErrorSpriteAnimation(key, json)
+    }.distinctUntilChanged()
+
     // state別の選択キー取得（DataStore未保存時は null を返す）
     fun selectedKeyFlow(state: SpriteState): Flow<String?> = context.dataStore.data.map { preferences ->
         preferences[selectedKeyPreferencesKey(state)]
@@ -689,6 +735,12 @@ class SettingsPreferences(private val context: Context) {
         preferences[ttsVoiceModelIdKey]?.takeIf(String::isNotBlank) ?: ANDROID_VOICE_MODEL_ID
     }.distinctUntilChanged()
 
+    internal val serverLight5GpuStartupFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        readInferenceTarget(preferences) == InferenceTarget.SERVER &&
+            preferences[ttsVoiceModelIdKey] == LamiSupertonicGpuBundle.MODEL_ID &&
+            (preferences[ttsEnabledKey] != false || preferences[liveConversationReadAloudKey] != false)
+    }.distinctUntilChanged()
+
     internal val liveConversationMicPreferenceFlow: Flow<LiveConversationMicPreference> = context.dataStore.data.map { preferences ->
         val stored = preferences[liveConversationMicPreferenceKey]
         LiveConversationMicPreference.entries.firstOrNull { it.name == stored } ?: LiveConversationMicPreference.AUTO
@@ -700,6 +752,26 @@ class SettingsPreferences(private val context: Context) {
 
     internal val liveConversationEarlyPlaybackFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[liveConversationEarlyPlaybackKey] ?: false
+    }.distinctUntilChanged()
+
+    internal val liveConversationBackchannelFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationBackchannelKey] ?: true
+    }.distinctUntilChanged()
+
+    internal val liveConversationRequireAddressFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationRequireAddressKey] ?: false
+    }.distinctUntilChanged()
+
+    internal val liveConversationFollowUpFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationFollowUpKey] ?: false
+    }.distinctUntilChanged()
+
+    internal val liveConversationLatencyFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationLatencyKey] ?: false
+    }.distinctUntilChanged()
+
+    internal val liveConversationCameraFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[liveConversationCameraKey] ?: false
     }.distinctUntilChanged()
 
     val devEnableStreamingSentenceTtsFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -781,9 +853,42 @@ class SettingsPreferences(private val context: Context) {
         )
     }
 
-    val remoteProviderFlow: Flow<RemoteProvider> = context.dataStore.data.map { preferences ->
-        RemoteProvider.fromStorage(preferences[remoteProviderKey])
+    private val legacyServerSettingsFlow = context.dataStore.data.map { preferences ->
+        LegacyServerSettings(
+            provider = RemoteProvider.fromStorage(preferences[remoteProviderKey]),
+            strata = StrataConnectionSettings(preferences[strataBaseUrlKey].orEmpty(), preferences[strataApiKey].orEmpty()),
+            openAi = StrataConnectionSettings(preferences[openAiBaseUrlKey].orEmpty(), preferences[openAiApiKey].orEmpty()),
+            codex = CodexExecutionSettings(
+                enabled = preferences[codexEnabledKey] ?: false,
+                connection = StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty()),
+            ),
+            unloadMode = LemonadeAutoUnloadMode.fromStorage(preferences[lemonadeAutoUnloadModeKey]),
+        )
     }
+
+    private val serverProfilesDao by lazy {
+        AppDatabase.getDatabase(context).serverProfileDao()
+    }
+    internal val remoteConnectionProfileFlow: Flow<RemoteConnectionProfile>
+        get() = combine(legacyServerSettingsFlow, serverProfilesDao.observeActive()) { legacy, saved ->
+            legacy.resolve(saved)
+        }.distinctUntilChanged()
+
+    internal suspend fun legacyServerSettings(): LegacyServerSettings = legacyServerSettingsFlow.first()
+
+    internal suspend fun remoteProfileFor(baseUrl: String, fallback: RemoteProvider? = null): RemoteConnectionProfile {
+        val legacy = legacyServerSettings()
+        val saved = serverProfilesDao.findConnection(baseUrl)
+            ?: parseConnectionUrl(baseUrl)?.let { requested ->
+                serverProfilesDao.observeActive().first()?.takeIf {
+                    parseConnectionUrl(it.endpoint.url)?.toString()?.trimEnd('/') == requested.toString().trimEnd('/')
+                }
+            }
+        return legacy.resolve(saved, fallback ?: legacy.provider)
+    }
+
+    val remoteProviderFlow: Flow<RemoteProvider>
+        get() = remoteConnectionProfileFlow.map { it.provider }.distinctUntilChanged()
 
     internal val strataConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
         StrataConnectionSettings(
@@ -792,25 +897,27 @@ class SettingsPreferences(private val context: Context) {
         )
     }.distinctUntilChanged()
 
-    // Keep Codex and Strata credentials separate when switching providers.
-    internal val remoteConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
-        if (RemoteProvider.fromStorage(preferences[remoteProviderKey]) == RemoteProvider.CODEX) {
-            StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty())
-        } else {
-            StrataConnectionSettings(preferences[strataBaseUrlKey].orEmpty(), preferences[strataApiKey].orEmpty())
-        }
+    internal val openAiConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
+        StrataConnectionSettings(preferences[openAiBaseUrlKey].orEmpty(), preferences[openAiApiKey].orEmpty())
     }.distinctUntilChanged()
 
-    internal val codexExecutionSettingsFlow: Flow<CodexExecutionSettings> = context.dataStore.data.map { preferences ->
-        CodexExecutionSettings(
-            enabled = preferences[codexEnabledKey] ?: false,
-            connection = StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty()),
-        )
-    }.distinctUntilChanged()
+    // Keep inference service keys and the PC execution key separate when switching providers.
+    internal val remoteConnectionSettingsFlow: Flow<StrataConnectionSettings>
+        get() = remoteConnectionProfileFlow.map { it.connection }.distinctUntilChanged()
 
-    val lemonadeAutoUnloadModeFlow: Flow<LemonadeAutoUnloadMode> = context.dataStore.data.map { preferences ->
-        LemonadeAutoUnloadMode.fromStorage(preferences[lemonadeAutoUnloadModeKey])
+    internal val codexExecutionSettingsFlow: Flow<CodexExecutionSettings>
+        get() = remoteConnectionProfileFlow.map { it.codex }.distinctUntilChanged()
+
+    // Resolve credentials for the captured request provider, independently of later UI selection changes.
+    internal fun connectionSettingsFor(provider: RemoteProvider): Flow<StrataConnectionSettings> = when (provider) {
+        RemoteProvider.STRATA -> strataConnectionSettingsFlow
+        RemoteProvider.OPENAI_COMPATIBLE, RemoteProvider.YASAKANI -> openAiConnectionSettingsFlow
+        RemoteProvider.CODEX -> codexExecutionSettingsFlow.map { it.connection }.distinctUntilChanged()
+        else -> flowOf(StrataConnectionSettings())
     }
+
+    val lemonadeAutoUnloadModeFlow: Flow<LemonadeAutoUnloadMode>
+        get() = remoteConnectionProfileFlow.map { it.unloadMode }.distinctUntilChanged()
 
     val developerAccessEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         BuildConfig.DEBUG &&
@@ -1263,6 +1370,13 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
+    internal suspend fun saveOpenAiConnectionSettings(settings: StrataConnectionSettings) {
+        context.dataStore.edit { preferences ->
+            preferences[openAiBaseUrlKey] = settings.baseUrl
+            preferences[openAiApiKey] = settings.apiKey.trim()
+        }
+    }
+
     internal suspend fun saveCodexConnectionSettings(settings: StrataConnectionSettings) {
         context.dataStore.edit { preferences ->
             preferences[codexBaseUrlKey] = settings.baseUrl
@@ -1286,6 +1400,9 @@ class SettingsPreferences(private val context: Context) {
             preferences[pendingLemonadeAutoUnloadModelKey] = pending.targetModel
             preferences[pendingLemonadeAutoUnloadModeKey] = pending.mode.storageValue
             preferences[pendingLemonadeAutoUnloadDeadlineEpochMsKey] = pending.deadlineEpochMs
+            val lastUse = pending.expectedLastUse
+            if (lastUse != null) preferences[pendingLemonadeAutoUnloadLastUseKey] = lastUse
+            else preferences.remove(pendingLemonadeAutoUnloadLastUseKey)
         }
     }
 
@@ -1296,16 +1413,22 @@ class SettingsPreferences(private val context: Context) {
             targetModel = preferences[pendingLemonadeAutoUnloadModelKey].orEmpty(),
             mode = LemonadeAutoUnloadMode.fromStorage(preferences[pendingLemonadeAutoUnloadModeKey]),
             deadlineEpochMs = preferences[pendingLemonadeAutoUnloadDeadlineEpochMsKey] ?: 0L,
+            expectedLastUse = preferences[pendingLemonadeAutoUnloadLastUseKey],
         )
         return pending.takeIf { it.isValid() }
     }
 
-    suspend fun clearPendingLemonadeAutoUnload() {
+    suspend fun clearPendingLemonadeAutoUnload(expected: PendingLemonadeAutoUnload? = null) {
         context.dataStore.edit { preferences ->
+            if (expected != null && (preferences[pendingLemonadeAutoUnloadBaseUrlKey] != expected.baseUrl ||
+                    preferences[pendingLemonadeAutoUnloadModelKey] != expected.targetModel ||
+                    preferences[pendingLemonadeAutoUnloadDeadlineEpochMsKey] != expected.deadlineEpochMs ||
+                    preferences[pendingLemonadeAutoUnloadLastUseKey] != expected.expectedLastUse)) return@edit
             preferences.remove(pendingLemonadeAutoUnloadBaseUrlKey)
             preferences.remove(pendingLemonadeAutoUnloadModelKey)
             preferences.remove(pendingLemonadeAutoUnloadModeKey)
             preferences.remove(pendingLemonadeAutoUnloadDeadlineEpochMsKey)
+            preferences.remove(pendingLemonadeAutoUnloadLastUseKey)
         }
     }
 
@@ -1906,6 +2029,30 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
+    internal suspend fun setLiveConversationBackchannel(value: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[liveConversationBackchannelKey] = value
+        }
+    }
+
+    internal suspend fun setLiveConversationRequireAddress(value: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[liveConversationRequireAddressKey] = value
+        }
+    }
+
+    internal suspend fun setLiveConversationFollowUp(value: Boolean) {
+        context.dataStore.edit { preferences -> preferences[liveConversationFollowUpKey] = value }
+    }
+
+    internal suspend fun setLiveConversationLatency(value: Boolean) {
+        context.dataStore.edit { preferences -> preferences[liveConversationLatencyKey] = value }
+    }
+
+    internal suspend fun setLiveConversationCamera(value: Boolean) {
+        context.dataStore.edit { preferences -> preferences[liveConversationCameraKey] = value }
+    }
+
     suspend fun setChatLamiAvatarSizeDp(value: Int) {
         context.dataStore.edit { preferences ->
             preferences[chatLamiAvatarSizeDpKey] = value
@@ -2300,8 +2447,8 @@ class SettingsPreferences(private val context: Context) {
     private val errorLightBaseDefaults = ReadyAnimationSettings.ERROR_DEFAULT
     private val errorLightInsertionDefaults = InsertionAnimationSettings.ERROR_DEFAULT
     private val errorHeavyBaseDefaults = ReadyAnimationSettings(
-        frameSequence = listOf(2, 3, 2, 3, 3),
-        intervalMs = 300,
+        frameSequence = SpriteAnimationDefaults.ERROR_HEAVY_FRAMES,
+        intervalMs = SpriteAnimationDefaults.ERROR_HEAVY_BASE_INTERVAL_MS,
     )
     private val errorHeavyInsertionDefaults = InsertionAnimationSettings(
         enabled = true,
@@ -2379,10 +2526,14 @@ class SettingsPreferences(private val context: Context) {
             SpriteState.ERROR -> listOf("ErrorLight", "ErrorHeavy")
         }
 
-    private fun extractPerStateJsonFromAllAnimationsJson(allJson: String, state: SpriteState): String? {
+    private fun extractPerStateJsonFromAllAnimationsJson(
+        allJson: String,
+        state: SpriteState,
+        candidateKeys: List<String> = legacyAnimationKeysForState(state),
+    ): String? {
         val root = JSONObject(allJson)
         val animationsObject = root.optJSONObject(JSON_ANIMATIONS_KEY) ?: return null
-        val matchedKey = legacyAnimationKeysForState(state).firstOrNull { key ->
+        val matchedKey = candidateKeys.firstOrNull { key ->
             animationsObject.has(key)
         } ?: return null
         val animationObject = animationsObject.optJSONObject(matchedKey) ?: return null
@@ -2965,4 +3116,15 @@ fun InsertionAnimationSettings.shouldAttemptInsertion(
     val roll = random.nextInt(100) // roll は 0..99
     if (roll >= probabilityPercent) return false
     return true
+}
+
+internal class LiveTurnComparisonPreferences(context: Context) {
+    private val store = context.applicationContext.dataStore
+    private val key = booleanPreferencesKey("live_turn_comparison")
+
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+
+    suspend fun setEnabled(value: Boolean) {
+        store.edit { it[key] = value }
+    }
 }

@@ -9,10 +9,11 @@ internal object LamiSupertonicStreamingRuntime {
     }
 
     private val streamingVersion: Int by lazy { if (loaded) runCatching { version() }.getOrDefault(0) else 0 }
-    val available: Boolean get() = streamingVersion in 1..4
-    val diagnosticsAvailable: Boolean get() = streamingVersion in 2..4
-    val npuAvailable: Boolean get() = streamingVersion in 3..4
-    val npuPreparationAvailable: Boolean get() = streamingVersion == 4
+    val available: Boolean get() = streamingVersion in 1..5
+    val diagnosticsAvailable: Boolean get() = streamingVersion in 2..5
+    val npuAvailable: Boolean get() = streamingVersion in 3..5
+    val npuPreparationAvailable: Boolean get() = streamingVersion in 4..5
+    val gpuAvailable: Boolean get() = streamingVersion == 5
 
     private external fun version(): Int
 }

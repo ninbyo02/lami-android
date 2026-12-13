@@ -5,7 +5,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.ninbyo02.lami.geniex.ComputeTarget
 import io.github.ninbyo02.lami.geniex.GenieXClient
 import io.github.ninbyo02.lami.geniex.GenieXRoute
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +19,7 @@ internal fun GenieXChatWarmupEffects(client: GenieXClient, route: GenieXRoute?, 
     // Keep weights while temporary speech/permission dialogs cover the visible chat.
     DisposableEffect(client, route, enabled, lifecycle) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val residency = if (enabled && route?.compute == ComputeTarget.NPU) {
+        val residency = if (enabled && route?.supportsTextResidency == true) {
             GenieXTextResidency(scope) { client.bindResidentText(route) }
         } else null
         val observer = LifecycleEventObserver { _, event ->

@@ -16,6 +16,35 @@ class ChatAttachmentImagePreparerInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun audioOnlyLiveTurnNeedsNoCapturedImagesOrAttachmentFiles() = runBlocking {
+        val directory = File(context.filesDir, "chat_attachments")
+        val existed = directory.exists()
+        val before = directory.listFiles()?.toSet().orEmpty()
+
+        assertTrue(ChatAttachmentImagePreparer.saveCapturedJpegs(context, emptyList()).isEmpty())
+
+        assertEquals(existed, directory.exists())
+        assertEquals(before, directory.listFiles()?.toSet().orEmpty())
+    }
+
+    @Test
+    fun capturedImageFailureStillRejectsEmptyBytesAndRemovesPartialFiles() = runBlocking {
+        val directory = File(context.filesDir, "chat_attachments")
+        val before = directory.listFiles()?.toSet().orEmpty()
+        val failure = runCatching {
+            ChatAttachmentImagePreparer.saveCapturedJpegs(context, listOf(byteArrayOf(1, 2, 3), byteArrayOf()))
+        }
+        assertTrue(failure.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(before, directory.listFiles()?.toSet().orEmpty())
+        val tooMany = runCatching {
+            ChatAttachmentImagePreparer.saveCapturedJpegs(context,
+                List(ChatAttachmentImagePreparer.MAX_ATTACHMENTS + 1) { byteArrayOf(1) })
+        }
+        assertTrue(tooMany.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(before, directory.listFiles()?.toSet().orEmpty())
+    }
+
+    @Test
     fun imageIsNormalizedAndSavedOutsideEvictableCache() = runBlocking {
         val source = File.createTempFile("image_source_", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888)

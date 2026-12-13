@@ -7,8 +7,10 @@ import io.github.ninbyo02.lami.tts.hasSpeechLettersOrDigits
 import io.github.ninbyo02.lami.tts.prepareSpeechUnicode
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import io.github.ninbyo02.lami.tts.JapaneseCodeSpeechText
+import io.github.ninbyo02.lami.tts.SpeechQualityRuntime
 import io.github.ninbyo02.lami.tts.SpeechTextBuilder
 import io.github.ninbyo02.lami.tts.SpeechInlineCode
+import io.github.ninbyo02.lami.ui.text.isHtmlCode
 
 private val standaloneTtsCall = Regex("[A-Za-z_][A-Za-z0-9_.]*\\([^\\n]*\\)\\s*;?")
 private val standaloneTtsAssignment = Regex("(?:(?:val|var|let|const)\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s*=(?!=)[^\\n]+")
@@ -20,7 +22,16 @@ private val standaloneTtsAssignment = Regex("(?:(?:val|var|let|const)\\s+)?[A-Za
  * sparkle/emoji artifacts such as "キラキラ" or emoji descriptions aloud.
  */
 internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean = false): String {
-    val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(withoutWebSearchSources(text))))
+    // Summarize code before word matching sees embedded assets such as base64 images.
+    val source = withoutWebSearchSources(text)
+    val prose = when {
+        source.trimStart().startsWith('<') && isHtmlCode(null, source) -> SpeechTextBuilder.describeCodeLanguage("html")
+        "```" in source || "~~~" in source -> assistantStreamingProse(source, final = true, describeFence = {
+            SpeechTextBuilder.describeCodeLanguage(it)
+        })
+        else -> source
+    }
+    val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(prose)))
         .let { SpeechTextBuilder.prepareHeadingsForSpeech(it) }
         .replace("\r\n", "\n")
         .replace("\r", "\n")
@@ -37,7 +48,7 @@ internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean =
     // Classify long inline commands before pronunciation expands their identifiers.
     // Both replay and streaming use this projection, so chunking cannot change meaning.
     return JapaneseCodeSpeechText.normalize(SpeechInlineCode.render(normalized, final = true,
-        keepIsoDelimiters = true, keepShortDelimiters = true))
+        keepIsoDelimiters = true, keepShortDelimiters = true), SpeechQualityRuntime.chatPronunciationSnapshot())
 }
 
 internal fun sanitizeAssistantStreamingTextForTts(text: String, preserveLayout: Boolean = false): String =

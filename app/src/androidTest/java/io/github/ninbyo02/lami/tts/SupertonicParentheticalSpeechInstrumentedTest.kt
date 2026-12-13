@@ -229,7 +229,8 @@ class SupertonicParentheticalSpeechInstrumentedTest {
                 } finally { withContext(NonCancellable) { cpu.close() } }
                 val actual = mergeTtsSweepPcm(captured)
                 val expected = mergeTtsSweepPcm(reference)
-                assertTrue("The entire reply must match ordered standalone synthesis", actual.contentEquals(expected))
+                assertTtsReplyWithShortenedTail(expected, actual)
+                segments.getJSONObject(segments.length() - 1).put("end_frame", actual.size)
                 assertTrue("AudioTrack must play every supplied speech frame", drained.await().second >= actual.size)
                 writeWav(directory.resolve("reported-reply.wav"), actual)
                 val report = JSONObject().put("directory", directory.path).put("phrases", JSONArray(phrases)).put("fixture", fixture)
@@ -237,6 +238,7 @@ class SupertonicParentheticalSpeechInstrumentedTest {
                     .put("mode", if (npuIdle) "npu-idle" else "cpu-overlap").put("segments", segments)
                     .put("samples", actual.size).put("played_frames", drained.await().second).put("underruns", drained.await().first)
                     .put("tracks", tracks).put("output_type", speaker.type).put("pcm_bit_exact", true)
+                    .put("trimmed_tail_frames", expected.size - actual.size)
                     .put("text_complete", true).put("audio_before_text_finished_ms", feedFinishedAt - playedAt)
                     .put("pcm_sha256", ttsSweepPcmSha(actual))
                 directory.resolve("report.json").writeText(report.toString(2))

@@ -87,6 +87,7 @@ class JapaneseTtsSweepInstrumentedTest {
         val cases = allCases.filter { case -> prefixes.isEmpty() || prefixes.any(case.id::startsWith) }
         check(cases.isNotEmpty())
         if (args.getString("ttsSweepPlanOnly") == "true") {
+            if (backend != "android") withContext(Dispatchers.IO) { LamiPostalPronunciation.prepare() }
             val plans = cases.map { case ->
                 val clean = sanitizeAssistantTextForTts(case.text, preserveLayout = true)
                 val speech = ChatReplyPacing.retainLayout(clean, if (clean.isBlank()) "" else SpeechTextBuilder.build(clean))

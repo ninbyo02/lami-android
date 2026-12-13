@@ -15,6 +15,7 @@ object Routes {
     const val SPRITE_EDITOR = "settings/sprite_editor"
     const val LOCAL_BASE_MODEL = "settings/local_base_model"
     const val LOCAL_GENERIC_FALLBACK_MODEL = "settings/local_generic_fallback_model"
+    const val SERVER_SETTINGS = "settings/servers"
 
     fun chat(chatId: Int): String = "$CHAT/$chatId"
 
@@ -25,6 +26,10 @@ object Routes {
 
 sealed interface SettingsRoute {
     val route: String
+
+    data object ServerSettings : SettingsRoute {
+        override val route: String = Routes.SERVER_SETTINGS
+    }
 
     data object SpriteSettings : SettingsRoute {
         override val route: String = Routes.SPRITE_SETTINGS

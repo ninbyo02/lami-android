@@ -27,16 +27,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -44,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -54,7 +50,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -62,7 +57,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,7 +77,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -96,19 +89,17 @@ import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
+import io.github.ninbyo02.lami.ui.screens.home.LamiInfraredRemotesActivity
 import io.github.ninbyo02.lami.infrared.RemoteUiPalette
 import io.github.ninbyo02.lami.infrared.RemoteUiStyle
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.api.BaseUrlInitializationState
-import io.github.ninbyo02.lami.api.RetrofitClient
-import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
-import io.github.ninbyo02.lami.ui.common.PROJECT_SNACKBAR_SHORT_MS
 import io.github.ninbyo02.lami.ui.theme.LamiTypographyTokens
 import io.github.ninbyo02.lami.ui.common.BottomFadeOverlay
 import io.github.ninbyo02.lami.ui.common.TopFadeOverlay
@@ -116,13 +107,9 @@ import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteMode
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRoutePreferences
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.util.PORT_ERROR_MESSAGE
-import io.github.ninbyo02.lami.util.normalizeUrlInput
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
-import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
-import io.github.ninbyo02.lami.viewmodels.validateCodexPcConnection
-import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -146,10 +133,6 @@ internal data class ConnectionValidationResult(
     val attemptedProviders: List<RemoteProvider> = emptyList(),
 )
 
-private fun normalizeUrlForSave(url: String): String {
-    return url.trim().trimEnd('/')
-}
-
 internal data class ServerInput(
     val localId: String = UUID.randomUUID().toString(),
     val id: Int? = null,
@@ -157,14 +140,8 @@ internal data class ServerInput(
     val isActive: Boolean = false
 )
 
-// サーバー接続検証中インジケータの視覚的中心補正
-private val ServerValidationIndicatorYOffset = 3.dp
-
 private const val ResetSettingsScrollOnReturnFromAboutKey = "reset_settings_scroll_on_return_from_about"
 private const val LocalModelFocusConsumedKey = "local_model_focus_consumed"
-
-// サーバー行右端の削除ボタン領域（48dpタップ領域を確保）
-private val ServerRowTrailingSlotWidth = 32.dp
 
 internal const val LEGACY_QAIRT244_DIAGNOSTIC_TITLE = "Legacy QAIRT244診断"
 internal const val LEGACY_QAIRT244_DIAGNOSTIC_DESCRIPTION =
@@ -210,6 +187,7 @@ fun Settings(
     navgationController: NavController,
     onSaved: () -> Unit = {},
     settingsBackStackEntry: NavBackStackEntry? = null,
+    initialChatLamiAvatarSizeDp: Int = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP,
 ) {
     val context = LocalContext.current
     val remoteColors = MaterialTheme.colorScheme
@@ -225,30 +203,11 @@ fun Settings(
     )
     val scope = rememberCoroutineScope()
     val voiceAuditionController = rememberVoiceAuditionController()
-    val db = AppDatabase.getDatabase(context)
-    val baseUrlRepository = remember { BaseUrlRepository(db.baseUrlDao()) }
-    val modelPreferenceRepository = remember { ModelPreferenceRepository(db.modelPreferenceDao()) }
     val snackbarHostState = LocalAppSnackbarHostState.current
-    val serverInputs = remember { mutableStateListOf<ServerInput>() }
-    var connectionStatuses by remember { mutableStateOf<Map<String, ConnectionValidationResult>>(emptyMap()) }
-    var duplicateUrls by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    var isValidatingConnections by remember { mutableStateOf(false) }
-    var isSavingServerSettings by remember { mutableStateOf(false) }
     val settingsPreferences = remember { SettingsPreferences(context) }
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
-    val strataSettings by settingsPreferences.remoteConnectionSettingsFlow.collectAsState(
-        initial = StrataConnectionSettings(),
-    )
-    val codexSettings by settingsPreferences.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
-    var codexUrlDraft by remember(codexSettings.connection.baseUrl) { mutableStateOf(codexSettings.connection.baseUrl) }
-    var codexKeyDraft by remember(codexSettings.connection.apiKey) { mutableStateOf(codexSettings.connection.apiKey) }
-    var codexSaving by remember { mutableStateOf(false) }
-    var codexConnectionMessage by remember { mutableStateOf<String?>(null) }
-    val selectedServerUrl = (serverInputs.firstOrNull { it.isActive } ?: serverInputs.firstOrNull())?.url.orEmpty()
-    val savedStrataKey = strataSettings.apiKey.takeIf { strataSettings.matches(selectedServerUrl) }.orEmpty()
-    var strataKeyDraft by remember(selectedServerUrl, savedStrataKey) { mutableStateOf(savedStrataKey) }
     val savedLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow
-        .collectAsState(initial = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP)
+        .collectAsState(initial = initialChatLamiAvatarSizeDp)
     val localRouting by settingsPreferences.localModelRoutingSettingsFlow.collectAsState(initial = LocalModelRoutingSettings())
     val ggufConfigured = localRouting.genieX.hasSelection
     val isNpuLiteRtConfigured = isValidSavedLocalModelInfo(localRouting.npuModelDisplayName, localRouting.npuModelPath)
@@ -262,9 +221,6 @@ fun Settings(
     val devEnableStreamingSentenceTts by settingsPreferences.devEnableStreamingSentenceTtsFlow
         .collectAsState(initial = false)
     val effectiveSentenceStreamingTtsChecked = ttsEnabled && devEnableStreamingSentenceTts
-    val maxServers = 5
-    val serverInputIds = serverInputs.map { it.localId }
-
     LaunchedEffect(Unit) {
         // 戻る履歴/再起動時の復元のため、表示開始時に最後の画面を保存する
         settingsPreferences.saveLastRoute(Routes.SETTINGS)
@@ -278,63 +234,6 @@ fun Settings(
                 popUpTo(Routes.CHAT_ROOT) { inclusive = true }
             }
         }
-    }
-
-    fun showSuccessSnackbarShort(message: String) {
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val dismissJob = launch {
-                delay(PROJECT_SNACKBAR_SHORT_MS)
-                snackbarHostState.currentSnackbarData?.dismiss()
-            }
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Short
-            )
-            dismissJob.cancel()
-        }
-    }
-
-    fun getNormalizedInputs(): List<ServerInput> {
-        return serverInputs.map { input ->
-            input.copy(url = normalizeUrlInput(input.url))
-        }
-    }
-
-    fun detectDuplicateUrls(normalizedInputs: List<ServerInput>): Map<String, Boolean> {
-        return normalizedInputs
-            .groupBy { it.url }
-            .filter { it.value.size > 1 }
-            .flatMap { (_, inputs) ->
-                inputs.map { it.localId to true }
-            }
-            .toMap()
-    }
-
-    LaunchedEffect(Unit) {
-        val storedUrls = withContext(Dispatchers.IO) { baseUrlRepository.getAll() }
-        val hasActive = storedUrls.any { it.isActive }
-        val initialList = if (storedUrls.isNotEmpty()) {
-            storedUrls.mapIndexed { index, baseUrl ->
-                ServerInput(
-                    id = baseUrl.id,
-                    url = baseUrl.url,
-                    isActive = if (hasActive) baseUrl.isActive else index == 0
-                )
-            }
-        } else {
-            emptyList()
-        }
-        serverInputs.clear()
-        serverInputs.addAll(initialList)
-        val normalizedInputs = getNormalizedInputs()
-        duplicateUrls = detectDuplicateUrls(normalizedInputs)
-    }
-
-    LaunchedEffect(serverInputIds) {
-        connectionStatuses = connectionStatuses.filterKeys { key -> key in serverInputIds }
-        val normalizedInputs = getNormalizedInputs()
-        duplicateUrls = detectDuplicateUrls(normalizedInputs)
     }
 
     val horizontalPadding = 16.dp
@@ -485,7 +384,7 @@ fun Settings(
                         modifier = Modifier.heightIn(min = 48.dp),
                         testTag = "settings-open-appliance-remotes",
                         onClick = { context.startActivity(RemoteUiStyle.withPalette(
-                            InfraredRemotesActivity.operationIntent(context, offerChatPermission = true), remotePalette,
+                            LamiInfraredRemotesActivity.operationIntent(context, offerChatPermission = true), remotePalette,
                         )) }
                     )
                 }
@@ -581,10 +480,9 @@ fun Settings(
                                     previewLamiAvatarSizeDp = snappedValue.toFloat()
                                 },
                                 onValueChangeFinished = {
+                                    val sizeDp = previewLamiAvatarSizeDp.toInt()
                                     scope.launch {
-                                        settingsPreferences.setChatLamiAvatarSizeDp(
-                                            previewLamiAvatarSizeDp.toInt()
-                                        )
+                                        settingsPreferences.setChatLamiAvatarSizeDp(sizeDp)
                                     }
                                 },
                                 valueRange =
@@ -1234,547 +1132,13 @@ fun Settings(
                 )
             }
             item {
-                CardSectionHeader(
-                    title = "サーバー設定",
-                    description = "接続するLLMサーバーのURLと接続状態を管理します",
-                    modifier = Modifier.padding(
-                        // 下: サーバー設定の見出しとカードの間隔を最小限確保
-                        bottom = 2.dp
+                Card(onClick = { navgationController.navigate(SettingsRoute.ServerSettings.route) }) {
+                    SettingsNavRowItem(
+                        headline = "サーバー設定",
+                        supporting = "PC・推論サービス・モデル解放",
+                        leadingIcon = null,
+                        onClick = null,
                     )
-                )
-            }
-            item {
-                Card {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "プロバイダー（API形式）",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "API形式を変更しても接続先URLは切り替わりません。接続先は下のサーバー一覧で選択して保存してください。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "選択中の接続先: ${selectedServerUrl.ifBlank { "未設定" }}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        RemoteProvider.entries.filter { it != RemoteProvider.CODEX }.forEach { provider ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        scope.launch { settingsPreferences.saveRemoteProvider(provider) }
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = settingsData.remoteProvider == provider,
-                                    onClick = {
-                                        scope.launch { settingsPreferences.saveRemoteProvider(provider) }
-                                    },
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = provider.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Text(
-                                        text = provider.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        if (settingsData.remoteProvider.usesConnectionApiKey()) {
-                            OutlinedTextField(
-                                value = strataKeyDraft,
-                                onValueChange = { strataKeyDraft = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("${settingsData.remoteProvider.displayName} 接続キー") },
-                                supportingText = { Text("選択中のサーバーに使用します。") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                enabled = selectedServerUrl.isNotBlank() && !isSavingServerSettings,
-                            )
-                            Text(
-                                "ウェブ検索はチャットの地球ボタン、または「ネットで調べて」で利用できます。検索はAndroid側で行います。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        CodexExecutionControl(
-                            settings = codexSettings,
-                            supported = settingsData.remoteProvider.supportsCodexExecution(),
-                            busy = codexSaving || isSavingServerSettings,
-                            onCheckedChange = { enabled -> scope.launch { settingsPreferences.saveCodexEnabled(enabled) } },
-                        )
-                        OutlinedTextField(
-                            value = codexUrlDraft, onValueChange = { codexUrlDraft = it },
-                            label = { Text("CodexのPC接続先") },
-                            supportingText = { Text("推論サービスとモデルは選択中のものを使います。") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !codexSaving,
-                        )
-                        OutlinedTextField(
-                            value = codexKeyDraft, onValueChange = { codexKeyDraft = it },
-                            label = { Text("CodexのPC接続キー") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !codexSaving,
-                        )
-                        TextButton(enabled = !codexSaving && codexUrlDraft.isNotBlank() && codexKeyDraft.isNotBlank(),
-                            onClick = {
-                                codexSaving = true
-                                scope.launch {
-                                    try {
-                                        val connection = StrataConnectionSettings(normalizeUrlInput(codexUrlDraft), codexKeyDraft.trim())
-                                        val valid = validateUrlFormat(connection.baseUrl).isValid && validateCodexPcConnection(connection)
-                                        if (valid) settingsPreferences.saveCodexConnectionSettings(connection)
-                                        codexConnectionMessage = if (valid) "CodexのPC接続を保存しました" else "PCの接続先と接続キーを確認してください"
-                                    } finally { codexSaving = false }
-                                }
-                            },
-                        ) { Text(if (codexSaving) "接続を確認中…" else "PC接続を確認して保存") }
-                        codexConnectionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        if (settingsData.remoteProvider == RemoteProvider.LEMONADE) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Lemonade自動アンロード",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "応答後に未使用時間が続いたら、Lemonadeのロード済みモデルを解放して省電力化します。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            LemonadeAutoUnloadMode.entries.forEach { mode ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            scope.launch { settingsPreferences.saveLemonadeAutoUnloadMode(mode) }
-                                        }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = settingsData.lemonadeAutoUnloadMode == mode,
-                                        onClick = {
-                                            scope.launch { settingsPreferences.saveLemonadeAutoUnloadMode(mode) }
-                                        },
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = mode.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        Text(
-                                            text = mode.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                Card {
-                    Column {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            ListItem(
-                                headlineContent = {
-                                    Text("設定を保存", style = MaterialTheme.typography.titleMedium)
-                                },
-                                supportingContent = {
-                                    Text(
-                                        "サーバー設定の変更内容を保存します",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 0.dp)
-                                    .padding(end = ServerRowTrailingSlotWidth)
-                            )
-                            IconButton(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 0.dp),
-                                enabled = !isSavingServerSettings,
-                                onClick = saveServerSettings@{
-                                    if (isSavingServerSettings) return@saveServerSettings
-                                    isSavingServerSettings = true
-                                    scope.launch {
-                                        if (serverInputs.any { it.url.isBlank() }) {
-                                            snackbarHostState.showSnackbar(
-                                                message = "空のURLを保存できません",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            return@launch
-                                        }
-                                        val normalizedInputs = getNormalizedInputs().map { input ->
-                                            input.copy(url = normalizeUrlForSave(input.url))
-                                        }
-                                        val duplicates = detectDuplicateUrls(normalizedInputs)
-                                        duplicateUrls = duplicates
-                                        if (duplicates.isNotEmpty()) {
-                                            connectionStatuses = emptyMap()
-                                            snackbarHostState.showSnackbar(
-                                                message = "同じURLは複数登録できません",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            return@launch
-                                        }
-                                        if (normalizedInputs.any { !validateUrlFormat(it.url).isValid }) {
-                                            snackbarHostState.showSnackbar(
-                                                message = PORT_ERROR_MESSAGE,
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            return@launch
-                                        }
-                                        if (serverInputs.isNotEmpty() && serverInputs.none { it.isActive }) {
-                                            serverInputs[0] = serverInputs[0].copy(isActive = true)
-                                        }
-                                        val inputsForValidation = normalizedInputs
-                                        val provider = settingsData.remoteProvider
-                                        val strata = StrataConnectionSettings(
-                                            baseUrl = selectedServerUrl,
-                                            apiKey = strataKeyDraft.trim(),
-                                        )
-                                        if (provider.usesConnectionApiKey() && strata.apiKey.any { it !in '!'..'~' }) {
-                                            showSuccessSnackbarShort("${provider.displayName} 接続キーの形式を確認してください")
-                                            return@launch
-                                        }
-                                        isValidatingConnections = true
-                                        val validationResults = try {
-                                            withContext(Dispatchers.IO) {
-                                                validateActiveConnections(inputsForValidation) { url ->
-                                                    isValidURL(url, provider, strata)
-                                                }
-                                            }
-                                        } finally {
-                                            isValidatingConnections = false
-                                        }
-                                        connectionStatuses = validationResults
-                                        val unreachableConnections = validationResults.filterValues { !it.isReachable }
-                                        val warningMessages = validationResults.values.mapNotNull { it.warningMessage }
-                                        if (unreachableConnections.isNotEmpty()) {
-                                            snackbarHostState.showSnackbar(
-                                                message = if (provider.usesConnectionApiKey()) {
-                                                    unreachableConnections.values.first().errorMessage
-                                                        ?: "選択中の ${provider.displayName} サーバーに接続できません"
-                                                } else {
-                                                    "選択中のサーバーに接続できません。入力内容を確認してください"
-                                                },
-                                                actionLabel = "ERROR",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            return@launch
-                                        }
-                                        if (warningMessages.isNotEmpty()) {
-                                            snackbarHostState.showSnackbar(
-                                                message = warningMessages.joinToString("\n"),
-                                                duration = SnackbarDuration.Short
-                                            )
-                                        }
-                                        connectionStatuses = validationResults.mapValues { entry ->
-                                            entry.value.copy(errorMessage = null)
-                                        }
-                                        duplicateUrls = emptyMap()
-                                        val inputsToSave = inputsForValidation.mapIndexed { _, input ->
-                                            BaseUrl(
-                                                id = input.id ?: 0,
-                                                url = input.url,
-                                                isActive = input.isActive
-                                            )
-                                        }
-                                        val initializationState = saveServers(
-                                            inputsToSave,
-                                            baseUrlRepository,
-                                            modelPreferenceRepository,
-                                            saveConnectionSettings = { state ->
-                                                if (provider.usesConnectionApiKey() && strata.matches(state.baseUrl)) {
-                                                    if (provider == RemoteProvider.CODEX) settingsPreferences.saveCodexConnectionSettings(strata)
-                                                    else settingsPreferences.saveStrataConnectionSettings(strata)
-                                                }
-                                            },
-                                            refreshBaseUrl = RetrofitClient::refreshBaseUrl,
-                                        )
-                                        if (initializationState.usedFallback) {
-                                            val fallbackMessage = initializationState.errorMessage
-                                                ?: "サーバー設定を更新しました"
-                                            snackbarHostState.showSnackbar(
-                                                message = fallbackMessage,
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            val storedUrls = withContext(Dispatchers.IO) { baseUrlRepository.getAll() }
-                                            val hasActive = storedUrls.any { it.isActive }
-                                            serverInputs.clear()
-                                            serverInputs.addAll(
-                                                storedUrls.mapIndexed { index, baseUrl ->
-                                                    ServerInput(
-                                                        id = baseUrl.id,
-                                                        url = baseUrl.url,
-                                                        isActive = if (hasActive) baseUrl.isActive else index == 0
-                                                    )
-                                                }
-                                            )
-                                            connectionStatuses = emptyMap()
-                                            val normalizedInputs = getNormalizedInputs()
-                                            duplicateUrls = detectDuplicateUrls(normalizedInputs)
-                                        } else {
-                                            val normalizedActiveBaseUrl =
-                                                normalizeUrlForSave(normalizeUrlInput(initializationState.baseUrl))
-                                            serverInputs.indices.forEach { i ->
-                                                val current = serverInputs[i]
-                                                val normalized = normalizeUrlForSave(normalizeUrlInput(current.url))
-                                                serverInputs[i] = current.copy(
-                                                    url = normalized,
-                                                    isActive = normalized == normalizedActiveBaseUrl
-                                                )
-                                            }
-                                            showSuccessSnackbarShort("サーバー設定を保存しました")
-                                        }
-                                    }.invokeOnCompletion { isSavingServerSettings = false }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Save,
-                                    contentDescription = "Save settings",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            if (serverInputs.isEmpty()) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                        ) {
-                            Text(
-                                text = "サーバーは登録されていません",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "+ でサーバーを追加できます",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            itemsIndexed(serverInputs, key = { _, item -> item.localId }) { index, serverInput ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .padding(end = ServerRowTrailingSlotWidth),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier.width(32.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                RadioButton(
-                                    modifier = Modifier.offset(x = (-2).dp),
-                                    selected = serverInput.isActive,
-                                    onClick = {
-                                        serverInputs.indices.forEach { i ->
-                                            val current = serverInputs[i]
-                                            serverInputs[i] = current.copy(isActive = i == index)
-                                        }
-                                    }
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedTextField(
-                                        value = serverInput.url,
-                                        onValueChange = { newValue ->
-                                            val normalized = normalizeUrlInput(newValue)
-                                            serverInputs[index] = serverInput.copy(url = normalized)
-                                            val normalizedInputs = getNormalizedInputs()
-                                            duplicateUrls = detectDuplicateUrls(normalizedInputs)
-                                        },
-                                        placeholder = { Text("http://host:port", style = LamiTypographyTokens.fieldPlaceholder()) },
-                                        label = { Text("Server ${index + 1}", style = LamiTypographyTokens.fieldLabel()) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                            fontFamily = FontFamily.Default,
-                                            fontWeight = FontWeight.Normal,
-                                        ),
-                                        isError = duplicateUrls[serverInput.localId] == true ||
-                                            !validateUrlFormat(serverInput.url).isValid ||
-                                            connectionStatuses[serverInput.localId]?.isReachable == false,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = if (serverInput.isActive) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline
-                                            },
-                                            unfocusedBorderColor = if (serverInput.isActive) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline
-                                            },
-                                            errorBorderColor = MaterialTheme.colorScheme.error,
-                                            errorCursorColor = MaterialTheme.colorScheme.error,
-                                            errorLabelColor = MaterialTheme.colorScheme.error,
-                                            errorLeadingIconColor = MaterialTheme.colorScheme.error,
-                                            errorTrailingIconColor = MaterialTheme.colorScheme.error
-                                        ),
-                                    )
-                                    if (isValidatingConnections && serverInput.isActive) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier
-                                                        .align(Alignment.Center)
-                                                        .offset(y = ServerValidationIndicatorYOffset)
-                                                        .size(28.dp),
-                                                    strokeWidth = 6.dp
-                                                )
-                                    }
-                                }
-                                when {
-                                    duplicateUrls[serverInput.localId] == true -> {
-                                        Text(
-                                            text = "このURLは既に追加されています",
-                                            color = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.padding(top = 4.dp) // 上：入力枠と文言の間隔を最小限確保
-                                        )
-                                    }
-                                    isValidatingConnections && serverInput.isActive -> {
-                                        Text(
-                                            text = "接続確認中…",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 4.dp) // 上：入力枠と文言の間隔を最小限確保
-                                        )
-                                    }
-                                    connectionStatuses[serverInput.localId]?.isReachable == false -> {
-                                        val message = connectionStatuses[serverInput.localId]?.errorMessage
-                                            ?: "接続できません"
-                                        Text(
-                                            text = message,
-                                            color = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.padding(top = 4.dp) // 上：入力枠と文言の間隔を最小限確保
-                                        )
-                                    }
-                                    connectionStatuses[serverInput.localId]?.warningMessage != null -> {
-                                        val message = connectionStatuses[serverInput.localId]?.warningMessage
-                                        if (message != null) {
-                                            Text(
-                                                text = message,
-                                                modifier = Modifier.padding(top = 4.dp) // 上：入力枠と文言の間隔を最小限確保
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        IconButton(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 0.dp),
-                            enabled = true,
-                            onClick = {
-                                val wasActive = serverInputs[index].isActive
-                                val updatedInvalidConnections =
-                                    connectionStatuses.toMutableMap().apply {
-                                        remove(serverInput.localId)
-                                    }
-                                serverInputs.removeAt(index)
-                                connectionStatuses = updatedInvalidConnections
-                                val normalizedInputs = getNormalizedInputs()
-                                duplicateUrls = detectDuplicateUrls(normalizedInputs)
-                                if (wasActive && serverInputs.isNotEmpty()) {
-                                    serverInputs[0] = serverInputs[0].copy(isActive = true)
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Remove server")
-                        }
-                    }
-                }
-            }
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    TextButton(
-                        enabled = serverInputs.size < maxServers,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                        onClick = {
-                            if (serverInputs.size >= maxServers) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        message = "追加できるサーバー数は最大${maxServers}件です",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                }
-                            } else {
-                                serverInputs.add(
-                                    ServerInput(
-                                        url = "",
-                                        isActive = serverInputs.isEmpty()
-                                    )
-                                )
-                                val normalizedInputs = getNormalizedInputs()
-                                duplicateUrls = detectDuplicateUrls(normalizedInputs)
-                            }
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier.width(32.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Icon(
-                                    Icons.Filled.Add,
-                                    contentDescription = "Add server",
-                                    modifier = Modifier.offset(x = 2.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
                 }
             }
             item {

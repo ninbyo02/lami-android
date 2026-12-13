@@ -11,8 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.ninbyo02.lami.skills.web.WebSearchTools
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
+import io.github.ninbyo02.lami.skills.web.inferWebSearchRequest
+import io.github.ninbyo02.lami.skills.web.webSearchQueryProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 internal enum class WebSearchStage { SEARCHING, CONFIRMING, READING }
@@ -40,10 +45,14 @@ internal class WebSearchConversation(
         private set
     var failure by mutableStateOf<FailedWebSearch?>(null)
         private set
+    var planningOwner by mutableStateOf<WebSearchOwner?>(null)
+        private set
     private var serial = 0L
+    private var planning: Job? = null
     private var reading: Job? = null
-    val busy: Boolean get() = pending != null
-    val statusTitle: String? get() = when (pending?.stage) {
+    private var awaiting: Pair<Long, CompletableDeferred<WebSearchContext>>? = null
+    val busy: Boolean get() = planningOwner != null || pending != null
+    val statusTitle: String? get() = if (planningOwner != null) "検索語を整理中" else when (pending?.stage) {
         WebSearchStage.SEARCHING -> "ウェブ検索中"
         WebSearchStage.CONFIRMING -> "検索の確認待ち"
         WebSearchStage.READING -> "検索したページを確認中"
@@ -52,11 +61,57 @@ internal class WebSearchConversation(
 
     fun start(owner: WebSearchOwner, request: WebSearchRequest) {
         cancel()
+        startPrepared(owner, request)
+    }
+
+    fun startInferred(owner: WebSearchOwner, subject: String, previousTopic: String?) {
+        cancel()
+        val id = serial
+        planningOwner = owner
+        planning = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val request = inferWebSearchRequest(subject, previousTopic)
+                if (serial == id) startPrepared(owner, request)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (serial == id) failure = FailedWebSearch(owner, "", "検索語を作れませんでした。検索したい対象を指定してください。")
+            } finally {
+                if (planningOwner == owner && planning === coroutineContext[Job]) {
+                    planning = null
+                    planningOwner = null
+                }
+            }
+        }
+        planning?.start()
+    }
+
+    private fun startPrepared(owner: WebSearchOwner, request: WebSearchRequest) {
+        webSearchQueryProblem(request)?.let {
+            failure = FailedWebSearch(owner, "", it)
+            return
+        }
         val skill = try { tools.prepare(request) } catch (_: Exception) {
             failure = FailedWebSearch(owner, request.query, "検索スキルを読み込めないか、検索語を確認できませんでした。検索は開始していません。")
             return
         }
         pending = PendingWebSearch(++serial, owner, request, skill)
+    }
+
+    /** A camera turn can await the same browser/extraction path without borrowing the text composer. */
+    suspend fun search(owner: WebSearchOwner, request: WebSearchRequest): WebSearchContext {
+        start(owner, request)
+        val id = pending?.id ?: throw WebSearchFailedException(failure?.message ?: "検索を開始できませんでした。")
+        val result = CompletableDeferred<WebSearchContext>()
+        awaiting = id to result
+        try {
+            return result.await()
+        } finally {
+            if (awaiting?.first == id) {
+                awaiting = null
+                cancel()
+            }
+        }
     }
 
     fun confirm(id: Long) {
@@ -76,18 +131,32 @@ internal class WebSearchConversation(
         if (reading != null) return
         val snapshot = current.snapshot ?: return
         reading = scope.launch {
-            val context = tools.extract(snapshot, current.skill)
-            if (pending?.id != id || pending?.owner != current.owner) return@launch
-            ready = PreparedWebSearch(id, current.owner, context)
-            pending = null
-            reading = null
+            try {
+                val context = tools.extract(snapshot, current.skill)
+                if (pending?.id != id || pending?.owner != current.owner) return@launch
+                val waiter = awaiting?.takeIf { it.first == id }
+                if (waiter == null) ready = PreparedWebSearch(id, current.owner, context)
+                pending = null
+                reading = null
+                if (waiter != null) {
+                    awaiting = null
+                    waiter.second.complete(context)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed(id, "検索結果の資料を確認できませんでした。もう一度お試しください。")
+            }
         }
     }
 
     fun failed(id: Long, message: String) {
         val current = pending?.takeIf { it.id == id } ?: return
+        val waiter = awaiting?.takeIf { it.first == id }
+        if (waiter != null) awaiting = null
         cancel()
         failure = FailedWebSearch(current.owner, current.request.query, message)
+        waiter?.second?.completeExceptionally(WebSearchFailedException(message))
     }
 
     fun takeReady(owner: WebSearchOwner): WebSearchContext? {
@@ -97,12 +166,18 @@ internal class WebSearchConversation(
     }
 
     fun invalidateUnless(owner: WebSearchOwner?) {
-        if (pending?.owner?.let { it != owner } == true || ready?.owner?.let { it != owner } == true ||
+        if (planningOwner?.let { it != owner } == true || pending?.owner?.let { it != owner } == true || ready?.owner?.let { it != owner } == true ||
             failure?.owner?.let { it != owner } == true) cancel()
     }
 
     fun cancel() {
         serial++
+        planning?.cancel()
+        planning = null
+        planningOwner = null
+        val waiter = awaiting
+        awaiting = null
+        waiter?.second?.cancel(CancellationException("検索を中止しました。"))
         reading?.cancel()
         reading = null
         pending = null
@@ -110,6 +185,8 @@ internal class WebSearchConversation(
         failure = null
     }
 }
+
+internal class WebSearchFailedException(message: String) : Exception(message)
 
 /** Isolated verification can supply search data without sending a real query or operating an appliance. */
 internal data class WebSearchHomeBindings(

@@ -1,18 +1,24 @@
-"""Install the private user service; prints no connection secrets."""
+"""Install the Codex bridge and display a QR for registering the PC in LAMI."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import subprocess
+
+from registration import (
+    REGISTRATION_VERSION, discover_sources, lan_address, registration_payload, show_registration_qr, write_private_file,
+)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", required=True, help="PC's LAN IP address")
-    parser.add_argument("--port", type=int, default=18081)
-    parser.add_argument("--workspace", type=Path, default=Path.home() / "project/lami-codex-workspace")
+    parser.add_argument("--host", help="PC's LAN address (detected automatically by default)")
+    parser.add_argument("--port", type=int, help="Bridge port (18081 on first install)")
+    parser.add_argument("--workspace", type=Path)
     parser.add_argument("--playwright-module", type=Path, help="Installed Playwright module for automatic mobile HTML checks")
     args = parser.parse_args()
     os.umask(0o077)
@@ -21,37 +27,43 @@ def main():
         raise SystemExit("Install Codex CLI first")
     config_dir = Path.home() / ".config/lami-codex-bridge"
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (config_dir / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install_bridge(args, codex, config_dir)
+
+
+def install_bridge(args, codex, config_dir):
     config_path = config_dir / "config.json"
     previous = json.loads(config_path.read_text()) if config_path.exists() else {}
-    args.workspace.mkdir(parents=True, exist_ok=True)
-    config = {**previous, "host": args.host, "port": args.port, "codex": codex,
-              "workspace": str(args.workspace.resolve()),
+    try:
+        host = args.host if args.host and args.host != "0.0.0.0" else lan_address()
+    except OSError:
+        raise SystemExit("Could not determine the PC's LAN address. Pass --host with the LAN address.") from None
+    port = args.port if args.port is not None else previous.get("port", 18081)
+    if not 1 <= port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    workspace = args.workspace or Path(previous.get("workspace", Path.home() / "project/lami-codex-workspace"))
+    workspace.mkdir(parents=True, exist_ok=True)
+    bind_host = args.host or ("0.0.0.0" if previous.get("host") == "0.0.0.0" else host)
+    config = {**previous, "host": bind_host, "port": port, "codex": codex,
+              "workspace": str(workspace.resolve()),
               "state_dir": str(Path.home() / ".local/state/lami-codex-bridge"),
-              "token": previous.get("token") or secrets.token_urlsafe(48)}
+              "token": previous.get("token") or secrets.token_urlsafe(48),
+              "sources": dict(previous.get("sources", {})), "registration_version": REGISTRATION_VERSION}
     config.pop("model", None)
-    defaults = {
-        "strata": {"base_url": "http://127.0.0.1:18080/v1",
-                   "client_base_urls": [f"http://{args.host}:18080/v1", "http://127.0.0.1:18080/v1"]},
-        "lemonade": {"base_url": "http://127.0.0.1:13305/api/v1",
-                     "client_base_urls": [f"http://{args.host}:13305/api/v1", f"http://{args.host}:13305/v1",
-                                          "http://127.0.0.1:13305/api/v1"]},
-        "ollama": {"base_url": "http://127.0.0.1:11434/v1", "context_window": 65536,
-                   "client_base_urls": [f"http://{args.host}:11434/v1", "http://127.0.0.1:11434/v1"]},
-    }
-    for name, source in defaults.items():
-        config.setdefault("sources", {}).setdefault(name, source)
+    yasakani_url = (config.get("yasakani_work") or {}).get("base_url", "")
+    detected = discover_sources(config["sources"], host, yasakani_url)
     if args.playwright_module:
         node, chrome = shutil.which("node"), shutil.which("google-chrome") or shutil.which("chromium")
         if not node or not chrome or not (args.playwright_module / "package.json").is_file():
             raise SystemExit("HTML browser checks need Node.js, Chrome/Chromium, and the installed Playwright module")
         config["html_validation"] = {"node": node, "chrome": chrome, "playwright": str(args.playwright_module.resolve())}
-    config_path.write_text(json.dumps(config, indent=2) + "\n")
-    config_path.chmod(0o600)
+    write_private_file(config_path, (json.dumps(config, indent=2) + "\n").encode())
     script = Path(__file__).resolve().with_name("server.py")
     unit = Path.home() / ".config/systemd/user/lami-codex-bridge.service"
     unit.parent.mkdir(parents=True, exist_ok=True)
     # Systemd quotes are not shell syntax; all paths are installed absolute paths.
-    unit.write_text(f'''[Unit]
+    unit_text = f'''[Unit]
 Description=LAMI adapter for the installed Codex CLI
 After=network-online.target
 
@@ -60,7 +72,7 @@ Type=simple
 ExecStart=/usr/bin/python3 "{script}" --config "{config_path}"
 Environment="PATH={Path(codex).parent}:/usr/local/bin:/usr/bin:/bin"
 Environment=PYTHONUNBUFFERED=1
-WorkingDirectory={args.workspace.resolve()}
+WorkingDirectory={workspace.resolve()}
 UMask=0077
 Restart=on-failure
 RestartSec=5
@@ -69,13 +81,30 @@ TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target
-''')
-    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "enable", "--now", "lami-codex-bridge.service"], check=True)
-    subprocess.run(["systemctl", "--user", "is-active", "--quiet", "lami-codex-bridge.service"], check=True)
-    print(f"Codex bridge installed: http://{args.host}:{args.port}/v1")
-    print(f"Workspace: {args.workspace.resolve()}")
+'''
+    changed = config != previous or not unit.exists() or unit.read_text() != unit_text
+    write_private_file(unit, unit_text.encode())
+    systemctl = ["systemctl", "--user"]
+    service = "lami-codex-bridge.service"
+    already_active = subprocess.run([*systemctl, "is-active", "--quiet", service]).returncode == 0
+    subprocess.run([*systemctl, "daemon-reload"], check=True)
+    subprocess.run([*systemctl, "enable", "--now", service], check=True)
+    if already_active and changed:
+        subprocess.run([*systemctl, "restart", service], check=True)
+    subprocess.run([*systemctl, "is-active", "--quiet", service], check=True)
+    bridge_url = f"http://{host}:{port}/v1"
+    print(f"Codex bridge installed at {bridge_url}")
+    print(f"Workspace: {workspace.resolve()}")
     print(f"Private configuration: {config_path}")
+    if detected:
+        for service in detected:
+            print(f"Detected {service.provider} at {service.url}")
+            if not service.lan_reachable:
+                print(f"  Enable LAN access in {service.provider} before connecting from Android.")
+        payload = registration_payload(socket.gethostname(), bridge_url, config["token"], detected)
+        show_registration_qr(config_dir / "setup-qr.png", payload)
+    else:
+        print("Start a supported inference server and run this installer again to create the registration QR.")
 
 
 if __name__ == "__main__":

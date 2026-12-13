@@ -10,6 +10,8 @@ import io.github.ninbyo02.lami.ui.components.InferenceTarget
 
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -23,6 +25,59 @@ class WebSearchConversationTest {
     private val owner = WebSearchOwner(1, "図書館をネットで調べて", "/models/local.bin")
     private val request = WebSearchRequest("図書館")
     private val snapshot = WebSearchSnapshot("図書館", (1..3).map { WebSearchHit("資料$it", "https://example.org/page$it", "説明$it") })
+
+    @Test fun aCameraCallerAwaitsTheSameVerifiedSourcesWithoutPreparingAComposerSubmission() = runTest {
+        var reads = 0
+        val state = WebSearchConversation(this, WebSearchPageReader { hit, _ -> reads++; WebSearchSource(hit, "本文", WebSearchBodyStatus.READ) }, ::testWebSearchSkill)
+        val lookup = async { state.search(owner, request) }
+        runCurrent()
+        val id = state.pending!!.id
+        state.obtained(id, snapshot)
+        runCurrent()
+        assertFalse(lookup.isCompleted)
+        assertEquals(0, reads)
+        state.searchViewReleased(id)
+        advanceUntilIdle()
+        assertEquals(3, lookup.await().sources.size)
+        assertEquals(2, reads)
+        assertNull(state.ready)
+        assertNull(state.pending)
+        assertNull(state.takeReady(owner))
+    }
+
+    @Test fun cancellingTheCameraCallerReleasesItsBrowserAndAnyWaitingPageReads() = runTest {
+        val state = WebSearchConversation(this, WebSearchPageReader { hit, _ -> WebSearchSource(hit) }, ::testWebSearchSkill)
+        val lookup = async { state.search(owner, request) }
+        runCurrent()
+        assertNotNull(state.pending)
+        lookup.cancelAndJoin()
+        assertNull(state.pending)
+        assertNull(state.ready)
+    }
+
+    @Test fun browserFailureCompletesTheWaitingCameraTurnInsteadOfHanging() = runTest {
+        val state = WebSearchConversation(this, WebSearchPageReader { hit, _ -> WebSearchSource(hit) }, ::testWebSearchSkill)
+        val lookup = async { runCatching { state.search(owner, request) } }
+        runCurrent()
+        state.failed(state.pending!!.id, "検索に接続できませんでした。")
+        advanceUntilIdle()
+        val failure = lookup.await().exceptionOrNull()
+        assertTrue(failure is WebSearchFailedException)
+        assertEquals("検索に接続できませんでした。", failure!!.message)
+        assertFalse(state.busy)
+    }
+
+    @Test fun unusableExtractedSourcesAlsoCompleteTheCameraTurnWithAnError() = runTest {
+        val state = WebSearchConversation(this, WebSearchPageReader { hit, _ -> WebSearchSource(hit) }, ::testWebSearchSkill)
+        val lookup = async { runCatching { state.search(owner, request) } }
+        runCurrent()
+        val id = state.pending!!.id
+        state.obtained(id, WebSearchSnapshot(request.query, listOf(WebSearchHit("非公開", "https://router.local/", "x"))))
+        state.searchViewReleased(id)
+        advanceUntilIdle()
+        assertTrue(lookup.await().exceptionOrNull() is WebSearchFailedException)
+        assertFalse(state.busy)
+    }
 
     @Test fun pageReadsWaitForWebViewReleaseAndTheSamePreparedAnswerCanOnlyBeClaimedOnce() = runTest {
         var reads = 0
@@ -78,6 +133,20 @@ class WebSearchConversationTest {
         assertNull(state.ready)
     }
 
+    @Test fun changingTheDraftDuringKeywordPlanningClearsTheTurnBeforeOpeningABrowser() = runTest {
+        val state = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }) {
+            error("No browser should open for the changed draft")
+        }
+        state.startInferred(owner, "図書館の開館時間", null)
+        assertTrue(state.busy)
+        assertNull(state.pending)
+        state.invalidateUnless(owner.copy(draft = "別の質問"))
+        advanceUntilIdle()
+        assertFalse(state.busy)
+        assertNull(state.pending)
+        assertNull(state.failure)
+    }
+
     @Test fun slowOrFailedPagesRemainExplicitlyUnreadAndDoNotDiscardTheSearchResults() = runTest {
         val state = WebSearchConversation(this, WebSearchPageReader { hit, _ ->
             if (hit.url.endsWith("1")) throw IOException("blocked")
@@ -129,7 +198,7 @@ class WebSearchConversationTest {
         state.obtained(id, snapshot)
         state.searchViewReleased(id)
         advanceUntilIdle()
-        assertEquals("0.2.0", state.ready!!.context.skill.version)
+        assertEquals(testWebSearchSkill().version, state.ready!!.context.skill.version)
         assertTrue(state.ready!!.context.note().contains(testWebSearchSkill().instructions))
         state.invalidateUnless(remote.copy(destination = webSearchDestination(InferenceTarget.SERVER, null, "http://pc:18080", "strata", "model-b")))
         assertNull(state.ready)

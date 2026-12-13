@@ -34,6 +34,7 @@ class SpeechQualityReadingEditorInstrumentedTest {
             MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
                 SpeechQualityReadingEditor(listOf(rule), true, true, false, SpeechQualityPreviewState(), null,
                     onSave = { word, kana, play -> saves += Triple(word, kana, play) },
+                    onPreviewDraft = { _, _ -> },
                     onPreview = { previews += it.aliases.first() }, onStop = {}, onUndo = {})
             } }
         }
@@ -48,6 +49,29 @@ class SpeechQualityReadingEditorInstrumentedTest {
         compose.runOnIdle { assertEquals(listOf("Nature Remo"), previews) }
     }
 
+    @Test fun auditioningAnEnglishSuggestionLeavesTheDictionaryAndInputUnchangedUntilSelected() {
+        val saves = mutableListOf<Triple<String, String, Boolean>>()
+        val trials = mutableListOf<Pair<String, String>>()
+        compose.setContent {
+            MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+                SpeechQualityReadingEditor(emptyList(), true, true, false, SpeechQualityPreviewState(), null,
+                    onSave = { word, kana, play -> saves += Triple(word, kana, play) },
+                    onPreviewDraft = { word, kana -> trials += word to kana },
+                    onPreview = {}, onStop = {}, onUndo = {})
+            } }
+        }
+        compose.onNodeWithTag("speech-quality-source").performTextInput("NAS")
+        compose.onNodeWithTag("speech-quality-suggestion-preview-なす").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("speech-quality-save").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(listOf("NAS" to "なす"), trials)
+            assertTrue(saves.isEmpty())
+        }
+        compose.onNodeWithTag("speech-quality-suggestion-なす").performScrollTo().performClick()
+        compose.onNodeWithTag("speech-quality-save").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(Triple("NAS", "なす", false)), saves) }
+    }
+
     @Test fun stopIsAvailableAndAnotherPreviewIsDisabledWhileSpeaking() {
         var stopped = false
         val state = mutableStateOf(SpeechQualityPreviewState(busy = true, source = "Nature Remo", audioStarted = true))
@@ -55,7 +79,7 @@ class SpeechQualityReadingEditorInstrumentedTest {
             MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
                 SpeechQualityReadingEditor(listOf(rule), true, true, false, state.value, null,
                     onSave = { _, _, _ -> }, onPreview = {}, onUndo = {},
-                    onStop = { stopped = true; state.value = SpeechQualityPreviewState(stopped = true) })
+                    onStop = { stopped = true; state.value = SpeechQualityPreviewState(stopped = true) }, onPreviewDraft = { _, _ -> })
             } }
         }
         compose.onNodeWithTag("speech-quality-preview-test").performScrollTo().assertIsNotEnabled()

@@ -38,6 +38,8 @@ internal object LamiPcmContract {
 internal interface LamiResidentPcmSession {
     val canReuseAfterCancellation: Boolean get() = false
     val hasPendingPrewarm: Boolean get() = false
+    /** PCM held before streaming playback; a successful short EOS releases it early. */
+    val streamingStartupBufferMs: Int get() = 0
     /** Yield optional prewarming between native calls, retaining the prepared session. */
     fun requestSpeechPriority() = Unit
     suspend fun prewarm() = Unit

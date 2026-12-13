@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-09",
+  "status": "implemented_deployed_verified",
+  "package": "io.github.ninbyo02.lami",
+  "device": "NX733J / API 36",
+  "host_tests": {
+    "tests": 158,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "new_host_tests": 14,
+  "device_tests": {
+    "tests": 3,
+    "failures": 0,
+    "duration_seconds": 42.014,
+    "kind": "controlled_synthetic_fixture"
+  },
+  "native_result": {
+    "sample_kind": "controlled_synthetic_fixture",
+    "directory": "/data/user/0/io.github.ninbyo02.lami/files/diagnostics/speech-quality-test-evidence-1796765589502",
+    "legacy_epoch_preserved": true,
+    "word_proof": "verified",
+    "proof_cases": 5,
+    "recheck_result": "verified",
+    "rechecks": 1,
+    "original_fixture_count": 1,
+    "original_uncertain_count": 1,
+    "unseen_native_playback_correct": true,
+    "original_spelling_retained": true,
+    "native_preview_exact_pcm": true
+  },
+  "preserved_real_data": {
+    "fingerprint": "be545a3255bc2d0593dafb96e416afa9a3f8099382cbc25b188022212a201012",
+    "manual_count": 11,
+    "manual_authority_sha": "f8b344fac8a32d35c3a6da479f9652251094ccfb2fdb838ff8d69c079b01d0d4",
+    "study": {
+      "originals": 216,
+      "correct": 70,
+      "errors": 17,
+      "uncertain": 128,
+      "audioErrors": 1,
+      "pairs": 0
+    },
+    "native_test_diagnostic_directory": "speech-quality-test-evidence-1796765589502",
+    "selected_voice": "supertonic3:light5-npu",
+    "installed_apk_sha256": "fe2aaed499e1176f3be81e765f0dd3d7bb124025f7a6d00422e26018aaf8fe58"
+  },
+  "production_observation": {
+    "at": "2026-12-08T21:46:32.627111+00:00",
+    "model_epoch": "be545a3255bc2d0593dafb96e416afa9a3f8099382cbc25b188022212a201012",
+    "last_run": 1796766268729,
+    "running_until": 0,
+    "daily_trials": 224,
+    "completed_actual_playbacks": 220,
+    "original_uncertain": 132,
+    "retained_evidence": 4,
+    "retained_original_pcm": 4,
+    "reasons": {
+      "expected_unknown": 4
+    },
+    "real_playbacks_pending": 52,
+    "last_error_present": false,
+    "job_state": "waiting"
+  },
+  "production_review_count": {
+    "review_words": 3,
+    "retained_evidence": 4
+  },
+  "voice_runtime_unchanged": true,
+  "authoritative_dictionary_unchanged": true,
+  "raw_real_utterances_or_audio_exported": false,
+  "model_weights_updated": false,
+  "real_use_error_reduction_established": false,
+  "limits": [
+    "Historical terminal recordings already deleted cannot be recovered.",
+    "LLM-generated reading candidates and partial phoneme assessments are deferred.",
+    "Paired comparison remains indeterminate where the original NPU path cannot be reproduced."
+  ],
+  "cleanup": {
+    "temporary_state_backup_removed": true,
+    "temporary_test_package_removed": true,
+    "original_test_package_retained": true,
+    "synthetic_diagnostic_directory_removed": true
+  },
+  "artifacts": "artifacts/speech-quality-evidence-20261209"
+}

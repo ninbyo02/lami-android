@@ -40,7 +40,8 @@ internal fun calendarAgendaMessage(agenda: CalendarAgenda): String {
             val time = DateTimeFormatter.ofPattern("HH:mm", Locale.JAPAN)
             val shortDate = DateTimeFormatter.ofPattern("M/d（E）", Locale.JAPAN)
             val label = when {
-                entry.allDay && end.toLocalDate() <= start.toLocalDate().plusDays(1) -> "終日"
+                entry.allDay && end.toLocalDate() <= start.toLocalDate().plusDays(1) ->
+                    if (query.endExclusive == query.start.plusDays(1)) "終日" else "${shortDate.format(start)} 終日"
                 entry.allDay -> "${shortDate.format(start)}〜${shortDate.format(end.minusDays(1))} 終日"
                 query.endExclusive == query.start.plusDays(1) && start.toLocalDate() == query.start && end.toLocalDate() == query.start -> "${time.format(start)}〜${time.format(end)}"
                 else -> "${shortDate.format(start)} ${time.format(start)}〜${shortDate.format(end)} ${time.format(end)}"

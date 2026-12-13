@@ -21,6 +21,9 @@ internal data class SpeechQualityRule(
     val aliases: List<String> = listOf(source), val nativeAliases: List<String> = listOf(baselineNative),
     val active: Boolean = true, val failures: Int = 0,
     val tuning: SpeechQualityProfile? = null, val tuningFailures: Int = 0,
+    val transfer: SpeechQualityTransfer? = null,
+    val reviewConfirmed: Boolean = false, val pendingProof: Boolean = false, val scopeSources: List<String>? = null,
+    val teacherIds: List<String>? = null, val proofSources: List<String>? = null,
 )
 
 @Keep
@@ -36,6 +39,13 @@ internal data class SpeechQualityTask(
     val userBaseline: SpeechQualityProfile? = null,
     val speechSpeed: Float? = null, val voiceSeed: Int? = null,
     val appliedRuleIds: List<String>? = null,
+    val transferRuleId: String? = null,
+    val sampleKind: String? = null,
+    val comparisonProfile: SpeechQualityProfile? = null,
+    val generalizedRuleIds: List<String>? = null,
+    val originalSource: String? = null, val originalContext: String? = null,
+    val evidenceId: String? = null, val evidenceKey: String? = null,
+    val assessmentKey: String? = null, val referenceKana: String? = null,
 )
 
 @Keep
@@ -57,102 +67,12 @@ internal data class SpeechQualityState(
     val userChecks: MutableList<SpeechQualityUserCheck> = mutableListOf(),
     var userAuditRequested: Boolean = false, var userAuditRequestId: String = "",
     var lastUserAuditRequest: String = "", var forceUserAudit: Boolean = false,
+    var study: SpeechQualityStudy = SpeechQualityStudy(),
+    var generationSignature: String = "", var evaluationSignature: String = "", var claimCursor: Int = 0,
+    val evidence: MutableList<SpeechQualityEvidence> = mutableListOf(),
+    val reviewSnoozed: MutableMap<String, Long> = linkedMapOf(),
+    val automaticReadingContexts: MutableMap<String, List<String>> = linkedMapOf(),
 )
-
-internal data class SpeechQualityDecision(val nativeText: String, val steps: Int, val cpu: Boolean, val ids: List<String>,
-    val speed: Float? = null, val seed: Int? = null) {
-    val cacheSuffix: String get() = speechQualityHash(ids.joinToString("|") + nativeText + steps + cpu + speed + seed).take(16)
-}
-
-/** Immutable for one reply. Only an already loaded snapshot is consulted on the speech path. */
-internal class SpeechQualitySnapshot(val fingerprint: String, rules: List<SpeechQualityRule>) {
-    val rules = rules.filter { it.active && it.fingerprint == fingerprint }.toList()
-    private val boundaryWords = this.rules.flatMap { rule ->
-        if (rule.origin == "user") rule.aliases + rule.nativeAliases
-        else if (rule.source.length in 2..24 && LamiUniDicPronunciation.synthesisWordRanges(rule.source)
-                .any { it.first == 0 && it.last == rule.source.lastIndex }) listOf(rule.source)
-        else emptyList()
-    }.filter { it.length in 2..24 }.distinct()
-    private val boundary = ProtectedReadingBoundary(boundaryWords)
-
-    fun splits(text: String, end: Int): Boolean = boundary.splits(text, end)
-
-    fun pendingStart(text: String): Int? = boundaryWords.asSequence().flatMap { word ->
-        (1..minOf(word.length, text.length)).asSequence().mapNotNull { size ->
-            val start = text.length - size
-            start.takeIf { text.regionMatches(start, word, 0, size) }
-        }
-    }.minOrNull()
-
-    fun decision(source: String, baseline: String): SpeechQualityDecision? {
-        if ('`' in source || "://" in source || "www." in source) return null
-        val manual = rules.filter { rule ->
-            val raw = rule.aliases.firstOrNull() ?: rule.source
-            val standalone = raw.length == 1 || raw.any(Char::isDigit)
-            rule.origin == "user" && rule.aliases.any { alias ->
-                if (standalone) label(source) == label(alias) else matches(source, alias).isNotEmpty()
-            }
-        }
-            .sortedByDescending { it.createdAt }
-        if (manual.isNotEmpty()) {
-            data class Span(val start: Int, val end: Int, val replacement: String, val id: String, val profile: SpeechQualityProfile)
-            val spans = mutableListOf<Span>()
-            for (rule in manual) {
-                for (alias in rule.nativeAliases.flatMap { listOf(it, SpeechJapaneseDateTime.nativeClockInput(it)) }
-                    .distinct().filter(String::isNotBlank).sortedByDescending(String::length)) {
-                    for (at in matches(baseline, alias)) {
-                        val end = at + alias.length
-                        if (spans.none { at < it.end && end > it.start })
-                            SpeechQualityUserReadings.profile(rule).let { profile ->
-                                spans += Span(at, end, profile.nativeText, rule.id, profile)
-                            }
-                    }
-                }
-            }
-            if (spans.isNotEmpty()) {
-                val text = buildString {
-                    var cursor = 0
-                    for (span in spans.sortedBy { it.start }) {
-                        append(baseline, cursor, span.start); append(span.replacement); cursor = span.end
-                    }
-                    append(baseline, cursor, baseline.length)
-                }
-                if (text.codePointCount(0, text.length) <= VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS) {
-                    // Independent word settings must not impose contradictory phrase-wide controls.
-                    val speeds = spans.map { it.profile.actualSpeed }.distinct()
-                    val seeds = spans.map { it.profile.actualSeed }.distinct()
-                    return SpeechQualityDecision(text, spans.maxOf { it.profile.steps }, true, spans.map { it.id }.distinct(),
-                        speeds.singleOrNull()?.takeUnless { it == 1f }, seeds.singleOrNull()?.takeUnless { it == 42 })
-                }
-            }
-        }
-        return rules.firstOrNull { it.origin == "auto" && it.source == source && it.baselineNative == baseline }
-            ?.let { SpeechQualityDecision(it.profile.nativeText, it.profile.steps, it.profile.cpu, listOf(it.id), it.profile.speed, it.profile.seed) }
-    }
-
-    companion object {
-        val EMPTY = SpeechQualitySnapshot("", emptyList())
-
-        private fun label(text: String): String = text.trim { it.isWhitespace() || it in "。、，,！!？?（）()「」『』【】" }
-
-        private fun matches(text: String, alias: String): List<Int> {
-            if (alias.isBlank()) return emptyList()
-            // A one-character correction must not change every compound containing it.
-            if (alias.length == 1 && label(text) != alias)
-                return emptyList()
-            val positions = mutableListOf<Int>()
-            var at = text.indexOf(alias)
-            while (at >= 0) {
-                val end = at + alias.length
-                val leftNumber = alias.first().isDigit() && text.getOrNull(at - 1)?.isDigit() == true
-                val rightNumber = alias.last().isDigit() && text.getOrNull(end)?.isDigit() == true
-                if (!leftNumber && !rightNumber) positions += at
-                at = text.indexOf(alias, end)
-            }
-            return positions
-        }
-    }
-}
 
 internal fun speechQualityHash(text: String): String = MessageDigest.getInstance("SHA-256")
     .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -167,9 +87,16 @@ internal object SpeechQualityReading {
     /** Unknown names and number readings cannot be inferred safely from ASR's written result. */
     fun reading(text: String, strict: Boolean = true): String? {
         if (!eligible(text)) return null
-        val words = JapaneseMorphology.tokenize(Normalizer.normalize(text, Normalizer.Form.NFC))
+        val normalized = Normalizer.normalize(text, Normalizer.Form.NFC)
+        // Use the contextual reading for the source reference. A written ASR
+        // transcript cannot establish which reading was actually pronounced.
+        return withContextualReadings(normalized, strict) { readPlain(it, strict) }
+            ?.let(::canonical)?.takeIf(String::isNotEmpty)
+    }
+
+    private fun readPlain(text: String, strict: Boolean): String? {
         val result = StringBuilder()
-        for (word in words) {
+        for (word in JapaneseMorphology.tokenize(text)) {
             if (word.surface.none(::japanese) && 'ー' !in word.surface) continue
             if (word.partOfSpeechLevel2 == "数" || strict && word.partOfSpeechLevel2 == "固有名詞") return null
             val value = word.pronunciation.takeUnless { it.isNullOrBlank() || it == "*" }
@@ -178,15 +105,33 @@ internal object SpeechQualityReading {
                 result.append(word.surface)
             else return null
         }
-        return canonical(result.toString()).takeIf(String::isNotEmpty)
+        return result.toString()
     }
 
-    fun kana(text: String): String? {
+    fun kana(text: String): String? = kana(text, useContext = true)
+
+    fun kana(text: String, useContext: Boolean): String? {
         if (!eligible(text)) return null
-        return JapaneseMorphology.tokenize(text).joinToString("") { word ->
-            if (word.surface.none(::japanese) && 'ー' !in word.surface) word.surface
-            else word.reading.takeUnless { it.isNullOrBlank() || it == "*" } ?: word.surface
-        }.takeIf { value -> value.none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } }
+        return withContextualReadings(text, useContext) { plain ->
+            JapaneseMorphology.tokenize(plain).joinToString("") { word ->
+                if (word.surface.none(::japanese) && 'ー' !in word.surface) word.surface
+                else word.reading.takeUnless { it.isNullOrBlank() || it == "*" } ?: word.surface
+            }.takeIf { value -> value.none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } }
+        }
+    }
+
+    private fun withContextualReadings(text: String, useContext: Boolean, readPlain: (String) -> String?): String? {
+        val readings = if (useContext) LamiContextualPronunciation.scan(text).readings else emptyList()
+        if (readings.isEmpty()) return readPlain(text)
+        return buildString {
+            var start = 0
+            for (reading in readings) {
+                if (start < reading.word.first) append(readPlain(text.substring(start, reading.word.first)) ?: return null)
+                append(reading.kana)
+                start = reading.word.last + 1
+            }
+            if (start < text.length) append(readPlain(text.substring(start)) ?: return null)
+        }
     }
 
     fun hiragana(text: String): String = text.map { if (it in 'ァ'..'ヶ') (it.code - 0x60).toChar() else it }.joinToString("")
@@ -204,16 +149,18 @@ internal object SpeechQualityReading {
             in "オコゴソゾトドノホボポモヨロヲォョ" -> "オ"
             else -> null
         } }
-        for (char in katakana) {
-            if (char in "ァィゥェォャュョヮ" && morae.isNotEmpty()) {
+        val smallKana = "ァィゥェォャュョヮ"
+        for ((index, char) in katakana.withIndex()) {
+            if (char in smallKana && morae.isNotEmpty()) {
                 morae[morae.lastIndex] += char
             } else if (char == 'ー') {
                 vowel(morae.lastOrNull().orEmpty())?.let(morae::add)
             } else if (char in 'ァ'..'ヶ') {
                 val before = vowel(morae.lastOrNull().orEmpty())
+                val joinsSmallKana = katakana.getOrNull(index + 1)?.let { it in smallKana } == true
                 morae += when {
-                    char == 'ウ' && before == "オ" -> "オ"
-                    char == 'イ' && before == "エ" -> "エ"
+                    char == 'ウ' && before == "オ" && !joinsSmallKana -> "オ"
+                    char == 'イ' && before == "エ" && !joinsSmallKana -> "エ"
                     else -> char.toString()
                 }
             }
@@ -313,7 +260,7 @@ internal object SpeechQualityPolicy {
     const val RETENTION_MS = 3 * 24 * 60 * 60 * 1000L
 
     fun candidates(task: SpeechQualityTask): List<SpeechQualityProfile> {
-        val kana = SpeechQualityReading.kana(task.source)
+        val kana = task.referenceKana ?: SpeechQualityReading.kana(task.source)
         val forms = listOfNotNull(task.nativeText, kana?.let(SpeechQualityReading::hiragana), kana)
             .distinct().filter { SpeechQualityReading.eligible(it) &&
                 it.codePointCount(0, it.length) <= VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS }

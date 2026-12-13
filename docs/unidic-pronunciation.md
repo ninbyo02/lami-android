@@ -1,11 +1,12 @@
-# UniDic由来の読み補正
+# 日本語の読み補正
 
-Supertonicの合成入力に、UniDic Kana Accent 2.1.2由来の発音データを使用する。形態素の境界は既存のKuromoji IPADICで求め、読みが一意な表記だけを置き換える。全文のUniDic形態素解析器を追加する実装ではない。
+Supertonicの合成入力に、UniDic Kana Accent 2.1.2と現代書き言葉UniDic 2025.12の発音データを使用する。既存のKuromoji IPADICで形態素の境界を求め、読みが一意な表記を置き換える。住所、地名、固有名詞、新語の読みは、SupertonicとAndroid標準TTSの両方で端末内の辞書から参照する。
 
 ## データと変換
 
 - 元データはKuromoji 0.9.0のUniDic Kana Accent辞書。版・取得URL・SHA-256を `app/src/main/resources/lami/tts/unidic/ja-pronunciation.bin.json` に記録する。
 - 全756,463レコードから、読みが一意な327,819表記を収録する。圧縮3,459,070バイト、展開16,496,529バイト。辞書全体を文字列オブジェクトへ展開せず、UTF-8の索引を二分探索する。
+- 現代書き言葉UniDicから、従来の索引にない動詞・形容詞の活用形43,167件を補う。「取仕切る」は「とりしきる」と読む。従来と同じ形態素境界と品詞の条件で補正する。元データとハッシュは `ja-cwj-202512.bin.json` に記録する。[現代書き言葉UniDicの配布と利用条件](https://clrd.ninjal.ac.jp/unidic/download.html)
 - 発音形に長音記号がある場合は仮名形と照合する。例えば `テーネー` をそのまま渡さず `ていねい`、`キョーユー` は `きょうゆう` とする。これは音素入力ではなく文字入力を受けるモデルに合わせる処理。
 - 動詞・形容詞は実際の活用表記を参照する。辞書形への置き換えはしない。例：`読みました` → `よみました`、`暖かい` → `あたたかい`。
 - 名詞などの内容語は漢字の文脈を保つ。隣接する内容語を仮名へ連続変換すると、声域の上昇や音の重複が実機で見つかったため。例えば `詳しい説明` は `くわしい説明` とし、名詞まで一律に仮名化しない。
@@ -40,15 +41,58 @@ Supertonicの合成入力に、UniDic Kana Accent 2.1.2由来の発音データ�
 
 起動時の事前生成中に発話要求が届いた場合は、実行中のネイティブ合成が終わったところで残りの任意の事前生成を譲る。準備済みのモデルとキャッシュは保持し、発話後のアイドル時に残りを再開する。モデル初期化や実行中の合成自体を途中終了する方式ではない。
 
+## JIS X 0213と住所・地名・固有名詞
+
+推論回答を読み上げる際に、JIS X 0213:2004のUnicode表現に合わせて半角カナと濁点・半濁点を整形する。`か゚` や `ㇷ゚` の結合列を合成句の途中で分割せず、`髙`、`𠮷`、`﨑`、`𠮟` は合成直前に同じ読みの字体へ置き換える。
+
+日本郵便の全国版UTF-8郵便番号データから、都道府県・市区町村・町域と読み仮名を抽出し、アプリ内の圧縮辞書に収録する。東京の「日本橋」は「にほんばし」、大阪の「日本橋」は「にっぽんばし」のように、住所中の行政区分で読み分ける。町域単独では読みが一意で、地名と判断できる語境界や文脈がある場合に適用する。郵便番号だけを示す案内行や、町域欄のビル・番地の注記は辞書から除く。データが提供するのは読み仮名で、アクセントは各合成エンジンが決める。[日本郵便のデータ仕様](https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html) [JIS X 0213:2004のUnicode対応表](https://x0213.org/codetable/)
+
+Supertonicでは先頭の都道府県をカタカナにして語頭の音を保ち、地名の周囲の漢字表記で語の区切りを伝える。Light5の生成音声を比較した「喜連瓜破駅」「四万十川」「安達太良山」には、語頭と後続語が聞き取りやすかった仮名表記を使う。Android標準TTSには地名の読みをひらがなで渡す。
+
+- アドレス・ベース・レジストリで施行日と廃止日を確認し、自治法で確認された小字を、市区町村や町域を伴う住所の読みとして収録する。「青森市大字浅虫字内野」と「青森市浅虫内野」のような表記に対応する。市区町村・町域の一致する読みは日本郵便を優先する。[町字マスター](https://dataset.address-br.digital.go.jp/) [公共データ利用規約](https://www.digital.go.jp/policies/base_registry_address_tos)
+- Wikidataの駅名と仮名表記から「放出駅」「喜連瓜破駅」などを補う。同名の駅で読みが違う場合は都道府県で絞る。「東京都の日本橋駅」と「大阪府の日本橋駅」で読み分ける。[Wikidataの構造化データのライセンス](https://www.wikidata.org/wiki/Wikidata:Licensing)
+- 国土地理院の「地名集日本」から「安達太良山」「四万十川」などの自然地名を取り込む。2026年3月24日の訂正を照合し、山・川などの名称や文脈に合う場合に適用する。[地名集日本](https://www.gsi.go.jp/kihonjohochousa/gazetteer.html)
+- SudachiDict Fullの追加語彙から新語と固有名詞の読みを抽出する。引用された「親ガチャ」、用語として示された「再エネ」、社名や人名として示された表記に適用する。[SudachiDict Full](https://github.com/WorksApplications/SudachiDict/tree/v20261015)
+- JMnedictからフルネーム、姓・名、会社・団体、作品、製品などの読みを参照する。「月見里さん」は「やまなしさん」と読む。「四月一日さん」の姓は「わたぬき」とし、日付の「四月一日」は日付の処理に渡す。候補の読みが競合する場合は補正を保留する。JMnedict由来の索引 `ja-jmnedict.bin.gz` は独立したCC BY-SA 4.0データとして収録し、アプリの通知画面に出典とライセンスを記載する。[EDRDGの利用条件](https://www.edrdg.org/edrdg/newlic.html) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.ja)
+
+地名と固有名詞の索引はオフラインで使う。表記と読みの共通接頭部を16件ずつまとめたバイナリを保持し、TTSワーカーで初期化する。ストリーミングと合成句の分割では、地名や敬称・引用符の途中に境界が来ないようにする。各索引と同じディレクトリの `.bin.json` に、取得元、日付、件数、SHA-256を記録している。
+
+「舞台の上手・下手」「お茶と最中」などは、同じ句の周辺語と助詞から意味を絞れる場合に、読み上げ用の表記へ変換する。食材としての「生物」、人の気配を表す「人気」、文章の「一行」も対象にする。近くに判断材料がない表記は合成エンジンに渡す。語と判断材料を同じストリーミング片に保ち、コード・URL内は元の表記を保持する。[舞台の上手・下手](https://www2.ntj.jac.go.jp/dglib/contents/learn/edc26/butai/butai1.html) [最中の語義と読み](https://kotobank.jp/word/%E6%9C%80%E4%B8%AD-142594)
+
+辞書を更新する場合は、各メタデータの取得元から資料を取得する。駅名と都道府県は `ja-address-reading.bin.json` のクエリを使ってSPARQL結果をXMLで保存する。都道府県のクエリの `VALUES` には、同じ駅名に異なる読みがある行のWikidata項目IDを渡す。地名集日本の抽出には `pdftotext` が必要。
+
+```sh
+pronunciation_work=/path/to/pronunciation-sources
+pronunciation_resources=app/src/main/resources/lami/tts
+python3 scripts/voice/build_japanese_geography.py \
+  --postal "$pronunciation_work/utf_ken_all.zip" --postal-date 2026-11-30 \
+  --abr "$pronunciation_work/mt_town_fullset_all.csv.zip" \
+  --stations "$pronunciation_work/wikidata-stations.srx" \
+  --station-prefectures "$pronunciation_work/wikidata-station-prefectures.srx" \
+  --gazetteer "$pronunciation_work/000238259.pdf" --errata "$pronunciation_work/000240221.pdf" \
+  --retrieved 2026-12-13 "$pronunciation_resources/postal/ja-address-reading.bin.gz"
+python3 scripts/voice/build_unidic_cwj_pronunciation.py "$pronunciation_work/unidic-cwj-202512.zip" \
+  "$pronunciation_resources/unidic/ja-pronunciation.bin.gz" "$pronunciation_resources/unidic/ja-cwj-202512.bin.gz"
+python3 scripts/voice/build_japanese_names.py \
+  --sudachi "$pronunciation_work/notcore_lex.zip" --sudachi-date 2026-10-15 \
+  --jmnedict "$pronunciation_work/JMnedict.xml.gz" --jmnedict-date 2026-12-12 "$pronunciation_resources/names"
+```
+
 ## 端末内での継続検査と補正
 
 Supertonic 3 Light5の通常再生から、再生完了・バッファ枯渇なしの発話区間を先頭から最後まで全件記録する。3件のランダム抽出・同じ語句の間引き・40文字/5秒による除外は行わない。合成側の既存の分割（最大80コードポイント）をそのまま使い、長い返答も全区間を検査待ちにする。検査器は512文字までの読みを照合し、実音声は1区間60秒まで扱える。停止・キャンセル・再生未完了の音声は学習に使わない。各区間を低優先度の記録専用ワーカーへ渡し、記録待ちで保持するPCM参照を合計200万フレーム（約8MB）以内に抑えて順次書き出す。保存中の区間は未確定として検査対象から隔離し、実AudioTrackの再生完了後にまとめて確定する。中断時・次のプロセス起動時は未確定分を除外する。PCMをコピー・保存する処理はIOワーカーへ送り、LLM出力や画面表示の経路で認識・合成・ファイルアクセスをしない。会話ごとの不変スナップショットを使い、補正の変更は次の返答から反映する。
 
-検査は別プロセス `:speech_quality` のJobSchedulerで実行する。通常は充電中・端末待機中・バッテリーとストレージに余裕があるときだけ、15分以上の間隔で最大12試行・開始から約60秒の範囲を目安に処理する。同期ネイティブ処理1件を途中で分割しないため、60秒は厳密な実行期限ではない。自動実行は1日512回の検査試行まで。会話・音声入力・音声再生が始まればジョブをキャンセルし、ネイティブ処理中も検査プロセスだけを終了できる。CPU1スレッド、バックグラウンド優先度を使い、発熱・省電力・メモリー不足時は保留する。
+記録対象の再生では、発話末尾までの完了確認中にミキサーが空にならないよう、末尾だけ50msの無音を供給する。再生完了の目標位置と保存するPCMは元の発話のままにし、実際の途中のバッファ枯渇は引き続き記録から除外する。
+
+検査は別プロセス `:speech_quality` のJobSchedulerで実行する。通常は充電中・LAMI非使用中・バッテリーとストレージに余裕があるときだけ、15分以上の間隔で最大12試行・開始から約60秒の範囲を目安に処理する。充電中の画面常時点灯でも検査を予約できるよう、Android全体のdevice-idle条件は要求しない。古いdevice-idle付きの予約は次の予約時に置き換える。同期ネイティブ処理1件を途中で分割しないため、60秒は厳密な実行期限ではない。自動実行は1日512回の検査試行まで。会話・音声入力・音声再生が始まればジョブをキャンセルし、ネイティブ処理中も検査プロセスだけを終了できる。CPU1スレッド、バックグラウンド優先度を使い、発熱・省電力・メモリー不足時は保留する。
 
 保存した音声と、過去の発音指摘・一般文からなる222文のコーパスを同じ通常用の整形処理で区切って巡回する。音声認識は同梱のsherpa-onnx / 日本語ReazonSpeech Zipformer int8モデルをファイル入力で実行する。マイクは開かず、音声を外へ送らない。検査プロセスにはINTERNET権限を与えない。モデルファイルは合計169,180,699バイトで、初回検査時に端末内へ検証付きで展開する。出典・サイズ・SHA-256は `assets/speech_quality/asr/manifest.json` に記録し、Apache 2.0のライセンスとモデルカードを同梱する。ビルド時は `scripts/prepare_speech_quality_assets.py` が固定ハッシュを確認し、無視対象の `artifacts/speech-quality-asr` から生成アセットへ配置する。初回のオンラインビルドだけ配布アーカイブを取得し、キャッシュ準備後は `--offline` で再ビルドできる。大きなONNXファイルをGitへ追加する必要はない。
 
 照合は既存の辞書から得た読みを拍単位で比較し、漢字表記の違いだけで読み間違いと判断しない。濁音、拗音、促音、長音、`憂鬱` の追加の「う」は区別する。固有名詞・数値・未知の漢字など、正解を安全に決められない句は自動変更しない。候補は元表記・ひらがな・カタカナと5/7ステップのCPU合成に限定する。3種類の入力形で読みが一致し、無音・飽和・音程・実効話速・音量・生成時間の条件を通った場合だけ、元の発話句と合成入力に限定した補正を保存する。話者データや全体の話速・ゲイン・ピッチは変更しない。認識だけでアクセントの自然さを保証するものではない。検査用の音程推定は[YINの累積平均正規化差分](https://www.ee.columbia.edu/~dpwe/e6820/papers/deChevK02-yin.pdf)を用い、自己相関の最大ピークを選ぶ方式で見つかった倍周期への誤推定を抑える。確信できる有声音のフレームが不足する候補は自動適用しない。音声再生の波形自体を変更する処理ではない。
+
+通常発話の一致判定と自動補正候補にも、文字起こしとは独立した音素検査を使う。文字起こしが文脈から欠けた音を補っても、そのまま一致・採用にしない。音素認識の平均確信度0.70・最小確信度0.20を満たすことを先に確認し、低確信度の不一致、16秒を超える音声、音素変換の未対応などは保留する。音素は一致するのに文字起こしの読みが違う場合も、補正を変更・取り消ししない。自動候補は3種類すべてで両方の読みと既存の波形条件を満たした場合だけ採用する。
+
+候補の通常表記・句点付き・括弧付きは、それぞれ同じ句読点・括弧条件の元音声と比較する。括弧付き候補だけを括弧なしの元音声と比べて自然な抑揚を不良扱いしない。声の高さ・時間・音量の比の数値基準は維持し、同じ条件内で変化が大きい候補は採用しない。
 
 私有領域 `noBackupFilesDir/speech_quality` に検査待ち最大8,192区間・音声最大128MB・3日、補正最大128件・イベント最大64件を保持する。検査待ちの文章は期限で削除せず、古い音声や容量を超えた音声だけを削除して再合成待ちに切り替える。原音声を確認した一致と、再合成音声だけの一致を別々に数え、原音声の未保存・全記録の失敗も設定画面へ表示する。上限到達時は既存の未検査区間を追い出さず、追加できなかった件数を明示する。再試行は末尾へ回し、一つの語が残りの検査を妨げないようにする。ファイルロックは読み書き時だけ取得し、合成・認識中は保持しない。原文・音声を含む検査情報は端末内にとどめ、自動バックアップから除外する。自動補正は音声モデル・フロントエンド・認識器の指紋に紐づけ、変更後は再検査する。旧モデルの実音声は読み照合を続けるが、そこから現在の補正を自動変更しない。補正済み音声で既知の読みの不一致が2回確認された場合は自動で戻す。不明な認識結果は取り消しの根拠にしない。
 
@@ -76,6 +120,14 @@ python3 scripts/voice/build_unidic_pronunciation.py \
 
 ## 検証
 
+読み、拍数、アクセント型の参照には `compare_open_jtalk.py` を使う。`JapaneseTtsSweepInstrumentedTest` を `ttsSweep=true`、`ttsSweepPlanOnly=true`、`ttsSweepBackend=cpu` で実行した `report.json` を入力にすると、原文とLAMIの合成入力を比較できる。`id`、`source`、`lami_native` 列を持つUTF-8のTSVも受け付ける。助数詞、日付、地名、人名の差分をJSONで出力する。出力のアクセント型と拍数はOpen JTalkによる参照値。[pyopenjtalk-plus](https://github.com/tsukumijima/pyopenjtalk-plus)
+
+```sh
+python3 -m venv /path/to/open-jtalk-env
+/path/to/open-jtalk-env/bin/pip install 'pyopenjtalk-plus==0.4.1.post10'
+/path/to/open-jtalk-env/bin/python scripts/voice/compare_open_jtalk.py /path/to/report.json
+```
+
 JVMテストは活用形、曖昧語、保護表記、単独ラベル、合成長の上限、ストリーミング境界を検査する。実機では `UniDicPronunciationInstrumentedTest` で準備時間とJavaヒープを測定する。`JapaneseTtsSweepInstrumentedTest` の `ttsSweepCasesAsset=tts/unidic-cases.tsv` で一般48例を保存する。21語174例（従来の133例に、よろしければ・描写・足立区・17日・00分の各8配置と応答文1例を追加）をCPU・NPUで検査できる。JVMの分割検査は441種類の語の隣接、文中の開始位置、入力の分割幅も変える。連続発話と通常Homeのストリーミングも別に検査する。認識器の漢字選択や音量によって照合結果が揺れるため、発音の自然さは認識成功数だけで判断しない。
 
 `tts/gloom-context-cases.tsv` は「憂鬱について」の説明・依頼・疑問・前置き・繰り返しを含む6文を追加検査する。`JapaneseFileRecognitionInstrumentedTest` は保存済みPCMを端末のオンデバイス日本語認識へ渡す明示的な診断で、マイクのUID AppOpが拒否状態であることを検査開始時に要求する。単語ヒントは与えず、各発話句の全音素を照合する。短い単語は同一の汎用前後音声に原音を保持して挟み、科学・空欄・無音を対照にする。前後音声・認識用の無音はアプリの発話には加えない。連続文章は原PCMと各発話句の完全一致・再生フレーム数・バッファ枯渇を別に検査し、全文認識器の文脈による誤変換を発音欠落と混同しない。
@@ -85,3 +137,5 @@ JVMテストは活用形、曖昧語、保護表記、単独ラベル、合成�
 音声認識の音素照合は読み落とし検出の補助であり、アクセントや声の自然さの判定には比較試聴を用いる。
 
 出典：[UniDic公式配布](https://clrd.ninjal.ac.jp/unidic/download.html)、[利用条件](https://clrd.ninjal.ac.jp/unidic/commerce_use.html)、[Kuromoji](https://github.com/atilika/kuromoji)。
+
+NX733Jでの継続改善経路の実測と対照試験は [端末内の読み改善検証](ondevice-pronunciation-continuous-validation.md) に記録する。

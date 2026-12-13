@@ -9,7 +9,7 @@ internal object LamiSupertonicJapaneseText {
     private const val SIGN = "[+＋−－-]"
     private const val WHOLE = "(?:$DIGIT{1,3}(?:[,，]$DIGIT{3})+|$DIGIT+)"
 
-    private val protectedSpans = Regex("(`{1,3})[\\s\\S]*?\\1|(?:[a-z][a-z0-9+.-]*://|mailto:|tel:|www\\.)[^\\s`、。！？「」『』]+", RegexOption.IGNORE_CASE)
+    private val protectedSpans = speechLiteralSpans
     private val quantity = Regex("$START($SIGN?)(?=$DIGIT|[.．]$DIGIT)($WHOLE)?(?:[.．]($DIGIT+))?[ \\t　]*([VＶAＡWＷ](?![型形版])|[%％](?![ \\t]*[$ALNUM])|メートル|℃|°[ \\t]*[CcＣｃ])$END")
     private val digits = listOf("ゼロ", "イチ", "ニ", "サン", "ヨン", "ゴ", "ロク", "ナナ", "ハチ", "キュウ")
     private val counterSpellings = listOf("17日", "１７日", "1７日", "１7日",
@@ -109,8 +109,18 @@ internal object LamiSupertonicJapaneseText {
         if (text.trim() in listOf("こんにちは！", "こんにちは!")) return "こんにちは。"
         val label = text.trim { it.isWhitespace() || it in "（()）「」『』【】［］[]。.!！?？" }
         if (label == "雑談") return "雑談。"
+        val standardized = JisX0213SpeechText.normalize(text, forSynthesis = true)
+        // A script change makes the prefecture audible at the start of a long
+        // address without inserting a pause or changing its postal reading.
+        val placeNames = LamiPostalPronunciation.renderIfPrepared(standardized,
+            VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS, forSupertonic = true)
+        val contextual = LamiContextualPronunciation.render(placeNames, VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS)
+        // Keep the kanji surrounding corrected names and allow the new, exact
+        // predicate forms to take effect elsewhere in the same phrase.
+        val pronunciation = if (placeNames == standardized) LamiUniDicPronunciation.render(contextual)
+            else LamiUniDicPronunciation.renderContemporary(contextual)
         val spoken = SpeechJapaneseDateTime.nativeClockInput(SpeechJapaneseDateTime.nativeCalendarInput(
-            nativeComparedReadings(LamiUniDicPronunciation.render(text))))
+            nativeComparedReadings(pronunciation)))
         // The native normalizer otherwise inserts an ASCII period. Japanese
         // noun labels need their native ending, while compared labels retain
         // their individually measured shapes and synthesis settings.
@@ -155,19 +165,32 @@ internal object LamiSupertonicJapaneseText {
     internal fun prefersCpuDiction(text: String): Boolean = text == "丁寧" || text == "丁寧。" ||
         text.trim { it.isWhitespace() || it in "（()）「」『』【】［］[]。.!！?？" } == "あだちく"
 
-    fun split(text: String): List<String> = ChatReplyPacing.splitLayout(normalize(text)) { line ->
-        val learned = SpeechQualityCapture.current()?.snapshot ?: SpeechQualityRuntime.currentSnapshot
-        val words = if (line.codePointCount(0, line.length) > VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS)
-            LamiUniDicPronunciation.synthesisWordRanges(line) else emptyList()
-        val dates = SpeechJapaneseDateTime.spokenTokenRanges(line)
-        VoiceAuditionTextChunks.split(line) { source, end ->
-            !normalizedBoundary.splits(source, end) && !LamiJapaneseLoanwords.splits(source, end) && !learned.splits(source, end) &&
-                words.none { end > it.first && end <= it.last } && dates.none { end > it.first && end <= it.last }
+    fun split(text: String): List<String> = split(text, null)
+
+    fun split(text: String, onSentenceEnd: ((phraseIndex: Int) -> Unit)?): List<String> =
+        ChatReplyPacing.splitLayout(normalize(text)) { line ->
+            val learned = SpeechQualityCapture.current()?.snapshot ?: SpeechQualityRuntime.currentSnapshot
+            val words = if (line.codePointCount(0, line.length) > VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS)
+                LamiUniDicPronunciation.synthesisWordRanges(line) else emptyList()
+            val dates = SpeechJapaneseDateTime.spokenTokenRanges(line)
+            val places = LamiPostalPronunciation.scanIfPrepared(line).places
+            val contextual = LamiContextualPronunciation.scan(line).readings
+            val literals = speechLiteralSpans.findAll(line).map { it.range }
+                .filter { line.codePointCount(it.first, it.last + 1) <= VoiceAuditionTextChunks.MAX_PIECE_CODE_POINTS }.toList()
+            VoiceAuditionTextChunks.split(line, places, contextual) { source, end ->
+                !normalizedBoundary.splits(source, end) && !LamiJapaneseLoanwords.splits(source, end) && !learned.splits(source, end) &&
+                    words.none { end > it.first && end <= it.last } && dates.none { end > it.first && end <= it.last } &&
+                    literals.none { end > it.first && end <= it.last }
+            }
+                .flatMap(ChatReplyPacing::splitExampleOpening)
+                .flatMap(ChatReplyPacing::splitCommaPauses)
+        }.mapIndexed { index, phrase ->
+            // Keep the source boundary even when a compared reading removes the punctuation.
+            if (onSentenceEnd != null && !ChatReplyPacing.isExampleLabel(phrase) && ChatReplyPacing.endsSentence(phrase)) {
+                onSentenceEnd(index)
+            }
+            prepareStandaloneReading(phrase)
         }
-            .flatMap(ChatReplyPacing::splitExampleOpening)
-            .flatMap(ChatReplyPacing::splitCommaPauses)
-            .map(::prepareStandaloneReading)
-    }
 
     /** Use the individually compared punctuation for short Japanese labels. */
     private fun prepareStandaloneReading(phrase: String): String {
@@ -198,7 +221,7 @@ internal object LamiSupertonicJapaneseText {
     }
 
     private fun normalizeProse(text: String): String {
-        val dated = SpeechJapaneseDateTime.render(text)
+        val dated = SpeechJapaneseDateTime.render(JisX0213SpeechText.normalize(text))
         val quantities = quantity.replace(dated) { match ->
             val (_, sign, whole, fraction, unit) = match.groupValues
             val amount = whole.ifEmpty { "0" }.filter { it != ',' && it != '，' }.map { it.digitToInt().digitToChar() }
@@ -234,7 +257,11 @@ internal object LamiSupertonicJapaneseText {
         // clear aside reading; ordinary connected mail phrases keep メール.
         val mail = mailAside.replace(search) { "${it.groupValues[1]}めえる" }
         val writing = writingLabel.replace(mail, WRITING_READING)
-        return LamiJapaneseLoanwords.render(readingWords.replace(writing) { readings.getValue(it.value) })
+        val addresses = if ("足立区" in writing) LamiPostalPronunciation.scanIfPrepared(writing).places else emptyList()
+        return LamiJapaneseLoanwords.render(readingWords.replace(writing) { word ->
+            if (addresses.any { it.start <= word.range.first && it.end > word.range.last + 1 }) word.value
+            else readings.getValue(word.value)
+        })
     }
 
     private fun kanjiNumber(number: Long): String {

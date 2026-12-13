@@ -39,6 +39,15 @@ class AndroidTtsControllerTest {
     }
 
     @Test
+    fun `passes the contextual postal reading to Android speech synthesis`() {
+        LamiPostalPronunciation.prepare()
+        initialize()
+        controller.speak("大阪市浪速区日本橋です。")
+        drainMain()
+        assertEquals("おおさかしなにわくにっぽんばしです。", engine.lastSpokenText)
+    }
+
+    @Test
     fun `next sentence reaches native TTS before current sentence finishes`() {
         initialize()
         controller.speakQueued("最初です。")

@@ -51,23 +51,30 @@ class LamiAvatarLatencyTest {
     fun eachProviderMeasuresItsOwnModelEndpointWithItsOwnCredentials() = runBlocking {
         for (provider in RemoteProvider.entries) {
             LatencyServer().use { server ->
-                val settings = StrataConnectionSettings(server.origin, "strata-fixture-key")
+                val settings = when (provider) {
+                    RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX ->
+                        StrataConnectionSettings(server.origin, "native-fixture-key", exactApiPath = true)
+                    else -> StrataConnectionSettings(server.origin, "strata-fixture-key")
+                }
                 val latency = measureConnectionLatency(server.origin, provider, settings)
                 assertNotNull(provider.displayName, latency)
                 assertTrue(latency!! >= 0)
                 val request = server.nextRequest()
                 val path = when (provider) {
-                    RemoteProvider.OLLAMA -> "/api/tags"
+                    RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX -> "/api/tags"
                     RemoteProvider.LEMONADE -> "/api/v1/models"
                     else -> "/v1/models"
                 }
-                assertEquals("GET $path HTTP/1.1", request.line)
+                assertEquals(provider.displayName, "GET $path HTTP/1.1", request.line)
                 assertEquals("application/json", request.headers["accept"])
-                assertEquals(when (provider) {
-                    RemoteProvider.STRATA, RemoteProvider.CODEX -> "Bearer strata-fixture-key"
+                val authorization = when (provider) {
+                    RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX -> "Bearer native-fixture-key"
+                    RemoteProvider.STRATA, RemoteProvider.CODEX, RemoteProvider.OPENAI_COMPATIBLE, RemoteProvider.YASAKANI ->
+                        "Bearer strata-fixture-key"
                     RemoteProvider.LEMONADE -> "Bearer lemonade"
-                    else -> null
-                }, request.headers["authorization"])
+                    RemoteProvider.LM_STUDIO, RemoteProvider.VLLM -> null
+                }
+                assertEquals(provider.displayName, authorization, request.headers["authorization"])
                 assertEquals(1, server.requests.get())
             }
         }

@@ -15,6 +15,23 @@ class InferenceStatsFormatterTest {
     }
 
     @Test
+    fun `code point speed retains its own unit in the chat summary`() {
+        val stats = InferenceStats(tokenCountMode = "estimated_code_points", tokensPerSecond = 23.0)
+
+        assertEquals("⚡23.0 chars/s", buildInferenceSummary(stats))
+    }
+
+    @Test
+    fun `the live and completed assistant summaries use the same speed units and total elapsed time`() {
+        assertEquals("⚡24.0 token/s · Elapsed 5.2s · First text 1.2s", buildLiveInferenceSummary(5200, 1200, 24.0, 60.0))
+        assertEquals("⚡24.0 token/s · Total 6.2s", buildInferenceSummary(InferenceStats(
+            tokensPerSecond = 24.0, charsPerSecond = 60.0, totalDurationMs = 6200, generationTimeMs = 5000,
+        )))
+        assertEquals("⚡60.0 chars/s · Elapsed 5.2s", buildLiveInferenceSummary(5200, null, null, 60.0))
+        assertEquals("⚡60.0 chars/s · Total 6.2s", buildInferenceSummary(InferenceStats(charsPerSecond = 60.0, totalDurationMs = 6200)))
+    }
+
+    @Test
     fun `formatTokenPerSec uses output tokens with evalDurationNs`() {
         val stats = InferenceStats(outputTokens = 62, evalDurationNs = 5_000_000_000)
 
@@ -39,7 +56,7 @@ class InferenceStatsFormatterTest {
     fun `buildInferenceSummary keeps generation time fallback`() {
         val stats = InferenceStats(outputTokens = 62, generationTimeMs = 3_200)
 
-        assertEquals("3.2s", buildInferenceSummary(stats))
+        assertEquals("Total 3.2s", buildInferenceSummary(stats))
     }
 
     @Test

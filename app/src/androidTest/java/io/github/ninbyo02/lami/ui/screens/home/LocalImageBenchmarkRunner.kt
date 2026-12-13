@@ -34,5 +34,5 @@ internal suspend fun runLocalImageConversation(
             appendTrace = appendTrace)
         onPartial(response.toString())
     }
-    return LocalImageBenchmarkResult(result.first)
+    return LocalImageBenchmarkResult(result.text)
 }

@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-09",
+  "status": "implemented_verified_on_current_installed_app",
+  "changes": [
+    "target_word_colored_and_bold_in_context",
+    "target_word_named_in_heading_and_input_label",
+    "instruction_to_enter_only_target_reading"
+  ],
+  "host_compile": "passed",
+  "android_test_apk_build": "passed",
+  "device": "NX733J / API 36",
+  "device_ui_tests": {
+    "tests": 4,
+    "failures": 0,
+    "themes": [
+      {
+        "theme": "light",
+        "tests": 2,
+        "seconds": 2.056
+      },
+      {
+        "theme": "dark",
+        "tests": 2,
+        "seconds": 2.412
+      }
+    ],
+    "sample_kind": "controlled_synthetic_ui_fixture",
+    "images": [
+      "artifacts/speech-quality-review-highlight-20261209/previews/identifier-dark.png",
+      "artifacts/speech-quality-review-highlight-20261209/previews/identifier-light.png",
+      "artifacts/speech-quality-review-highlight-20261209/previews/kanji-dark.png",
+      "artifacts/speech-quality-review-highlight-20261209/previews/kanji-light.png"
+    ]
+  },
+  "present_on_device": true,
+  "main_apk_install_performed": false,
+  "tested_installed_apk_sha256": "2787c602d14eaa37f0e397b44ef620c68602972f12c01fa9bd39e70595d4b91b",
+  "main_apk_reason": "The already installed app contained the change; its UI was verified without replacing other updates.",
+  "preserved_data": {
+    "fingerprint": "be545a3255bc2d0593dafb96e416afa9a3f8099382cbc25b188022212a201012",
+    "generation_signature": "7815ae57813854676cb206b644aaed73102615ef23a15e1bfea63a46f36fe305",
+    "manual_count": 11,
+    "manual_authority_sha": "58a88090026a1d5a7f83f8151bccc0009abcd27ee4df9f6f2a5622ea72e371ce",
+    "study": {
+      "originals": 234,
+      "correct": 76,
+      "errors": 18,
+      "uncertain": 139,
+      "audioErrors": 1,
+      "pairs": 0
+    }
+  },
+  "supported_voice_after_restore": true,
+  "raw_real_utterances_or_audio_exported": false,
+  "model_weights_updated": false,
+  "cli_preview": {
+    "listing_succeeded": true,
+    "rendering": "unresponsive; stopped this task renderer",
+    "verification_fallback": "actual device with synthetic fixture"
+  },
+  "cleanup": {
+    "synthetic_diagnostic_directory_removed": true,
+    "temporary_test_package_removed": true,
+    "normal_test_package_retained": true,
+    "normal_app_restarted_after_instrumentation": true,
+    "original_foreground_app_restored": false,
+    "main_apk_install_performed": false
+  },
+  "artifacts": "artifacts/speech-quality-review-highlight-20261209"
+}

@@ -83,7 +83,7 @@ class AgentSkillParserTest {
             ?: error("Canonical web-search skill missing from the checkout")
         val definition = AgentSkillParser.parse(source.readText(Charsets.UTF_8))
         assertEquals("web-search", definition.name)
-        assertEquals("0.2.0", definition.metadata["version"])
+        assertEquals("0.3.0", definition.metadata["version"])
         assertTrue(definition.body.isNotBlank())
     }
 }

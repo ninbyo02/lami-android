@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
 import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_AUTO_SUBMIT
@@ -14,9 +16,19 @@ import io.github.ninbyo02.lami.tts.LamiExecuTorchForwardProbe
 import io.github.ninbyo02.lami.tts.LamiExecuTorchCodePredictorProbe
 import io.github.ninbyo02.lami.tts.LamiSpeechDecoderAudioProbe
 import io.github.ninbyo02.lami.tts.LamiNeuralModelBundle
+import io.github.ninbyo02.lami.tts.LamiLight5GpuStartupPreload
+import io.github.ninbyo02.lami.tts.LamiSupertonicGpuBundle
+import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
+import io.github.ninbyo02.lami.tts.resolveSupertonicChatModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
@@ -44,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -64,6 +78,8 @@ import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.migrateLegacyCodexConnection
+import io.github.ninbyo02.lami.ui.screens.settings.ServerProfiles
+import io.github.ninbyo02.lami.ui.screens.settings.ServerSettingsScreen
 import io.github.ninbyo02.lami.ui.screens.settings.Settings
 import io.github.ninbyo02.lami.ui.screens.settings.NoticeScreen
 import io.github.ninbyo02.lami.ui.screens.settings.LocalBaseModelScreen
@@ -79,14 +95,19 @@ import io.github.ninbyo02.lami.ui.theme.OllamaTheme
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModelFactory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: OllamaViewModel
     private var launcherChatRequestId by mutableStateOf(0L)
+    internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
     private val heldEngineLifecycleBridge by lazy {
         HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
     }
@@ -144,17 +165,20 @@ class MainActivity : ComponentActivity() {
         val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
         val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())
         val settingsPreferences = SettingsPreferences(applicationContext)
+        val serverProfiles = ServerProfiles(baseUrlDataBase)
 
         val initializationState = runBlocking {
             migrateLegacyCodexConnection(baseUrlDataBase, settingsPreferences)
+            serverProfiles.importLegacy(settingsPreferences.legacyServerSettings())
             RetrofitClient.initialize(baseUrlRepository, modelPreferenceRepository)
         }
         val resolvedBaseUrl = initializationState.baseUrl.trimEnd('/')
         baseUrlRepository.updateActiveBaseUrl(resolvedBaseUrl)
-        val initialSelectedModel = runBlocking {
-            resolvedBaseUrl.takeIf { it.isNotBlank() }?.let { baseUrl ->
+        val (initialSelectedModel, initialChatLamiAvatarSizeDp) = runBlocking {
+            val selectedModel = resolvedBaseUrl.takeIf { it.isNotBlank() }?.let { baseUrl ->
                 modelPreferenceRepository.getSelectedModel(baseUrl)
             }
+            selectedModel to settingsPreferences.chatLamiAvatarSizeDpFlow.first()
         }
 
         // Initialize ViewModel with Factory
@@ -163,9 +187,11 @@ class MainActivity : ComponentActivity() {
             modelPreferenceRepository,
             settingsPreferences,
             initialSelectedModel,
-            baseUrlRepository.activeBaseUrl
+            baseUrlRepository.activeBaseUrl,
+            initialChatLamiAvatarSizeDp = initialChatLamiAvatarSizeDp,
         )
         viewModel = ViewModelProvider(this, factory)[OllamaViewModel::class.java]
+        lifecycleScope.launch { serverProfiles.recognizeLegacyYasakaniConnections() }
 
         lifecycleScope.launch {
             // アプリ初回起動時に per-state JSON を必ず初期化する
@@ -173,6 +199,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val shouldRestoreLastRoute = savedInstanceState == null
+        if (shouldRestoreLastRoute) prepareStartupVoice(settingsPreferences)
 
         setContent {
             var showStartupSplash by remember { mutableStateOf(savedInstanceState == null) }
@@ -193,8 +220,7 @@ class MainActivity : ComponentActivity() {
                 if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
                 // A launcher re-entry returns from Settings to the existing chat,
                 // preserving that chat's draft rather than creating another Home.
-                val chatRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
-                while (navController.currentDestination?.route !in chatRoutes) {
+                while (navController.currentDestination?.route !in chatDestinationRoutes) {
                     if (!navController.popBackStack()) {
                         navController.navigate(Routes.CHAT_ROOT) { launchSingleTop = true }
                         break
@@ -207,7 +233,7 @@ class MainActivity : ComponentActivity() {
                 val current = navController.currentBackStackEntryFlow.first()
                 // Replacing an already visible chat also restarts its lifecycle.
                 // Keep that chat and deliver only after its entry is resumed.
-                if (current.destination.route !in setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)) {
+                if (current.destination.route !in chatDestinationRoutes) {
                     navController.navigate(Routes.CHAT_ROOT) {
                         launchSingleTop = true
                         popUpTo(Routes.CHAT_ROOT) { inclusive = false }
@@ -277,7 +303,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val appSnackbarHostState = remember { SnackbarHostState() }
                 CompositionLocalProvider(
-                    LocalAppSnackbarHostState provides appSnackbarHostState
+                    LocalAppSnackbarHostState provides appSnackbarHostState,
+                    LocalLight5GpuStartupPreload provides light5GpuStartupPreload,
                 ) {
                     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -289,7 +316,13 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 NavHost(
                                     navController = navController,
-                                    startDestination = Routes.CHAT_ROOT
+                                    startDestination = Routes.CHAT_ROOT,
+                                    enterTransition = {
+                                        if (isChatSwitch()) EnterTransition.None else fadeIn(tween(700))
+                                    },
+                                    exitTransition = {
+                                        if (isChatSwitch()) ExitTransition.None else fadeOut(tween(700))
+                                    },
                                 ) {
                                         composable(Routes.HOME) {
                                             Home(navController, viewModel)
@@ -315,6 +348,8 @@ class MainActivity : ComponentActivity() {
                                             Settings(
                                                 navgationController = navController,
                                                 settingsBackStackEntry = settingsBackStackEntry,
+                                                initialChatLamiAvatarSizeDp =
+                                                    viewModel.chatLamiAvatarSizeDp.value ?: initialChatLamiAvatarSizeDp,
                                             )
                                         }
                                         composable(Routes.ABOUT) {
@@ -328,6 +363,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                         composable(SettingsRoute.LocalGenericFallbackModel.route) {
                                             LocalGenericFallbackModelScreen(navController)
+                                        }
+                                        composable(SettingsRoute.ServerSettings.route) {
+                                            ServerSettingsScreen(navController, viewModel::hasActiveRemoteRequest)
                                         }
                                         composable(SettingsRoute.SpriteSettings.route) {
                                             SpriteSettingsScreen(navController)
@@ -389,6 +427,34 @@ class MainActivity : ComponentActivity() {
         IntegratedAssistantRequests.request(autoSubmit)
     }
 
+    private fun prepareStartupVoice(preferences: SettingsPreferences) {
+        lifecycleScope.launch {
+            try {
+                val eligible = preferences.serverLight5GpuStartupFlow
+                if (!eligible.first()) return@launch
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    eligible.collectLatest { enabled ->
+                        if (enabled) light5GpuStartupPreload.prepare {
+                            withContext(Dispatchers.IO) {
+                                val memory = ActivityManager.MemoryInfo()
+                                getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+                                if (memory.lowMemory) return@withContext null
+                                Log.i("LamiSupertonic", "light5_gpu_startup_preload=started")
+                                resolveSupertonicChatModel(applicationContext, LamiSupertonicGpuBundle.MODEL_ID)
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("LamiSupertonic", "light5_gpu_startup_preload_failed", failure)
+            } catch (failure: LinkageError) {
+                Log.w("LamiSupertonic", "light5_gpu_startup_preload_failed", failure)
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
@@ -406,15 +472,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) light5GpuStartupPreload.release()
         heldEngineLifecycleBridge.onTrimMemory(scope = lifecycleScope, level = level)
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        light5GpuStartupPreload.release()
         heldEngineLifecycleBridge.onLowMemory(scope = lifecycleScope)
     }
 }
 
+private val chatDestinationRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.isChatSwitch(): Boolean =
+    initialState.destination.route in chatDestinationRoutes &&
+        targetState.destination.route in chatDestinationRoutes
 
 
 private fun androidx.compose.ui.graphics.Color.isDark(): Boolean {

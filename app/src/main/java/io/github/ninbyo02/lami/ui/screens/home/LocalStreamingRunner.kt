@@ -6716,6 +6716,7 @@ internal fun createReusableLocalInferenceEngineWithDiagnostic(
             val initializeMethod = officialEngine.javaClass.methods.firstOrNull { method ->
                 method.name == "initialize" && method.parameterTypes.isEmpty()
             } ?: return@runCatching false
+            enableLiteRtLmBenchmarkMetrics()
             initializeMethod.invoke(officialEngine)
             true
         }.onFailure { throwable ->
@@ -7625,6 +7626,7 @@ private suspend fun runOfficialLiteRtLmDirect(
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineCreated")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-start")
             failureStage = "engine-initialize"
+            enableLiteRtLmBenchmarkMetrics()
             engine.initialize()
             currentCoroutineContext().ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
@@ -7921,6 +7923,7 @@ private fun runOfficialLiteRtLmBlocking(
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineCreated")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-start")
             failureStage = "engine-initialize"
+            enableLiteRtLmBenchmarkMetrics()
             engine.initialize()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineInitialized")

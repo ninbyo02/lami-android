@@ -25,6 +25,7 @@ internal class LamiSelectedVoiceEngine(
     selections: Flow<String>,
     private val create: (String) -> LamiVoiceEngine,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val playback: LiveVoicePlayback = LiveVoicePlayback(),
 ) : LamiVoiceEngine {
     private sealed interface Command {
         data class StopForVoiceInput(val finished: kotlinx.coroutines.CompletableDeferred<Unit>) : Command
@@ -54,6 +55,7 @@ internal class LamiSelectedVoiceEngine(
     private val closed = AtomicBoolean()
     private val speaking = MutableStateFlow(false)
     override val isSpeaking = speaking.asStateFlow()
+    val playbackState = playback.state
     private val presentationReady = MutableStateFlow<Int?>(null)
     val replyPresentationReadyMessageId = presentationReady.asStateFlow()
     @Volatile private var delegate: LamiVoiceEngine? = null
@@ -102,6 +104,7 @@ internal class LamiSelectedVoiceEngine(
                         finishReply()
                         queueStopped = true
                         if (command.keepIdleVoice && it is LamiChatModelVoiceEngine) it.stopForNewReply() else it.stop()
+                        playback.clear()
                         publishBusy(it.isSpeaking.value)
                     }
                     Command.Shutdown -> break
@@ -154,6 +157,7 @@ internal class LamiSelectedVoiceEngine(
 
     override fun shutdown() {
         if (closed.compareAndSet(false, true)) {
+            playback.clear()
             playbackListener = {}
             commands.trySend(Command.Shutdown)
         }
@@ -170,12 +174,16 @@ internal class LamiSelectedVoiceEngine(
 
     private suspend fun play(request: Command.Speak) {
         val active = selectEngine(request.replace) ?: return
-        if (request.replace) active.speak(request.text) else active.speakQueued(request.text)
+        if (request.replace) {
+            playback.clear()
+            active.speak(request.text)
+        } else active.speakQueued(request.text)
         publishBusy(active.isSpeaking.value)
     }
 
     private suspend fun playReply(request: Command.SpeakReply) {
         val active = selectEngine(replace = true)
+        playback.clear()
         if (active is LamiChatModelVoiceEngine) {
             active.speakForReply(request.messageId, request.text) { presentationReady.value = request.messageId }
         } else if (active != null) {
@@ -272,6 +280,7 @@ internal class LamiSelectedVoiceEngine(
         val previous = delegate
         delegate = null
         activeModelId = null
+        playback.clear()
         previous?.shutdownAndAwait()
     }
 

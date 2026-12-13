@@ -53,7 +53,8 @@ internal fun lmStudioNativeModelsUrl(baseUrl: String): HttpUrl? {
     val configured = baseUrl.trim().takeIf(String::isNotEmpty) ?: return null
     val url = (if ("://" in configured) configured else "http://$configured").toHttpUrlOrNull() ?: return null
     val path = url.encodedPath.trimEnd('/')
-    val prefix = if (path.endsWith("/api/v1")) path.removeSuffix("/api/v1") else path.removeSuffix("/v1")
+    val apiSuffix = listOf("/api/v0", "/api/v1", "/v1").firstOrNull(path::endsWith)
+    val prefix = path.removeSuffix(apiSuffix.orEmpty())
     return url.newBuilder().encodedPath("$prefix/api/v1/models").query(null).fragment(null).build()
 }
 

@@ -1,0 +1,563 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "scope": "fixed one-utterance speaker-loss Android x86_64 emulator refinement",
+  "physical_phone_executed": false,
+  "production_voice_changed": false,
+  "full_quality_objective_ported": false,
+  "automatic_scheduler_implemented": false,
+  "native_call_preemptible": false,
+  "production_ready": false,
+  "persistence_checks_passed": true,
+  "charging_boundary_checks_passed": true,
+  "strict_original_gradient_gate_passed": false,
+  "branch_counterfactual_is_a_model_fix": false,
+  "evidence": {
+    "gate": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/gate-analysis/gate-sensitivity.json",
+      "sha256": "88fcaa96cffe52fb8dee2f46c4056d86f6d57e109d970e0b6d082218b9f1adaa"
+    },
+    "trace": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/trace-analysis.json",
+      "sha256": "11e449019eea633192200d85b96888276122f10be3a707039233f7678df6ebea"
+    },
+    "resume": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/resume-v3/resume-result.json",
+      "sha256": "5044e3de31c8572df332c79c0f7890778d159fb24be0be7e7679e72cfb1be692"
+    },
+    "idempotency": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/idempotency/idempotency-result.json",
+      "sha256": "eeede44e4b9a92fe9dc7853219a82b8ccddbf285a73069da3f297729ada94718"
+    },
+    "charging": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/charging/charging-result.json",
+      "sha256": "af66efe38179d4a3281e07ad2e6dd14b8a7cb5aede674fb1895233e59bba69f9"
+    },
+    "high_precision": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/float64-reproduction/float64-control.json",
+      "sha256": "99411e38bb3282287858006f97ab92bbe247118355daaa56e854f4e0e39a883d"
+    },
+    "android": {
+      "path": "artifacts/ondevice-tts-20261207-refinement/android-gate-trace/android-result.json",
+      "sha256": "cadea6f1fff31c427482ae60219b233f966daaef8d4ba359cd6d2487072e29ee"
+    }
+  },
+  "current_android_source_hashes": {
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/ProbeActivity.java": "63730ddcdb4d1696d3cdf42db4c344aaa445203331aca67fbdb4332996a22db2",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/ResumeProbeActivity.java": "d9fe0d7ed1c383e63f1297986745cff86b890e3952f1305b61e21490865d2b58",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/TrainingState.java": "1e2d82f4105dc0ab2548dc012bb4a7599b7123ed72e7a7007f7c1eb9ee8a4f16"
+  },
+  "gradient_diagnosis": {
+    "scope": "counterfactual replaces only the backward gt_8 Boolean mask; all forward tensors and other arithmetic stay Torch",
+    "source_joint_sha256": "782ac0dca431108abb5e51b7596538e9f277b0e4a776c07818b47e7ba1965826",
+    "activation_values": 294912,
+    "sign_flips": 4,
+    "flipped_values": [
+      {
+        "index": [
+          0,
+          774,
+          80
+        ],
+        "torch_activation": -1.5222467482089996e-06,
+        "android_activation": 2.407468855381012e-07
+      },
+      {
+        "index": [
+          0,
+          887,
+          77
+        ],
+        "torch_activation": -1.491047441959381e-06,
+        "android_activation": 2.949964255094528e-07
+      },
+      {
+        "index": [
+          0,
+          959,
+          68
+        ],
+        "torch_activation": -3.264285624027252e-07,
+        "android_activation": 1.6514677554368973e-06
+      },
+      {
+        "index": [
+          0,
+          1215,
+          67
+        ],
+        "torch_activation": -5.830079317092896e-07,
+        "android_activation": 4.824250936508179e-07
+      }
+    ],
+    "activation_error": {
+      "max_absolute": 3.2067298889160156e-05,
+      "rms": 9.003165018523963e-07,
+      "relative_l2": 1.3106918609618693e-06,
+      "cosine": 0.9999999999991427
+    },
+    "gradient_before_gate_error": {
+      "max_absolute": 0.00754547119140625,
+      "rms": 0.0001036778915621803,
+      "relative_l2": 8.899567980959503e-05,
+      "cosine": 0.9999999960479347
+    },
+    "gradient_after_gate_error": {
+      "max_absolute": 0.3009113282932958,
+      "rms": 0.0005604108783423386,
+      "relative_l2": 0.012000566688465027,
+      "cosine": 0.9999280038103147
+    },
+    "mask_only_prediction_of_after_gate_error": {
+      "max_absolute": 0.0017495155334472656,
+      "rms": 6.790398857041401e-06,
+      "relative_l2": 0.00014539822565113147,
+      "cosine": 0.9999999895964033
+    },
+    "mask_only_gradient_error_vs_original_joint": {
+      "max_absolute": 0.030021250247955322,
+      "rms": 0.0029338053320377777,
+      "relative_l2": 0.014062841684312297,
+      "cosine": 0.9999200657375006
+    },
+    "android_gradient_error_vs_original_joint": {
+      "max_absolute": 0.030467689037322998,
+      "rms": 0.002971155245302371,
+      "relative_l2": 0.014241873984590358,
+      "cosine": 0.9999177287903921
+    },
+    "android_gradient_error_after_mask_control": {
+      "max_absolute": 0.0005791634321212769,
+      "rms": 4.295952501375295e-05,
+      "relative_l2": 0.00020467757870904006,
+      "cosine": 0.9999999794862179
+    },
+    "residual_difference_norm_fraction": 0.014458862450930584,
+    "difference_direction_cosine": 0.9999741587949679,
+    "forward_loss_unchanged": 2.180464267730713,
+    "quality_gate_waived": false
+  },
+  "trace_group_maxima": [
+    {
+      "phase": "forward",
+      "component": "model.text_encoder",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 1.0667159480892982e-06,
+        "android": 1.1066726965971362e-06
+      }
+    },
+    {
+      "phase": "forward",
+      "component": "model.vector_estimator",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 3.535330099791612e-06,
+        "android": 3.7235288002681434e-06
+      }
+    },
+    {
+      "phase": "forward",
+      "component": "model.vocoder",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 1.4746941055017878e-05,
+        "android": 2.3261467708695988e-05
+      }
+    },
+    {
+      "phase": "forward",
+      "component": "wv",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 1.915955313498019e-05,
+        "android": 2.9100112807481325e-05
+      }
+    },
+    {
+      "phase": "forward",
+      "component": "loss_or_ttl_accumulation",
+      "observed_tensors": 18,
+      "maximum_relative_l2": {
+        "cpp": 1.4469373004849584e-05,
+        "android": 1.3889679699904084e-05
+      }
+    },
+    {
+      "phase": "backward",
+      "component": "loss_or_ttl_accumulation",
+      "observed_tensors": 44,
+      "maximum_relative_l2": {
+        "cpp": 0.003147293366076649,
+        "android": 0.029122003543900175
+      }
+    },
+    {
+      "phase": "backward",
+      "component": "wv",
+      "observed_tensors": 15,
+      "maximum_relative_l2": {
+        "cpp": 0.00012565289852742886,
+        "android": 7.228284334810768e-05
+      }
+    },
+    {
+      "phase": "backward",
+      "component": "model.vocoder",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 0.001002908603065683,
+        "android": 0.02937608767792136
+      }
+    },
+    {
+      "phase": "backward",
+      "component": "model.vector_estimator",
+      "observed_tensors": 14,
+      "maximum_relative_l2": {
+        "cpp": 0.005244342659636216,
+        "android": 0.03947816764354311
+      }
+    },
+    {
+      "phase": "backward",
+      "component": "model.text_encoder",
+      "observed_tensors": 5,
+      "maximum_relative_l2": {
+        "cpp": 0.003714704967995853,
+        "android": 0.020611747815306124
+      }
+    }
+  ],
+  "trace_observation_did_not_change_gradient": {
+    "max_absolute": 0.0,
+    "rms": 0.0,
+    "relative_l2": 0.0,
+    "cosine": 1.0000000000000002
+  },
+  "high_precision_control": {
+    "scope": "higher arithmetic precision control with the same float32 coefficients/noise promoted; not an accuracy certificate",
+    "reference_sha256": "f3aa29c92ee97c9c3db87c36cdf701011f067d5f139228bd88647a4d4a9f98bb",
+    "loss": 2.1804724542645215,
+    "seconds": 2.448164953151718,
+    "comparisons_vs_float64": {
+      "eager_fp32": {
+        "max_absolute": 0.025186069843950276,
+        "rms": 0.002109727170038799,
+        "relative_l2": 0.01013967847546061,
+        "cosine": 0.9999546511749733
+      },
+      "joint_fp32": {
+        "max_absolute": 0.024192221996965413,
+        "rms": 0.0020077348884590443,
+        "relative_l2": 0.009649487631410221,
+        "cosine": 0.9999571105988482
+      },
+      "cpp_portable_fp32": {
+        "max_absolute": 0.020804592011156087,
+        "rms": 0.0017599904696663175,
+        "relative_l2": 0.008458789238592956,
+        "cosine": 0.9999642535350053
+      },
+      "android_fp32": {
+        "max_absolute": 0.05416380667466164,
+        "rms": 0.00492112253024133,
+        "relative_l2": 0.023651683925592422,
+        "cosine": 0.9997610125095936
+      }
+    }
+  },
+  "resume": {
+    "schema": 1,
+    "scope": "emulator-only fixed-fixture checkpoint/restart correctness, not gradient accuracy or voice quality",
+    "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+    "apk_sha256": "ea07247b917134b5003f1bf1f530d3994ad45919775a5e3a84e40eb03a175f94",
+    "learning_rate": 5e-06,
+    "runs": {
+      "preflight": {
+        "start_step": 0,
+        "pid": 2082,
+        "restored_before_forward": false,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "updates_saved",
+        "end_step": 0,
+        "updates": [],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "1e288e30b220cb9c67c4500b8991027b728f59ff0a41b6cd291a999b1a48fb2d",
+        "elapsed_ms": 3540,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      },
+      "continuous": {
+        "start_step": 0,
+        "pid": 2149,
+        "restored_before_forward": false,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "updates_saved",
+        "end_step": 2,
+        "updates": [
+          {
+            "step": 1,
+            "loss_before": 2.1804707050323486
+          },
+          {
+            "step": 2,
+            "loss_before": 2.1753671169281006
+          }
+        ],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+        "elapsed_ms": 224784,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      },
+      "first": {
+        "start_step": 0,
+        "pid": 3085,
+        "restored_before_forward": false,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "updates_saved",
+        "end_step": 1,
+        "updates": [
+          {
+            "step": 1,
+            "loss_before": 2.1804707050323486
+          }
+        ],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "a2275d31a50996e6d48cb86446e0b2bbb21f5b950a93c997d5945ab2b1a6bbd7",
+        "elapsed_ms": 111231,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      },
+      "resumed": {
+        "start_step": 1,
+        "pid": 4070,
+        "restored_before_forward": true,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "updates_saved",
+        "end_step": 2,
+        "updates": [
+          {
+            "step": 2,
+            "loss_before": 2.1753671169281006
+          }
+        ],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+        "elapsed_ms": 119588,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      }
+    },
+    "interrupted_update": {
+      "progress": {
+        "phase": "ready_to_commit",
+        "committed_step": 1,
+        "pid": 3579
+      },
+      "old_checkpoint_preserved_byte_exact": true
+    },
+    "continuous_equals_restart_byte_exact": true,
+    "independent_adam_errors": {
+      "ttl": {
+        "max_absolute": 1.1920928955078125e-07,
+        "rms": 4.530432403355948e-09,
+        "relative_l2": 7.24869162988566e-08,
+        "cosine": 0.999999999999998
+      },
+      "m": {
+        "max_absolute": 7.450580596923828e-09,
+        "rms": 8.368902378398198e-10,
+        "relative_l2": 1.2208857260311807e-07,
+        "cosine": 0.9999999999999986
+      },
+      "v": {
+        "max_absolute": 8.731149137020111e-11,
+        "rms": 2.448312320340197e-12,
+        "relative_l2": 2.008232112050194e-07,
+        "cosine": 0.999999999999997
+      }
+    },
+    "status": "restart_and_interruption_checks_passed",
+    "negative_checks": [
+      {
+        "test": "corrupt",
+        "report": {
+          "status": "failed",
+          "error": "java.lang.IllegalArgumentException: checkpoint digest mismatch",
+          "pid": 4599
+        },
+        "file_unchanged": true
+      },
+      {
+        "test": "identity",
+        "report": {
+          "status": "failed",
+          "error": "java.lang.IllegalArgumentException: checkpoint model/input/optimizer mismatch",
+          "pid": 4667
+        },
+        "file_unchanged": true
+      }
+    ],
+    "verified": {
+      "start_step": 2,
+      "pid": 4730,
+      "restored_before_forward": true,
+      "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+      "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+      "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+      "status": "checkpoint_verified",
+      "end_step": 2,
+      "updates": [],
+      "learning_rate": 5e-06,
+      "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+      "elapsed_ms": 3627,
+      "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+    },
+    "final_checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+    "physical_phone_executed": false
+  },
+  "idempotency": {
+    "checks": [
+      {
+        "test": "idempotent",
+        "report": {
+          "start_step": 2,
+          "pid": 4809,
+          "restored_before_forward": true,
+          "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+          "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+          "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+          "status": "updates_saved",
+          "target_step": 2,
+          "already_committed": true,
+          "end_step": 2,
+          "updates": [],
+          "learning_rate": 5e-06,
+          "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+          "elapsed_ms": 3873,
+          "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+        },
+        "committed_checkpoint_unchanged": true
+      },
+      {
+        "test": "wrong_lr",
+        "report": {
+          "status": "failed",
+          "error": "java.lang.IllegalArgumentException: checkpoint model/input/optimizer mismatch",
+          "pid": 4866
+        },
+        "committed_checkpoint_unchanged": true
+      },
+      {
+        "test": "bad_norm",
+        "report": {
+          "status": "failed",
+          "error": "java.lang.IllegalArgumentException: TTL row normalization",
+          "pid": 4923
+        },
+        "committed_checkpoint_unchanged": true
+      }
+    ],
+    "all_passed": true,
+    "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+    "apk_sha256": "abd014086fa3b587acacf5f3e97142ba7751aa39eb508f2b4a0c77116cebb516"
+  },
+  "charging": {
+    "scope": "charging checks at native-call boundaries; not WorkManager scheduling",
+    "start_step": 2,
+    "apk_sha256": "c9bb5d9433ad06109a4ac52700ce380d21df3f07f420249935a34ff871cb8ac6",
+    "runs": {
+      "not_charging": {
+        "start_step": 2,
+        "pid": 5004,
+        "restored_before_forward": true,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "waiting_for_charging",
+        "target_step": 3,
+        "already_committed": false,
+        "requires_charging": true,
+        "end_step": 2,
+        "updates": [],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+        "elapsed_ms": 3627,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      },
+      "unplug_during_native": {
+        "start_step": 2,
+        "pid": 5089,
+        "restored_before_forward": true,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "waiting_for_charging",
+        "target_step": 3,
+        "already_committed": false,
+        "requires_charging": true,
+        "end_step": 2,
+        "updates": [],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+        "elapsed_ms": 109660,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      },
+      "charging_resumed": {
+        "start_step": 2,
+        "pid": 5391,
+        "restored_before_forward": true,
+        "fingerprint": "c86c5d760225fca3b5df4be1c5b0f95f5efa9573bf5647384b378736eee75046",
+        "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+        "teacher_sha256": "8267b026144ad0733441b22df2771195bef6a3a2ba1fc6c3bd843557c4328fd5",
+        "status": "updates_saved",
+        "target_step": 3,
+        "already_committed": false,
+        "requires_charging": true,
+        "end_step": 3,
+        "updates": [
+          {
+            "step": 3,
+            "loss_before": 2.1750409603118896
+          }
+        ],
+        "learning_rate": 5e-06,
+        "checkpoint_sha256": "555e745c9b6e96c139a0e3aeaf6c72915ee920616e32c9a703a1454bbcc21e30",
+        "elapsed_ms": 109576,
+        "scope": "fixed one-audio speaker-loss diagnostic; accuracy and full voice quality are separate"
+      }
+    },
+    "unplug_to_return_seconds": 105.41453409101814,
+    "unplug_preserved_checkpoint_byte_exact": true,
+    "status": "charging_boundary_checks_passed",
+    "independent_adam_errors": {
+      "ttl": {
+        "max_absolute": 1.1920928955078125e-07,
+        "rms": 4.484187219924119e-09,
+        "relative_l2": 7.174699332635085e-08,
+        "cosine": 0.9999999999999981
+      },
+      "m": {
+        "max_absolute": 5.587935447692871e-09,
+        "rms": 3.744079533268786e-10,
+        "relative_l2": 5.588789021517845e-08,
+        "cosine": 0.9999999999999987
+      },
+      "v": {
+        "max_absolute": 2.9103830456733704e-11,
+        "rms": 7.522734596384201e-13,
+        "relative_l2": 3.6840134815126123e-08,
+        "cosine": 0.9999999999999993
+      }
+    },
+    "final_checkpoint_sha256": "555e745c9b6e96c139a0e3aeaf6c72915ee920616e32c9a703a1454bbcc21e30",
+    "automatic_scheduler_implemented": false
+  }
+}

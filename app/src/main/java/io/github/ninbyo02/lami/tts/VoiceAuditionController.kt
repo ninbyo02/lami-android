@@ -46,7 +46,8 @@ internal fun readVoiceAuditionModels(context: Context): List<VoiceAuditionModel>
 internal fun resolveVoiceAuditionModel(context: Context, modelId: String): VoiceAuditionModel? {
     val models = readVoiceAuditionModels(context)
     val selected = models.firstOrNull { it.id == modelId }
-    if (modelId == LamiSupertonicNpuBundle.MODEL_ID && (selected == null || selected.unavailableReason != null)) {
+    if (modelId in setOf(LamiSupertonicNpuBundle.MODEL_ID, LamiSupertonicGpuBundle.MODEL_ID) &&
+        (selected == null || selected.unavailableReason != null)) {
         return models.firstOrNull { it.id == LamiSupertonicNpuBundle.CPU_MODEL_ID }
     }
     return selected
@@ -409,10 +410,13 @@ internal suspend fun playVoicePcm(
     onTrackReady: (AudioTrack) -> Unit,
     onTrackDrained: (AudioTrack) -> Unit,
     prepareTrackBeforePcm: Boolean = false,
+    communicationUsage: Boolean = false,
+    beforePlay: suspend (AudioTrack) -> Unit = {},
 ) {
     val playbackContext = currentCoroutineContext()
     val trace = playbackContext[LiveConversationTtsTrace]
     val presentation = playbackContext[ChatReplyAudioPresentation]
+    val liveMouth = playbackContext[LiveVoicePlayback]
     val queuedFirst = if (prepareTrackBeforePcm) {
         playbackContext.ensureActive()
         null
@@ -422,7 +426,7 @@ internal suspend fun playVoicePcm(
     val rate = LamiPcmContract.SAMPLE_RATE
     val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
     check(minimum > 0) { "端末の音声出力を初期化できませんでした" }
-    val usage = if (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+    val usage = if (!communicationUsage && (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) {
         AudioAttributes.USAGE_MEDIA
     } else {
         AudioAttributes.USAGE_VOICE_COMMUNICATION
@@ -438,15 +442,19 @@ internal suspend fun playVoicePcm(
     var playing = false
     var drained = false
     var presented = false
+    val outputOnset = if (trace?.observesPlayback == true) LivePcmOutputOnset() else null
+    val mouthTimeline = liveMouth?.let { LivePcmMouthTimeline(rate, playbackContext[LivePcmSentencePauses]) }
+    val onWritten = mouthTimeline?.let { it::queue }
     val monitorUnderruns = trace != null && Log.isLoggable("LamiPcmPlayback", Log.INFO)
     var reportedUnderruns = 0
     var presentationFrame = presentation?.playedFrames?.takeIf { it >= 0 }
     fun locatePresentation(samples: FloatArray, offset: Long) {
+        outputOnset?.queued(samples, offset)
         if (presentation == null || presentationFrame != null) return
         val audible = samples.indexOfFirst { kotlin.math.abs(it) >= 0.01f }
         if (audible >= 0) presentationFrame = offset + audible + rate / 25
     }
-    val timestamp = if (presentation != null) AudioTimestamp() else null
+    val timestamp = if (presentation != null || outputOnset != null || mouthTimeline != null) AudioTimestamp() else null
     fun reportProgress() {
         if (monitorUnderruns) {
             val count = track.underrunCount
@@ -455,21 +463,37 @@ internal suspend fun playVoicePcm(
                 Log.i("LamiPcmPlayback", "AudioTrack underrun; count=$count played_frames=${track.playbackHeadPosition.toUInt()} elapsed_ms=${SystemClock.elapsedRealtime()}")
             }
         }
+        if (mouthTimeline == null && outputOnset == null && (presentation == null || presented)) return
+        val frame = track.playbackHeadPosition.toUInt().toLong()
+        val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }?.framePosition
+        if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
+        mouthTimeline?.let {
+            liveMouth.present(it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime()))
+        }
         if (presentation == null || presented) return
         val target = presentationFrame ?: return
-        val frame = track.playbackHeadPosition.toUInt().toLong()
         if (frame < target) return
-        if (timestamp != null && track.getTimestamp(timestamp) && timestamp.framePosition < target) return
+        if (timestampFrame != null && timestampFrame < target) return
         presented = true
         presentation.onPresented()
     }
-    val onProgress = if (presentation != null) ::reportProgress else null
+    val onProgress = if (timestamp != null) ::reportProgress else null
+    val writeBlockSize = if (presentation == null) 1024 else rate / 100
     try {
         check(track.state == AudioTrack.STATE_INITIALIZED) { "端末の音声出力を初期化できませんでした" }
         check(output == null || track.setPreferredDevice(output)) { "選択した音声出力を使用できませんでした" }
         playbackContext.ensureActive()
         onTrackReady(track)
-        val first = queuedFirst ?: chunks.receiveCatching().getOrNull() ?: return
+        val initial = queuedFirst ?: chunks.receiveCatching().getOrNull() ?: return
+        val startupBuffer = playbackContext[LamiPcmStartupBuffer]
+        val first = if (startupBuffer == null) initial else {
+            trace?.mark("audio_startup_buffer_start")
+            LamiPcmPrebuffer.collect(chunks,
+                LamiPcmPrebufferConfig(minimumMs = startupBuffer.minimumMs,
+                    maximumMs = startupBuffer.minimumMs, gapSafetyMarginMs = 0),
+                nowMs = SystemClock::elapsedRealtime, onChunk = {}, firstChunk = initial)
+                .also { trace?.mark("audio_startup_buffer_end") }
+        }
         locatePresentation(first, 0L)
         val startupReserve = presentation?.startupReserveMillis ?: 0L
         if (startupReserve > 0L) {
@@ -477,9 +501,11 @@ internal suspend fun playVoicePcm(
             presentation?.awaitStartupReserve()
             trace?.mark("audio_startup_reserve_end")
         }
+        beforePlay(track)
         playbackContext.ensureActive()
         val primed = track.write(first, 0, minOf(first.size, track.bufferSizeInFrames), AudioTrack.WRITE_BLOCKING)
         check(primed > 0) { "端末の音声出力を開始できませんでした" }
+        onWritten?.invoke(first, 0, primed)
         val startThreshold = track.setStartThresholdInFrames(primed)
         playbackContext.ensureActive()
         track.play()
@@ -488,9 +514,9 @@ internal suspend fun playVoicePcm(
         audioStarted.complete(startedAt)
         trace?.audioTrackStarted(startedAt)
         Log.i("LamiPcmPlayback", "AudioTrack started; output_type=${track.routedDevice?.type ?: output?.type} elapsed_ms=$startedAt")
-        var frames = primed + writeAuditionSamples(track, first, primed, onProgress)
+        var frames = primed + writeAuditionSamples(track, first, primed, onProgress, writeBlockSize, onWritten)
         while (true) {
-            val received = if (presentation == null) chunks.receiveCatching() else select<ChannelResult<FloatArray>?> {
+            val received = if (onProgress == null) chunks.receiveCatching() else select<ChannelResult<FloatArray>?> {
                 chunks.onReceiveCatching { it }
                 onTimeout(10L) { null }
             }
@@ -504,13 +530,15 @@ internal suspend fun playVoicePcm(
                 break
             }
             locatePresentation(chunk, frames.toLong())
-            frames += writeAuditionSamples(track, chunk, 0, onProgress)
+            frames += writeAuditionSamples(track, chunk, 0, onProgress, writeBlockSize, onWritten)
         }
         presentationFrame = presentationFrame?.coerceAtMost(frames.toLong())
-        if (presentation != null) {
+        if (presentation != null || playbackContext[SpeechQualityCapture] != null) {
             // Keep the output mixer fed until it has consumed the final faded speech frame.
             // This tail is never placed between clauses, and the drain target is still the reply.
-            writeAuditionSamples(track, FloatArray(rate / 20), 0, onProgress)
+            // Captured replies also need this reserve: normal EOS must not invalidate a recording
+            // just because the completion poll runs after the last speech frame left the mixer.
+            writeAuditionSamples(track, FloatArray(rate / 20), 0, onProgress, writeBlockSize, onWritten)
         }
         // After an underrun, the remaining PCM may be shorter than the restart threshold.
         if (startThreshold > 1 && track.playbackHeadPosition.toUInt().toLong() < frames) {
@@ -536,18 +564,21 @@ internal suspend fun playVoicePcm(
         }
         if (playing) runCatching { track.pause() }
         track.release()
+        trace?.audioTrackReleased(if (drained) "drained" else if (playing) "interrupted" else "not_started")
     }
 }
 
 private suspend fun writeAuditionSamples(
     track: AudioTrack, samples: FloatArray, start: Int, onProgress: (() -> Unit)?,
+    blockSize: Int = if (onProgress == null) 1024 else LamiPcmContract.SAMPLE_RATE / 100,
+    onWritten: ((FloatArray, Int, Int) -> Unit)? = null,
 ): Int {
     var offset = start
     while (offset < samples.size) {
         currentCoroutineContext().ensureActive()
-        val blockSize = if (onProgress == null) 1024 else LamiPcmContract.SAMPLE_RATE / 100
         val written = track.write(samples, offset, minOf(blockSize, samples.size - offset), AudioTrack.WRITE_BLOCKING)
         check(written > 0) { "試聴音声を書き込めませんでした" }
+        onWritten?.invoke(samples, offset, written)
         offset += written
         onProgress?.invoke()
     }

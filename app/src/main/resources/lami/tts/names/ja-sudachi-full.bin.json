@@ -1,0 +1,20 @@
+{
+  "format": "LPR1",
+  "date": "2026-10-15",
+  "source": {
+    "url": "https://sudachi.s3.ap-northeast-1.amazonaws.com/sudachidict-raw/v1/20261015/notcore_lex.zip",
+    "license": "Apache-2.0",
+    "sha256": "16072d75abe6a048947aacbcecfe1ab65a200965a9f1ddb7ceab366348fa21f2"
+  },
+  "license_url": "https://github.com/WorksApplications/SudachiDict",
+  "modifications": "LAMI selected exact forms, projected readings and contexts, and marked ambiguous readings.",
+  "entries": {
+    "F": 244023,
+    "G": 6536,
+    "T": 230844
+  },
+  "ambiguous_entries": 512,
+  "payload_bytes": 9995468,
+  "packed_bytes": 6160133,
+  "sha256": "f8d6508f95e0b95e85eebb275b58bc38e93442c1d55ee79c3cc349fcfb06c523"
+}

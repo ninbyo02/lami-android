@@ -20,16 +20,21 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from sources import SourceError, codex_arguments, model_context, resolve_source
-from artifacts import has_unexecuted_tool_call, html_downloads, html_snapshot
+from sources import SourceError, canonical_url, codex_arguments, model_context, resolve_source, validate_gpu_admission
+from chat_responses import ChatResponsesAdapter
+from execution import BridgeError, ExecutionBudget, ReadLoopGuard, RECOVER_READ_LOOP
+from artifacts import checked_html, has_unexecuted_tool_call, html_downloads, html_snapshot
 from verify_html import verify_html
+from yasakani_checkpoint import Checkpoint
+from yasakani_work import WorkState, UnloadPending, RECOVERY_INSTRUCTION
 
 MAX_BODY = 8 * 1024 * 1024
 BASE_INSTRUCTIONS = (
     "You are Codex, a coding agent running on the user's PC. The selected local model "
     "provides your reasoning. Use the provided tools to inspect files, edit code, and run "
     "commands when requested. Make real tool calls; never claim work was executed without "
-    "a successful tool result. Continue after each tool result until the task is complete. "
+    "a successful tool result. Continue requested work until it is complete. If the latest "
+    "user message only asks for progress, answer from confirmed results and identify remaining work. "
     "Work in the configured workspace. Report failures honestly. Reply concisely in Japanese."
 )
 INSTRUCTIONS = (
@@ -38,13 +43,21 @@ INSTRUCTIONS = (
     "workspace. Execute requested work and report actual results. For a standalone "
     "HTML program, write the complete standalone HTML file with inline CSS and JavaScript "
     "using actual tools, including after revisions. The bridge attaches the saved file "
-    "for download, so do not transcribe the entire source into your answer. Give its filename "
-    "and a concise summary. Use only tools actually provided (such as exec_command); never "
+    "with its own download heading. Give the filename in a concise summary, without a download "
+    "heading or the full source. Use only tools actually provided (such as exec_command); never "
     "write <tool_call>, <function=write>, or <parameter=> markup in an assistant message. "
     "Before revising a file, read its current on-disk contents: it may have been updated "
     "outside this conversation. Do not assume a previous tool request was applied. "
-    "When .lami/check_html.py exists in the workspace, run python3 .lami/check_html.py "
-    "FILE.html --screenshots .lami/qa and fix reported errors before finishing."
+    "Keep each file edit small and each tool call complete. Split large rewrites into "
+    "several edits instead of putting the entire program in one long command argument. "
+    "Do not repeat unchanged file reads. Context compaction is not a new task: "
+    "continue the next pending step from the summary instead of restarting inspection. "
+    "Read only the relevant region, then make and validate one requested change at a time. "
+    "For a progress-only request, answer promptly without resuming earlier edits or rerunning tests. "
+    "After editing HTML, when .lami/check_html.py exists in the workspace, run python3 "
+    ".lami/check_html.py FILE.html --screenshots .lami/qa and fix reported errors before finishing. "
+    "On unchanged HTML, use a deterministic check or report intermittent results instead of "
+    "rerunning the same browser test with slightly different delays."
 )
 RETRY_TOOL_CALL = (
     "Your previous assistant message contained unexecuted <tool_call>/<function=write> markup. "
@@ -55,13 +68,17 @@ RETRY_TOOL_CALL = (
 )
 
 
-class BridgeError(Exception):
-    pass
-
-
-def input_items(messages):
+def input_items(messages, *, resumed=False):
     if not isinstance(messages, list) or not messages:
         raise BridgeError("messagesにはユーザーの依頼が必要です。")
+    if resumed:
+        # The Codex thread already contains earlier user turns, tool results and
+        # answers. Android sends its full chat history on every request; replaying
+        # it here duplicates those turns and can restart an earlier failed task.
+        users = [m for m in messages if isinstance(m, dict) and m.get("role") == "user"]
+        if not users:
+            raise BridgeError("messagesにはユーザーの依頼が必要です。")
+        messages = [m for m in messages if isinstance(m, dict) and m.get("role") in ("system", "developer")] + [users[-1]]
     items = []
     for message in messages:
         if not isinstance(message, dict) or message.get("role") not in ("user", "system", "developer", "assistant"):
@@ -93,7 +110,7 @@ def input_items(messages):
 
 
 class Rpc:
-    def __init__(self, config, source, model, context):
+    def __init__(self, config, source, model, context, *, work_fd=None):
         runtime = Path(config["state_dir"])
         codex_home = runtime / "local-providers" / source.name
         codex_home.mkdir(parents=True, exist_ok=True)
@@ -103,6 +120,13 @@ class Rpc:
         env.pop("OPENAI_API_KEY", None)
         env.pop("OPENAI_BASE_URL", None)
         env.pop("LAMI_CODEX_LOCAL_KEY", None)
+        self.adapter = None
+        setting = config.get("sources", {}).get(source.name, {})
+        if model in setting.get("responses_via_chat_models", []):
+            validate_gpu_admission(setting, source, model)
+            self.adapter = ChatResponsesAdapter(source, model,
+                max_request_images=setting.get("max_request_images"))
+            source = self.adapter.provider_source()
         if source.api_key:
             env["LAMI_CODEX_LOCAL_KEY"] = source.api_key
         for name, directory in {"TMPDIR": "tmp", "XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state"}.items():
@@ -111,11 +135,17 @@ class Rpc:
             env[name] = str(path)
         argv = ["/usr/bin/python3", str(Path(__file__).with_name("sandbox_runner.py")),
                 config["workspace"], str(runtime), "--", *codex_arguments(config["codex"], source, model, context)]
-        self.process = subprocess.Popen(
-            argv, cwd=config["workspace"], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", start_new_session=True, env=env,
-        )
+        try:
+            self.process = subprocess.Popen(
+                argv, cwd=config["workspace"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                encoding="utf-8", start_new_session=True, env=env,
+                pass_fds=(work_fd,) if work_fd is not None else (),
+            )
+        except Exception:
+            if self.adapter:
+                self.adapter.close()
+            raise
         self.events = queue.Queue()
         self.next_id = 0
         self.active_turn = None
@@ -141,14 +171,18 @@ class Rpc:
         return value.get("id")
 
     def receive(self, deadline, heartbeat):
-        while time.monotonic() < deadline:
+        while True:
+            deadline.check()
+            # Token events can arrive continuously while assistant messages are
+            # buffered. Keep the phone connection alive during active generation too.
+            heartbeat()
             try:
                 value = self.events.get(timeout=0.5)
             except queue.Empty:
-                heartbeat()
                 continue
             if value is None:
                 raise BridgeError("PCのCodexとの接続が終了しました。")
+            deadline.check()
             if value.get("error"):
                 raise BridgeError(str(value["error"].get("message", "Codexエラー")))
             if "id" in value and "method" in value:
@@ -158,8 +192,12 @@ class Rpc:
                 }}) + "\n")
                 self.process.stdin.flush()
                 continue
+            scope = value.get("params", {})
+            active = getattr(self, "active_turn", None)
+            if not active or (scope.get("threadId") in (None, active["threadId"]) and
+                              scope.get("turnId") in (None, active["turnId"])):
+                deadline.observe(value)
             return value
-        raise BridgeError("Codexの実行時間が上限に達しました。")
 
     def call(self, method, params, deadline, heartbeat):
         request_id = self.send(method, params)
@@ -184,19 +222,51 @@ class Rpc:
                         os.killpg(self.process.pid, signal.SIGKILL)
                         self.process.wait()
         self.process.stdout.close()
+        if self.adapter:
+            self.adapter.close()
 
 
 class Bridge:
     def __init__(self, config):
         self.config = config
         self.lock = threading.Lock()
+        self.yasakani = config.get("yasakani_work")
+        self.work = WorkState(self.yasakani["state_dir"]) if self.yasakani else None
         self.db = Path(config["state_dir"]) / "sessions.sqlite3"
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.db) as db:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (conversation TEXT PRIMARY KEY, thread TEXT NOT NULL)")
+            if self.work:
+                Checkpoint.create_table(db)
+
+    def model_release(self, payload):
+        if self.work is None:
+            raise BridgeError("このPCではYASAKANIのモデル解放が設定されていません。")
+        action = payload.get("action")
+        model = self.yasakani["model"]
+        if action not in ("status", "unload") or payload.get("model", model) != model:
+            raise BridgeError("このPCで設定済みのYASAKANIモデルを選択してください。")
+        if action == "unload" and payload.get("model") != model:
+            raise BridgeError("解放するモデルを指定してください。")
+        source = resolve_source(self.config, {**payload, "model": model})
+        if source.name != "openai_compatible" or source.base_url != canonical_url(self.yasakani["base_url"]):
+            raise BridgeError("選択中の接続先はこのPCのYASAKANIと一致しません。")
+        state = self.work.request_unload() if action == "unload" else self.work.unload_status()
+        return {"model": model, "status": state["status"], "id": state.get("id")}
 
     def run(self, payload, emit, heartbeat):
         source = resolve_source(self.config, payload)
+        if (self.work and source.base_url.rstrip("/") == self.yasakani["base_url"].rstrip("/")
+                and payload["model"] == self.yasakani["model"]):
+            try:
+                with self.work.admit() as work_fd:
+                    return self._run(payload, emit, heartbeat, source, work_fd=work_fd)
+            except UnloadPending as error:
+                raise BridgeError(str(error)) from error
+        return self._run(payload, emit, heartbeat, source)
+
+    def _run(self, payload, emit, heartbeat, source, *, work_fd=None):
+        recoverable = work_fd is not None
         model = payload["model"]
         context = model_context(source, model)
         if payload.get("tools"):
@@ -207,8 +277,12 @@ class Bridge:
             raise BridgeError("会話IDが不正です。")
         key = hashlib.sha256(json.dumps(["local-v1", user, source.name, source.base_url, model]).encode()).hexdigest() if user else None
         before = html_snapshot(self.config["workspace"], complete_only=False)
-        rpc = Rpc(self.config, source, model, context)
-        deadline = time.monotonic() + self.config.get("timeout_seconds", 1800)
+        deadline = ExecutionBudget(self.config)
+        loop_guard = ReadLoopGuard(self.config["workspace"])
+        checkpoint = None
+        completed_run = False
+        rpc_options = {"work_fd": work_fd} if recoverable else {}
+        rpc = Rpc(self.config, source, model, context, **rpc_options)
         try:
             rpc.call("initialize", {"clientInfo": {"name": "lami_pc_bridge", "version": "0.1.0"}}, deadline, heartbeat)
             rpc.send("initialized", {}, notification=True)
@@ -218,6 +292,8 @@ class Bridge:
                 "baseInstructions": BASE_INSTRUCTIONS,
                 "model": model, "modelProvider": source.provider_id,
             }
+            if recoverable:
+                params["developerInstructions"] += " " + RECOVERY_INSTRUCTION
             thread = None
             if key:
                 with sqlite3.connect(self.db) as db:
@@ -225,13 +301,22 @@ class Bridge:
                     if row:
                         thread = row[0]
             if thread:
+                if recoverable:
+                    checkpoint = Checkpoint(self.db, thread, self.config["workspace"])
+                    recovery = checkpoint.begin()
+                    if recovery:
+                        params["developerInstructions"] += "\n" + recovery
                 rpc.call("thread/resume", {**params, "threadId": thread, "excludeTurns": True}, deadline, heartbeat)
+                items = input_items(payload.get("messages"), resumed=True)
             else:
                 result = rpc.call("thread/start", {**params, "ephemeral": not bool(key)}, deadline, heartbeat)
                 thread = result["thread"]["id"]
                 if key:
                     with sqlite3.connect(self.db) as db:
                         db.execute("INSERT INTO sessions VALUES (?,?)", (key, thread))
+                    if recoverable:
+                        checkpoint = Checkpoint(self.db, thread, self.config["workspace"])
+                        checkpoint.begin()
             answers, rejected = [], []
             def publish(text):
                 if text:
@@ -245,11 +330,17 @@ class Bridge:
                     "sandboxPolicy": {"type": "externalSandbox", "networkAccess": "enabled"}}, deadline, heartbeat)
                 turn = result["turn"]["id"]
                 rpc.active_turn = {"threadId": thread, "turnId": turn}
+                if checkpoint:
+                    checkpoint.start_turn(turn)
                 pending, completed = {}, set()
+                phases = {}
+                checked = {}
                 malformed = False
+                report = ""
+                last_unclassified_answer = ""
 
-                def finish_item(item, text):
-                    nonlocal malformed
+                def finish_item(item, text, phase=None):
+                    nonlocal malformed, report, last_unclassified_answer
                     if item in completed:
                         return
                     completed.add(item)
@@ -258,18 +349,47 @@ class Bridge:
                         rejected.append(text)
                     else:
                         publish(text)
+                        if text.strip():
+                            if phase == "final_answer":
+                                report = text
+                            elif phase is None:
+                                last_unclassified_answer = text
 
                 while True:
                     event = rpc.receive(deadline, heartbeat)
                     method, p = event.get("method"), event.get("params", {})
                     if p.get("threadId") not in (None, thread):
                         continue
-                    if method == "item/agentMessage/delta":
+                    if p.get("turnId") not in (None, turn):
+                        continue
+                    if checkpoint and method in ("item/started", "item/completed"):
+                        checkpoint.observe(p.get("item", {}), finished=method == "item/completed")
+                    if method == "error" and p.get("willRetry"):
+                        # Codex retries the inference request within the same turn.
+                        # Unfinished text from its abandoned stream is not an answer.
+                        pending.clear()
+                        phases.clear()
+                    elif method == "item/started":
+                        started = p.get("item", {})
+                        if started.get("type") == "agentMessage":
+                            phases[started["id"]] = started.get("phase")
+                    elif method == "item/agentMessage/delta":
                         item = p["itemId"]
                         pending[item] = pending.get(item, "") + p["delta"]
-                    elif method == "item/completed" and p.get("item", {}).get("type") == "agentMessage":
-                        item = p["item"]["id"]
-                        finish_item(item, p["item"].get("text", pending.get(item, "")))
+                    elif method == "item/completed":
+                        finished = p.get("item", {})
+                        if verified := checked_html(self.config["workspace"], finished):
+                            name, digest = verified
+                            checked[name] = digest
+                        if finished.get("type") == "agentMessage":
+                            item = finished["id"]
+                            started_phase = phases.pop(item, None)
+                            finish_item(item, finished.get("text", pending.get(item, "")),
+                                        finished.get("phase") or started_phase)
+                        if loop_guard.observe(finished):
+                            rpc.send("turn/steer", {"threadId": thread, "expectedTurnId": turn,
+                                "input": [{"type": "text", "text": RECOVER_READ_LOOP}]})
+                            emit("同じ確認や検証が続いているため、作業を進めるよう調整しています…\n\n")
                     elif method == "turn/completed":
                         if p["turn"]["id"] != turn:
                             continue
@@ -278,7 +398,7 @@ class Bridge:
                             error = p["turn"].get("error") or {}
                             raise BridgeError(error.get("message", "Codexの処理が完了しませんでした。"))
                         for item, text in pending.items():
-                            finish_item(item, text)
+                            finish_item(item, text, phases.get(item))
                         break
 
                 if malformed and attempt < 2:
@@ -301,22 +421,32 @@ class Bridge:
                         "and save the complete file again. Do not just explain a fix. Do not output the whole source.\n" +
                         json.dumps(invalid, ensure_ascii=False)[:6000]}]
                     continue
+                bridge_report = ""
                 if malformed:
-                    publish("修正を完了できませんでした。編集指示が実行されなかったため、今回の変更は反映済みとして扱えません。")
+                    bridge_report = "修正を完了できませんでした。編集指示が実行されなかったため、今回の変更は反映済みとして扱えません。"
                 elif invalid:
-                    publish("HTMLの検証が完了しませんでした。今回の修正を完成版としてダウンロードすることはできません。")
+                    bridge_report = "HTMLの検証が完了しませんでした。今回の修正を完成版としてダウンロードすることはできません。"
                 elif not answers and changed:
-                    publish("保存したHTMLファイルを確認しました。")
+                    bridge_report = "保存したHTMLファイルを確認しました。"
+                publish(bridge_report)
                 if not answers:
                     raise BridgeError("Codexから回答がありませんでした。")
                 attachment = html_downloads(self.config["workspace"], before, "\n\n".join(answers),
                     incomplete=malformed or bool(invalid), references="\n".join(rejected) + "\n" + "\n".join(invalid),
-                    invalid_names=invalid)
+                    invalid_names=invalid, checked=checked)
                 if attachment:
                     emit(attachment)
-                return
+                completed_run = not malformed and not invalid
+                return bridge_report or report or last_unclassified_answer
         finally:
-            rpc.close()
+            try:
+                rpc.close()
+            except BaseException:
+                completed_run = False
+                raise
+            finally:
+                if checkpoint:
+                    checkpoint.finish(completed_run)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -350,7 +480,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if self.path == "/health":
-            self.json_response(200, {"status": "ok", "backend": "installed-codex", "sources": list(self.server.bridge.config.get("sources", {}))})
+            sources = self.server.bridge.config.get("sources", {})
+            self.json_response(200, {"status": "ok", "backend": "installed-codex", "sources": list(sources),
+                "client_base_urls": {name: source.get("client_base_urls", []) for name, source in sources.items()}})
         elif self.path == "/v1/models":
             self.json_response(200, {"object": "list", "data": [], "execution_service": "codex"})
         else:
@@ -359,13 +491,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path != "/v1/chat/completions":
+        release = self.path == "/v1/model-release"
+        if not release and self.path != "/v1/chat/completions":
             self.json_response(404, {"error": {"message": "Not found"}})
             return
         try:
             self.connection.settimeout(20)
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_BODY or self.headers.get("Transfer-Encoding"):
+            if not 0 < length <= (4096 if release else MAX_BODY) or self.headers.get("Transfer-Encoding"):
                 raise BridgeError("依頼が空か、添付ファイルが大きすぎます。")
             raw = self.rfile.read(length)
             if len(raw) != length:
@@ -373,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise BridgeError("依頼の形式が不正です。")
+            if release:
+                return self.json_response(200, self.server.bridge.model_release(payload))
             input_items(payload.get("messages"))
             resolve_source(self.server.bridge.config, payload)
             if payload.get("tools"):
@@ -420,9 +555,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.flush()
                 self.close_connection = True
-            bridge.run(payload, emit, heartbeat)
+            report = bridge.run(payload, emit, heartbeat)
             if streaming:
                 event({"id": identity, "object": "chat.completion.chunk", "created": created, "model": payload["model"],
+                       "lami_codex_report": report,
                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()

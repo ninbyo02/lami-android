@@ -20,8 +20,8 @@ object SpriteAnimationDefaults {
     const val ERROR_LIGHT_COOLDOWN_LOOPS = 4
     const val ERROR_LIGHT_EXCLUSIVE = false
 
-    val ERROR_HEAVY_FRAMES = listOf(2, 3, 5, 2, 3, 2, 5, 2)
-    const val ERROR_HEAVY_BASE_INTERVAL_MS = 200
+    val ERROR_HEAVY_FRAMES = listOf(2, 3, 2, 2, 2)
+    const val ERROR_HEAVY_BASE_INTERVAL_MS = 300
     const val ERROR_HEAVY_INSERTION_ENABLED = true
     const val ERROR_HEAVY_INSERTION_INTERVAL_MS = 360
     val ERROR_HEAVY_INSERTION_PATTERNS = listOf(

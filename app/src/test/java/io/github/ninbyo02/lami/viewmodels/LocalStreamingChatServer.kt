@@ -13,7 +13,8 @@ import org.json.JSONObject
 /** A loopback-only HTTP fixture using APIs also present on the Android test compile classpath. */
 internal class LocalStreamingChatServer(
     private val nativeChat: ((JSONObject, BufferedWriter) -> Unit)? = null,
-    private val chat: (JSONObject, BufferedWriter) -> Unit,
+    private val management: ((String, String, String) -> Pair<Int, JSONObject>)? = null,
+    private val chat: (JSONObject, BufferedWriter) -> Unit = { _, _ -> error("Unexpected chat request") },
 ) : Closeable {
     private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val workers = Executors.newCachedThreadPool { task -> Thread(task, "shared-search-http").apply { isDaemon = true } }
@@ -46,6 +47,12 @@ internal class LocalStreamingChatServer(
                         } else if (headers.startsWith("POST /api/chat ") && nativeChat != null) {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")
                             nativeChat.invoke(JSONObject(body.toString(Charsets.UTF_8)), out)
+                        } else if (management != null) {
+                            val (status, json) = management(headers.substringBefore("\r\n"), headers, body.toString(Charsets.UTF_8))
+                            val payload = json.toString()
+                            out.write("HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
+                                "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\nConnection: close\r\n\r\n")
+                            out.write(payload)
                         } else out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                     }
                 }

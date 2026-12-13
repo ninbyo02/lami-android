@@ -1375,42 +1375,40 @@ fun SpriteSettingsScreen(navController: NavController) {
         }
         val insertionPatterns = config.insertion.patterns.toInsertionPatterns()
         val patternInputs = insertionPatterns.toInsertionPatternInputs()
-        val errorTargets = listOf(
-            AnimationType.ERROR_LIGHT,
-            AnimationType.ERROR_HEAVY,
-        )
-        errorTargets.forEach { target ->
-            val state = resolveInputState(target)
-            extraAnimationStates[target] = state.copy(
-                frameInput = config.baseFrames.toFrameInputText(),
-                intervalInput = config.baseIntervalMs.toString(),
-                insertionPattern1FramesInput = patternInputs.pattern1FramesInput,
-                insertionPattern1WeightInput = patternInputs.pattern1WeightInput,
-                insertionPattern1IntervalInput = patternInputs.pattern1IntervalInput,
-                insertionPattern2FramesInput = patternInputs.pattern2FramesInput,
-                insertionPattern2WeightInput = patternInputs.pattern2WeightInput,
-                insertionPattern2IntervalInput = patternInputs.pattern2IntervalInput,
-                insertionIntervalInput = config.insertion.intervalMs?.toString().orEmpty(),
-                insertionEveryNInput = config.insertion.everyNLoops.toString(),
-                insertionProbabilityInput = config.insertion.probabilityPercent.toString(),
-                insertionCooldownInput = config.insertion.cooldownLoops.toString(),
-                insertionEnabled = config.insertion.enabled,
-                insertionExclusive = config.insertion.exclusive,
-                appliedBase = ReadyAnimationSettings(
-                    frameSequence = config.baseFrames,
-                    intervalMs = config.baseIntervalMs,
-                ),
-                appliedInsertion = InsertionAnimationSettings(
-                    enabled = config.insertion.enabled,
-                    patterns = insertionPatterns,
-                    intervalMs = config.insertion.intervalMs,
-                    everyNLoops = config.insertion.everyNLoops,
-                    probabilityPercent = config.insertion.probabilityPercent,
-                    cooldownLoops = config.insertion.cooldownLoops,
-                    exclusive = config.insertion.exclusive,
-                ),
-            )
+        val target = when (normalizeErrorKey(config.animationKey)) {
+            "ErrorHeavy" -> AnimationType.ERROR_HEAVY
+            else -> AnimationType.ERROR_LIGHT
         }
+        val state = resolveInputState(target)
+        extraAnimationStates[target] = state.copy(
+            frameInput = config.baseFrames.toFrameInputText(),
+            intervalInput = config.baseIntervalMs.toString(),
+            insertionPattern1FramesInput = patternInputs.pattern1FramesInput,
+            insertionPattern1WeightInput = patternInputs.pattern1WeightInput,
+            insertionPattern1IntervalInput = patternInputs.pattern1IntervalInput,
+            insertionPattern2FramesInput = patternInputs.pattern2FramesInput,
+            insertionPattern2WeightInput = patternInputs.pattern2WeightInput,
+            insertionPattern2IntervalInput = patternInputs.pattern2IntervalInput,
+            insertionIntervalInput = config.insertion.intervalMs?.toString().orEmpty(),
+            insertionEveryNInput = config.insertion.everyNLoops.toString(),
+            insertionProbabilityInput = config.insertion.probabilityPercent.toString(),
+            insertionCooldownInput = config.insertion.cooldownLoops.toString(),
+            insertionEnabled = config.insertion.enabled,
+            insertionExclusive = config.insertion.exclusive,
+            appliedBase = ReadyAnimationSettings(
+                frameSequence = config.baseFrames,
+                intervalMs = config.baseIntervalMs,
+            ),
+            appliedInsertion = InsertionAnimationSettings(
+                enabled = config.insertion.enabled,
+                patterns = insertionPatterns,
+                intervalMs = config.insertion.intervalMs,
+                everyNLoops = config.insertion.everyNLoops,
+                probabilityPercent = config.insertion.probabilityPercent,
+                cooldownLoops = config.insertion.cooldownLoops,
+                exclusive = config.insertion.exclusive,
+            ),
+        )
         didApplyErrorPerState = true
         if (BuildConfig.DEBUG) {
             Log.d(

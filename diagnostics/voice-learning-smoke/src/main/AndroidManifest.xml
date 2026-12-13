@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Voice Learning Probe" android:largeHeap="true" android:allowBackup="false">
+        <activity android:name=".ProbeActivity" android:exported="true" />
+        <activity android:name=".ResumeProbeActivity" android:exported="true" />
+        <activity android:name=".BackgroundProbeActivity" android:exported="true" />
+        <activity android:name=".TeacherFeaturesActivity" android:exported="true" />
+        <activity android:name=".PrepareDatasetActivity" android:exported="true" />
+        <activity android:name=".QualityProbeActivity" android:exported="true" />
+        <activity android:name=".TeacherQualityActivity" android:exported="true" />
+        <activity android:name=".TeacherFeatureQueueActivity" android:exported="true" />
+        <service android:name=".TrainingProcessService" android:process=":voiceTraining" android:exported="false" />
+    </application>
+</manifest>

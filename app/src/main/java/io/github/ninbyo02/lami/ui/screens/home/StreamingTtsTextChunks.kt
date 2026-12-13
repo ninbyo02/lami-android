@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.tts.LamiContextualPronunciation
+import io.github.ninbyo02.lami.tts.LamiPostalPronunciation
 import io.github.ninbyo02.lami.tts.SpeechIsoDateTime
 import io.github.ninbyo02.lami.tts.SpeechJapaneseDateTime
 
@@ -52,9 +54,15 @@ internal fun findStreamingTtsBreakIndex(remaining: String): Int {
     } ?: -1
     if (clauseBreakIndex in 0 until STREAMING_TTS_TARGET_CHARS) return clauseBreakIndex
     if (remaining.length >= STREAMING_TTS_TARGET_CHARS) {
+        val addresses = LamiPostalPronunciation.scanIfPrepared(remaining, keepPending = true)
+        val contextual = LamiContextualPronunciation.scan(remaining, keepPending = true)
+        val pendingStart = listOfNotNull(addresses.pendingStart, contextual.pendingStart).minOrNull()
         // A whitespace boundary helps long prose without cutting words or Japanese phrases.
         for (index in STREAMING_TTS_TARGET_CHARS - 1 downTo STREAMING_TTS_MIN_WHITESPACE_BREAK_CHARS) {
-            if (remaining[index].isWhitespace()) return index
+            val end = index + 1
+            if (remaining[index].isWhitespace() && addresses.places.none { it.splits(end) } &&
+                contextual.readings.none { end > it.context.first && end <= it.context.last } &&
+                (pendingStart == null || end <= pendingStart)) return index
         }
     }
     return if (sentenceBreakIndex >= 0) sentenceBreakIndex else clauseBreakIndex

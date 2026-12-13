@@ -20,7 +20,11 @@ internal fun assistantStreamingSpeechText(text: String, final: Boolean): String 
  * Pending fence markers are held until their meaning is known; code never enters
  * the speech queue, and closing a fence does not revise already queued prose.
  */
-internal fun assistantStreamingProse(text: String, final: Boolean): String = buildString {
+internal fun assistantStreamingProse(
+    text: String,
+    final: Boolean,
+    describeFence: ((String) -> String)? = null,
+): String = buildString {
     val source = withoutWebSearchSources(text.replace("\r\n", "\n").replace('\r', '\n'))
     var fence: Char? = null
     var fenceLength = 0
@@ -51,6 +55,10 @@ internal fun assistantStreamingProse(text: String, final: Boolean): String = bui
             fence = marker
             fenceLength = length
             fenceQuoteDepth = quoteDepth
+            describeFence?.let { describe ->
+                append(describe(body.substring(length)))
+                if (newline >= 0) append('\n')
+            }
         } else if (!complete && (body.isEmpty() || marker != null && length == body.length)) {
             // A later token can complete an opening fence on this same line.
         } else {

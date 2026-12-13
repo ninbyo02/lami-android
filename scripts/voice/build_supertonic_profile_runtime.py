@@ -16,7 +16,9 @@ import zipfile
 PATCH = Path(__file__).resolve().parents[2] / "patches/sherpa-onnx-1.13.6-lami-stream-profile2.patch"
 NPU_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-npu3.patch")
 WARM_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-npu-warm4.patch")
+GPU_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-gpu5.patch")
 BRIDGE_SOURCE = PATCH.parents[1] / "app/src/main/cpp/lami_supertonic_htp.cpp"
+GPU_BRIDGE_SOURCE = BRIDGE_SOURCE.with_name("lami_supertonic_gpu.cpp")
 SOURCE = Path("sherpa-onnx/csrc/offline-tts-supertonic-impl.cc")
 HEADER = SOURCE.with_suffix(".h")
 CORE = "lib/libsherpa-onnx-core.a"
@@ -75,13 +77,14 @@ def ninja_commands(source, build):
     return compiler, linker
 
 
-def build_library(source, build, scratch, qairt_include=None, npu_warm=False):
+def build_library(source, build, scratch, qairt_include=None, npu_warm=False, gpu_fp32=False, implementation_source=None):
     overlay = scratch / "source"
     for relative, expected in BASELINE_SOURCE_SHA.items():
-        verify_hash(source / relative, expected)
+        implementation = (implementation_source or source) / relative
+        verify_hash(implementation, expected)
         target = overlay / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / relative, target)
+        shutil.copyfile(implementation, target)
     subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1", "-i", PATCH],
                    cwd=overlay, check=True)
     for relative, expected in PROFILE_SOURCE_SHA.items():
@@ -103,6 +106,9 @@ def build_library(source, build, scratch, qairt_include=None, npu_warm=False):
         subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1", "-i", WARM_PATCH],
                        cwd=overlay, check=True)
         compiler[1:1] = warm_flags
+    if gpu_fp32:
+        subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1", "-i", GPU_PATCH],
+                       cwd=overlay, check=True)
     subprocess.run(compiler, cwd=build, check=True)
 
     archive = scratch / Path(CORE).name
@@ -126,6 +132,12 @@ def build_library(source, build, scratch, qairt_include=None, npu_warm=False):
             "-fPIC", "-fvisibility=hidden", f"-I{qairt_include}", *warm_flags,
             "-c", BRIDGE_SOURCE, "-o", bridge,
         ], cwd=build, check=True)
+        linker.insert(linker.index(str(archive)), str(bridge))
+    if gpu_fp32:
+        bridge = scratch / "lami_supertonic_gpu.o"
+        subprocess.run([compiler[0], "--target=aarch64-none-linux-android34", "-std=c++17", "-O2",
+                        "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", "-fPIC", "-fvisibility=hidden",
+                        "-c", GPU_BRIDGE_SOURCE, "-o", bridge], cwd=build, check=True)
         linker.insert(linker.index(str(archive)), str(bridge))
     subprocess.run(linker, cwd=build, check=True)
     subprocess.run([toolchain / "llvm-strip", "--strip-unneeded", library], check=True)
@@ -177,6 +189,9 @@ def main():
     parser.add_argument("--baseline-aar", type=Path, required=True, help="Pinned Sherpa v1 Android AAR")
     parser.add_argument("--qairt-include", type=Path, help="QAIRT 2.44.0.260225 include/QNN directory for HTP")
     parser.add_argument("--npu-warm", action="store_true", help="Include experimental HTP prewarm (requires QAIRT)")
+    parser.add_argument("--gpu-fp32", action="store_true", help="Include the FP32 GPU worker (requires the warm4 runtime)")
+    parser.add_argument("--implementation-source", type=Path, help="Separate directory containing the exact pinned baseline translation unit")
+    parser.add_argument("--baseline-inputs", type=Path, help="Explicit JSON pins for a different cached JNI/core build; ORT and implementation pins remain mandatory")
     parser.add_argument("--output", type=Path, required=True, help="Path for the new Android AAR")
     args = parser.parse_args()
     output = args.output.absolute()
@@ -188,11 +203,17 @@ def main():
     qairt_include = args.qairt_include.resolve() if args.qairt_include else None
     if args.npu_warm and not qairt_include:
         parser.error("--npu-warm requires --qairt-include")
+    if args.gpu_fp32 and not args.npu_warm:
+        parser.error("--gpu-fp32 requires --npu-warm")
     if qairt_include and not (qairt_include / "QnnInterface.h").is_file():
         parser.error("--qairt-include must point to the QAIRT include/QNN directory")
-    verify_hash(args.baseline_aar, BASELINE_AAR_SHA)
-    verify_hash(build / JNI, BASELINE_JNI_SHA)
-    verify_hash(build / CORE, BASELINE_CORE_SHA)
+    pins = json.loads(args.baseline_inputs.read_text()) if args.baseline_inputs else {}
+    baseline_aar_sha = pins.get("baseline_aar_sha256", BASELINE_AAR_SHA)
+    baseline_jni_sha = pins.get("baseline_jni_sha256", BASELINE_JNI_SHA)
+    baseline_core_sha = pins.get("baseline_core_sha256", BASELINE_CORE_SHA)
+    verify_hash(args.baseline_aar, baseline_aar_sha)
+    verify_hash(build / JNI, baseline_jni_sha)
+    verify_hash(build / CORE, baseline_core_sha)
     verify_hash(source / ORT, ORT_SHA)
     with zipfile.ZipFile(args.baseline_aar) as aar, aar.open(AAR_ORT) as ort:
         if stream_sha256(ort) != ORT_SHA:
@@ -200,7 +221,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="supertonic-profile-", dir=output.parent) as directory:
         scratch = Path(directory)
-        library, toolchain = build_library(source, build, scratch, qairt_include, args.npu_warm)
+        library, toolchain = build_library(source, build, scratch, qairt_include, args.npu_warm,
+                                          args.gpu_fp32, args.implementation_source)
         alignments = verify_library(library, build / JNI, toolchain)
         library_sha = sha256(library)
         if not qairt_include and library_sha != PROFILE_JNI_SHA:
@@ -208,15 +230,17 @@ def main():
         packaged = scratch / output.name
         package_aar(args.baseline_aar, library, packaged)
         report = {
-            "baseline_aar_sha256": BASELINE_AAR_SHA,
-            "baseline_unstripped_jni_sha256": BASELINE_JNI_SHA,
-            "baseline_core_sha256": BASELINE_CORE_SHA,
+            "baseline_aar_sha256": baseline_aar_sha,
+            "baseline_unstripped_jni_sha256": baseline_jni_sha,
+            "baseline_core_sha256": baseline_core_sha,
             "arm64_ort_sha256": ORT_SHA,
             "candidate_arm64_jni_sha256": library_sha,
             "candidate_aar_sha256": sha256(packaged),
             "only_replaced_payload": AAR_JNI,
             "load_segment_alignments": alignments,
-            "runtime_version": 4 if args.npu_warm else 3 if qairt_include else 2,
+            "runtime_version": 5 if args.gpu_fp32 else 4 if args.npu_warm else 3 if qairt_include else 2,
+            "gpu_bridge_sha256": sha256(GPU_BRIDGE_SOURCE) if args.gpu_fp32 else None,
+            "gpu_api_header_sha256": sha256(GPU_BRIDGE_SOURCE.with_name("lami_litert_gpu.h")) if args.gpu_fp32 else None,
             "output": str(output),
         }
         # Same filesystem as the output. Do not overwrite a concurrently created artifact.

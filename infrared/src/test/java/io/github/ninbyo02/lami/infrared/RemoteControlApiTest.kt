@@ -290,6 +290,108 @@ class RemoteControlApiTest {
     }
 
     @Test
+    fun wholeDegreePowerOnUsesTheRetainedPresetAndKeepsTheRevisionAndExactSavedState() {
+        val f = Fixture(ac = true)
+        f.snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
+        val saved = ToshibaAcState(false, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.HIGH)
+        f.base["device"] = ToshibaAcSavedState(saved, saved)
+        val sent = mutableListOf<ToshibaAcState>()
+        f.cloud = RemoteControlCloudAc("retained", prepareState = { state -> { sent.add(state); Unit } },
+            prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+        val revision = f.api.catalog().devices.single().revision
+        val request = f.id()
+        val result = f.api.changeAcSettings("device", request, revision, start = true)
+        assertTrue(result.ok && result.emitted && result.remoCloudAccepted)
+        assertNull(result.historyWarning)
+        assertEquals(listOf(saved.copy(power = true)), sent)
+        assertEquals(ToshibaAcSavedState(saved.copy(power = true), saved.copy(power = true)), f.base["device"])
+        assertEquals(result.copy(replayed = true), f.api.changeAcSettings("device", request, revision, start = true))
+        assertEquals(1, sent.size)
+        // A later, explicit ON must still send when desired=ON but physical reception is unknown.
+        assertTrue(f.api.changeAcSettings("device", f.id(), revision, start = true).remoCloudAccepted)
+        assertEquals(2, sent.size)
+        assertEquals(revision, f.api.catalog().devices.single().revision)
+        assertTrue(f.transmissions.isEmpty())
+    }
+
+    @Test
+    fun halfDegreePowerOnAndExplicitSettingChangesKeepTheCompatibleSignalWithoutRounding() {
+        for (temperature in listOf(27.0, 27.5)) {
+            val f = Fixture(ac = true)
+            f.snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
+            val state = ToshibaAcState(false, ToshibaAcMode.HEAT, temperature, ToshibaAcFan.QUIET)
+            f.base["device"] = ToshibaAcSavedState(state, state)
+            f.cloud = RemoteControlCloudAc("retained", prepareState = { error("This request must stay compatible IR") },
+                prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+            val revision = f.api.catalog().devices.single().revision
+            val result = if (temperature == 27.5) f.api.changeAcSettings("device", f.id(), revision, start = true)
+                else f.api.changeAcSettings("device", f.id(), revision, temperatureC = temperature, start = true)
+            assertTrue(result.ok && result.emitted)
+            assertFalse(result.remoCloudAccepted)
+            assertEquals(listOf(toshibaAcSignal(state.copy(power = true))), f.transmissions)
+            assertEquals(state.copy(power = true), result.acState)
+        }
+    }
+
+    @Test
+    fun phoneAndUnlinkedPowerOnCannotChooseAnUnrequestedCloudDestination() {
+        for (phone in listOf(false, true)) {
+            val f = Fixture(ac = true)
+            f.snapshot = if (phone) InfraredTransmitSnapshot() else
+                InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
+            val state = ToshibaAcState(false, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.HIGH)
+            f.base["device"] = ToshibaAcSavedState(state, state)
+            if (phone) f.cloud = RemoteControlCloudAc("unselected", prepareState = { error("Phone must not use cloud") },
+                prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+            val revision = f.api.catalog().devices.single().revision
+            val result = f.api.changeAcSettings("device", f.id(), revision, start = true)
+            assertTrue(result.ok && result.emitted)
+            assertFalse(result.remoCloudAccepted)
+            assertEquals(listOf(toshibaAcSignal(state.copy(power = true))), f.transmissions)
+        }
+    }
+
+    @Test
+    fun anUncertainPresetPowerOnNeverFallsBackToRawOrRetriesTheRequest() {
+        val f = Fixture(ac = true)
+        f.snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
+        val state = ToshibaAcState(false, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.HIGH)
+        f.base["device"] = ToshibaAcSavedState(state, state)
+        var sends = 0
+        f.cloud = RemoteControlCloudAc("retained", prepareState = { { sends++; throw IOException("Uncertain cloud send") } },
+            prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+        val revision = f.api.catalog().devices.single().revision
+        val request = f.id()
+        val result = f.api.changeAcSettings("device", request, revision, start = true)
+        assertEquals(RemoteControlStatus.INDETERMINATE, result.status)
+        assertTrue(result.emitted)
+        assertEquals(result.copy(replayed = true), f.api.changeAcSettings("device", request, revision, start = true))
+        assertEquals(1, sends)
+        assertTrue(f.transmissions.isEmpty())
+        assertEquals(state, f.base["device"]!!.lastSent)
+    }
+
+    @Test
+    fun changingTheRetainedBindingWhilePreparingPowerOnPreventsAnySendOrSave() {
+        val f = Fixture(ac = true)
+        f.snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
+        f.base["device"] = ToshibaAcSavedState(ToshibaAcState(false, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.HIGH))
+        var sends = 0
+        f.cloud = RemoteControlCloudAc("old", prepareState = {
+            f.cloud = RemoteControlCloudAc("new", prepareState = { error("New binding cannot prepare") },
+                prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+            ({ sends++; Unit })
+        }, prepareFixedButton = { error("No fixed button") }, compatibleStateIr = true)
+        val revision = f.api.catalog().devices.single().revision
+        val result = f.api.changeAcSettings("device", f.id(), revision, start = true)
+        assertEquals(RemoteControlStatus.CONFLICT, result.status)
+        assertFalse(result.emitted)
+        assertEquals(0, sends)
+        assertEquals(0, f.saves)
+        assertTrue(f.transmissions.isEmpty())
+    }
+
+    @Test
     fun failedCloudStopInCompatibleModeNeverFallsBackToRawOrRetries() {
         val f = Fixture(ac = true)
         f.snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, normalizeRemoEndpoint("192.0.2.1"))
@@ -516,6 +618,40 @@ class RemoteControlApiTest {
         assertFalse(result.emitted)
         assertEquals(ToshibaAcSavedState(expected, stopped), f.base["device"])
         assertTrue(f.transmissions.isEmpty())
+    }
+
+    @Test
+    fun relativeTemperatureChecksTheModeAndPreservesThePowerAndFan() {
+        val f = Fixture(ac = true)
+        val heating = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.5, ToshibaAcFan.LOW)
+        f.base["device"] = ToshibaAcSavedState(heating, heating)
+        val revision = f.api.catalog().devices.single().revision
+
+        val mismatch = f.api.changeAcSettings("device", f.id(), revision, temperatureStepHalfDegrees = 2,
+            expectedMode = ToshibaAcMode.COOL)
+        assertEquals(RemoteControlStatus.CONFLICT, mismatch.status)
+        assertFalse(mismatch.emitted)
+        assertEquals(ToshibaAcSavedState(heating, heating), f.base["device"])
+        assertTrue(f.transmissions.isEmpty())
+
+        val id = f.id()
+        val updated = heating.copy(temperatureC = 28.5)
+        val change = f.api.changeAcSettings("device", id, revision, temperatureStepHalfDegrees = 2,
+            expectedMode = ToshibaAcMode.HEAT)
+        assertTrue(change.ok && change.emitted)
+        assertEquals(updated, change.acState)
+        assertTrue(f.api.changeAcSettings("device", id, revision, temperatureStepHalfDegrees = 2,
+            expectedMode = ToshibaAcMode.HEAT).replayed)
+        assertEquals(listOf(toshibaAcSignal(updated)), f.transmissions)
+
+        val stopped = updated.copy(power = false)
+        f.base["device"] = ToshibaAcSavedState(stopped, stopped)
+        val saved = f.api.changeAcSettings("device", f.id(), revision, temperatureStepHalfDegrees = 2,
+            expectedMode = ToshibaAcMode.HEAT)
+        assertTrue(saved.ok)
+        assertFalse(saved.emitted)
+        assertEquals(ToshibaAcSavedState(stopped.copy(temperatureC = 29.5), stopped), f.base["device"])
+        assertEquals(1, f.transmissions.size)
     }
 
     @Test

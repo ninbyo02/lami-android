@@ -1,0 +1,231 @@
+{
+  "date": "2026-12-09",
+  "at": "2026-12-09T13:40:27.422693+00:00",
+  "status": "recovered_recovery_guard_deployed_verified",
+  "reported_failure": "yskn_q4_reset failed (code -6): HIP error in reset d_bar: an illegal memory access was encountered",
+  "confirmed_before_fix": {
+    "http_status": 200,
+    "seconds": 0.026,
+    "event_types": [
+      "response.created",
+      "response.in_progress",
+      "response.failed"
+    ],
+    "errors": [
+      {
+        "code": "500",
+        "message": "yskn_q4_reset failed (code -6): HIP error in reset d_bar: an illegal memory access was encountered"
+      }
+    ],
+    "completed": false
+  },
+  "mechanism": "fatal GPU error envelopes invalidate the owned worker before the response completes; the retired worker is replaced on the next shared-gateway request",
+  "automatic_inference_or_tool_replay": false,
+  "root_gpu_gateway_modified": false,
+  "native_library_or_model_weights_modified": false,
+  "unit_tests": {
+    "tests": 35,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 7.085,
+    "new_recovery_tests": 9
+  },
+  "final_deployed_text_probes": [
+    {
+      "http_status": 200,
+      "seconds": 10.751,
+      "completed": true,
+      "errors": [],
+      "output_characters": 7,
+      "event_types": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "usage": {
+        "input_tokens": 36,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 3,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 39
+      }
+    },
+    {
+      "http_status": 200,
+      "seconds": 0.194,
+      "completed": true,
+      "errors": [],
+      "output_characters": 7,
+      "event_types": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "usage": {
+        "input_tokens": 35,
+        "input_tokens_details": {
+          "cached_tokens": 16
+        },
+        "output_tokens": 7,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 42
+      }
+    }
+  ],
+  "tool_roundtrip_and_cancellation": {
+    "sample_kind": "controlled_synthetic_request",
+    "tool_call_completed": true,
+    "tool_result_followup_completed": true,
+    "external_tool_executions": 0,
+    "client_cancelled_after_output": true,
+    "post_cancel_followup": {
+      "http_status": 200,
+      "seconds": 2.866,
+      "completed": true,
+      "errors": [],
+      "output_characters": 6,
+      "event_types": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ]
+    }
+  },
+  "synthetic_long_context": [
+    {
+      "http_status": 200,
+      "seconds": 6.412,
+      "completed": true,
+      "errors": [],
+      "output_characters": 2,
+      "event_types": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "usage": {
+        "input_tokens": 33065,
+        "input_tokens_details": {
+          "cached_tokens": 14
+        },
+        "output_tokens": 2,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 33067
+      }
+    },
+    {
+      "http_status": 200,
+      "seconds": 0.057,
+      "completed": true,
+      "errors": [],
+      "output_characters": 2,
+      "event_types": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "usage": {
+        "input_tokens": 33088,
+        "input_tokens_details": {
+          "cached_tokens": 33066
+        },
+        "output_tokens": 2,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 33090
+      }
+    }
+  ],
+  "reset_after_long_context": {
+    "http_status": 200,
+    "seconds": 0.334,
+    "completed": true,
+    "errors": [],
+    "output_characters": 2,
+    "event_types": [
+      "response.completed",
+      "response.content_part.added",
+      "response.content_part.done",
+      "response.created",
+      "response.in_progress",
+      "response.output_item.added",
+      "response.output_item.done",
+      "response.output_text.delta",
+      "response.output_text.done"
+    ],
+    "usage": {
+      "input_tokens": 34,
+      "input_tokens_details": {
+        "cached_tokens": 14
+      },
+      "output_tokens": 2,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 36
+    }
+  },
+  "final_state": {
+    "state": "ready",
+    "loaded": true,
+    "models": [
+      "qwen4-35b-a3b-max-quality-32gb"
+    ],
+    "busy": true,
+    "active_requests": 1,
+    "pid": 2899495,
+    "model": "qwen4-35b-a3b-max-quality-32gb",
+    "last_error": null,
+    "old_worker_gone": true
+  },
+  "active_user_service": true,
+  "original_gpu_kernel_fault_isolated": false,
+  "scope_limit": "The first native GPU fault has not been reproduced after recovery. This change prevents continued reuse of a corrupted worker; it does not establish a native kernel fix.",
+  "reference": {
+    "amd_error_codes": "https://rocm.docs.amd.com/projects/HIP/en/latest/reference/error_codes.html",
+    "amd_error_handling": "https://rocm.docs.amd.com/projects/HIP/en/latest/how-to/hip_runtime_api/error_handling.html",
+    "inference": "The reset call can surface an earlier asynchronous GPU failure; its text alone does not isolate the first kernel fault."
+  },
+  "private_credentials_printed": false,
+  "real_user_request_bodies_or_audio_exported": false,
+  "artifacts": "artifacts/yasakani-gpu-recovery-20261209"
+}

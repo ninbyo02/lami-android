@@ -22,18 +22,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-
-internal sealed interface ChatLiveSpeechResult {
-    data class Recognized(val text: String) : ChatLiveSpeechResult
-    data object NoSpeech : ChatLiveSpeechResult
-    data object Unavailable : ChatLiveSpeechResult
-    data class Failed(val message: String) : ChatLiveSpeechResult
-}
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal object ChatLiveSpeechRecognizer {
+    // Lifecycle/route changes can cancel one Compose effect while its replacement
+    // starts. Wait for the old microphone and recognizer to finish releasing first.
+    private val sessionMutex = Mutex()
     private const val RECOGNITION_TIMEOUT_MS = 25_000L
-    private const val MINIMUM_LISTENING_MS = 5_000L
-    private const val END_OF_SPEECH_GRACE_MS = 1_200L
+    private const val MINIMUM_LISTENING_MS = 500L
     private const val MICROPHONE_PERMISSION_MESSAGE = "ライブ会話にはマイクの許可が必要です。"
     private const val RECOGNITION_FAILURE_MESSAGE = "音声認識を開始または完了できませんでした。もう一度お試しください。"
 
@@ -43,7 +40,24 @@ internal object ChatLiveSpeechRecognizer {
         onSpeechStart: () -> Unit = {},
         onSpeechEnd: () -> Unit = {},
         onPartialTranscript: (String) -> Unit = {},
-    ): ChatLiveSpeechResult = withContext(Dispatchers.Main.immediate) {
+        audioFeedback: ChatLiveSpeechAudioFeedback? = null,
+        vocabulary: List<String> = emptyList(),
+    ): ChatLiveSpeechResult = recognizeWithComparison(
+        context, onListening, onSpeechStart, onSpeechEnd, onPartialTranscript, audioFeedback,
+        comparison = null, vocabulary = vocabulary, mayCompare = { false },
+    )
+
+    suspend fun recognizeWithComparison(
+        context: Context,
+        onListening: () -> Unit,
+        onSpeechStart: () -> Unit,
+        onSpeechEnd: () -> Unit,
+        onPartialTranscript: (String) -> Unit,
+        audioFeedback: ChatLiveSpeechAudioFeedback?,
+        comparison: LiveTurnComparison?,
+        vocabulary: List<String> = emptyList(),
+        mayCompare: () -> Boolean,
+    ): ChatLiveSpeechResult = sessionMutex.withLock { withContext(Dispatchers.Main.immediate) {
         val priority = io.github.ninbyo02.lami.tts.SpeechQualityRuntime.prioritize()
         try {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -71,21 +85,41 @@ internal object ChatLiveSpeechRecognizer {
                 var ready = false
                 var speechStarted = false
                 var speechEnded = false
+                val endpoint = LiveConversationEndpointTracker()
+                val comparisonCapture = comparison?.capture()
                 fun finishInput() {
                     source?.endInput()
                     if (!speechEnded) {
                         speechEnded = true
+                        comparisonCapture?.let {
+                            if (mayCompare()) it.legacyEnded(SystemClock.elapsedRealtime()) else it.discardPause()
+                        }
                         onSpeechEnd()
                     }
                 }
                 fun scheduleInputEnd() {
                     val startedAt = microphoneStartedAt ?: return
+                    if (!speechStarted || speechEnded) return
+                    val now = SystemClock.elapsedRealtime()
+                    val remainingSilence = endpoint.remainingSilenceMs(now) ?: return
                     endInputJob?.cancel()
                     endInputJob = launch {
-                        delay(maxOf(END_OF_SPEECH_GRACE_MS,
-                            MINIMUM_LISTENING_MS - (SystemClock.elapsedRealtime() - startedAt)))
-                        if (result.isActive) finishInput()
+                        delay(maxOf(remainingSilence,
+                            MINIMUM_LISTENING_MS - (now - startedAt)))
+                        if (result.isActive && !endpoint.speaking) finishInput()
                     }
+                }
+                fun startSpeech() {
+                    endInputJob?.cancel()
+                    if (!speechStarted) {
+                        speechStarted = true
+                        onSpeechStart()
+                    }
+                }
+                fun publishTranscript(text: String) {
+                    if (!speechStarted) startSpeech()
+                    endpoint.onTranscript(text, SystemClock.elapsedRealtime())
+                    onPartialTranscript(text)
                 }
                 val listener = object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -96,13 +130,7 @@ internal object ChatLiveSpeechRecognizer {
                     }
 
                     override fun onBeginningOfSpeech() {
-                        if (result.isActive) {
-                            endInputJob?.cancel()
-                            if (!speechStarted) {
-                                speechStarted = true
-                                onSpeechStart()
-                            }
-                        }
+                        if (result.isActive) startSpeech()
                     }
 
                     override fun onEndOfSpeech() {
@@ -115,15 +143,16 @@ internal object ChatLiveSpeechRecognizer {
                         if (text == null) {
                             result.complete(ChatLiveSpeechResult.NoSpeech)
                         } else {
+                            if (!speechStarted) startSpeech()
                             finishInput()
-                            result.complete(ChatLiveSpeechResult.Recognized(text))
+                            result.complete(ChatLiveSpeechResult.Recognized(text, endpoint.microphonePauseAt))
                         }
                     }
 
                     override fun onSegmentResults(segmentResults: Bundle) {
                         if (!result.isActive) return
                         transcript.commit(segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
-                            ?.let(onPartialTranscript)
+                            ?.let(::publishTranscript)
                         scheduleInputEnd()
                     }
 
@@ -141,8 +170,8 @@ internal object ChatLiveSpeechRecognizer {
                         if (!result.isActive) return
                         transcript.update(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
                             ?.let { text ->
-                                endInputJob?.cancel()
-                                onPartialTranscript(text)
+                                publishTranscript(text)
+                                if (endpoint.speaking) endInputJob?.cancel() else scheduleInputEnd()
                             }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -153,7 +182,34 @@ internal object ChatLiveSpeechRecognizer {
                     audioJob = launch {
                         try {
                             inputReady.await()
-                            if (result.isActive) input.stream {
+                            val feedback = (audioFeedback ?: ChatLiveSpeechAudioFeedback()).copy(
+                                onSpeechActivity = { activity ->
+                                    val observedAt = SystemClock.elapsedRealtime()
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (result.isActive && !speechEnded) {
+                                            endpoint.onSpeechActivity(activity.speaking, observedAt, activity.heldVowel)
+                                            if (activity.speaking) {
+                                                comparisonCapture?.let {
+                                                    if (mayCompare()) it.resumed(observedAt) else it.discardPause()
+                                                }
+                                                startSpeech()
+                                            } else {
+                                                if (comparisonCapture != null && mayCompare()) {
+                                                    comparisonCapture.paused(observedAt, comparisonCapture.audio.snapshot())
+                                                }
+                                                scheduleInputEnd()
+                                            }
+                                            audioFeedback?.onSpeechActivity?.invoke(activity)
+                                        }
+                                    }
+                                },
+                                onEchoCancellationReady = { ready ->
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (result.isActive && !speechEnded) audioFeedback?.onEchoCancellationReady?.invoke(ready)
+                                    }
+                                },
+                            )
+                            if (result.isActive) input.stream(feedback, comparisonCapture?.audio?.let { it::append }) {
                                 withContext(Dispatchers.Main.immediate) {
                                     if (result.isActive) {
                                         microphoneStartedAt = SystemClock.elapsedRealtime()
@@ -170,18 +226,22 @@ internal object ChatLiveSpeechRecognizer {
                         }
                     }
                     recognizer.setRecognitionListener(listener)
-                    recognizer.startListening(recognitionIntent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input.descriptor))
+                    val intent = recognitionIntent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input.descriptor)
+                    if (vocabulary.isNotEmpty()) {
+                        intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(vocabulary))
+                    }
+                    recognizer.startListening(intent)
                     withTimeoutOrNull(RECOGNITION_TIMEOUT_MS) { result.await() } ?: if (ready && !speechStarted) {
                         ChatLiveSpeechResult.NoSpeech
                     } else {
-                        ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
+                        ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: SecurityException) {
                     ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE)
                 } catch (_: IllegalStateException) {
-                    ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
+                    ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
                 } catch (_: IOException) {
                     ChatLiveSpeechResult.Failed("マイクから音声を取得できませんでした。")
                 } catch (_: Exception) {
@@ -194,10 +254,12 @@ internal object ChatLiveSpeechRecognizer {
                     runCatching { recognizer.destroy() }
                     source?.close()
                     withContext(NonCancellable) { audioJob?.cancelAndJoin() }
+                    comparisonCapture?.discardPause()
+                    comparisonCapture?.audio?.clear()
                 }
             }
         } finally { priority?.close() }
-    }
+    } }
 
     private fun recognitionIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -211,12 +273,15 @@ internal object ChatLiveSpeechRecognizer {
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, ChatLiveSpeechAudioSource.SAMPLE_RATE)
         .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
 
-    private fun errorResult(error: Int): ChatLiveSpeechResult = when (error) {
+    internal fun errorResult(error: Int): ChatLiveSpeechResult = when (error) {
         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ChatLiveSpeechResult.NoSpeech
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
             ChatLiveSpeechResult.Unavailable
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE)
-        SpeechRecognizer.ERROR_AUDIO -> ChatLiveSpeechResult.Failed("マイクから音声を取得できませんでした。")
+        SpeechRecognizer.ERROR_AUDIO -> ChatLiveSpeechResult.Failed("マイクから音声を取得できませんでした。", retryable = true)
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT,
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER ->
+            ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
         else -> ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
     }
 }

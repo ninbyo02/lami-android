@@ -1640,7 +1640,7 @@ private fun buildEstimatedCodePointTokensPerSecondText(stats: InferenceStats): S
         outputCodePoints * 1000.0 / decodeMs
     }
     return value.takeIf { it.isFinite() && it >= 0.0 }?.let {
-        String.format(Locale.US, "%.1f token/s相当（推定・コードポイント換算）", it)
+        String.format(Locale.US, "%.1f 文字/s（コードポイント）", it)
     }
 }
 

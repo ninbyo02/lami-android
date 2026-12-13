@@ -1,0 +1,368 @@
+{
+  "date": "2026-12-08T01:18:24.464010+09:00",
+  "scope": "controlled_on_device_continual_pronunciation_correction",
+  "device": "NX733J / Android 16 API 36",
+  "status": "controlled_device_checks_passed",
+  "host_tests": {
+    "tests": 79,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "device_tests": {
+    "tests": 9,
+    "failures": 0,
+    "logs": {
+      "accepted-device.log": 6,
+      "accepted-runtime-device.log": 2,
+      "accepted-periodic-device.log": 1
+    }
+  },
+  "reports": [
+    {
+      "log": "accepted-device.log",
+      "all_phrases": 7,
+      "expected_phrases": 7,
+      "long_source_characters": 47,
+      "long_audio_ms": 9040,
+      "long_source": "穏やかな声で自然な文章を丁寧に読み上げながら音声の抜けや言い間違いがないか最後まで確かめます。",
+      "long_recognized": "穏やかな声で自然な文章を丁寧に読み上げながら音声の抜けや言い間違いがないか最後まで確かめます",
+      "duplicate_occurrences": 2,
+      "buffered_frames_after_flush": 0,
+      "not_recorded": 0,
+      "original_readings_matched": 7,
+      "deferred": 0,
+      "under_validation": 0,
+      "uninspected": 0,
+      "passed": true,
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-full-coverage-1796660007012"
+    },
+    {
+      "log": "accepted-device.log",
+      "completed_playback_captured": true,
+      "completed_playback_recognized": "こんにちは",
+      "cache_cases": [
+        {
+          "name": "before",
+          "text": "科学",
+          "samples": 15600
+        },
+        {
+          "name": "corrected",
+          "text": "歴史",
+          "samples": 18480
+        },
+        {
+          "name": "restored",
+          "text": "科学",
+          "samples": 15600
+        }
+      ],
+      "passed": true,
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-playback-1796660064608"
+    },
+    {
+      "log": "accepted-device.log",
+      "checked": 0,
+      "deferred": 0,
+      "improved": 1,
+      "pending": 0,
+      "error": "",
+      "events": [
+        {
+          "action": "improved",
+          "detail": "3種類の入力で読み・波形・話速を確認しました。"
+        }
+      ],
+      "persisted_and_undone": true,
+      "audit_cancel_ms": 63,
+      "passed": true,
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-job-1796660082254"
+    },
+    {
+      "log": "accepted-device.log",
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-transfer-1796660117649",
+      "package": "io.github.ninbyo02.lami.speechqualityprobe",
+      "cases": [
+        {
+          "stage": "wrong_saved_reading",
+          "source": "科学",
+          "expected": "歴史",
+          "recognized": "歴史",
+          "samples": 18480
+        },
+        {
+          "stage": "corrected",
+          "source": "科学",
+          "expected": "科学",
+          "recognized": "科学",
+          "samples": 19920
+        },
+        {
+          "stage": "corrected",
+          "source": "科学を学びます。",
+          "expected": "科学を学びます。",
+          "recognized": "科学を学びます",
+          "samples": 43920
+        },
+        {
+          "stage": "corrected",
+          "source": "科学の話です。",
+          "expected": "科学の話です。",
+          "recognized": "科学の話です",
+          "samples": 36480
+        },
+        {
+          "stage": "corrected",
+          "source": "歴史を調べます。",
+          "expected": "歴史を調べます。",
+          "recognized": "歴史を調べます",
+          "samples": 39840
+        },
+        {
+          "stage": "undone_builtin_reading",
+          "source": "科学",
+          "expected": "科学",
+          "recognized": "科学",
+          "samples": 15600
+        }
+      ],
+      "fault": "controlled_wrong_saved_reading",
+      "old_reply_snapshot_preserved": true,
+      "held_out_contexts": 2,
+      "unrelated_control_contexts": 1,
+      "persisted_and_undone": true,
+      "passed": true
+    },
+    {
+      "log": "accepted-device.log",
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-omissions-1796660131786",
+      "package": "io.github.ninbyo02.lami.speechqualityprobe",
+      "cases": [
+        {
+          "source": "よろしければ",
+          "synthesis_input": "よろしけれ",
+          "known_wrong_input": true,
+          "transcript": "よろしけれ",
+          "asr_reading_matches": false,
+          "expected_phones": "y o r o sh i k e r e b a",
+          "actual_phones": "y o r o sh i k e r u",
+          "phone_confidence": 0.9029991626739502,
+          "phone_weakest": 0.5120407342910767,
+          "phones_match": false,
+          "phone_difference": "10音目 e→u の違い、11音目 b の抜けの疑い、12音目 a の抜けの疑い",
+          "ordinary_verified": false,
+          "original_checked": 0,
+          "pending": 1,
+          "error": "",
+          "events": []
+        },
+        {
+          "source": "描写",
+          "synthesis_input": "りょうしゃ",
+          "known_wrong_input": true,
+          "transcript": "両者",
+          "asr_reading_matches": false,
+          "expected_phones": "by o o/u sh a",
+          "actual_phones": "ry o o sh a",
+          "phone_confidence": 0.9743757843971252,
+          "phone_weakest": 0.8835960626602173,
+          "phones_match": false,
+          "phone_difference": "1音目 by→ry の違い",
+          "ordinary_verified": false,
+          "original_checked": 0,
+          "pending": 1,
+          "error": "",
+          "events": []
+        },
+        {
+          "source": "科学",
+          "synthesis_input": "れきし",
+          "known_wrong_input": true,
+          "transcript": "歴史",
+          "asr_reading_matches": false,
+          "expected_phones": "k a g a k u",
+          "actual_phones": "r e k i sh i",
+          "phone_confidence": 0.973125696182251,
+          "phone_weakest": 0.8499742746353149,
+          "phones_match": false,
+          "phone_difference": "1音目 k→r の違い、2音目 a→e の違い、3音目 g→k の違い、4音目 a→i の違い",
+          "ordinary_verified": false,
+          "original_checked": 0,
+          "pending": 1,
+          "error": "",
+          "events": []
+        },
+        {
+          "source": "科学",
+          "synthesis_input": "かがく",
+          "known_wrong_input": false,
+          "transcript": "科学",
+          "asr_reading_matches": true,
+          "expected_phones": "k a g a k u",
+          "actual_phones": "k a g a k u",
+          "phone_confidence": 0.9790211915969849,
+          "phone_weakest": 0.9037927389144897,
+          "phones_match": true,
+          "phone_difference": "",
+          "ordinary_verified": true,
+          "original_checked": 1,
+          "pending": 0,
+          "error": "",
+          "events": [
+            {
+              "action": "verified",
+              "detail": "科学"
+            }
+          ]
+        },
+        {
+          "source": "よろしければ",
+          "synthesis_input": "よろしければ",
+          "known_wrong_input": false,
+          "transcript": "よろしければ",
+          "asr_reading_matches": true,
+          "expected_phones": "y o r o sh i k e r e b a",
+          "actual_phones": "y o r o sh i k e r e b a",
+          "phone_confidence": 0.9501556158065796,
+          "phone_weakest": 0.5277978181838989,
+          "phones_match": true,
+          "phone_difference": "",
+          "ordinary_verified": true,
+          "original_checked": 1,
+          "pending": 0,
+          "error": "",
+          "events": [
+            {
+              "action": "verified",
+              "detail": "よろしければ"
+            }
+          ]
+        }
+      ],
+      "fault": "controlled_synthesis_input",
+      "known_wrong_approved": 0,
+      "correct_controls_verified": 2,
+      "passed": true
+    },
+    {
+      "log": "accepted-runtime-device.log",
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-real-gap-1796660206443",
+      "package": "io.github.ninbyo02.lami.speechqualityprobe",
+      "controlled_supply_delay_ms": 600,
+      "first_audio_ms": 200,
+      "underruns": 1,
+      "recorded": 0,
+      "excluded": 1,
+      "pending": 0,
+      "passed": true
+    },
+    {
+      "log": "accepted-runtime-device.log",
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-runtime-1796660208480",
+      "package": "io.github.ninbyo02.lami.speechqualityprobe",
+      "cases": [
+        {
+          "stage": "before",
+          "source": "科学",
+          "native_input": "科学",
+          "recognized": "科学",
+          "captured_frames": 15600
+        },
+        {
+          "stage": "next_reply",
+          "source": "科学",
+          "native_input": "れきし",
+          "recognized": "歴史",
+          "applied_rule": "51f5738ec1ddfd76e43689950008e912322323a21e888a9e7f98fe7ed5d6443d",
+          "expected_reading": "レ|キ|シ",
+          "captured_frames": 18480
+        },
+        {
+          "stage": "undone",
+          "source": "科学",
+          "native_input": "科学",
+          "recognized": "科学",
+          "captured_frames": 15600
+        }
+      ],
+      "attempts": [
+        {
+          "stage": "before",
+          "attempt": 1,
+          "underruns": 0,
+          "recorded": 1,
+          "excluded": 0
+        },
+        {
+          "stage": "next_reply",
+          "attempt": 1,
+          "underruns": 0,
+          "recorded": 1,
+          "excluded": 0
+        },
+        {
+          "stage": "undone",
+          "attempt": 1,
+          "underruns": 0,
+          "recorded": 1,
+          "excluded": 0
+        }
+      ],
+      "default_capture_factory": true,
+      "latest_playback": {
+        "underruns": 0,
+        "capture_present": true,
+        "offered_parts": 1
+      },
+      "ordinary_recorded_delta": 3,
+      "next_reply_and_undo_verified": true,
+      "passed": true
+    },
+    {
+      "log": "accepted-periodic-device.log",
+      "directory": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/files/diagnostics/speech-quality-test-periodic-1796660224299",
+      "package": "io.github.ninbyo02.lami.speechqualityprobe",
+      "source": "こんにちは",
+      "baseline_native": "こんにちは",
+      "controlled_spoken_input": "こんばんは",
+      "controlled_saved_pcm": true,
+      "before_samples": 37189,
+      "isolated_queue": true,
+      "job_id": 27431,
+      "requires_charging": true,
+      "requires_device_idle": false,
+      "interval_ms": 900000,
+      "pending": 1,
+      "store": "/data/user/0/io.github.ninbyo02.lami.speechqualityprobe/no_backup/speech_quality",
+      "system_idle_is_historical_control": false,
+      "finished_checked": 47,
+      "finished_improved": 3,
+      "finished_deferred": 9,
+      "finished_error": "",
+      "new_improvements": 1,
+      "serving_rule_id": "a10bd54b75ff516bb45de14f4325a95e0f0bbea116e08058923fad17aab1f19f",
+      "serving_steps": 7,
+      "next_playback_recognized": "こんにちは",
+      "automatic_next_playback_verified": true,
+      "passed": true
+    }
+  ],
+  "artifacts": {
+    "apks": "artifacts/speech-quality-20261207-nx733j/final-apks.json",
+    "source_sha256": "artifacts/speech-quality-20261207-nx733j/final-source-sha256.json",
+    "reports": "artifacts/speech-quality-20261207-nx733j/accepted-reports.json",
+    "cleanup": "artifacts/speech-quality-20261207-nx733j/device-after.json"
+  },
+  "ordinary_app_metadata_unchanged": true,
+  "ordinary_model_bytes_unchanged": true,
+  "temporary_apps_removed": true,
+  "automatic_rules_generalize_to_different_phrases": false,
+  "natural_periodic_startup_timing_measured": false,
+  "natural_error_recurrence_improvement_measured": false,
+  "apk_setup_and_job_trigger_used_pc": true,
+  "synthesis_recognition_correction_compute": "device_cpu",
+  "model_weight_training_used": false,
+  "paired_baseline_contexts": true,
+  "synthesis_timing_excludes_model_preparation": true
+}

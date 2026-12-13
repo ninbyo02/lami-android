@@ -1,8 +1,11 @@
 package io.github.ninbyo02.lami.db.repository
 
+import android.database.sqlite.SQLiteException
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
+import io.github.ninbyo02.lami.db.dao.hasHistoryPreview
+import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
@@ -11,15 +14,40 @@ import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.utils.AutoTitleGenerator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+
+internal data class ChatHistory(val rows: List<Message>, val recentBodies: Map<Message, String>)
 
 class ChatRepository(private val messageDao: MessageDao, private val chatDao: ChatDao) {
 
     val allChats: Flow<List<Chat>> = chatDao.getAllChats()
 
-    fun getMessages(chatId: Int) = messageDao.getAllMessages(chatId)
+    fun getMessages(chatId: Int) = messageDao.observeHistoryPreviews(chatId)
 
-    suspend fun getMessagesSnapshot(chatId: Int): List<Message> =
-        messageDao.getAllMessages(chatId).first()
+    internal fun observeChatHistory(chatId: Int): Flow<ChatHistory> = flow {
+        var previousBodies = emptyMap<Message, String>()
+        getMessages(chatId).collect { rows ->
+            // The newest turns need their final heights before the list positions them on screen.
+            val recentBodies = rows.takeLast(4).filter { it.hasHistoryPreview() && it.status !in MessageStatus.IN_FLIGHT }
+                .mapNotNull { row ->
+                    val text = previousBodies[row] ?: try {
+                        readHistoryBody(row.messageID)
+                    } catch (_: SQLiteException) {
+                        null
+                    }
+                    text?.let { row to it }
+                }.toMap()
+            previousBodies = recentBodies
+            emit(ChatHistory(rows, recentBodies))
+        }
+    }
+
+    suspend fun getMessagesSnapshot(chatId: Int): List<Message> = messageDao.getAllMessages(chatId).first()
+
+    suspend fun readHistoryBody(messageId: Int): String? = messageDao.readHistoryBody(messageId)
+
+    suspend fun getRecentModelMessages(chatId: Int, limit: Int, maxBodyBytes: Long = Long.MAX_VALUE): List<Message> =
+        messageDao.getRecentModelMessages(chatId, limit, CALENDAR_HISTORY_SOURCE_PREFIX, maxBodyBytes)
 
     suspend fun getLatestMessagesByChatIds(chatIds: List<Int>): List<ChatLatestMessage> {
         if (chatIds.isEmpty()) {
@@ -54,6 +82,14 @@ class ChatRepository(private val messageDao: MessageDao, private val chatDao: Ch
 
     suspend fun insert(message: Message) {
         messageDao.insertMessage(message)
+    }
+
+    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String) {
+        messageDao.insertCompletedTurn(
+            Message(chatId = chatId, message = prompt, isSendbyMe = true),
+            Message(chatId = chatId, message = reply, isSendbyMe = false),
+        )
+        autoTitleFromHistory(chatId)
     }
 
     suspend fun getMessageById(messageId: Int): Message? {
@@ -156,22 +192,24 @@ class ChatRepository(private val messageDao: MessageDao, private val chatDao: Ch
             "insertAssistantMessageAndAutoTitleAndReturnId accepts assistant messages only"
         }
         val insertedId = messageDao.insertMessageAndReturnId(message)
-        val chat = chatDao.getChatById(message.chatId) ?: return insertedId
-        if (chat.titleSource != TitleSource.TEMP) {
-            return insertedId
-        }
+        autoTitleFromHistory(message.chatId)
+        return insertedId
+    }
 
-        val seedMessage = messageDao.getFirstUserMessage(message.chatId)?.message
-            ?: messageDao.getFirstNonEmptyMessage(message.chatId)?.message
+    private suspend fun autoTitleFromHistory(chatId: Int) {
+        val chat = chatDao.getChatById(chatId) ?: return
+        if (chat.titleSource != TitleSource.TEMP) return
+
+        val seedMessage = messageDao.getFirstUserMessage(chatId)?.message
+            ?: messageDao.getFirstNonEmptyMessage(chatId)?.message
 
         val generatedTitle = AutoTitleGenerator.generateTitle(seedMessage)
         chatDao.updateChatTitle(
-            chatId = message.chatId,
+            chatId = chatId,
             title = generatedTitle,
             newSource = TitleSource.AUTO,
             expectedSource = TitleSource.TEMP
         )
-        return insertedId
     }
 
     suspend fun insertAssistantMessageAndAutoTitle(message: Message) {

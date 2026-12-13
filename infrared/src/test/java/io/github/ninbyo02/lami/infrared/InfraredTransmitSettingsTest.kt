@@ -8,6 +8,22 @@ import java.io.IOException
 import java.lang.reflect.Proxy
 
 class InfraredTransmitSettingsTest {
+    @Test fun aSourceChangeCannotOverwriteAnUpdatedRemoDestination() {
+        val store = InfraredTransmitSettingsStore(Preferences().value)
+        val original = InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, "http://192.168.1.30")
+        store.save(original)
+        val showing = store.load()
+        val updated = original.copy(remoHost = "http://192.168.1.31")
+        store.save(updated)
+        assertThrows(IOException::class.java) {
+            store.save(showing.copy(source = InfraredTransmitSource.PHONE), expected = showing)
+        }
+        assertEquals(updated, store.load())
+        store.save(updated.copy(source = InfraredTransmitSource.PHONE), expected = updated)
+        assertEquals(updated.remoHost, store.load().remoHost)
+        assertEquals(InfraredTransmitSource.PHONE, store.load().source)
+    }
+
     @Test fun absentSettingsAndLegacyHostReadsNeverWriteOrModifyOtherRecords() {
         val fake = Preferences()
         val store = InfraredTransmitSettingsStore(fake.value)

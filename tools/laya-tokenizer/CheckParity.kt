@@ -5,13 +5,14 @@ import java.util.Base64
 
 fun main(args: Array<String>) {
     val (tokenizerPath, fixturePath) = args
+    val prompt = if (args.getOrNull(2) == "appliance") layaAppliancePrompt else layaRouteV2Prompt
     var count = 0
     val model = LayaTokenizer(File(tokenizerPath))
     model.use { tokenizer ->
         File(fixturePath).forEachLine { line ->
             val (text, ids, attention, markers, mask) = line.split('\t')
             val request = String(Base64.getDecoder().decode(text), Charsets.UTF_8)
-            val actual = tokenizer.encode(request)
+            val actual = tokenizer.encode(request, prompt)
             check(actual.inputIds.contentEquals(ids.intArray())) { "inputIds: row $count" }
             check(actual.attentionMask.contentEquals(attention.intArray())) { "attentionMask: row $count" }
             check(actual.markerPositions.contentEquals(markers.intArray())) { "markerPositions: row $count" }

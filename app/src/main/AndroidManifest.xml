@@ -84,6 +84,12 @@
             android:name=".ui.screens.home.ScheduledLightingOffReceiver"
             android:exported="false" />
         <receiver android:name=".ui.screens.home.ChatTimerReceiver" android:exported="false" />
+        <activity
+            android:name=".ui.screens.home.LamiInfraredRemotesActivity"
+            android:exported="false"
+            android:label="家電リモコン"
+            android:theme="@style/InfraredRemoteTheme"
+            android:windowSoftInputMode="adjustResize" />
         <receiver android:name=".ui.screens.home.ChatTimerRestoreReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

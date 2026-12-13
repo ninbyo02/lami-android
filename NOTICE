@@ -13,6 +13,15 @@ The MIT License text is included below.
 
 The contents of this NOTICE file are for informational purposes only and do not modify the Apache License.
 
+LAMI includes third-party pronunciation data. The JMnedict-derived
+app/src/main/resources/lami/tts/names/ja-jmnedict.bin.gz is distributed under
+CC BY-SA 4.0. LAMI extracted and indexed spellings, readings and name types
+from the JMnedict data of the Electronic Dictionary Research and Development Group.
+https://www.edrdg.org/edrdg/newlic.html
+https://creativecommons.org/licenses/by-sa/4.0/
+The source and licence notices for the pronunciation data are in
+app/src/main/res/raw/notice.txt, with licence copies in app/src/main/assets/licenses/.
+
 MIT License
 
 Copyright (c) sonusid1325

@@ -77,7 +77,7 @@ class InfraredTransmitRouterTest {
         val result = api.press(f.device.id, action.id, id, catalog.revision)
         assertEquals(RemoteControlStatus.INDETERMINATE, result.status)
         assertTrue(result.emitted)
-        assertNull(result.transmitSource)
+        assertEquals(InfraredTransmitSource.NATURE_REMO, result.transmitSource)
         f.remoError = null
         assertEquals(result.copy(replayed = true), api.press(f.device.id, action.id, id, catalog.revision))
         assertEquals(1, f.remoCalls.size)

@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "recorded_at_utc": "2026-12-07T13:01:56.360869+00:00",
+  "status": "physical_preparation_waiting_for_real_charging",
+  "scope": "NX733J physical quality arithmetic and teacher extraction lifecycle; full training not yet run",
+  "device": {
+    "model": "NX733J",
+    "soc": "SM8750",
+    "abi": "arm64-v8a",
+    "android": "16",
+    "api": 36,
+    "serial": "<device-serial>"
+  },
+  "physical_phone_executed": true,
+  "physical_quality_only_gradient_passed": true,
+  "physical_quality_only_gradient_relative_l2": 5.832504401615356e-07,
+  "physical_full_ttl_gradient_measured": false,
+  "physical_full_training_updates": 0,
+  "first_teacher_activity_killed": true,
+  "first_teacher_kill_reason": "EXCESSIVE_CPU_USAGE",
+  "first_teacher_completed_vector_pairs": 6,
+  "first_teacher_all29_completed": false,
+  "physical_all29_speaker_reference_checks_passed": null,
+  "physical_replacement_teacher_queue_enqueued": true,
+  "physical_replacement_queue_completed": false,
+  "physical_teacher_work_states": {
+    "BLOCKED": 28,
+    "ENQUEUED": 1
+  },
+  "battery_status": {
+    "Current Battery Service state": "",
+    "AC powered": "false",
+    "USB powered": "false",
+    "Wireless powered": "false",
+    "Dock powered": "false",
+    "Max charging current": "0",
+    "Time when the latest updated value of the Max charging current was sent via battery changed broadcast": "+21d16h48m8s598ms",
+    "Max charging voltage": "0",
+    "Charge counter": "3822000",
+    "status": "3",
+    "health": "2",
+    "present": "true",
+    "level": "60",
+    "scale": "100",
+    "voltage": "3888",
+    "Time when the latest updated value of the voltage was sent via battery changed broadcast": "+21d18h43m3s598ms",
+    "The last voltage value sent via the battery changed broadcast": "3899",
+    "temperature": "320",
+    "technology": "Li-ion",
+    "Charging state": "0",
+    "Charging policy": "0",
+    "Capacity level": "-1"
+  },
+  "real_charging_detected": false,
+  "physical_battery_overrides_used": false,
+  "replacement_emulator_integration_passed": true,
+  "emulator_restart_reused_shard_byte_exact": true,
+  "emulator_corrupt_cache_recomputed": true,
+  "emulator_changed_request_rejected": true,
+  "emulator_reference_errors": {
+    "mean": {
+      "max_absolute": 0.000164031982421875,
+      "rms": 9.59782957463571e-06,
+      "relative_l2": 3.7884517392014496e-06,
+      "cosine": 0.9999999999937959
+    },
+    "std": {
+      "max_absolute": 4.100799560546875e-05,
+      "rms": 4.0680272402215436e-06,
+      "relative_l2": 1.385934493434925e-06,
+      "cosine": 0.999999999999096
+    }
+  },
+  "arbitrary_generated_text_training_supported": false,
+  "initial_provisioning_uses_adb": true,
+  "ozaki2_android_acceleration_used": false,
+  "quality_acceptance_established": false,
+  "accuracy_gate_waived": false,
+  "production_voice_changed": false,
+  "evidence": {
+    "protocol": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/protocol-jobs.json",
+      "sha256": "634784b4b0cff56bb7c302265f000bb1ae41f9a8f33aaa43d9f5a8d3b84ea31e",
+      "bytes": 3273
+    },
+    "physical_quality_gradient": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/android-features-jobs/quality-probe.json",
+      "sha256": "031f812cc3e9ad3c70a6e2c878336d25f0212a6cdbf5ae7eca9648debc93ffa7",
+      "bytes": 549
+    },
+    "first_attempt_failure": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/activity-attempt-failure.json",
+      "sha256": "dafb8f00ba599e3f2992427bff3b123919909e7733ac70fb2c4c66dcec197fde",
+      "bytes": 315
+    },
+    "first_exit": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/exit-info-before-fix.txt",
+      "sha256": "4c31a340d6888dd09091e51f1536816dd590a5f50177ecb6829b981f5a4ed4de",
+      "bytes": 655
+    },
+    "initial_process_status": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/feature-process-status.txt",
+      "sha256": "f0eb3a330dcd90ca594bce96ea3c5856cacfa4191a3050529a74147f8aed9081",
+      "bytes": 1117
+    },
+    "initial_cgroup": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/feature-process-cgroup.txt",
+      "sha256": "b9ac33f1cbe9558a8b4d764d40c6da180a3543673f63990814acc133e3ae3f0d",
+      "bytes": 88
+    },
+    "teacher_queue_snapshot": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/teacher-queue-at-report.json",
+      "sha256": "de8fea32feed6ac97b38a17acbb3b1346c0b5589d3262267c65a3edbbf631e4b",
+      "bytes": 3836
+    },
+    "battery_snapshot": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/battery-at-report.txt",
+      "sha256": "e73265fe5caa1f20663971a06523643007bcf8073bb9400354aef8eb44409963",
+      "bytes": 681
+    },
+    "emulator_worker_test": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/teacher-worker-smoke-r2/teacher-worker-smoke.json",
+      "sha256": "e9a476c9a3504f0ed9b629be57726e10c4127ddfba500dd5f836df07f02dd16b",
+      "bytes": 3429
+    },
+    "lami_before": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/lami-package-before.txt",
+      "sha256": "59f59106711bf2c7b594adc5412fa0421bcc7e11a51075ed5432a014a3d75a24",
+      "bytes": 19599
+    },
+    "lami_after": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j/device/lami-package-at-report.txt",
+      "sha256": "ad1b26a6db4b580cc43a8fb2611858fdd1bfc31d2cc34912f65908491f1343ac",
+      "bytes": 19599
+    }
+  },
+  "tested_apk": {
+    "path": "artifacts/ondevice-tts-20261207-nx733j/teacher-jobs-tested.apk",
+    "sha256": "c2ff6a837850a031303d85d44e92dcbf4a0beec8572ec3557f3e51060f69dbed",
+    "bytes": 30486306
+  },
+  "source_snapshot_manifest": {
+    "path": "artifacts/ondevice-tts-20261207-nx733j/tested-source-sha256.json",
+    "sha256": "f460d161442d279637d7e2b35b233b8937d2ed575a88d720164adaa446c87f55",
+    "bytes": 15549
+  },
+  "official_references": [
+    "https://developer.android.com/guide/components/activities/process-lifecycle",
+    "https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running"
+  ]
+}

@@ -14,27 +14,44 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun CalendarReadDialog(conversation: CalendarReadingConversation) {
+internal fun CalendarReadPermissionEffect(conversation: CalendarReadingConversation) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
     var launchedId by remember(conversation) { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        val id = launchedId
-        launchedId = null
-        conversation.permissionResult(id, hasCalendarReadPermission(context))
+        launchedId?.let { id ->
+            scope.launch {
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                conversation.permissionResult(id, hasCalendarReadPermission(context))
+                if (launchedId == id) launchedId = null
+            }
+        }
     }
     val pending = conversation.pending
-    LaunchedEffect(pending?.id, pending?.stage) {
-        if (pending?.stage == CalendarReadingStage.PERMISSION) {
+    LaunchedEffect(pending?.id, pending?.stage, launchedId) {
+        if (pending?.stage == CalendarReadingStage.PERMISSION && launchedId == null) {
             launchedId = pending.id
             permission.launch(Manifest.permission.READ_CALENDAR)
         }
     }
+}
+
+@Composable
+internal fun CalendarReadDialog(conversation: CalendarReadingConversation) {
+    CalendarReadPermissionEffect(conversation)
+    val pending = conversation.pending
     if (!conversation.active) return
     AlertDialog(
         onDismissRequest = { conversation.dismiss() },

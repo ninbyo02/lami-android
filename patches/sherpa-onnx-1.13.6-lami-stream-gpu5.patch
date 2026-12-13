@@ -1,0 +1,156 @@
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
+@@ -30,13 +30,14 @@
+ #include "android/asset_manager_jni.h"
+ #include "android/log.h"
+ #include "lami_supertonic_htp.h"
++#include "lami_supertonic_gpu.h"
+ 
+ // Capability handshake: upstream 1.13.6 silently ignores unknown extra options.
+ // The application must verify this before claiming intra-sentence streaming.
+ extern "C" JNIEXPORT jint JNICALL
+ Java_io_github_ninbyo02_lami_tts_LamiSupertonicStreamingRuntime_version(
+     JNIEnv *, jobject) {
+-  return 4;
++  return 5;
+ }
+ #endif
+ 
+@@ -223,6 +224,7 @@
+ 
+ OfflineTtsSupertonicImpl::~OfflineTtsSupertonicImpl() {
+ #if __ANDROID_API__ >= 9
++  lami_supertonic_gpu::Release(this);
+   lami_supertonic::Release(this);
+ #endif
+ }
+@@ -244,6 +246,18 @@
+     const std::string &text, const GenerationConfig &config,
+     GeneratedAudioCallback callback) const {
+ #if __ANDROID_API__ >= 9
++  const int32_t gpu_prepare = config.GetExtraInt("lami_supertonic_gpu_prepare", 0);
++  if (gpu_prepare != 0) {
++    const auto directory = config.GetExtraString("lami_supertonic_gpu_dir", "");
++    if (!text.empty() || config.sid != 0 || gpu_prepare < 1 || gpu_prepare > 3) return {};
++    if (gpu_prepare == 3) {
++      lami_supertonic_gpu::Release(this);
++      return {{-2.f}, SampleRate()};
++    }
++    const int state = gpu_prepare == 1 ? lami_supertonic_gpu::Prepare(this, directory.c_str())
++                                       : lami_supertonic_gpu::State(this);
++    return {{static_cast<float>(state)}, SampleRate()};
++  }
+   const int32_t prepare = config.GetExtraInt("lami_supertonic_npu_prepare", 0);
+   if (prepare != 0) {
+     const auto context_dir = config.GetExtraString("lami_supertonic_npu_dir", "");
+@@ -333,7 +347,8 @@
+       config.GetExtraInt("lami_vocoder_left_context", 24),
+       config.GetExtraInt("lami_supertonic_profile", 0) == 1,
+       config.GetExtraString("lami_supertonic_npu_dir", ""),
+-      config.GetExtraString("lami_supertonic_npu_native_dir", "")};
++      config.GetExtraString("lami_supertonic_npu_native_dir", ""),
++      config.GetExtraString("lami_supertonic_gpu_dir", "")};
+   if (vocoder.first_frames < 0 || vocoder.first_frames > 256 ||
+       (vocoder.first_frames > 0 &&
+        (vocoder.tail_frames < vocoder.first_frames ||
+@@ -507,9 +522,20 @@
+   std::array<int64_t, 1> step_shape = {bsz};
+ 
+   const auto denoise_start = profile.Now();
++  bool denoised_with_gpu = false;
++#if __ANDROID_API__ >= 9
++  if (!vocoder.gpu_directory.empty() && sid == 0 && latent_dim == 144 &&
++      text_emb_shape.size() == 3 && text_emb_shape[0] == 1 &&
++      text_emb_shape[1] == 256 && text_emb_shape[2] == text_seq_len &&
++      slice.ttl_shape == std::array<int64_t, 3>{1, 50, 256}) {
++    denoised_with_gpu = lami_supertonic_gpu::Denoise(this, text_seq_len, latent_len,
++        num_steps, xt_flat.data(), text_emb_data, slice.ttl_data,
++        latent_mask_flat.data(), text_mask_flat.data());
++  }
++#endif
+   bool denoised_with_htp = false;
+ #if __ANDROID_API__ >= 9
+-  if (!vocoder.npu_directory.empty()) {
++  if (!denoised_with_gpu && !vocoder.npu_directory.empty()) {
+     const bool supported_model =
+         sid == 0 && num_steps == 5 && latent_dim == 144 &&
+         text_seq_len <= std::numeric_limits<int32_t>::max() &&
+@@ -531,7 +557,7 @@
+     }
+   }
+ #endif
+-  if (!denoised_with_htp) {
++  if (!denoised_with_htp && !denoised_with_gpu) {
+     // Constant inputs: create once outside loop, keep text_enc_output alive.
+     Ort::Value text_emb_const = Ort::Value::CreateTensor<float>(
+         memory_info_, text_emb_data, text_emb_size, text_emb_shape.data(),
+@@ -643,13 +669,19 @@
+           memory_info_, window.data(), window.size(), window_shape.data(),
+           window_shape.size());
+       const auto vocoder_start = profile.Now();
+-      Ort::Value window_audio = model_->RunVocoder(std::move(window_tensor));
++      std::vector<float> gpu_window;
++      bool decoded_with_gpu = false;
++#if __ANDROID_API__ >= 9
++      if (denoised_with_gpu) decoded_with_gpu = lami_supertonic_gpu::Vocode(this, window_len, window.data(), &gpu_window);
++#endif
++      Ort::Value window_audio{nullptr};
++      if (!decoded_with_gpu) window_audio = model_->RunVocoder(std::move(window_tensor));
+       const double window_ms = profile.Elapsed(vocoder_start);
+       vocoder_ms += window_ms;
+       decoded_frames += window_len;
+       ++windows;
+       const size_t actual_size =
+-          window_audio.GetTensorTypeAndShapeInfo().GetElementCount();
++          decoded_with_gpu ? gpu_window.size() : window_audio.GetTensorTypeAndShapeInfo().GetElementCount();
+       const int64_t expected_size =
+           static_cast<int64_t>(window_len) * samples_per_latent;
+       if (actual_size != static_cast<size_t>(expected_size)) {
+@@ -662,7 +694,7 @@
+           static_cast<int64_t>(last - first) * samples_per_latent,
+           total_samples - static_cast<int64_t>(result.samples.size()));
+       if (available <= 0) break;
+-      const float *samples = window_audio.GetTensorData<float>() + offset;
++      const float *samples = (decoded_with_gpu ? gpu_window.data() : window_audio.GetTensorData<float>()) + offset;
+       result.samples.insert(result.samples.end(), samples, samples + available);
+       if (first == 0) {
+         first_vocoder_ms = window_ms;
+@@ -682,17 +714,23 @@
+       memory_info_, xt_flat.data(), xt_flat.size(), latent_shape.data(),
+       latent_shape.size());
+   const auto vocoder_start = profile.Now();
+-  Ort::Value vocoder_output = model_->RunVocoder(std::move(latent_tensor));
++  std::vector<float> gpu_pcm;
++  bool decoded_with_gpu = false;
++#if __ANDROID_API__ >= 9
++  if (denoised_with_gpu) decoded_with_gpu = lami_supertonic_gpu::Vocode(this, latent_len, xt_flat.data(), &gpu_pcm);
++#endif
++  Ort::Value vocoder_output{nullptr};
++  if (!decoded_with_gpu) vocoder_output = model_->RunVocoder(std::move(latent_tensor));
+   const double vocoder_ms = profile.Elapsed(vocoder_start);
+-  auto wav_info = vocoder_output.GetTensorTypeAndShapeInfo();
+-  auto wav_shape = wav_info.GetShape();
+-  size_t wav_size = wav_info.GetElementCount();
++  auto wav_shape = decoded_with_gpu ? std::vector<int64_t>{1, static_cast<int64_t>(gpu_pcm.size())}
++                                    : vocoder_output.GetTensorTypeAndShapeInfo().GetShape();
++  size_t wav_size = decoded_with_gpu ? gpu_pcm.size() : vocoder_output.GetTensorTypeAndShapeInfo().GetElementCount();
+   if (wav_size == 0) {
+     SHERPA_ONNX_LOGE("Vocoder output is empty. Text: \"%s\"", text.c_str());
+     return {};
+   }
+ 
+-  auto *wav_data = vocoder_output.GetTensorMutableData<float>();
++  auto *wav_data = decoded_with_gpu ? gpu_pcm.data() : vocoder_output.GetTensorMutableData<float>();
+   if (config_.model.debug) {
+     std::ostringstream os;
+     os << "Vocoder output shape: [";
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.h
+@@ -53,6 +53,7 @@
+     bool profile;
+     std::string npu_directory;
+     std::string npu_native_directory;
++    std::string gpu_directory;
+   };
+ 
+   GeneratedAudio Process(const std::string &text, const std::string &lang,

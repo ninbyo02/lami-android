@@ -1,0 +1,1795 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "scope": "corrected YIN anchor policy and train-only robust calibration; host train29 ablation; API35 emulator fixed-text 3-update proof",
+  "quality_revision": "anchor_ac_v1",
+  "anchor_ac_rms_relative_floor": 0.03,
+  "anchor_ac_rms_absolute_floor": 0.0001,
+  "hard_and_soft_voicing_require_anchor_energy": true,
+  "original_training_sources_patched": false,
+  "host_quality_feature_and_mask_checks_passed": true,
+  "android_quality_train29_checks_passed": true,
+  "android_max_quality_feature_relative_l2": 2.979659544787597e-07,
+  "fixed_false_voiced_frames": [
+    {
+      "id": "bright-c-greeting",
+      "frame": 11,
+      "voiced": false,
+      "corrected_voiced_count": 49
+    },
+    {
+      "id": "usual-battery",
+      "frame": 11,
+      "voiced": false,
+      "corrected_voiced_count": 33
+    }
+  ],
+  "independent_pitch_checks": {
+    "schema": 1,
+    "protocol": {
+      "quality_revision": "anchor_ac_v1",
+      "synthetic_frequencies_hz": [
+        170,
+        220,
+        440,
+        600,
+        750
+      ],
+      "sample_rate": 16000,
+      "seconds": 2,
+      "offsets": [
+        0,
+        0.2
+      ],
+      "median_frequency_relative_error_max": 0.01,
+      "voiced_fraction_min": 0.8,
+      "independent_method": "Praat autocorrelation 65-800 Hz",
+      "validation_audio_accessed": false
+    },
+    "known_frequency_checks": [
+      {
+        "hz": 170,
+        "dc_offset": 0,
+        "median_hz": 170.00913568032558,
+        "praat_median_hz": 169.99939360520136,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 5.3739296032917494e-05,
+        "praat_relative_frequency_error": 3.56702822723598e-06,
+        "passed": true
+      },
+      {
+        "hz": 170,
+        "dc_offset": 0.2,
+        "median_hz": 170.00913568032558,
+        "praat_median_hz": 169.99939361429804,
+        "voiced_fraction": 0.9607843137254902,
+        "relative_frequency_error": 5.3739296032917494e-05,
+        "praat_relative_frequency_error": 3.566974717372773e-06,
+        "passed": true
+      },
+      {
+        "hz": 220,
+        "dc_offset": 0,
+        "median_hz": 220.0153664694334,
+        "praat_median_hz": 219.99966832062384,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 6.984758833361582e-05,
+        "praat_relative_frequency_error": 1.5076335280195252e-06,
+        "passed": true
+      },
+      {
+        "hz": 220,
+        "dc_offset": 0.2,
+        "median_hz": 220.0153664694334,
+        "praat_median_hz": 219.99966832062358,
+        "voiced_fraction": 0.9607843137254902,
+        "relative_frequency_error": 6.984758833361582e-05,
+        "praat_relative_frequency_error": 1.5076335291297482e-06,
+        "passed": true
+      },
+      {
+        "hz": 440,
+        "dc_offset": 0,
+        "median_hz": 440.1112119280057,
+        "praat_median_hz": 440.00037784049357,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.00025275438183114396,
+        "praat_relative_frequency_error": 8.58728394392827e-07,
+        "passed": true
+      },
+      {
+        "hz": 440,
+        "dc_offset": 0.2,
+        "median_hz": 440.1112119280057,
+        "praat_median_hz": 440.00037784049323,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.00025275438183114396,
+        "praat_relative_frequency_error": 8.587283937266932e-07,
+        "passed": true
+      },
+      {
+        "hz": 600,
+        "dc_offset": 0,
+        "median_hz": 600.2616012088474,
+        "praat_median_hz": 599.9995375963899,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.0004360020147458066,
+        "praat_relative_frequency_error": 7.706726834477706e-07,
+        "passed": true
+      },
+      {
+        "hz": 600,
+        "dc_offset": 0.2,
+        "median_hz": 600.2616012088475,
+        "praat_median_hz": 599.9995375963899,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.0004360020147458066,
+        "praat_relative_frequency_error": 7.706726834477706e-07,
+        "passed": true
+      },
+      {
+        "hz": 750,
+        "dc_offset": 0,
+        "median_hz": 750.6409414295189,
+        "praat_median_hz": 750.000327904173,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.0008545885726918279,
+        "praat_relative_frequency_error": 4.372055639745298e-07,
+        "passed": true
+      },
+      {
+        "hz": 750,
+        "dc_offset": 0.2,
+        "median_hz": 750.6409414295189,
+        "praat_median_hz": 750.0003279044797,
+        "voiced_fraction": 0.9803921568627451,
+        "relative_frequency_error": 0.0008545885726918279,
+        "praat_relative_frequency_error": 4.372059729806921e-07,
+        "passed": true
+      }
+    ],
+    "invalid_inputs": [
+      {
+        "id": "silence",
+        "voiced_count": 0,
+        "soft_voiced_fraction": 0.0,
+        "refused": true
+      },
+      {
+        "id": "constant_dc",
+        "voiced_count": 0,
+        "soft_voiced_fraction": 0.0,
+        "refused": true
+      },
+      {
+        "id": "almost_constant_dc",
+        "voiced_count": 0,
+        "soft_voiced_fraction": 0.0,
+        "refused": true
+      }
+    ],
+    "onset_check": {
+      "frame_index": 1,
+      "legacy_voiced": true,
+      "corrected_voiced": false,
+      "anchor_ac_rms": 0.0,
+      "corrected_anchor_usable": false
+    },
+    "all_checks_passed": true,
+    "source_teacher_or_validation_audio_used": false
+  },
+  "android_invalid_input_checks": [
+    {
+      "id": "silence",
+      "voiced_count": 0,
+      "frame_11_voiced": false,
+      "refused": true
+    },
+    {
+      "id": "constant_dc",
+      "voiced_count": 0,
+      "frame_11_voiced": false,
+      "refused": true
+    },
+    {
+      "id": "almost_constant_dc",
+      "voiced_count": 0,
+      "frame_11_voiced": false,
+      "refused": true
+    }
+  ],
+  "android_quality_only_gradient_error": {
+    "max_absolute": 8.568167686462402e-08,
+    "rms": 5.523097079307251e-09,
+    "relative_l2": 5.843669770279412e-07,
+    "cosine": 0.9999999999998762
+  },
+  "quality_only_gradient_test_weights": {
+    "pitch_weight": 97.65676339105714,
+    "spectral_weight": 7.582857297447306
+  },
+  "speaker_feature_cache_reused": true,
+  "speaker_cache_report_sha256": "cc82b9092fbcb43bf37020f975b43e80755aec0cce76e096990ecb0a95ea04b3",
+  "corrected_quality_features_recomputed_on_android": true,
+  "quality_feature_pipeline_seconds": 6.011411253828555,
+  "calibration_executed_on": "host",
+  "calibration_train_count": 29,
+  "calibration_aggregation": "median of per-utterance speaker/component gradient norm ratios",
+  "calibration": {
+    "pitch_weight": 19.52882756100706,
+    "spectral_weight": 0.9115385932057475,
+    "TE_weight": 1239.60635992317,
+    "quality_revision": "anchor_ac_v1",
+    "calibration_train_count": 29,
+    "aggregation": "median of per-utterance speaker/component gradient norm ratios",
+    "target_gradient_ratios": {
+      "pitch": 0.5,
+      "spectral": 0.2,
+      "TE": 0.25
+    },
+    "train_manifest_sha256": "26b0123397022a1a962bda4849c01f5b07525aee11b7e5a6137280cd6fbc3ebc",
+    "TE_dry_probe_lr": 5e-05,
+    "old_weights": {
+      "pitch_weight": 97.65676339105714,
+      "spectral_weight": 7.582857297447306,
+      "TE_weight": 5115.300047787234
+    },
+    "validation_used": false,
+    "pitch_effective_ratios": {
+      "median": 0.5,
+      "p10": 0.18965562926938861,
+      "p90": 1.5502626634862129
+    },
+    "spectral_effective_ratios": {
+      "median": 0.19999999999999998,
+      "p10": 0.04104901132048624,
+      "p90": 0.6533339103162046
+    },
+    "TE_effective_ratios": {
+      "median": 0.25,
+      "p10": 0.05116529174811561,
+      "p90": 0.8633229746757372
+    }
+  },
+  "validation_used_for_calibration": false,
+  "validation_used_for_training": false,
+  "test_split_used": false,
+  "host_condition_update_counts": {
+    "legacy_old_weights": 29,
+    "anchor_old_weights": 29,
+    "anchor_recalibrated": 29
+  },
+  "host_common_evaluation_revision": "anchor_ac_v1",
+  "host_common_evaluation_weights": {
+    "pitch_weight": 19.52882756100706,
+    "spectral_weight": 0.9115385932057475,
+    "TE_weight": 1239.60635992317
+  },
+  "host_validation_ratios_to_initial": {
+    "legacy_old_weights": {
+      "total": 0.9104704972779182,
+      "speaker": 1.0124891744303948,
+      "pitch": 0.8343406604023874,
+      "spectral": 0.8864901763695872
+    },
+    "anchor_old_weights": {
+      "total": 1.01315167680164,
+      "speaker": 1.0149000919993307,
+      "pitch": 1.0164401883679215,
+      "spectral": 0.952887428732661
+    },
+    "anchor_recalibrated": {
+      "total": 0.9041043761889986,
+      "speaker": 1.0134279060393208,
+      "pitch": 0.8227252582176506,
+      "spectral": 0.8727380003761037
+    }
+  },
+  "host_validation": {
+    "initial": {
+      "rows": [
+        {
+          "id": "bright-c-ending",
+          "total": 0.4538163863453927,
+          "speaker": 0.4071197211742401,
+          "pitch": 0.0005060498712445825,
+          "spectral": 0.040386775472530966,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5555555555555556,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "bright-c-battery",
+          "total": 0.5410625441298254,
+          "speaker": 0.2966914474964142,
+          "pitch": 0.010600184898038925,
+          "spectral": 0.04098774744514266,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5263157894736842,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-01",
+          "total": 1.0274438410861357,
+          "speaker": 0.28595301508903503,
+          "pitch": 0.0377305871421246,
+          "spectral": 0.005108610823182233,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5277777777777778,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-02",
+          "total": 1.1397774363071906,
+          "speaker": 0.34560802578926086,
+          "pitch": 0.03930903857910131,
+          "spectral": 0.029082668265810404,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.4533333333333333,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-03",
+          "total": 0.6423020394801731,
+          "speaker": 0.43158069252967834,
+          "pitch": 0.006614306120216328,
+          "spectral": 0.08946599068973146,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5377358490566038,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-04",
+          "total": 1.4978208016917571,
+          "speaker": 0.4151436686515808,
+          "pitch": 0.05242188412823106,
+          "spectral": 0.06465902586699987,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.49504950495049505,
+          "voiced_retention": 1.0
+        }
+      ],
+      "mean": {
+        "total": 0.8837038415067457,
+        "speaker": 0.3636827617883682,
+        "pitch": 0.024530341789826132,
+        "spectral": 0.04494846976056627,
+        "te_retention": 0.0,
+        "anchor": 0.0,
+        "voiced_fraction": 0.5159613016912415,
+        "voiced_retention": 1.0
+      }
+    },
+    "legacy_old_weights": {
+      "rows": [
+        {
+          "id": "bright-c-ending",
+          "total": 0.4565696801921932,
+          "speaker": 0.41125428676605225,
+          "pitch": 0.0007336075629544507,
+          "spectral": 0.03357892401315339,
+          "te_retention": 2.792047268940223e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.5555555555555556,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "bright-c-battery",
+          "total": 0.418416626292297,
+          "speaker": 0.2903646230697632,
+          "pitch": 0.005159102802068112,
+          "spectral": 0.029583715910769363,
+          "te_retention": 2.4182412516893237e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.5263157894736842,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-01",
+          "total": 1.0399878205958446,
+          "speaker": 0.2882882058620453,
+          "pitch": 0.0381835711859502,
+          "spectral": 0.006234483548459499,
+          "te_retention": 2.435904775666131e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.5185185185185185,
+          "voiced_retention": 0.9824561403508771
+        },
+        {
+          "id": "expanded-validation-02",
+          "total": 1.2860912327920788,
+          "speaker": 0.3801756501197815,
+          "pitch": 0.04524747452551282,
+          "spectral": 0.024006425451166682,
+          "te_retention": 2.971613355384761e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.4533333333333333,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-03",
+          "total": 0.65283039723334,
+          "speaker": 0.4351980686187744,
+          "pitch": 0.006948526068962823,
+          "spectral": 0.08953927845750909,
+          "te_retention": 2.2825356893463322e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.5471698113207547,
+          "voiced_retention": 1.0175438596491229
+        },
+        {
+          "id": "expanded-validation-04",
+          "total": 0.9736218990325669,
+          "speaker": 0.40406832098960876,
+          "pitch": 0.026527687267470516,
+          "spectral": 0.05613543393246664,
+          "te_retention": 2.3799863413387357e-07,
+          "anchor": 3.43087303917855e-05,
+          "voiced_fraction": 0.49504950495049505,
+          "voiced_retention": 1.0
+        }
+      ],
+      "mean": {
+        "total": 0.8045862760230534,
+        "speaker": 0.3682248592376709,
+        "pitch": 0.020466661568819818,
+        "spectral": 0.039846376885587446,
+        "te_retention": 2.546721447060918e-07,
+        "anchor": 3.43087303917855e-05,
+        "voiced_fraction": 0.5159904188587235,
+        "voiced_retention": 1.0
+      }
+    },
+    "anchor_old_weights": {
+      "rows": [
+        {
+          "id": "bright-c-ending",
+          "total": 0.4610775287937183,
+          "speaker": 0.41549232602119446,
+          "pitch": 0.0007058078719680628,
+          "spectral": 0.03458014218446756,
+          "te_retention": 2.0333588679477543e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.5555555555555556,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "bright-c-battery",
+          "total": 0.42676644805302705,
+          "speaker": 0.2911834120750427,
+          "pitch": 0.005345091060413792,
+          "spectral": 0.03396013002068398,
+          "te_retention": 1.7367875670970534e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.5175438596491229,
+          "voiced_retention": 0.9833333333333335
+        },
+        {
+          "id": "expanded-validation-01",
+          "total": 1.0392074476806106,
+          "speaker": 0.2870367765426636,
+          "pitch": 0.03824497404811202,
+          "spectral": 0.005529620083598996,
+          "te_retention": 1.7932615037352662e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.5185185185185185,
+          "voiced_retention": 0.9824561403508771
+        },
+        {
+          "id": "expanded-validation-02",
+          "total": 1.294905119477491,
+          "speaker": 0.3710765242576599,
+          "pitch": 0.04600213043635359,
+          "spectral": 0.02760347886279406,
+          "te_retention": 2.1851636233805039e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.44,
+          "voiced_retention": 0.9705882352941178
+        },
+        {
+          "id": "expanded-validation-03",
+          "total": 0.6613256385747098,
+          "speaker": 0.431125283241272,
+          "pitch": 0.007370375561755576,
+          "spectral": 0.09438247830251649,
+          "te_retention": 1.644703644387846e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.5377358490566038,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-04",
+          "total": 1.4886739903321038,
+          "speaker": 0.41869568824768066,
+          "pitch": 0.05193337239887917,
+          "spectral": 0.06092914119962144,
+          "te_retention": 1.716288977604563e-07,
+          "anchor": 2.8411930543370545e-05,
+          "voiced_fraction": 0.49504950495049505,
+          "voiced_retention": 1.0
+        }
+      ],
+      "mean": {
+        "total": 0.8953260288186101,
+        "speaker": 0.36910166839758557,
+        "pitch": 0.02493362522958037,
+        "spectral": 0.042830831775613754,
+        "te_retention": 1.8515940306921644e-07,
+        "anchor": 2.8411930543370545e-05,
+        "voiced_fraction": 0.5107338812883826,
+        "voiced_retention": 0.9893962848297214
+      }
+    },
+    "anchor_recalibrated": {
+      "rows": [
+        {
+          "id": "bright-c-ending",
+          "total": 0.4331999334358225,
+          "speaker": 0.39616817235946655,
+          "pitch": 0.00043618125533769094,
+          "spectral": 0.030668691289110504,
+          "te_retention": 4.2537882904980506e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.5666666666666667,
+          "voiced_retention": 1.02
+        },
+        {
+          "id": "bright-c-battery",
+          "total": 0.4127680495241612,
+          "speaker": 0.28666311502456665,
+          "pitch": 0.005025679496589087,
+          "spectral": 0.030129374659348947,
+          "te_retention": 3.7476726788554515e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.5263157894736842,
+          "voiced_retention": 1.0
+        },
+        {
+          "id": "expanded-validation-01",
+          "total": 1.0393136899869897,
+          "speaker": 0.2907397150993347,
+          "pitch": 0.038002590225536544,
+          "spectral": 0.006479248637226171,
+          "te_retention": 3.962578603022848e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.5185185185185185,
+          "voiced_retention": 0.9824561403508771
+        },
+        {
+          "id": "expanded-validation-02",
+          "total": 1.2839531862210776,
+          "speaker": 0.40076524019241333,
+          "pitch": 0.04416892240168129,
+          "spectral": 0.02196385719633568,
+          "te_retention": 4.591125559727516e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.4666666666666667,
+          "voiced_retention": 1.0294117647058825
+        },
+        {
+          "id": "expanded-validation-03",
+          "total": 0.6545262024650977,
+          "speaker": 0.4326785206794739,
+          "pitch": 0.006988263036715438,
+          "spectral": 0.0931872789237494,
+          "te_retention": 3.23201220453484e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.5471698113207547,
+          "voiced_retention": 1.0175438596491229
+        },
+        {
+          "id": "expanded-validation-04",
+          "total": 0.9700020005345199,
+          "speaker": 0.4043827950954437,
+          "pitch": 0.026468754283351537,
+          "spectral": 0.05294097500704352,
+          "te_retention": 3.445213394570601e-07,
+          "anchor": 3.065457349293865e-05,
+          "voiced_fraction": 0.49504950495049505,
+          "voiced_retention": 1.0
+        }
+      ],
+      "mean": {
+        "total": 0.7989605103612781,
+        "speaker": 0.36856625974178314,
+        "pitch": 0.020181731783201932,
+        "spectral": 0.03922823761880237,
+        "te_retention": 3.872065121868218e-07,
+        "anchor": 3.065457349293865e-05,
+        "voiced_fraction": 0.5200644929327977,
+        "voiced_retention": 1.008235294117647
+      }
+    }
+  },
+  "android_matched_text": "「ありがとう」",
+  "android_matched_text_count": 1,
+  "android_committed_updates": 3,
+  "android_full_objective_execution_passed": true,
+  "android_update_metrics": [
+    {
+      "step": 1,
+      "sample_id": "usual-thanks",
+      "sample_index": 0,
+      "loss_before": 3.5035510063171387,
+      "quality_metrics": {
+        "speaker": 1.7946945428848267,
+        "pitch": 0.08644954115152359,
+        "spectral": 0.02259727008640766,
+        "te_retention": 1.1304797159147895e-12,
+        "anchor": 0,
+        "voiced_fraction": 0.2926829159259796,
+        "voiced_count": 12,
+        "voiced_retention": 1,
+        "waveform_peak": 0.5561143755912781
+      }
+    },
+    {
+      "step": 2,
+      "sample_id": "usual-thanks",
+      "sample_index": 0,
+      "loss_before": 3.5001044273376465,
+      "quality_metrics": {
+        "speaker": 1.7912280559539795,
+        "pitch": 0.0864541083574295,
+        "spectral": 0.022511543706059456,
+        "te_retention": 6.701192933888933e-09,
+        "anchor": 4.971690827915154e-07,
+        "voiced_fraction": 0.2926829159259796,
+        "voiced_count": 12,
+        "voiced_retention": 1,
+        "waveform_peak": 0.5562613606452942
+      }
+    },
+    {
+      "step": 3,
+      "sample_id": "usual-thanks",
+      "sample_index": 0,
+      "loss_before": 3.497709035873413,
+      "quality_metrics": {
+        "speaker": 1.789038062095642,
+        "pitch": 0.08644529432058334,
+        "spectral": 0.02245854213833809,
+        "te_retention": 1.817178585383772e-08,
+        "anchor": 1.4583723668692983e-06,
+        "voiced_fraction": 0.2926829159259796,
+        "voiced_count": 12,
+        "voiced_retention": 1,
+        "waveform_peak": 0.5558500289916992
+      }
+    }
+  ],
+  "independent_adam_checks": [
+    {
+      "step": 1,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 2.9985988476963847e-09,
+          "relative_l2": 4.797758076192132e-08,
+          "cosine": 0.9999999999999989
+        },
+        "m": {
+          "max_absolute": 3.725290298461914e-09,
+          "rms": 3.9098496161794956e-10,
+          "relative_l2": 8.846979449685214e-08,
+          "cosine": 0.9999999999999989
+        },
+        "v": {
+          "max_absolute": 2.9103830456733704e-11,
+          "rms": 1.1749408942933227e-12,
+          "relative_l2": 1.6821179469013343e-07,
+          "cosine": 0.9999999999999977
+        }
+      }
+    },
+    {
+      "step": 2,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 3.098130194763226e-09,
+          "relative_l2": 4.9570082060097616e-08,
+          "cosine": 0.9999999999999987
+        },
+        "m": {
+          "max_absolute": 7.450580596923828e-09,
+          "rms": 5.471659095886575e-10,
+          "relative_l2": 7.590630667397491e-08,
+          "cosine": 0.999999999999998
+        },
+        "v": {
+          "max_absolute": 2.9103830456733704e-11,
+          "rms": 1.200626830215826e-12,
+          "relative_l2": 1.0050880616693852e-07,
+          "cosine": 0.9999999999999973
+        }
+      }
+    },
+    {
+      "step": 3,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 3.723812084031585e-09,
+          "relative_l2": 5.9580991966993164e-08,
+          "cosine": 0.9999999999999986
+        },
+        "m": {
+          "max_absolute": 1.4901161193847656e-08,
+          "rms": 1.0016100296572486e-09,
+          "relative_l2": 9.604160990618734e-08,
+          "cosine": 0.9999999999999984
+        },
+        "v": {
+          "max_absolute": 1.1641532182693481e-10,
+          "rms": 2.547652298608479e-12,
+          "relative_l2": 1.3532688395167577e-07,
+          "cosine": 0.9999999999999981
+        }
+      }
+    }
+  ],
+  "invalid_native_outputs_rejected": [
+    {
+      "id": "no_voiced",
+      "report": {
+        "status": "failed",
+        "error": "java.lang.IllegalArgumentException: lost voiced quality coverage",
+        "pid": 4622
+      },
+      "finite_native_gradient": true,
+      "checkpoint_remained_initial": true
+    },
+    {
+      "id": "low_retention",
+      "report": {
+        "status": "failed",
+        "error": "java.lang.IllegalArgumentException: lost voiced quality coverage",
+        "pid": 4687
+      },
+      "finite_native_gradient": true,
+      "checkpoint_remained_initial": true
+    }
+  ],
+  "nonfinite_target_rejected": true,
+  "idempotent_retry_skipped_update": true,
+  "android_queue_seconds": 276.0681704650633,
+  "android_sampled_process_hwm_mib": 1338.23828125,
+  "strict_gradient_relative_l2_limit": 0.0001,
+  "strict_android_ttl_gradient_checks_passed": false,
+  "same_state_audits": [
+    {
+      "step": 1,
+      "original_fft64_metrics": {
+        "total": 3.503551968673746,
+        "speaker": 1.794696569442749,
+        "pitch": 0.0864494818400662,
+        "spectral": 0.0225973708534836,
+        "te_retention": 0.0,
+        "anchor": 0.0,
+        "voiced_fraction": 0.2926829268292683,
+        "voiced_retention": 1.0,
+        "waveform_peak": 0.5561141967773438
+      },
+      "portable_metrics": [
+        1.794696569442749,
+        0.08644948154687881,
+        0.02259737066924572,
+        0.0,
+        0.0,
+        0.2926829159259796,
+        12.0,
+        1.0,
+        0.5561141967773438
+      ],
+      "android_gradient_error": {
+        "max_absolute": 0.04469478130340576,
+        "rms": 0.00434775556518436,
+        "relative_l2": 0.04023408353548325,
+        "cosine": 0.9992280543535909
+      },
+      "portable_vs_original_fft64_gradient": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 1.0
+      },
+      "corrected_float32_controls": {
+        "same_cached_targets": {
+          "error": {
+            "max_absolute": 0.04469496011734009,
+            "rms": 0.00434777535521959,
+            "relative_l2": 0.0402342840762703,
+            "cosine": 0.9992280501067233
+          },
+          "metrics": {
+            "total": 3.503551959991455,
+            "speaker": 1.794696569442749,
+            "pitch": 0.08644948154687881,
+            "spectral": 0.02259739115834236,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5561141967773438
+          },
+          "passed": false
+        },
+        "original_teacher_targets": {
+          "error": {
+            "max_absolute": 0.04470205307006836,
+            "rms": 0.004348379493112619,
+            "relative_l2": 0.040240021187207244,
+            "cosine": 0.9992278526983661
+          },
+          "metrics": {
+            "total": 3.5035486221313477,
+            "speaker": 1.7946933507919312,
+            "pitch": 0.08644948154687881,
+            "spectral": 0.02259737066924572,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5561141967773438
+          },
+          "passed": false
+        }
+      },
+      "mixed_precision_strict_passed": false,
+      "strict_gradient_passed": false,
+      "portable_control_passed": true
+    },
+    {
+      "step": 2,
+      "original_fft64_metrics": {
+        "total": 3.500103110285697,
+        "speaker": 1.7912272214889526,
+        "pitch": 0.08645408997948752,
+        "spectral": 0.022511474437004686,
+        "te_retention": 6.694654164363101e-09,
+        "anchor": 4.971689122612588e-07,
+        "voiced_fraction": 0.2926829268292683,
+        "voiced_retention": 1.0,
+        "waveform_peak": 0.5562607645988464
+      },
+      "portable_metrics": [
+        1.7912272214889526,
+        0.08645409345626831,
+        0.022511474788188934,
+        6.694654164363101e-09,
+        4.971689122612588e-07,
+        0.2926829159259796,
+        12.0,
+        1.0,
+        0.5562607645988464
+      ],
+      "android_gradient_error": {
+        "max_absolute": 0.0003516077995300293,
+        "rms": 3.1304788122539734e-05,
+        "relative_l2": 0.00038148357000605533,
+        "cosine": 0.9999999486661612
+      },
+      "portable_vs_original_fft64_gradient": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 1.0000000000000002
+      },
+      "corrected_float32_controls": {
+        "same_cached_targets": {
+          "error": {
+            "max_absolute": 0.00035434961318969727,
+            "rms": 3.151345671521404e-05,
+            "relative_l2": 0.00038402692189837045,
+            "cosine": 0.9999999479598181
+          },
+          "metrics": {
+            "total": 3.500103712081909,
+            "speaker": 1.7912272214889526,
+            "pitch": 0.0864541232585907,
+            "spectral": 0.022511465474963188,
+            "te_retention": 6.694654164363101e-09,
+            "anchor": 4.971689122612588e-07,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5562607645988464
+          },
+          "passed": false
+        },
+        "original_teacher_targets": {
+          "error": {
+            "max_absolute": 0.00034677982330322266,
+            "rms": 3.093915209419021e-05,
+            "relative_l2": 0.00037702738435729615,
+            "cosine": 0.9999999500794186
+          },
+          "metrics": {
+            "total": 3.500100612640381,
+            "speaker": 1.7912240028381348,
+            "pitch": 0.0864541232585907,
+            "spectral": 0.022511446848511696,
+            "te_retention": 6.694654164363101e-09,
+            "anchor": 4.971689122612588e-07,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5562607645988464
+          },
+          "passed": false
+        }
+      },
+      "mixed_precision_strict_passed": false,
+      "strict_gradient_passed": false,
+      "portable_control_passed": true
+    },
+    {
+      "step": 3,
+      "original_fft64_metrics": {
+        "total": 3.497712276373716,
+        "speaker": 1.78904128074646,
+        "pitch": 0.08644529649507951,
+        "spectral": 0.022458441216504303,
+        "te_retention": 1.816111527830344e-08,
+        "anchor": 1.4583694110115175e-06,
+        "voiced_fraction": 0.2926829268292683,
+        "voiced_retention": 1.0,
+        "waveform_peak": 0.5558503866195679
+      },
+      "portable_metrics": [
+        1.78904128074646,
+        0.08644529432058334,
+        0.02245844155550003,
+        1.816111527830344e-08,
+        1.4583694110115175e-06,
+        0.2926829159259796,
+        12.0,
+        1.0,
+        0.5558503866195679
+      ],
+      "android_gradient_error": {
+        "max_absolute": 0.0009262189269065857,
+        "rms": 0.00011434223334498987,
+        "relative_l2": 0.0015629932441832263,
+        "cosine": 0.9999987857051111
+      },
+      "portable_vs_original_fft64_gradient": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 1.0
+      },
+      "corrected_float32_controls": {
+        "same_cached_targets": {
+          "error": {
+            "max_absolute": 0.000926777720451355,
+            "rms": 0.00011437834633161539,
+            "relative_l2": 0.0015634862670178727,
+            "cosine": 0.9999987849819901
+          },
+          "metrics": {
+            "total": 3.497711658477783,
+            "speaker": 1.78904128074646,
+            "pitch": 0.08644526451826096,
+            "spectral": 0.022458400577306747,
+            "te_retention": 1.816111527830344e-08,
+            "anchor": 1.4583694110115175e-06,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5558503866195679
+          },
+          "passed": false
+        },
+        "original_teacher_targets": {
+          "error": {
+            "max_absolute": 0.0009292587637901306,
+            "rms": 0.00011460162844628825,
+            "relative_l2": 0.0015665384849266966,
+            "cosine": 0.9999987801985352
+          },
+          "metrics": {
+            "total": 3.497708559036255,
+            "speaker": 1.7890384197235107,
+            "pitch": 0.08644526451826096,
+            "spectral": 0.022458378225564957,
+            "te_retention": 1.816111527830344e-08,
+            "anchor": 1.4583694110115175e-06,
+            "voiced_fraction": 0.2926829159259796,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5558503866195679
+          },
+          "passed": false
+        }
+      },
+      "mixed_precision_strict_passed": false,
+      "strict_gradient_passed": false,
+      "portable_control_passed": true
+    }
+  ],
+  "saved_joint_vs_eager_check_passed": false,
+  "android_final_trajectory_error": {
+    "ttl": {
+      "max_absolute": 2.0617619156837463e-05,
+      "rms": 1.808295318779899e-06,
+      "relative_l2": 2.893272458686351e-05,
+      "cosine": 0.9999999995814487
+    },
+    "m": {
+      "max_absolute": 0.011757388710975647,
+      "rms": 0.000888254153369118,
+      "relative_l2": 0.09223003048574914,
+      "cosine": 0.9992428535487494
+    },
+    "v": {
+      "max_absolute": 0.00015406851889565587,
+      "rms": 3.7853964193547302e-06,
+      "relative_l2": 0.20688775865692602,
+      "cosine": 0.9796064402280173
+    }
+  },
+  "android_validation_ratios_to_initial": {
+    "corrected_float32": {
+      "host3": {
+        "total": 1.0023987778033345,
+        "speaker": 1.0001792157504013,
+        "pitch": 1.0064956338916076,
+        "spectral": 0.973225457039175
+      },
+      "android3": {
+        "total": 1.0022720642575271,
+        "speaker": 0.9994553873446884,
+        "pitch": 1.0068581401263792,
+        "spectral": 0.9727412546579156
+      }
+    },
+    "float64_quality": {
+      "host3": {
+        "total": 1.0023985323784907,
+        "speaker": 1.0001792157504013,
+        "pitch": 1.0064953146430067,
+        "spectral": 0.9732244540658198
+      },
+      "android3": {
+        "total": 1.0022722657698342,
+        "speaker": 0.9994553873446884,
+        "pitch": 1.006858549566533,
+        "spectral": 0.972741353244754
+      }
+    }
+  },
+  "android_validation": {
+    "corrected_float32": {
+      "initial": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.45381635427474976,
+            "speaker": 0.4071197211742401,
+            "pitch": 0.0005060492549091578,
+            "spectral": 0.040386758744716644,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5555555820465088,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5796328186988831
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.5410624146461487,
+            "speaker": 0.2966914474964142,
+            "pitch": 0.010600179433822632,
+            "spectral": 0.040987778455019,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5263158082962036,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5270411372184753
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.027443766593933,
+            "speaker": 0.28595301508903503,
+            "pitch": 0.03773058205842972,
+            "spectral": 0.00510860700160265,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5277777910232544,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5005561709403992
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1397780179977417,
+            "speaker": 0.34560802578926086,
+            "pitch": 0.0393090657889843,
+            "spectral": 0.02908266894519329,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.4533333480358124,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.3029417991638184
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6423018574714661,
+            "speaker": 0.43158069252967834,
+            "pitch": 0.006614297162741423,
+            "spectral": 0.08946602046489716,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5377358198165894,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5623847842216492
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.4978212118148804,
+            "speaker": 0.4151436686515808,
+            "pitch": 0.05242190882563591,
+            "spectral": 0.06465896964073181,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.49504950642585754,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.6391549110412598
+          }
+        ],
+        "mean": {
+          "total": 0.8837039371331533,
+          "speaker": 0.3636827617883682,
+          "pitch": 0.024530347087420523,
+          "spectral": 0.04494846720869342,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5159613092740377,
+          "voiced_retention": 1.0,
+          "waveform_peak": 0.6852852702140808
+        }
+      },
+      "host3": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.4549978971481323,
+            "speaker": 0.4106508493423462,
+            "pitch": 0.0004925014218315482,
+            "spectral": 0.03804951161146164,
+            "te_retention": 3.4221457667626964e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5555555820465088,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5790295600891113
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.542271077632904,
+            "speaker": 0.2954246699810028,
+            "pitch": 0.010748304426670074,
+            "spectral": 0.040484361350536346,
+            "te_retention": 3.099754763979945e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5263158082962036,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5227397680282593
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.030287265777588,
+            "speaker": 0.2860068678855896,
+            "pitch": 0.037862759083509445,
+            "spectral": 0.0052949474193155766,
+            "te_retention": 2.8652170414034117e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5277777910232544,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.49970221519470215
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1305148601531982,
+            "speaker": 0.3409862220287323,
+            "pitch": 0.03909273445606232,
+            "spectral": 0.028571510687470436,
+            "te_retention": 3.733548936679654e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.4533333480358124,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.247528314590454
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6541275382041931,
+            "speaker": 0.432132750749588,
+            "pitch": 0.007340199779719114,
+            "spectral": 0.0862494483590126,
+            "te_retention": 2.13488196010303e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5471698045730591,
+            "voiced_retention": 1.0175439024309139,
+            "waveform_peak": 0.5775683522224426
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.5027438402175903,
+            "speaker": 0.4172862768173218,
+            "pitch": 0.05260162428021431,
+            "spectral": 0.06382017582654953,
+            "te_retention": 2.5647123536032268e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.49504950642585754,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.636921763420105
+          }
+        ],
+        "mean": {
+          "total": 0.8858237465222677,
+          "speaker": 0.3637479394674301,
+          "pitch": 0.024689687241334468,
+          "spectral": 0.043744992542391024,
+          "te_retention": 2.970043470421994e-08,
+          "anchor": 3.0797298222751124e-06,
+          "voiced_fraction": 0.5175336400667826,
+          "voiced_retention": 1.0029239837384856,
+          "waveform_peak": 0.6772483289241791
+        }
+      },
+      "android3": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.4548892378807068,
+            "speaker": 0.4104825556278229,
+            "pitch": 0.0004925888497382402,
+            "spectral": 0.038116008043289185,
+            "te_retention": 3.213421351233592e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5555555820465088,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5790172219276428
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.5423173904418945,
+            "speaker": 0.29546239972114563,
+            "pitch": 0.01074872724711895,
+            "spectral": 0.04048779234290123,
+            "te_retention": 2.888842765003119e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5263158082962036,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5227499008178711
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.0301593542099,
+            "speaker": 0.2859037518501282,
+            "pitch": 0.03786174952983856,
+            "spectral": 0.005293084308505058,
+            "te_retention": 2.592760495190305e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5277777910232544,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.49996218085289
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1302869319915771,
+            "speaker": 0.34045347571372986,
+            "pitch": 0.0391157828271389,
+            "spectral": 0.028415299952030182,
+            "te_retention": 3.504483103711209e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.4533333480358124,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.2523168325424194
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6538463234901428,
+            "speaker": 0.43149763345718384,
+            "pitch": 0.007359348703175783,
+            "spectral": 0.08622937649488449,
+            "te_retention": 2.0062842054358043e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5471698045730591,
+            "voiced_retention": 1.0175439024309139,
+            "waveform_peak": 0.5801309943199158
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.5027713775634766,
+            "speaker": 0.41710835695266724,
+            "pitch": 0.0526132807135582,
+            "spectral": 0.06379780918359756,
+            "te_retention": 2.4351860972160466e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.49504950642585754,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.6368995308876038
+          }
+        ],
+        "mean": {
+          "total": 0.8857117692629496,
+          "speaker": 0.3634846955537796,
+          "pitch": 0.02469857964509477,
+          "spectral": 0.04372322838753462,
+          "te_retention": 2.773496336298346e-08,
+          "anchor": 2.9642435492860386e-06,
+          "voiced_fraction": 0.5175336400667826,
+          "voiced_retention": 1.0029239837384856,
+          "waveform_peak": 0.6785127768913904
+        }
+      }
+    },
+    "float64_quality": {
+      "initial": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.4538163863453927,
+            "speaker": 0.4071197211742401,
+            "pitch": 0.0005060498712445825,
+            "spectral": 0.040386775472530966,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5555555555555556,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5796328186988831
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.5410625441298254,
+            "speaker": 0.2966914474964142,
+            "pitch": 0.010600184898038925,
+            "spectral": 0.04098774744514266,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5263157894736842,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5270411372184753
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.0274438410861357,
+            "speaker": 0.28595301508903503,
+            "pitch": 0.0377305871421246,
+            "spectral": 0.005108610823182233,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5277777777777778,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5005561709403992
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1397774363071906,
+            "speaker": 0.34560802578926086,
+            "pitch": 0.03930903857910131,
+            "spectral": 0.029082668265810404,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.4533333333333333,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.3029417991638184
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6423020394801731,
+            "speaker": 0.43158069252967834,
+            "pitch": 0.006614306120216328,
+            "spectral": 0.08946599068973146,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.5377358490566038,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5623847842216492
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.4978208016917571,
+            "speaker": 0.4151436686515808,
+            "pitch": 0.05242188412823106,
+            "spectral": 0.06465902586699987,
+            "te_retention": 0.0,
+            "anchor": 0.0,
+            "voiced_fraction": 0.49504950495049505,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.6391549110412598
+          }
+        ],
+        "mean": {
+          "total": 0.8837038415067457,
+          "speaker": 0.3636827617883682,
+          "pitch": 0.024530341789826132,
+          "spectral": 0.04494846976056627,
+          "te_retention": 0.0,
+          "anchor": 0.0,
+          "voiced_fraction": 0.5159613016912415,
+          "voiced_retention": 1.0,
+          "waveform_peak": 0.6852852702140808
+        }
+      },
+      "host3": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.45499791803196765,
+            "speaker": 0.4106508493423462,
+            "pitch": 0.0004925005223150108,
+            "spectral": 0.03804952451666906,
+            "te_retention": 3.4221457667626964e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5555555555555556,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5790295600891113
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.542271124256475,
+            "speaker": 0.2954246699810028,
+            "pitch": 0.010748312703556724,
+            "spectral": 0.04048430280776434,
+            "te_retention": 3.099754763979945e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5263157894736842,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5227397680282593
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.030286833784632,
+            "speaker": 0.2860068678855896,
+            "pitch": 0.03786273496968103,
+            "spectral": 0.005294944812772717,
+            "te_retention": 2.8652170414034117e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5277777777777778,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.49970221519470215
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1305144749549634,
+            "speaker": 0.3409862220287323,
+            "pitch": 0.03909271412164695,
+            "spectral": 0.028571493417184932,
+            "te_retention": 3.733548936679654e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.4533333333333333,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.247528314590454
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6541274959392039,
+            "speaker": 0.432132750749588,
+            "pitch": 0.007340203670835175,
+            "spectral": 0.086249370201282,
+            "te_retention": 2.13488196010303e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.5471698113207547,
+            "voiced_retention": 1.0175438596491229,
+            "waveform_peak": 0.5775683522224426
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.5027427557343354,
+            "speaker": 0.4172862768173218,
+            "pitch": 0.05260157848027444,
+            "spectral": 0.06382006390725369,
+            "te_retention": 2.5647123536032268e-08,
+            "anchor": 3.0797298222751124e-06,
+            "voiced_fraction": 0.49504950495049505,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.636921763420105
+          }
+        ],
+        "mean": {
+          "total": 0.8858234337835963,
+          "speaker": 0.3637479394674301,
+          "pitch": 0.02468967407805155,
+          "spectral": 0.04374494994382112,
+          "te_retention": 2.970043470421994e-08,
+          "anchor": 3.0797298222751124e-06,
+          "voiced_fraction": 0.5175336287352668,
+          "voiced_retention": 1.0029239766081872,
+          "waveform_peak": 0.6772483289241791
+        }
+      },
+      "android3": {
+        "rows": [
+          {
+            "id": "bright-c-ending",
+            "total": 0.4548892267009344,
+            "speaker": 0.4104825556278229,
+            "pitch": 0.0004925873505442285,
+            "spectral": 0.03811601602889732,
+            "te_retention": 3.213421351233592e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5555555555555556,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5790172219276428
+          },
+          {
+            "id": "bright-c-battery",
+            "total": 0.5423177772447071,
+            "speaker": 0.29546239972114563,
+            "pitch": 0.01074874670980311,
+            "spectral": 0.04048778876217518,
+            "te_retention": 2.888842765003119e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5263157894736842,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.5227499008178711
+          },
+          {
+            "id": "expanded-validation-01",
+            "total": 1.0301592640397483,
+            "speaker": 0.2859037518501282,
+            "pitch": 0.037861748440319525,
+            "spectral": 0.005293085241502536,
+            "te_retention": 2.592760495190305e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5277777777777778,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.49996218085289
+          },
+          {
+            "id": "expanded-validation-02",
+            "total": 1.1302870910027452,
+            "speaker": 0.34045347571372986,
+            "pitch": 0.03911579242395441,
+            "spectral": 0.028415301652021427,
+            "te_retention": 3.504483103711209e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.4533333333333333,
+            "voiced_retention": 1.0,
+            "waveform_peak": 1.2523168325424194
+          },
+          {
+            "id": "expanded-validation-03",
+            "total": 0.6538463280753574,
+            "speaker": 0.43149763345718384,
+            "pitch": 0.007359348896284538,
+            "spectral": 0.08622937676842252,
+            "te_retention": 2.0062842054358043e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.5471698113207547,
+            "voiced_retention": 1.0175438596491229,
+            "waveform_peak": 0.5801309943199158
+          },
+          {
+            "id": "expanded-validation-04",
+            "total": 1.5027714219153425,
+            "speaker": 0.41710835695266724,
+            "pitch": 0.052613282308348094,
+            "spectral": 0.06379784335402582,
+            "te_retention": 2.4351860972160466e-08,
+            "anchor": 2.9642435492860386e-06,
+            "voiced_fraction": 0.49504950495049505,
+            "voiced_retention": 1.0,
+            "waveform_peak": 0.6368995308876038
+          }
+        ],
+        "mean": {
+          "total": 0.8857118514964725,
+          "speaker": 0.3634846955537796,
+          "pitch": 0.024698584354875652,
+          "spectral": 0.04372323530117413,
+          "te_retention": 2.773496336298346e-08,
+          "anchor": 2.9642435492860386e-06,
+          "voiced_fraction": 0.5175336287352668,
+          "voiced_retention": 1.0029239766081872,
+          "waveform_peak": 0.6785127768913904
+        }
+      }
+    }
+  },
+  "host_native_audio_quality": {
+    "initial": {
+      "validation_mean_distance": 0.4608130653699239,
+      "max_ratio_to_host": 1.01588810726706,
+      "validation_mean_corrected_pitch_distance": 0.020711728506267544,
+      "validation_mean_corrected_spectral_distance": 0.036322517561541694,
+      "validation_mean_audio_objective": 0.8983982164189558,
+      "audio_objective_ratio_to_initial": 1.0
+    },
+    "legacy_old_weights": {
+      "validation_mean_distance": 0.4637519915898641,
+      "max_ratio_to_host": 1.0,
+      "validation_mean_corrected_pitch_distance": 0.01926360313323219,
+      "validation_mean_corrected_spectral_distance": 0.03794719533178371,
+      "validation_mean_audio_objective": 0.8745379084312686,
+      "audio_objective_ratio_to_initial": 0.9734412785426098
+    },
+    "anchor_old_weights": {
+      "validation_mean_distance": 0.45998605092366535,
+      "max_ratio_to_host": 1.0258421739428916,
+      "validation_mean_corrected_pitch_distance": 0.019434542515015005,
+      "validation_mean_corrected_spectral_distance": 0.037294298994129296,
+      "validation_mean_audio_objective": 0.873515073266157,
+      "audio_objective_ratio_to_initial": 0.9723027687521645
+    },
+    "anchor_recalibrated": {
+      "validation_mean_distance": 0.45715093115965527,
+      "max_ratio_to_host": 0.9990978536723639,
+      "validation_mean_corrected_pitch_distance": 0.019864327948962635,
+      "validation_mean_corrected_spectral_distance": 0.03720963743326167,
+      "validation_mean_audio_objective": 0.8789959868498509,
+      "audio_objective_ratio_to_initial": 0.9784035306231542
+    }
+  },
+  "host_native_asr_praat_summaries": {
+    "initial": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 1.2487420965860125
+    },
+    "legacy_old_weights": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.0
+    },
+    "anchor_old_weights": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.9869622940357834
+    },
+    "anchor_recalibrated": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.8257393328075633
+    }
+  },
+  "device_native_audio_quality": {
+    "initial": {
+      "validation_mean_distance": 0.4608130653699239,
+      "max_ratio_to_host": 1.0362848423436029,
+      "validation_mean_corrected_pitch_distance": 0.020711728506267544,
+      "validation_mean_corrected_spectral_distance": 0.036322517561541694,
+      "validation_mean_audio_objective": 0.8983982164189558,
+      "audio_objective_ratio_to_initial": 1.0
+    },
+    "host3": {
+      "validation_mean_distance": 0.45893650750319165,
+      "max_ratio_to_host": 1.0,
+      "validation_mean_corrected_pitch_distance": 0.021790734898216518,
+      "validation_mean_corrected_spectral_distance": 0.03831348050377092,
+      "validation_mean_audio_objective": 0.9194082278773039,
+      "audio_objective_ratio_to_initial": 1.0233860787726123
+    },
+    "android3": {
+      "validation_mean_distance": 0.4595317244529724,
+      "max_ratio_to_host": 1.0438555302498331,
+      "validation_mean_corrected_pitch_distance": 0.021335065086033094,
+      "validation_mean_corrected_spectral_distance": 0.04033619075552576,
+      "validation_mean_audio_objective": 0.9129485260975455,
+      "audio_objective_ratio_to_initial": 1.0161958354465437
+    }
+  },
+  "device_native_asr_praat_summaries": {
+    "initial": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.8738328770409001
+    },
+    "host3": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.0
+    },
+    "android3": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.7771279830352174
+    }
+  },
+  "native_audio_objective_excludes_TE_and_anchor": true,
+  "host_native_clips": 28,
+  "device_native_clips": 21,
+  "host_29_text_results_are_not_android_3_update_results": true,
+  "arbitrary_generated_text_training_on_android_supported": false,
+  "physical_phone_executed": false,
+  "ozaki2_android_acceleration_used": false,
+  "perceptual_voice_quality_reviewed": false,
+  "quality_acceptance_established": false,
+  "production_voice_changed": false,
+  "accuracy_gate_waived": false,
+  "evidence": {
+    "assessment": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/assessment/quality-port.json",
+      "sha256": "0103c224ece4e2dae966ee8a1e48b4e2eee085bc2aa4d9acf705c81a6eb3b322"
+    },
+    "independent_pitch": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/independent-pitch.json",
+      "sha256": "78a83fe49cb0b81f9f473bf807b76cd3b21056a4430dab0d42b11685f2fa459f"
+    },
+    "calibration": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host/calibration.json",
+      "sha256": "f49344e152b26738844f5285730a5590b385e8531952b399e362e32b223738e2"
+    },
+    "host_protocol": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host/protocol.json",
+      "sha256": "fe7861b7c69b9bed8a5947e8cc15afbc4c631df8368ef8c46990cf9be979e0ba"
+    },
+    "host_ablation": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host/ablation.json",
+      "sha256": "b26c04d4f3c25eca7c9eee3686b49d3058444dd814bbfe86f79feb3bfd545ee6"
+    },
+    "quality_export": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/quality-export/quality-export.json",
+      "sha256": "99b126973b611e171704c8fc94ce1a6abb510a4aec84a814a069e79a01b86351"
+    },
+    "full_export": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/full-export/full-quality-export.json",
+      "sha256": "eae3afdd581a98bb9a4dfb626067f9d2d57a8e5e2ca37ccf41485b202a2660db"
+    },
+    "android_features": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/android-features/android-quality-features.json",
+      "sha256": "4fe2d794f644dd8c0529d581af10d66e1d09ffcebe0fa5eec83f7e23ca51d14b"
+    },
+    "android_training": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/android-full/android-full-quality.json",
+      "sha256": "3840ca8b360c877b0a3b4ee4ae0844b6082f98a405ecf9ca8432b22e8579f80b"
+    },
+    "android_audit": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/audit/full-quality-audit.json",
+      "sha256": "034f7a047c1818fe3c119f3bd872d5b76cc916a2fee47899f164442479e76a3e"
+    },
+    "joint_check": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/joint-check.json",
+      "sha256": "5946dece2146190dc7573d88305097379fe00b1c217fe9aa0efc799c99c9e279"
+    },
+    "host_native": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host-native/native.json",
+      "sha256": "de3311bff14f4c65b576a3e45a63053ded0baec5452cad576b85e2679763c745"
+    },
+    "host_native_analysis": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host-native-analysis/native-analysis.json",
+      "sha256": "23688b754e0a00ea78af848dab7821d0d8febffdf565daf4f80943ad0dd3e7f2"
+    },
+    "host_native_quality": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/host-native-quality/native-speaker.json",
+      "sha256": "7268c447266f21376e21f3551ce22a4aef862e647a19a1f29f7388abff06a0eb"
+    },
+    "device_native": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/native/native.json",
+      "sha256": "8d1e0f8f68a035be725dcfd55354306c046259431e9280641d809649b5cd757a"
+    },
+    "device_native_analysis": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/native-analysis/native-analysis.json",
+      "sha256": "34f47c2f622974f42cd43287b7981d417e9ca14f97a0a771fa4ac991575c685a"
+    },
+    "device_native_quality": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/native-quality/native-speaker.json",
+      "sha256": "ab0bcaba9262d0e37e3f04c8e14de80a8d7a4233de2c43969b222effee5874c0"
+    }
+  },
+  "tested_apk": {
+    "path": "artifacts/ondevice-tts-20261207-anchor/anchor-quality-tested.apk",
+    "sha256": "5bad9e4d6dc77414646060cbdbc677495c33416cbf5d7c88768e5c07ea11dbfd"
+  },
+  "source_snapshot_manifest": {
+    "path": "artifacts/ondevice-tts-20261207-anchor/tested-source-sha256.json",
+    "sha256": "4b6cb8df236daad45e0bb381894921195cc375424287ce30b8989858850a6bb1"
+  }
+}

@@ -21,7 +21,15 @@ private const val TTS_REFERENCE_PHRASE_2 = "はい、了解しました。少し
 private const val TTS_REFERENCE_PHRASE_3 = "それでは設定内容を順番に説明しますね。まず最初に、必要な項目を確認しましょう。"
 private const val TTS_REFERENCE_PHRASE_4 = "大丈夫ですよ。落ち着いて進めれば、きっとうまくいきます。"
 
-class AndroidTtsController(context: Context, private val requireOfflineJapanese: Boolean = false) : LamiVoiceEngine {
+class AndroidTtsController internal constructor(
+    context: Context,
+    private val requireOfflineJapanese: Boolean,
+    private val playback: LiveVoicePlayback?,
+) : LamiVoiceEngine {
+    constructor(context: Context, requireOfflineJapanese: Boolean = false) : this(context, requireOfflineJapanese, null)
+
+    private data class MouthUtterance(val id: String, val track: LiveVoicePlayback.Track)
+
     companion object {
         const val DEFAULT_SPEECH_RATE: Float = DEFAULT_TTS_SPEECH_RATE
         const val DEFAULT_PITCH: Float = DEFAULT_TTS_PITCH
@@ -40,6 +48,7 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
     private var isReady = false
     private var initializationFailed = false
     private var isShutdown = false
+    private var waitingForPlaceReadings = false
     private var currentSpeechRate: Float = DEFAULT_TTS_SPEECH_RATE
     private var currentPitch: Float = DEFAULT_TTS_PITCH
     @Volatile
@@ -47,6 +56,7 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
     private var playbackStateRevision = 0L
     private val submittedAtMs = mutableMapOf<String, Long>()
     private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
+    private var mouthUtterance: MouthUtterance? = null
     private val _isSpeaking = MutableStateFlow(false)
     override val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
     private val playbackQueue = TtsPlaybackQueue(
@@ -98,6 +108,11 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
                 val startedAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
                     if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
+                    playback?.begin(LiveVoiceOutput.ANDROID_REPLY)?.let { track ->
+                        closeMouth()
+                        mouthUtterance = MouthUtterance(utteranceId, track)
+                        track.present(LiveVoiceMouth.SMALL)
+                    }
                     val latency = startedAt - (submittedAtMs[utteranceId] ?: return@post)
                     val message = "playback_started utterance_id=$utteranceId submit_to_start_ms=$latency"
                     Log.i(LOG_TAG, message)
@@ -138,7 +153,7 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
             }
         })
         isReady = true
-        playbackQueue.setReady(true)
+        playbackQueue.setReady(!waitingForPlaceReadings)
     }
 
     override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) {
@@ -190,30 +205,33 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
             Log.w(LOG_TAG, "request_rejected reason=initialization_failed")
             return@onMain
         }
-        val cleanedSpeechText = SpeechTextBuilder.build(text)
-        val finalSpeechText = TtsSummaryBuilder.build(
-            rawDisplayText = text,
-            speechText = cleanedSpeechText,
-            isError = false
-        ).trim()
-        if (finalSpeechText.isEmpty()) {
-            Log.w(LOG_TAG, "request_rejected reason=empty_after_sanitize")
-            return@onMain
+        if (!waitingForPlaceReadings && !LamiPostalPronunciation.isPrepared && LamiPostalPronunciation.mayContainPlace(text)) {
+            waitingForPlaceReadings = true
+            playbackQueue.setReady(false)
+            LamiPostalPronunciation.prepareInBackground(appContext.cacheDir) {
+                mainHandler.post {
+                    waitingForPlaceReadings = false
+                    playbackQueue.setReady(isReady && !isShutdown && !initializationFailed)
+                }
+            }
         }
         val requestTrace =
-            "request code_points=${finalSpeechText.codePointCount(0, finalSpeechText.length)} ready=$isReady queue_mode=$queueMode"
+            "request code_points=${text.codePointCount(0, text.length)} ready=$isReady queue_mode=$queueMode"
         Log.i(LOG_TAG, requestTrace)
         trace(requestTrace)
         val replace = queueMode == TextToSpeech.QUEUE_FLUSH
         if (replace) {
+            closeMouth()
             submittedAtMs.clear()
             awaitingFirstAudio.clear()
+            if (waitingForPlaceReadings) runCatching { tts?.stop() }
         }
-        playbackQueue.enqueue(finalSpeechText, replace = replace)
+        playbackQueue.enqueue(text, replace = replace)
     }
 
     private fun finishUtterance(utteranceId: String?, event: String) {
         if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return
+        if (mouthUtterance?.id == utteranceId) closeMouth()
         submittedAtMs.remove(utteranceId)
         awaitingFirstAudio.remove(utteranceId)
         // Refill before logging/callback delivery so synthesis can overlap playback.
@@ -225,12 +243,14 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
     private fun submitToEngine(text: String, flush: Boolean, utteranceId: String): Boolean =
         runCatching {
             val engine = checkNotNull(tts) { "TTS engine unavailable" }
+            val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text, replacePlaceNames = true)).trim()
+            if (speech.isEmpty()) return false
             engine.setSpeechRate(currentSpeechRate)
             engine.setPitch(currentPitch)
             submittedAtMs[utteranceId] = SystemClock.elapsedRealtime()
             awaitingFirstAudio.add(utteranceId)
             val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val result = engine.speak(text, queueMode, null, utteranceId)
+            val result = engine.speak(speech, queueMode, null, utteranceId)
             check(result == TextToSpeech.SUCCESS) { "TTS speak rejected with status=$result" }
             Log.i(LOG_TAG, "speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
             trace("speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
@@ -245,7 +265,13 @@ class AndroidTtsController(context: Context, private val requireOfflineJapanese:
 
     override fun stop() = onMain { stopInternal() }
 
+    private fun closeMouth() {
+        mouthUtterance?.track?.close()
+        mouthUtterance = null
+    }
+
     private fun stopInternal() {
+        closeMouth()
         playbackQueue.stop()
         submittedAtMs.clear()
         awaitingFirstAudio.clear()

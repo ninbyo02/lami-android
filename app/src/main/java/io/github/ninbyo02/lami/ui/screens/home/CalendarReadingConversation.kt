@@ -14,7 +14,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal enum class CalendarReadingStage { READING, PERMISSION }
-internal data class CalendarReadingSession(val id: String, val chatId: Int, val intent: CalendarReadIntent, val stage: CalendarReadingStage = CalendarReadingStage.READING)
+internal data class CalendarReadingSession(
+    val id: String,
+    val chatId: Int,
+    val intent: CalendarReadIntent,
+    val prompt: String,
+    val stage: CalendarReadingStage = CalendarReadingStage.READING,
+)
 
 /** Calendar answers come from the provider, without giving calendar contents to a language model. */
 internal class CalendarReadingConversation(
@@ -33,7 +39,7 @@ internal class CalendarReadingConversation(
 
     fun submit(chatId: Int, prompt: String, intent: CalendarReadIntent): Boolean {
         if (closed || active) return false
-        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent)
+        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt)
         pending = owner
         job = scope.launch {
             try {
@@ -60,17 +66,25 @@ internal class CalendarReadingConversation(
 
     private suspend fun obtain(owner: CalendarReadingSession) {
         val request = (owner.intent as? CalendarReadIntent.Query)?.request ?: return
-        val resultText = try {
+        val (text, speech, agenda) = try {
             val agenda = reader.read(request)
             check(agenda.query == request) { "The calendar response belongs to a different date" }
-            calendarAgendaMessage(agenda) to calendarAgendaSpeech(agenda)
+            Triple(calendarAgendaMessage(agenda), calendarAgendaSpeech(agenda), agenda.takeIf { it.calendarCount > 0 })
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: SecurityException) { permissionHelp to permissionHelp }
+        catch (_: SecurityException) { Triple(permissionHelp, permissionHelp, null) }
         catch (_: Exception) {
             val text = if (!hasPermission()) permissionHelp else "カレンダーの予定を読み取れませんでした。端末のカレンダー同期状態を確認して、もう一度送信してください。予定がないことは確認できていません。"
-            text to text
+            Triple(text, text, null)
         }
-        answer(owner, resultText.first, resultText.second)
+        if (!owns(owner)) return
+        if (agenda != null) {
+            try { messages.recordReadHistory?.invoke(owner.chatId, owner.prompt, agenda) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (owns(owner)) failure = "予定の照会結果を履歴に保存できませんでした。"
+            }
+        }
+        answer(owner, text, speech)
     }
 
     private suspend fun answer(owner: CalendarReadingSession, text: String, speech: String = text) {

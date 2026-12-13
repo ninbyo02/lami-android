@@ -1,0 +1,399 @@
+{
+  "schema": 1,
+  "recorded_at_utc": "2026-12-07T14:14:52.985940+00:00",
+  "status": "physical_execution_and_state_checks_passed; strict_gradient_and_quality_acceptance_not_met",
+  "scope": "NX733J ARM64 CPU, fixed matched text x3, train29 speaker centroid, anchor_ac_v1; diagnostic APK",
+  "device": {
+    "model": "NX733J",
+    "soc": "SM8750",
+    "abi": "arm64-v8a",
+    "android": 16,
+    "api": 36
+  },
+  "physical_phone_executed": true,
+  "quality_revision": "anchor_ac_v1",
+  "trainable_parameter": "TTL",
+  "trainable_count": 12800,
+  "generated_text": "「ありがとう」",
+  "teacher_count": 29,
+  "teacher_distinct_indices_verified": true,
+  "teacher_all_speaker_reference_checks_passed": true,
+  "teacher_all_quality_reference_checks_passed": true,
+  "teacher_all_voiced_masks_equal": true,
+  "teacher_max_speaker_relative_l2": 5.149316184921047e-06,
+  "teacher_max_quality_relative_l2": 8.958177346200323e-07,
+  "teacher_recorded_compute_seconds": 1847.568,
+  "teacher_recorded_min_seconds": 15.534,
+  "teacher_recorded_max_seconds": 86.616,
+  "teacher_recorded_times_include_verified_same_device_shards": true,
+  "teacher_quality_android_seconds": 11.490301174111664,
+  "physical_quality_wave_gradient_relative_l2": 5.832504401615356e-07,
+  "full_updates": 3,
+  "full_queue_seconds": 1036.6114804069512,
+  "full_update_seconds": [
+    305.107,
+    279.625,
+    263.501
+  ],
+  "full_queue_time_includes_interrupted_first_attempt": true,
+  "first_attempt_stopped_after_seconds": 185.355,
+  "first_stop_event": "worker_stopped",
+  "first_stop_root_cause_established": false,
+  "retry_restored_initial_checkpoint": true,
+  "work_states": [
+    "SUCCEEDED",
+    "SUCCEEDED",
+    "SUCCEEDED"
+  ],
+  "work_attempts": [
+    2,
+    1,
+    1
+  ],
+  "sampled_training_process_hwm_mib": 1324.92578125,
+  "sampled_peak_simultaneous_rss_sum_mib": 1483.9921875,
+  "single_snapshot_combined_pss_mib": 1276.900390625,
+  "automatic_meminfo_field_is_main_process_only": true,
+  "battery_service_temperature_min_c": 32.0,
+  "battery_service_temperature_max_c": 38.0,
+  "max_reported_thermal_status": 0,
+  "physical_battery_overrides_used": false,
+  "all_sampled_training_states_charging": true,
+  "independent_adam_passed": true,
+  "independent_adam_checks": [
+    {
+      "step": 1,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 3.367807665519115e-09,
+          "relative_l2": 5.388492172346787e-08,
+          "cosine": 0.999999999999999
+        },
+        "m": {
+          "max_absolute": 3.725290298461914e-09,
+          "rms": 3.9235083394380615e-10,
+          "relative_l2": 8.877887259062029e-08,
+          "cosine": 0.9999999999999988
+        },
+        "v": {
+          "max_absolute": 2.9103830456733704e-11,
+          "rms": 1.1742038120466733e-12,
+          "relative_l2": 1.6796557644022841e-07,
+          "cosine": 0.9999999999999974
+        }
+      }
+    },
+    {
+      "step": 2,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 4.193020402734635e-09,
+          "relative_l2": 6.70883244173477e-08,
+          "cosine": 0.999999999999998
+        },
+        "m": {
+          "max_absolute": 7.450580596923828e-09,
+          "rms": 5.984853137808405e-10,
+          "relative_l2": 8.310512450693649e-08,
+          "cosine": 0.999999999999997
+        },
+        "v": {
+          "max_absolute": 8.731149137020111e-11,
+          "rms": 1.925315090593771e-12,
+          "relative_l2": 1.6112485997469283e-07,
+          "cosine": 0.9999999999999883
+        }
+      }
+    },
+    {
+      "step": 3,
+      "errors": {
+        "ttl": {
+          "max_absolute": 1.1920928955078125e-07,
+          "rms": 4.531185857088484e-09,
+          "relative_l2": 7.249897131757949e-08,
+          "cosine": 0.9999999999999978
+        },
+        "m": {
+          "max_absolute": 7.450580596923828e-09,
+          "rms": 6.147529794334971e-10,
+          "relative_l2": 5.905809705127581e-08,
+          "cosine": 0.9999999999999981
+        },
+        "v": {
+          "max_absolute": 5.820766091346741e-11,
+          "rms": 1.529908445559018e-12,
+          "relative_l2": 8.110989895421193e-08,
+          "cosine": 0.999999999999997
+        }
+      }
+    }
+  ],
+  "checkpoint_identity_checks": [
+    {
+      "step": 0,
+      "identity_passed": true,
+      "max_row_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "step": 1,
+      "identity_passed": true,
+      "max_row_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "step": 2,
+      "identity_passed": true,
+      "max_row_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "step": 3,
+      "identity_passed": true,
+      "max_row_norm_error": 1.1920928955078125e-07
+    }
+  ],
+  "checkpoint_expected_fingerprint": "bc685047696be0f1851a9a3cd5d43cf3e1738a948dc42ca6a786f9454f08665a",
+  "idempotent_retry_passed": true,
+  "nonfinite_target_rejected": true,
+  "invalid_native_output_rejection_ids": [
+    "no_voiced",
+    "low_retention"
+  ],
+  "guard_finite_gradient_evidence_scope": "host C++ export; Android checked rejection and unchanged initial checkpoint",
+  "frozen_weights_unchanged": true,
+  "strict_gradient_passed": false,
+  "full_gradient_relative_l2": [
+    0.04232737908586516,
+    0.00037043481713783266,
+    0.004328807756008939
+  ],
+  "portable_reference_controls_passed": true,
+  "validation_ratio_checks_against_host_passed": true,
+  "validation_ratios_to_initial": {
+    "corrected_float32": {
+      "host3": {
+        "total": 1.0023999693962955,
+        "speaker": 1.0001802537321898,
+        "pitch": 1.0064986173973876,
+        "spectral": 0.9732067695197943
+      },
+      "android3": {
+        "total": 1.0022775838060538,
+        "speaker": 0.9994931780763878,
+        "pitch": 1.0068312359754368,
+        "spectral": 0.9728398981007883
+      }
+    },
+    "float64_quality": {
+      "host3": {
+        "total": 1.0023998440239574,
+        "speaker": 1.0001802537321898,
+        "pitch": 1.0064985107724627,
+        "spectral": 0.9732061740003723
+      },
+      "android3": {
+        "total": 1.0022776287130215,
+        "speaker": 0.9994931780763878,
+        "pitch": 1.0068313768014208,
+        "spectral": 0.9728396959244052
+      }
+    }
+  },
+  "native_audio_summaries": {
+    "initial": {
+      "validation_mean_distance": 0.4608130653699239,
+      "max_ratio_to_host": 1.0362848423436029,
+      "validation_mean_corrected_pitch_distance": 0.020711728506267544,
+      "validation_mean_corrected_spectral_distance": 0.036322517561541694,
+      "validation_mean_audio_objective": 0.8983982164189558,
+      "audio_objective_ratio_to_initial": 1.0
+    },
+    "host3": {
+      "validation_mean_distance": 0.46181322634220123,
+      "max_ratio_to_host": 1.0,
+      "validation_mean_corrected_pitch_distance": 0.02149602274577263,
+      "validation_mean_corrected_spectral_distance": 0.037441440751119506,
+      "validation_mean_audio_objective": 0.9157346660217524,
+      "audio_objective_ratio_to_initial": 1.0192970659179403
+    },
+    "android3": {
+      "validation_mean_distance": 0.46281152963638306,
+      "max_ratio_to_host": 1.035552087629798,
+      "validation_mean_corrected_pitch_distance": 0.021290057063892295,
+      "validation_mean_corrected_spectral_distance": 0.04071346380832312,
+      "validation_mean_audio_objective": 0.9156932763255079,
+      "audio_objective_ratio_to_initial": 1.0192509953720643
+    }
+  },
+  "native_asr_praat_summaries": {
+    "initial": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.8738328770409001
+    },
+    "host3": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.0
+    },
+    "android3": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.7428408230227915
+    }
+  },
+  "native_clips": 21,
+  "native_audio_rendered_on": "PC sherpa INT8 using the phone-trained TTL; not measured on-phone serving",
+  "native_audio_objective_excludes_TE_and_anchor": true,
+  "perceptual_quality_reviewed": false,
+  "speaker_identity_independently_validated": false,
+  "initial_provisioning_and_audio_preprocessing_uses_pc": true,
+  "host_orchestration_between_stages_used": true,
+  "phone_gradient_uses_no_pc_compute_service": true,
+  "standalone_enduser_setup_complete": false,
+  "arbitrary_generated_text_training_supported": false,
+  "ozaki2_android_acceleration_used": false,
+  "noninteractive_training_verified": false,
+  "power_during_training": "Awake",
+  "temporary_stay_awake_setting_restored": true,
+  "main_lami_install_metadata_unchanged": true,
+  "production_voice_changed": false,
+  "quality_acceptance_established": false,
+  "accuracy_gate_waived": false,
+  "evidence": {
+    "protocol": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/protocol.json",
+      "sha256": "dc2f579542de4b5257387ffe4ede38baf5417f12b484514931355511ead6a2d4",
+      "bytes": 3476
+    },
+    "charging_before_fix": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/charging-api-before-fix.json",
+      "sha256": "eb2bfdb7895083ab2eda39a7a6de5d4631f413521e320c5e76fcbd8f9ed9afc3",
+      "bytes": 3922
+    },
+    "charging_after_fix": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/charging-api-after-fix.json",
+      "sha256": "63c59d54ef33502b9238a116c73d76173ad848c90789b1a562ccb7ee5a0f17bc",
+      "bytes": 3951
+    },
+    "input_merge_failure": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/teacher-queue-input-merge-failure.json",
+      "sha256": "65875b96cd2fb4c554e76d82fd2ade4ff8bb9ed0aed8f1ef03e190b6ef6872b1",
+      "bytes": 5981
+    },
+    "charging_unit": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/charging-unit.json",
+      "sha256": "81d7871207e4d694fd80cfb0f459b9f5ccf4ffbafcbc3eb05ba9f32cade93e14",
+      "bytes": 86
+    },
+    "teacher_job_integration": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/teacher-worker-smoke/teacher-worker-smoke.json",
+      "sha256": "ab82738258e6f25719efe973c8c0c543f54a2b10b4a14394da135fee00366ab7",
+      "bytes": 6058
+    },
+    "teacher_extraction": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/android-features/fresh-speaker-report.json",
+      "sha256": "9dbd2ccd704bdbe43018420cb14d0dfe5b0cb74e00f51c09ed0cca0b426b8250",
+      "bytes": 29749
+    },
+    "teacher_reference_checks": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/android-features/android-quality-features.json",
+      "sha256": "12a7f810975f022c00580b33641dea8ee32f7a9577878210b466966c3868c65f",
+      "bytes": 38274
+    },
+    "full_training": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/android-full-v2/android-full-quality.json",
+      "sha256": "277efb6ed1a9115e5f4ae0834c917260ece5c901db258adc5232f7d64f521095",
+      "bytes": 14042
+    },
+    "gradient_validation_audit": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/audit/full-quality-audit.json",
+      "sha256": "a4f75c81da27230794d9e1a5b372bb9519c33c45a671738e97f0e979fc4cd0c1",
+      "bytes": 33520
+    },
+    "native_render": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/native/native.json",
+      "sha256": "52ebb6adaab5ace1d835655cc56303901f799a1dfc33774c419e2787c00abd5a",
+      "bytes": 37344
+    },
+    "native_asr_praat": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/native-analysis/native-analysis.json",
+      "sha256": "12aa489d1dfcde8574cacebc01c97b9c2cb4c56d40eb73383e3267add6f62cbb",
+      "bytes": 38634
+    },
+    "native_quality": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/native-quality/native-speaker.json",
+      "sha256": "024cb558135f8df23f041b23b4a0219a53cfa5fe626a6a2eaa4eb49819a947e7",
+      "bytes": 10952
+    },
+    "native_memory": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/native-package-memory.jsonl",
+      "sha256": "6558761f5f0ca8865bed1ac2d2fc84429b0e5c454cd384ae9f1a7109d6af84bc",
+      "bytes": 287523
+    },
+    "pss_snapshot": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/native-pss-snapshot-1.json",
+      "sha256": "370d3b53c9a4042a8e158bd0842296c0f8ff0ff124db6f63e62f97195f890bc4",
+      "bytes": 4429
+    },
+    "native_battery_thermal": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/android-full-v2/telemetry.jsonl",
+      "sha256": "5eeda1548b576271599823b21f5ee6707045a719010be493ed94df4959a4b394",
+      "bytes": 1924538
+    },
+    "first_full_stop": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/runtime-events/service-nxcharge3v2_step1-111e9a40-d955-477a-9a7a-e5bd4ec7f285_0-worker_stopped.json",
+      "sha256": "dd3aecfa0c75f6767b3218645ace707f5dd158d511888262f9b3f42425868fae",
+      "bytes": 161
+    },
+    "first_full_start": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/runtime-events/service-nxcharge3v2_step1-111e9a40-d955-477a-9a7a-e5bd4ec7f285_0-started.json",
+      "sha256": "d51e5352fcf3003f23a93594b49108aeca7dde021c47026515dca6ee919865e6",
+      "bytes": 154
+    },
+    "phone_final_readback": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/final-readback.json",
+      "sha256": "2223d62593a70ea8c8792f61cb617bd84195771574b8b79ae1e834fc080735fc",
+      "bytes": 332
+    },
+    "temporary_setting_restoration": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/stay-awake-restored.json",
+      "sha256": "5ba08299951bf9655d1ee4f19877e310fbd5dbfaf458c7e5080c23f2149fa25e",
+      "bytes": 179
+    },
+    "power_during_training": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/android-full-v2/power-during-training.txt",
+      "sha256": "8bf0cc29da64d1837970b91387e25989fec19dcd7d6967764c9b20a7a9996cf1",
+      "bytes": 605987
+    },
+    "full_export": {
+      "path": "artifacts/ondevice-tts-20261207-anchor/full-export/full-quality-export.json",
+      "sha256": "eae3afdd581a98bb9a4dfb626067f9d2d57a8e5e2ca37ccf41485b202a2660db",
+      "bytes": 123906
+    },
+    "final_queues": {
+      "path": "artifacts/ondevice-tts-20261207-nx733j-charging/device/final-queues.json",
+      "sha256": "50d14c695c73b699ecb482de1177ab29184b2419bd32f31904858d6237922eb1",
+      "bytes": 462
+    }
+  },
+  "tested_apk": {
+    "path": "artifacts/ondevice-tts-20261207-nx733j-charging/physical-training-tested.apk",
+    "sha256": "fa6b96d8e8860f29b2df5ffec4811495a1f3a34964cb1d33e5aee2339f1c45a7",
+    "bytes": 30486306
+  },
+  "source_snapshot_manifest": {
+    "path": "artifacts/ondevice-tts-20261207-nx733j-charging/tested-source-sha256.json",
+    "sha256": "6d8211bb6f2621831f4ba2445e939357b27d937a53cea04f32312ede3ae2b752",
+    "bytes": 15781
+  },
+  "unfinished_work_count": 0,
+  "training_process_absent": true
+}

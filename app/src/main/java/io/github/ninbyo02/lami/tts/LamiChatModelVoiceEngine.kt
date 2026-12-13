@@ -49,6 +49,8 @@ internal class LamiChatModelVoiceEngine(
     private val idleRetentionMillis: Long = 0L,
     private val readAheadCompleteReply: Boolean = idleRetentionMillis > 0L,
     private val captureFactory: (Context, String) -> SpeechQualityCapture? = SpeechQualityRuntime::begin,
+    private val startupPreload: LamiLight5GpuStartupPreload? = null,
+    private val animateSentencePauses: Boolean = false,
 ) : LamiReplyStreamVoiceEngine, LamiPreparedVoiceEngine {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(context.mainLooper)
@@ -67,6 +69,7 @@ internal class LamiChatModelVoiceEngine(
     private var session: LamiResidentPcmSession? = null
     private var fallbackEngine: LamiVoiceEngine? = null
     private var prewarmJob: Job? = null
+    private var shortClipPreparation: Job? = null
     private val retainsIdleSession = !keepResident && idleRetentionMillis > 0L
     private var idleReleaseJob: Job? = null
     private var releaseOnIdle = false
@@ -92,6 +95,7 @@ internal class LamiChatModelVoiceEngine(
         trace: LiveConversationTtsTrace? = null,
         genieXNpu: LiveConversationGenieXNpu? = null,
         replyMessageId: Int? = null,
+        sentenceProgress: LivePcmSentencePauses? = null,
         onPresentationReady: () -> Unit = {},
     ) = onMain {
         val reported = AtomicBoolean()
@@ -110,7 +114,7 @@ internal class LamiChatModelVoiceEngine(
             report(false)
             return@onMain
         }
-        startPlayback(trace = trace ?: LiveConversationTtsTrace(), genieXNpu = genieXNpu, onCompletion = {
+        startPlayback(trace = trace ?: LiveConversationTtsTrace(), genieXNpu = genieXNpu, sentenceProgress = sentenceProgress, onCompletion = {
             phrases.cancel()
             report(false)
         }) {
@@ -121,7 +125,7 @@ internal class LamiChatModelVoiceEngine(
                         text, speech, phrases,
                         bufferCompleteReply = replyMessageId != null && modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID,
                         trackStreamingPresentation = replyMessageId != null &&
-                            modelId in setOf(LamiSupertonicNpuBundle.CPU_MODEL_ID, LamiSupertonicNpuBundle.MODEL_ID),
+                            modelId.usesShortChatPhrases(),
                         onAudioStarted = { report(true) },
                     )
                     break
@@ -138,12 +142,12 @@ internal class LamiChatModelVoiceEngine(
         speakStream(phrases, replyMessageId = messageId, onPresentationReady = onPresentationReady)
     }
 
-    fun speakLive(text: String, trace: LiveConversationTtsTrace) = onMain {
+    fun speakLive(text: String, trace: LiveConversationTtsTrace?, sentenceProgress: LivePcmSentencePauses? = null) = onMain {
         if (closed) {
-            trace.finish("closed")
+            trace?.finish("closed")
             return@onMain
         }
-        startPlayback(trace = trace) {
+        startPlayback(trace = trace, sentenceProgress = sentenceProgress) {
             val speech = speechText(text)
             if (speech.isNotBlank()) playRequest(text, speech)
         }
@@ -151,6 +155,8 @@ internal class LamiChatModelVoiceEngine(
 
     override fun prewarm() = onMain {
         if (closed || prewarmJob?.isActive == true || queue.isBusy || playbackJobs.isNotEmpty()) return@onMain
+        // Leave the launch session available to either chat or live conversation until actual use.
+        if (session == null && startupPreload?.isPending == true) return@onMain
         cancelIdleRelease()
         releaseOnIdle = false
         prewarmJob = scope.launch {
@@ -175,6 +181,29 @@ internal class LamiChatModelVoiceEngine(
         }
     }
 
+    /** Prepare optional listening cues on the existing session, without marking answer playback busy. */
+    suspend fun prepareBackchannel(text: String, maxDurationMs: Int = 1_200): FloatArray? = withContext(Dispatchers.Main.immediate) {
+        if (closed || queue.isBusy || playbackJobs.isNotEmpty()) return@withContext null
+        val owner = currentCoroutineContext()[Job]
+        shortClipPreparation = owner
+        try {
+            playbackLock.withLock {
+                if (closed || queue.isBusy || playbackJobs.isNotEmpty()) return@withLock null
+                val active = openSession()?.second ?: return@withLock null
+                try {
+                    liveBackchannelPcm(withContext(Dispatchers.Default) { active.synthesize(text) }, maxDurationMs)
+                } catch (failure: Throwable) {
+                    if (failure !is CancellationException || !active.canReuseAfterCancellation) {
+                        withContext(NonCancellable) { closeSession() }
+                    }
+                    throw failure
+                }
+            }
+        } finally {
+            if (shortClipPreparation === owner) shortClipPreparation = null
+        }
+    }
+
     private fun enqueue(text: String, replace: Boolean) = onMain {
         if (!closed) {
             if (replace) {
@@ -195,13 +224,17 @@ internal class LamiChatModelVoiceEngine(
     private fun startPlayback(
         trace: LiveConversationTtsTrace? = null,
         genieXNpu: LiveConversationGenieXNpu? = null,
+        sentenceProgress: LivePcmSentencePauses? = null,
         onFinished: () -> Unit = {},
         onCompletion: () -> Unit = {},
         play: suspend () -> Unit,
     ): Boolean {
+        shortClipPreparation?.cancel()
         session?.requestSpeechPriority()
         trace?.mark("tts_queued")
-        val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext)
+        val sentencePauses = if (animateSentencePauses && modelId.usesShortChatPhrases())
+            sentenceProgress ?: LivePcmSentencePauses() else null
+        val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext) + (sentencePauses ?: EmptyCoroutineContext)
         val request = scope.launch(context, start = CoroutineStart.LAZY) {
             try {
                 playbackLock.withLock {
@@ -225,6 +258,7 @@ internal class LamiChatModelVoiceEngine(
         }
         playbackJobs += request
         request.invokeOnCompletion { cause ->
+            sentencePauses?.finishPlayback()
             trace?.finish(when (cause) {
                 null -> "no_speech"
                 is CancellationException -> "cancelled"
@@ -245,7 +279,7 @@ internal class LamiChatModelVoiceEngine(
     private fun speechText(text: String): String {
         val layout = modelId.usesShortChatPhrases()
         if (layout && text.isBlank()) return ChatReplyPacing.retainLayout(text, "")
-        val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text)).trim()
+        val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text, keepInlineCode = true)).trim()
         return if (layout) ChatReplyPacing.retainLayout(text, speech) else speech
     }
 
@@ -280,7 +314,10 @@ internal class LamiChatModelVoiceEngine(
         onAudioStarted: () -> Unit = {},
     ) {
         cancelIdleRelease()
-        val trace = currentCoroutineContext()[LiveConversationTtsTrace]
+        val playbackContext = currentCoroutineContext()
+        val trace = playbackContext[LiveConversationTtsTrace]
+        val sentencePauses = playbackContext[LivePcmSentencePauses]
+        val resumeAfterSentence = sentencePauses?.resumeAfterSentence
         val audioStarted = CompletableDeferred<Long>()
         if (!bufferCompleteReply && !trackStreamingPresentation) {
             audioStarted.invokeOnCompletion { failure -> if (failure == null) onAudioStarted() }
@@ -296,15 +333,44 @@ internal class LamiChatModelVoiceEngine(
             } else {
                 val (model, active) = local
                 Log.i(TAG, "selected_model=$modelId route=local")
+                if (model.id == LamiSupertonicGpuBundle.MODEL_ID) {
+                    (active as? LamiGpuExperimentSession)?.refreshGpuPreparation()
+                }
                 trace?.mark("tts_synthesis_start")
                 streamSpeech(active, audioStarted, renderAhead = following != null || readAheadCompleteReply,
                     bufferCompleteReply = bufferCompleteReply, trackStreamingPresentation = trackStreamingPresentation,
                     onAudioPresented = onAudioStarted) { synthesize ->
-                    val words = if (following != null && modelId.usesShortChatPhrases()) JapaneseSpeechStream() else null
-                    suspend fun offer(text: String, final: Boolean) {
-                        for (ready in words?.append(text, final) ?: listOf(text)) {
-                            for (phrase in model.splitText(ready)) synthesize(phrase)
+                    val supertonic = model.id.startsWith("supertonic3-")
+                    LamiPostalPronunciation.prepare(appContext.cacheDir)
+                    val words = if (following != null) JapaneseSpeechStream(protectMorphology = modelId.usesShortChatPhrases()) else null
+                    var sentencesToSkip = resumeAfterSentence ?: 0
+                    var resuming = resumeAfterSentence != null
+                    suspend fun offerReady(text: String) {
+                        val sentenceEnds = if (sentencePauses != null) mutableSetOf<Int>() else null
+                        val modelText = if (supertonic) text else SpeechInlineCode.render(
+                            LamiContextualPronunciation.render(
+                                LamiPostalPronunciation.renderIfPrepared(JisX0213SpeechText.normalize(text, forSynthesis = true)),
+                            ),
+                            final = true,
+                        )
+                        val phrases = if (sentenceEnds == null) model.splitText(modelText)
+                            else LamiSupertonicJapaneseText.split(text) { sentenceEnds += it }
+                        SpeechQualityCapture.current()?.rememberSource(text, phrases)
+                        for ((index, phrase) in phrases.withIndex()) {
+                            val endsSentence = sentenceEnds?.contains(index) == true
+                            if (sentencesToSkip > 0) {
+                                if (endsSentence) sentencesToSkip--
+                                continue
+                            }
+                            if (resuming && (phrase.isBlank() || ChatReplyPacing.isComma(phrase))) continue
+                            resuming = false
+                            synthesize(phrase)
+                            // Supertonic emits this phrase's PCM before returning to the producer.
+                            if (endsSentence) sentencePauses?.endSentence()
                         }
+                    }
+                    suspend fun offer(text: String, final: Boolean) {
+                        for (ready in words?.append(text, final) ?: listOf(text)) offerReady(ready)
                     }
                     offer(speech, following == null || following.isClosedForReceive)
                     if (following != null) {
@@ -315,7 +381,7 @@ internal class LamiChatModelVoiceEngine(
                             offer(next, following.isClosedForReceive)
                         }
                     }
-                    for (ready in words?.finish().orEmpty()) for (phrase in model.splitText(ready)) synthesize(phrase)
+                    for (ready in words?.finish().orEmpty()) offerReady(ready)
                 }
                 null
             }
@@ -336,7 +402,7 @@ internal class LamiChatModelVoiceEngine(
         closeSession()
         currentCoroutineContext().ensureActive()
         // Once the local voice has begun, replaying the request would repeat spoken content.
-        if (audioStarted.isCompleted) {
+        if (audioStarted.isCompleted || resumeAfterSentence != null) {
             Log.w(TAG, "selected_model=$modelId route=local result=interrupted reason=$failure")
             traceLocalSpeech("interrupted reason=$failure", speech)
             trace?.finish("local_interrupted")
@@ -346,7 +412,7 @@ internal class LamiChatModelVoiceEngine(
             val engine = fallbackEngine ?: fallback().also { fallbackEngine = it }
             try {
                 suspend fun playFallback(part: String) {
-                    engine.speak(part)
+                    if (engine is LiveConversationTtsPlayer) engine.speakSharedTrace(part, trace) else engine.speak(part)
                     engine.isSpeaking.first { !it }
                 }
                 playFallback(text)
@@ -427,38 +493,59 @@ internal class LamiChatModelVoiceEngine(
         renderAhead: Boolean,
         produce: suspend (suspend (String) -> Unit) -> Unit,
     ) = supervisorScope {
-        val trace = currentCoroutineContext()[LiveConversationTtsTrace]
+        val playbackContext = currentCoroutineContext()
+        val trace = playbackContext[LiveConversationTtsTrace]
+        val sentencePauses = playbackContext[LivePcmSentencePauses]
         val chunks = Channel<FloatArray>(capacity = if (renderAhead) LIVE_PCM_BUFFER_BLOCKS else 2)
         val synthesis = async(Dispatchers.Default) {
             try {
                 var hasSamples = false
+                suspend fun send(samples: FloatArray) {
+                    if (!hasSamples) trace?.mark("tts_first_pcm")
+                    sentencePauses?.queue(samples)
+                    if (!renderAhead || samples.size <= LIVE_PCM_BLOCK_SAMPLES) {
+                        chunks.send(samples)
+                    } else {
+                        for (offset in samples.indices step LIVE_PCM_BLOCK_SAMPLES) {
+                            chunks.send(samples.copyOfRange(offset, minOf(offset + LIVE_PCM_BLOCK_SAMPLES, samples.size)))
+                        }
+                    }
+                    hasSamples = true
+                }
+                val tail = if (modelId.usesShortChatPhrases()) ChatReplyPcmTail(::send) else null
+                suspend fun beginPhrase(phrase: String) {
+                    if (tail != null && phrase.isNotBlank() && !ChatReplyPacing.isComma(phrase)) tail.beginPhrase()
+                }
                 val receive: suspend (FloatArray) -> Unit = { samples ->
                     currentCoroutineContext().ensureActive()
                     if (samples.isNotEmpty()) {
                         require(samples.all { it.isFinite() && it in -1f..1f })
-                        if (!hasSamples) trace?.mark("tts_first_pcm")
-                        if (!renderAhead || samples.size <= LIVE_PCM_BLOCK_SAMPLES) {
-                            chunks.send(samples)
-                        } else {
-                            for (offset in samples.indices step LIVE_PCM_BLOCK_SAMPLES) {
-                                chunks.send(samples.copyOfRange(offset, minOf(offset + LIVE_PCM_BLOCK_SAMPLES, samples.size)))
-                            }
-                        }
-                        hasSamples = true
+                        if (tail == null) send(samples) else tail.append(samples)
                     }
                 }
                 if (renderAhead) {
-                    session.streamReply(flow { produce { emit(it) } }, receive)
+                    session.streamReply(flow {
+                        produce { phrase ->
+                            beginPhrase(phrase)
+                            emit(phrase)
+                        }
+                    }, receive)
                 } else {
-                    produce { phrase -> session.stream(phrase, receive) }
+                    produce { phrase ->
+                        beginPhrase(phrase)
+                        session.stream(phrase, receive)
+                    }
                 }
-                check(hasSamples) { "Voice model returned no audio" }
+                tail?.finish()
+                sentencePauses?.finishSpeech()
+                check(hasSamples || sentencePauses?.resumeAfterSentence != null) { "Voice model returned no audio" }
             } finally {
                 chunks.close()
             }
         }
         try {
-            withContext(Dispatchers.IO) { playPcm(chunks, audioStarted) }
+            val startup = session.streamingStartupBufferMs.takeIf { it > 0 }?.let { LamiPcmStartupBuffer(it) }
+            withContext(Dispatchers.IO + (startup ?: EmptyCoroutineContext)) { playPcm(chunks, audioStarted) }
             // Drain PCM already handed to playback even if synthesis of a later segment fails.
             chunks.cancel()
             synthesis.await()
@@ -525,6 +612,7 @@ internal class LamiChatModelVoiceEngine(
     }
 
     private fun stopPlayback() {
+        shortClipPreparation?.cancel()
         interruptPlayback()
         if (keepResident || retainsIdleSession) prewarmJob?.cancel()
         cancelIdleRelease()
@@ -549,6 +637,12 @@ internal class LamiChatModelVoiceEngine(
     }
 
     private suspend fun openSession(): Pair<VoiceAuditionModel, LamiResidentPcmSession>? {
+        if (session == null) startupPreload?.claim()?.let { (model, prepared) ->
+            residentModel = model
+            session = prepared
+            Log.i(TAG, "selected_model=$modelId startup_preload=reused")
+            return model to prepared
+        }
         val model = residentModel ?: resolveModel()?.takeIf { it.unavailableReason == null } ?: return null
         val active = session ?: model.open().also {
             residentModel = model
@@ -575,6 +669,7 @@ internal class LamiChatModelVoiceEngine(
     override fun shutdown() = onMain {
         if (closed) return@onMain
         closed = true
+        val preparingClip = shortClipPreparation
         stop()
         val warming = prewarmJob
         warming?.cancel()
@@ -582,6 +677,7 @@ internal class LamiChatModelVoiceEngine(
         scope.launch {
             try {
                 warming?.join()
+                preparingClip?.join()
                 pending.joinAll()
                 playbackLock.withLock { closeSession() }
                 fallbackEngine?.shutdownAndAwait()

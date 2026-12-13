@@ -17,6 +17,7 @@ internal data class ChatLiveConversationAudioRouteStatus(
     val label: String,
     val canListen: Boolean,
     val error: String? = null,
+    val headset: Boolean = false,
 )
 
 /** Scope a communication-device request to a visible live conversation. */
@@ -114,7 +115,7 @@ internal class ChatLiveConversationAudioRoute private constructor(
         handler.removeCallbacks(routeTimeout)
         val current = runCatching { audio?.communicationDevice }.getOrNull()
         if (current?.id == target.id) {
-            mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true)
+            mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true, headset = target.isHeadset)
         } else {
             mutableStatus.value = ChatLiveConversationAudioRouteStatus("${routeName(target)} に接続中", false)
             handler.postDelayed(routeTimeout, ROUTE_TIMEOUT_MS)
@@ -122,7 +123,8 @@ internal class ChatLiveConversationAudioRoute private constructor(
     }
 
     private fun publishDefault() {
-        mutableStatus.value = ChatLiveConversationAudioRouteStatus(defaultRouteLabel(), true)
+        mutableStatus.value = ChatLiveConversationAudioRouteStatus(defaultRouteLabel(), true,
+            headset = runCatching { audio?.communicationDevice?.isHeadset == true }.getOrDefault(false))
     }
 
     private fun publishFailure(message: String) {

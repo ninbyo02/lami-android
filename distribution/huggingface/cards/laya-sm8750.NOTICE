@@ -1,0 +1,12 @@
+LAMI Laya SM8750 derivative candidate
+
+Upstream model family: Convai Innovations / Laya Multilingual, Apache-2.0.
+Upstream reference: https://huggingface.co/convaiinnovations/laya-multilingual
+
+LAMI changes include routing adaptation, a finite attention-mask correction,
+and QNN quantization/compilation for SM8750 HTP v79 with QAIRT 2.50.40.260831.
+The original training checkpoint's exact upstream commit remains unconfirmed.
+The license-observation revision is not asserted to be the training parent.
+
+Qualcomm runtime libraries have separate terms; their hashes identify runtime
+requirements and do not grant rights to redistribute those libraries.

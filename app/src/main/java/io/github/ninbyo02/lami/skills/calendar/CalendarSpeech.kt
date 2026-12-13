@@ -12,14 +12,23 @@ import java.util.Locale
 internal fun calendarAgendaSpeech(agenda: CalendarAgenda): String {
     if (agenda.calendarCount == 0) return calendarAgendaMessage(agenda)
     val query = agenda.query
-    val range = spokenDate(query.start) + if (query.endExclusive == query.start.plusDays(1)) "" else "から${spokenDate(query.endExclusive.minusDays(1))}まで"
+    val singleDay = query.endExclusive == query.start.plusDays(1)
+    val range = spokenDate(query.start) + if (singleDay) "" else "から${spokenDate(query.endExclusive.minusDays(1))}まで"
+    val entriesByDay = agenda.entries.map { entry ->
+        val zone = if (entry.allDay) ZoneOffset.UTC else query.zone
+        entry to Instant.ofEpochMilli(entry.beginMillis).atZone(zone)
+    }.groupBy { (_, start) -> start.toLocalDate() }.toSortedMap()
     return buildString {
         append(if (agenda.entries.isEmpty()) "${range}の予定は見つかりませんでした。" else "${range}の予定をお伝えするね。")
-        for (entry in agenda.entries) {
-            val zone = if (entry.allDay) ZoneOffset.UTC else query.zone
-            append(' ')
-            append(entrySpeech(entry.title, entry.beginMillis, entry.endMillis, zone, entry.allDay, entry.location, entry.description,
-                showDates = query.endExclusive != query.start.plusDays(1) || Instant.ofEpochMilli(entry.beginMillis).atZone(zone).toLocalDate() != query.start))
+        var announcedDay = query.start.takeIf { singleDay }
+        for ((day, entries) in entriesByDay) {
+            for ((entry, start) in entries) {
+                val end = Instant.ofEpochMilli(entry.endMillis).atZone(start.zone)
+                append(' ')
+                append(entrySpeech(entry.title, start, end, entry.allDay, entry.location, entry.description,
+                    showStartDate = day != announcedDay))
+                announcedDay = day
+            }
         }
         if (agenda.truncated) append(" 予定が多いため先頭100件を読み上げました。日付を絞って確認してください。")
     }
@@ -28,11 +37,14 @@ internal fun calendarAgendaSpeech(agenda: CalendarAgenda): String {
 internal fun calendarSavedSpeech(receipt: CalendarSaveReceipt): String {
     val event = receipt.event
     val zone = runCatching { ZoneId.of(event.timeZone) }.getOrDefault(ZoneId.systemDefault())
+    val start = Instant.ofEpochMilli(event.startMillis).atZone(zone)
+    val end = Instant.ofEpochMilli(event.endMillis).atZone(zone)
     return buildString {
         append(if (receipt.alreadyExists) "同じ予定が既に登録されています。" else "グーグルカレンダーに予定を保存したよ。")
-        append(spokenDate(Instant.ofEpochMilli(event.startMillis).atZone(zone).toLocalDate()))
+        append(spokenDate(start.toLocalDate()))
         append('。')
-        append(entrySpeech(event.title, event.startMillis, event.endMillis, zone, false, event.location, event.description, showDates = false))
+        append(entrySpeech(event.title, start, end, false, event.location, event.description,
+            showStartDate = start.toLocalDate() != end.toLocalDate()))
     }
 }
 
@@ -40,16 +52,16 @@ private fun spokenDate(date: LocalDate): String = DateTimeFormatter.ofPattern("u
 private fun spokenTime(value: ZonedDateTime): String = "${value.hour}時" +
     (if (value.minute == 0) "" else "${value.minute}分") + (if (value.second == 0) "" else "${value.second}秒")
 
-private fun entrySpeech(title: String, begin: Long, end: Long, zone: ZoneId, allDay: Boolean, location: String, description: String, showDates: Boolean): String {
-    val from = Instant.ofEpochMilli(begin).atZone(zone)
-    val until = Instant.ofEpochMilli(end).atZone(zone)
+private fun entrySpeech(title: String, from: ZonedDateTime, until: ZonedDateTime, allDay: Boolean, location: String, description: String, showStartDate: Boolean): String {
     val multipleDays = from.toLocalDate() != until.toLocalDate()
     val dateFormat = DateTimeFormatter.ofPattern(if (from.year != until.year) "uuuu年M月d日" else "M月d日", Locale.JAPAN)
+    val startDate = if (showStartDate) dateFormat.format(from) else null
     val time = when {
-        allDay && until.toLocalDate() > from.toLocalDate().plusDays(1) -> "${dateFormat.format(from)}から${dateFormat.format(until.minusDays(1))}まで、終日"
-        allDay -> (if (showDates) "${dateFormat.format(from)}、" else "") + "終日"
-        multipleDays || showDates -> "${dateFormat.format(from)}${spokenTime(from)}から${dateFormat.format(until)}${spokenTime(until)}まで"
-        else -> "${spokenTime(from)}から${spokenTime(until)}まで"
+        allDay && until.toLocalDate() > from.toLocalDate().plusDays(1) ->
+            (startDate?.let { "${it}から" } ?: "") + "${dateFormat.format(until.minusDays(1))}まで、終日"
+        allDay -> (startDate?.let { "$it、" } ?: "") + "終日"
+        multipleDays -> "${startDate.orEmpty()}${spokenTime(from)}から${dateFormat.format(until)}${spokenTime(until)}まで"
+        else -> (startDate?.let { "$it、" } ?: "") + "${spokenTime(from)}から${spokenTime(until)}まで"
     }
     return buildString {
         append("$time、${title.replace('\n', ' ').ifBlank { "タイトルなしの予定" }}。")

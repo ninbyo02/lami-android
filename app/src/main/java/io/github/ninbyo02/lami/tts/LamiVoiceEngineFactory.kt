@@ -5,21 +5,24 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 enum class VoiceEngineType { ANDROID, NEURAL_EXPERIMENTAL }
 
-internal fun String?.usesShortChatPhrases(): Boolean =
-    this == LamiSupertonicNpuBundle.CPU_MODEL_ID || this == LamiSupertonicNpuBundle.MODEL_ID
+internal fun String?.isSupertonicLight5Voice(): Boolean =
+    this == LamiSupertonicNpuBundle.CPU_MODEL_ID || this == LamiSupertonicNpuBundle.MODEL_ID ||
+        this == LamiSupertonicGpuBundle.MODEL_ID
+
+internal fun String?.usesShortChatPhrases(): Boolean = isSupertonicLight5Voice()
 
 internal fun String?.supportsNpuStreamingSpeech(): Boolean =
-    this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID || this == LamiSupertonicNpuBundle.CPU_MODEL_ID ||
-        this == LamiSupertonicNpuBundle.MODEL_ID
+    this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID || usesShortChatPhrases()
 
 internal fun String?.supportsChatModelPrewarm(): Boolean =
-    this == LamiSupertonicNpuBundle.CPU_MODEL_ID || this == LamiSupertonicNpuBundle.MODEL_ID ||
-        this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
+    usesShortChatPhrases() || this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 
 internal fun String?.supportsChatReplyStream(): Boolean =
     supportsChatModelPrewarm() || this == QWEN_LAMI_VOICE_MODEL_ID || this == QWEN_LAMI_GPU_VOICE_MODEL_ID
@@ -46,23 +49,26 @@ object LamiVoiceEngineFactory {
         context: Context,
         selections: Flow<String>,
         playPcm: (suspend (ReceiveChannel<FloatArray>, CompletableDeferred<Long>) -> Unit)? = null,
+        startupPreload: LamiLight5GpuStartupPreload? = null,
     ): LamiSelectedVoiceEngine {
         val app = context.applicationContext
+        val playback = LiveVoicePlayback()
         return LamiSelectedVoiceEngine(selections, create = { modelId ->
+            LamiPostalPronunciation.prepareInBackground(app.cacheDir)
             if (modelId == ANDROID_VOICE_MODEL_ID) {
-                AndroidTtsController(app)
+                AndroidTtsController(app, requireOfflineJapanese = false, playback = playback)
             } else {
                 val readAhead = modelId.supportsChatReplyStream()
                 LamiChatModelVoiceEngine(
                     context = app,
                     modelId = modelId,
-                    fallback = { AndroidTtsController(app, requireOfflineJapanese = true) },
+                    fallback = { AndroidTtsController(app, requireOfflineJapanese = true, playback = playback) },
                     resolveModel = {
                         withContext(Dispatchers.IO) {
                             if (modelId == QWEN_LAMI_GPU_VOICE_MODEL_ID || modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID) {
                                 qwenAuditionModels(app, normalChatPlayback = true).firstOrNull { it.id == modelId }
-                            } else if (modelId == LamiSupertonicNpuBundle.CPU_MODEL_ID || modelId == LamiSupertonicNpuBundle.MODEL_ID) {
-                                supertonicAuditionModels(app, normalChatPlayback = true).firstOrNull { it.id == modelId }
+                            } else if (modelId.usesShortChatPhrases()) {
+                                resolveSupertonicChatModel(app, modelId)
                             } else {
                                 resolveVoiceAuditionModel(app, modelId)
                             }
@@ -70,12 +76,20 @@ object LamiVoiceEngineFactory {
                     },
                     idleRetentionMillis = chatVoiceIdleRetentionMillis(modelId),
                     readAheadCompleteReply = readAhead,
-                    playPcm = playPcm ?: { chunks, started ->
-                        playVoicePcm(chunks, started, prepareTrackBeforePcm = readAhead)
+                    playPcm = { chunks, started ->
+                        currentCoroutineContext().ensureActive()
+                        requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY)).use { owner ->
+                            withContext(owner) {
+                                if (playPcm == null) playVoicePcm(chunks, started, prepareTrackBeforePcm = readAhead)
+                                else playPcm(chunks, started)
+                            }
+                        }
                     },
+                    startupPreload = startupPreload.takeIf { modelId == LamiSupertonicGpuBundle.MODEL_ID },
+                    animateSentencePauses = modelId.usesShortChatPhrases(),
                 )
             }
-        })
+        }, playback = playback)
     }
 
     fun create(context: Context, requested: VoiceEngineType = VoiceEngineType.ANDROID): LamiVoiceEngine {
