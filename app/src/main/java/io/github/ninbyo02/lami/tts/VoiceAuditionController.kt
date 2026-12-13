@@ -533,13 +533,9 @@ internal suspend fun playVoicePcm(
             frames += writeAuditionSamples(track, chunk, 0, onProgress, writeBlockSize, onWritten)
         }
         presentationFrame = presentationFrame?.coerceAtMost(frames.toLong())
-        if (presentation != null || playbackContext[SpeechQualityCapture] != null) {
-            // Keep the output mixer fed until it has consumed the final faded speech frame.
-            // This tail is never placed between clauses, and the drain target is still the reply.
-            // Captured replies also need this reserve: normal EOS must not invalidate a recording
-            // just because the completion poll runs after the last speech frame left the mixer.
-            writeAuditionSamples(track, FloatArray(rate / 20), 0, onProgress, writeBlockSize, onWritten)
-        }
+        // Feed the mixer 50 ms of silence after the source closes while we wait
+        // for the playback head to reach the last speech frame.
+        writeAuditionSamples(track, FloatArray(rate / 20), 0, onProgress, writeBlockSize, onWritten)
         // After an underrun, the remaining PCM may be shorter than the restart threshold.
         if (startThreshold > 1 && track.playbackHeadPosition.toUInt().toLong() < frames) {
             playbackContext.ensureActive()
