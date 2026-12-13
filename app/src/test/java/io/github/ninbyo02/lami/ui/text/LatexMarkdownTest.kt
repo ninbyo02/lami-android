@@ -1,12 +1,22 @@
 package io.github.ninbyo02.lami.ui.text
 
 import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.math.shouldPrepareLatexMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LatexMarkdownTest {
+    @Test
+    fun preparesTheRendererForStreamedMathAndSkipsCurrencyAndCode() {
+        assertTrue(shouldPrepareLatexMath("計算します。\n\n$$\n"))
+        assertTrue(shouldPrepareLatexMath("計算は \\("))
+        assertTrue(shouldPrepareLatexMath("答えは \$2^3\$ です。"))
+        assertFalse(shouldPrepareLatexMath("The price is \$10"))
+        assertFalse(shouldPrepareLatexMath("Code: `\\(x^2\\)`"))
+    }
+
     @Test
     fun findsInlineAndMultilineFormulasAndLeavesCurrencyAndCodeAsText() {
         val text = "Price: \$5 or \$10. Code: \u0060\$x\$ \u0060. " +

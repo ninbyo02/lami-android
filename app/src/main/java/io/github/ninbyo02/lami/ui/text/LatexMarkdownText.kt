@@ -23,14 +23,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.math.LatexMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,18 +46,59 @@ import java.io.IOException
 import kotlin.math.ceil
 
 @Composable
+internal fun PrepareLatexRenderer() {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(context, owner) {
+        if (preparedLatexViews[owner]?.view != null) return@LaunchedEffect
+        // Load the provider off the UI thread while the streamed text remains visible.
+        withContext(Dispatchers.IO) { runCatching { WebView.getWebViewClassLoader() } }
+        withFrameNanos { }
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val slot = preparedLatexViews.getOrPut(owner) {
+                PreparedLatexView().also(owner.lifecycle::addObserver)
+            }
+            if (slot.view == null) slot.view = LatexWebView(context)
+        }
+    }
+}
+
+// The streaming row can leave the composition before the persisted answer takes its place.
+// Keep one spare renderer with the screen's lifecycle so either row can claim it.
+private val preparedLatexViews = mutableMapOf<LifecycleOwner, PreparedLatexView>()
+
+private class PreparedLatexView : DefaultLifecycleObserver {
+    var view: LatexWebView? = null
+
+    fun take(context: Context): LatexWebView? {
+        val prepared = view ?: return null
+        view = null
+        if (prepared.context === context && prepared.isUsable) return prepared
+        prepared.release()
+        return null
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        view?.release()
+        view = null
+        preparedLatexViews.remove(owner)
+    }
+}
+
+@Composable
 internal fun LatexMarkdownText(
     text: String,
     formulas: List<LatexMath>,
     style: TextStyle,
     fallback: @Composable () -> Unit,
 ) {
+    val owner = LocalLifecycleOwner.current
     val source = remember(text, formulas) { LatexSource(text, formulas) }
     var markdown by remember(source) { mutableStateOf(latexMarkdownCache.get(source)) }
     LaunchedEffect(source) {
         if (markdown == null) {
             markdown = withContext(Dispatchers.Default) {
-                latexMarkdownCache.get(source) ?: renderLatexMarkdown(text, formulas).also {
+                latexMarkdownCache.get(source) ?: renderLatexMarkdown(source.text, source.formulas).also {
                     latexMarkdownCache.put(source, it)
                 }
             }
@@ -62,14 +109,13 @@ internal fun LatexMarkdownText(
     val content = markdown?.let { LatexPage(it, palette.onSurface.toArgb(), palette.primary.toArgb(), fontSize) }
     var height by remember(source, content) { mutableIntStateOf(0) }
     var failed by remember(text) { mutableStateOf(false) }
-    Box {
+    Box(Modifier.fillMaxWidth()) {
         if (height == 0 || failed) fallback()
         if (!failed) {
+            val viewport = if (height == 0) Modifier.matchParentSize() else Modifier.fillMaxWidth().height(height.dp)
             AndroidView(
-                factory = ::LatexWebView,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(height.coerceAtLeast(1).dp)
+                factory = { context -> preparedLatexViews[owner]?.take(context) ?: LatexWebView(context) },
+                modifier = viewport
                     .alpha(if (height == 0) 0f else 1f)
                     .testTag("chat_latex"),
                 update = { view ->
@@ -110,6 +156,7 @@ private val latexAssetCache = object : LruCache<String, ByteArray>(768 * 1024) {
 private class LatexWebView(context: Context) : WebView(context) {
     var onHeight: ((Int) -> Unit)? = null
     var onFailure: (() -> Unit)? = null
+    val isUsable: Boolean get() = !unavailable
     private var page = 0
     private var shellReady = false
     private var unavailable = false
@@ -223,7 +270,7 @@ private class LatexWebView(context: Context) : WebView(context) {
     private inner class HeightReporter {
         @JavascriptInterface
         fun ready() {
-            post {
+            context.mainExecutor.execute {
                 if (!unavailable) {
                     shellReady = true
                     content?.let(::render)

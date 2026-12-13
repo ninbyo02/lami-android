@@ -19,11 +19,23 @@ private val equationTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
 /** Finds complete math in a prose segment. Fenced code is separated by the chat parser. */
 internal fun findLatexMath(text: String): List<LatexMath> = scanLatexMath(text).formulas
 
-internal fun scanLatexMath(text: String, holdIncomplete: Boolean = false): LatexScan {
+internal fun scanLatexMath(text: String, holdIncomplete: Boolean = false): LatexScan =
+    scanLatexMath(text, holdIncomplete, MAX_FORMULAS)
+
+/** Allows the chat to prepare its renderer as soon as a streamed equation starts. */
+internal fun shouldPrepareLatexMath(text: String): Boolean {
+    val scan = scanLatexMath(text, holdIncomplete = true, limit = 1)
+    if (scan.formulas.isNotEmpty()) return true
+    val start = scan.pendingStart ?: return false
+    return text.startsWith("$$", start) || text.startsWith("\\(", start) || text.startsWith("\\[", start) ||
+        displayEnvironment.matchAt(text, start) != null
+}
+
+private fun scanLatexMath(text: String, holdIncomplete: Boolean, limit: Int): LatexScan {
     if ('$' !in text && '\\' !in text) return LatexScan(emptyList())
     val formulas = mutableListOf<LatexMath>()
     var index = 0
-    while (index < text.length && formulas.size < MAX_FORMULAS) {
+    while (index < text.length && formulas.size < limit) {
         val math = when (text[index]) {
             '\\' -> when {
                 text.startsWith("\\(", index) -> delimitedMath(text, index, "\\)", display = false)

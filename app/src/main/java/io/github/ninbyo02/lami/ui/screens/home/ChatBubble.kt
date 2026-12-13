@@ -94,8 +94,10 @@ import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
+import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
 import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.math.shouldPrepareLatexMath
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentVideoPreparer
@@ -1199,6 +1201,14 @@ private fun MessageSegments(
                         }
                         val formulas = remember(markdown, isStreaming) {
                             if (isStreaming) emptyList() else findLatexMath(markdown)
+                        }
+                        var preparingMath by remember(isStreaming) { mutableStateOf(false) }
+                        val prepareMath = isStreaming && (preparingMath || remember(markdown) {
+                            shouldPrepareLatexMath(markdown)
+                        })
+                        if (prepareMath) {
+                            LaunchedEffect(Unit) { preparingMath = true }
+                            PrepareLatexRenderer()
                         }
                         if (formulas.isEmpty()) {
                             textComposable()

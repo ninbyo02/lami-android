@@ -1,8 +1,12 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -149,17 +153,48 @@ class DriveLiteVerificationInstrumentedTest {
         }
     }
 
-    private fun hasRenderedMath(selector: String): Boolean {
+    @Test
+    fun reusesTheRendererPreparedWhileTheAnswerWasStreaming() {
+        val streaming = mutableStateOf(true)
+        val prefix = "計算します。\n\n$$\n"
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    PlainAssistantMessage(
+                        message = if (streaming.value) prefix else prefix + "\\frac{6}{2}=3\n$$",
+                        isStreaming = streaming.value,
+                    )
+                }
+            }
+        }
+
+        val streamingUntil = SystemClock.elapsedRealtime() + 1_600
+        compose.waitUntil(5_000) { SystemClock.elapsedRealtime() >= streamingUntil }
+        var finishedAt = 0L
+        compose.runOnUiThread {
+            assertTrue(latexWebViews(compose.activity.window.decorView).none())
+            finishedAt = System.currentTimeMillis()
+            streaming.value = false
+        }
+
+        compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mfrac") }
+        assertTrue(latexDocumentMatches("performance.timeOrigin < $finishedAt"))
+    }
+
+    private fun hasRenderedMath(selector: String): Boolean =
+        latexDocumentMatches("Boolean(document.querySelector('$selector'))")
+
+    private fun latexDocumentMatches(predicate: String): Boolean {
         val found = AtomicBoolean()
         val completed = CountDownLatch(1)
         compose.runOnUiThread {
             val views = latexWebViews(compose.activity.window.decorView)
-                .filter { it.isShown && it.height > it.resources.displayMetrics.density }
+                .filter { it.isShown && it.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
                 .toList()
             var remaining = views.size
             if (remaining == 0) completed.countDown()
             for (view in views) {
-                view.evaluateJavascript("Boolean(document.querySelector('$selector'))") { result ->
+                view.evaluateJavascript(predicate) { result ->
                     if (result == "true") found.set(true)
                     if (--remaining == 0 || found.get()) completed.countDown()
                 }

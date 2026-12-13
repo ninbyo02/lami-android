@@ -7,6 +7,8 @@ let displayBlocks = [];
 let frame = 0;
 let measuredWidth = 0;
 let reportedHeight = 0;
+let renderedMarkdown = null;
+let renderedFontSize = 0;
 
 function typeset(formula) {
     const displayMode = formula.classList.contains("math-block");
@@ -48,25 +50,30 @@ function fitDisplayBlocks() {
     displayBlocks.forEach(({ math }, index) => { math.style.fontSize = sizes[index]; });
 }
 
+function measureLayout() {
+    if (!page) return;
+    const width = message.clientWidth;
+    if (!width) return;
+    if (measuredWidth !== width) {
+        measuredWidth = width;
+        fitDisplayBlocks();
+    }
+    const height = Math.ceil(message.getBoundingClientRect().height);
+    if (height !== reportedHeight && document.fonts.status !== "loading") {
+        reportedHeight = height;
+        window.LamiMath.resize(page, height);
+    }
+}
+
 function scheduleLayout() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
         frame = 0;
-        const width = message.clientWidth;
-        if (!page || !width) return;
-        if (measuredWidth !== width) {
-            measuredWidth = width;
-            fitDisplayBlocks();
-        }
-        const height = Math.ceil(message.getBoundingClientRect().height);
-        if (height !== reportedHeight && document.fonts.status !== "loading") {
-            reportedHeight = height;
-            window.LamiMath.resize(page, height);
-        }
+        measureLayout();
     });
 }
 
-window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
+function replaceMarkdown(markdown) {
     const template = document.createElement("template");
     template.innerHTML = markdown;
     displayBlocks = [];
@@ -74,13 +81,27 @@ window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
         const math = typeset(block);
         if (math) displayBlocks.push({ block, math });
     }
-    page = revision;
+    message.replaceChildren(template.content);
+    renderedMarkdown = markdown;
     measuredWidth = 0;
+}
+
+window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
+    page = revision;
     reportedHeight = 0;
-    document.body.style.fontSize = fontSize + "px";
+    if (fontSize !== renderedFontSize) {
+        renderedFontSize = fontSize;
+        document.body.style.fontSize = fontSize + "px";
+        measuredWidth = 0;
+    }
     document.body.style.color = color;
     document.body.style.setProperty("--link", link);
-    message.replaceChildren(template.content);
+    if (markdown !== renderedMarkdown) {
+        replaceMarkdown(markdown);
+    } else {
+        window.getSelection()?.removeAllRanges();
+        for (const { block } of displayBlocks) block.scrollLeft = 0;
+    }
     scheduleLayout();
 };
 
