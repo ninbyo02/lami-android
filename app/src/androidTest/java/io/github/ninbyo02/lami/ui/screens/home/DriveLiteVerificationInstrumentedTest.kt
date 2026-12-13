@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -23,6 +26,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DriveLiteVerificationInstrumentedTest {
     @get:Rule
@@ -47,6 +53,21 @@ class DriveLiteVerificationInstrumentedTest {
                     Message(
                         chatId = chat.chatId,
                         message = "(√81 + 2^3) × 2 = 34\n√2 ≈ 1.4142\n2^10 = 1000",
+                        isSendbyMe = false,
+                    ),
+                )
+                messages.insertCompletedTurn(
+                    Message(chatId = chat.chatId, message = """\(2^3\) を使って計算してください。""", isSendbyMe = true),
+                    Message(
+                        chatId = chat.chatId,
+                        message = """
+                            \[
+                            \begin{aligned}
+                            (\sqrt{81} + 2^3) \times 2 &= 33 \\
+                            &= 34
+                            \end{aligned}
+                            \]
+                        """.trimIndent(),
                         isSendbyMe = false,
                     ),
                 )
@@ -88,6 +109,14 @@ class DriveLiteVerificationInstrumentedTest {
                 compose.onNodeWithText(status).assertIsDisplayed()
             }
 
+            val latexCorrection = compose.activity.getString(R.string.drive_lite_chat_corrected, "(√{81} + 2^3) × 2 = 34")
+            messages.performScrollToNode(hasText(latexCorrection))
+            compose.onNodeWithText(latexCorrection).assertIsDisplayed()
+            val latexVerified = compose.activity.getString(R.string.drive_lite_chat_verified, "(√{81} + 2^3) × 2 = 34")
+            compose.onNodeWithText(latexVerified).assertIsDisplayed()
+            compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mtable") }
+            compose.waitUntil(15_000) { hasRenderedMath(".math-inline .katex .msupsub") }
+
             messages.performScrollToNode(hasText("Generation cancelled"))
             val verified = compose.activity.getString(R.string.drive_lite_chat_verified, "4 × 5 = 20")
             val repeatedChecks = compose.onAllNodes(hasText(verified))
@@ -103,6 +132,30 @@ class DriveLiteVerificationInstrumentedTest {
                 messages.getAllMessages(chat.chatId).first().forEach { messages.deleteMessage(it) }
                 database.chatDao().deleteChat(chat)
             }
+        }
+    }
+
+    private fun hasRenderedMath(selector: String): Boolean {
+        val found = AtomicBoolean()
+        val completed = CountDownLatch(1)
+        compose.runOnUiThread {
+            val views = latexWebViews(compose.activity.window.decorView).toList()
+            var remaining = views.size
+            if (remaining == 0) completed.countDown()
+            for (view in views) {
+                view.evaluateJavascript("Boolean(document.querySelector('$selector'))") { result ->
+                    if (result == "true") found.set(true)
+                    if (--remaining == 0 || found.get()) completed.countDown()
+                }
+            }
+        }
+        return completed.await(2, TimeUnit.SECONDS) && found.get()
+    }
+
+    private fun latexWebViews(view: View): Sequence<WebView> = sequence {
+        if (view is WebView && view.tag == "chat_latex_webview") yield(view)
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) yieldAll(latexWebViews(view.getChildAt(index)))
         }
     }
 

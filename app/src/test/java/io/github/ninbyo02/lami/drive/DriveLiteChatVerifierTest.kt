@@ -121,6 +121,67 @@ class DriveLiteChatVerifierTest {
     }
 
     @Test
+    fun checksEachRowOfAnAlignedCalculationAgainstItsOriginalExpression() {
+        val checks = verify(
+            """
+            途中式です。
+            \[
+            \begin{aligned}
+              (\sqrt{81}+2^{3})\times2 &= 9\times 2 \\
+                 & = 34
+            \end{aligned}
+            \]
+            """.trimIndent(),
+        )
+        assertEquals(listOf(DriveLiteResult.Corrected("34"), DriveLiteResult.Verified("34")), checks.map { it.result })
+    }
+
+    @Test
+    fun acceptsStandaloneAlignmentAndChainedEqualities() {
+        val checks = verify(
+            """
+            \begin{align*}
+            (8+4)\div2 &= 12\div2 = 6 \\[4pt]
+            \dfrac{2}{3} + \dfrac{1}{3} &= 1 \tag{2}
+            \end{align*}
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(DriveLiteResult.Verified("6"), DriveLiteResult.Verified("6"), DriveLiteResult.Verified("1")),
+            checks.map { it.result },
+        )
+    }
+
+    @Test
+    fun checksLineWrappedFormulasAndSeparatelyDelimitedOperands() {
+        assertEquals(
+            DriveLiteResult.Verified("17"),
+            verify("\\[\n\\sqrt{81} +\n2^{3} =\n17\n\\]").single().result,
+        )
+        assertEquals(
+            DriveLiteResult.Verified("9"),
+            verify("""\(\sqrt{81}\) は \(9\) です。""").single().result,
+        )
+        assertTrue(verify("> \\[\n\\sqrt{81}=8\n\\]").isEmpty())
+    }
+
+    @Test
+    fun checksAnExactContinuationAgainstTheRoundedValueAfterAnApproximation() {
+        val checks = verify(
+            """
+            \begin{aligned}
+            \sqrt{2}&\approx 1.4142\\
+            &=\frac{7071}{5000}
+            \end{aligned}
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(DriveLiteResult.Verified("1.4142", approximate = true), DriveLiteResult.Verified("1.4142")),
+            checks.map { it.result },
+        )
+    }
+
+    @Test
     fun declinesUndefinedOrOversizedCalculations() {
         val failures = mapOf(
             "√(-4) = -2" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,

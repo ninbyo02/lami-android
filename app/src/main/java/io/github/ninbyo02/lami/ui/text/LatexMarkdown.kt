@@ -1,0 +1,87 @@
+package io.github.ninbyo02.lami.ui.text
+
+import io.github.ninbyo02.lami.math.LatexMath
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.CustomNode
+import org.commonmark.node.Node
+import org.commonmark.node.Text
+import org.commonmark.parser.Parser
+import org.commonmark.renderer.NodeRenderer
+import org.commonmark.renderer.html.AttributeProvider
+import org.commonmark.renderer.html.HtmlNodeRendererContext
+import org.commonmark.renderer.html.HtmlRenderer
+
+private val extensions = listOf(StrikethroughExtension.create(), TablesExtension.create())
+private val parser = Parser.builder().extensions(extensions).build()
+private val renderer = HtmlRenderer.builder()
+    .extensions(extensions)
+    .escapeHtml(true)
+    .attributeProviderFactory {
+        AttributeProvider { _, tag, attributes ->
+            if (tag == "a") {
+                val destination = attributes["href"].orEmpty()
+                if (!destination.startsWith("https://", ignoreCase = true) &&
+                    !destination.startsWith("http://", ignoreCase = true)
+                ) {
+                    attributes.remove("href")
+                }
+            }
+            if (tag == "img") attributes.remove("src")
+        }
+    }
+    .nodeRendererFactory(::LatexNodeRenderer)
+    .build()
+
+internal fun renderLatexMarkdown(text: String, formulas: List<LatexMath>): String {
+    var marker = "LAMITEX"
+    while (text.contains(marker)) marker += "Q"
+    val markdown = buildString {
+        var start = 0
+        for ((index, formula) in formulas.withIndex()) {
+            append(text, start, formula.start)
+            append(marker)
+            append(index)
+            append('Z')
+            start = formula.end
+        }
+        append(text, start, text.length)
+    }
+    val pattern = Regex("${marker}(\\d+)Z")
+    val document = parser.parse(markdown)
+    document.accept(object : AbstractVisitor() {
+        override fun visit(textNode: Text) {
+            val literal = textNode.literal
+            val matches = pattern.findAll(literal).mapNotNull { match ->
+                match.groupValues[1].toIntOrNull()?.let(formulas::getOrNull)?.let { match to it }
+            }.toList()
+            if (matches.isEmpty()) return
+            var start = 0
+            for ((match, formula) in matches) {
+                if (start < match.range.first) {
+                    textNode.insertBefore(Text(literal.substring(start, match.range.first)))
+                }
+                textNode.insertBefore(LatexNode(formula, text.substring(formula.start, formula.end)))
+                start = match.range.last + 1
+            }
+            if (start < literal.length) textNode.insertBefore(Text(literal.substring(start)))
+            textNode.unlink()
+        }
+    })
+    return renderer.render(document)
+}
+
+private class LatexNode(val math: LatexMath, val original: String) : CustomNode()
+
+private class LatexNodeRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(LatexNode::class.java)
+
+    override fun render(node: Node) {
+        val formula = node as LatexNode
+        val kind = if (formula.math.display) "math-block" else "math-inline"
+        context.writer.tag("span", mapOf("class" to kind, "data-tex" to formula.math.tex))
+        context.writer.text(formula.original)
+        context.writer.tag("/span")
+    }
+}

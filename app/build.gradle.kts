@@ -2087,6 +2087,10 @@ dependencies {
 
     //Markdown
     implementation("com.github.jeziellago:compose-markdown:$markdown")
+    val commonmarkVersion = "0.13.0"
+    implementation("com.atlassian.commonmark:commonmark:$commonmarkVersion")
+    implementation("com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
+    implementation("com.atlassian.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion")
 
     //implemented
     //noinspection UseTomlInstead

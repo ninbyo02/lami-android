@@ -93,6 +93,8 @@ import io.github.ninbyo02.lami.ui.text.canDownloadHtml
 import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
+import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
+import io.github.ninbyo02.lami.math.findLatexMath
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentVideoPreparer
@@ -1193,7 +1195,14 @@ private fun MessageSegments(
                                 }
                             )
                         }
-                        textComposable()
+                        val formulas = remember(segment.text, isStreaming) {
+                            if (isStreaming) emptyList() else findLatexMath(segment.text)
+                        }
+                        if (formulas.isEmpty()) {
+                            textComposable()
+                        } else {
+                            LatexMarkdownText(segment.text, formulas, markdownTextStyle, textComposable)
+                        }
                     }
                 }
 

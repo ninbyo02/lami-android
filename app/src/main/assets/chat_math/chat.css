@@ -1,0 +1,67 @@
+html, body {
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background: transparent;
+    font-family: system-ui, sans-serif;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+main {
+    display: flow-root;
+}
+
+p, ul, ol, blockquote, pre, table {
+    margin: 0 0 .6em;
+}
+
+main > :last-child {
+    margin-bottom: 0;
+}
+
+ul, ol {
+    padding-inline-start: 1.5em;
+}
+
+blockquote {
+    border-inline-start: .2em solid currentColor;
+    padding-inline-start: .7em;
+}
+
+code {
+    font-family: monospace;
+}
+
+a {
+    color: var(--link);
+}
+
+table {
+    border-collapse: collapse;
+    display: block;
+    overflow-x: auto;
+}
+
+td, th {
+    padding: .2em .5em;
+    border: 1px solid currentColor;
+}
+
+.math-block {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre-wrap;
+}
+
+.katex-display {
+    margin: .3em 0;
+}
+
+.math-block .katex-display > .katex {
+    display: inline-block;
+    min-width: 100%;
+}

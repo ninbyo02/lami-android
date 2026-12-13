@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.drive
 
+import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.math.isEscaped
 import java.math.RoundingMode
 
 internal data class DriveLiteChatCheck(val request: DriveLiteRequest, val result: DriveLiteResult)
@@ -73,6 +75,14 @@ internal object DriveLiteChatVerifier {
     private val latexBox = Regex("""\\boxed\{([^{}]+)\}""")
     private val latexUnit = Regex("""\\(?:text|mathrm)\{\s*($unit)\s*\}""")
     private val latexDelimiterSize = Regex("""\\(?:left|right)\s*(?=[(){}])""")
+    private val latexSpacing = Regex("""\\(?:[,;:! ]|(?:quad|qquad)\b)""")
+    private val latexStyle = Regex("""\\(?:displaystyle|textstyle|scriptstyle)\b""")
+    private val latexFractionStyle = Regex("""\\[dt]frac\b""")
+    private val latexEnvironmentStart = Regex("""^\\begin\{(align\*?|aligned|gather\*?|gathered|split|equation\*?|multline\*?)\}""")
+    private val latexRowBreak = Regex("""\\\\(?:\s*\[[+-]?(?:\d+(?:\.\d+)?|\.\d+)[a-z]{2}])?""")
+    private val latexTag = Regex("""\\tag\*?\{[^{}]*}\s*$""")
+    private val whitespace = Regex("""\s+""")
+    private val equationRelation = Regex("""(?<![<>!=])[=≈≒≃]""")
     private val isoDate = Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")
     private val approximatePrefix = Regex("""^(?:[≈≒≃]|約|およそ|approximately\b|about\b)\s*""", RegexOption.IGNORE_CASE)
     private val ellipsis = Regex("""(?:…+|\.{3,})$""")
@@ -91,12 +101,7 @@ internal object DriveLiteChatVerifier {
     fun verify(prose: List<String>, precedingQuestion: String? = null): List<DriveLiteChatCheck> {
         if (prose.sumOf(String::length) > MAX_REPLY_LENGTH) return emptyList()
         val explicit = prose.asSequence()
-            .flatMap { it.lineSequence() }
-            .filterNot { it.startsWith("    ") || it.startsWith('\t') || it.trimStart().startsWith('>') }
-            .flatMap { it.splitToSequence('。') }
-            .filter { it.length <= DriveLiteFormula.MAX_LENGTH && it.any { char -> char in '0'..'9' || char in '０'..'９' } }
-            .map { answerText(it, allowListMarker = true) }
-            .mapNotNull(::readClaim)
+            .flatMap(::readProse)
             .distinct()
             .take(MAX_CHECKS)
             .map(::check)
@@ -108,6 +113,80 @@ internal object DriveLiteChatVerifier {
         val question = precedingQuestion.trim().takeIf { it.length <= DriveLiteFormula.MAX_LENGTH }
             ?: return emptyList()
         return readQuestionAndAnswer(question, answerText(conciseReply))?.let { listOf(check(it)) }.orEmpty()
+    }
+
+    private fun readProse(text: String): Sequence<DriveLiteRequest> = sequence {
+        var start = 0
+        for (math in findLatexMath(text).filter { it.display }) {
+            yieldAll(readTextRows(text.substring(start, math.start)))
+            val lineStart = text.lastIndexOf('\n', math.start - 1) + 1
+            if (isProseLine(text.substring(lineStart, math.start))) {
+                val tex = math.tex.lineSequence().joinToString("\n") { line ->
+                    val comment = line.indices.firstOrNull { line[it] == '%' && !line.isEscaped(it) }
+                    if (comment == null) line else line.take(comment)
+                }.trim()
+                val rows = latexRowBreak.split(latexBody(tex)).asSequence().map { raw ->
+                    answerText(raw.replace("&", " ").replace(latexTag, "").replace(whitespace, " "))
+                }
+                yieldAll(readRows(rows, mathBlock = true))
+            }
+            start = math.end
+        }
+        yieldAll(readTextRows(text.substring(start)))
+    }
+
+    private fun readTextRows(text: String): Sequence<DriveLiteRequest> = readRows(
+        text.lineSequence().flatMap { line ->
+            if (isProseLine(line)) line.splitToSequence('。') else sequenceOf("")
+        }.map { line ->
+            if (line.length <= DriveLiteFormula.MAX_LENGTH && line.any { it in '0'..'9' || it in '０'..'９' }) {
+                answerText(line, allowListMarker = true)
+            } else {
+                ""
+            }
+        },
+    )
+
+    private fun isProseLine(line: String): Boolean =
+        !line.startsWith("    ") && !line.startsWith('\t') && !line.trimStart().startsWith('>')
+
+    private fun latexBody(tex: String): String {
+        val environment = latexEnvironmentStart.find(tex) ?: return tex
+        val close = "\\end{${environment.groupValues[1]}}"
+        return if (tex.endsWith(close)) tex.substring(environment.range.last + 1, tex.length - close.length) else tex
+    }
+
+    private fun readRows(rows: Sequence<String>, mathBlock: Boolean = false): Sequence<DriveLiteRequest> = sequence {
+        var continuedFrom: String? = null
+        for (row in rows) {
+            if (row.length > DriveLiteFormula.MAX_LENGTH || row.isBlank()) {
+                continuedFrom = null
+                continue
+            }
+            val links = equationRelation.findAll(row).take(MAX_CHECKS).toList()
+            val first = links.firstOrNull()
+            val left = row.take(first?.range?.first ?: row.length).trim()
+            val single = if (links.size < 2 && left.isNotEmpty()) readClaim(row) else null
+            if (single != null) {
+                yield(single)
+                continuedFrom = if (first != null && (single is DriveLiteRequest.Arithmetic || single is DriveLiteExpressionRequest)) {
+                    if (first.value == "=") left else row.substring(first.range.last + 1).trim()
+                } else null
+                continue
+            }
+            var source = left.ifEmpty { continuedFrom.orEmpty() }
+            continuedFrom = null
+            if (source.isEmpty() || (links.size == 1 && left.isNotEmpty() && !mathBlock)) continue
+            for ((index, link) in links.withIndex()) {
+                val answerEnd = links.getOrNull(index + 1)?.range?.first ?: row.length
+                val answer = row.substring(link.range.last + 1, answerEnd).trim()
+                val request = expressionRequest(source, answer, link.value, allowLiteral = mathBlock) ?: break
+                yield(request)
+                // An equality after an approximation refers to the rounded value.
+                if (link.value != "=") source = answer
+                continuedFrom = source
+            }
+        }
     }
 
     private fun readClaim(text: String): DriveLiteRequest? {
@@ -157,11 +236,16 @@ internal object DriveLiteChatVerifier {
         return expressionRequest(expression, reply)
     }
 
-    private fun expressionRequest(source: String, answer: String, connector: String? = null): DriveLiteExpressionRequest? {
+    private fun expressionRequest(
+        source: String,
+        answer: String,
+        connector: String? = null,
+        allowLiteral: Boolean = false,
+    ): DriveLiteExpressionRequest? {
         val expression = unwrapMath(source.trim())
         if (isoDate.matches(expression)) return null
         val formula = DriveLiteFormula.parse(expression) ?: return null
-        if (formula.literalPlaces != null) return null
+        if (formula.literalPlaces != null && !allowLiteral) return null
 
         val approximate = approximatePrefix.find(answer) != null || connector in listOf("≈", "≒", "≃")
         val visibleAnswer = unwrapMath(answer.replaceFirst(approximatePrefix, "").trim())
@@ -226,20 +310,36 @@ internal object DriveLiteChatVerifier {
                 )
             }
         }
-        return unwrapMath(normalized
+        return stripMathDelimiters(normalized
             .replace(emphasis) { it.groupValues[1] }
             .replace(inlineCode) { it.groupValues[1] }
             .replace(latexBox) { it.groupValues[1] }
             .replace(latexUnit) { it.groupValues[1] }
             .replace(latexDelimiterSize, "")
+            .replace(latexSpacing, " ")
+            .replace(latexStyle, "")
+            .replace(latexFractionStyle) { "\\frac" }
             .replace("\\times", "×").replace("\\cdot", "×").replace("\\div", "÷")
-            .replace("\\approx", "≈")
-            .replace("\\leq", "≤").replace("\\geq", "≥").replace("\\,", " ")
+            .replace("\\approx", "≈").replace("\\simeq", "≃")
+            .replace("\\leq", "≤").replace("\\geq", "≥")
             .trim())
     }
 
-    private fun unwrapMath(text: String): String = text.removeSurrounding("\\(", "\\)")
-        .removeSurrounding("\\[", "\\]").removeSurrounding("$$").removeSurrounding("$").trim()
+    private fun stripMathDelimiters(text: String): String {
+        val formulas = findLatexMath(text)
+        if (formulas.isEmpty()) return text
+        return buildString(text.length) {
+            var start = 0
+            for (formula in formulas) {
+                append(text, start, formula.start)
+                append(formula.tex)
+                start = formula.end
+            }
+            append(text, start, text.length)
+        }
+    }
+
+    private fun unwrapMath(text: String): String = stripMathDelimiters(text).trim()
 
     private fun String.numeric() = replace(",", "")
 
