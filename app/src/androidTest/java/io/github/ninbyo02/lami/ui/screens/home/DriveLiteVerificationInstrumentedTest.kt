@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.R
@@ -27,7 +29,7 @@ class DriveLiteVerificationInstrumentedTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun savedChatShowsTheAutomaticCorrectionOnlyForTheCompletedAnswer() {
+    fun savedChatChecksEachCompletedAnswerIncludingRepeatedQuestions() {
         val database = ChatDatabase.getDatabase(compose.activity.applicationContext)
         val chat = runBlocking {
             val seed = Chat(title = "Drive Lite auto ${System.nanoTime()}")
@@ -40,6 +42,12 @@ class DriveLiteVerificationInstrumentedTest {
                     Message(chatId = chat.chatId, message = "12 × 8 は？", isSendbyMe = true),
                     Message(chatId = chat.chatId, message = "95です。", isSendbyMe = false),
                 )
+                for (question in listOf("4 x 5", "4 x 5 は？")) {
+                    messages.insertCompletedTurn(
+                        Message(chatId = chat.chatId, message = question, isSendbyMe = true),
+                        Message(chatId = chat.chatId, message = "4 × 5 は 20 です。", isSendbyMe = false),
+                    )
+                }
                 messages.insertMessage(
                     Message(
                         chatId = chat.chatId,
@@ -55,10 +63,21 @@ class DriveLiteVerificationInstrumentedTest {
             compose.waitUntil(15_000) { compose.onAllNodes(hasText(chat.title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(chat.title).performClick()
 
-            val expected = compose.activity.getString(R.string.drive_lite_chat_corrected, "12 × 8 = 96")
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("drive_lite_chat_status").assertTextEquals(expected).assertIsDisplayed()
+            val messages = compose.onNodeWithTag("chat-message-list")
+            compose.waitUntil(15_000) { messages.isDisplayed() }
+            val correction = compose.activity.getString(R.string.drive_lite_chat_corrected, "12 × 8 = 96")
+            messages.performScrollToNode(hasText(correction))
+            compose.onNodeWithText(correction).assertIsDisplayed()
+
+            messages.performScrollToNode(hasText("Generation cancelled"))
+            val verified = compose.activity.getString(R.string.drive_lite_chat_verified, "4 × 5 = 20")
+            val repeatedChecks = compose.onAllNodes(hasText(verified))
+            repeatedChecks.assertCountEquals(2)
+            repeatedChecks[0].assertIsDisplayed()
+            repeatedChecks[1].assertIsDisplayed()
             compose.onNodeWithText("Generation cancelled").assertIsDisplayed()
+            val cancelled = compose.activity.getString(R.string.drive_lite_chat_corrected, "1 + 2 = 3")
+            compose.onNodeWithText(cancelled).assertDoesNotExist()
         } finally {
             runBlocking {
                 val messages = database.messageDao()

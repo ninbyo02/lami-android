@@ -64,7 +64,9 @@ internal object DriveLiteChatVerifier {
     private val arithmetic = """($NUMBER)\s*($operator)\s*($NUMBER)"""
     private val comparison = """($NUMBER)\s*($comparator)\s*($NUMBER)"""
     private val japaneseComparison = """($NUMBER)\s*は\s*($NUMBER)\s*($japaneseComparator)"""
-    private val arithmeticClaim = Regex("""$arithmetic\s*=\s*($NUMBER)""")
+    private val arithmeticClaim = Regex(
+        """$arithmetic\s*(?:=|(?:の(?:答え|結果))?は|を計算すると\s*[、,]?|(?i:\b(?:is|equals)\b))\s*($NUMBER)""",
+    )
     private val conversionClaim = Regex("""($NUMBER)\s*($unit)\s*(?:=|→|->|は)\s*($NUMBER)\s*($unit)""")
     private val comparisonClaim = Regex(
         """$comparison(?:\s*(?:=|:|は)\s*((?i:$boolean)))?""",

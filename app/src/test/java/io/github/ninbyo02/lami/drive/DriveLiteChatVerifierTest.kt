@@ -22,6 +22,21 @@ class DriveLiteChatVerifierTest {
     }
 
     @Test
+    fun checksArithmeticAnswersWrittenAsSentences() {
+        val answers = listOf(
+            "4 x 5 は 20 です。" to DriveLiteResult.Verified("20"),
+            "4×5は20です。" to DriveLiteResult.Verified("20"),
+            "4 × 5 の答えは **19** です。" to DriveLiteResult.Corrected("20"),
+            "4 × 5 を計算すると、20になります。" to DriveLiteResult.Verified("20"),
+            "4 x 5 is 20." to DriveLiteResult.Verified("20"),
+            "4 x 5 equals 19." to DriveLiteResult.Corrected("20"),
+        )
+        for ((reply, expected) in answers) {
+            assertEquals(reply, listOf(expected), verify(reply).map { it.result })
+        }
+    }
+
+    @Test
     fun handlesSignedValuesGroupedDigitsAndFractionsExactly() {
         val answers = listOf(
             "1,234 × 2 = 2,468." to "2468",
@@ -87,6 +102,8 @@ class DriveLiteChatVerifierTest {
             "1 ÷ 3 ≈ 0.333",
             "1 ÷ 3 = 0.333...",
             "1,20 + 2 = 122",
+            "4 × 5 は約20です。",
+            "4 × 5 は20ですか？",
             "「12 × 8 = 95」と書いてありました。",
             "> 12 × 8 = 95",
             "    12 × 8 = 95",
