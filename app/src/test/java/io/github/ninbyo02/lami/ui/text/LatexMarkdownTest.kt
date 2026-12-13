@@ -27,4 +27,34 @@ class LatexMarkdownTest {
         assertTrue(html.contains("&lt;img"))
         assertFalse(html.contains("href=\"javascript:"))
     }
+
+    @Test
+    fun recoversAnUnclosedDisplayBeforeTheNextDisplayAndMarkdownHeading() {
+        val text = """
+            $$
+            f'(x)=\frac{d}{dx}(x^3-2x+1)
+
+            $$\large f'(x)=3x^2-2$$
+
+            ### 定積分
+
+            $$\int f(x)\,dx=\frac{1}{4}x^4-x^2+x+C$$
+        """.trimIndent()
+        val formulas = findLatexMath(text)
+        assertEquals(
+            listOf("""f'(x)=\frac{d}{dx}(x^3-2x+1)""", """\large f'(x)=3x^2-2""", """\int f(x)\,dx=\frac{1}{4}x^4-x^2+x+C"""),
+            formulas.map { it.tex },
+        )
+        val html = renderLatexMarkdown(text, formulas)
+        assertTrue(html.contains("<h3>定積分</h3>"))
+        assertEquals(3, Regex("data-tex=").findAll(html).count())
+    }
+
+    @Test
+    fun rendersBoldJapaneseWordsNextToClosingPunctuation() {
+        val text = "数学における**変化の割合（微分）**と**蓄積・面積（積分）**を扱います。"
+        val html = renderLatexMarkdown(normalizeJapaneseMarkdownEmphasis(text), emptyList())
+        assertTrue(html.contains("<strong>変化の割合（微分）</strong>"))
+        assertTrue(html.contains("<strong>蓄積・面積（積分）</strong>"))
+    }
 }

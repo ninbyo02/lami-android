@@ -88,7 +88,7 @@ internal class LiveConversationSpeechChunks(
             "^[$JAPANESE_LETTERS]{6,${SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS - 1}}、(?=[$JAPANESE_LETTERS])",
         )
         val MARKUP = Regex(
-            """[`*_~\[\]<>{}#|\\()（）【】「」『』"“”]|(?i:[a-z][a-z0-9+.-]*://|www\.|mailto:)|(?m)^\s*(?:[-+•]|[0-9]+\.)\s""",
+            """[`*_~\x24\[\]<>{}#|\\()（）【】「」『』"“”]|(?i:[a-z][a-z0-9+.-]*://|www\.|mailto:)|(?m)^\s*(?:[-+•]|[0-9]+\.)\s""",
         )
     }
 }

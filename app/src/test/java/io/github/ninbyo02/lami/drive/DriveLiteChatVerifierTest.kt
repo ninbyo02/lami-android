@@ -182,6 +182,21 @@ class DriveLiteChatVerifierTest {
     }
 
     @Test
+    fun checksNumericSubstitutionStepsAfterSymbolicIntegralRows() {
+        val checks = verify(
+            """
+            $$\begin{aligned}
+            \int_{0}^{2} (x^3-2x+1)\,dx &= \left[\frac{1}{4}x^4-x^2+x\right]_{0}^{2} \\
+            &= \frac{1}{4}(2)^4-(2)^2+2 \\
+            &= 4-3+2 \\
+            &= 2
+            \end{aligned}$$
+            """.trimIndent(),
+        )
+        assertEquals(listOf(DriveLiteResult.Corrected("2"), DriveLiteResult.Verified("2")), checks.map { it.result })
+    }
+
+    @Test
     fun declinesUndefinedOrOversizedCalculations() {
         val failures = mapOf(
             "√(-4) = -2" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,

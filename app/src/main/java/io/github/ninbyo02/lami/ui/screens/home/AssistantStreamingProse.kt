@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.tts.SpeechInlineCode
 import io.github.ninbyo02.lami.tts.SpeechUnits
 import io.github.ninbyo02.lami.tts.readCelsiusForJapaneseVoice
+import io.github.ninbyo02.lami.tts.readLatexForJapaneseSpeech
 import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 
@@ -11,7 +12,8 @@ private val fenceListMarker = Regex("^(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+")
 /** Complete semantic spans before measuring the cumulative speech cursor. */
 internal fun assistantStreamingSpeechText(text: String, final: Boolean): String {
     val prose = assistantStreamingProse(text, final)
-    val links = readMarkdownLinkLabelsForSpeech(prose, holdPendingLink = !final)
+    val math = readLatexForJapaneseSpeech(prose, final)
+    val links = readMarkdownLinkLabelsForSpeech(math, holdPendingLink = !final)
     val inline = SpeechInlineCode.render(links, final, keepIsoDelimiters = true, keepShortDelimiters = true)
     return SpeechUnits.render(readCelsiusForJapaneseVoice(SpeechUnits.completePrefix(inline, final)))
 }

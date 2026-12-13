@@ -94,6 +94,7 @@ import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
+import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
 import io.github.ninbyo02.lami.math.findLatexMath
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
@@ -1178,9 +1179,10 @@ private fun MessageSegments(
                     if (segment.text == UNEXECUTED_EDIT_WARNING) {
                         Text(segment.text, style = markdownTextStyle, color = MaterialTheme.colorScheme.error)
                     } else if (segment.text.isNotEmpty()) {
+                        val markdown = remember(segment.text) { normalizeJapaneseMarkdownEmphasis(segment.text) }
                         val textComposable: @Composable () -> Unit = {
                             MarkdownText(
-                                segment.text,
+                                markdown,
                                 style = markdownTextStyle,
                                 isTextSelectable = enableTextSelection,
                                 syntaxHighlightColor = inlineCodeBg,
@@ -1195,13 +1197,13 @@ private fun MessageSegments(
                                 }
                             )
                         }
-                        val formulas = remember(segment.text, isStreaming) {
-                            if (isStreaming) emptyList() else findLatexMath(segment.text)
+                        val formulas = remember(markdown, isStreaming) {
+                            if (isStreaming) emptyList() else findLatexMath(markdown)
                         }
                         if (formulas.isEmpty()) {
                             textComposable()
                         } else {
-                            LatexMarkdownText(segment.text, formulas, markdownTextStyle, textComposable)
+                            LatexMarkdownText(markdown, formulas, markdownTextStyle, textComposable)
                         }
                     }
                 }

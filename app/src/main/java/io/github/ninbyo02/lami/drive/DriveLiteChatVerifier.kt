@@ -1,7 +1,7 @@
 package io.github.ninbyo02.lami.drive
 
 import io.github.ninbyo02.lami.math.findLatexMath
-import io.github.ninbyo02.lami.math.isEscaped
+import io.github.ninbyo02.lami.math.latexRows
 import java.math.RoundingMode
 
 internal data class DriveLiteChatCheck(val request: DriveLiteRequest, val result: DriveLiteResult)
@@ -78,9 +78,6 @@ internal object DriveLiteChatVerifier {
     private val latexSpacing = Regex("""\\(?:[,;:! ]|(?:quad|qquad)\b)""")
     private val latexStyle = Regex("""\\(?:displaystyle|textstyle|scriptstyle)\b""")
     private val latexFractionStyle = Regex("""\\[dt]frac\b""")
-    private val latexEnvironmentStart = Regex("""^\\begin\{(align\*?|aligned|gather\*?|gathered|split|equation\*?|multline\*?)\}""")
-    private val latexRowBreak = Regex("""\\\\(?:\s*\[[+-]?(?:\d+(?:\.\d+)?|\.\d+)[a-z]{2}\])?""")
-    private val latexTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
     private val whitespace = Regex("""\s+""")
     private val equationRelation = Regex("""(?<![<>!=])[=≈≒≃]""")
     private val isoDate = Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")
@@ -121,13 +118,7 @@ internal object DriveLiteChatVerifier {
             yieldAll(readTextRows(text.substring(start, math.start)))
             val lineStart = text.lastIndexOf('\n', math.start - 1) + 1
             if (isProseLine(text.substring(lineStart, math.start))) {
-                val tex = math.tex.lineSequence().joinToString("\n") { line ->
-                    val comment = line.indices.firstOrNull { line[it] == '%' && !line.isEscaped(it) }
-                    if (comment == null) line else line.take(comment)
-                }.trim()
-                val rows = latexRowBreak.split(latexBody(tex)).asSequence().map { raw ->
-                    answerText(raw.replace("&", " ").replace(latexTag, "").replace(whitespace, " "))
-                }
+                val rows = latexRows(math.tex).asSequence().map { answerText(it.replace(whitespace, " ")) }
                 yieldAll(readRows(rows, mathBlock = true))
             }
             start = math.end
@@ -150,12 +141,6 @@ internal object DriveLiteChatVerifier {
     private fun isProseLine(line: String): Boolean =
         !line.startsWith("    ") && !line.startsWith('\t') && !line.trimStart().startsWith('>')
 
-    private fun latexBody(tex: String): String {
-        val environment = latexEnvironmentStart.find(tex) ?: return tex
-        val close = "\\end{${environment.groupValues[1]}}"
-        return if (tex.endsWith(close)) tex.substring(environment.range.last + 1, tex.length - close.length) else tex
-    }
-
     private fun readRows(rows: Sequence<String>, mathBlock: Boolean = false): Sequence<DriveLiteRequest> = sequence {
         var continuedFrom: String? = null
         for (row in rows) {
@@ -176,15 +161,25 @@ internal object DriveLiteChatVerifier {
             }
             var source = left.ifEmpty { continuedFrom.orEmpty() }
             continuedFrom = null
-            if (source.isEmpty() || (links.size == 1 && left.isNotEmpty() && !mathBlock)) continue
+            if (!mathBlock && (source.isEmpty() || links.size == 1 && left.isNotEmpty())) continue
+            if (mathBlock && links.isEmpty()) {
+                continuedFrom = left.takeIf { DriveLiteFormula.parse(it) != null }
+            }
             for ((index, link) in links.withIndex()) {
                 val answerEnd = links.getOrNull(index + 1)?.range?.first ?: row.length
                 val answer = row.substring(link.range.last + 1, answerEnd).trim()
-                val request = expressionRequest(source, answer, link.value, allowLiteral = mathBlock) ?: break
-                yield(request)
-                // An equality after an approximation refers to the rounded value.
-                if (link.value != "=") source = answer
-                continuedFrom = source
+                val request = expressionRequest(source, answer, link.value, allowLiteral = mathBlock)
+                if (request != null) {
+                    yield(request)
+                    // An equality after an approximation refers to the rounded value.
+                    if (link.value != "=") source = answer
+                } else {
+                    if (!mathBlock) break
+                    // A symbolic row can end with a numeric substitution. Check subsequent
+                    // arithmetic from that value without claiming the symbolic step was verified.
+                    source = answer.takeIf { DriveLiteFormula.parse(it) != null }.orEmpty()
+                }
+                continuedFrom = source.takeIf(String::isNotEmpty)
             }
         }
     }
@@ -259,9 +254,9 @@ internal object DriveLiteChatVerifier {
         }
         if (rounding != null && claimed.literalPlaces == null) return null
         return DriveLiteExpressionRequest(
-            expression.replace("\\sqrt", "√"),
+            expression.displayFormula(),
             formula,
-            claim.replace("\\sqrt", "√"),
+            claim.displayFormula(),
             claimed,
             rounding,
             inferApproximation = connector != "=",
@@ -344,6 +339,10 @@ internal object DriveLiteChatVerifier {
     private fun String.numeric() = replace(",", "")
 
     private fun String.normalizeLiteralFractions() = replace(latexFraction) { it.groupValues[1] + "/" + it.groupValues[2] }
+
+    private fun String.displayFormula() = replace(latexFraction) {
+        "(${it.groupValues[1]}/${it.groupValues[2]})"
+    }.replace("\\sqrt", "√")
 
     private fun alternatives(tokens: Set<String>) =
         tokens.sortedByDescending(String::length).joinToString("|", transform = Regex::escape)

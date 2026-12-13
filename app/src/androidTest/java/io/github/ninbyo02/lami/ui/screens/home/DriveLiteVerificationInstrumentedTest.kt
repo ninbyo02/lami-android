@@ -24,6 +24,8 @@ import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -61,12 +63,19 @@ class DriveLiteVerificationInstrumentedTest {
                     Message(
                         chatId = chat.chatId,
                         message = """
-                            \[
-                            \begin{aligned}
-                            (\sqrt{81} + 2^3) \times 2 &= 33 \\
+                            $$
+                            \frac{d}{dx}(x^2)=2x
+
+                            $$\large f'(x)=2x$$
+
+                            ### 定積分
+
+                            $$\begin{aligned}
+                            \int_0^2 f(x)\,dx &= F(2)-F(0) \\
+                            &= (\sqrt{81} + 2^3) \times 2 \\
+                            &= 33 \\
                             &= 34
-                            \end{aligned}
-                            \]
+                            \end{aligned}$$
                         """.trimIndent(),
                         isSendbyMe = false,
                     ),
@@ -115,6 +124,7 @@ class DriveLiteVerificationInstrumentedTest {
             val latexVerified = compose.activity.getString(R.string.drive_lite_chat_verified, "(√{81} + 2^3) × 2 = 34")
             compose.onNodeWithText(latexVerified).assertIsDisplayed()
             compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mtable") }
+            compose.waitUntil(15_000) { hasRenderedMath("h3") }
             compose.waitUntil(15_000) { hasRenderedMath(".math-inline .katex .msupsub") }
 
             messages.performScrollToNode(hasText("Generation cancelled"))
@@ -156,6 +166,24 @@ class DriveLiteVerificationInstrumentedTest {
         if (view is WebView && view.tag == "chat_latex_webview") yield(view)
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) yieldAll(latexWebViews(view.getChildAt(index)))
+        }
+    }
+
+    @Test
+    fun calculusUsesJapaneseReadingsForLiveSpeechAndReplay() {
+        val reply = """
+            計算します。
+            $$f'(x)=3x^2-2$$
+            $$\int_0^2 x^3\,dx=\frac{16}{4}$$
+        """.trimIndent()
+        val replay = sanitizeAssistantTextForTts(reply)
+        val live = assistantStreamingSpeechText(reply, final = true)
+        for (speech in listOf(replay, live)) {
+            assertTrue(speech, speech.contains("エフダッシュ"))
+            assertTrue(speech, speech.contains("エックスの2乗"))
+            assertTrue(speech, speech.contains("0から2まで"))
+            assertTrue(speech, speech.contains("4分の16"))
+            assertFalse(speech, speech.contains("$$") || speech.contains("\\int"))
         }
     }
 

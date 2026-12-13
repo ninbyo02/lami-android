@@ -7,15 +7,22 @@ internal data class LatexMath(
     val display: Boolean,
 )
 
+internal data class LatexScan(val formulas: List<LatexMath>, val pendingStart: Int? = null)
+
 private const val MAX_FORMULAS = 32
 private const val MAX_FORMULA_LENGTH = 4_096
 private const val BACKTICK = '\u0060'
 private val displayEnvironment = Regex("""\\begin\{(align\*?|aligned|gather\*?|gathered|split|equation\*?|multline\*?)\}""")
+private val rowBreak = Regex("""\\\\(?:\s*\[[+-]?(?:\d+(?:\.\d+)?|\.\d+)[a-z]{2}\])?""")
+private val equationTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
 
 /** Finds complete math in a prose segment. Fenced code is separated by the chat parser. */
-internal fun findLatexMath(text: String): List<LatexMath> = buildList {
+internal fun findLatexMath(text: String): List<LatexMath> = scanLatexMath(text).formulas
+
+internal fun scanLatexMath(text: String, holdIncomplete: Boolean = false): LatexScan {
+    val formulas = mutableListOf<LatexMath>()
     var index = 0
-    while (index < text.length && size < MAX_FORMULAS) {
+    while (index < text.length && formulas.size < MAX_FORMULAS) {
         val math = when (text[index]) {
             '\\' -> when {
                 text.startsWith("\\(", index) -> delimitedMath(text, index, "\\)", display = false)
@@ -26,9 +33,11 @@ internal fun findLatexMath(text: String): List<LatexMath> = buildList {
             else -> null
         }
         if (math != null) {
-            add(math)
+            if (holdIncomplete && closingDollarMayChange(text, math)) return LatexScan(formulas, index)
+            formulas.add(math)
             index = math.end
         } else {
+            if (holdIncomplete && hasPendingDelimiter(text, index)) return LatexScan(formulas, index)
             index = when (text[index]) {
                 '\\' -> index + 2
                 '$' -> index + text.runLength(index)
@@ -37,6 +46,7 @@ internal fun findLatexMath(text: String): List<LatexMath> = buildList {
             }
         }
     }
+    return LatexScan(formulas)
 }
 
 private fun dollarMath(text: String, start: Int): LatexMath? {
@@ -64,12 +74,51 @@ private fun delimitedMath(text: String, start: Int, closing: String, display: Bo
                     return null
                 }
             }
+            if (closing == "$$" && startsAnotherDisplayBlock(text, end)) {
+                // A new display opener can follow an omitted closing delimiter.
+                val bodyEnd = text.substring(contentStart, end).trimEnd().length + contentStart
+                val tex = text.substring(contentStart, bodyEnd).trimStart()
+                if (tex.isNotEmpty()) return LatexMath(start, bodyEnd, tex, display = true)
+            }
             val tex = text.substring(contentStart, end).trim()
             return if (tex.isEmpty()) null else LatexMath(start, end + closing.length, tex, display)
         }
         end++
     }
     return null
+}
+
+private fun startsAnotherDisplayBlock(text: String, index: Int): Boolean {
+    val lineStart = text.lastIndexOf('\n', index - 1) + 1
+    if (text.substring(lineStart, index).isNotBlank()) return false
+    val after = index + 2
+    val lineEnd = text.indexOf('\n', after).let { if (it < 0) text.length else it }
+    val tail = text.substring(after, lineEnd).trimStart()
+    if (tail.isEmpty()) return false
+    return tail.startsWith('\\') || (tail.endsWith("$$") && tail.any { it in "=+-^" })
+}
+
+private fun closingDollarMayChange(text: String, math: LatexMath): Boolean {
+    if (text[math.start] != '$' || text.getOrNull(math.end - 1) != '$') return false
+    return if (math.display) text.indexOf('\n', math.end) < 0 else math.end == text.length
+}
+
+private fun hasPendingDelimiter(text: String, index: Int): Boolean {
+    if (text.length - index > MAX_FORMULA_LENGTH) return false
+    return when (text[index]) {
+        '$' -> when (text.runLength(index)) {
+            1 -> text.getOrNull(index + 1)?.isWhitespace() != true &&
+                text.indexOf('\n', index) < 0 && text.indexOf(BACKTICK, index) < 0
+            2 -> true
+            else -> false
+        }
+        '\\' -> text.startsWith("\\[", index) ||
+            text.startsWith("\\(", index) && text.indexOf('\n', index) < 0 ||
+            displayEnvironment.matchAt(text, index) != null ||
+            index >= text.length - "\\begin{aligned}".length &&
+            ("\\begin{aligned}".startsWith(text.substring(index)) || index == text.lastIndex)
+        else -> false
+    }
 }
 
 private fun environmentMath(text: String, start: Int): LatexMath? {
@@ -79,6 +128,27 @@ private fun environmentMath(text: String, start: Int): LatexMath? {
     if (end < 0 || end - start > MAX_FORMULA_LENGTH) return null
     val after = end + closing.length
     return LatexMath(start, after, text.substring(start, after), display = true)
+}
+
+internal fun latexRows(tex: String): List<String> {
+    val uncommented = tex.lineSequence().joinToString("\n") { line ->
+        val comment = line.indices.firstOrNull { line[it] == '%' && !line.isEscaped(it) }
+        if (comment == null) line else line.take(comment)
+    }.trim()
+    val environment = displayEnvironment.matchAt(uncommented, 0)
+    val body = if (environment != null) {
+        val closing = "\\end{${environment.groupValues[1]}}"
+        if (uncommented.endsWith(closing)) {
+            uncommented.substring(environment.range.last + 1, uncommented.length - closing.length)
+        } else {
+            uncommented
+        }
+    } else {
+        uncommented
+    }
+    return rowBreak.split(body)
+        .map { it.replace("&", " ").replace(equationTag, "").trim() }
+        .filter(String::isNotEmpty)
 }
 
 private fun endOfCodeSpan(text: String, start: Int): Int {

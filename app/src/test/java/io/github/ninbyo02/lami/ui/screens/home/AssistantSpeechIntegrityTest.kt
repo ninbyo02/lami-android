@@ -105,6 +105,25 @@ class AssistantSpeechIntegrityTest {
         verify(Normalizer.normalize(expected, Normalizer.Form.NFD), expected)
     }
 
+    @Test fun calculusReadingsAreStableWhenAMissingDisplayCloserIsRecovered() {
+        val source = """
+            計算します。
+
+            $$
+            3x^2-2
+
+            $$\large \int_0^2 x^2\,dx=\frac{8}{3}$$
+
+            以上です。
+        """.trimIndent()
+        val replay = sanitizeAssistantTextForTts(source, preserveLayout = true)
+        assertTrue(replay, replay.contains("エックスの2乗"))
+        assertTrue(replay, replay.contains("0から2まで、"))
+        assertTrue(replay, replay.contains("3分の8"))
+        assertFalse(replay, replay.contains("$$") || replay.contains("\\large"))
+        verify(source, replay)
+    }
+
     private fun verify(source: String, expected: String) {
         for (short in listOf(false, true)) for (size in listOf(1, 2, 3, 7, 31, 32, source.length)) {
             var consumed = 0

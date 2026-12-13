@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.text
 
 import io.github.ninbyo02.lami.math.LatexMath
+import io.github.ninbyo02.lami.math.findLatexMath
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
@@ -33,6 +34,44 @@ private val renderer = HtmlRenderer.builder()
     }
     .nodeRendererFactory(::LatexNodeRenderer)
     .build()
+
+private val boldText = Regex("""(?<!\*)\*\*([^*\r\n]+)\*\*(?!\*)""")
+private val markdownCode = Regex("""(\x60+)[^\r\n]*?\1""")
+
+/** Supplies the whitespace CommonMark requires next to Japanese punctuation in bold prose. */
+internal fun normalizeJapaneseMarkdownEmphasis(text: String): String {
+    if ("**" !in text) return text
+    val protected = findLatexMath(text).map { it.start until it.end } +
+        markdownCode.findAll(text).map { it.range }.toList()
+    val boundaries = sortedSetOf<Int>()
+    for (match in boldText.findAll(text)) {
+        if (protected.any { it.first <= match.range.last && match.range.first <= it.last }) continue
+        val content = match.groupValues[1]
+        val start = match.range.first
+        val end = match.range.last + 1
+        if (content.first() in "「『（【［《〈" && text.getOrNull(start - 1)?.isJapaneseLetter() == true) {
+            boundaries += start
+        }
+        if (content.last() in "」』）】］》〉！？" && text.getOrNull(end)?.isJapaneseLetter() == true) {
+            boundaries += end
+        }
+    }
+    if (boundaries.isEmpty()) return text
+    return buildString(text.length + boundaries.size) {
+        var start = 0
+        for (boundary in boundaries) {
+            append(text, start, boundary)
+            append('\u2009')
+            start = boundary
+        }
+        append(text, start, text.length)
+    }
+}
+
+private fun Char.isJapaneseLetter(): Boolean = when (Character.UnicodeScript.of(code)) {
+    Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> true
+    else -> false
+}
 
 internal fun renderLatexMarkdown(text: String, formulas: List<LatexMath>): String {
     var marker = "LAMITEX"

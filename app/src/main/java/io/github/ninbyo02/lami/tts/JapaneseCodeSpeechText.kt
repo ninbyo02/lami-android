@@ -62,6 +62,8 @@ internal object JapaneseCodeSpeechText {
 
     fun knownWordReading(word: String): String? = words[word.lowercase(Locale.ROOT)]
 
+    fun latinLetterReading(letter: Char): String? = letters.getOrNull(letter.uppercaseChar() - 'A')
+
     fun normalize(text: String): String = normalize(text, null)
 
     fun normalize(text: String, manualReadings: SpeechQualitySnapshot?): String {
