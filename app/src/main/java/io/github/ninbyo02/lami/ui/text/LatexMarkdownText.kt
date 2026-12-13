@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -28,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.ninbyo02.lami.math.LatexMath
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 
 @Composable
@@ -81,13 +83,16 @@ private data class LatexPage(val markdown: String, val color: Int, val link: Int
 
 private const val MATH_HOST = "lami-math.invalid"
 private const val BRIDGE = "LamiMath"
+private val nextViewId = AtomicInteger()
 private val mathFont = Regex("""katex/fonts/KaTeX_[A-Za-z0-9-]+\.woff2""")
 
 private class LatexWebView(context: Context) : WebView(context) {
     var onHeight: ((Int) -> Unit)? = null
     var onFailure: (() -> Unit)? = null
+    private val viewId = nextViewId.incrementAndGet()
     private var page = 0
     private var content: LatexPage? = null
+    @Volatile private var document: Pair<String, ByteArray>? = null
 
     init {
         tag = "chat_latex_webview"
@@ -104,14 +109,23 @@ private class LatexWebView(context: Context) : WebView(context) {
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 val url = request.url
-                return if (url.scheme == "https" && url.host == MATH_HOST) {
-                    localAsset(url.path.orEmpty().removePrefix("/"))
-                } else {
-                    missingAsset()
+                if (url.scheme != "https" || url.host != MATH_HOST) return missingAsset()
+                if (request.isForMainFrame) {
+                    val (path, html) = document ?: return missingAsset()
+                    return if (url.path == path) {
+                        WebResourceResponse(
+                            "text/html", "UTF-8", 200, "OK",
+                            mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(html),
+                        )
+                    } else {
+                        missingAsset()
+                    }
                 }
+                return localAsset(url.path.orEmpty().removePrefix("/"))
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (isCurrentDocument(request)) return false
                 val url = request.url
                 if (request.isForMainFrame && request.hasGesture() && url.host != MATH_HOST &&
                     (url.scheme == "https" || url.scheme == "http")
@@ -119,6 +133,14 @@ private class LatexWebView(context: Context) : WebView(context) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
                 }
                 return true
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (isCurrentDocument(request)) onFailure?.invoke()
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                if (isCurrentDocument(request)) onFailure?.invoke()
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -131,15 +153,23 @@ private class LatexWebView(context: Context) : WebView(context) {
     fun show(next: LatexPage) {
         if (content == next) return
         content = next
-        loadDataWithBaseURL("https://$MATH_HOST/", next.html(++page), "text/html", "UTF-8", null)
+        page++
+        val path = "/message/$viewId/$page.html"
+        document = path to next.html(page).toByteArray(Charsets.UTF_8)
+        loadUrl("https://$MATH_HOST$path")
     }
 
     fun release() {
         onHeight = null
         onFailure = null
+        document = null
         removeJavascriptInterface(BRIDGE)
         destroy()
     }
+
+    private fun isCurrentDocument(request: WebResourceRequest): Boolean =
+        request.isForMainFrame && request.url.scheme == "https" &&
+            request.url.host == MATH_HOST && request.url.path == document?.first
 
     private fun localAsset(name: String): WebResourceResponse {
         val mime = when {
