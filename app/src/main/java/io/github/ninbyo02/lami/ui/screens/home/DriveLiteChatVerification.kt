@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
+import io.github.ninbyo02.lami.drive.DriveLiteExpressionRequest
 import io.github.ninbyo02.lami.drive.DriveLiteRequest
 import io.github.ninbyo02.lami.drive.DriveLiteResult
 
@@ -23,10 +24,12 @@ internal fun DriveLiteChatVerification(checks: List<DriveLiteChatCheck>) {
     ) {
         for ((request, result) in checks) {
             val text = when (result) {
-                is DriveLiteResult.Verified ->
-                    stringResource(R.string.drive_lite_chat_verified, verificationEquation(request, result.expected))
-                is DriveLiteResult.Corrected ->
-                    stringResource(R.string.drive_lite_chat_corrected, verificationEquation(request, result.expected))
+                is DriveLiteResult.Verified -> stringResource(
+                    R.string.drive_lite_chat_verified, verificationEquation(request, result.expected, result.approximate),
+                )
+                is DriveLiteResult.Corrected -> stringResource(
+                    R.string.drive_lite_chat_corrected, verificationEquation(request, result.expected, result.approximate),
+                )
                 is DriveLiteResult.CouldNotVerify ->
                     stringResource(R.string.drive_lite_chat_unavailable, stringResource(result.reason.messageResource))
             }
@@ -45,9 +48,17 @@ internal fun DriveLiteChatVerification(checks: List<DriveLiteChatCheck>) {
 }
 
 @Composable
-private fun verificationEquation(request: DriveLiteRequest, expected: String): String = when (request) {
+private fun verificationEquation(
+    request: DriveLiteRequest,
+    expected: String,
+    approximate: Boolean,
+): String = when (request) {
     is DriveLiteRequest.Arithmetic -> "${request.left} ${request.operator.symbol} ${request.right} = $expected"
     is DriveLiteRequest.Conversion -> "${request.value} ${request.from.symbol} = $expected ${request.to.symbol}"
+    is DriveLiteExpressionRequest -> {
+        val relation = if (approximate) "≈" else "="
+        "${request.source} $relation $expected"
+    }
     is DriveLiteRequest.Threshold -> {
         val comparison = "${request.value} ${request.comparison.symbol} ${request.limit}"
         val truth = stringResource(if (expected == "true") R.string.drive_lite_true else R.string.drive_lite_false)

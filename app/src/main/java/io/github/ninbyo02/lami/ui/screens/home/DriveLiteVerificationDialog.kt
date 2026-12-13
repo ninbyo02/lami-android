@@ -220,4 +220,5 @@ internal val DriveLiteFailure.messageResource: Int
         DriveLiteFailure.INVALID_NUMBER -> R.string.drive_lite_invalid_number
         DriveLiteFailure.DIVISION_BY_ZERO -> R.string.drive_lite_division_by_zero
         DriveLiteFailure.INCOMPATIBLE_UNITS -> R.string.drive_lite_incompatible_units
+        DriveLiteFailure.UNSUPPORTED_EXPRESSION -> R.string.drive_lite_unsupported_expression
     }

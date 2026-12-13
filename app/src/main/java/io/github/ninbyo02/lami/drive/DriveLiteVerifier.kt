@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.drive
 
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.math.MathContext
 
 sealed interface DriveLiteRequest {
     data class Arithmetic(
@@ -69,11 +70,12 @@ enum class DriveLiteFailure {
     INVALID_NUMBER,
     DIVISION_BY_ZERO,
     INCOMPATIBLE_UNITS,
+    UNSUPPORTED_EXPRESSION,
 }
 
 sealed interface DriveLiteResult {
-    data class Verified(val expected: String) : DriveLiteResult
-    data class Corrected(val expected: String) : DriveLiteResult
+    data class Verified(val expected: String, val approximate: Boolean = false) : DriveLiteResult
+    data class Corrected(val expected: String, val approximate: Boolean = false) : DriveLiteResult
     data class CouldNotVerify(val reason: DriveLiteFailure) : DriveLiteResult
 }
 
@@ -84,6 +86,7 @@ object DriveLiteVerifier {
         is DriveLiteRequest.Arithmetic -> arithmetic(request)
         is DriveLiteRequest.Conversion -> conversion(request)
         is DriveLiteRequest.Threshold -> threshold(request)
+        is DriveLiteExpressionRequest -> verifyDriveLiteExpression(request)
     }
 
     private fun arithmetic(request: DriveLiteRequest.Arithmetic): DriveLiteResult {
@@ -139,12 +142,19 @@ object DriveLiteVerifier {
 }
 
 @ConsistentCopyVisibility
-private data class Rational private constructor(
+internal data class Rational private constructor(
     val numerator: BigInteger,
     val denominator: BigInteger,
 ) : Comparable<Rational> {
     val isZero: Boolean
-        get() = numerator.signum() == 0
+        get() = sign == 0
+
+    val sign: Int
+        get() = numerator.signum()
+
+    operator fun unaryMinus(): Rational = Rational(-numerator, denominator)
+
+    fun abs(): Rational = if (sign < 0) -this else this
 
     operator fun plus(other: Rational): Rational = of(
         numerator * other.denominator + other.numerator * denominator,
@@ -165,6 +175,15 @@ private data class Rational private constructor(
     override fun compareTo(other: Rational): Int =
         (numerator * other.denominator).compareTo(other.numerator * denominator)
 
+    fun squareRoot(): Rational? {
+        val (root, remainder) = numerator.sqrtAndRemainder()
+        if (remainder.signum() != 0) return null
+        val (divisor, divisorRemainder) = denominator.sqrtAndRemainder()
+        return if (divisorRemainder.signum() == 0) Rational(root, divisor) else null
+    }
+
+    fun decimal(context: MathContext): BigDecimal = BigDecimal(numerator).divide(BigDecimal(denominator), context)
+
     fun display(): String = try {
         BigDecimal(numerator).divide(BigDecimal(denominator)).stripTrailingZeros().toPlainString()
     } catch (_: ArithmeticException) {
@@ -181,13 +200,16 @@ private data class Rational private constructor(
             val text = input.trim()
             if (decimal.matches(text)) {
                 val value = BigDecimal(text)
-                return of(value.unscaledValue(), BigInteger.TEN.pow(value.scale()))
+                return fromDecimal(value)
             }
             val match = fraction.matchEntire(text) ?: return null
             val (numerator, denominator) = match.destructured
             val divisor = BigInteger(denominator)
             return if (divisor.signum() == 0) null else of(BigInteger(numerator), divisor)
         }
+
+        fun fromDecimal(value: BigDecimal): Rational =
+            of(value.unscaledValue(), BigInteger.TEN.pow(value.scale()))
 
         fun of(numerator: BigInteger, denominator: BigInteger): Rational {
             val divisor = numerator.gcd(denominator)

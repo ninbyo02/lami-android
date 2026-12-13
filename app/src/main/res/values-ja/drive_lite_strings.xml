@@ -26,6 +26,7 @@
     <string name="drive_lite_invalid_number">有効な小数または分数を入力してください。</string>
     <string name="drive_lite_division_by_zero">0 で割る計算は定義されていません。</string>
     <string name="drive_lite_incompatible_units">同じ種類の単位を指定してください。</string>
+    <string name="drive_lite_unsupported_expression">式の内容と計算できる範囲を確認してください。</string>
     <string name="drive_lite_chat_verified">検算済み　%1$s</string>
     <string name="drive_lite_chat_corrected">検算結果　正しくは %1$s</string>
     <string name="drive_lite_chat_unavailable">検算できません　%1$s</string>

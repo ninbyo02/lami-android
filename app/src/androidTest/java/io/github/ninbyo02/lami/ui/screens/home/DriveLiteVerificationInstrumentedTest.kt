@@ -42,6 +42,14 @@ class DriveLiteVerificationInstrumentedTest {
                     Message(chatId = chat.chatId, message = "12 × 8 は？", isSendbyMe = true),
                     Message(chatId = chat.chatId, message = "95です。", isSendbyMe = false),
                 )
+                messages.insertCompletedTurn(
+                    Message(chatId = chat.chatId, message = "平方根と累乗を計算してください。", isSendbyMe = true),
+                    Message(
+                        chatId = chat.chatId,
+                        message = "(√81 + 2^3) × 2 = 34\n√2 ≈ 1.4142\n2^10 = 1000",
+                        isSendbyMe = false,
+                    ),
+                )
                 for (question in listOf("4 x 5", "4 x 5 は？")) {
                     messages.insertCompletedTurn(
                         Message(chatId = chat.chatId, message = question, isSendbyMe = true),
@@ -68,6 +76,17 @@ class DriveLiteVerificationInstrumentedTest {
             val correction = compose.activity.getString(R.string.drive_lite_chat_corrected, "12 × 8 = 96")
             messages.performScrollToNode(hasText(correction))
             compose.onNodeWithText(correction).assertIsDisplayed()
+
+            val expressions = listOf(
+                R.string.drive_lite_chat_verified to "(√81 + 2^3) × 2 = 34",
+                R.string.drive_lite_chat_verified to "√2 ≈ 1.4142",
+                R.string.drive_lite_chat_corrected to "2^10 = 1024",
+            )
+            for ((label, equation) in expressions) {
+                val status = compose.activity.getString(label, equation)
+                messages.performScrollToNode(hasText(status))
+                compose.onNodeWithText(status).assertIsDisplayed()
+            }
 
             messages.performScrollToNode(hasText("Generation cancelled"))
             val verified = compose.activity.getString(R.string.drive_lite_chat_verified, "4 × 5 = 20")

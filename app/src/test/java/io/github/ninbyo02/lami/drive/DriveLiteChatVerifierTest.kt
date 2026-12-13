@@ -55,6 +55,89 @@ class DriveLiteChatVerifierTest {
     }
 
     @Test
+    fun evaluatesCompoundExpressionsInOrderAndKeepsExactNumbers() {
+        val claims = mapOf(
+            "(12 + 8) × 3 = 60" to DriveLiteResult.Verified("60"),
+            "2 + 3 × 4 は 20 です。" to DriveLiteResult.Corrected("14"),
+            "(0.1 + 0.2)^2 = 0.09" to DriveLiteResult.Verified("0.09"),
+            "2^3^2 = 512" to DriveLiteResult.Verified("512"),
+            "2**3 = 8" to DriveLiteResult.Verified("8"),
+            "2⁻³ = 1/8" to DriveLiteResult.Verified("0.125"),
+            "-2^2 = 4" to DriveLiteResult.Corrected("-4"),
+            "(-2)^2 = 4" to DriveLiteResult.Verified("4"),
+            "２の１０乗は1024です。" to DriveLiteResult.Verified("1024"),
+            "2^(1 + 2) = 8" to DriveLiteResult.Verified("8"),
+            """\(\frac{3}{2}^{2} = 2.25\)""" to DriveLiteResult.Verified("2.25"),
+            "(1/2 + 1/3) × 6 = 5" to DriveLiteResult.Verified("5"),
+        )
+        for ((reply, expected) in claims) assertEquals(reply, expected, verify(reply).singleOrNull()?.result)
+    }
+
+    @Test
+    fun checksExactSquareRootsAndEquivalentRadicals() {
+        val claims = mapOf(
+            "(√81 + 2^3) × 2 = 34" to "34",
+            "sqrt(0.04) = 0.2" to "0.2",
+            "ルート81 は 9 です。" to "9",
+            "√(4/9) = 2/3" to "2/3",
+            "√2 × √8 = 4" to "4",
+            "√2^2 = 2" to "2",
+            "√8 = 2√2" to "2√2",
+            "√32 - √18 = √2" to "√2",
+            """\sqrt{\frac{1}{4} + \frac{3}{4}} = 1""" to "1",
+        )
+        for ((reply, expected) in claims) assertEquals(reply, DriveLiteResult.Verified(expected), verify(reply).singleOrNull()?.result)
+    }
+
+    @Test
+    fun checksRoundedAndTruncatedClaimsAtTheDisplayedPrecision() {
+        val claims = mapOf(
+            "√2 ≈ 1.4142" to DriveLiteResult.Verified("1.4142", approximate = true),
+            "√2 は約1.4140です。" to DriveLiteResult.Corrected("1.4142", approximate = true),
+            "√2 = 1.41421" to DriveLiteResult.Corrected("1.41421356237", approximate = true),
+            "√3 = 1.7320..." to DriveLiteResult.Verified("1.7320", approximate = true),
+            "√2 + √3 ≒ 3.1463" to DriveLiteResult.Verified("3.1463", approximate = true),
+            "√(2 + √3) ≈ 1.9319" to DriveLiteResult.Verified("1.9319", approximate = true),
+            "2^-3 ≈ 0.13" to DriveLiteResult.Verified("0.13", approximate = true),
+            "1 ÷ 3 ≈ 0.333" to DriveLiteResult.Verified("0.333", approximate = true),
+        )
+        for ((reply, expected) in claims) assertEquals(reply, expected, verify(reply).singleOrNull()?.result)
+    }
+
+    @Test
+    fun usesTheQuestionWhenTheAnswerOnlyContainsTheResult() {
+        assertEquals(
+            DriveLiteResult.Verified("34"),
+            verify("34です。", "(√81 + 2^3) × 2 はいくつですか？").single().result,
+        )
+        assertEquals(
+            DriveLiteResult.Verified("1.4142", approximate = true),
+            verify("1.4142です。", "√2 は？").single().result,
+        )
+        assertEquals(
+            DriveLiteResult.Verified("2√2"),
+            verify("2√2", "√8 は？").single().result,
+        )
+    }
+
+    @Test
+    fun declinesUndefinedOrOversizedCalculations() {
+        val failures = mapOf(
+            "√(-4) = -2" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,
+            "2^9999999999 = 1" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,
+            "0^0 = 1" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,
+            "0^-1 = 1" to DriveLiteFailure.DIVISION_BY_ZERO,
+            "3 / (2 - 2) = 1" to DriveLiteFailure.DIVISION_BY_ZERO,
+            "2^0.5 = 1.4" to DriveLiteFailure.UNSUPPORTED_EXPRESSION,
+        )
+        for ((reply, reason) in failures) {
+            assertEquals(reply, DriveLiteResult.CouldNotVerify(reason), verify(reply).singleOrNull()?.result)
+        }
+        val nested = "(".repeat(60) + "2^3" + ")".repeat(60)
+        assertTrue(verify("$nested = 8").isEmpty())
+    }
+
+    @Test
     fun combinesAConciseAnswerWithTheImmediatelyPrecedingQuestion() {
         assertEquals(
             DriveLiteChatCheck(
@@ -95,14 +178,11 @@ class DriveLiteChatVerifierTest {
     fun doesNotReadNumbersFromUnsupportedExpressionsOrQuotedText() {
         val unsupported = listOf(
             "2026-12-13です。",
-            "1 + 2 + 3 = 6",
-            "2**3 = 8",
-            "2² = 4",
+            "2 + (3 × 4 = 14",
+            "2^ = 8",
+            "2026-12-13 = 2001",
             "1/2/3 = 0.5",
-            "1 ÷ 3 ≈ 0.333",
-            "1 ÷ 3 = 0.333...",
             "1,20 + 2 = 122",
-            "4 × 5 は約20です。",
             "4 × 5 は20ですか？",
             "「12 × 8 = 95」と書いてありました。",
             "> 12 × 8 = 95",
