@@ -431,17 +431,64 @@ class BridgeTest(unittest.TestCase):
                     self.assertEqual([], data["data"])
                     self.assertEqual("codex", data["execution_service"])
                 client.close()
-            with contextlib.closing(http.client.HTTPConnection(*httpd.server_address)) as client:
-                client.request("GET", "/health", headers={"Authorization": "Bearer " + self.config["token"]})
-                response = client.getresponse()
-                self.assertEqual(200, response.status)
-                status = json.loads(response.read())
-                self.assertEqual(["http://pc.test:11434/v1"], status["client_base_urls"]["ollama"])
-                self.assertNotIn("yasakani-fixture", json.dumps(status))
+            with patch.object(self.bridge, "check_codex_startup") as check_startup:
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address)) as client:
+                    client.request("GET", "/health")
+                    self.assertEqual(401, client.getresponse().status)
+                check_startup.assert_not_called()
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address)) as client:
+                    client.request("GET", "/health", headers={"Authorization": "Bearer " + self.config["token"]})
+                    response = client.getresponse()
+                    self.assertEqual(200, response.status)
+                    status = json.loads(response.read())
+                    self.assertEqual(["http://pc.test:11434/v1"], status["client_base_urls"]["ollama"])
+                    self.assertNotIn("yasakani-fixture", json.dumps(status))
+                check_startup.assert_called_once_with()
         finally:
             httpd.shutdown()
             httpd.server_close()
             thread.join()
+
+    def test_health_reports_unavailable_until_configured_codex_answers_initialize(self):
+        root = Path(self.directory.name)
+        codex = root / "codex-fixture"
+        self.config["codex"] = str(codex)
+        with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            httpd.bridge = self.bridge
+            thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+
+            def health():
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=3)) as client:
+                    client.request("GET", "/health", headers={"Authorization": "Bearer " + self.config["token"]})
+                    response = client.getresponse()
+                    return response.status, json.loads(response.read())
+
+            try:
+                status, body = health()
+                self.assertEqual(503, status)
+                self.assertEqual("codex_unavailable", body["error"]["code"])
+
+                codex.write_text(f"#!{sys.executable}\nimport sys, time\nsys.stdin.readline()\ntime.sleep(10)\n")
+                codex.chmod(0o700)
+                status, body = health()
+                self.assertEqual(503, status)
+                self.assertEqual("codex_unavailable", body["error"]["code"])
+
+                codex.write_text(f"#!{sys.executable}\n" + """import json, sys
+request = json.loads(sys.stdin.readline())
+assert sys.argv[1] == 'app-server'
+assert request['method'] == 'initialize'
+print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}), flush=True)
+""")
+                status, body = health()
+                self.assertEqual(200, status)
+                self.assertEqual("ok", body["status"])
+                self.assertEqual({"strata", "lemonade", "ollama", "openai_compatible"}, set(body["sources"]))
+                self.assertEqual([], list(root.glob("health-*")))
+            finally:
+                httpd.shutdown()
+                thread.join()
 
     def test_stream_attaches_unchanged_verified_html_and_keeps_the_report_for_speech(self):
         workspace = Path(self.config["workspace"])

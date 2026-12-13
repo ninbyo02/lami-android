@@ -126,7 +126,6 @@ fun HeaderAvatar(
     videoCheck: VideoCheckUi? = null,
     modelToolCheck: ModelToolCheckUi? = null,
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
-    useIdleWhenSilent: Boolean = false,
     onLightErrorCycleFinished: (() -> Unit)? = null,
 ) {
     val avatarModifier = if (applyHeaderAvatarModifier) {
@@ -159,7 +158,6 @@ fun HeaderAvatar(
         videoCheck = videoCheck,
         modelToolCheck = modelToolCheck,
         modelCheckHistoryContent = modelCheckHistoryContent,
-        useIdleWhenSilent = useIdleWhenSilent,
         onLightErrorCycleFinished = onLightErrorCycleFinished,
         modifier = avatarModifier
             // 上端見切れを抑えるため、アバター側で安全マージンを追加確保

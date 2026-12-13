@@ -16,11 +16,12 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from sources import SourceError, canonical_url, codex_arguments, model_context, resolve_source, validate_gpu_admission
+from sources import Source, SourceError, canonical_url, codex_arguments, model_context, resolve_source, validate_gpu_admission
 from chat_responses import ChatResponsesAdapter
 from execution import BridgeError, ExecutionBudget, ReadLoopGuard, RECOVER_READ_LOOP
 from artifacts import checked_html, has_unexecuted_tool_call, html_downloads, html_snapshot
@@ -29,6 +30,7 @@ from yasakani_checkpoint import Checkpoint
 from yasakani_work import WorkState, UnloadPending, RECOVERY_INSTRUCTION
 
 MAX_BODY = 8 * 1024 * 1024
+CLIENT_INFO = {"clientInfo": {"name": "lami_pc_bridge", "version": "0.1.0"}}
 BASE_INSTRUCTIONS = (
     "You are Codex, a coding agent running on the user's PC. The selected local model "
     "provides your reasoning. Use the provided tools to inspect files, edit code, and run "
@@ -155,7 +157,10 @@ class Rpc:
         try:
             for line in self.process.stdout:
                 try:
-                    self.events.put(json.loads(line))
+                    value = json.loads(line)
+                    if not isinstance(value, dict):
+                        raise ValueError("Expected a JSON-RPC object")
+                    self.events.put(value)
                 except ValueError:
                     self.events.put({"error": {"message": "Codexから不正な応答を受信しました。"}})
         finally:
@@ -206,21 +211,22 @@ class Rpc:
             if value.get("id") == request_id:
                 return value.get("result", {})
 
-    def close(self):
+    def close(self, *, shutdown_timeout=5):
         if self.process.poll() is None:
             try:
                 if self.active_turn:
                     self.send("turn/interrupt", self.active_turn)
                 self.process.stdin.close()
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=shutdown_timeout)
             except (OSError, subprocess.TimeoutExpired):
                 try:
                     os.killpg(self.process.pid, signal.SIGTERM)
-                    self.process.wait(timeout=3)
+                    self.process.wait(timeout=min(3, shutdown_timeout))
                 except (ProcessLookupError, subprocess.TimeoutExpired):
                     if self.process.poll() is None:
                         os.killpg(self.process.pid, signal.SIGKILL)
                         self.process.wait()
+        self.process.stdin.close()
         self.process.stdout.close()
         if self.adapter:
             self.adapter.close()
@@ -238,6 +244,20 @@ class Bridge:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (conversation TEXT PRIMARY KEY, thread TEXT NOT NULL)")
             if self.work:
                 Checkpoint.create_table(db)
+
+    def check_codex_startup(self):
+        # Use the normal sandbox and transport with isolated state and no model request.
+        with tempfile.TemporaryDirectory(prefix="health-", dir=self.config["state_dir"]) as state:
+            config = {"codex": self.config["codex"], "workspace": self.config["workspace"], "state_dir": state}
+            deadline = ExecutionBudget({"timeout_seconds": 2})
+            source = Source("health_check", "http://127.0.0.1:1/v1")
+            rpc = Rpc(config, source, "health-check", 16384)
+            try:
+                result = rpc.call("initialize", CLIENT_INFO, deadline, lambda: None)
+                if not isinstance(result, dict) or not result.get("userAgent"):
+                    raise BridgeError("Codexの起動応答が不正です。")
+            finally:
+                rpc.close(shutdown_timeout=0.2)
 
     def model_release(self, payload):
         if self.work is None:
@@ -284,7 +304,7 @@ class Bridge:
         rpc_options = {"work_fd": work_fd} if recoverable else {}
         rpc = Rpc(self.config, source, model, context, **rpc_options)
         try:
-            rpc.call("initialize", {"clientInfo": {"name": "lami_pc_bridge", "version": "0.1.0"}}, deadline, heartbeat)
+            rpc.call("initialize", CLIENT_INFO, deadline, heartbeat)
             rpc.send("initialized", {}, notification=True)
             params = {
                 "cwd": self.config["workspace"],
@@ -480,7 +500,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if self.path == "/health":
-            sources = self.server.bridge.config.get("sources", {})
+            bridge = self.server.bridge
+            try:
+                bridge.check_codex_startup()
+            except (BridgeError, KeyError, OSError):
+                self.json_response(503, {"status": "unavailable", "error": {"code": "codex_unavailable",
+                    "message": "PCのCodexを起動できません。Codex CLIのインストール先と実行権限を確認してください。"}})
+                return
+            sources = bridge.config.get("sources", {})
             self.json_response(200, {"status": "ok", "backend": "installed-codex", "sources": list(sources),
                 "client_base_urls": {name: source.get("client_base_urls", []) for name, source in sources.items()}})
         elif self.path == "/v1/models":

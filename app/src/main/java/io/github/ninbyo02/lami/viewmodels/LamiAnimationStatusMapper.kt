@@ -5,6 +5,7 @@ import io.github.ninbyo02.lami.UiState
 enum class LamiAnimationStatus {
     Idle,
     Thinking,
+    Speaking,
     TalkShort,
     TalkLong,
     TalkCalm,
@@ -44,26 +45,16 @@ fun mapToAnimationLamiStatus(
     lastError: String? = (uiState as? UiState.Error)?.errorMessage,
     retryCount: Int = 0,
     previousStatus: LamiAnimationStatus = LamiAnimationStatus.Idle,
-    talkingTextLength: Int? = null,
 ): LamiAnimationStatus {
-    val speakingBucket = when (lamiState) {
-        is LamiState.Speaking -> bucket(lamiState.textLength)
-        else -> talkingTextLength?.let { bucket(it) }
-    }
+    if (isTtsPlaying) return LamiAnimationStatus.Speaking
 
-    val talkingStatus = when {
-        isTtsPlaying || lamiState is LamiState.Speaking -> when (speakingBucket) {
-            1 -> LamiAnimationStatus.TalkShort
+    val inferring = uiState is UiState.Loading || uiState is UiState.Thinking || uiState is UiState.Streaming
+    if (!inferring && lamiState is LamiState.Speaking) {
+        return when (bucket(lamiState.textLength)) {
             2 -> LamiAnimationStatus.TalkLong
             3 -> LamiAnimationStatus.TalkCalm
             else -> LamiAnimationStatus.TalkShort
         }
-
-        else -> null
-    }
-
-    if (talkingStatus != null) {
-        return talkingStatus
     }
 
     val hasModels = !selectedModel.isNullOrBlank()
@@ -80,7 +71,7 @@ fun mapToAnimationLamiStatus(
         return decideErrorSeverity(lastError, retryCount)
     }
 
-    if (uiState is UiState.Loading || uiState is UiState.Thinking || lamiState is LamiState.Thinking) {
+    if (inferring || lamiState is LamiState.Thinking) {
         return LamiAnimationStatus.Thinking
     }
 
@@ -114,11 +105,12 @@ fun mapToAnimationLamiStatus(
     )
 
     return when (animation) {
-        LamiAnimationStatus.Thinking -> if (uiState is UiState.Thinking) {
+        LamiAnimationStatus.Thinking -> if (uiState is UiState.Thinking || uiState is UiState.Streaming) {
             LamiStatus.THINKING
         } else {
             LamiStatus.CONNECTING
         }
+        LamiAnimationStatus.Speaking,
         LamiAnimationStatus.TalkShort,
         LamiAnimationStatus.TalkLong,
         LamiAnimationStatus.TalkCalm -> LamiStatus.TALKING

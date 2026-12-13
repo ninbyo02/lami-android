@@ -51,7 +51,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -96,7 +95,6 @@ import androidx.compose.ui.unit.sp
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.tts.LiveVoiceMouth
-import io.github.ninbyo02.lami.tts.LiveVoiceOutput
 import io.github.ninbyo02.lami.tts.LiveVoicePlaybackState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
@@ -172,7 +170,6 @@ fun LamiAvatar(
     videoCheck: VideoCheckUi? = null,
     modelToolCheck: ModelToolCheckUi? = null,
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
-    useIdleWhenSilent: Boolean = false,
     onLightErrorCycleFinished: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -185,36 +182,22 @@ fun LamiAvatar(
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
     val voicePlayback = LocalLamiAvatarPlayback.current?.collectAsState()
-    val customSprite = if (voicePlayback == null) false
-        else settingsPreferences.spriteCurrentSheetOverrideEnabled.collectAsState(initial = false).value
-    val voiceOutput by remember(voicePlayback, customSprite, lamiStatus) {
-        derivedStateOf {
-            val current = voicePlayback?.value ?: return@derivedStateOf null
-            current.output?.takeUnless {
-                lamiStatus != LamiStatus.ERROR && customSprite &&
-                    it == LiveVoiceOutput.PCM_REPLY && current.mouth == LiveVoiceMouth.CLOSED
-            }
-        }
+    val speechPlaying by remember(voicePlayback) {
+        derivedStateOf { voicePlayback?.value?.output != null }
     }
-    val showErrorAnimation = lamiStatus == LamiStatus.ERROR && voiceOutput == null
-    val showIdleAnimation = useIdleWhenSilent && lamiStatus != LamiStatus.READY &&
-        voicePlayback != null && voiceOutput == null && !showErrorAnimation
+    val waitingForVoice = voicePlayback != null && !speechPlaying && lamiStatus != LamiStatus.ERROR &&
+        (lamiState == LamiState.Thinking || lamiState is LamiState.Speaking ||
+            lamiStatus == LamiStatus.THINKING || lamiStatus == LamiStatus.TALKING)
+    val avatarStatus = when {
+        speechPlaying -> LamiStatus.TALKING
+        waitingForVoice -> LamiStatus.THINKING
+        else -> lamiStatus
+    }
+    val showErrorAnimation = avatarStatus == LamiStatus.ERROR
     val avatarState = when {
-        voiceOutput != null -> LamiState.Speaking(1)
-        showErrorAnimation || showIdleAnimation -> LamiState.Idle
-        voicePlayback == null -> lamiState
-        lamiState is LamiState.Speaking || lamiStatus == LamiStatus.TALKING -> LamiState.Thinking
+        waitingForVoice -> LamiState.Thinking
+        speechPlaying || showErrorAnimation -> LamiState.Idle
         else -> lamiState
-    }
-    val waitingForVoice = voicePlayback != null && voiceOutput == null && avatarState == LamiState.Thinking
-    val speechFrame: (() -> Int)? = when {
-        customSprite -> null
-        voicePlayback != null && voiceOutput == LiveVoiceOutput.PCM_REPLY -> remember(voicePlayback, animationsEnabled) {
-            {
-                (if (animationsEnabled) voicePlayback.value.mouth else LiveVoiceMouth.CLOSED).spriteFrameIndex
-            }
-        }
-        else -> null
     }
     val remoteProfile by remember(settingsPreferences) { settingsPreferences.remoteConnectionProfileFlow }
         .collectAsState(initial = null)
@@ -239,13 +222,7 @@ fun LamiAvatar(
         state = avatarState,
         backgroundColor = backgroundColor,
     )
-    val avatarStatusState = rememberUpdatedState(
-        when {
-            showIdleAnimation -> null // The sprite follows avatarState independently of the request status.
-            waitingForVoice -> LamiStatus.THINKING
-            else -> lamiStatus
-        },
-    )
+    val avatarStatusState = rememberUpdatedState(avatarStatus)
     val controlUiText = remember(
         selectedInferenceTarget,
         baseUrl,
@@ -329,28 +306,25 @@ fun LamiAvatar(
         // 調整ポイント: headerAvatarExtraOffsetBySizeDp() の dp -> offset テーブル値。
         val sizeBasedOffsetAdjustDp = headerAvatarExtraOffsetBySizeDp(avatarSize)
         val adjustedOffsetDp = computedOffsetDp + sizeBasedOffsetAdjustDp
-        CompositionLocalProvider(LocalClosedThinkingMouth provides (waitingForVoice && !customSprite)) {
-            LamiStatusSprite(
-                status = avatarStatusState,
-                lamiState = avatarState,
-                layout = LamiStatusSpriteLayout(sizeDp = avatarSize, contentOffsetDp = 0.dp),
-                modifier = Modifier
-                    .offset(x = adjustedOffsetDp)
-                    .fillMaxWidth()
-                    .drawWithContent { drawContent() },
-                options = LamiStatusSpriteOptions(
-                    animationsEnabled = animationsEnabled && speechFrame == null,
-                    replacementEnabled = replacementEnabled,
-                    blinkEffectEnabled = blinkEffectEnabled,
-                    debugOverlayEnabled = debugOverlayEnabled,
-                    onLightErrorCycleFinished = onLightErrorCycleFinished,
-                ),
-                frameOverrides = LamiStatusSpriteFrameOverrides(frameIndexProvider = speechFrame),
-                // Keep quiet animations running across response text updates.
-                syncEpochMs = if (waitingForVoice || showIdleAnimation) 0L else syncEpochMs,
-                lastError = lastError.takeIf { showErrorAnimation },
-            )
-        }
+        LamiStatusSprite(
+            status = avatarStatusState,
+            lamiState = avatarState,
+            layout = LamiStatusSpriteLayout(sizeDp = avatarSize, contentOffsetDp = 0.dp),
+            modifier = Modifier
+                .offset(x = adjustedOffsetDp)
+                .fillMaxWidth()
+                .drawWithContent { drawContent() },
+            options = LamiStatusSpriteOptions(
+                animationsEnabled = animationsEnabled,
+                replacementEnabled = replacementEnabled,
+                blinkEffectEnabled = blinkEffectEnabled,
+                debugOverlayEnabled = debugOverlayEnabled,
+                onLightErrorCycleFinished = onLightErrorCycleFinished,
+            ),
+            // Streaming text updates must not restart the speech or thinking loop.
+            syncEpochMs = if (speechPlaying || waitingForVoice) 0L else syncEpochMs,
+            lastError = lastError.takeIf { showErrorAnimation },
+        )
         if (debugEnabled && debugOverlayEnabled) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val centerX = size.width / 2f

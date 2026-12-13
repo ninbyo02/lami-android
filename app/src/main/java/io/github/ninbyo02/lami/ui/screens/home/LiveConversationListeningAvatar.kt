@@ -95,7 +95,7 @@ internal fun LiveConversationListeningAvatar(
     val calmCue = showReaction && phrase in listOf("そっか。", "大変だね。")
     val playbackState = playback?.collectAsState()
     val showSpeechPose = playbackState != null && phase != LiveConversationAvatarPhase.PAUSED &&
-        phase != LiveConversationAvatarPhase.ERROR &&
+        phase != LiveConversationAvatarPhase.ERROR && phase != LiveConversationAvatarPhase.THINKING &&
         (output != null || preparingVoice || showReaction && phrase != null || phase == LiveConversationAvatarPhase.TRANSCRIBING)
     val usePlaybackFrame = showSpeechPose && defaultSprite && output != LiveVoiceOutput.ANDROID_REPLY
     val speechFrame = if (usePlaybackFrame) remember(playbackState, animate) {
@@ -122,7 +122,7 @@ internal fun LiveConversationListeningAvatar(
             LiveConversationAvatarPhase.PREPARING, LiveConversationAvatarPhase.THINKING -> LamiSpriteStatus.Thinking
             LiveConversationAvatarPhase.WAITING, LiveConversationAvatarPhase.HEARING -> LamiSpriteStatus.Ready
             LiveConversationAvatarPhase.TRANSCRIBING -> LamiSpriteStatus.TalkCalm
-            LiveConversationAvatarPhase.SPEAKING -> LamiSpriteStatus.TalkLong
+            LiveConversationAvatarPhase.SPEAKING -> LamiSpriteStatus.Speaking
             LiveConversationAvatarPhase.ERROR -> LamiSpriteStatus.ErrorLight
         }
     }

@@ -92,7 +92,7 @@ class ChatScreenTtsOrderingSourceTest {
     @Test
     fun `streaming speech consumes raw inference updates without falling back to rendered text`() {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
-        val consumeIndex = source.indexOf("consumeStreamingSentenceAndSpeak(fullText)")
+        val consumeIndex = source.indexOf("consumeStreamingSentenceAndSpeak(fullText,")
         assertTrue("The streaming observer must deliver raw updates to speech", consumeIndex >= 0)
         val effectStart = source.lastIndexOf("LaunchedEffect(", consumeIndex)
         assertTrue("The streaming speech observer must exist", effectStart >= 0)
@@ -100,6 +100,8 @@ class ChatScreenTtsOrderingSourceTest {
 
         assertTrue("Speech must observe raw inference text", effect.contains("streamingResponseText"))
         assertFalse("Rendered text can survive after the raw inference stream closes", effect.contains("streamingResponseTextForRender"))
+        val consumeCall = source.substring(consumeIndex).substringBefore('\n')
+        assertTrue("Codex progress should queue finite utterances", consumeCall.contains("completeUtterances = codexStreamingSpeechText != null"))
     }
 
     @Test

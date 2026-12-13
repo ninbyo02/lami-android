@@ -1175,7 +1175,6 @@ fun Home(
     val selectedModel by viewModel.selectedModel.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
     val isLoadingServerModels by viewModel.isLoadingModels.collectAsState()
-    val lamiAnimationStatus by viewModel.lamiAnimationStatus.collectAsState()
     val isTtsPlaying by viewModel.isTtsPlaying.collectAsState()
     val animationEpochMs by viewModel.animationEpochMs.collectAsState()
     val latestInferenceStats by viewModel.latestInferenceStats.collectAsState()
@@ -1724,7 +1723,6 @@ fun Home(
     val errorMessage = (uiState as? UiState.Error)?.errorMessage
     val remoteStreamingState = uiState as? UiState.Streaming
     val remoteStreamingResponseText = remoteStreamingState?.partialText
-    val isCodexStreaming = remoteStreamingState?.isCodex == true
     val codexStreamingSpeechText = remoteStreamingState?.codexSpeechText
     var localStreamingResponseText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var showDelayedLocalRespondingPlaceholder by remember(effectiveChatId) { mutableStateOf(false) }
@@ -1770,6 +1768,7 @@ fun Home(
             (
                 remoteRequestJob?.isActive == true ||
                     uiState is UiState.Loading ||
+                    uiState is UiState.Thinking ||
                     uiState is UiState.Streaming
                 )
     val isServerRunningRaw = isServerRunning
@@ -1906,34 +1905,18 @@ fun Home(
         isLoadingServerModels = isLoadingServerModels,
         serverModelLookupFailed = uiState is UiState.Error,
     )
-    val lamiStatusForChatUi = if (isHeaderRunningUi) lamiAnimationStatus else LamiStatus.READY
     val lamiUiState by viewModel.lamiUiState.collectAsState()
-    val lamiHeaderStateForChatUi = if (isHeaderRunningUi) lamiUiState.state else LamiState.Idle
     val effectiveLamiStatusForChatUi = when {
         isStopRequested -> LamiStatus.READY
         visibleCodexFailure != null -> LamiStatus.ERROR
         isTtsPlayingForHeaderUi -> LamiStatus.TALKING
-        isServerRunningUi -> lamiStatusForChatUi
-        isLocalRunningUi -> when (lamiStatusForChatUi) {
-            LamiStatus.READY,
-            LamiStatus.DEGRADED,
-            LamiStatus.NO_MODELS,
-            LamiStatus.OFFLINE,
-            LamiStatus.ERROR,
-            -> LamiStatus.CONNECTING
-            else -> lamiStatusForChatUi
-        }
+        isInferenceRunningUi -> LamiStatus.THINKING
         emptyChatUiState.useOfflineLoop -> LamiStatus.OFFLINE
         else -> emptyChatUiState.serverStatus ?: LamiStatus.READY
     }
     val effectiveLamiHeaderStateForChatUi = when {
         isStopRequested || visibleCodexFailure != null -> LamiState.Idle
-        isTtsPlayingForHeaderUi -> {
-            LamiState.Speaking(1)
-        }
-        isServerRunningUi -> lamiHeaderStateForChatUi
-        isLocalRunningUi -> if (lamiHeaderStateForChatUi == LamiState.Idle) LamiState.Thinking else lamiHeaderStateForChatUi
-        emptyChatUiState.useOfflineLoop -> LamiState.Idle
+        isHeaderRunningUi -> LamiState.Thinking
         else -> LamiState.Idle
     }
     // NOTE: debug-only top gradient adjustments. Default OFF.
@@ -4502,7 +4485,7 @@ fun Home(
         }
     }
 
-    fun queueStreamingSpeechChunks(fullText: String, final: Boolean) {
+    fun queueStreamingSpeechChunks(fullText: String, final: Boolean, completeUtterances: Boolean = false) {
         if (!ttsEnabled || liveConversation.turn?.server == true) return
         val targetMessageId = streamingSpeechState.streamingSpeechStartedForMessageId
             ?: assistantGenerationSessionController.session?.messageId
@@ -4534,7 +4517,9 @@ fun Home(
                 }
             }
             streamingSpeechState.isStreamingSentencePlaybackActive = true
-            if (targetMessageId == null) {
+            // Complete Codex reports can be separated by a long tool run. Giving each
+            // utterance an end lets the voice engine start with the audio it has.
+            if (targetMessageId == null || completeUtterances) {
                 ttsController.speakQueued(normalized)
             } else {
                 streamingSpeechState.appendReplySpeech(ttsController, targetMessageId, normalized)
@@ -4542,10 +4527,11 @@ fun Home(
         }
     }
 
-    fun consumeStreamingSentenceAndSpeak(fullText: String) = queueStreamingSpeechChunks(fullText, final = false)
+    fun consumeStreamingSentenceAndSpeak(fullText: String, completeUtterances: Boolean) =
+        queueStreamingSpeechChunks(fullText, final = false, completeUtterances = completeUtterances)
 
-    fun speakStreamingTailIfNeeded(fullText: String) {
-        queueStreamingSpeechChunks(fullText, final = true)
+    fun speakStreamingTailIfNeeded(fullText: String, completeUtterances: Boolean = false) {
+        queueStreamingSpeechChunks(fullText, final = true, completeUtterances = completeUtterances)
         ttsController.finishReplySpeech()
     }
 
@@ -5018,7 +5004,7 @@ fun Home(
         // Speech must see punctuation as soon as it arrives, before display batching (32 chars).
         val fullText = codexStreamingSpeechText ?: streamingResponseText ?: return@LaunchedEffect
         if (fullText.isBlank()) return@LaunchedEffect
-        consumeStreamingSentenceAndSpeak(fullText)
+        consumeStreamingSentenceAndSpeak(fullText, completeUtterances = codexStreamingSpeechText != null)
     }
 
     ChatVoiceWarmupEffects(
@@ -5279,7 +5265,10 @@ fun Home(
                         effectiveStreamingSentenceTtsEnabled && (success.codexSpeechText != null || success.codexReport == null)
                     ) {
                         maybeReleaseHeldEngineForTtsPlayback()
-                        speakStreamingTailIfNeeded(success.codexSpeechText ?: response)
+                        speakStreamingTailIfNeeded(
+                            success.codexSpeechText ?: response,
+                            completeUtterances = success.codexSpeechText != null,
+                        )
                         // Keep the streaming TTS playback flag active after queueing the final tail.
                         // A second unconditional reset here clears ownership while the queued final
                         // utterance is still pending, which can make the last sentence disappear from
@@ -6348,8 +6337,6 @@ fun Home(
                                 debugOverlayEnabled = false,
                                 syncEpochMs = animationEpochMs,
                                 openControlRequestKey = openLamiControlRequestKey,
-                                useIdleWhenSilent = (isCodexChat || isCodexStreaming) &&
-                                    !selectedModel.isNullOrBlank() && !emptyChatUiState.useOfflineLoop,
                                 onLightErrorCycleFinished = dismissLightCodexFailure,
                             )
                         }

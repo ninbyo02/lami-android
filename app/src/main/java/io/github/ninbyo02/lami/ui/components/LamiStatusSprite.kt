@@ -43,6 +43,7 @@ import io.github.ninbyo02.lami.ui.animation.SpriteAnimationDefaults
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.InsertionAnimationSettings
 import io.github.ninbyo02.lami.ui.screens.settings.InsertionPattern
+import io.github.ninbyo02.lami.ui.screens.settings.ReadyAnimationSettings
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.effectiveInsertionIntervalMs
 import io.github.ninbyo02.lami.ui.screens.settings.SpriteState
@@ -63,6 +64,7 @@ import kotlin.random.Random
 enum class LamiSpriteStatus {
     Idle,
     Thinking,
+    Speaking,
     TalkShort,
     TalkLong,
     TalkCalm,
@@ -106,10 +108,7 @@ data class LamiStatusSpriteTrace(
 
 private val DEBUG_OVERLAY_ENABLED: Boolean = BuildConfig.DEBUG
 
-internal val LocalClosedThinkingMouth = staticCompositionLocalOf { false }
 @VisibleForTesting internal val LocalAllowSpriteAnimationsInTests = staticCompositionLocalOf { false }
-private val closedMouthFrames = setOf(0, 5, 7, 8)
-private const val CLOSED_THINKING_FRAME = 7
 
 private fun appendSpriteTraceToFile(context: Context, line: String) {
     DebugTraceFile.append(context, "[LAMI_SPRITE_TRACE] $line")
@@ -264,10 +263,18 @@ private val statusAnimationMap: Map<LamiSpriteStatus, AnimationSpec> = mapOf(
         insertions = emptyList(),
     ),
     LamiSpriteStatus.Thinking to AnimationSpec(
-        frames = listOf(4, 4, 4, 7, 4, 4, 4),
-        frameDuration = FrameDurationSpec(minMs = 220L, maxMs = 280L, jitterFraction = 0.1f),
-        loop = true,
-        insertions = emptyList(),
+        frames = ReadyAnimationSettings.THINKING_DEFAULT.frameSequence,
+        frameDuration = FrameDurationSpec(
+            minMs = ReadyAnimationSettings.THINKING_DEFAULT.intervalMs.toLong(),
+            maxMs = ReadyAnimationSettings.THINKING_DEFAULT.intervalMs.toLong(),
+        ),
+    ),
+    LamiSpriteStatus.Speaking to AnimationSpec(
+        frames = ReadyAnimationSettings.TALKING_DEFAULT.frameSequence,
+        frameDuration = FrameDurationSpec(
+            minMs = ReadyAnimationSettings.TALKING_DEFAULT.intervalMs.toLong(),
+            maxMs = ReadyAnimationSettings.TALKING_DEFAULT.intervalMs.toLong(),
+        ),
     ),
     LamiSpriteStatus.TalkShort to AnimationSpec(
         frames = listOf(0, 6, 2, 6, 0),
@@ -320,7 +327,7 @@ private fun LamiSpriteStatus.toSpriteState(): SpriteState = when (this) {
     LamiSpriteStatus.Ready -> SpriteState.READY
     LamiSpriteStatus.Idle -> SpriteState.IDLE
     LamiSpriteStatus.Thinking -> SpriteState.THINKING
-    LamiSpriteStatus.TalkShort -> SpriteState.SPEAKING
+    LamiSpriteStatus.Speaking, LamiSpriteStatus.TalkShort -> SpriteState.SPEAKING
     LamiSpriteStatus.TalkLong -> SpriteState.TALK_LONG
     LamiSpriteStatus.TalkCalm -> SpriteState.TALK_CALM
     LamiSpriteStatus.ErrorLight,
@@ -616,12 +623,9 @@ private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playb
             sample.delayMs
         }
     }
-    val closeThinkingMouth = LocalClosedThinkingMouth.current && resolvedStatus == LamiSpriteStatus.Thinking &&
-        spriteSheetConfig.rows == 3 && spriteSheetConfig.cols == 3
-    val frameIndexProvider = remember(frameOverrideProvider, useSyncMode, syncFrameState, currentFrameState, closeThinkingMouth) {
+    val frameIndexProvider = remember(frameOverrideProvider, useSyncMode, syncFrameState, currentFrameState) {
         frameOverrideProvider ?: {
-            val frame = if (useSyncMode) syncFrameState.value else currentFrameState.value
-            if (closeThinkingMouth && frame !in closedMouthFrames) CLOSED_THINKING_FRAME else frame
+            if (useSyncMode) syncFrameState.value else currentFrameState.value
         }
     }
     // Only the optional diagnostic text needs a composition-time frame read.
@@ -927,6 +931,7 @@ fun LamiStatusSprite(
     val insertionSettings = remember(resolvedStatus, perStateAnimJson, readyInsertionSettings, talkingInsertionSettings) {
         when (resolvedStatus) {
             LamiSpriteStatus.Thinking,
+            LamiSpriteStatus.Speaking,
             LamiSpriteStatus.ErrorLight,
             LamiSpriteStatus.ErrorHeavy,
             -> perStateAnimJson
@@ -943,6 +948,7 @@ fun LamiStatusSprite(
                     )
                 } ?: when (resolvedStatus) {
                     LamiSpriteStatus.Thinking -> InsertionAnimationSettings.THINKING_DEFAULT
+                    LamiSpriteStatus.Speaking -> talkingInsertionSettings
                     else -> settingsPreferences.defaultErrorAnimationSettingsForKey(resolvedStatus.name).second
                 }
             LamiSpriteStatus.Ready,
@@ -1168,7 +1174,7 @@ fun LamiStatusSprite(
     val resolvedAnimationStatusForTrace = remember(status.value, lastError) {
         status.value?.toAnimationStatus(lastError = lastError)
     }
-    val isSpeakingForTrace = lamiState is LamiState.Speaking
+    val isSpeakingForTrace = status.value == LamiStatus.TALKING || lamiState is LamiState.Speaking
     val spriteStatus = remember(status.value, lamiState, lastError) {
         mapToLamiSpriteStatus(
             lamiStatus = status.value,
@@ -1258,102 +1264,34 @@ fun mapToLamiSpriteStatus(
     retryCount: Int = 0,
     previousAnimationStatus: LamiAnimationStatus = animationStatus ?: LamiAnimationStatus.Idle,
 ): LamiSpriteStatus {
-    val resolvedAnimationStatus = animationStatus
-        ?: uiState?.let { nonNullUiState ->
-            mapToAnimationLamiStatus(
-                lamiState = lamiState,
-                uiState = nonNullUiState,
-                selectedModel = selectedModel,
-                isTtsPlaying = isSpeaking,
-                lastError = lastError,
-                retryCount = retryCount,
-                previousStatus = previousAnimationStatus,
-                talkingTextLength = talkingTextLength,
-            )
-        }
-        ?: lamiStatus?.toAnimationStatus(
+    if (isSpeaking) return LamiSpriteStatus.Speaking
+    if (animationStatus != null) return animationStatus.toSpriteStatus()
+    if (uiState != null) {
+        return mapToAnimationLamiStatus(
+            lamiState = lamiState,
+            uiState = uiState,
+            selectedModel = selectedModel,
             lastError = lastError,
-            talkingTextLength = talkingTextLength,
-        )
-
-    val speakingFromLamiState = (lamiState as? LamiState.Speaking)?.let { speakingState ->
-        when (bucket(speakingState.textLength)) {
-            1 -> LamiSpriteStatus.TalkShort
-            2 -> LamiSpriteStatus.TalkLong
-            3 -> LamiSpriteStatus.TalkCalm
-            else -> null
-        }
-    }
-    if (speakingFromLamiState != null) {
-        return speakingFromLamiState
+            retryCount = retryCount,
+            previousStatus = previousAnimationStatus,
+        ).toSpriteStatus()
     }
 
-    if (resolvedAnimationStatus != null) {
+    val resolvedAnimationStatus = lamiStatus?.toAnimationStatus(lastError)
+    if (resolvedAnimationStatus == LamiAnimationStatus.Speaking || resolvedAnimationStatus == LamiAnimationStatus.Thinking) {
         return resolvedAnimationStatus.toSpriteStatus()
     }
 
-    val speakingBucket = when (lamiState) {
-        is LamiState.Speaking -> bucket(lamiState.textLength)
-        else -> talkingTextLength?.let { bucket(it) }
-    }
-    val speakingStatus = speakingBucket?.let { bucketValue ->
-        when (bucketValue) {
-            1 -> LamiSpriteStatus.TalkShort
-            2 -> LamiSpriteStatus.TalkLong
-            3 -> LamiSpriteStatus.TalkCalm
-            else -> null
-        }
-    } ?: when {
-        isSpeaking -> LamiSpriteStatus.TalkShort
-        else -> null
-    }
-    if (speakingStatus != null) {
-        return speakingStatus
-    }
-
-    when (uiState) {
-        UiState.Loading -> return LamiSpriteStatus.Thinking
-        is UiState.Thinking -> return LamiSpriteStatus.Thinking
-        is UiState.Error -> return if (!lastError.isNullOrBlank()) {
-            LamiSpriteStatus.ErrorHeavy
-        } else {
-            LamiSpriteStatus.ErrorLight
-        }
-        else -> Unit
-    }
-
-    when (lamiState) {
-        is LamiState.Thinking -> return LamiSpriteStatus.Thinking
-        is LamiState.Speaking -> return when (bucket(lamiState.textLength)) {
-            1 -> LamiSpriteStatus.TalkShort
-            2 -> LamiSpriteStatus.TalkLong
-            3 -> LamiSpriteStatus.TalkCalm
+    val speakingLength = (lamiState as? LamiState.Speaking)?.textLength
+        ?: talkingTextLength.takeIf { resolvedAnimationStatus == null }
+    return when (bucket(speakingLength ?: 0)) {
+        1 -> LamiSpriteStatus.TalkShort
+        2 -> LamiSpriteStatus.TalkLong
+        3 -> LamiSpriteStatus.TalkCalm
+        else -> resolvedAnimationStatus?.toSpriteStatus() ?: when (lamiState) {
+            LamiState.Thinking -> LamiSpriteStatus.Thinking
             else -> LamiSpriteStatus.Idle
         }
-        LamiState.Idle -> return LamiSpriteStatus.Idle
-        else -> Unit
-    }
-
-    return when (lamiStatus) {
-        LamiStatus.TALKING -> speakingStatus
-            ?: when (speakingBucket) {
-                1 -> LamiSpriteStatus.TalkShort
-                2 -> LamiSpriteStatus.TalkLong
-                3 -> LamiSpriteStatus.TalkCalm
-                else -> LamiSpriteStatus.TalkLong
-            }
-        LamiStatus.CONNECTING,
-        LamiStatus.THINKING,
-        -> LamiSpriteStatus.Thinking
-        LamiStatus.READY -> LamiSpriteStatus.Ready
-        LamiStatus.DEGRADED -> LamiSpriteStatus.Idle
-        LamiStatus.NO_MODELS, LamiStatus.ERROR -> LamiSpriteStatus.ErrorHeavy
-        LamiStatus.OFFLINE -> if (lastError.isNullOrBlank()) {
-            LamiSpriteStatus.OfflineLoop
-        } else {
-            LamiSpriteStatus.ErrorHeavy
-        }
-        null -> LamiSpriteStatus.Idle
     }
 }
 
@@ -1361,6 +1299,7 @@ private fun LamiAnimationStatus.toSpriteStatus(): LamiSpriteStatus {
     return when (this) {
         LamiAnimationStatus.Idle -> LamiSpriteStatus.Idle
         LamiAnimationStatus.Thinking -> LamiSpriteStatus.Thinking
+        LamiAnimationStatus.Speaking -> LamiSpriteStatus.Speaking
         LamiAnimationStatus.TalkShort -> LamiSpriteStatus.TalkShort
         LamiAnimationStatus.TalkLong -> LamiSpriteStatus.TalkLong
         LamiAnimationStatus.TalkCalm -> LamiSpriteStatus.TalkCalm
@@ -1373,14 +1312,9 @@ private fun LamiAnimationStatus.toSpriteStatus(): LamiSpriteStatus {
 
 private fun LamiStatus.toAnimationStatus(
     lastError: String? = null,
-    talkingTextLength: Int? = null,
 ): LamiAnimationStatus {
     return when (this) {
-        LamiStatus.TALKING -> when (bucket(talkingTextLength ?: 0)) {
-            1 -> LamiAnimationStatus.TalkShort
-            3 -> LamiAnimationStatus.TalkCalm
-            else -> LamiAnimationStatus.TalkLong
-        }
+        LamiStatus.TALKING -> LamiAnimationStatus.Speaking
         LamiStatus.CONNECTING,
         LamiStatus.THINKING,
         -> LamiAnimationStatus.Thinking

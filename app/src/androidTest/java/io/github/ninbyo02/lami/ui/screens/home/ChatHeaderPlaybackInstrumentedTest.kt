@@ -56,7 +56,7 @@ class ChatHeaderPlaybackInstrumentedTest {
         compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    @Test fun codexAvatarUsesReadyWhileWaitingAndIdleDuringSilentWork() {
+    @Test fun avatarUsesThinkingDuringInferenceAndSpeakingDuringTts() {
         val playback = LiveVoicePlayback()
         var reportedStatus by mutableStateOf(LamiStatus.READY)
         var reportedState by mutableStateOf<LamiState>(LamiState.Idle)
@@ -72,7 +72,6 @@ class ChatHeaderPlaybackInstrumentedTest {
                         availableModels = emptyList(),
                         onSelectModel = {},
                         onNavigateSettings = {},
-                        useIdleWhenSilent = true,
                     )
                 }
             }
@@ -82,21 +81,21 @@ class ChatHeaderPlaybackInstrumentedTest {
             reportedStatus = LamiStatus.CONNECTING
             reportedState = LamiState.Thinking
         }
-        waitForSpriteDebug("resolvedStatus=Idle spriteState=IDLE")
+        waitForSpriteDebug("resolvedStatus=Thinking spriteState=THINKING")
         compose.runOnIdle {
             reportedStatus = LamiStatus.TALKING
             reportedState = LamiState.Speaking(60)
         }
-        waitForSpriteDebug("resolvedStatus=Idle spriteState=IDLE")
+        waitForSpriteDebug("resolvedStatus=Thinking spriteState=THINKING")
 
         val speech = compose.runOnIdle {
             requireNotNull(playback.begin(LiveVoiceOutput.ANDROID_REPLY)).also {
                 it.present(LiveVoiceMouth.SMALL)
             }
         }
-        waitForSpriteDebug("resolvedStatus=TalkShort spriteState=SPEAKING")
+        waitForSpriteDebug("resolvedStatus=Speaking spriteState=SPEAKING")
         compose.runOnIdle { speech.close() }
-        waitForSpriteDebug("resolvedStatus=Idle spriteState=IDLE")
+        waitForSpriteDebug("resolvedStatus=Thinking spriteState=THINKING")
 
         compose.runOnIdle {
             reportedStatus = LamiStatus.READY
@@ -143,7 +142,7 @@ class ChatHeaderPlaybackInstrumentedTest {
                     }
                 }
             }
-            waitForSpriteDebug("resolvedStatus=TalkShort spriteState=SPEAKING")
+            waitForSpriteDebug("resolvedStatus=Speaking spriteState=SPEAKING")
             compose.mainClock.autoAdvance = false
             compose.runOnIdle { speech.close() }
             waitForSpriteDebug("resolvedStatus=ErrorHeavy spriteState=ERROR", advanceClock = true)
@@ -169,17 +168,23 @@ class ChatHeaderPlaybackInstrumentedTest {
         }
     }
 
-    @Test fun streamedWorkTextUsesTheSavedThinkingBlinkUntilPlaybackPresentsSpeech() = runBlocking {
+    @Test fun pcmPlaybackUsesTheSavedSpeakingAnimationAndReturnsToThinking() = runBlocking {
         val preferences = SettingsPreferences(compose.activity.applicationContext)
         val savedAnimation = preferences.characterAnimationEnabledFlow.first()
         val savedSheet = preferences.spriteCurrentSheetOverrideEnabled.first()
         val savedThinking = preferences.spriteAnimationJsonFlow(SpriteState.THINKING).first()
+        val savedSpeaking = preferences.spriteAnimationJsonFlow(SpriteState.SPEAKING).first()
         preferences.setCharacterAnimationEnabled(true)
         if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(false)
         preferences.saveSpriteAnimationJson(SpriteState.THINKING, """
             {"animationKey":"Thinking","base":{"frames":[7,7,7,7,7,7,7,7],"intervalMs":120},
              "insertion":{"enabled":true,"patterns":[{"frames":[8],"weight":1,"intervalMs":120}],
                           "everyNLoops":4,"probabilityPercent":100,"cooldownLoops":4,"exclusive":false}}
+        """.trimIndent())
+        preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, """
+            {"animationKey":"TalkDefault","base":{"frames":[2,3],"intervalMs":120},
+             "insertion":{"enabled":true,"patterns":[{"frames":[4],"weight":1,"intervalMs":120}],
+                          "everyNLoops":2,"probabilityPercent":100,"cooldownLoops":1,"exclusive":false}}
         """.trimIndent())
         val playback = LiveVoicePlayback()
         var reportedState by mutableStateOf<LamiState>(LamiState.Speaking(30))
@@ -217,7 +222,7 @@ class ChatHeaderPlaybackInstrumentedTest {
                 }
                 compose.mainClock.advanceTimeBy(64)
                 val frame = currentFrame()
-                assertTrue("Silent Thinking displayed frame ${frame + 1}", frame == 7 || frame == 8)
+                assertTrue("Thinking displayed frame ${frame + 1}", frame == 7 || frame == 8)
                 if (frame == 8) blinked = true
                 if (blinked && frame == 7) returnedToThinking = true
             }
@@ -226,16 +231,22 @@ class ChatHeaderPlaybackInstrumentedTest {
 
             val track = compose.runOnIdle { requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY)) }
             compose.runOnIdle { track.present(LiveVoiceMouth.SMALL) }
-            compose.mainClock.advanceTimeBy(48)
-            assertEquals(1, currentFrame())
-            compose.runOnIdle { track.present(LiveVoiceMouth.OPEN) }
-            compose.mainClock.advanceTimeBy(48)
-            assertEquals(6, currentFrame())
-            compose.runOnIdle { track.present(LiveVoiceMouth.CLOSED) }
-            compose.mainClock.advanceTimeBy(48)
-            assertEquals(0, currentFrame())
+            waitForSpriteDebug("resolvedStatus=Speaking spriteState=SPEAKING", advanceClock = true)
+            waitForSpriteDebug("baseFrames=[2, 3] baseIntervalMs=120", advanceClock = true)
+            val speechFrames = mutableSetOf<Int>()
+            for (mouth in LiveVoiceMouth.entries) {
+                compose.runOnIdle { track.present(mouth) }
+                repeat(8) {
+                    compose.mainClock.advanceTimeBy(48)
+                    speechFrames += currentFrame()
+                }
+                compose.onNodeWithText("resolvedStatus=Speaking spriteState=SPEAKING", substring = true,
+                    useUnmergedTree = true).assertExists()
+            }
+            assertEquals(setOf(2, 3, 4), speechFrames)
             compose.runOnIdle { playback.clear(); track.present(LiveVoiceMouth.OPEN); track.close() }
-            compose.mainClock.advanceTimeBy(48)
+            waitForSpriteDebug("resolvedStatus=Thinking spriteState=THINKING", advanceClock = true)
+            waitForSpriteDebug("baseFrames=[7, 7, 7, 7, 7, 7, 7, 7] baseIntervalMs=120", advanceClock = true)
             assertEquals(7, currentFrame())
 
             compose.mainClock.autoAdvance = true
@@ -243,10 +254,11 @@ class ChatHeaderPlaybackInstrumentedTest {
                 {"animationKey":"Thinking","base":{"frames":[6],"intervalMs":120},"insertion":{"enabled":false}}
             """.trimIndent())
             waitForSpriteDebug("baseFrames=[6] baseIntervalMs=120")
-            assertEquals("A built-in open-mouth frame remains closed during Thinking", 7, currentFrame())
+            assertEquals(6, currentFrame())
         } finally {
             compose.mainClock.autoAdvance = true
             if (savedThinking != null) preferences.saveSpriteAnimationJson(SpriteState.THINKING, savedThinking)
+            if (savedSpeaking != null) preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, savedSpeaking)
             preferences.setCharacterAnimationEnabled(savedAnimation)
             if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(true)
         }
