@@ -1208,7 +1208,7 @@ private fun MessageSegments(
                         })
                         if (prepareMath) {
                             LaunchedEffect(Unit) { preparingMath = true }
-                            PrepareLatexRenderer()
+                            PrepareLatexRenderer(markdown)
                         }
                         if (formulas.isEmpty()) {
                             textComposable()

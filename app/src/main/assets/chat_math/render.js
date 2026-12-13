@@ -2,6 +2,12 @@
 
 const message = document.getElementById("lami-message");
 const formulas = new Map();
+const formulaCacheLimit = 256 * 1024;
+const preparedFragments = new Map();
+const preparedMarkupLimit = 128 * 1024;
+let cachedCharacters = 0;
+let preparedCharacters = 0;
+let preparationStarted = false;
 let page = 0;
 let displayBlocks = [];
 let frame = 0;
@@ -10,29 +16,51 @@ let reportedHeight = 0;
 let renderedMarkdown = null;
 let renderedFontSize = 0;
 
+function formulaKey(tex, displayMode) {
+    return (displayMode ? "display:" : "inline:") + tex;
+}
+
+function formulaMarkup(tex, displayMode) {
+    const key = formulaKey(tex, displayMode);
+    const cached = formulas.get(key);
+    if (cached !== undefined) return cached;
+    try {
+        const html = katex.renderToString(tex, {
+            displayMode,
+            throwOnError: true,
+            trust: false,
+            strict: "ignore",
+            maxExpand: 200,
+            maxSize: 20
+        });
+        const size = key.length + html.length;
+        if (size <= formulaCacheLimit) {
+            while (formulas.size >= 64 || cachedCharacters + size > formulaCacheLimit) {
+                const [oldKey, oldHtml] = formulas.entries().next().value;
+                cachedCharacters -= oldKey.length + oldHtml.length;
+                formulas.delete(oldKey);
+            }
+            formulas.set(key, html);
+            cachedCharacters += size;
+        }
+        return html;
+    } catch {
+        return null;
+    }
+}
+
 function typeset(formula) {
     const displayMode = formula.classList.contains("math-block");
     const tex = formula.dataset.tex;
-    const key = (displayMode ? "display:" : "inline:") + tex;
-    try {
-        let html = formulas.get(key);
-        if (html === undefined) {
-            html = katex.renderToString(tex, {
-                displayMode,
-                throwOnError: true,
-                trust: false,
-                strict: "ignore",
-                maxExpand: 200,
-                maxSize: 20
-            });
-            if (html.length <= 8192) {
-                if (formulas.size === 64) formulas.delete(formulas.keys().next().value);
-                formulas.set(key, html);
-            }
-        }
+    const key = formulaKey(tex, displayMode);
+    const prepared = preparedFragments.get(key);
+    if (prepared) {
+        formula.replaceChildren(prepared);
+        preparedFragments.delete(key);
+    } else {
+        const html = formulaMarkup(tex, displayMode);
+        if (html === null) return null;
         formula.innerHTML = html;
-    } catch {
-        // Keep the original text if KaTeX cannot typeset this formula.
     }
     return displayMode ? formula.querySelector(".katex") : null;
 }
@@ -86,6 +114,26 @@ function replaceMarkdown(markdown) {
     measuredWidth = 0;
 }
 
+window.prepareLamiMath = (batch) => {
+    if (!preparationStarted) {
+        preparationStarted = true;
+        // Activate the common math faces while the spare renderer is detached.
+        for (const font of ["16px KaTeX_Main", "italic 16px KaTeX_Math", "16px KaTeX_Size1", "16px KaTeX_Size2"]) {
+            document.fonts.load(font).catch(() => {});
+        }
+    }
+    for (const [tex, displayMode] of batch) {
+        const key = formulaKey(tex, displayMode);
+        if (preparedFragments.has(key)) continue;
+        const html = formulaMarkup(tex, displayMode);
+        if (html === null || preparedCharacters + html.length > preparedMarkupLimit) continue;
+        const template = document.createElement("template");
+        template.innerHTML = html;
+        preparedFragments.set(key, template.content);
+        preparedCharacters += html.length;
+    }
+};
+
 window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
     page = revision;
     reportedHeight = 0;
@@ -102,6 +150,9 @@ window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
         window.getSelection()?.removeAllRanges();
         for (const { block } of displayBlocks) block.scrollLeft = 0;
     }
+    preparedFragments.clear();
+    preparedCharacters = 0;
+    if (preparationStarted && revision === 1 && document.fonts.status === "loaded") measureLayout();
     scheduleLayout();
 };
 

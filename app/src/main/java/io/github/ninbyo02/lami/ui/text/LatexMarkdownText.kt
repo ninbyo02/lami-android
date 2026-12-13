@@ -22,7 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,7 +40,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.math.LatexMath
+import io.github.ninbyo02.lami.math.findLatexMath
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
@@ -46,19 +52,28 @@ import java.io.IOException
 import kotlin.math.ceil
 
 @Composable
-internal fun PrepareLatexRenderer() {
+internal fun PrepareLatexRenderer(text: String) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val latestText by rememberUpdatedState(text)
     LaunchedEffect(context, owner) {
-        if (preparedLatexViews[owner]?.view != null) return@LaunchedEffect
-        // Load the provider off the UI thread while the streamed text remains visible.
-        withContext(Dispatchers.IO) { runCatching { WebView.getWebViewClassLoader() } }
-        withFrameNanos { }
-        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            val slot = preparedLatexViews.getOrPut(owner) {
-                PreparedLatexView().also(owner.lifecycle::addObserver)
+        if (preparedLatexViews[owner]?.view == null) {
+            // Load the provider off the UI thread while the streamed text remains visible.
+            withContext(Dispatchers.IO) { runCatching { WebView.getWebViewClassLoader() } }
+            withFrameNanos { }
+        }
+        if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
+        val slot = preparedLatexViews.getOrPut(owner) {
+            PreparedLatexView().also(owner.lifecycle::addObserver)
+        }
+        val view = slot.view ?: LatexWebView(context).also { slot.view = it }
+        snapshotFlow { latestText }.conflate().collect { streamedText ->
+            val formulas = withContext(Dispatchers.Default) { findLatexMath(streamedText) }
+            context.mainExecutor.execute {
+                if (slot.view === view) view.prepareFormulas(formulas)
             }
-            if (slot.view == null) slot.view = LatexWebView(context)
+            // Coalesce changes during streaming and leave time for text rendering between batches.
+            delay(150)
         }
     }
 }
@@ -161,6 +176,9 @@ private class LatexWebView(context: Context) : WebView(context) {
     private var shellReady = false
     private var unavailable = false
     private var content: LatexPage? = null
+    private val preparedFormulas = mutableSetOf<Pair<String, Boolean>>()
+    private var pendingPreparation: JSONArray? = null
+    private var preparationStarted = false
 
     init {
         tag = "chat_latex_webview"
@@ -208,6 +226,19 @@ private class LatexWebView(context: Context) : WebView(context) {
         loadUrl(MATH_URL)
     }
 
+    fun prepareFormulas(formulas: List<LatexMath>) {
+        if (unavailable || content != null) return
+        val batch = pendingPreparation ?: JSONArray()
+        for (formula in formulas) {
+            if (preparedFormulas.size >= 32) break
+            if (preparedFormulas.add(formula.tex to formula.display)) {
+                batch.put(JSONArray().put(formula.tex).put(formula.display))
+            }
+        }
+        if (!preparationStarted || batch.length() > 0) pendingPreparation = batch
+        if (shellReady) preparePendingFormulas()
+    }
+
     fun show(next: LatexPage?) {
         if (unavailable) {
             onFailure?.invoke()
@@ -216,6 +247,7 @@ private class LatexWebView(context: Context) : WebView(context) {
         if (content == next) return
         content = next
         page++
+        if (next != null) pendingPreparation = null
         if (shellReady && next != null) render(next)
     }
 
@@ -242,6 +274,13 @@ private class LatexWebView(context: Context) : WebView(context) {
             .put(content.link.cssColor())
             .put(content.fontSize.toDouble())
         evaluateJavascript("window.renderLamiMath($payload)", null)
+    }
+
+    private fun preparePendingFormulas() {
+        val batch = pendingPreparation ?: return
+        pendingPreparation = null
+        preparationStarted = true
+        evaluateJavascript("window.prepareLamiMath($batch)", null)
     }
 
     private fun fail() {
@@ -273,7 +312,8 @@ private class LatexWebView(context: Context) : WebView(context) {
             context.mainExecutor.execute {
                 if (!unavailable) {
                     shellReady = true
-                    content?.let(::render)
+                    val next = content
+                    if (next == null) preparePendingFormulas() else render(next)
                 }
             }
         }

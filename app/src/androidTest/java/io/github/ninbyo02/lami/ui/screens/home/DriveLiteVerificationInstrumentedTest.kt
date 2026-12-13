@@ -156,12 +156,12 @@ class DriveLiteVerificationInstrumentedTest {
     @Test
     fun reusesTheRendererPreparedWhileTheAnswerWasStreaming() {
         val streaming = mutableStateOf(true)
-        val prefix = "計算します。\n\n$$\n"
+        val prefix = "計算します。\n\n$$\n\\frac{6}{2}=3\n$$\n"
         compose.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 MaterialTheme {
                     PlainAssistantMessage(
-                        message = if (streaming.value) prefix else prefix + "\\frac{6}{2}=3\n$$",
+                        message = if (streaming.value) prefix else prefix + "\n答えは3です。",
                         isStreaming = streaming.value,
                     )
                 }
