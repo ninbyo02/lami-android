@@ -90,7 +90,7 @@ internal fun DriveLiteVerificationDialog(onDismiss: () -> Unit) {
                         NumberField(left, { left = it }, R.string.drive_lite_left, "drive_lite_left")
                         VerificationMenu(
                             stringResource(R.string.drive_lite_operator), operator, DriveLiteOperator.entries,
-                            { it.displaySymbol }, { operator = it }, "drive_lite_operator",
+                            { it.symbol }, { operator = it }, "drive_lite_operator",
                         )
                         NumberField(right, { right = it }, R.string.drive_lite_right, "drive_lite_right")
                     }
@@ -98,18 +98,18 @@ internal fun DriveLiteVerificationDialog(onDismiss: () -> Unit) {
                         NumberField(value, { value = it }, R.string.drive_lite_value, "drive_lite_value")
                         VerificationMenu(
                             stringResource(R.string.drive_lite_from), from, DriveLiteUnit.entries,
-                            { it.displaySymbol }, { from = it }, "drive_lite_from",
+                            { it.symbol }, { from = it }, "drive_lite_from",
                         )
                         VerificationMenu(
                             stringResource(R.string.drive_lite_to), to, DriveLiteUnit.entries,
-                            { it.displaySymbol }, { to = it }, "drive_lite_to",
+                            { it.symbol }, { to = it }, "drive_lite_to",
                         )
                     }
                     VerificationKind.THRESHOLD -> {
                         NumberField(value, { value = it }, R.string.drive_lite_value, "drive_lite_value")
                         VerificationMenu(
                             stringResource(R.string.drive_lite_comparison), comparison, DriveLiteComparison.entries,
-                            { it.displaySymbol }, { comparison = it }, "drive_lite_comparison",
+                            { it.symbol }, { comparison = it }, "drive_lite_comparison",
                         )
                         NumberField(limit, { limit = it }, R.string.drive_lite_limit, "drive_lite_limit")
                         VerificationMenu(
@@ -200,12 +200,7 @@ private fun VerificationResult(result: DriveLiteResult, trueLabel: String, false
         is DriveLiteResult.Verified -> result.expected
         is DriveLiteResult.Corrected -> result.expected
         is DriveLiteResult.CouldNotVerify -> {
-            val reason = when (result.reason) {
-                DriveLiteFailure.INVALID_NUMBER -> R.string.drive_lite_invalid_number
-                DriveLiteFailure.DIVISION_BY_ZERO -> R.string.drive_lite_division_by_zero
-                DriveLiteFailure.INCOMPATIBLE_UNITS -> R.string.drive_lite_incompatible_units
-            }
-            Text(stringResource(reason))
+            Text(stringResource(result.reason.messageResource))
             return
         }
     }
@@ -220,34 +215,9 @@ private fun VerificationResult(result: DriveLiteResult, trueLabel: String, false
     )
 }
 
-private val DriveLiteOperator.displaySymbol: String
+internal val DriveLiteFailure.messageResource: Int
     get() = when (this) {
-        DriveLiteOperator.ADD -> "+"
-        DriveLiteOperator.SUBTRACT -> "−"
-        DriveLiteOperator.MULTIPLY -> "×"
-        DriveLiteOperator.DIVIDE -> "÷"
-    }
-
-private val DriveLiteComparison.displaySymbol: String
-    get() = when (this) {
-        DriveLiteComparison.LESS_THAN -> "<"
-        DriveLiteComparison.LESS_OR_EQUAL -> "≤"
-        DriveLiteComparison.EQUAL -> "="
-        DriveLiteComparison.GREATER_OR_EQUAL -> "≥"
-        DriveLiteComparison.GREATER_THAN -> ">"
-    }
-
-private val DriveLiteUnit.displaySymbol: String
-    get() = when (this) {
-        DriveLiteUnit.MILLIMETER -> "mm"
-        DriveLiteUnit.CENTIMETER -> "cm"
-        DriveLiteUnit.METER -> "m"
-        DriveLiteUnit.KILOMETER -> "km"
-        DriveLiteUnit.MILLIGRAM -> "mg"
-        DriveLiteUnit.GRAM -> "g"
-        DriveLiteUnit.KILOGRAM -> "kg"
-        DriveLiteUnit.MILLISECOND -> "ms"
-        DriveLiteUnit.SECOND -> "s"
-        DriveLiteUnit.MINUTE -> "min"
-        DriveLiteUnit.HOUR -> "h"
+        DriveLiteFailure.INVALID_NUMBER -> R.string.drive_lite_invalid_number
+        DriveLiteFailure.DIVISION_BY_ZERO -> R.string.drive_lite_division_by_zero
+        DriveLiteFailure.INCOMPATIBLE_UNITS -> R.string.drive_lite_incompatible_units
     }

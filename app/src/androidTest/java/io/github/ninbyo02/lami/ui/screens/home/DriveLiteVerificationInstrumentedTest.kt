@@ -2,21 +2,71 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.R
+import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.entity.Chat
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 
 class DriveLiteVerificationInstrumentedTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun savedChatShowsTheAutomaticCorrectionOnlyForTheCompletedAnswer() {
+        val database = ChatDatabase.getDatabase(compose.activity.applicationContext)
+        val chat = runBlocking {
+            val seed = Chat(title = "Drive Lite auto ${System.nanoTime()}")
+            seed.copy(chatId = database.chatDao().insertChat(seed).toInt())
+        }
+        try {
+            runBlocking {
+                val messages = database.messageDao()
+                messages.insertCompletedTurn(
+                    Message(chatId = chat.chatId, message = "12 × 8 は？", isSendbyMe = true),
+                    Message(chatId = chat.chatId, message = "95です。", isSendbyMe = false),
+                )
+                messages.insertMessage(
+                    Message(
+                        chatId = chat.chatId,
+                        message = "1 + 2 = 4",
+                        isSendbyMe = false,
+                        status = MessageStatus.CANCELLED,
+                    ),
+                )
+            }
+            val chatList = compose.onNodeWithContentDescription("チャット一覧")
+            compose.waitUntil(15_000) { chatList.isDisplayed() }
+            chatList.performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasText(chat.title)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(chat.title).performClick()
+
+            val expected = compose.activity.getString(R.string.drive_lite_chat_corrected, "12 × 8 = 96")
+            compose.waitUntil(15_000) { compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("drive_lite_chat_status").assertTextEquals(expected).assertIsDisplayed()
+            compose.onNodeWithText("Generation cancelled").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                val messages = database.messageDao()
+                messages.getAllMessages(chat.chatId).first().forEach { messages.deleteMessage(it) }
+                database.chatDao().deleteChat(chat)
+            }
+        }
+    }
 
     @Test
     fun chatToolsVerifiesAndCorrectsDecimalClaimsThenRejectsMalformedInput() {

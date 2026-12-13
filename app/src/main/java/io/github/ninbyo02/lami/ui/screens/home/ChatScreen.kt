@@ -12398,6 +12398,10 @@ fun Home(
                                                 } else assistantDisplayMessage,
                                                 isStreaming = isStreamingMessageRow,
                                                 lifecycleStatus = message.status,
+                                                verifyNumbers = assistantGenerationLimitLabel(message.finishReason) == null,
+                                                verificationQuestion = messagesForList.getOrNull(index - 1)
+                                                    ?.takeIf { it.isSendbyMe }
+                                                    ?.message,
                                                 showMessageActions = true,
                                                 isReplaying =
                                                     canShowTtsActions &&

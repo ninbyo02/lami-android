@@ -1,0 +1,220 @@
+package io.github.ninbyo02.lami.drive
+
+internal data class DriveLiteChatCheck(val request: DriveLiteRequest, val result: DriveLiteResult)
+
+internal object DriveLiteChatVerifier {
+    private const val MAX_REPLY_LENGTH = 32_768
+    private const val MAX_EXPRESSION_LENGTH = 512
+    private const val MAX_CHECKS = 8
+    private const val INTEGER = """(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"""
+    private const val NUMBER = """(?:[+-]?$INTEGER/[+-]?[0-9]+|[+-]?(?:$INTEGER(?:\.[0-9]+)?|\.[0-9]+))"""
+
+    private val operators = mapOf(
+        "+" to DriveLiteOperator.ADD,
+        "足す" to DriveLiteOperator.ADD,
+        "-" to DriveLiteOperator.SUBTRACT,
+        "引く" to DriveLiteOperator.SUBTRACT,
+        "×" to DriveLiteOperator.MULTIPLY,
+        "*" to DriveLiteOperator.MULTIPLY,
+        "x" to DriveLiteOperator.MULTIPLY,
+        "X" to DriveLiteOperator.MULTIPLY,
+        "かける" to DriveLiteOperator.MULTIPLY,
+        "掛ける" to DriveLiteOperator.MULTIPLY,
+        "÷" to DriveLiteOperator.DIVIDE,
+        "/" to DriveLiteOperator.DIVIDE,
+        "割る" to DriveLiteOperator.DIVIDE,
+    )
+    private val units = DriveLiteUnit.entries.associateBy { it.symbol } + mapOf(
+        "ミリメートル" to DriveLiteUnit.MILLIMETER,
+        "センチメートル" to DriveLiteUnit.CENTIMETER,
+        "メートル" to DriveLiteUnit.METER,
+        "キロメートル" to DriveLiteUnit.KILOMETER,
+        "ミリグラム" to DriveLiteUnit.MILLIGRAM,
+        "グラム" to DriveLiteUnit.GRAM,
+        "キログラム" to DriveLiteUnit.KILOGRAM,
+        "ミリ秒" to DriveLiteUnit.MILLISECOND,
+        "秒" to DriveLiteUnit.SECOND,
+        "分" to DriveLiteUnit.MINUTE,
+        "時間" to DriveLiteUnit.HOUR,
+    )
+    private val comparisons = DriveLiteComparison.entries.associateBy { it.symbol } + mapOf(
+        "<=" to DriveLiteComparison.LESS_OR_EQUAL,
+        ">=" to DriveLiteComparison.GREATER_OR_EQUAL,
+    )
+    private val japaneseComparisons = mapOf(
+        "未満" to DriveLiteComparison.LESS_THAN,
+        "より小さい" to DriveLiteComparison.LESS_THAN,
+        "以下" to DriveLiteComparison.LESS_OR_EQUAL,
+        "と等しい" to DriveLiteComparison.EQUAL,
+        "以上" to DriveLiteComparison.GREATER_OR_EQUAL,
+        "より大きい" to DriveLiteComparison.GREATER_THAN,
+    )
+    private val booleans = mapOf(
+        "true" to true, "yes" to true, "はい" to true, "成立" to true,
+        "成立する" to true, "成立します" to true, "成り立つ" to true, "成り立ちます" to true,
+        "false" to false, "no" to false, "いいえ" to false, "不成立" to false,
+        "成立しない" to false, "成立しません" to false, "成り立たない" to false, "成り立ちません" to false,
+    )
+
+    private val unit = alternatives(units.keys)
+    private val operator = alternatives(operators.keys)
+    private val comparator = alternatives(comparisons.keys)
+    private val japaneseComparator = alternatives(japaneseComparisons.keys)
+    private val boolean = alternatives(booleans.keys)
+    private val arithmetic = """($NUMBER)\s*($operator)\s*($NUMBER)"""
+    private val comparison = """($NUMBER)\s*($comparator)\s*($NUMBER)"""
+    private val japaneseComparison = """($NUMBER)\s*は\s*($NUMBER)\s*($japaneseComparator)"""
+    private val arithmeticClaim = Regex("""$arithmetic\s*=\s*($NUMBER)""")
+    private val conversionClaim = Regex("""($NUMBER)\s*($unit)\s*(?:=|→|->|は)\s*($NUMBER)\s*($unit)""")
+    private val comparisonClaim = Regex(
+        """$comparison(?:\s*(?:=|:|は)\s*((?i:$boolean)))?""",
+    )
+    private val japaneseComparisonClaim = Regex("""$japaneseComparison\s*(ではない|ではありません)?""")
+    private val arithmeticQuestion = Regex(arithmetic)
+    private val conversionQuestion = Regex(
+        """($NUMBER)\s*($unit)\s*(?:は\s*(?:何\s*)?|を\s*|(?i:in|to)\s+|=\s*\?\s*|→\s*|->\s*)($unit)""",
+    )
+    private val comparisonQuestion = Regex(comparison)
+    private val japaneseComparisonQuestion = Regex(japaneseComparison)
+    private val numberAnswer = Regex(NUMBER)
+    private val quantityAnswer = Regex("""($NUMBER)\s*($unit)""")
+    private val listMarker = Regex("""^(?:[-*+]\s+|[0-9]+[.)]\s+)""")
+    private val emphasis = Regex("""(?<![0-9A-Za-z*])\*\*(?![\s*])(.+?)(?<!\s)\*\*(?![0-9A-Za-z*])""")
+    private val inlineCode = Regex("""(?<!\x60)\x60([^\x60]+)\x60(?!\x60)""")
+    private val latexFraction = Regex("""\\frac\{([+-]?[0-9]+)\}\{([+-]?[0-9]+)\}""")
+    private val latexBox = Regex("""\\boxed\{([^{}]+)\}""")
+    private val latexUnit = Regex("""\\(?:text|mathrm)\{\s*($unit)\s*\}""")
+    private val answerPrefix = Regex(
+        """^(?:(?:答え|結果|計算結果)(?:は|\s*:)|(?:計算すると|したがって|よって|はい|いいえ)[、,]|(?:the )?(?:answer|result)(?: is\b|\s*:))\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val answerEnding = Regex("""\s*(?:です|でした|になります|となります)$""")
+    private val questionPrefix = Regex("""^(?:what is|calculate|convert|is)\s+""", RegexOption.IGNORE_CASE)
+    private val questionEnding = Regex(
+        """\s*(?:(?:は\s*)?(?:成り立ちますか|成立しますか|成り立つ|成立する)|(?:を\s*)?計算して(?:ください)?|(?:に\s*)?換算して(?:ください)?|は\s*(?:いくつ(?:ですか)?|何(?:ですか)?)?|ですか)$""",
+    )
+
+    /** Accepts visible prose, with fenced code already separated by the chat renderer. */
+    fun verify(prose: List<String>, precedingQuestion: String? = null): List<DriveLiteChatCheck> {
+        if (prose.sumOf(String::length) > MAX_REPLY_LENGTH) return emptyList()
+        val explicit = prose.asSequence()
+            .flatMap { it.lineSequence() }
+            .filterNot { it.startsWith("    ") || it.startsWith('\t') || it.trimStart().startsWith('>') }
+            .flatMap { it.splitToSequence('。') }
+            .filter { it.length <= MAX_EXPRESSION_LENGTH && it.any { char -> char in '0'..'9' || char in '０'..'９' } }
+            .map { answerText(it, allowListMarker = true) }
+            .mapNotNull(::readClaim)
+            .distinct()
+            .take(MAX_CHECKS)
+            .map(::check)
+            .toList()
+        if (explicit.isNotEmpty() || precedingQuestion == null) return explicit
+
+        val conciseReply = prose.singleOrNull()?.trim()?.takeIf { it.length <= MAX_EXPRESSION_LENGTH }
+            ?: return emptyList()
+        val question = precedingQuestion.trim().takeIf { it.length <= MAX_EXPRESSION_LENGTH }
+            ?: return emptyList()
+        return readQuestionAndAnswer(question, answerText(conciseReply))?.let { listOf(check(it)) }.orEmpty()
+    }
+
+    private fun readClaim(text: String): DriveLiteRequest? {
+        arithmeticClaim.matchEntire(text)?.let { return it.arithmeticRequest(it.groupValues[4]) }
+        conversionClaim.matchEntire(text)?.let {
+            val (_, value, from, claimed, to) = it.groupValues
+            return DriveLiteRequest.Conversion(value.numeric(), units.getValue(from), units.getValue(to), claimed.numeric())
+        }
+        comparisonClaim.matchEntire(text)?.let {
+            val claimed = booleans[it.groupValues[4].lowercase()] ?: true
+            return it.thresholdRequest(claimed)
+        }
+        return japaneseComparisonClaim.matchEntire(text)?.let {
+            it.japaneseThresholdRequest(it.groupValues[4].isEmpty())
+        }
+    }
+
+    private fun readQuestionAndAnswer(question: String, reply: String): DriveLiteRequest? {
+        val cleanQuestion = expressionText(question).replaceFirst(questionPrefix, "").trim()
+        val withoutQuestion = cleanQuestion.removeSuffix("?").trimEnd().replace(questionEnding, "").trim()
+        val expression = unwrapMath(
+            if (cleanQuestion.endsWith('?')) withoutQuestion.removeSuffix("=").trimEnd() else withoutQuestion,
+        )
+        arithmeticQuestion.matchEntire(expression)?.let {
+            if (numberAnswer.matches(reply)) return it.arithmeticRequest(reply)
+        }
+        conversionQuestion.matchEntire(expression)?.let {
+            val (_, value, from, requestedUnit) = it.groupValues
+            val to = units.getValue(requestedUnit)
+            val quantity = quantityAnswer.matchEntire(reply)
+            val claimed = when {
+                quantity != null && units[quantity.groupValues[2]] == to -> quantity.groupValues[1]
+                numberAnswer.matches(reply) -> reply
+                else -> return null
+            }
+            return DriveLiteRequest.Conversion(value.numeric(), units.getValue(from), to, claimed.numeric())
+        }
+        val claimed = booleans[reply.lowercase()] ?: return null
+        return comparisonQuestion.matchEntire(expression)?.thresholdRequest(claimed)
+            ?: japaneseComparisonQuestion.matchEntire(expression)?.japaneseThresholdRequest(claimed)
+    }
+
+    private fun MatchResult.arithmeticRequest(claimed: String): DriveLiteRequest.Arithmetic? {
+        val (_, left, operator, right) = groupValues
+        if (operator == "/" && ('/' in left || '/' in right)) {
+            val index = groups[2]!!.range.first - range.first
+            // More than one slash needs whitespace around the operator to disambiguate fractions.
+            if (!value[index - 1].isWhitespace() || !value[index + 1].isWhitespace()) return null
+        }
+        return DriveLiteRequest.Arithmetic(left.numeric(), operators.getValue(operator), right.numeric(), claimed.numeric())
+    }
+
+    private fun MatchResult.thresholdRequest(claimed: Boolean): DriveLiteRequest.Threshold {
+        val (_, value, operator, limit) = groupValues
+        return DriveLiteRequest.Threshold(value.numeric(), comparisons.getValue(operator), limit.numeric(), claimed)
+    }
+
+    private fun MatchResult.japaneseThresholdRequest(claimed: Boolean): DriveLiteRequest.Threshold {
+        val (_, value, limit, operator) = groupValues
+        return DriveLiteRequest.Threshold(value.numeric(), japaneseComparisons.getValue(operator), limit.numeric(), claimed)
+    }
+
+    private fun check(request: DriveLiteRequest) = DriveLiteChatCheck(request, DriveLiteVerifier.verify(request))
+
+    private fun answerText(text: String, allowListMarker: Boolean = false): String {
+        val plain = expressionText(text)
+        val statement = if (allowListMarker) plain.replaceFirst(listMarker, "") else plain
+        return unwrapMath(statement.trimEnd().removeSuffix("。").removeSuffix(".").trimEnd()
+            .replaceFirst(answerPrefix, "").replace(answerEnding, "").trim())
+    }
+
+    private fun expressionText(text: String): String {
+        val normalized = buildString(text.length) {
+            for (character in text) {
+                append(
+                    when (character) {
+                        in '\uFF01'..'\uFF5E' -> character - 0xFEE0
+                        '\u3000', '\u00A0', '\u202F' -> ' '
+                        '−' -> '-'
+                        else -> character
+                    },
+                )
+            }
+        }
+        return unwrapMath(normalized
+            .replace(emphasis) { it.groupValues[1] }
+            .replace(inlineCode) { it.groupValues[1] }
+            .replace(latexFraction) { it.groupValues[1] + "/" + it.groupValues[2] }
+            .replace(latexBox) { it.groupValues[1] }
+            .replace(latexUnit) { it.groupValues[1] }
+            .replace("\\times", "×").replace("\\cdot", "×").replace("\\div", "÷")
+            .replace("\\leq", "≤").replace("\\geq", "≥").replace("\\,", " ")
+            .trim())
+    }
+
+    private fun unwrapMath(text: String): String = text.removeSurrounding("\\(", "\\)")
+        .removeSurrounding("\\[", "\\]").removeSurrounding("$$").removeSurrounding("$").trim()
+
+    private fun String.numeric() = replace(",", "")
+
+    private fun alternatives(tokens: Set<String>) =
+        tokens.sortedByDescending(String::length).joinToString("|", transform = Regex::escape)
+}

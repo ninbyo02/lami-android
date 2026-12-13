@@ -26,4 +26,8 @@
     <string name="drive_lite_invalid_number">Enter a valid decimal or fraction.</string>
     <string name="drive_lite_division_by_zero">Division by zero is undefined.</string>
     <string name="drive_lite_incompatible_units">The units must measure the same quantity.</string>
+    <string name="drive_lite_chat_verified">Checked · %1$s</string>
+    <string name="drive_lite_chat_corrected">Correction · %1$s</string>
+    <string name="drive_lite_chat_unavailable">Could not verify · %1$s</string>
+    <string name="drive_lite_chat_predicate">%1$s is %2$s</string>
 </resources>

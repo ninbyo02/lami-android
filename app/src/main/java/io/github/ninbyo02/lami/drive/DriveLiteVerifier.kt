@@ -26,28 +26,29 @@ sealed interface DriveLiteRequest {
     ) : DriveLiteRequest
 }
 
-enum class DriveLiteOperator {
-    ADD,
-    SUBTRACT,
-    MULTIPLY,
-    DIVIDE,
+enum class DriveLiteOperator(internal val symbol: String) {
+    ADD("+"),
+    SUBTRACT("−"),
+    MULTIPLY("×"),
+    DIVIDE("÷"),
 }
 
 enum class DriveLiteUnit(
+    internal val symbol: String,
     internal val dimension: Dimension,
     internal val baseUnits: Long,
 ) {
-    MILLIMETER(Dimension.LENGTH, 1),
-    CENTIMETER(Dimension.LENGTH, 10),
-    METER(Dimension.LENGTH, 1_000),
-    KILOMETER(Dimension.LENGTH, 1_000_000),
-    MILLIGRAM(Dimension.MASS, 1),
-    GRAM(Dimension.MASS, 1_000),
-    KILOGRAM(Dimension.MASS, 1_000_000),
-    MILLISECOND(Dimension.TIME, 1),
-    SECOND(Dimension.TIME, 1_000),
-    MINUTE(Dimension.TIME, 60_000),
-    HOUR(Dimension.TIME, 3_600_000);
+    MILLIMETER("mm", Dimension.LENGTH, 1),
+    CENTIMETER("cm", Dimension.LENGTH, 10),
+    METER("m", Dimension.LENGTH, 1_000),
+    KILOMETER("km", Dimension.LENGTH, 1_000_000),
+    MILLIGRAM("mg", Dimension.MASS, 1),
+    GRAM("g", Dimension.MASS, 1_000),
+    KILOGRAM("kg", Dimension.MASS, 1_000_000),
+    MILLISECOND("ms", Dimension.TIME, 1),
+    SECOND("s", Dimension.TIME, 1_000),
+    MINUTE("min", Dimension.TIME, 60_000),
+    HOUR("h", Dimension.TIME, 3_600_000);
 
     internal enum class Dimension {
         LENGTH,
@@ -56,12 +57,12 @@ enum class DriveLiteUnit(
     }
 }
 
-enum class DriveLiteComparison {
-    LESS_THAN,
-    LESS_OR_EQUAL,
-    EQUAL,
-    GREATER_OR_EQUAL,
-    GREATER_THAN,
+enum class DriveLiteComparison(internal val symbol: String) {
+    LESS_THAN("<"),
+    LESS_OR_EQUAL("≤"),
+    EQUAL("="),
+    GREATER_OR_EQUAL("≥"),
+    GREATER_THAN(">"),
 }
 
 enum class DriveLiteFailure {

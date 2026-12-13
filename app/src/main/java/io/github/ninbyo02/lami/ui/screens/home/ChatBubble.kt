@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.text.PythonCodeSyntaxInspector
 import io.github.ninbyo02.lami.ui.text.PythonCodeWarning
@@ -713,6 +714,8 @@ fun PlainAssistantMessage(
     onCopyAllClick: (() -> Unit)? = null,
     inferenceStats: InferenceStats? = null,
     onInferenceStatsClick: (() -> Unit)? = null,
+    verifyNumbers: Boolean = false,
+    verificationQuestion: String? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
@@ -780,7 +783,17 @@ fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
-        if (!isStreaming) assistantGenerationLimitLabel(inferenceStats?.finishReason)?.let { label ->
+        val generationLimitLabel = assistantGenerationLimitLabel(inferenceStats?.finishReason)
+        if (verifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED && generationLimitLabel == null) {
+            val checks = remember(segments, verificationQuestion) {
+                DriveLiteChatVerifier.verify(
+                    prose = segments.filterIsInstance<Segment.Text>().map { it.text },
+                    precedingQuestion = verificationQuestion.takeIf { segments.size == 1 },
+                )
+            }
+            if (checks.isNotEmpty()) DriveLiteChatVerification(checks)
+        }
+        if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = label,
