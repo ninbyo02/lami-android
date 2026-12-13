@@ -136,6 +136,10 @@ class DriveLiteVerificationInstrumentedTest {
             compose.onNodeWithText("Generation cancelled").assertIsDisplayed()
             val cancelled = compose.activity.getString(R.string.drive_lite_chat_corrected, "1 + 2 = 3")
             compose.onNodeWithText(cancelled).assertDoesNotExist()
+
+            messages.performScrollToNode(hasText(latexCorrection))
+            compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mtable") }
+            compose.onNodeWithText(latexVerified).assertIsDisplayed()
         } finally {
             runBlocking {
                 val messages = database.messageDao()
@@ -149,7 +153,9 @@ class DriveLiteVerificationInstrumentedTest {
         val found = AtomicBoolean()
         val completed = CountDownLatch(1)
         compose.runOnUiThread {
-            val views = latexWebViews(compose.activity.window.decorView).toList()
+            val views = latexWebViews(compose.activity.window.decorView)
+                .filter { it.isShown && it.height > it.resources.displayMetrics.density }
+                .toList()
             var remaining = views.size
             if (remaining == 0) completed.countDown()
             for (view in views) {

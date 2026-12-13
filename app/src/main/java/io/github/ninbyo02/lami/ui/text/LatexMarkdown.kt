@@ -41,20 +41,20 @@ private val markdownCode = Regex("""(\x60+)[^\r\n]*?\1""")
 /** Supplies the whitespace CommonMark requires next to Japanese punctuation in bold prose. */
 internal fun normalizeJapaneseMarkdownEmphasis(text: String): String {
     if ("**" !in text) return text
-    val protected = findLatexMath(text).map { it.start until it.end } +
-        markdownCode.findAll(text).map { it.range }.toList()
+    val protected by lazy(LazyThreadSafetyMode.NONE) {
+        findLatexMath(text).map { it.start until it.end } + markdownCode.findAll(text).map { it.range }.toList()
+    }
     val boundaries = sortedSetOf<Int>()
     for (match in boldText.findAll(text)) {
-        if (protected.any { it.first <= match.range.last && match.range.first <= it.last }) continue
         val content = match.groupValues[1]
         val start = match.range.first
         val end = match.range.last + 1
-        if (content.first() in "「『（【［《〈" && text.getOrNull(start - 1)?.isJapaneseLetter() == true) {
-            boundaries += start
-        }
-        if (content.last() in "」』）】］》〉！？" && text.getOrNull(end)?.isJapaneseLetter() == true) {
-            boundaries += end
-        }
+        val needsStartSpace = content.first() in "「『（【［《〈" && text.getOrNull(start - 1)?.isJapaneseLetter() == true
+        val needsEndSpace = content.last() in "」』）】］》〉！？" && text.getOrNull(end)?.isJapaneseLetter() == true
+        if (!needsStartSpace && !needsEndSpace) continue
+        if (protected.any { it.first < end && start <= it.last }) continue
+        if (needsStartSpace) boundaries += start
+        if (needsEndSpace) boundaries += end
     }
     if (boundaries.isEmpty()) return text
     return buildString(text.length + boundaries.size) {

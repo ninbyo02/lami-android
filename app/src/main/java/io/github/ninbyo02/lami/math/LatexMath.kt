@@ -20,6 +20,7 @@ private val equationTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
 internal fun findLatexMath(text: String): List<LatexMath> = scanLatexMath(text).formulas
 
 internal fun scanLatexMath(text: String, holdIncomplete: Boolean = false): LatexScan {
+    if ('$' !in text && '\\' !in text) return LatexScan(emptyList())
     val formulas = mutableListOf<LatexMath>()
     var index = 0
     while (index < text.length && formulas.size < MAX_FORMULAS) {
