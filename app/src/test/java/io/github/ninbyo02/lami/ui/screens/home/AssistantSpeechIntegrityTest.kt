@@ -124,6 +124,12 @@ class AssistantSpeechIntegrityTest {
         verify(source, replay)
     }
 
+    @Test fun pendingListMarkerDoesNotExposeThenRetractANumericAnswer() {
+        val prefix = "積分結果は2\n"
+        assertEquals(prefix, assistantStreamingProse(prefix + "*", final = false))
+        assertEquals(prefix, assistantStreamingProse(prefix + "* ", final = false))
+    }
+
     private fun verify(source: String, expected: String) {
         for (short in listOf(false, true)) for (size in listOf(1, 2, 3, 7, 31, 32, source.length)) {
             var consumed = 0

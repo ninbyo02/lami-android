@@ -8,6 +8,7 @@ import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 
 private val fenceListMarker = Regex("^(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+")
+private val pendingListMarker = Regex("""(?:[-+*]|[0-9]{1,9}[.)]?)""")
 
 /** Complete semantic spans before measuring the cumulative speech cursor. */
 internal fun assistantStreamingSpeechText(text: String, final: Boolean): String {
@@ -61,8 +62,10 @@ internal fun assistantStreamingProse(
                 append(describe(body.substring(length)))
                 if (newline >= 0) append('\n')
             }
-        } else if (!complete && (body.isEmpty() || marker != null && length == body.length)) {
-            // A later token can complete an opening fence on this same line.
+        } else if (!complete && (body.isEmpty() || marker != null && length == body.length ||
+                pendingListMarker.matches(body))
+        ) {
+            // A later token can complete a fence or list marker on this line.
         } else {
             append(line)
             if (newline >= 0) append('\n')
