@@ -173,7 +173,7 @@ class DriveLiteVerificationInstrumentedTest {
     fun calculusUsesJapaneseReadingsForLiveSpeechAndReplay() {
         val reply = """
             計算します。
-            $$f'(x)=3x^2-2$$
+            $$ f'(x)=3x^2-2 $$
             $$\int_0^2 x^3\,dx=\frac{16}{4}$$
         """.trimIndent()
         val replay = sanitizeAssistantTextForTts(reply)
