@@ -181,6 +181,34 @@ class DriveLiteVerificationInstrumentedTest {
         assertTrue(latexDocumentMatches("performance.timeOrigin < $finishedAt"))
     }
 
+    @Test
+    fun reopensSavedMathWithTheSameRendererAndUpdatesItsContent() {
+        val message = mutableStateOf<String?>("保存済み\n\n$$\\frac{6}{2}=3$$")
+        val other = "別の回答\n\n$$\\sqrt{81}=9$$"
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    message.value?.let { PlainAssistantMessage(it) }
+                }
+            }
+        }
+        compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mfrac") }
+
+        repeat(2) {
+            compose.runOnUiThread { message.value = null }
+            compose.waitForIdle()
+            var reopenedAt = 0L
+            compose.runOnUiThread {
+                assertTrue(latexWebViews(compose.activity.window.decorView).none())
+                reopenedAt = System.currentTimeMillis()
+                message.value = other
+            }
+            compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .sqrt") }
+            assertTrue(latexDocumentMatches("performance.timeOrigin < $reopenedAt"))
+            assertFalse(hasRenderedMath(".math-block .katex .mfrac"))
+        }
+    }
+
     private fun hasRenderedMath(selector: String): Boolean =
         latexDocumentMatches("Boolean(document.querySelector('$selector'))")
 

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.util.LruCache
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnDetach
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -49,7 +52,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ceil
+
+private val latexProvider = lazy { runCatching { WebView.getWebViewClassLoader() } }
 
 @Composable
 internal fun PrepareLatexRenderer(text: String) {
@@ -59,13 +65,11 @@ internal fun PrepareLatexRenderer(text: String) {
     LaunchedEffect(context, owner) {
         if (preparedLatexViews[owner]?.view == null) {
             // Load the provider off the UI thread while the streamed text remains visible.
-            withContext(Dispatchers.IO) { runCatching { WebView.getWebViewClassLoader() } }
+            withContext(Dispatchers.IO) { latexProvider.value }
             withFrameNanos { }
         }
         if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
-        val slot = preparedLatexViews.getOrPut(owner) {
-            PreparedLatexView().also(owner.lifecycle::addObserver)
-        }
+        val slot = latexViewSlot(owner)
         val view = slot.view ?: LatexWebView(context).also { slot.view = it }
         snapshotFlow { latestText }.conflate().collect { streamedText ->
             val formulas = withContext(Dispatchers.Default) { findLatexMath(streamedText) }
@@ -82,6 +86,29 @@ internal fun PrepareLatexRenderer(text: String) {
 // Keep one spare renderer with the screen's lifecycle so either row can claim it.
 private val preparedLatexViews = mutableMapOf<LifecycleOwner, PreparedLatexView>()
 
+private fun latexViewSlot(owner: LifecycleOwner): PreparedLatexView =
+    preparedLatexViews.getOrPut(owner) { PreparedLatexView().also(owner.lifecycle::addObserver) }
+
+private fun recycleLatexView(owner: LifecycleOwner, view: LatexWebView) {
+    if (!view.park()) {
+        view.release()
+        return
+    }
+    view.doOnDetach {
+        view.context.mainExecutor.execute {
+            if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                preparedLatexViews[owner]?.view != null || !view.isUsable
+            ) {
+                view.release()
+            } else {
+                // AndroidView has released its holder, but the detached child can still have a parent.
+                (view.parent as? ViewGroup)?.removeView(view)
+                latexViewSlot(owner).view = view
+            }
+        }
+    }
+}
+
 private class PreparedLatexView : DefaultLifecycleObserver {
     var view: LatexWebView? = null
 
@@ -93,9 +120,13 @@ private class PreparedLatexView : DefaultLifecycleObserver {
         return null
     }
 
-    override fun onDestroy(owner: LifecycleOwner) {
+    override fun onStop(owner: LifecycleOwner) {
         view?.release()
         view = null
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        onStop(owner)
         preparedLatexViews.remove(owner)
     }
 }
@@ -108,6 +139,13 @@ internal fun LatexMarkdownText(
     fallback: @Composable () -> Unit,
 ) {
     val owner = LocalLifecycleOwner.current
+    var providerReady by remember { mutableStateOf(latexProvider.isInitialized()) }
+    LaunchedEffect(Unit) {
+        if (!providerReady) {
+            withContext(Dispatchers.IO) { latexProvider.value }
+            providerReady = true
+        }
+    }
     val source = remember(text, formulas) { LatexSource(text, formulas) }
     var markdown by remember(source) { mutableStateOf(latexMarkdownCache.get(source)) }
     LaunchedEffect(source) {
@@ -124,12 +162,14 @@ internal fun LatexMarkdownText(
     val content = markdown?.let { LatexPage(it, palette.onSurface.toArgb(), palette.primary.toArgb(), fontSize) }
     var height by remember(source, content) { mutableIntStateOf(0) }
     var failed by remember(text) { mutableStateOf(false) }
+    var mounted by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         if (height == 0 || failed) fallback()
-        if (!failed) {
+        if (!failed && providerReady && (mounted || content != null || preparedLatexViews[owner]?.view != null)) {
+            SideEffect { mounted = true }
             val viewport = if (height == 0) Modifier.matchParentSize() else Modifier.fillMaxWidth().height(height.dp)
             AndroidView(
-                factory = { context -> preparedLatexViews[owner]?.take(context) ?: LatexWebView(context) },
+                factory = { context -> preparedLatexViews[owner]?.take(context) ?: LatexWebView(context, content) },
                 modifier = viewport
                     .alpha(if (height == 0) 0f else 1f)
                     .testTag("chat_latex"),
@@ -144,7 +184,7 @@ internal fun LatexMarkdownText(
                     view.show(content)
                 },
                 onReset = LatexWebView::reset,
-                onRelease = LatexWebView::release,
+                onRelease = { view -> recycleLatexView(owner, view) },
             )
         }
     }
@@ -168,14 +208,17 @@ private val latexAssetCache = object : LruCache<String, ByteArray>(768 * 1024) {
     override fun sizeOf(key: String, value: ByteArray): Int = value.size
 }
 
-private class LatexWebView(context: Context) : WebView(context) {
+private class LatexWebView(context: Context, firstPage: LatexPage? = null) : WebView(context) {
     var onHeight: ((Int) -> Unit)? = null
     var onFailure: (() -> Unit)? = null
     val isUsable: Boolean get() = !unavailable
-    private var page = 0
+    private var page = if (firstPage == null) 0 else 1
     private var shellReady = false
     private var unavailable = false
-    private var content: LatexPage? = null
+    private var content = firstPage
+    private val initialDocument = AtomicReference(firstPage)
+    private var hasMeasuredPage = false
+    private var parked = false
     private val preparedFormulas = mutableSetOf<Pair<String, Boolean>>()
     private var pendingPreparation: JSONArray? = null
     private var preparationStarted = false
@@ -197,7 +240,8 @@ private class LatexWebView(context: Context) : WebView(context) {
                 val url = request.url
                 if (url.scheme != "https" || url.host != MATH_HOST) return missingAsset()
                 if (request.isForMainFrame && url.path != MATH_PATH) return missingAsset()
-                return localAsset(url.path.orEmpty().removePrefix("/"))
+                val firstContent = if (request.isForMainFrame) initialDocument.getAndSet(null) else null
+                return localAsset(url.path.orEmpty().removePrefix("/"), firstContent)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -227,7 +271,7 @@ private class LatexWebView(context: Context) : WebView(context) {
     }
 
     fun prepareFormulas(formulas: List<LatexMath>) {
-        if (unavailable || content != null) return
+        if (unavailable || (content != null && !parked)) return
         val batch = pendingPreparation ?: JSONArray()
         for (formula in formulas) {
             if (preparedFormulas.size >= 32) break
@@ -244,7 +288,16 @@ private class LatexWebView(context: Context) : WebView(context) {
             onFailure?.invoke()
             return
         }
-        if (content == next) return
+        if (content == next) {
+            if (parked && next != null) {
+                parked = false
+                evaluateJavascript("window.resumeLamiMath($page)", null)
+            }
+            return
+        }
+        if (next == null && parked) return
+        parked = false
+        hasMeasuredPage = false
         content = next
         page++
         if (next != null) pendingPreparation = null
@@ -255,8 +308,21 @@ private class LatexWebView(context: Context) : WebView(context) {
         onHeight = null
         onFailure = null
         content = null
+        parked = false
+        hasMeasuredPage = false
         page++
         scrollTo(0, 0)
+    }
+
+    fun park(): Boolean {
+        if (unavailable || !shellReady || !hasMeasuredPage || content == null) return false
+        onHeight = null
+        onFailure = null
+        parked = true
+        page++
+        preparedFormulas.clear()
+        scrollTo(0, 0)
+        return true
     }
 
     fun release() {
@@ -288,7 +354,7 @@ private class LatexWebView(context: Context) : WebView(context) {
         onFailure?.invoke()
     }
 
-    private fun localAsset(name: String): WebResourceResponse {
+    private fun localAsset(name: String, firstContent: LatexPage?): WebResourceResponse {
         val mime = when {
             name == "index.html" -> "text/html"
             name == "render.js" || name == "katex/katex.min.js" -> "text/javascript"
@@ -300,7 +366,11 @@ private class LatexWebView(context: Context) : WebView(context) {
             val encoding = if (mime.startsWith("text/")) "UTF-8" else null
             val bytes = latexAssetCache.get(name) ?: context.assets.open("chat_math/$name").use { it.readBytes() }
                 .also { latexAssetCache.put(name, it) }
-            WebResourceResponse(mime, encoding, ByteArrayInputStream(bytes))
+            val body = if (firstContent == null) bytes else {
+                val initial = """<template id="lami-first-page" data-color="${firstContent.color.cssColor()}" data-link="${firstContent.link.cssColor()}" data-size="${firstContent.fontSize}">${firstContent.markdown}</template>"""
+                bytes.toString(Charsets.UTF_8).replace("<!-- lami-first-page -->", initial).toByteArray(Charsets.UTF_8)
+            }
+            WebResourceResponse(mime, encoding, ByteArrayInputStream(body))
         } catch (_: IOException) {
             missingAsset()
         }
@@ -308,12 +378,12 @@ private class LatexWebView(context: Context) : WebView(context) {
 
     private inner class HeightReporter {
         @JavascriptInterface
-        fun ready() {
+        fun ready(rendered: Int) {
             context.mainExecutor.execute {
                 if (!unavailable) {
                     shellReady = true
                     val next = content
-                    if (next == null) preparePendingFormulas() else render(next)
+                    if (next == null) preparePendingFormulas() else if (page != rendered) render(next)
                 }
             }
         }
@@ -322,7 +392,10 @@ private class LatexWebView(context: Context) : WebView(context) {
         fun resize(document: Int, height: Double) {
             if (!height.isFinite()) return
             post {
-                if (!unavailable && page == document) onHeight?.invoke(ceil(height).toInt().coerceIn(1, 12_000))
+                if (!unavailable && page == document) {
+                    hasMeasuredPage = true
+                    onHeight?.invoke(ceil(height).toInt().coerceIn(1, 12_000))
+                }
             }
         }
     }

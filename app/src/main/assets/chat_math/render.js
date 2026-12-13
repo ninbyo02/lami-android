@@ -101,15 +101,18 @@ function scheduleLayout() {
     });
 }
 
-function replaceMarkdown(markdown) {
-    const template = document.createElement("template");
-    template.innerHTML = markdown;
+function replaceMarkdown(markdown, fragment) {
+    if (!fragment) {
+        const template = document.createElement("template");
+        template.innerHTML = markdown;
+        fragment = template.content;
+    }
     displayBlocks = [];
-    for (const block of template.content.querySelectorAll("[data-tex]")) {
+    for (const block of fragment.querySelectorAll("[data-tex]")) {
         const math = typeset(block);
         if (math) displayBlocks.push({ block, math });
     }
-    message.replaceChildren(template.content);
+    message.replaceChildren(fragment);
     renderedMarkdown = markdown;
     measuredWidth = 0;
 }
@@ -134,7 +137,7 @@ window.prepareLamiMath = (batch) => {
     }
 };
 
-window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
+window.renderLamiMath = ([revision, markdown, color, link, fontSize], initialFragment) => {
     page = revision;
     reportedHeight = 0;
     if (fontSize !== renderedFontSize) {
@@ -144,15 +147,28 @@ window.renderLamiMath = ([revision, markdown, color, link, fontSize]) => {
     }
     document.body.style.color = color;
     document.body.style.setProperty("--link", link);
-    if (markdown !== renderedMarkdown) {
-        replaceMarkdown(markdown);
+    if (initialFragment || markdown !== renderedMarkdown) {
+        replaceMarkdown(markdown, initialFragment);
     } else {
-        window.getSelection()?.removeAllRanges();
-        for (const { block } of displayBlocks) block.scrollLeft = 0;
+        resetInteractions();
     }
     preparedFragments.clear();
     preparedCharacters = 0;
     if (preparationStarted && revision === 1 && document.fonts.status === "loaded") measureLayout();
+    scheduleLayout();
+};
+
+function resetInteractions() {
+    window.getSelection()?.removeAllRanges();
+    for (const { block } of displayBlocks) block.scrollLeft = 0;
+}
+
+window.resumeLamiMath = (revision) => {
+    page = revision;
+    reportedHeight = 0;
+    resetInteractions();
+    preparedFragments.clear();
+    preparedCharacters = 0;
     scheduleLayout();
 };
 
@@ -161,4 +177,10 @@ document.fonts.addEventListener("loadingdone", () => {
     measuredWidth = 0;
     scheduleLayout();
 });
-window.LamiMath.ready();
+const initial = document.getElementById("lami-first-page");
+if (initial) {
+    const { color, link, size } = initial.dataset;
+    window.renderLamiMath([1, null, color, link, Number(size)], initial.content);
+    initial.remove();
+}
+window.LamiMath.ready(page);
