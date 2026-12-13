@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -303,8 +304,12 @@ class LamiChatReplySpeechInstrumentedTest {
                     .put("tracks", tracks.get()).put("underruns", underruns).put("samples", samples)
                     .put("pcm16_sha256", hash).put("reference_samples", referenceSamples).put("reference_pcm16_sha256", referenceHash)
                 instrumentation.sendStatus(0, Bundle().apply { putString(reportKey, report.toString()) })
-                assertEquals("The reply must play both portions in order and in full", referenceSamples, samples)
-                assertEquals("PCM must match standalone synthesis of the same ordered phrases", referenceHash, hash)
+                if (modelId.usesShortChatPhrases()) {
+                    assertTtsReplyWithShortenedTail(mergeTtsSweepPcm(referencePcm), mergeTtsSweepPcm(playedPcm))
+                } else {
+                    assertEquals("The reply must play both portions in order and in full", referenceSamples, samples)
+                    assertEquals("PCM must match standalone synthesis of the same ordered phrases", referenceHash, hash)
+                }
             }
         } finally {
             withContext(NonCancellable) {
@@ -326,4 +331,13 @@ class LamiChatReplySpeechInstrumentedTest {
         const val FIRST = "こんにちは。"
         const val CONTINUATION = "ラミィがお手伝いします。"
     }
+}
+
+/** Compare standalone synthesis with the PCM sent to playback, including every internal pause. */
+internal fun assertTtsReplyWithShortenedTail(reference: FloatArray, actual: FloatArray) {
+    val lastSignal = reference.indexOfLast { abs(it) >= 0.0005f }
+    check(lastSignal >= 0) { "Test reply must contain speech" }
+    val expectedFrames = minOf(reference.size, lastSignal + 1 + LamiPcmContract.SAMPLE_RATE / 10)
+    assertEquals("Keep at most 100 ms of quiet PCM at the end", expectedFrames, actual.size)
+    assertTrue("All retained PCM must match standalone synthesis", actual.contentEquals(reference.copyOf(expectedFrames)))
 }

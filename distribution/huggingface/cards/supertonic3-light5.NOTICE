@@ -1,0 +1,11 @@
+LAMI Supertonic 3 Light5 derivative candidate
+
+Base model: Supertone/supertonic-3, copyright Supertone Inc.
+Converted model repository: csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+Converted source revision: cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4
+
+LAMI modification: learned sid0 speaker style in voice.bin; selected 2026-11-24.
+The four ONNX graphs were not updated by the LAMI speaker-style training.
+The generated manifest replaces development machine paths with portable provenance.
+Use restrictions in the accompanying Open RAIL-M LICENSE apply to this derivative.
+The conversion repository's MIT notice is retained under licenses/.

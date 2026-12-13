@@ -10,6 +10,22 @@ import org.json.JSONObject
 class RemoTransmitter(context: Context) {
     private val diagnostics = RemoDiagnostics(context)
 
+    internal fun prepareForSend(endpoint: String, checkActive: () -> Unit) {
+        val client = RemoLocalClient(endpoint.removeSuffix("/messages"))
+        val previous = lastAccepted
+        if (previous?.endpoint == client.endpoint &&
+            System.nanoTime() - previous.timeNs in 0 until RECENT_SEND_NS) return
+        try {
+            client.confirmSendConnection()
+        } catch (error: RemoException) {
+            // Only the read-only connection check may be repeated. The physical POST is one-shot.
+            if (Thread.currentThread().isInterrupted ||
+                (error.kind != RemoErrorKind.TIMEOUT && error.kind != RemoErrorKind.CONNECTION)) throw error
+            checkActive()
+            client.confirmSendConnection()
+        }
+    }
+
     fun send(endpoint: String, signal: RemoSignal, additionalQuietUs: Int = 0) {
         require(additionalQuietUs >= 0)
         val started = System.nanoTime()
@@ -32,8 +48,10 @@ class RemoTransmitter(context: Context) {
         runCatching { diagnostics.recordSendAttempt(record) }
         try {
             client.send(signal, additionalQuietUs, trace)
+            lastAccepted = AcceptedSend(client.endpoint, System.nanoTime())
             record.put("outcome", "http_accepted")
         } catch (error: Exception) {
+            lastAccepted = null
             record.put("outcome", "failed_or_unconfirmed")
                 .put("error_kind", (error as? RemoException)?.kind?.name ?: "UNEXPECTED")
                 .put("error_class", error.javaClass.name)
@@ -66,5 +84,12 @@ class RemoTransmitter(context: Context) {
             }
             runCatching { diagnostics.recordSendAttempt(record, completed = true) }
         }
+    }
+
+    private data class AcceptedSend(val endpoint: String, val timeNs: Long)
+
+    private companion object {
+        val RECENT_SEND_NS = TimeUnit.SECONDS.toNanos(30)
+        @Volatile var lastAccepted: AcceptedSend? = null
     }
 }

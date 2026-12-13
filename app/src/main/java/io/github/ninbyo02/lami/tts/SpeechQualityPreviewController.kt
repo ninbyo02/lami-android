@@ -2,6 +2,15 @@ package io.github.ninbyo02.lami.tts
 
 import android.content.Context
 import androidx.annotation.MainThread
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -32,6 +41,8 @@ internal class SpeechQualityPreviewController(
     private val appContext = context.applicationContext
     private val mutableState = MutableStateFlow(SpeechQualityPreviewState())
     val state = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var recordedJob: Job? = null
     private var snapshot = SpeechQualitySnapshot.EMPTY
     private var engine: LamiChatModelVoiceEngine? = null
     private var closed = false
@@ -88,19 +99,50 @@ internal class SpeechQualityPreviewController(
         return true
     }
 
+    /** Play the retained PCM itself. An expired recording is never silently re-synthesized. */
+    fun playRecorded(task: SpeechQualityTask, store: SpeechQualityStore): Boolean {
+        if (closed || state.value.busy || task.pcm == null) return false
+        val request = ++revision
+        mutableState.value = SpeechQualityPreviewState(busy = true, source = task.originalSource ?: task.source)
+        recordedJob = scope.launch {
+            val priority = SpeechQualityRuntime.prioritize()
+            try {
+                val samples = withContext(Dispatchers.IO) { SpeechQualityAudio.read(store.audioDirectory.resolve(task.pcm)) }
+                coroutineScope {
+                    val channel = Channel<FloatArray>(2)
+                    val started = CompletableDeferred<Long>()
+                    started.invokeOnCompletion { failure -> if (failure == null && request == revision && !closed)
+                        mutableState.update { it.copy(audioStarted = true) } }
+                    val feed = launch {
+                        try { for (at in samples.indices step 4_800) channel.send(samples.copyOfRange(at, minOf(at + 4_800, samples.size))) }
+                        finally { channel.close() }
+                    }
+                    try { playPcm(channel, started) }
+                    finally { feed.cancelAndJoin(); channel.cancel() }
+                }
+                if (request == revision && !closed) mutableState.update { it.copy(busy = false, completed = true) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (request == revision && !closed) mutableState.update {
+                it.copy(busy = false, error = "記録した音声を再生できませんでした。保存期限や音声の削除を確認してください。")
+            } } finally { priority?.close() }
+        }
+        return true
+    }
+
     fun stop() {
         revision++
+        recordedJob?.cancel(); recordedJob = null
         engine?.stop()
         mutableState.update { it.copy(busy = false, completed = false, stopped = true) }
     }
 
     override fun close() {
-        closed = true; revision++
+        closed = true; revision++; scope.cancel()
         engine?.shutdown(); engine = null
     }
 
     suspend fun closeAndAwait() {
-        closed = true; revision++
+        closed = true; revision++; recordedJob?.cancelAndJoin(); scope.cancel()
         engine?.shutdownAndAwait(); engine = null
     }
 

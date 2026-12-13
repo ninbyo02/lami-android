@@ -39,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -48,6 +49,20 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 internal enum class InlineRemoteControlPhase { WORKING, QUESTION, COMPLETED, CANCELLED, UNKNOWN, FAILED, INTERRUPTED }
+
+internal data class RemoteControlCardTarget(
+    val deviceId: String,
+    val deviceName: String,
+    val operationLabel: String,
+    val source: InfraredTransmitSource? = null,
+) {
+    val label: String get() = "$deviceName・$operationLabel"
+    val sourceLabel: String? get() = when (source) {
+        InfraredTransmitSource.PHONE -> "スマホの赤外線"
+        InfraredTransmitSource.NATURE_REMO -> "Nature Remo"
+        null -> null
+    }
+}
 
 internal enum class InlineRemoteControlRemoReceipt(
     val applianceDetail: String,
@@ -86,6 +101,7 @@ internal data class InlineRemoteControlCardMetadata(
     val timer: Boolean = false,
     val chatTimerId: String? = null,
     val lightingCancellation: Boolean = false,
+    val target: RemoteControlCardTarget? = null,
 ) {
     val readoutLabel: String? get() = if (currentLocation) "現在地" else roomSensorLabel
     val roomSensorLabel: String? get() = when {
@@ -102,10 +118,10 @@ internal const val INLINE_ALARM_PERMISSION_STATUS = "アラームの許可が必
 private const val LEGACY_REMO_ACCEPTED_STATUS = "Nature Remoが受理（家電は未確認）"
 private const val LEGACY_SIGNAL_SENT_STATUS = "送信処理済み（受信未確認）"
 private val REMOTE_CONTROL_METADATA_KEYS = setOf("kind", "phase", "status", "writeAttempted", "emitted")
-private val REMOTE_CONTROL_OPTIONAL_METADATA_KEYS = setOf("remoReceipt", "cloudOperationLabel", "scheduledLightingOffId", "roomTemperature", "roomHumidity", "currentLocation", "timer", "chatTimerId", "lightingCancellation")
+private val REMOTE_CONTROL_OPTIONAL_METADATA_KEYS = setOf("remoReceipt", "cloudOperationLabel", "scheduledLightingOffId", "roomTemperature", "roomHumidity", "currentLocation", "timer", "chatTimerId", "lightingCancellation", "target")
 private val SCHEDULE_ID = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
-/** No request/device/action identifiers, prompts, raw signals, transcripts or credentials persist here. */
+/** The optional local device ID opens its remote screen. It cannot replay an operation. */
 internal fun inlineRemoteControlSourceSummary(metadata: InlineRemoteControlCardMetadata): String {
     require(metadata.status.isNotBlank() && metadata.status.length <= 100)
     return INLINE_REMOTE_CONTROL_SOURCE_PREFIX + JSONObject().put("kind", "remote_control")
@@ -121,6 +137,10 @@ internal fun inlineRemoteControlSourceSummary(metadata: InlineRemoteControlCardM
             if (metadata.timer) put("timer", true)
             metadata.chatTimerId?.let { put("chatTimerId", it) }
             if (metadata.lightingCancellation) put("lightingCancellation", true)
+            metadata.target?.let { target ->
+                put("target", JSONObject().put("id", target.deviceId).put("name", target.deviceName.take(100))
+                    .put("operation", target.operationLabel.take(100)).put("source", target.source?.name))
+            }
         }.toString()
 }
 
@@ -184,7 +204,16 @@ internal fun parseInlineRemoteControlCardMetadata(source: String?): InlineRemote
             !writeAttempted && !emitted && receipt == null && chatTimerId == null && (timer || scheduledLightingOffId != null))
         true
     } else false
-    InlineRemoteControlCardMetadata(phase, status, writeAttempted, emitted, receipt, cloudOperationLabel, scheduledLightingOffId, roomTemperature, roomHumidity, currentLocation, timer, chatTimerId, lightingCancellation)
+    val target = if (value.has("target")) {
+        val targetJson = value.getJSONObject("target")
+        require(targetJson.keys().asSequence().all { it in setOf("id", "name", "operation", "source") })
+        val deviceId = (targetJson.get("id") as String).also { require(it.isNotBlank() && it.length <= 200 && it.none(Char::isISOControl)) }
+        val name = (targetJson.get("name") as String).also { require(it.isNotBlank() && it.length <= 100) }
+        val operation = (targetJson.get("operation") as String).also { require(it.isNotBlank() && it.length <= 100) }
+        val source = targetJson.optString("source").takeIf { it.isNotBlank() }?.let(InfraredTransmitSource::valueOf)
+        RemoteControlCardTarget(deviceId, name, operation, source)
+    } else null
+    InlineRemoteControlCardMetadata(phase, status, writeAttempted, emitted, receipt, cloudOperationLabel, scheduledLightingOffId, roomTemperature, roomHumidity, currentLocation, timer, chatTimerId, lightingCancellation, target)
 } catch (_: Exception) { null }
 
 internal data class InlineRemoteControlCardPresentation(
@@ -278,6 +307,7 @@ internal fun InlineRemoteControlCard(
         return
     }
     val presentation = inlineRemoteControlCardPresentation(message, state)
+    val target = presentation.metadata.target
     if (presentation.metadata.timer) {
         Box(modifier.testTag("inline-remote-control-card")) { ChatTimerCard(presentation, chatTimers) }
         return
@@ -313,6 +343,7 @@ internal fun InlineRemoteControlCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("inline-remote-control-detail-text"),
             )
+            target?.let { RemoteControlOpenButton(it) }
         }
         return
     }
@@ -321,6 +352,12 @@ internal fun InlineRemoteControlCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (presentation.metadata.currentLocation) "Androidの現在地" else presentation.metadata.roomSensorLabel?.let { "Nature Remoの${it}" } ?: "家電操作",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            target?.let {
+                Text(it.label, style = MaterialTheme.typography.titleMedium)
+                it.sourceLabel?.let { source ->
+                    Text(source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (presentation.showProgress) CircularProgressIndicator(Modifier.size(18.dp).testTag("inline-remote-control-progress"), strokeWidth = 2.dp)
                 Text(presentation.metadata.status, style = MaterialTheme.typography.titleMedium,
@@ -345,8 +382,21 @@ internal fun InlineRemoteControlCard(
             }
             if (presentation.canCancel) TextButton(onClick = onCancel,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("inline-remote-control-cancel")) { Text("中止") }
+            if (!presentation.showProgress) target?.let { RemoteControlOpenButton(it) }
         }
     }
+}
+
+@Composable
+internal fun RemoteControlOpenButton(target: RemoteControlCardTarget, beforeOpen: () -> Unit = {}) {
+    val context = LocalContext.current
+    TextButton(
+        onClick = {
+            beforeOpen()
+            context.startActivity(LamiInfraredRemotesActivity.operationIntent(context, deviceId = target.deviceId))
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("open-result-remote"),
+    ) { Text("${target.deviceName}のリモコンを開く") }
 }
 
 internal fun formatScheduledLightingOffTime(epochMs: Long): String = DateFormat.format("M/d HH:mm", epochMs).toString()

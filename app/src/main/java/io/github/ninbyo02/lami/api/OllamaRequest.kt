@@ -27,6 +27,8 @@ data class OllamaRequest(
     val messages: List<OllamaChatMessage>,
     val stream: Boolean = false,
     val options: OllamaOptions? = null,
+    @SerializedName("keep_alive")
+    val keepAlive: String? = null,
 )
 
 data class OllamaResponse(

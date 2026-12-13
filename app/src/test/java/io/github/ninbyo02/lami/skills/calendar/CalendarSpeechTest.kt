@@ -33,6 +33,40 @@ class CalendarSpeechTest {
         assertTrue(normalized, normalized.contains("くじさんじゅっぷん"))
     }
 
+    @Test fun weeklySpeechAnnouncesTheDateOnceBeforeEachDaysAppointments() {
+        val appointments = listOf(
+            appointment("診察", "2026-12-16T00:00:00Z", "2026-12-16T01:00:00Z"),
+            appointment("会議", "2026-12-16T05:00:00Z", "2026-12-16T06:00:00Z"),
+            appointment("買い物", "2026-12-17T02:00:00Z", "2026-12-17T03:00:00Z"),
+        )
+        val speech = calendarAgendaSpeech(CalendarAgenda(week, 1, appointments))
+        assertTrue(speech, speech.endsWith(
+            "12月16日、9時から10時まで、診察。 14時から15時まで、会議。 12月17日、11時から12時まで、買い物。",
+        ))
+    }
+
+    @Test fun allDayEventsAndTimedEventsAreGroupedByTheirCalendarDates() {
+        val appointments = listOf(
+            appointment("通院", "2026-12-16T18:00:00Z", "2026-12-16T19:00:00Z"),
+            appointment("休暇", "2026-12-17T00:00:00Z", "2026-12-18T00:00:00Z").copy(allDay = true),
+            appointment("送迎", "2026-12-17T02:00:00Z", "2026-12-17T03:00:00Z"),
+            appointment("散歩", "2026-12-17T18:00:00Z", "2026-12-17T19:00:00Z"),
+        )
+        val speech = calendarAgendaSpeech(CalendarAgenda(week.copy(zone = ZoneId.of("America/Los_Angeles")), 1, appointments))
+        assertTrue(speech, speech.endsWith(
+            "12月16日、10時から11時まで、通院。 18時から19時まで、送迎。 12月17日、終日、休暇。 10時から11時まで、散歩。",
+        ))
+    }
+
+    @Test fun anOvernightAppointmentStillAnnouncesItsEndDateAfterAnotherAppointment() {
+        val appointments = listOf(
+            appointment("診察", "2026-12-16T00:00:00Z", "2026-12-16T01:00:00Z"),
+            appointment("夜の作業", "2026-12-16T14:00:00Z", "2026-12-16T16:00:00Z"),
+        )
+        val speech = calendarAgendaSpeech(CalendarAgenda(week, 1, appointments))
+        assertTrue(speech, speech.endsWith("12月16日、9時から10時まで、診察。 23時から12月17日1時まで、夜の作業。"))
+    }
+
     @Test fun allDayAndOvernightSpeechDoNotLoseTheirDateBoundaries() {
         val allDay = entry.copy(title = "終日の予定", beginMillis = millis("2026-12-19T00:00:00Z"), endMillis = millis("2026-12-20T00:00:00Z"), allDay = true)
         val overnight = entry.copy(title = "夜の作業", beginMillis = millis("2026-12-18T14:00:00Z"), endMillis = millis("2026-12-18T16:00:00Z"))
@@ -65,6 +99,11 @@ class CalendarSpeechTest {
         assertTrue(calendarSavedSpeech(receipt).contains("9時30分から10時30分まで、診察。"))
         assertTrue(calendarSavedSpeech(receipt.copy(alreadyExists = true)).startsWith("同じ予定が既に登録されています。"))
     }
+
+    private val week = CalendarQuery(LocalDate.parse("2026-12-14"), LocalDate.parse("2026-12-21"), query.zone)
+
+    private fun appointment(title: String, start: String, end: String) =
+        entry.copy(title = title, beginMillis = millis(start), endMillis = millis(end), location = "", description = "")
 
     private fun millis(value: String) = Instant.parse(value).toEpochMilli()
 }

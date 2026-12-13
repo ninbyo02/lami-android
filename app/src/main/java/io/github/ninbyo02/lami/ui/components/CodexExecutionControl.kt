@@ -27,8 +27,8 @@ internal fun CodexExecutionControl(
             Text("CodexでPC作業", style = MaterialTheme.typography.titleSmall)
             Text(
                 when {
-                    !supported -> "Strata・Lemonade・Ollamaで使用できます"
-                    !settings.isConfigured -> "設定でCodexのPC接続先を登録してください"
+                    !supported -> "Strata・Lemonade・Ollama・OpenAI互換で使用できます"
+                    !settings.isConfigured -> "「サーバー設定」の「PCの編集」でCodexのPC接続を設定してください"
                     else -> "選択中のモデルでファイル編集・コマンド実行"
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -37,7 +37,7 @@ internal fun CodexExecutionControl(
         }
         Switch(
             checked = settings.enabled && supported,
-            enabled = supported && settings.isConfigured && !busy,
+            enabled = supported && (settings.isConfigured || settings.enabled) && !busy,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag("codexExecutionToggle"),
         )

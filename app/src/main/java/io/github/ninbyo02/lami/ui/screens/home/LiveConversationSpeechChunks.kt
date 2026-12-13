@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.tts.SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS
+import io.github.ninbyo02.lami.tts.LivePcmSentencePauses
 import io.github.ninbyo02.lami.tts.QWEN_STREAMING_EARLY_SENTENCE_LIMIT
 import io.github.ninbyo02.lami.tts.QwenRealtimePhrasePolicy
 
@@ -17,6 +18,9 @@ internal class LiveConversationSpeechChunks(
     private var consumedPrefix = ""
     private var finished = false
     private var earlySentences = 0
+    val sentenceProgress = LivePcmSentencePauses()
+    private val delivered = mutableListOf<String>()
+    val deliveredParts: List<String> get() = delivered
     val hasQueuedSpeech: Boolean get() = earlySentences > 0
 
     fun onPartial(fullText: String, speak: (String) -> Unit) {
@@ -45,7 +49,7 @@ internal class LiveConversationSpeechChunks(
             if (speech.isNotBlank()) {
                 consumedPrefix = text.substring(0, offset)
                 earlySentences++
-                speak(speech)
+                deliver(speech, speak)
                 if (finished || earlySentences == maxEarlySentences) return
             }
         }
@@ -61,16 +65,21 @@ internal class LiveConversationSpeechChunks(
         val text = fullText.trimStart()
         if (!hasQueuedSpeech || text.startsWith(consumedPrefix)) {
             val suffix = if (hasQueuedSpeech) text.substring(consumedPrefix.length) else text
-            sanitizeAssistantTextForTts(suffix).takeIf(String::isNotBlank)?.let(speak)
+            sanitizeAssistantTextForTts(suffix).takeIf(String::isNotBlank)?.let { deliver(it, speak) }
             return
         }
         val normalized = sanitizeAssistantTextForTts(text)
         val normalizedPrefix = sanitizeAssistantTextForTts(consumedPrefix)
         if (normalized.startsWith(normalizedPrefix)) {
-            normalized.substring(normalizedPrefix.length).trim().takeIf(String::isNotBlank)?.let(speak)
+            normalized.substring(normalizedPrefix.length).trim().takeIf(String::isNotBlank)?.let { deliver(it, speak) }
         } else {
             onRevisedPrefix()
         }
+    }
+
+    private fun deliver(text: String, speak: (String) -> Unit) {
+        delivered += text
+        speak(text)
     }
 
     private companion object {

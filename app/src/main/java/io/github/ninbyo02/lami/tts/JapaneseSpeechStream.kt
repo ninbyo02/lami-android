@@ -1,7 +1,7 @@
 package io.github.ninbyo02.lami.tts
 
 /** Runs on the TTS worker. Transport fragments are not necessarily complete Japanese words. */
-internal class JapaneseSpeechStream {
+internal class JapaneseSpeechStream(private val protectMorphology: Boolean = true) {
     private var pending = ""
     private val learned = SpeechQualityCapture.current()?.snapshot ?: SpeechQualityRuntime.currentSnapshot
 
@@ -9,17 +9,26 @@ internal class JapaneseSpeechStream {
         val joined = pending + text
         pending = ""
         if (joined.isEmpty()) return emptyList()
-        val dateStart = SpeechJapaneseDateTime.pendingStart(joined)
-        if (final || joined.last().isWhitespace() || joined.last() in "。.!！?？、，,;；（()）「」『』【】［］[]" ||
-            joined.last() in ":：" && dateStart == null) return listOf(joined)
-        var start = listOfNotNull(dateStart, LamiUniDicPronunciation.pendingStreamWordStart(joined), learned.pendingStart(joined))
-            .minOrNull() ?: return listOf(joined)
+        val dateStart = if (protectMorphology) SpeechJapaneseDateTime.pendingStart(joined) else null
+        val nameStart = LamiPostalPronunciation.pendingNameCueStart(joined)
+        if (final || nameStart == null && (joined.last() in "\r\n。.!！?？、，,;；（()）「」『』【】［］[]" ||
+            joined.last() in ":：" && dateStart == null)) return listOf(joined)
+        val placeNames = LamiPostalPronunciation.scanIfPrepared(joined, keepPending = true)
+        val contextual = LamiContextualPronunciation.scan(joined, keepPending = true)
+        val learnedStart = if (protectMorphology) learned.pendingStart(joined) else null
+        if (joined.last().isWhitespace() && placeNames.pendingStart == null && nameStart == null &&
+            contextual.pendingStart == null && learnedStart == null)
+            return listOf(joined)
+        val wordStart = if (protectMorphology) LamiUniDicPronunciation.pendingStreamWordStart(joined) else null
+        var start = listOfNotNull(dateStart, wordStart, learnedStart, nameStart, placeNames.pendingStart, contextual.pendingStart).minOrNull()
+            ?: return listOf(joined)
         // Numeric dates have already expanded to kana on this worker. Morphology can
         // retain only ゅうにじ while releasing にじ from the same 22時. Retain the
         // whole spoken counter (and month/day pair), including overlapping ranges.
-        val counters = SpeechJapaneseDateTime.spokenTokenRanges(joined)
+        val protected = SpeechJapaneseDateTime.spokenTokenRanges(joined) + placeNames.places.map { it.start until it.end } +
+            contextual.readings.map { it.context }
         while (true) {
-            val whole = counters.filter { start > it.first && start <= it.last }.minOfOrNull { it.first } ?: break
+            val whole = protected.filter { start > it.first && start <= it.last }.minOfOrNull { it.first } ?: break
             start = whole
         }
         pending = joined.substring(start)

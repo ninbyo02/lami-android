@@ -172,17 +172,38 @@ android {
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
-        val speechQualityDigest = MessageDigest.getInstance("SHA-256")
-        listOf("LamiSupertonicJapaneseText", "LamiSupertonicProsody", "LamiUniDicPronunciation", "JapaneseSpeechStream",
-            "LamiSupertonicAudition", "SpeechTextBuilder", "ChatReplyPcm", "ChatReplyPacing", "SpeechQualityPolicy",
-            "SpeechQualityAuditor", "SpeechQualityUserReadings", "SpeechQualityUserAssessment", "SpeechQualityPhonemes").forEach { name ->
-            speechQualityDigest.update(providers.fileContents(layout.projectDirectory.file(
-                "src/main/java/io/github/ninbyo02/lami/tts/$name.kt")).asBytes.get())
+        val generationSources = listOf("LamiSupertonicJapaneseText", "LamiSupertonicProsody", "LamiUniDicPronunciation",
+            "JapaneseSpeechStream", "LamiSupertonicAudition", "SpeechTextBuilder", "ChatReplyPcm", "ChatReplyPacing",
+            "SpeechJapaneseDateTime", "SpeechUnits", "VoiceAuditionTextChunks", "LamiJapaneseLoanwords", "JapaneseMorphology",
+            "SpeechQualitySnapshot", "SpeechQualityWordBoundary", "LamiChatModelVoiceEngine",
+            "JisX0213SpeechText", "LamiPostalPronunciation", "SpeechReadingIndex", "SpeechUnicode",
+            "LamiContextualPronunciation", "ProtectedReadingBoundary", "QwenRealtimePhrasePolicy")
+        val evaluatorSources = listOf("SpeechQualityPolicy", "SpeechQualityAuditor", "SpeechQualityUserReadings",
+            "SpeechQualityUserAssessment", "SpeechQualityPhonemes", "SpeechQualityTransfer", "SpeechQualityStudy",
+            "SpeechQualityEvidence", "SpeechQualityReadingScope", "SpeechQualityRecorder", "SpeechQualityRuntime", "SpeechQualityStore")
+        fun speechDigest(names: List<String>, assets: List<String> = emptyList()): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            names.forEach { name -> digest.update(providers.fileContents(layout.projectDirectory.file(
+                "src/main/java/io/github/ninbyo02/lami/tts/$name.kt")).asBytes.get()) }
+            assets.forEach { name -> digest.update(providers.fileContents(layout.projectDirectory.file(name)).asBytes.get()) }
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
-        speechQualityDigest.update(providers.fileContents(layout.projectDirectory.file(
-            "src/main/assets/speech_quality/phonemes/manifest.json")).asBytes.get())
-        val speechQualityHash = speechQualityDigest.digest().joinToString("") { "%02x".format(it) }
-        buildConfigField("String", "SPEECH_QUALITY_FRONTEND_SHA", "\"$speechQualityHash\"")
+        val speechFrontend = when (val revision = speechDigest(generationSources, listOf(
+            "postal/ja-address-reading.bin.gz", "names/ja-sudachi-full.bin.gz", "names/ja-jmnedict.bin.gz",
+            "unidic/ja-pronunciation.bin.gz", "unidic/ja-cwj-202512.bin.gz",
+        ).map { "src/main/resources/lami/tts/$it" })) {
+            // Live avatar timing and resuming playback preserve the pronunciation rules.
+            "0677594bc47cff3475473058a341a061a6b13ce9cb88540b3e78d808a233bfd7",
+            "79ba0f1a18de4b8d0fd13203c92b8c9e4869a8dd88eaeaf222749a56e3aab075" ->
+                "6392e3caf34f1a85448e626bb193a49992899dec1406c17cec1d3f678edb2569"
+            // Preserve learned readings after the memory mapping and code summary changes.
+            "307c6854f7ce2b9d6ae199846aaf3f88c6336e45da8b0f9236685a53889bfaba" ->
+                "786a31c44cbe27eed209bd379e078c25bd73119c68f16aa5982561f028b8d9d3"
+            else -> revision
+        }
+        buildConfigField("String", "SPEECH_QUALITY_FRONTEND_SHA", "\"$speechFrontend\"")
+        buildConfigField("String", "SPEECH_QUALITY_EVALUATOR_SHA", "\"${speechDigest(evaluatorSources,
+            listOf("src/main/assets/speech_quality/phonemes/manifest.json", "src/main/assets/speech_quality/asr/manifest.json"))}\"")
         buildConfigField("String", "APP_SUBTITLE", "\"LAMI — Lightweight AI for Memory & Interaction\"")
         buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidReleaseVersion\"")
         buildConfigField("String", "CURRENT_FLAVOR", "\"standard\"")
@@ -1717,8 +1738,10 @@ tasks.matching { it.name == "mergeStandardDebugJniLibFolders" || it.name == "mer
 val voiceAuditionRuntimeScript = rootProject.layout.projectDirectory.file("scripts/prepare_voice_audition_runtime.py")
 val localStreamingSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream.aar").asFile
+val localGpuStreamingSherpa = rootProject.layout.projectDirectory
+    .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar").asFile
 val voiceAuditionSherpaOverride = providers.gradleProperty("lami.voiceAuditionSherpaAar").map { rootProject.file(it) }
-    .orElse(providers.provider { localStreamingSherpa.takeIf { it.isFile } })
+    .orElse(providers.provider { localGpuStreamingSherpa.takeIf { it.isFile } ?: localStreamingSherpa.takeIf { it.isFile } })
 val voiceAuditionSherpaAar = layout.buildDirectory.file("generated/voice-audition/sherpa-onnx-1.13.6.aar")
 val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
     inputs.file(voiceAuditionRuntimeScript)
@@ -1769,6 +1792,24 @@ val prepareSpeechPhonemeAssets by tasks.registering(Exec::class) {
 }
 android.sourceSets.getByName("main").assets.srcDir(speechPhonemeAssets)
 tasks.named("preBuild").configure { dependsOn(prepareSpeechPhonemeAssets) }
+val smartTurnAssets = layout.buildDirectory.dir("generated/smartTurnAssets")
+val prepareSmartTurnAssets by tasks.registering(Exec::class) {
+    val manifest = layout.projectDirectory.file("src/main/assets/smart_turn/manifest.json")
+    inputs.files(manifest, speechQualityAssetScript)
+    outputs.dir(smartTurnAssets)
+    doFirst {
+        val args = mutableListOf(
+            "python3", speechQualityAssetScript.asFile.absolutePath,
+            "--manifest", manifest.asFile.absolutePath,
+            "--cache", rootProject.layout.projectDirectory.dir("artifacts/smart-turn-model").asFile.absolutePath,
+            "--output", smartTurnAssets.get().dir("smart_turn").asFile.absolutePath,
+        )
+        if (speechQualityOfflineBuild) args += "--offline"
+        commandLine(args)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(smartTurnAssets)
+tasks.named("preBuild").configure { dependsOn(prepareSmartTurnAssets) }
 android.sourceSets.getByName("main").jniLibs.srcDir(voiceAuditionJniRoot)
 val buildVoiceAuditionJni by tasks.registering {
     val kokoroSource = layout.projectDirectory.file("src/main/cpp/lami_kokoro_scratch_ort.cpp")
@@ -1776,13 +1817,17 @@ val buildVoiceAuditionJni by tasks.registering {
     val qwenLiteRtSource = layout.projectDirectory.file("src/main/cpp/lami_qwen_litert_decoder.cpp")
     val qwenStatefulLiteRtSource = layout.projectDirectory.file("src/main/cpp/lami_qwen_litert_stateful_decoder.cpp")
     val speechPhonemeSource = layout.projectDirectory.file("src/main/cpp/lami_speech_phonemes.cpp")
-    inputs.files(kokoroSource, matrixSource, qwenLiteRtSource, qwenStatefulLiteRtSource, speechPhonemeSource)
+    val smartTurnSource = layout.projectDirectory.file("src/main/cpp/lami_smart_turn.cpp")
+    val smartTurnFeatures = layout.projectDirectory.file("src/main/cpp/lami_smart_turn_features.h")
+    inputs.files(kokoroSource, matrixSource, qwenLiteRtSource, qwenStatefulLiteRtSource, speechPhonemeSource,
+        smartTurnSource, smartTurnFeatures)
     inputs.dir(layout.projectDirectory.dir("src/main/cpp/ort27"))
     inputs.property("ndkVersion", genieXAndroidNdkVersion)
     val targets = mapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
     outputs.files(voiceAuditionJniRoot.map { directory ->
         targets.keys.flatMap { abi ->
-            listOf("lami_kokoro_scratch", "lami_voice_matrix", "lami_qwen_litert_decoder", "lami_qwen_litert_stateful_decoder", "lami_speech_phonemes")
+            listOf("lami_kokoro_scratch", "lami_voice_matrix", "lami_qwen_litert_decoder", "lami_qwen_litert_stateful_decoder",
+                "lami_speech_phonemes", "lami_smart_turn")
                 .map { directory.file("$abi/lib$it.so") }
         }
     })
@@ -1795,6 +1840,12 @@ val buildVoiceAuditionJni by tasks.registering {
         for ((abi, target) in targets) {
             val outputDir = voiceAuditionJniRoot.get().dir(abi).asFile
             outputDir.mkdirs()
+            exec {
+                commandLine(compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O3",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
+                    "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl", "-landroid",
+                    smartTurnSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_smart_turn.so").absolutePath)
+            }
             exec {
                 commandLine(compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
                     "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
@@ -2025,6 +2076,7 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation("com.google.zxing:core:3.5.4")
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     implementation("com.google.mediapipe:tasks-vision:1.2.2")

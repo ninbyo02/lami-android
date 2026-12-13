@@ -2001,7 +2001,7 @@ class InferenceStatsSheetContentTest {
 
         assertFalse(summary.any { it.label == "生成速度" })
         assertEquals(
-            "63.5 token/s相当（推定・コードポイント換算）",
+            "63.5 文字/s（コードポイント）",
             summary.first { it.label == "推定生成速度" }.value,
         )
 
@@ -2021,7 +2021,7 @@ class InferenceStatsSheetContentTest {
             detailItems.first { it.label == "速度取得元" }.value,
         )
         assertEquals(
-            "63.5 token/s相当（推定・コードポイント換算）",
+            "63.5 文字/s（コードポイント）",
             detailItems.first { it.label == "表示速度" }.value,
         )
         assertEquals("—", detailItems.first { it.label == "バックエンド基準速度" }.value)

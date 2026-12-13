@@ -1,6 +1,8 @@
+import contextlib
 import http.client
 import json
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
@@ -53,6 +55,8 @@ class BridgeTest(unittest.TestCase):
                 "strata": {"base_url": "http://127.0.0.1:18080/v1", "client_base_urls": ["http://pc.test:18080/v1"]},
                 "lemonade": {"base_url": "http://127.0.0.1:13305/api/v1", "client_base_urls": ["http://pc.test:13305/api/v1"]},
                 "ollama": {"base_url": "http://127.0.0.1:11434/v1", "client_base_urls": ["http://pc.test:11434/v1"]},
+                "openai_compatible": {"base_url": "http://127.0.0.1:8765/v1",
+                    "client_base_urls": ["http://pc.test:8765/v1"], "api_key": "yasakani-fixture"},
             }}
         self.metadata = patch.object(server, "model_context", return_value=32768)
         self.metadata.start()
@@ -72,8 +76,9 @@ class BridgeTest(unittest.TestCase):
     def test_same_chat_resumes_and_different_chat_starts_fresh_without_duplicate_text(self):
         for user in ["phone:chat1", "phone:chat1", "phone:chat2"]:
             answer = []
-            self.bridge.run(self.payload(user=user), answer.append, lambda: None)
+            report = self.bridge.run(self.payload(user=user), answer.append, lambda: None)
             self.assertEqual("こんにちは", "".join(answer))
+            self.assertEqual("こんにちは", report)
             self.assertTrue(FakeRpc.instances[-1].closed)
         methods = [[m for m, p in r.calls] for r in FakeRpc.instances]
         self.assertIn("thread/start", methods[0])
@@ -82,6 +87,45 @@ class BridgeTest(unittest.TestCase):
         self.assertNotIn("thread/resume", methods[2])
         self.assertEqual("selected-qwen-model", FakeRpc.instances[0].model)
         self.assertEqual("lami_local_strata", FakeRpc.instances[0].source.provider_id)
+
+    @patch.object(server, "Rpc", FakeRpc)
+    def test_resuming_sends_current_instructions_and_new_request_without_replaying_history(self):
+        messages = [{"role": "system", "content": "日本語で答えてください。"},
+                    {"role": "user", "content": "HTMLでシューティングゲームを作って。"}]
+        self.bridge.run(self.payload(user="phone:history", messages=messages), lambda text: None, lambda: None)
+        messages += [{"role": "assistant", "content": "ゲームの古いソース全文"},
+                     {"role": "user", "content": "こんにちは"}]
+        self.bridge.run(self.payload(user="phone:history", messages=messages), lambda text: None, lambda: None)
+        rpc = FakeRpc.instances[-1]
+        self.assertIn("thread/resume", [method for method, _ in rpc.calls])
+        turn = next(params for method, params in rpc.calls if method == "turn/start")
+        self.assertEqual([{"type": "text", "text": "[system]\n日本語で答えてください。"},
+                          {"type": "text", "text": "[user]\nこんにちは"}], turn["input"])
+
+    @patch.object(server, "Rpc", FakeRpc)
+    def test_failed_turn_is_not_submitted_again_when_the_user_sends_a_new_message(self):
+        messages = [{"role": "user", "content": "ゲーム作成の前の依頼"}]
+        FakeRpc.failure = True
+        with self.assertRaisesRegex(server.BridgeError, "offline"):
+            self.bridge.run(self.payload(user="phone:failed", messages=messages), lambda text: None, lambda: None)
+        FakeRpc.failure = False
+        messages += [{"role": "user", "content": "こんにちは"}]
+        self.bridge.run(self.payload(user="phone:failed", messages=messages), lambda text: None, lambda: None)
+        turn = next(params for method, params in FakeRpc.instances[-1].calls if method == "turn/start")
+        self.assertEqual([{"type": "text", "text": "こんにちは"}], turn["input"])
+
+    @patch.object(server, "Rpc", FakeRpc)
+    def test_resuming_keeps_new_image_attachments(self):
+        self.bridge.run(self.payload(user="phone:image"), lambda text: None, lambda: None)
+        image = "data:image/png;base64,aGVsbG8="
+        messages = [{"role": "user", "content": "前の依頼"},
+                    {"role": "assistant", "content": "前の回答"},
+                    {"role": "user", "content": [{"type": "text", "text": "新しい画像を見て"},
+                                                  {"type": "image_url", "image_url": {"url": image}}]}]
+        self.bridge.run(self.payload(user="phone:image", messages=messages), lambda text: None, lambda: None)
+        turn = next(params for method, params in FakeRpc.instances[-1].calls if method == "turn/start")
+        self.assertEqual([{"type": "text", "text": "新しい画像を見て"},
+                          {"type": "image", "url": image}], turn["input"])
 
     @patch.object(server, "Rpc", FakeRpc)
     def test_models_and_services_do_not_share_a_codex_thread(self):
@@ -96,6 +140,55 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual("gpt-oss:20b", FakeRpc.instances[3].model)
         self.assertEqual("lami_local_ollama", FakeRpc.instances[3].source.provider_id)
         self.assertIn("thread/resume", methods[4])
+
+    @patch.object(server, "Rpc", FakeRpc)
+    def test_openai_compatible_uses_only_configured_endpoint_and_separate_upstream_key(self):
+        payload = self.payload(model="qwen4-35b-a3b-max-quality-32gb",
+            lami_codex={"provider": "openai_compatible", "base_url": "http://pc.test:8765/v1/"})
+        self.bridge.run(payload, lambda text: None, lambda: None)
+        rpc = FakeRpc.instances[-1]
+        self.assertEqual("qwen4-35b-a3b-max-quality-32gb", rpc.model)
+        self.assertEqual("openai_compatible", rpc.source.name)
+        self.assertEqual("http://127.0.0.1:8765/v1", rpc.source.base_url)
+        self.assertEqual("yasakani-fixture", rpc.source.api_key)
+        args = codex_arguments("/usr/bin/codex", rpc.source, rpc.model, 65536)
+        self.assertIn('model_provider="lami_local_openai_compatible"', args)
+        self.assertIn('env_key = "LAMI_CODEX_LOCAL_KEY"', " ".join(args))
+        self.assertNotIn("yasakani-fixture", " ".join(args))
+        self.assertNotIn(self.config["token"], " ".join(args))
+        for url in ("http://other.test:8765/v1", "https://pc.test:8765/v1",
+                    "http://pc.test:8766/v1", "http://pc.test:8765/other/v1",
+                    "http://pc.test:8765/v1?redirect=1"):
+            with self.assertRaises(SourceError):
+                self.bridge.run(self.payload(lami_codex={"provider": "openai_compatible", "base_url": url}),
+                    lambda text: None, lambda: None)
+        self.assertEqual(1, len(FakeRpc.instances))
+
+    def test_image_limit_setting_reaches_the_selected_chat_adapter(self):
+        model = "qwen4-35b-a3b-max-quality-32gb"
+        self.config["codex"] = "/usr/bin/codex"
+        setting = self.config["sources"]["openai_compatible"]
+        setting.update(responses_via_chat_models=[model], max_request_images=8)
+        source = Source("openai_compatible", setting["base_url"], setting["api_key"])
+        with patch.object(server, "ChatResponsesAdapter") as adapter, \
+                patch.object(server.subprocess, "Popen", side_effect=OSError("fixture process failure")):
+            adapter.return_value.provider_source.return_value = source
+            with self.assertRaisesRegex(OSError, "fixture process failure"):
+                server.Rpc(self.config, source, model, 131072)
+            adapter.assert_called_once_with(source, model, max_request_images=8)
+            adapter.return_value.close.assert_called_once()
+
+    def test_lemonade_uses_the_model_context_up_to_the_bridge_limit(self):
+        import io
+        source = Source("lemonade", "http://127.0.0.1:13305/api/v1")
+        for advertised, expected in ((131072, 131072), (262144, 262144), (1048576, 262144)):
+            with self.subTest(advertised=advertised):
+                models = {"data": [{"id": "chosen-model", "context_length": advertised}]}
+                with patch("sources.urllib.request.urlopen", return_value=io.BytesIO(json.dumps(models).encode())):
+                    context = model_context(source, "chosen-model")
+                self.assertEqual(expected, context)
+                args = codex_arguments("/usr/bin/codex", source, "chosen-model", context)
+                self.assertIn(f"model_context_window={expected}", args)
 
     def test_ollama_uses_native_metadata_and_rejects_models_without_tools(self):
         import io
@@ -132,6 +225,8 @@ class BridgeTest(unittest.TestCase):
         self.assertIn('model_provider="lami_local_strata"', args)
         self.assertIn('"responses"', text)
         self.assertIn("requires_openai_auth = false", text)
+        self.assertIn("request_max_retries = 2", text)
+        self.assertIn("stream_max_retries = 2", text)
         self.assertNotIn("private-fixture-token", text)
         self.assertNotIn("api.openai.com", text)
 
@@ -140,6 +235,111 @@ class BridgeTest(unittest.TestCase):
         FakeRpc.failure = True
         with self.assertRaisesRegex(server.BridgeError, "offline"):
             self.bridge.run(self.payload(), lambda text: None, lambda: None)
+        self.assertTrue(FakeRpc.instances[-1].closed)
+
+    def test_retry_discards_unfinished_text_and_does_not_restart_the_user_task(self):
+        class ReconnectingRpc(FakeRpc):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.events = iter([
+                    {"method": "item/agentMessage/delta", "params": {"itemId": "abandoned", "delta": "incomplete answer"}},
+                    {"method": "error", "params": {"willRetry": True, "message": "stream disconnected"}},
+                    {"method": "item/agentMessage/delta", "params": {"itemId": "answer", "delta": "復旧しました"}},
+                    {"method": "item/completed", "params": {"item": {"id": "answer", "type": "agentMessage", "text": "復旧しました"}}},
+                    {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+                ])
+        answer = []
+        with patch.object(server, "Rpc", ReconnectingRpc):
+            self.bridge.run(self.payload(), answer.append, lambda: None)
+        self.assertEqual("復旧しました", "".join(answer))
+        self.assertEqual(1, sum(method == "turn/start" for method, _ in FakeRpc.instances[-1].calls))
+
+    def test_busy_event_queue_still_runs_keepalive_and_detects_cancellation(self):
+        rpc = server.Rpc.__new__(server.Rpc)
+        rpc.events = queue.Queue()
+        event = {"method": "item/agentMessage/delta", "params": {"delta": "token"}}
+        for _ in range(5):
+            rpc.events.put(event)
+        beats = []
+        for _ in range(3):
+            self.assertEqual(event, rpc.receive(server.ExecutionBudget({}), lambda: beats.append(True)))
+        self.assertEqual(3, len(beats))
+        def disconnected():
+            raise BrokenPipeError("phone disconnected")
+        with self.assertRaises(BrokenPipeError):
+            rpc.receive(server.ExecutionBudget({}), disconnected)
+
+    def test_read_loop_is_steered_in_the_same_turn_and_can_finish(self):
+        path = Path(self.directory.name) / "game.html"
+        path.write_text("<html>original</html>")
+        class CorrectingRpc(FakeRpc):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.steered = False
+                self.events = iter([
+                    {"method": "item/completed", "params": {"threadId": "pc-thread", "turnId": "turn-1", "item": {
+                        "id": f"read-{i}", "type": "commandExecution", "status": "completed", "exitCode": 0,
+                        "command": "cat game.html", "commandActions": [{"type": "read", "path": str(path)}],
+                        "aggregatedOutput": "<html>original</html>"}}} for i in range(6)
+                ] + [
+                    {"method": "item/completed", "params": {"item": {"id": "answer", "type": "agentMessage", "text": "確認しました"}}},
+                    {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+                ])
+
+            def send(self, method, params, **kwargs):
+                self.calls.append((method, params))
+                if method == "turn/steer":
+                    self.steered = True
+
+        answer = []
+        with patch.object(server, "Rpc", CorrectingRpc):
+            self.bridge.run(self.payload(), answer.append, lambda: None)
+        rpc = FakeRpc.instances[-1]
+        self.assertTrue(rpc.steered)
+        steer = next(p for method, p in rpc.calls if method == "turn/steer")
+        self.assertEqual("turn-1", steer["expectedTurnId"])
+        self.assertEqual("pc-thread", steer["threadId"])
+        self.assertEqual(1, sum(method == "turn/start" for method, _ in rpc.calls))
+        self.assertIn("調整しています", "".join(answer))
+        self.assertIn("確認しました", "".join(answer))
+
+    def test_active_rpc_can_run_past_the_previous_thirty_minute_limit(self):
+        now = [0.0]
+        budget = server.ExecutionBudget({}, clock=lambda: now[0])
+        rpc = server.Rpc.__new__(server.Rpc)
+        rpc.events = queue.Queue()
+        event = {"method": "item/agentMessage/delta", "params": {"delta": "working"}}
+        for elapsed in range(0, 3601, 500):
+            now[0] = elapsed
+            rpc.events.put(event)
+            self.assertEqual(event, rpc.receive(budget, lambda: None))
+
+    def test_unrelated_turn_events_do_not_extend_the_idle_limit(self):
+        now = [0.0]
+        budget = server.ExecutionBudget({}, clock=lambda: now[0])
+        rpc = server.Rpc.__new__(server.Rpc)
+        rpc.active_turn = {"threadId": "active-thread", "turnId": "active-turn"}
+        rpc.events = queue.Queue()
+        now[0] = 500
+        rpc.events.put({"method": "item/completed", "params": {"threadId": "another-thread"}})
+        rpc.receive(budget, lambda: None)
+        now[0] = 600
+        with self.assertRaisesRegex(server.BridgeError, "進捗がない"):
+            budget.check()
+
+    def test_timeout_closes_rpc_and_preserves_saved_edits(self):
+        path = Path(self.directory.name) / "game.html"
+        now = [0.0]
+        budget = server.ExecutionBudget({"timeout_seconds": 2}, clock=lambda: now[0])
+        class TimedOutRpc(FakeRpc):
+            def receive(self, deadline, heartbeat):
+                path.write_text("<html>saved edit</html>")
+                now[0] = 3
+                deadline.check()
+        with patch.object(server, "Rpc", TimedOutRpc), patch.object(server, "ExecutionBudget", return_value=budget):
+            with self.assertRaisesRegex(server.BridgeError, "保存済みの変更"):
+                self.bridge.run(self.payload(), lambda text: None, lambda: None)
+        self.assertEqual("<html>saved edit</html>", path.read_text())
         self.assertTrue(FakeRpc.instances[-1].closed)
 
     def test_unexecuted_markup_is_not_published_and_real_saved_html_is_attached_after_retry(self):
@@ -231,6 +431,112 @@ class BridgeTest(unittest.TestCase):
                     self.assertEqual([], data["data"])
                     self.assertEqual("codex", data["execution_service"])
                 client.close()
+            with patch.object(self.bridge, "check_codex_startup") as check_startup:
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address)) as client:
+                    client.request("GET", "/health")
+                    self.assertEqual(401, client.getresponse().status)
+                check_startup.assert_not_called()
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address)) as client:
+                    client.request("GET", "/health", headers={"Authorization": "Bearer " + self.config["token"]})
+                    response = client.getresponse()
+                    self.assertEqual(200, response.status)
+                    status = json.loads(response.read())
+                    self.assertEqual(["http://pc.test:11434/v1"], status["client_base_urls"]["ollama"])
+                    self.assertNotIn("yasakani-fixture", json.dumps(status))
+                check_startup.assert_called_once_with()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join()
+
+    def test_health_reports_unavailable_until_configured_codex_answers_initialize(self):
+        root = Path(self.directory.name)
+        codex = root / "codex-fixture"
+        self.config["codex"] = str(codex)
+        with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            httpd.bridge = self.bridge
+            thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+
+            def health():
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=3)) as client:
+                    client.request("GET", "/health", headers={"Authorization": "Bearer " + self.config["token"]})
+                    response = client.getresponse()
+                    return response.status, json.loads(response.read())
+
+            try:
+                status, body = health()
+                self.assertEqual(503, status)
+                self.assertEqual("codex_unavailable", body["error"]["code"])
+
+                codex.write_text(f"#!{sys.executable}\nimport sys, time\nsys.stdin.readline()\ntime.sleep(10)\n")
+                codex.chmod(0o700)
+                status, body = health()
+                self.assertEqual(503, status)
+                self.assertEqual("codex_unavailable", body["error"]["code"])
+
+                codex.write_text(f"#!{sys.executable}\n" + """import json, sys
+request = json.loads(sys.stdin.readline())
+assert sys.argv[1] == 'app-server'
+assert request['method'] == 'initialize'
+print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}), flush=True)
+""")
+                status, body = health()
+                self.assertEqual(200, status)
+                self.assertEqual("ok", body["status"])
+                self.assertEqual({"strata", "lemonade", "ollama", "openai_compatible"}, set(body["sources"]))
+                self.assertEqual([], list(root.glob("health-*")))
+            finally:
+                httpd.shutdown()
+                thread.join()
+
+    def test_stream_attaches_unchanged_verified_html_and_keeps_the_report_for_speech(self):
+        workspace = Path(self.config["workspace"])
+        source = '<!doctype html>\n<html><script>const text = "保存済み";</script></html>'
+        (workspace / "game.html").write_text(source)
+        (workspace / "unrelated.html").write_text("<html>unrelated</html>")
+
+        class ReportingRpc(FakeRpc):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.events = iter([
+                    {"method": "item/completed", "params": {"item": {
+                        "type": "agentMessage", "id": "progress", "phase": "commentary", "text": "ファイルを確認します。",
+                    }}},
+                    {"method": "item/completed", "params": {"item": {
+                        "type": "commandExecution", "id": "html-check", "status": "completed", "exitCode": 0,
+                        "cwd": str(workspace), "command": "/bin/bash -lc 'python3 .lami/check_html.py game.html'",
+                        "aggregatedOutput": json.dumps({"file": "game.html", "ok": True, "errors": []}),
+                    }}},
+                    {"method": "item/completed", "params": {"item": {
+                        "type": "agentMessage", "id": "final", "phase": "final_answer", "text": "検証が完了しました。",
+                    }}},
+                    {"method": "item/completed", "params": {"item": {
+                        "type": "agentMessage", "id": "partial", "phase": "partial_answer", "text": "差分を表示します。",
+                    }}},
+                    {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+                ])
+
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        httpd.bridge = self.bridge
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch.object(server, "Rpc", ReportingRpc), contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=3)) as client:
+                client.request("POST", "/v1/chat/completions", json.dumps(self.payload(stream=True)), {
+                    "Authorization": "Bearer " + self.config["token"],
+                    "Content-Type": "application/json",
+                })
+                response = client.getresponse()
+                self.assertEqual(200, response.status)
+                chunks = [json.loads(line[6:]) for line in response.read().decode().splitlines()
+                          if line.startswith("data: {")]
+            self.assertEqual("ファイルを確認します。\n\n検証が完了しました。\n\n差分を表示します。"
+                             f"\n\nダウンロード用HTML（PCの保存ファイル）: game.html\n\n```html\n{source}\n```",
+                             "".join(chunk["choices"][0]["delta"].get("content", "") for chunk in chunks))
+            self.assertTrue(all("lami_codex_report" not in chunk for chunk in chunks[:-1]))
+            self.assertEqual("stop", chunks[-1]["choices"][0]["finish_reason"])
+            self.assertEqual("検証が完了しました。", chunks[-1]["lami_codex_report"])
         finally:
             httpd.shutdown()
             httpd.server_close()

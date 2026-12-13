@@ -16,9 +16,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -28,11 +30,19 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
+    val context = LocalContext.current
+    val comparison = remember(context) { LiveTurnComparisonPreferences(context) }
     val microphone by preferences.liveConversationMicPreferenceFlow.collectAsState(
         initial = LiveConversationMicPreference.AUTO,
     )
     val readAloud by preferences.liveConversationReadAloudFlow.collectAsState(initial = true)
     val earlyPlayback by preferences.liveConversationEarlyPlaybackFlow.collectAsState(initial = false)
+    val backchannel by preferences.liveConversationBackchannelFlow.collectAsState(initial = true)
+    val requireAddress by preferences.liveConversationRequireAddressFlow.collectAsState(initial = false)
+    val followUp by preferences.liveConversationFollowUpFlow.collectAsState(initial = false)
+    val latency by preferences.liveConversationLatencyFlow.collectAsState(initial = false)
+    val turnComparison by comparison.enabled.collectAsState(initial = false)
+    val camera by preferences.liveConversationCameraFlow.collectAsState(initial = false)
     val voiceModelId by preferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
 
@@ -67,6 +77,15 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                 }
             }
             SettingsToggleRowItem(
+                headline = "開始時にカメラを使う",
+                supporting = "オフなら音声のみで開始します。会話中は声やボタンで切り替えられます。",
+                leadingIcon = null,
+                checked = camera,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-camera"),
+                onCheckedChange = { checked -> scope.launch { preferences.setLiveConversationCamera(checked) } },
+            )
+            SettingsToggleRowItem(
                 headline = "ライブ会話の読み上げ",
                 supporting = "端末内の音声で回答を読み上げます",
                 leadingIcon = null,
@@ -77,6 +96,39 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                 },
             )
             SettingsToggleRowItem(
+                headline = "うなずきと相槌",
+                supporting = "話の区切りで内容に合う短い相槌を返します。音声は読み上げがオンのときに使います。",
+                leadingIcon = null,
+                checked = backchannel,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-backchannel"),
+                onCheckedChange = { checked ->
+                    scope.launch { preferences.setLiveConversationBackchannel(checked) }
+                },
+            )
+            SettingsToggleRowItem(
+                headline = "呼びかけて会話",
+                supporting = "「ラミィ」と呼びかけてから話します。テレビのある場所向け。",
+                leadingIcon = null,
+                checked = requireAddress,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-require-address"),
+                onCheckedChange = { checked ->
+                    scope.launch { preferences.setLiveConversationRequireAddress(checked) }
+                },
+            )
+            if (requireAddress) {
+                SettingsToggleRowItem(
+                    headline = "呼びかけのあとも会話を続ける",
+                    supporting = "返答後8秒間は「もう少し短く」などで続けられます。停止は「ラミィ、待って」。",
+                    leadingIcon = null,
+                    checked = followUp,
+                    enabled = true,
+                    modifier = Modifier.testTag("live-conversation-follow-up"),
+                    onCheckedChange = { checked -> scope.launch { preferences.setLiveConversationFollowUp(checked) } },
+                )
+            }
+            SettingsToggleRowItem(
                 headline = "先行読み上げ（試験）",
                 supporting = "Qwen3-TTS GPU版・Supertonic NPU版に対応。途中で間が空く場合があります。",
                 leadingIcon = null,
@@ -86,6 +138,24 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                 onCheckedChange = { checked ->
                     scope.launch { preferences.setLiveConversationEarlyPlayback(checked) }
                 },
+            )
+            SettingsToggleRowItem(
+                headline = "応答時間を表示",
+                supporting = "聞き取り・検索・回答・音声出力の待ち時間を表示します。診断用の音声や文章は保存しません。",
+                leadingIcon = null,
+                checked = latency,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-latency"),
+                onCheckedChange = { checked -> scope.launch { preferences.setLiveConversationLatency(checked) } },
+            )
+            SettingsToggleRowItem(
+                headline = "話し終わりの判定を比較（試験）",
+                supporting = "Smart Turnを端末内で試し、現行判定との比較をライブ会話に表示します。",
+                leadingIcon = null,
+                checked = turnComparison,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-turn-comparison"),
+                onCheckedChange = { checked -> scope.launch { comparison.setEnabled(checked) } },
             )
         }
     }

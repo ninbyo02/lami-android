@@ -69,6 +69,14 @@ internal class ChatReplyPcm private constructor(private val samples: FloatArray,
     }
 
     companion object {
+        /** Copies completed streaming output without applying a second pacing pass. */
+        fun recorded(parts: List<FloatArray>): ChatReplyPcm {
+            val samples = FloatArray(parts.sumOf(FloatArray::size))
+            var offset = 0
+            for (part in parts) { part.copyInto(samples, offset); offset += part.size }
+            return ChatReplyPcm(samples, samples.size)
+        }
+
         private const val WINDOW = LamiPcmContract.SAMPLE_RATE / 100
         private const val MAX_PAUSE = 24 * WINDOW
         private const val LEADING_PAUSE = 2 * WINDOW

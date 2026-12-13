@@ -48,7 +48,7 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
     val context = LocalContext.current
     val pending = state.pending
     val failure = state.failure
-    if (pending == null && failure == null) return
+    if (pending == null && failure == null && state.planningOwner == null) return
     Column(Modifier.fillMaxWidth().testTag("web-search-panel").padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -56,12 +56,13 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
                     WebSearchStage.SEARCHING -> "DuckDuckGoで検索中…"
                     WebSearchStage.CONFIRMING -> "DuckDuckGoの画面で確認操作をお願いします。"
                     WebSearchStage.READING -> "検索したページの本文を確認中…"
-                    null -> failure?.message.orEmpty()
+                    null -> failure?.message ?: "検索語を整理中…"
                 },
                 modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             )
             TextButton(onClick = state::cancel, modifier = Modifier.testTag("web-search-cancel")) { Text("中止") }
         }
+        if (pending != null) Text("検索語　${pending.request.query}", style = MaterialTheme.typography.bodySmall)
         if (pending != null && pending.stage != WebSearchStage.READING) {
             if (bindings == null) {
                 DuckDuckGoSearchView(
@@ -81,7 +82,7 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
                 }
             }
         }
-        if (failure != null) {
+        if (failure != null && failure.query.isNotBlank()) {
             TextButton(onClick = {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(duckDuckGoSearchUrl(failure.query)))) }
             }) { Text("DuckDuckGoを開く") }

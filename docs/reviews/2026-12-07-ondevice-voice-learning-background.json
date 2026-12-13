@@ -1,0 +1,668 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "scope": "API35 x86_64 emulator; finite one-audio training queue and variable-length frozen teacher-feature extraction",
+  "physical_phone_executed": false,
+  "production_voice_changed": false,
+  "tts_gradient_gate_waived": false,
+  "tts_gradient_equivalence_passed": false,
+  "full_quality_objective_ported": false,
+  "multi_audio_training_executed_on_android": false,
+  "background_queue_tests_passed": true,
+  "screen_asleep_during_compute": true,
+  "native_stop_uses_process_exit": true,
+  "native_kernel_cooperative_cancellation": false,
+  "background_equals_previous_foreground_state_byte_exact": true,
+  "worker_process_recovery_trigger": "application_initialization",
+  "system_only_recovery_within_90_seconds_verified": false,
+  "teacher_feature_comparison": [
+    {
+      "id": "usual-thanks",
+      "seconds": 1.44,
+      "portable_ms": 110928.91352,
+      "xnnpack_ms": 41908.488108,
+      "portable_max_feature_relative_l2": 4.123566065917211e-06,
+      "xnnpack_max_feature_relative_l2": 3.7884517392014496e-06
+    },
+    {
+      "id": "expanded-train-15",
+      "seconds": 3.36,
+      "portable_ms": 103012.256607,
+      "xnnpack_ms": 32520.797328,
+      "portable_max_feature_relative_l2": 4.2179903519309234e-06,
+      "xnnpack_max_feature_relative_l2": 4.255156310043047e-06
+    },
+    {
+      "id": "bright-c-long",
+      "seconds": 7.04,
+      "portable_ms": 90010.392885,
+      "xnnpack_ms": 14738.604189,
+      "portable_max_feature_relative_l2": 4.314763840124155e-06,
+      "xnnpack_max_feature_relative_l2": 4.0212547693782126e-06
+    }
+  ],
+  "evidence": {
+    "background": {
+      "path": "artifacts/ondevice-tts-20261207-background/background-v4/background-result.json",
+      "sha256": "45ba9334e09c522a799dee93530c6405dbaef80725f9c02a522f597d9e0432f3"
+    },
+    "multi_audio": {
+      "path": "artifacts/ondevice-tts-20261207-background/multi-audio/multi-audio-assessment.json",
+      "sha256": "2aac3174c2f7205f2b8283c3b8cf71455084c020f462ed66127e9ff4ff52ab7a"
+    },
+    "portable_features": {
+      "path": "artifacts/ondevice-tts-20261207-background/android-teacher-features/android-teacher-features.json",
+      "sha256": "d7adbd86e852af8d9a00c1cfc8273e37a98dc57f330f384a5a66e8bbe7a70dea"
+    },
+    "xnnpack_features": {
+      "path": "artifacts/ondevice-tts-20261207-background/android-teacher-features-xnnpack/android-teacher-features.json",
+      "sha256": "70acdf59bdfbe25d2597028a4c57a8e2910931dbf431e21d20ef60a609f7ab99"
+    },
+    "feature_export": {
+      "path": "artifacts/ondevice-tts-20261207-background/teacher-features/teacher-features.json",
+      "sha256": "3a4d55128c9a370a27ac025b425e71d945b326e99f1f959ea558e9ddf1ab62a1"
+    },
+    "xnnpack_export": {
+      "path": "artifacts/ondevice-tts-20261207-background/teacher-features-xnnpack-v2/teacher-features.json",
+      "sha256": "289fe21b24774341b9f9ced78ffeac8fa77eaf16357974d0e3ecdf9a8539d4d4"
+    }
+  },
+  "current_source_hashes": {
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/TrainingState.java": "1e2d82f4105dc0ab2548dc012bb4a7599b7123ed72e7a7007f7c1eb9ee8a4f16",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/TrainingSession.java": "4ea7ec194ef9ce2623ae21f941cdc71567f021c11c98a5d4e7fd5820efd303a0",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/TrainingProcessService.java": "98e835809fe6021e4ffc63b5771994af9cf26e76143a03cc977dea5c468eaf6b",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/ChargingTrainingWorker.java": "923745a3d0e87ae69585a86c67f236781211c1759eb717f77f9d3c7591ccd233",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/BackgroundProbeActivity.java": "bb82e9f4c5da229b456798b47faac4d862d9a21005dc748f0e9ebf7dbd11614e",
+    "diagnostics/voice-learning-smoke/src/main/java/io/github/ninbyo02/lami/voicelearningprobe/TeacherFeaturesActivity.java": "e102747d3207d737e876ca147fb0fa95e7afa7c992c2e72fe5e110aa5971cc93"
+  },
+  "background": {
+    "schema": 1,
+    "scope": "real short WorkManager jobs and killable compute service, API35 emulator",
+    "apk_sha256": "5651de094c141af4547739d7b44230b98b1e6c9597edcaf79f0c8b621f44b952",
+    "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "events": [],
+    "waiting_unplugged": {
+      "status": "ok",
+      "work": [
+        {
+          "id": "586e4688-af41-4a5d-becf-333a332c2812",
+          "state": "BLOCKED",
+          "tags": [
+            "io.github.ninbyo02.lami.voicelearningprobe.ChargingTrainingWorker",
+            "night4_step2"
+          ],
+          "attempt": 0,
+          "progress": {},
+          "output": {}
+        },
+        {
+          "id": "90dfce32-bbe3-4c84-9e0a-f40072a1e6a4",
+          "state": "ENQUEUED",
+          "tags": [
+            "io.github.ninbyo02.lami.voicelearningprobe.ChargingTrainingWorker",
+            "night4_step1"
+          ],
+          "attempt": 0,
+          "progress": {},
+          "output": {}
+        }
+      ]
+    },
+    "unplug_stop_seconds": 0.12585616204887629,
+    "unplug_preserved_state_byte_exact": true,
+    "worker_death_child_stop_seconds": 0.1241684730630368,
+    "worker_death_preserved_state_byte_exact": true,
+    "worker_process_recovery_trigger": "application_initialization",
+    "recovered_compute_pid": 5257,
+    "status": "background_charging_and_recovery_passed",
+    "final_work": {
+      "status": "ok",
+      "work": [
+        {
+          "id": "586e4688-af41-4a5d-becf-333a332c2812",
+          "state": "SUCCEEDED",
+          "tags": [
+            "io.github.ninbyo02.lami.voicelearningprobe.ChargingTrainingWorker",
+            "night4_step2"
+          ],
+          "attempt": 2,
+          "progress": {},
+          "output": {
+            "end_step": 2,
+            "already_committed": false
+          }
+        },
+        {
+          "id": "90dfce32-bbe3-4c84-9e0a-f40072a1e6a4",
+          "state": "SUCCEEDED",
+          "tags": [
+            "io.github.ninbyo02.lami.voicelearningprobe.ChargingTrainingWorker",
+            "night4_step1"
+          ],
+          "attempt": 3,
+          "progress": {},
+          "output": {
+            "end_step": 1,
+            "already_committed": true
+          }
+        }
+      ]
+    },
+    "independent_adam_errors": {
+      "ttl": {
+        "max_absolute": 1.1920928955078125e-07,
+        "rms": 4.530432403355948e-09,
+        "relative_l2": 7.24869162988566e-08,
+        "cosine": 0.999999999999998
+      },
+      "m": {
+        "max_absolute": 7.450580596923828e-09,
+        "rms": 8.368902378398198e-10,
+        "relative_l2": 1.2208857260311807e-07,
+        "cosine": 0.9999999999999986
+      },
+      "v": {
+        "max_absolute": 8.731149137020111e-11,
+        "rms": 2.448312320340197e-12,
+        "relative_l2": 2.008232112050194e-07,
+        "cosine": 0.999999999999997
+      }
+    },
+    "committed_retry_skipped_compute": true,
+    "first_target_native_passes": 2,
+    "final_checkpoint_sha256": "2752aa7c71d4ba0afb6cd6bec75c384562fe7495e73ee1d66ca74e243e08e8e7",
+    "physical_phone_executed": false,
+    "accuracy_gate_waived": false
+  },
+  "multi_audio": {
+    "scope": "train-only host parity of cached teacher features and masked padding; generated text stays fixed",
+    "train_samples": 29,
+    "teacher_duration_min": 1.44,
+    "teacher_duration_max": 7.04,
+    "teacher_feature_shape": [
+      1,
+      1024
+    ],
+    "feature_bytes_per_teacher": 8192,
+    "padding_raw_samples": 168960,
+    "wavlm_feature_norm": "layer",
+    "cases": [
+      {
+        "id": "usual-thanks",
+        "teacher_sha256": "76e90e3d45f368400205c60f47b3da0012566735a0a1e26cd9d5724f959e81b4",
+        "teacher_samples": 34560,
+        "teacher_seconds": 1.44,
+        "raw_loss": 2.180464267730713,
+        "cached_loss": 2.180464267730713,
+        "cached_gradient_error": {
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        "cached_target_passed": true,
+        "masked_padding_error": {
+          "mean": {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 3.8288070285589323e-07,
+            "relative_l2": 1.511305293932704e-07,
+            "cosine": 0.9999999999999888
+          },
+          "std": {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 2.986976695865556e-07,
+            "relative_l2": 1.0176318371115197e-07,
+            "cosine": 0.999999999999995
+          }
+        },
+        "masked_padding_passed": true
+      },
+      {
+        "id": "expanded-train-15",
+        "teacher_sha256": "e1e52d9128ba7d9e8a313ebf46fbbe87dba9c4ff24e676bc950a28c87b431ad3",
+        "teacher_samples": 80640,
+        "teacher_seconds": 3.36,
+        "raw_loss": 1.3605356216430664,
+        "cached_loss": 1.3605356216430664,
+        "cached_gradient_error": {
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        "cached_target_passed": true,
+        "masked_padding_error": {
+          "mean": {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 5.218452074212691e-07,
+            "relative_l2": 2.43957981272705e-07,
+            "cosine": 0.9999999999999709
+          },
+          "std": {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 3.423215451139254e-07,
+            "relative_l2": 1.1580678454383598e-07,
+            "cosine": 0.9999999999999934
+          }
+        },
+        "masked_padding_passed": true
+      },
+      {
+        "id": "bright-c-long",
+        "teacher_sha256": "04b72dbf00f0cffee1555e3657eae431024df11c07ca1d70493a5f081233e14c",
+        "teacher_samples": 168960,
+        "teacher_seconds": 7.04,
+        "raw_loss": 2.5208709239959717,
+        "cached_loss": 2.5208709239959717,
+        "cached_gradient_error": {
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0000000000000002
+        },
+        "cached_target_passed": true,
+        "masked_padding_error": {
+          "mean": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          "std": {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 1.445201392566474e-07,
+            "relative_l2": 4.8475967092271815e-08,
+            "cosine": 0.999999999999999
+          }
+        },
+        "masked_padding_passed": true
+      }
+    ],
+    "all_cached_targets_passed": true,
+    "all_masked_padding_passed": true,
+    "android_multi_audio_executed": false,
+    "full_quality_objective_ported": false,
+    "production_voice_changed": false
+  },
+  "portable_features": {
+    "status": "teacher_features_saved",
+    "rows": [
+      {
+        "id": "usual-thanks",
+        "valid_samples": 34560,
+        "elapsed_ms": 110928.91352,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 0.00019073486328125,
+            "rms": 1.04468228883303e-05,
+            "relative_l2": 4.123566065917211e-06,
+            "cosine": 0.9999999999928637
+          },
+          "std": {
+            "max_absolute": 3.337860107421875e-05,
+            "rms": 4.0344928330206894e-06,
+            "relative_l2": 1.3745096703174608e-06,
+            "cosine": 0.9999999999990666
+          }
+        },
+        "passed": true
+      },
+      {
+        "id": "expanded-train-15",
+        "valid_samples": 80640,
+        "elapsed_ms": 103012.256607,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 9.5367431640625e-05,
+            "rms": 9.022611347336052e-06,
+            "relative_l2": 4.2179903519309234e-06,
+            "cosine": 0.9999999999916541
+          },
+          "std": {
+            "max_absolute": 6.961822509765625e-05,
+            "rms": 4.273770190987919e-06,
+            "relative_l2": 1.4458090376195642e-06,
+            "cosine": 0.9999999999990346
+          }
+        },
+        "passed": true
+      },
+      {
+        "id": "bright-c-long",
+        "valid_samples": 168960,
+        "elapsed_ms": 90010.392885,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 0.000125885009765625,
+            "rms": 9.271961660056493e-06,
+            "relative_l2": 4.314763840124155e-06,
+            "cosine": 0.9999999999915716
+          },
+          "std": {
+            "max_absolute": 5.054473876953125e-05,
+            "rms": 3.928878079985496e-06,
+            "relative_l2": 1.317852068885027e-06,
+            "cosine": 0.9999999999991358
+          }
+        },
+        "passed": true
+      }
+    ],
+    "native_heap_bytes": 17550864,
+    "model_sha256": "e07ad5d802be3910b92067738f624030a130d6b7ba471f25a506f6893fa75169",
+    "all_feature_checks_passed": true,
+    "scope": "frozen teacher features on Android; not multi-utterance TTS training or voice-quality validation",
+    "apk_sha256": "9cd096f21a771adc5342d29ef0d96eae42cc817bab38df9ff0533766bb275020",
+    "model_file_sha256": "e07ad5d802be3910b92067738f624030a130d6b7ba471f25a506f6893fa75169",
+    "relative_l2_limit": 0.0001
+  },
+  "xnnpack_features": {
+    "status": "teacher_features_saved",
+    "rows": [
+      {
+        "id": "usual-thanks",
+        "valid_samples": 34560,
+        "elapsed_ms": 41908.488108,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 0.000164031982421875,
+            "rms": 9.59782957463571e-06,
+            "relative_l2": 3.7884517392014496e-06,
+            "cosine": 0.9999999999937959
+          },
+          "std": {
+            "max_absolute": 4.100799560546875e-05,
+            "rms": 4.0680272402215436e-06,
+            "relative_l2": 1.385934493434925e-06,
+            "cosine": 0.999999999999096
+          }
+        },
+        "passed": true
+      },
+      {
+        "id": "expanded-train-15",
+        "valid_samples": 80640,
+        "elapsed_ms": 32520.797328,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 6.866455078125e-05,
+            "rms": 9.102112239329215e-06,
+            "relative_l2": 4.255156310043047e-06,
+            "cosine": 0.9999999999912926
+          },
+          "std": {
+            "max_absolute": 8.106231689453125e-05,
+            "rms": 4.740034841014831e-06,
+            "relative_l2": 1.603545559427163e-06,
+            "cosine": 0.9999999999988638
+          }
+        },
+        "passed": true
+      },
+      {
+        "id": "bright-c-long",
+        "valid_samples": 168960,
+        "elapsed_ms": 14738.604189,
+        "errors_vs_original_unpadded_torch": {
+          "mean": {
+            "max_absolute": 9.5367431640625e-05,
+            "rms": 8.64124235497469e-06,
+            "relative_l2": 4.0212547693782126e-06,
+            "cosine": 0.9999999999924162
+          },
+          "std": {
+            "max_absolute": 5.53131103515625e-05,
+            "rms": 3.855961593777547e-06,
+            "relative_l2": 1.293393905447864e-06,
+            "cosine": 0.9999999999992207
+          }
+        },
+        "passed": true
+      }
+    ],
+    "native_heap_bytes": 17535296,
+    "model_sha256": "1bf9d12621ebc1c2b52a40c2e2a58d7415aa3567d29976dd0d0bf5ff065e1709",
+    "all_feature_checks_passed": true,
+    "scope": "frozen teacher features on Android; not multi-utterance TTS training or voice-quality validation",
+    "apk_sha256": "9cd096f21a771adc5342d29ef0d96eae42cc817bab38df9ff0533766bb275020",
+    "model_file_sha256": "1bf9d12621ebc1c2b52a40c2e2a58d7415aa3567d29976dd0d0bf5ff065e1709",
+    "relative_l2_limit": 0.0001
+  },
+  "feature_export": {
+    "scope": "frozen teacher feature extraction only; not TTS gradient or voice-quality validation",
+    "input_shape": [
+      1,
+      168960
+    ],
+    "maximum_seconds": 7.04,
+    "sample_rate": 24000,
+    "cases": [
+      {
+        "id": "usual-thanks",
+        "fixture": "usual-thanks.npz",
+        "valid_samples": 34560,
+        "teacher_sha256": "76e90e3d45f368400205c60f47b3da0012566735a0a1e26cd9d5724f959e81b4",
+        "eager_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 3.8288070285589323e-07,
+            "relative_l2": 1.511305293932704e-07,
+            "cosine": 0.9999999999999888
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 2.986976695865556e-07,
+            "relative_l2": 1.0176318371115197e-07,
+            "cosine": 0.999999999999995
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 3.8288070285589323e-07,
+            "relative_l2": 1.511305293932704e-07,
+            "cosine": 0.9999999999999888
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 2.986976695865556e-07,
+            "relative_l2": 1.0176318371115197e-07,
+            "cosine": 0.999999999999995
+          }
+        ]
+      },
+      {
+        "id": "expanded-train-15",
+        "fixture": "expanded-train-15.npz",
+        "valid_samples": 80640,
+        "teacher_sha256": "e1e52d9128ba7d9e8a313ebf46fbbe87dba9c4ff24e676bc950a28c87b431ad3",
+        "eager_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 5.218452074212691e-07,
+            "relative_l2": 2.43957981272705e-07,
+            "cosine": 0.9999999999999709
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 3.423215451139254e-07,
+            "relative_l2": 1.1580678454383598e-07,
+            "cosine": 0.9999999999999934
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 5.218452074212691e-07,
+            "relative_l2": 2.43957981272705e-07,
+            "cosine": 0.9999999999999709
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 3.423215451139254e-07,
+            "relative_l2": 1.1580678454383598e-07,
+            "cosine": 0.9999999999999934
+          }
+        ]
+      },
+      {
+        "id": "bright-c-long",
+        "fixture": "bright-c-long.npz",
+        "valid_samples": 168960,
+        "teacher_sha256": "04b72dbf00f0cffee1555e3657eae431024df11c07ca1d70493a5f081233e14c",
+        "eager_errors": [
+          {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 1.445201392566474e-07,
+            "relative_l2": 4.8475967092271815e-08,
+            "cosine": 0.999999999999999
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 1.445201392566474e-07,
+            "relative_l2": 4.8475967092271815e-08,
+            "cosine": 0.999999999999999
+          }
+        ]
+      }
+    ],
+    "boolean_mask_rewrites": 0,
+    "status": "teacher_feature_graph_exported",
+    "pte_bytes": 254518532,
+    "pte_sha256": "e07ad5d802be3910b92067738f624030a130d6b7ba471f25a506f6893fa75169",
+    "android_executed": false
+  },
+  "xnnpack_export": {
+    "scope": "frozen teacher feature extraction only; not TTS gradient or voice-quality validation",
+    "input_shape": [
+      1,
+      168960
+    ],
+    "maximum_seconds": 7.04,
+    "sample_rate": 24000,
+    "cases": [
+      {
+        "id": "usual-thanks",
+        "fixture": "usual-thanks.npz",
+        "valid_samples": 34560,
+        "teacher_sha256": "76e90e3d45f368400205c60f47b3da0012566735a0a1e26cd9d5724f959e81b4",
+        "eager_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 3.8288070285589323e-07,
+            "relative_l2": 1.511305293932704e-07,
+            "cosine": 0.9999999999999888
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 2.986976695865556e-07,
+            "relative_l2": 1.0176318371115197e-07,
+            "cosine": 0.999999999999995
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 3.8288070285589323e-07,
+            "relative_l2": 1.511305293932704e-07,
+            "cosine": 0.9999999999999888
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 2.986976695865556e-07,
+            "relative_l2": 1.0176318371115197e-07,
+            "cosine": 0.999999999999995
+          }
+        ]
+      },
+      {
+        "id": "expanded-train-15",
+        "fixture": "expanded-train-15.npz",
+        "valid_samples": 80640,
+        "teacher_sha256": "e1e52d9128ba7d9e8a313ebf46fbbe87dba9c4ff24e676bc950a28c87b431ad3",
+        "eager_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 5.218452074212691e-07,
+            "relative_l2": 2.43957981272705e-07,
+            "cosine": 0.9999999999999709
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 3.423215451139254e-07,
+            "relative_l2": 1.1580678454383598e-07,
+            "cosine": 0.9999999999999934
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 3.814697265625e-06,
+            "rms": 5.218452074212691e-07,
+            "relative_l2": 2.43957981272705e-07,
+            "cosine": 0.9999999999999709
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 3.423215451139254e-07,
+            "relative_l2": 1.1580678454383598e-07,
+            "cosine": 0.9999999999999934
+          }
+        ]
+      },
+      {
+        "id": "bright-c-long",
+        "fixture": "bright-c-long.npz",
+        "valid_samples": 168960,
+        "teacher_sha256": "04b72dbf00f0cffee1555e3657eae431024df11c07ca1d70493a5f081233e14c",
+        "eager_errors": [
+          {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 1.445201392566474e-07,
+            "relative_l2": 4.8475967092271815e-08,
+            "cosine": 0.999999999999999
+          }
+        ],
+        "exported_errors": [
+          {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          {
+            "max_absolute": 1.9073486328125e-06,
+            "rms": 1.445201392566474e-07,
+            "relative_l2": 4.8475967092271815e-08,
+            "cosine": 0.999999999999999
+          }
+        ]
+      }
+    ],
+    "boolean_mask_rewrites": 0,
+    "status": "teacher_feature_graph_exported",
+    "pte_bytes": 254539776,
+    "pte_sha256": "1bf9d12621ebc1c2b52a40c2e2a58d7415aa3567d29976dd0d0bf5ff065e1709",
+    "android_executed": false,
+    "backend": "xnnpack"
+  }
+}

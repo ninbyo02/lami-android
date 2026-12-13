@@ -3,6 +3,7 @@ package io.github.ninbyo02.remotest
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -90,6 +91,25 @@ class RemoLocalClient(host: String, private val onResponse: ((RemoHttpResponse) 
         }
     }
 
+    /** Check the HTTP connection without reading a learned signal or sending infrared. */
+    internal fun confirmSendConnection() {
+        try {
+            probeClient.newCall(localRequest().get().build()).execute().use { response ->
+                val emptyRemo = response.code == 404 && response.header("Server").orEmpty().startsWith("Remo/")
+                if (!response.isSuccessful && !emptyRemo) {
+                    throw RemoException("Nature RemoがHTTP ${response.code}を返しました。接続先を確認してください。",
+                        kind = RemoErrorKind.HTTP, httpStatus = response.code)
+                }
+            }
+        } catch (error: RemoException) {
+            throw error
+        } catch (error: InterruptedIOException) {
+            throw RemoException("Nature Remoの接続確認がタイムアウトしました。", error, RemoErrorKind.TIMEOUT)
+        } catch (error: IOException) {
+            throw RemoException("Nature Remoの電源、Wi-Fi、接続先を確認してください。", error, RemoErrorKind.CONNECTION)
+        }
+    }
+
     /** Read-only reachability check. A successful GET never proves that IR can be sent or received by an appliance. */
     fun diagnose(): RemoLocalDiagnostic {
         val response = try { request("GET") } catch (error: RemoException) {
@@ -172,9 +192,7 @@ class RemoLocalClient(host: String, private val onResponse: ((RemoHttpResponse) 
             override fun isOneShot() = true
             override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
         }
-        val request = Request.Builder().url(endpoint)
-            .header("X-Requested-With", "curl")
-            .header("Connection", "close").post(body).build()
+        val request = localRequest().post(body).build()
         val builder = postClient.newBuilder().socketFactory(CompleteRemoRequestSocketFactory(bytes.size, trace))
         if (trace != null) builder.eventListener(trace)
         val client = builder.build()
@@ -186,6 +204,10 @@ class RemoLocalClient(host: String, private val onResponse: ((RemoHttpResponse) 
                 result.header("Server"), received.toString(Charsets.UTF_8), length, received.size))
         }
     }
+
+    private fun localRequest() = Request.Builder().url(endpoint)
+        .header("X-Requested-With", "curl")
+        .header("Connection", "close")
 
     private fun checkedResponse(response: RemoHttpResponse): RemoHttpResponse {
         // Diagnostic storage must not change the result of a physical operation.
@@ -235,6 +257,7 @@ class RemoLocalClient(host: String, private val onResponse: ((RemoHttpResponse) 
             .readTimeout(TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .writeTimeout(TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(15, TimeUnit.SECONDS).build()
+        private val probeClient = postClient.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
 
         private fun messagesUrl(input: String): URL {
             // Some Japanese keyboards produce full-width digits and punctuation in an IP address.

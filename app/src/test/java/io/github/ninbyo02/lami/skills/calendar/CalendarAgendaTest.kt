@@ -42,4 +42,11 @@ class CalendarAgendaTest {
         assertFalse(absent.contains("予定は見つかりませんでした"))
         assertTrue(calendarAgendaMessage(CalendarAgenda(query, 1, emptyList(), true)).contains("先頭100件"))
     }
+
+    @Test fun weeklyAllDayEventsShowWhichDateTheyBelongTo() {
+        val week = CalendarQuery(LocalDate.parse("2026-12-14"), LocalDate.parse("2026-12-21"), query.zone)
+        val entry = CalendarAgendaEntry(1, calendar, "休暇", millis("2026-12-19T00:00:00Z"), millis("2026-12-20T00:00:00Z"), true)
+        val text = calendarAgendaMessage(CalendarAgenda(week, 1, listOf(entry)))
+        assertTrue(text, text.contains("12/19（土） 終日　休暇"))
+    }
 }

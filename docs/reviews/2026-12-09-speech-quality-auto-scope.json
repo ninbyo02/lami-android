@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-09",
+  "status": "implemented_host_verified_apks_ready_device_pending",
+  "user_facing_change": "Reading-only confirmation; scope checkbox removed.",
+  "scope_evidence": [
+    "literal_katakana_matching_supplied_reading",
+    "ascii_model_or_version_identifier_with_digit",
+    "unambiguous_unidic_noun_reading_matching_supplied_reading"
+  ],
+  "conflicting_active_readings_prevent_global_scope": true,
+  "unknown_names_ambiguous_readings_and_numbers": "confirmed_context_only",
+  "acoustic_proof_still_required": true,
+  "all_scoped_contexts_must_be_proven": true,
+  "automatic_scope_tracks_confirmed_contexts_up_to": 6,
+  "later_conflicting_confirmation": "narrow earlier automatic scopes; require new proof; disable derived phrase rules",
+  "legacy_explicit_choices_rewritten_on_update": false,
+  "generator_source_sha256": "8554f479c61d7a267d6133d160d1e19ff135e7d43bac4ddb7f108c624d729acf",
+  "generator_source_unchanged": true,
+  "host_tests": {
+    "tests": 166,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "new_scope_tests": 8,
+  "device_tests_this_revision": "not_run_device_unreachable",
+  "deployed_this_revision": false,
+  "model_weights_updated": false,
+  "real_use_error_reduction_established": false,
+  "raw_real_utterances_or_audio_exported": false,
+  "artifacts": "artifacts/speech-quality-auto-scope-20261209",
+  "apks": {
+    "main": {
+      "path": "/tmp/lami-speech-auto-scope-20261209/lami-auto-scope-debug.apk",
+      "bytes": 696542149,
+      "sha256": "f7c6a2bb5213d183e213c13d03a258e34afbda89457bc4d520ba224e0c7f85ce"
+    },
+    "test": {
+      "path": "/tmp/lami-speech-auto-scope-20261209/lami-auto-scope-test.apk",
+      "bytes": 7656859,
+      "sha256": "4a8e14a2f2a30553fcf51e03f6e6ebc3295efb38c5863e7a63b5609667316ed4"
+    }
+  },
+  "speech_runtime_unchanged": true,
+  "same_signing_certificate": true
+}

@@ -68,7 +68,9 @@ import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
@@ -117,13 +119,18 @@ import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.screens.settings.LOCAL_BASE_MODEL_FILE_PATH_DATASTORE_KEY
 import io.github.ninbyo02.lami.ui.screens.settings.resolvedSettingsDataStoreNameForTesting
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
+import io.github.ninbyo02.lami.viewmodels.buildRemoteChatMessages
+import io.github.ninbyo02.remotest.RemoErrorKind
+import io.github.ninbyo02.remotest.RemoException
 import io.github.ninbyo02.remotest.RemoSignal
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import java.time.LocalDate
+import java.time.DayOfWeek
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import io.github.ninbyo02.lami.skills.calendar.CalendarAppointmentDraft
 import io.github.ninbyo02.lami.skills.calendar.hasCalendarPermissions
 import java.util.concurrent.CopyOnWriteArrayList
@@ -135,6 +142,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -171,7 +179,13 @@ class HomeRemoteControlInstrumentedTest {
         if (optIn != null && InstrumentationRegistry.getArguments().getString(optIn) != "true") return
         if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
             testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
-            testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel") {
+            testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel" ||
+            testName.methodName == "weeklyCalendarQuestionsReadGoogleEventsBeforeTheSelectedServerModel" ||
+            testName.methodName == "liveMicrophoneChecksReplyAndSaveHistoryWithoutAModel" ||
+            testName.methodName == "audioOnlyLiveConversationRefinesAnInferredWebQueryBeforeTheModelIsCalled" ||
+            testName.methodName == "liveCalendarQuestionsReadSyncedEventsWithoutSendingThemToTheServerModel" ||
+            testName.methodName == "liveLightingTimeoutShowsTheResolvedRemoteInConversationAndHistory" ||
+            testName.methodName == "calendarReadToolPreservesTheRequestedWeekAndLeavesSearchMode") {
             val isolated = IsolatedHomeContext(compose.activity)
             isolatedContext = isolated
             fixture = Fixture(isolated, seedHistory = testName.methodName != REAL_NPU_TEXT_FIRST_TEST,
@@ -702,6 +716,57 @@ class HomeRemoteControlInstrumentedTest {
             assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
             assertEquals(bindingRevision, bindings.load("half-degree-ac")!!.revision)
             assertEquals(InfraredTransmitSource.NATURE_REMO, settings.load().source)
+        }
+    }
+
+    @Test fun heatingAndTemperatureCommandsSendOnceOnDeviceAndOnYasakaniWithCodexOnOrOff() {
+        val context = checkNotNull(isolatedContext)
+        val ac = IrRemoteDevice("lami-ac", "ラミエアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
+        var heating = ToshibaAcState(true, ToshibaAcMode.HEAT, 26.5, ToshibaAcFan.QUIET)
+        val settings = SettingsPreferences(context)
+        val transmitSettings = InfraredTransmitSettingsStore(context)
+        val classifierInputs = CopyOnWriteArrayList<String>()
+        RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(toshibaAcSignal(heating)).use { remo ->
+            val devices = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
+            devices.save(listOf(ac))
+            ToshibaAcStateStore(context).save(ac.id, ToshibaAcSavedState(heating.copy(power = false, mode = ToshibaAcMode.COOL)))
+            transmitSettings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
+            fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
+                trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING, classify = { command ->
+                    classifierInputs += command
+                    LayaDecision.DEVICE_ACTION
+                }, transmitSnapshot = { infraredTransmitSnapshot(transmitSettings.load()) }),
+                newModel = { error("A direct heating command must not load a generative model") })
+            show()
+
+            val phrases = listOf("エアコン暖房をオンにして。", "オッケー！ラミエアコン暖房をオンにして。")
+            var expectedPosts = 0
+            for (codex in listOf(null, false, true)) {
+                if (codex != null) {
+                    runBlocking {
+                        settings.saveRemoteProvider(RemoteProvider.YASAKANI)
+                        settings.saveInferenceTarget(InferenceTarget.SERVER)
+                        settings.saveCodexEnabled(codex)
+                    }
+                    val header = "YASAKANI · Codex ${if (codex) "ON" else "OFF"}"
+                    compose.waitUntil(5_000) { compose.onAllNodesWithText(header).fetchSemanticsNodes().isNotEmpty() }
+                }
+                for (phrase in phrases) {
+                    send(phrase)
+                    awaitPhase(InlineRemoteControlPhase.COMPLETED)
+                    assertEquals(phrase, ++expectedPosts, remo.posts.size)
+                    assertEquals(toshibaAcSignal(heating).data.dropLast(1), RemoSignal.parse(remo.posts.last().body).data)
+                }
+                send("エアコン暖房1度上げて。")
+                awaitPhase(InlineRemoteControlPhase.COMPLETED)
+                heating = heating.copy(temperatureC = heating.temperatureC + 1.0)
+                assertEquals(++expectedPosts, remo.posts.size)
+                assertEquals(toshibaAcSignal(heating).data.dropLast(1), RemoSignal.parse(remo.posts.last().body).data)
+                assertTrue(fixture.cards().last().message.contains("${heating.temperatureC}℃"))
+            }
+            val expectedClassification = listOf("エアコンを暖房にして", "エアコンを暖房にして", "エアコンの温度を1度上げて")
+            assertEquals(List(3) { expectedClassification }.flatten(), classifierInputs.toList())
+            assertTrue(fixture.normalMessages.isEmpty())
         }
     }
 
@@ -1721,7 +1786,7 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitUntil(5_000) { queries.size == 2 }
         compose.onNodeWithTag("web-search-cancel").performClick()
         compose.onNodeWithTag(INPUT).assertTextContains("照明を消して")
-        assertEquals(listOf("照明を消して", "照明を消して"), queries.toList())
+        assertEquals(listOf("照明 消し方", "照明 消し方"), queries.toList())
         assertTrue(fixture.signals.isEmpty())
         assertTrue(fixture.normalMessages.isEmpty())
         assertEquals(0, fixture.models.get())
@@ -1742,6 +1807,8 @@ class HomeRemoteControlInstrumentedTest {
             },
             pageReader = WebSearchPageReader { _, _ -> error("Cancelled search must not extract") },
         ))
+        compose.waitUntil(5_000) { fixture.viewModel.inferenceTarget.value == InferenceTarget.SERVER }
+        compose.runOnIdle { fixture.viewModel.applyInitialSelectedModel("shared-search-fixture") }
         compose.waitUntil(5_000) { fixture.viewModel.selectedModel.value == "shared-search-fixture" && enabled(INPUT) }
         compose.onNodeWithTag("chat-web-search-toggle").assertIsEnabled()
         val explicit = "鶴岡の名産をネットで調べて"
@@ -1754,7 +1821,7 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitUntil(5_000) { queries.size == 2 }
         compose.onNodeWithTag("web-search-cancel").performClick()
         compose.onNodeWithTag(INPUT).assertTextContains("照明の操作方法")
-        assertEquals(listOf("鶴岡の名産", "照明の操作方法"), queries.toList())
+        assertEquals(listOf("鶴岡 名産", "照明 操作方法"), queries.toList())
         assertTrue(fixture.signals.isEmpty())
         assertTrue(fixture.normalMessages.isEmpty())
         assertEquals(fixture.originalMessages, fixture.messages())
@@ -1811,6 +1878,232 @@ class HomeRemoteControlInstrumentedTest {
 
     @Test fun calendarDateQuestionsReadTheSavedAppointmentWithoutCallingTheNormalModel() {
         verifyCalendarDateQuestions(speechEnabled = false)
+    }
+
+    @Test fun weeklyCalendarQuestionsReadGoogleEventsBeforeTheSelectedServerModel() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        fixture.configureServerSearch()
+        val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weeks = listOf("今週", "来週", "再来週")
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        try {
+            runBlocking {
+                weeks.forEachIndexed { index, label ->
+                    val date = monday.plusWeeks(index.toLong()).toString()
+                    sandbox.store.save(sandbox.id, CalendarAppointmentDraft("照会テスト（$label）", date, "09:30", date, "10:30",
+                        ZoneId.systemDefault().id, "テスト会場", "Googleカレンダーから読み取ったメモ").event())
+                }
+            }
+            fixture.enableResultSpeech()
+            show()
+            weeks.forEachIndexed { index, label ->
+                val previous = fixture.messages().size
+                val prompt = "${label}の予定は?"
+                send(prompt)
+                compose.waitUntil(15_000) {
+                    fixture.messages().drop(previous).any { !it.isSendbyMe && it.message.contains("照会テスト（$label）") }
+                }
+                val newRows = fixture.messages().drop(previous)
+                assertEquals(1, newRows.count { it.isSendbyMe && it.message == prompt })
+                val reply = newRows.single { !it.isSendbyMe }.message
+                val from = monday.plusWeeks(index.toLong())
+                assertTrue(reply, reply.contains("${from.year}年${from.monthValue}月${from.dayOfMonth}日"))
+                assertTrue(reply, reply.contains("テスト会場"))
+                assertTrue(reply, reply.contains("Googleカレンダーから読み取ったメモ"))
+                weeks.filter { it != label }.forEach { assertFalse(reply, reply.contains("照会テスト（$it）")) }
+                compose.waitUntil(5_000) { fixture.spokenResults.size == index + 1 }
+                assertTrue(fixture.spokenResults.last().contains("照会テスト（$label）"))
+            }
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.models.get())
+            assertEquals(0, fixture.modelCalls.get())
+            assertTrue(fixture.signals.isEmpty())
+            compose.onNodeWithTag(LIST).performScrollToIndex(fixture.messages().lastIndex)
+            saveNativeScreenshot("home-calendar-weekly-read-result.png")
+        } finally { sandbox.close() }
+    }
+
+    @Test fun calendarReadToolPreservesTheRequestedWeekAndLeavesSearchMode() {
+        fixture.configureServerSearch()
+        show()
+        compose.onNodeWithTag("chat-web-search-toggle").performClick()
+        compose.onNodeWithTag(INPUT).performTextInput("再来週")
+        compose.onNode(hasContentDescription("Tools")).performClick()
+        compose.onNodeWithTag("calendar-read-compose").assertIsEnabled().performClick()
+        compose.onNodeWithTag(INPUT).assertTextContains("再来週\nGoogleカレンダーの予定を教えて")
+        compose.onNode(hasContentDescription("DuckDuckGoで検索")).assertIsDisplayed()
+        compose.onNodeWithTag(SEND).assertIsEnabled()
+        assertEquals(fixture.originalMessages, fixture.messages())
+        assertTrue(fixture.normalMessages.isEmpty())
+    }
+
+    @Test fun liveCalendarQuestionsReadSyncedEventsWithoutSendingThemToTheServerModel() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(hasCalendarPermissions(context))
+        val zone = ZoneId.systemDefault()
+        val nextMonday = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(1)
+        val prompts = listOf("来週の予定を教えて。" to "テスト診察", "再来週の予定は？" to "テスト打ち合わせ")
+        val sandbox = runBlocking { CalendarProviderTestSandbox.create(context) }
+        val input = Channel<String>(Channel.UNLIMITED)
+        try {
+            runBlocking {
+                prompts.forEachIndexed { index, (_, title) ->
+                    val date = nextMonday.plusWeeks(index.toLong()).toString()
+                    sandbox.store.save(sandbox.id, CalendarAppointmentDraft(title, date, "09:30", date, "10:30", zone.id,
+                        "テスト会場", "予定のメモ").event())
+                }
+            }
+            showLiveTranscripts(input)
+            for ((prompt, title) in prompts) {
+                assertTrue(input.trySend(prompt).isSuccess)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("chat-live-conversation-answer") and hasText(title, substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                val answer = compose.onNodeWithTag("chat-live-conversation-answer")
+                answer.assertTextContains("09:30", substring = true)
+                answer.assertTextContains("テスト会場", substring = true)
+                answer.assertTextContains("予定のメモ", substring = true)
+                val otherTitle = prompts.first { it.second != title }.second
+                compose.onNode(hasTestTag("chat-live-conversation-answer") and hasText(otherTitle, substring = true)).assertDoesNotExist()
+            }
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.modelCalls.get())
+            val saved = fixture.messages()
+            assertEquals(fixture.originalMessages, saved.filterNot(Message::isCalendarReadHistory))
+            assertEquals(prompts.size, saved.count(Message::isCalendarReadHistory))
+            val modelHistory = buildRemoteChatMessages(saved, "こんにちは", inputTokenBudget = 8_192)
+            for ((question, title) in prompts) {
+                assertTrue(modelHistory.none { question in it.content || title in it.content })
+            }
+            assertTrue(saved.none { it.localSourceSummary.orEmpty().contains("予定のメモ") })
+            saveNativeScreenshot("home-live-calendar-read-result.png")
+            compose.onNodeWithTag("chat-live-conversation-end").performClick()
+            compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+            compose.onNodeWithTag("chat-live-conversation-panel").assertDoesNotExist()
+            compose.onNodeWithTag(LIST).performScrollToIndex(saved.lastIndex)
+            val details = compose.onAllNodesWithTag("calendar-read-history-details")
+            details[details.fetchSemanticsNodes().lastIndex].performClick()
+            compose.onNodeWithTag(LIST).performScrollToNode(hasText("09:30〜10:30　テスト打ち合わせ"))
+            compose.onNodeWithText("09:30〜10:30　テスト打ち合わせ").assertIsDisplayed()
+            saveNativeScreenshot("home-live-calendar-history.png")
+        } finally {
+            input.cancel()
+            sandbox.close()
+        }
+    }
+
+    @Test fun liveLightingTimeoutShowsTheResolvedRemoteInConversationAndHistory() {
+        val signal = panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)
+        val target = IrRemoteDevice("live-light", "照明", "照明", listOf(
+            IrRemoteAction("full-on", "全灯", signal, IrPlaybackMode.ORIGINAL,
+                signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE),
+        ), RemoteModel.PANASONIC_HK9488.id)
+        fixture.configureRemoTimeout(target)
+        val input = Channel<String>(Channel.UNLIMITED)
+        try {
+            showLiveTranscripts(input)
+            assertTrue(input.trySend("照明を全灯にして。").isSuccess)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("live-remote-status") and hasText("Remoの応答なし"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("live-remote-target").assertTextContains("照明・全灯")
+            val liveButton = hasTestTag("open-result-remote") and hasAnyAncestor(hasTestTag("chat-live-conversation-panel"))
+            compose.onNode(liveButton).assertIsEnabled()
+            assertEquals(listOf(signal), fixture.signals)
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.modelCalls.get())
+
+            compose.onNodeWithTag("chat-live-conversation-end").performClick()
+            compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+            compose.onNodeWithTag(LIST).performScrollToNode(hasTestTag("open-result-remote"))
+            compose.onNodeWithTag("open-result-remote").assertIsDisplayed()
+            compose.onNodeWithTag(STATUS).assertTextContains("Remoの応答なし")
+            assertEquals("live-light", fixture.cards().single().remoteControlCardMetadata()?.target?.deviceId)
+            assertEquals(1, fixture.signals.size)
+            saveNativeScreenshot("home-live-appliance-timeout-history.png")
+        } finally {
+            input.cancel()
+        }
+    }
+
+    @Test fun liveMicrophoneChecksReplyAndSaveHistoryWithoutAModel() {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val prompts = listOf("もしもし。", "もしもし?")
+        val reply = "はい、聞こえています。"
+        try {
+            showLiveTranscripts(input)
+            for ((index, prompt) in prompts.withIndex()) {
+                assertTrue(input.trySend(prompt).isSuccess)
+                compose.waitUntil(5_000) {
+                    fixture.messages().size == fixture.originalMessages.size + (index + 1) * 2
+                }
+                compose.onNodeWithTag("chat-live-conversation-answer").assertTextContains(reply)
+            }
+            val history = fixture.messages().drop(fixture.originalMessages.size)
+            assertEquals(prompts.flatMap { listOf(it, reply) }, history.map { it.message })
+            assertEquals(listOf(true, false, true, false), history.map { it.isSendbyMe })
+            assertTrue(history.all { it.status == MessageStatus.COMPLETED && it.errorCode == null })
+            assertTrue(fixture.normalMessages.isEmpty())
+            assertEquals(0, fixture.modelCalls.get())
+            compose.onNodeWithTag("chat-live-conversation-end").performClick()
+            compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+            compose.onNodeWithTag("chat-live-conversation-panel").assertDoesNotExist()
+        } finally {
+            input.cancel()
+        }
+    }
+
+    @Test fun audioOnlyLiveConversationRefinesAnInferredWebQueryBeforeTheModelIsCalled() {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val queries = CopyOnWriteArrayList<String>()
+        try {
+            showLiveTranscripts(input, WebSearchHomeBindings(
+                search = { request -> queries.add(request.query); kotlinx.coroutines.awaitCancellation() },
+                pageReader = WebSearchPageReader { _, _ -> error("Only the current result may be read") },
+            ))
+            assertTrue(input.trySend("今週末、横浜で子ども向けのイベントをネットで調べて").isSuccess)
+            compose.waitUntil(8_000) { queries.size == 1 }
+            assertTrue(input.trySend("屋内だけで").isSuccess)
+            compose.waitUntil(8_000) { queries.size == 2 }
+            assertEquals(listOf("横浜 子ども向け イベント 今週末", "横浜 子ども向け イベント 今週末 屋内"), queries.toList())
+            compose.onNodeWithTag("chat-live-conversation-end").performClick()
+            compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+            compose.onNodeWithTag("chat-live-conversation-panel").assertDoesNotExist()
+            assertEquals(fixture.originalMessages, fixture.messages())
+            assertTrue(fixture.signals.isEmpty())
+        } finally {
+            input.cancel()
+        }
+    }
+
+    private fun showLiveTranscripts(input: Channel<String>, webSearchBindings: WebSearchHomeBindings? = null) {
+        fixture.configureServerSearch()
+        val settings = SettingsPreferences(requireNotNull(fixture.homeContext))
+        runBlocking {
+            settings.setLiveConversationCamera(false)
+            settings.setLiveConversationReadAloud(false)
+            settings.setLiveConversationRequireAddress(false)
+        }
+        show(webSearchBindings = webSearchBindings, liveRecognition = ChatLiveSpeechRecognition { callbacks ->
+            callbacks.onListening()
+            val text = input.receive()
+            callbacks.audioFeedback.onEchoCancellationReady(true)
+            callbacks.onSpeechStart()
+            callbacks.onSpeechEnd()
+            ChatLiveSpeechResult.Recognized(text)
+        })
+        compose.waitUntil(5_000) { fixture.viewModel.inferenceTarget.value == InferenceTarget.SERVER }
+        compose.runOnIdle { fixture.viewModel.applyInitialSelectedModel("shared-search-fixture") }
+        compose.onNode(hasContentDescription("Tools")).performClick()
+        compose.onNodeWithTag("chat-live-conversation-open").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("chat-live-conversation-panel").assertIsDisplayed()
     }
 
     @Test fun calendarRegistrationSpeaksTheVerifiedReceiptOnlyOnce() {
@@ -1981,7 +2274,7 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
-        activityResultRegistryOwner: ActivityResultRegistryOwner? = null) {
+        activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null) {
         compose.setContent {
             MaterialTheme {
                 val snackbar = remember { SnackbarHostState() }
@@ -1990,6 +2283,7 @@ class HomeRemoteControlInstrumentedTest {
                     LocalAppSnackbarHostState provides snackbar,
                     LocalRemoteControlHomeBindings provides fixture.bindings,
                     LocalWebSearchHomeBindings provides webSearchBindings,
+                    LocalLiveSpeechRecognition provides liveRecognition,
                     LocalActivityResultRegistryOwner provides (activityResultRegistryOwner ?: compose.activity),
                 ) {
                     val nav = rememberNavController()
@@ -2256,6 +2550,13 @@ class HomeRemoteControlInstrumentedTest {
         }
         fun api(active: () -> Boolean) = api(active, InfraredTransmitSnapshot())
 
+        fun configureRemoTimeout(device: IrRemoteDevice) {
+            devices = listOf(device)
+            val snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, "http://127.0.0.1/messages")
+            bindings = bindings.copy(apiFactory = { active -> api(active, snapshot) })
+            onTransmit = { throw RemoException("Remo test timeout", kind = RemoErrorKind.TIMEOUT) }
+        }
+
         private fun api(active: () -> Boolean, snapshot: InfraredTransmitSnapshot) = RemoteControlApi(RemoteControlPorts(
             loadDevices = { devices }, capabilities = { PhoneIrCapabilities(true, listOf(38_000..38_000, 40_000..40_000)) },
             transmit = ::recordSignal,
@@ -2417,6 +2718,7 @@ class HomeRemoteControlInstrumentedTest {
             "automaticPercentSetupCanStopDuringMeasurementAndRestoresTheScreenWithoutSending",
             "percentCalibrationThenSeventyPercentUsesTheAndroidRemoTransportWithoutInference",
             "compatibleAcHalfDegreesUseTheSelectedRemoWithoutCloudOrInference",
+            "heatingAndTemperatureCommandsSendOnceOnDeviceAndOnYasakaniWithCodexOnOrOff",
             "compatibleAcStopUsesTheRetainedCloudLinkWithoutRawOrInference",
             "roomTemperatureReturnsTheSensorReadingAndSpeaksWithoutInferenceOrIr",
             "roomHumidityReturnsTheCorrectSensorAndSpeaksWithoutInferenceOrIr",

@@ -29,6 +29,7 @@ fun createAndroidRemoteControlApi(
         transmitSnapshot = router::snapshot,
         transmitRouted = { snapshot, signal -> router.send(signal, snapshot) },
         cloudAc = androidNatureCloudAcProvider(app),
+        prepareRemo = router::prepareRemo,
     ))
 }
 

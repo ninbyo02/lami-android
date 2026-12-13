@@ -14,6 +14,10 @@ internal object InferenceStatsFactory {
     ): InferenceStats? {
         val resolvedStats = resolveLocalInferenceStats(trace)
         val measuredSnapshot = trace.measuredTokenSnapshot
+        val backendDecode = liteRtLmDecodeMetrics(
+            measuredSnapshot?.lastDecodeTokenCount,
+            measuredSnapshot?.rawDecodeTokensPerSecond?.toDoubleOrNull(),
+        )
         val existingOutputTokens = resolvedStats.outputTokens.value
         val existingTotalTokens = resolvedStats.totalTokens.value
         val existingTimeToFirstTokenMs = resolvedStats.firstTokenMs.value
@@ -40,12 +44,14 @@ internal object InferenceStatsFactory {
                 }
             }
         val inputTokens = measuredSnapshot?.inputTokens ?: trace.sessionPromptTokens
-        val outputTokens = measuredSnapshot?.outputTokens ?: existingOutputTokens ?: trace.sessionResponseTokens
-        val totalTokens = measuredSnapshot?.totalTokens ?: existingTotalTokens ?: trace.sessionTotalTokens
-        val tokensPerSecond = measuredSnapshot?.tokensPerSecond
+        val outputTokens = backendDecode?.outputTokens
+            ?: measuredSnapshot?.outputTokens ?: existingOutputTokens ?: trace.sessionResponseTokens
+        val totalTokens = if (backendDecode != null) inputTokens?.plus(backendDecode.outputTokens)
+            else measuredSnapshot?.totalTokens ?: existingTotalTokens ?: trace.sessionTotalTokens
+        val tokensPerSecond = backendDecode?.tokensPerSecond ?: measuredSnapshot?.tokensPerSecond
             ?: buildLocalTokensPerSecondOrNull(
                 outputTokens = outputTokens,
-                generationTimeMs = generationTimeMs,
+                generationTimeMs = measuredSnapshot?.decodeDurationMs ?: generationTimeMs,
             )
         val modelName = trace.modelNameProbe.stringValueOrNull()
             ?: trace.localModelDisplayName?.trim()?.takeIf { it.isNotBlank() }
@@ -66,14 +72,14 @@ internal object InferenceStatsFactory {
             totalTokens = totalTokens,
             tokensPerSecond = tokensPerSecond,
             charsPerSecond = measuredSnapshot?.charsPerSecond,
-            tokenCountMode = measuredSnapshot?.tokenCountMode,
+            tokenCountMode = if (backendDecode != null) "native_reported" else measuredSnapshot?.tokenCountMode,
             notes = measuredSnapshot?.notes,
             completionTokens = outputTokens,
             finishReason = finishReason,
             generationTimeMs = generationTimeMs,
-            decodeDurationMs = measuredSnapshot?.decodeDurationMs,
-            totalDurationMs = measuredSnapshot?.totalDurationMs,
-            generationDurationNs = existingGenerationDurationNs ?: fallbackGenerationDurationNs,
+            decodeDurationMs = backendDecode?.durationNs?.div(1_000_000L) ?: measuredSnapshot?.decodeDurationMs,
+            totalDurationMs = generationTimeMs.takeIf { it > 0L } ?: measuredSnapshot?.totalDurationMs,
+            generationDurationNs = backendDecode?.durationNs ?: existingGenerationDurationNs ?: fallbackGenerationDurationNs,
             evalDurationNs = totalInferenceDurationNs,
             modelLoadDurationNs = existingLoadDurationNs,
             promptEvalDurationNs = fallbackPromptEvalNs,
@@ -96,11 +102,12 @@ internal object InferenceStatsFactory {
             ?.let { output -> output.codePointCount(0, output.length).coerceAtLeast(1) }
         val outputTokens = timing.outputTokens ?: estimatedOutputTokens
         val inputTokens = result.inputPrompt
-            .takeIf { it.isNotBlank() }
+            .takeUnless { timing.tokenCountMode == NpuStandardRouteS1Contract.TOKEN_COUNT_MODE_NATIVE_REPORTED }
+            ?.takeIf { it.isNotBlank() }
             ?.let { prompt -> prompt.codePointCount(0, prompt.length).coerceAtLeast(1) }
         val totalTokens = when {
             inputTokens != null && outputTokens != null -> inputTokens + outputTokens
-            else -> outputTokens
+            else -> outputTokens.takeUnless { timing.tokenCountMode == NpuStandardRouteS1Contract.TOKEN_COUNT_MODE_NATIVE_REPORTED }
         }
         val modelName = result.selectedModelName
             .takeIf { it.isNotBlank() }

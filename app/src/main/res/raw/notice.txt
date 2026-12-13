@@ -932,6 +932,48 @@ Source: https://clrd.ninjal.ac.jp/unidic/
 The application uses a compact, unambiguous-form projection with its existing IPADIC tokenizer; it does not bundle the full UniDic analyzer.
 
 
+Japan Post nationwide address readings
+Source: https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
+The application derives kana place-name readings from the nationwide UTF-8 postal-code data.
+Reuse and redistribution terms: https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
+
+デジタル庁「アドレス・ベース・レジストリ 町字マスター」
+出典 https://dataset.address-br.digital.go.jp/
+LAMIが確認済みの小字と読みを抽出し、住所表記を正規化して辞書に加工。
+公共データ利用規約（第1.0版） https://www.digital.go.jp/policies/base_registry_address_tos
+
+Wikidata station name and kana statements
+Source: https://www.wikidata.org/ and https://query.wikidata.org/sparql
+CC0 1.0. LAMI extracted Japanese station names, readings and prefectures.
+https://www.wikidata.org/wiki/Wikidata:Licensing
+
+国土地理院「地名集日本」（2021年更新、令和8年3月24日訂正）
+出典 https://www.gsi.go.jp/kihonjohochousa/gazetteer.html
+LAMIが自然地名と読みを抽出し、発音辞書に加工。
+国土地理院コンテンツ利用規約 https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html
+
+UniDic Contemporary Written Japanese 2025.12
+Copyright (c) 2023 National Institute for Japanese Language and Linguistics
+LAMI extracted unambiguous verb and adjective forms. Modified BSD license.
+Source: https://clrd.ninjal.ac.jp/unidic/download.html
+License: assets/licenses/unidic-cwj-202512-bsd.txt
+
+SudachiDict Full 20261015
+Copyright (c) 2017-2023 Works Applications Co., Ltd.
+LAMI extracted contextual readings from the Full supplementary lexicon.
+Apache License 2.0. The upstream legal notice also credits the NEologd data.
+Source: https://github.com/WorksApplications/SudachiDict/tree/v20261015
+License and notice: assets/licenses/sudachidict-20261015-apache-2.0.txt and assets/licenses/sudachidict-20261015-legal.txt
+
+JMnedict (2026-12-12), Electronic Dictionary Research and Development Group
+LAMI extracts Japanese spellings, readings and name types, and marks ambiguous spellings in the resulting index.
+The JMnedict-derived ja-jmnedict.bin.gz is distributed under Creative Commons Attribution-ShareAlike 4.0 International.
+Source: https://www.edrdg.org/pub/Nihongo/JMnedict.xml.gz
+Documentation: https://www.edrdg.org/enamdict/enamdict_doc.html
+EDRDG licence: https://www.edrdg.org/edrdg/newlic.html
+CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+Copies are included in assets/licenses/jmnedict/.
+
 ReazonSpeech k2 v2 Japanese ASR (INT8 ONNX)
 Reazon Human Interaction Laboratory / sherpa-onnx contributors
 Apache License 2.0

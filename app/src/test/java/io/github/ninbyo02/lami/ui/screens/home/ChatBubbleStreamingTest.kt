@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -114,6 +115,15 @@ class ChatBubbleStreamingTest {
         val sanitized = sanitizeAssistantMessageForDisplay(raw)
 
         assertEquals("回答本文の先頭\n追記です", sanitized)
+    }
+
+    @Test
+    fun sanitizeAssistantMessageForDisplay_reusesLargeUnchangedHtmlReply() {
+        val embeddedImage = "A".repeat(600_000)
+        val reply = "HTMLを保存しました。\n\n```html\n<img src=\"data:image/png;base64,$embeddedImage\">\n```"
+
+        assertSame(reply, sanitizeAssistantMessageForDisplay(reply))
+        assertEquals("HTMLを保存しました。\n$reply", sanitizeAssistantMessageForDisplay("HTMLを保存しました。\r\n$reply\r\n  RAW:\r\nhidden"))
     }
 
     @Test

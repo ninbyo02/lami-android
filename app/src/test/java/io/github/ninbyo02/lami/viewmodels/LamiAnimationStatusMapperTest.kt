@@ -7,14 +7,28 @@ import org.junit.Test
 class LamiAnimationStatusMapperTest {
 
     @Test
-    fun `prioritizes talking when speaking state`() {
+    fun `uses speaking while TTS plays during inference`() {
         val result = mapToAnimationLamiStatus(
-            lamiState = LamiState.Speaking(12),
-            uiState = UiState.Loading,
+            lamiState = LamiState.Thinking,
+            uiState = UiState.Streaming("Part of the reply"),
             selectedModel = "llama3",
+            isTtsPlaying = true,
+            previousStatus = LamiAnimationStatus.Thinking,
         )
 
-        assertEquals(LamiStatus.TALKING, result)
+        assertEquals(LamiAnimationStatus.Speaking, result)
+    }
+
+    @Test
+    fun `keeps thinking while reply text arrives without playback`() {
+        val result = mapToAnimationLamiStatus(
+            lamiState = LamiState.Speaking(120),
+            uiState = UiState.Streaming("Part of the reply"),
+            selectedModel = "llama3",
+            previousStatus = LamiAnimationStatus.Ready,
+        )
+
+        assertEquals(LamiAnimationStatus.Thinking, result)
     }
 
     @Test

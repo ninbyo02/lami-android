@@ -60,6 +60,18 @@ class HtmlCodeTest {
     }
 
     @Test
+    fun repeatedBridgeDownloadHeadingIsShownOnceAndNamesTheOriginalFile() {
+        val path = "games/落ちもの.html"
+        val heading = "ダウンロード用HTML（PCの保存ファイル）: $path"
+        val source = "<html>ゲーム</html>"
+        val text = "操作を確認しました。\n\n$heading\n\n$heading\n\n```html\n$source\n```"
+        assertEquals(
+            listOf(Segment.Text("操作を確認しました。\n\n$heading"), Segment.Code("html", source, htmlFileName = "落ちもの.html")),
+            prepareHtmlAttachments(parseFencedCodeSegments(text)),
+        )
+    }
+
+    @Test
     fun longAndTildeFencesKeepEmbeddedMarkdownAndStillOfferTheFullHtml() {
         val source = "<html><script>const example = `\n```js\ncode\n```\n`;</script></html>"
         for (fence in listOf("````", "~~~~")) {

@@ -38,13 +38,19 @@ class InfraredTransmitRouter(
     private val remoTransmit: (String, RemoSignal, Int) -> Unit = { endpoint, signal, additionalQuietUs ->
         RemoLocalClient(endpoint.removeSuffix("/messages")).send(signal, additionalQuietUs)
     },
+    private val remoPrepare: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context) : this(
+    constructor(context: Context) : this(context, RemoTransmitter(context))
+
+    private constructor(context: Context, remo: RemoTransmitter) : this(
         loadSettings = InfraredTransmitSettingsStore(context)::load,
         phoneCapabilities = PhoneInfraredSender(context)::capabilities,
         phoneTransmit = PhoneInfraredSender(context)::send,
-        remoTransmit = RemoTransmitter(context)::send,
+        remoTransmit = remo::send,
+        remoPrepare = remo::prepareForSend,
     )
+
+    internal fun prepareRemo(endpoint: String, checkActive: () -> Unit) = remoPrepare(endpoint, checkActive)
 
     fun snapshot(): InfraredTransmitSnapshot = infraredTransmitSnapshot(loadSettings())
 

@@ -13,10 +13,11 @@ class CodexExecutionSettingsTest {
     @Test
     fun executionPreservesTheChosenServiceAndModelAndUsesSeparateBridgeCredentials() {
         val settings = CodexExecutionSettings(true, StrataConnectionSettings("http://pc.test:18081/v1", "pc-fixture"))
-        for (provider in listOf(RemoteProvider.STRATA, RemoteProvider.LEMONADE, RemoteProvider.OLLAMA)) {
+        for (provider in listOf(RemoteProvider.STRATA, RemoteProvider.LEMONADE, RemoteProvider.OLLAMA, RemoteProvider.OPENAI_COMPATIBLE)) {
             val url = when (provider) {
                 RemoteProvider.STRATA -> "http://pc.test:18080/v1"
                 RemoteProvider.OLLAMA -> "http://pc.test:11434"
+                RemoteProvider.OPENAI_COMPATIBLE -> "http://pc.test:8765/v1"
                 else -> "http://pc.test:13305"
             }
             val source = provider.toOpenAiCompatibleConfig(url)
@@ -38,6 +39,7 @@ class CodexExecutionSettingsTest {
         assertFalse(CodexExecutionSettings(true).isActive(RemoteProvider.LM_STUDIO))
         assertTrue(CodexExecutionSettings(true).isActive(RemoteProvider.OLLAMA))
         assertTrue(CodexExecutionSettings(true).isActive(RemoteProvider.LEMONADE))
+        assertTrue(CodexExecutionSettings(true).isActive(RemoteProvider.OPENAI_COMPATIBLE))
         assertThrows(IllegalStateException::class.java) {
             prepareCodexRequest(JSONObject(), RemoteProvider.STRATA,
                 RemoteProvider.STRATA.toOpenAiCompatibleConfig("http://pc.test:18080/v1"), CodexExecutionSettings(true), null)

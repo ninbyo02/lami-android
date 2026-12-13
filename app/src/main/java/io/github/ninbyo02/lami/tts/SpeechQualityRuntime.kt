@@ -79,7 +79,7 @@ internal object SpeechQualityRuntime {
             }
             scope.launch {
                 SettingsPreferences(context).ttsVoiceModelIdFlow.collect { selected ->
-                    supported = "supertonic3" in selected && "light5" in selected
+                    supported = selected.isSupertonicLight5Voice()
                     store.update { it.supportedVoice = supported }
                     refresh(); wake.trySend(Unit)
                 }
@@ -106,6 +106,11 @@ internal object SpeechQualityRuntime {
                 wake.trySend(Unit)
             }
         }
+
+        fun begin(modelId: String): SpeechQualityCapture? {
+            if (!modelId.isSupertonicLight5Voice()) return null
+            return recorder.capture(nextReplySnapshot, state.value.enabled)
+        }
     }
 
     fun initialize(context: Context): Runtime = synchronized(this) {
@@ -115,12 +120,9 @@ internal object SpeechQualityRuntime {
     fun runtime(context: Context): Runtime = initialize(context)
     fun prioritize(): AutoCloseable? = instance?.priority()
 
-    fun begin(context: Context, modelId: String): SpeechQualityCapture? {
-        if (modelId !in listOf(LamiSupertonicNpuBundle.CPU_MODEL_ID, LamiSupertonicNpuBundle.MODEL_ID)) return null
-        val runtime = instance ?: return null
-        val snapshot = runtime.nextReplySnapshot
-        return runtime.recorder.capture(snapshot, runtime.state.value.enabled)
-    }
+    fun chatPronunciationSnapshot(): SpeechQualitySnapshot? = currentSnapshot.takeIf { instance?.supported == true }
+
+    fun begin(context: Context, modelId: String): SpeechQualityCapture? = instance?.begin(modelId)
 
     fun updated(context: Context) {
         context.sendBroadcast(Intent(ACTION_UPDATED).setPackage(context.packageName))
@@ -142,16 +144,19 @@ internal class SpeechQualityCapture(
     private val onFinished: ((Boolean) -> Unit)? = null,
 ) : ThreadContextElement<SpeechQualityCapture?>, AbstractCoroutineContextElement(Key) {
     internal data class Part(val source: String, val nativeText: String, val steps: Int, val cpu: Boolean,
-        val pcm: ChatReplyPcm, val context: String, val ruleId: String?, val speechSpeed: Float? = null, val voiceSeed: Int? = null,
-        val ruleIds: List<String>? = null)
+        val pcm: ChatReplyPcm?, val context: String, val ruleId: String?, val speechSpeed: Float? = null, val voiceSeed: Int? = null,
+        val ruleIds: List<String>? = null, val comparisonProfile: SpeechQualityProfile? = null,
+        val generalizedRuleIds: List<String>? = null, val originalContext: String? = null)
     private val decisions = ConcurrentHashMap<String, SpeechQualityDecision>()
     private val parts = mutableListOf<Part>()
+    private val originals = ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<String>>()
     val id: String = speechQualityHash(java.util.UUID.randomUUID().toString())
     private val finished = java.util.concurrent.atomic.AtomicBoolean()
     private var offered = 0
     @Volatile private var complete = false
     @Volatile private var drained = false
     @Volatile private var underruns = -1
+    val collecting: Boolean get() = collect
 
     fun decision(text: String, baseline: String): SpeechQualityDecision? {
         val key = text + '\u0000' + baseline
@@ -161,12 +166,20 @@ internal class SpeechQualityCapture(
 
     fun cacheKey(text: String, baseline: String): String = decision(text, baseline)?.let { "$text#quality:${it.cacheSuffix}" } ?: text
 
-    @Synchronized fun offer(source: String, baseline: String, steps: Int, cpu: Boolean, pcm: ChatReplyPcm) {
+    fun rememberSource(original: String, phrases: List<String>) {
+        if (!collect || original.length > 512 || originals.size >= 64) return
+        for (phrase in phrases) if (phrase.isNotBlank() && !ChatReplyPacing.isComma(phrase))
+            originals.getOrPut(phrase) { java.util.concurrent.ConcurrentLinkedQueue() }.apply { if (size < 8) add(original) }
+    }
+
+    @Synchronized fun offer(source: String, baseline: String, steps: Int, cpu: Boolean, pcm: ChatReplyPcm?,
+        comparisonProfile: SpeechQualityProfile? = null) {
         if (!collect || source.isBlank() || ChatReplyPacing.isComma(source)) return
         val decision = decision(source, baseline)
         val context = "$id:$offered"
         val part = Part(source, decision?.nativeText ?: baseline, decision?.steps ?: steps,
-            decision?.cpu ?: cpu, pcm, context, decision?.ids?.singleOrNull(), decision?.speed, decision?.seed, decision?.ids)
+            decision?.cpu ?: cpu, pcm, context, decision?.ids?.singleOrNull(), decision?.speed, decision?.seed, decision?.ids,
+            comparisonProfile.takeIf { decision?.generalized == true }, decision?.ids?.takeIf { decision.generalized }, originals[source]?.poll())
         offered++
         if (onPart != null) onPart.invoke(part) else parts += part
     }
@@ -190,16 +203,74 @@ internal class SpeechQualityCapture(
     }
 }
 
+/** A long streaming phrase loses its PCM, not its pending text or its missing-audio count. */
+internal class SpeechQualityStreamSamples(private val limit: Int = SpeechQualityPolicy.MAX_CLIP_FRAMES) {
+    private val parts = mutableListOf<FloatArray>()
+    private var frames = 0
+    private var overflow = false
+    fun add(samples: FloatArray) {
+        if (overflow) return
+        if (samples.size > limit - frames) { parts.clear(); overflow = true; return }
+        parts += samples.copyOf(); frames += samples.size
+    }
+    fun finish(): ChatReplyPcm? = if (overflow || frames == 0) null else ChatReplyPcm.recorded(parts)
+}
+
 internal object SpeechQualityFingerprint {
     fun voiceDirectory(context: Context): File = context.filesDir.resolve("local_models/tts_audition/supertonic3/light5")
         .takeIf(File::isDirectory) ?: context.filesDir.resolve("supertonic3-light5")
 
+    // This compatibility edge is restricted to one audited generation source revision.
+    // Evaluator-only changes keep its epoch; future synthesis changes cannot inherit it.
+    private const val LEGACY_FRONTEND = "4a269624276941ce40fc21357c221d734ce82fc8b010f866112d8f19c1457610"
+    private const val COMPATIBLE_GENERATION = "8554f479c61d7a267d6133d160d1e19ff135e7d43bac4ddb7f108c624d729acf"
+
     fun load(context: Context, storage: File): String? {
+        val signature = signature(context, storage, legacy = false) ?: return null
+        val store = SpeechQualityStore(storage)
+        val previous = store.read()
+        val legacy = if (previous.generationSignature.isBlank() && previous.fingerprint.isNotBlank() &&
+            io.github.ninbyo02.lami.BuildConfig.SPEECH_QUALITY_FRONTEND_SHA == COMPATIBLE_GENERATION)
+            signature(context, storage, legacy = true) else null
+        val evaluator = evaluatorSignature(context, storage)
+        if (previous.generationSignature == signature && previous.evaluationSignature == evaluator && previous.fingerprint.isNotBlank())
+            return previous.fingerprint
+        return store.adoptGeneration(signature, legacy, evaluator)
+    }
+
+    private fun evaluatorSignature(context: Context, storage: File): String {
+        val name = "liblami_speech_phonemes.so"
+        val native = File(context.applicationInfo.nativeLibraryDir, name)
+        val packed = if (native.isFile) null else ZipFile(context.applicationInfo.sourceDir)
+        try {
+            val entry = if (native.isFile) null else Build.SUPPORTED_ABIS.asSequence()
+                .mapNotNull { packed!!.getEntry("lib/$it/$name") }.firstOrNull()
+            val version = io.github.ninbyo02.lami.BuildConfig.SPEECH_QUALITY_EVALUATOR_SHA
+            val stamp = "$version:" + if (native.isFile) "${native.length()}:${native.lastModified()}" else "${entry?.size}:${entry?.crc}"
+            return RandomAccessFile(storage.resolve("evaluation.lock"), "rw").use { lock -> lock.channel.lock().use withEvaluationLock@ {
+                val cache = storage.resolve("evaluation-fingerprint")
+                if (cache.isFile) {
+                    val rows = cache.readLines()
+                    if (rows.size == 2 && rows[0] == stamp && rows[1].matches(Regex("[a-f0-9]{64}"))) return@withEvaluationLock rows[1]
+                }
+                val digest = MessageDigest.getInstance("SHA-256"); digest.update(version.toByteArray())
+                val input = if (native.isFile) native.inputStream() else packed!!.getInputStream(checkNotNull(entry))
+                input.use { stream -> val bytes = ByteArray(256 * 1024)
+                    while (true) { val count = stream.read(bytes); if (count < 0) break; digest.update(bytes, 0, count) }
+                }
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                cache.writeText("$stamp\n$hash\n"); hash
+            } }
+        } finally { packed?.close() }
+    }
+
+    private fun signature(context: Context, storage: File, legacy: Boolean): String? {
         val directory = voiceDirectory(context)
         val required = listOf("duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "voice.bin")
         if (required.any { !directory.resolve(it).isFile }) return null
         val files = directory.listFiles().orEmpty().filter { it.isFile && (it.name in required || it.name in listOf("unicode_indexer.bin", "manifest.json")) }.sortedBy(File::getName)
-        val names = listOf("libsherpa-onnx-c-api.so", "libsherpa-onnx-jni.so", "libonnxruntime.so", "liblami_speech_phonemes.so")
+        val names = listOf("libsherpa-onnx-c-api.so", "libsherpa-onnx-jni.so", "libonnxruntime.so") +
+            if (legacy) listOf("liblami_speech_phonemes.so") else emptyList()
         val native = names.map { File(context.applicationInfo.nativeLibraryDir, it) }.filter(File::isFile)
         val packed = if (native.size < names.size) ZipFile(context.applicationInfo.sourceDir) else null
         try {
@@ -208,18 +279,19 @@ internal object SpeechQualityFingerprint {
                 checkNotNull(entry) { "Missing native speech runtime: $name" }
             }
             val allFiles = files + native
-            val version = io.github.ninbyo02.lami.BuildConfig.SPEECH_QUALITY_FRONTEND_SHA
-            val asrManifest = context.assets.open("speech_quality/asr/manifest.json").bufferedReader().use { it.readText() }
-            val stamp = "${SpeechQualityPolicy.REVISION}:$version:${speechQualityHash(asrManifest)}:" +
+            val version = if (legacy) LEGACY_FRONTEND else io.github.ninbyo02.lami.BuildConfig.SPEECH_QUALITY_FRONTEND_SHA
+            val asrManifest = if (legacy) context.assets.open("speech_quality/asr/manifest.json").bufferedReader().use { it.readText() } else ""
+            val prefix = if (legacy) "1:$version:$asrManifest" else "render-v1:$version"
+            val stamp = "$prefix:" +
                 allFiles.joinToString { "${it.name}:${it.length()}:${it.lastModified()}" } + entries.joinToString { "${it.name}:${it.size}:${it.crc}" }
             storage.mkdirs()
             return RandomAccessFile(storage.resolve("model.lock"), "rw").use { lock -> lock.channel.lock().use withLock@ {
-                val cache = storage.resolve("model-fingerprint")
+                val cache = storage.resolve(if (legacy) "legacy-fingerprint" else "render-fingerprint")
                 if (cache.isFile) {
                     val lines = cache.readLines()
                     if (lines.size == 2 && lines[0] == stamp && lines[1].matches(Regex("[a-f0-9]{64}"))) return@withLock lines[1]
                 }
-                val digest = MessageDigest.getInstance("SHA-256"); digest.update("${SpeechQualityPolicy.REVISION}:$version:$asrManifest".toByteArray())
+                val digest = MessageDigest.getInstance("SHA-256"); digest.update(prefix.toByteArray())
                 for (file in allFiles) file.inputStream().use { input ->
                     digest.update(file.name.toByteArray()); val bytes = ByteArray(256 * 1024)
                     while (true) { val count = input.read(bytes); if (count < 0) break; digest.update(bytes, 0, count) }

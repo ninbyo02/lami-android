@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.geniex
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.ComponentCallbacks2
 import android.content.Intent
@@ -40,8 +41,8 @@ import kotlinx.coroutines.withContext
 /** Bound only by LAMI. Native faults here leave the chat process running. */
 class GenieXService : Service() {
     private data class ModelFile(val file: File, val bytes: Long = file.length(), val modified: Long = file.lastModified())
-    private data class ResidentKey(val ownerId: Long, val model: ModelFile, val projector: ModelFile?)
-    private data class PrepareRequest(val ownerId: Long, val modelPath: String, val projectorPath: String)
+    private data class ResidentKey(val ownerId: Long, val model: ModelFile, val projector: ModelFile?, val target: ComputeTarget)
+    private data class PrepareRequest(val ownerId: Long, val modelPath: String, val projectorPath: String, val target: ComputeTarget)
     private data class Preparation(val request: PrepareRequest, val job: Job)
     private data class ResidentSession(
         val serviceToken: Any,
@@ -50,6 +51,7 @@ class GenieXService : Service() {
         val requestId: Long,
         val needsReset: Boolean,
     )
+    private class GpuTextBackendFailure(cause: Throwable) : Exception(cause.localizedMessage, cause)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val serviceToken = Any()
@@ -71,10 +73,13 @@ class GenieXService : Service() {
             callback: IGenieXCallback,
         ) {
             logGenieXTiming(requestId, "geniex_service_accepted")
-            val matchingPreparation = if (residentOwnerId != 0L && compute == ComputeTarget.NPU.value) {
-                PrepareRequest(residentOwnerId, modelPath, projectorPath)
-            } else null
-            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation) {
+            val gpuText = compute == ComputeTarget.GPU.value && projectorPath.isEmpty() && isGenieXGpuTextModel(modelPath)
+            val matchingPreparation = if (residentOwnerId == 0L) null else when {
+                gpuText -> PrepareRequest(residentOwnerId, modelPath, projectorPath, ComputeTarget.GPU)
+                compute == ComputeTarget.NPU.value -> PrepareRequest(residentOwnerId, modelPath, projectorPath, ComputeTarget.NPU)
+                else -> null
+            }
+            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation, waitForStoppedRequest = gpuText) {
                 runInference(requestId, modelPath, projectorPath, compute, history, residentOwnerId, maxOutputTokens, callback)
             }
         }
@@ -119,8 +124,13 @@ class GenieXService : Service() {
             }
         }
 
-        override fun prepareResident(ownerId: Long, modelPath: String, projectorPath: String) {
-            val request = PrepareRequest(ownerId, modelPath, projectorPath)
+        override fun prepareResident(ownerId: Long, modelPath: String, projectorPath: String, compute: String) {
+            val target = when {
+                compute == ComputeTarget.NPU.value -> ComputeTarget.NPU
+                compute == ComputeTarget.GPU.value && projectorPath.isEmpty() && isGenieXGpuTextModel(modelPath) -> ComputeTarget.GPU
+                else -> return
+            }
+            val request = PrepareRequest(ownerId, modelPath, projectorPath, target)
             scope.launch {
                 if (ownerId == 0L || generation?.isCompleted == false || preparation?.request == request) return@launch
                 cancelPreparation()
@@ -152,42 +162,61 @@ class GenieXService : Service() {
         callback: IGenieXCallback,
         residentOwnerId: Long = 0L,
         matchingPreparation: PrepareRequest? = null,
+        waitForStoppedRequest: Boolean = false,
         run: suspend () -> GenieXReply,
     ) {
         scope.launch {
-            if (generation?.isCompleted == false) {
+            val previous = generation?.takeUnless(Job::isCompleted)
+            if (previous != null && (!waitForStoppedRequest || !previous.isCancelled)) {
                 notifyFailure(callback, "前回の GenieX 推論を終了しています")
                 return@launch
             }
+            val textRequest = matchingPreparation?.projectorPath == ""
             val preparing = preparation?.takeIf { it.request == matchingPreparation }
             if (preparing == null) cancelPreparation()
             activeId = requestId
             activeResidentOwner = residentOwnerId
-            activeResidentText = residentOwnerId != 0L && matchingPreparation?.projectorPath == ""
+            activeResidentText = textRequest
             generation = scope.launch {
                 var delivered = false
+                var cancelled = false
+                var failureMessage: String? = null
+                var gpuTextBackendFailed = false
                 try {
+                    // A resend just after Stop must wait for the cancelled JNI stream to join.
+                    if (previous != null) withContext(NonCancellable) { previous.join() }
                     preparing?.job?.join()
                     val answer = withContext(Dispatchers.IO) { nativeMutex.withLock { run() } }
                     callback.onFinished(answer.text, answer.completion?.finishReason.orEmpty(),
-                        answer.completion?.inputTokens ?: -1L, answer.completion?.outputTokens ?: -1L)
+                        answer.completion?.inputTokens ?: -1L, answer.completion?.outputTokens ?: -1L,
+                        answer.completion?.decodeDurationNs ?: -1L)
                     delivered = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
+                } catch (stopped: CancellationException) {
+                    cancelled = true
+                    throw stopped
                 } catch (failure: Exception) {
                     Log.e(TAG, "GenieX inference failed on $compute", failure)
-                    notifyFailure(callback, failure.localizedMessage?.take(240) ?: "GenieX 推論に失敗しました")
+                    failureMessage = failure.localizedMessage?.take(240) ?: "GenieX 推論に失敗しました"
+                    gpuTextBackendFailed = failure is GpuTextBackendFailure
                 } catch (failure: LinkageError) {
                     Log.e(TAG, "GenieX native libraries could not load", failure)
-                    notifyFailure(callback, "端末で GenieX の推論ライブラリを読み込めません")
+                    failureMessage = "端末で GenieX の推論ライブラリを読み込めません"
                 } finally {
-                    if (!delivered && residentOwnerId != 0L) {
-                        withContext(NonCancellable) { releaseIdleResident(residentOwnerId) }
+                    try {
+                        if (!delivered && residentOwnerId != 0L) {
+                            withContext(NonCancellable) {
+                                releaseIdleResident(residentOwnerId, preserveText = cancelled && textRequest)
+                            }
+                        }
+                    } finally {
+                        if (activeId == requestId) {
+                            activeId = null
+                            activeResidentOwner = 0L
+                            activeResidentText = false
+                        }
                     }
-                    activeId = null
-                    activeResidentOwner = 0L
-                    activeResidentText = false
                 }
+                failureMessage?.let { notifyFailure(callback, it, gpuTextBackendFailed) }
             }
         }
     }
@@ -223,10 +252,11 @@ class GenieXService : Service() {
         active.job.cancel()
     }
 
-    private suspend fun releaseIdleResident(ownerId: Long? = null) = withContext(Dispatchers.IO) {
+    private suspend fun releaseIdleResident(ownerId: Long? = null, preserveText: Boolean = false) = withContext(Dispatchers.IO) {
         nativeMutex.withLock {
             val resident = residentSession
             if (resident != null && resident.serviceToken === serviceToken && (ownerId == null || resident.key.ownerId == ownerId)) {
+                if (preserveText && resident.key.projector == null && resident.session is LlmWrapper) return@withLock
                 closeResident()
             }
         }
@@ -245,7 +275,9 @@ class GenieXService : Service() {
         val resident = ResidentSession(serviceToken, key, session, requestId, needsReset)
         residentSession = resident
         scope.launch {
-            delay(if (key.projector == null) TEXT_RESIDENT_IDLE_TIMEOUT_MS else RESIDENT_IDLE_TIMEOUT_MS)
+            val idleTimeout = if (key.projector == null && key.target == ComputeTarget.NPU) TEXT_RESIDENT_IDLE_TIMEOUT_MS
+                else RESIDENT_IDLE_TIMEOUT_MS
+            delay(idleTimeout)
             withContext(Dispatchers.IO) {
                 nativeMutex.withLock {
                     if (residentSession === resident) closeResident()
@@ -254,9 +286,9 @@ class GenieXService : Service() {
         }
     }
 
-    private fun notifyFailure(callback: IGenieXCallback, message: String) {
+    private fun notifyFailure(callback: IGenieXCallback, message: String, gpuTextBackendFailed: Boolean = false) {
         try {
-            callback.onError(message)
+            callback.onError(message, gpuTextBackendFailed)
         } catch (disconnected: RemoteException) {
             Log.d(TAG, "Chat disconnected", disconnected)
         }
@@ -316,10 +348,16 @@ class GenieXService : Service() {
         )
     }
 
-    private suspend fun openLlm(model: File, compute: String, config: ModelConfig): LlmWrapper =
-        LlmWrapper.builder().llmCreateInput(
+    private suspend fun openLlm(model: File, compute: String, config: ModelConfig): LlmWrapper {
+        if (compute == ComputeTarget.GPU.value && isGenieXGpuTextModel(model.path)) {
+            val memory = ActivityManager.MemoryInfo()
+            getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+            check(!memory.lowMemory) { "GenieX のGPUモデルを読み込むためのメモリが不足しています" }
+        }
+        return LlmWrapper.builder().llmCreateInput(
             LlmCreateInput(model_path = model.path, config = config, runtime_id = "llama_cpp", compute_unit = compute),
         ).build().getOrThrow()
+    }
 
     private fun openVision(model: File, projector: File, target: ComputeTarget): GenieXVlmSession =
         GenieXVlmSession(
@@ -333,11 +371,11 @@ class GenieXService : Service() {
 
     // Called with nativeMutex held. A cancellation during open still owns the session until it can be closed.
     private suspend fun prepareSession(request: PrepareRequest) {
-        val target = ComputeTarget.NPU
+        val target = request.target
         val model = requireModel(request.modelPath, target.value)
         val projector = request.projectorPath.takeIf(String::isNotBlank)?.let { appFile(it, "local_models/geniex") }
         if (projector != null) require(inspectProjector(model, projector).supportsImage) { "登録した mmproj は画像入力に対応していません" }
-        val key = ResidentKey(request.ownerId, ModelFile(model), projector?.let(::ModelFile))
+        val key = ResidentKey(request.ownerId, ModelFile(model), projector?.let(::ModelFile), target)
         val retained = residentSession
         if (retained != null && retained.serviceToken === serviceToken && retained.key == key) return
         currentCoroutineContext().ensureActive()
@@ -390,21 +428,23 @@ class GenieXService : Service() {
         val capabilities = projector?.let { inspectProjector(model, it) }
         require(imageCount == 0 || capabilities?.supportsImage == true) { "登録した mmproj は画像入力に対応していません" }
         require(audioCount == 0 || capabilities?.supportsAudio == true) { "登録した mmproj は音声入力に対応していません" }
-        val residentKey = if (residentOwnerId != 0L && target == ComputeTarget.NPU &&
-            (!hasMedia || projector != null && imageCount > 0 && audioCount == 0)
-        ) ResidentKey(residentOwnerId, ModelFile(model), projector?.let(::ModelFile)) else null
+        val gpuText = target == ComputeTarget.GPU && !hasMedia && isGenieXGpuTextModel(model.path)
+        val npuResident = target == ComputeTarget.NPU && (!hasMedia || projector != null && imageCount > 0 && audioCount == 0)
+        val residentKey = if (residentOwnerId != 0L && (gpuText || npuResident)) {
+            ResidentKey(residentOwnerId, ModelFile(model), projector?.let(::ModelFile), target)
+        } else null
         imagePaths.forEach { appFile(it, "chat_attachments") }
         turns.forEach { turn ->
             turn.audioPath?.let { appFile(it, "chat_attachments") }
         }
         currentCoroutineContext().ensureActive()
         logGenieXTiming(requestId, "geniex_inputs_ready")
-        initializeSdk()
-        logGenieXTiming(requestId, "geniex_sdk_ready")
 
         val requestContext = currentCoroutineContext()
         var wrapper: Closeable? = null
         try {
+            initializeSdk()
+            logGenieXTiming(requestId, "geniex_sdk_ready")
             // Keep ownership even if the caller stops during native model creation.
             withContext(NonCancellable) {
                 val retained = residentSession
@@ -494,7 +534,9 @@ class GenieXService : Service() {
                 }
                 else -> error("Unknown GenieX session")
             }
-            val completion = genieXCompletion(profile?.stopReason, profile?.promptTokens, profile?.generatedTokens, maxTokens)
+            val completion = genieXCompletion(
+                profile?.stopReason, profile?.promptTokens, profile?.generatedTokens, maxTokens, profile?.decodeTimeMs,
+            )
             Log.i(TAG, "Generation finished: reason=${completion.finishReason} input_tokens=${completion.inputTokens} " +
                 "output_tokens=${completion.outputTokens} output_limit=$maxTokens")
             logGenieXTiming(requestId, "geniex_generation_done")
@@ -508,6 +550,23 @@ class GenieXService : Service() {
                 logGenieXTiming(requestId, "geniex_session_retained")
             }
             return GenieXReply(reply, completion)
+        } catch (cancelled: CancellationException) {
+            // consumeGenieXStream requests stop and joins its JNI producer before throwing.
+            // Preserve only a stopped text model; reset its context before the next request.
+            // Native/stop failures still close the model, as do media requests.
+            val session = wrapper
+            if (residentKey != null && residentKey.projector == null && session is LlmWrapper &&
+                cancelled.suppressed.isEmpty()) {
+                retainResident(residentKey, session, requestId, needsReset = true)
+                wrapper = null
+                logGenieXTiming(requestId, "geniex_session_cancel_retained")
+            }
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (gpuText && failure !is RemoteException &&
+                (failure is Exception || failure is LinkageError || failure is OutOfMemoryError)
+            ) throw GpuTextBackendFailure(failure)
+            throw failure
         } finally {
             wrapper?.close()
         }

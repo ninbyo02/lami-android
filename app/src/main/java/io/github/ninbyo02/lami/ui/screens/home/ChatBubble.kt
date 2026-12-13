@@ -91,6 +91,7 @@ import io.github.ninbyo02.lami.ui.text.isHtmlCode
 import io.github.ninbyo02.lami.ui.text.canDownloadHtml
 import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
+import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentVideoPreparer
@@ -113,6 +114,7 @@ import kotlin.math.hypot
 
 private const val ZOOM_EPS = 1.01f
 private const val ASSISTANT_TEXT_SELECTION_MAX_CHARS = 3000
+private const val CODE_PREVIEW_MAX_CHARS = 4096
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -711,6 +713,7 @@ fun PlainAssistantMessage(
     onCopyAllClick: (() -> Unit)? = null,
     inferenceStats: InferenceStats? = null,
     onInferenceStatsClick: (() -> Unit)? = null,
+    liveInferenceSummary: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -727,7 +730,7 @@ fun PlainAssistantMessage(
         }
     }
     val segments = remember(streamingSplit.stable) {
-        parseFencedCodeSegments(streamingSplit.stable)
+        prepareHtmlAttachments(parseFencedCodeSegments(streamingSplit.stable))
     }
     val shouldRenderUnstableAsCode = remember(streamingSplit.unstable, isStreaming) {
         isStreaming && shouldTreatAsProvisionalCode(streamingSplit.unstable)
@@ -845,16 +848,9 @@ fun PlainAssistantMessage(
                     )
                 }
                 if (inferenceSummary != null) {
-                    Text(
-                        text = inferenceSummary,
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .clickable(enabled = onInferenceStatsClick != null) {
-                                onInferenceStatsClick?.invoke()
-                            },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    AssistantInferenceSummaryText(inferenceSummary, onInferenceStatsClick)
+                } else {
+                    liveInferenceSummary?.invoke()
                 }
             }
         }
@@ -951,29 +947,29 @@ fun buildAssistantDisplayText(
     )
 }
 
+private val assistantTraceLinePrefixes = listOf(
+    "=== WS TRACE ===", "=== RUNNER WS TRACE ===", "=== DEV Stream ===",
+    "RAW:", "NORMALIZED:", "LEN:", "SPACES:", "NL:", "----",
+)
+private val assistantLineBreaks = charArrayOf('\r', '\n')
+
 fun sanitizeAssistantMessageForDisplay(message: String): String {
     if (message.isBlank()) return message
-    val wsTraceKeywords = setOf(
-        "=== WS TRACE ===",
-        "=== RUNNER WS TRACE ===",
-        "=== DEV Stream ===",
-        "RAW:",
-        "NORMALIZED:",
-        "LEN:",
-        "SPACES:",
-        "NL:",
-        "----",
-    )
-    val visibleLines = mutableListOf<String>()
-    for (line in message.lineSequence()) {
-        val trimmed = line.trim()
-        if (wsTraceKeywords.any { keyword -> trimmed.startsWith(keyword) }) {
+    var visibleEnd = message.length
+    var lineStart = 0
+    while (lineStart < message.length) {
+        val lineEnd = message.indexOfAny(assistantLineBreaks, lineStart).let { if (it < 0) message.length else it }
+        var contentStart = lineStart
+        while (contentStart < lineEnd && message[contentStart].isWhitespace()) contentStart++
+        if (assistantTraceLinePrefixes.any { it.length <= lineEnd - contentStart && message.startsWith(it, contentStart) }) {
+            visibleEnd = lineStart
             break
         }
-        visibleLines += line
+        lineStart = lineEnd + if (message.getOrNull(lineEnd) == '\r' && message.getOrNull(lineEnd + 1) == '\n') 2 else 1
     }
-    return normalizeAssistantCounterNumbers(visibleLines
-        .joinToString("\n")
+    return normalizeAssistantCounterNumbers(message.substring(0, visibleEnd)
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
         .replace('␠', ' ')
         .trim())
 }
@@ -1201,6 +1197,7 @@ private fun MessageSegments(
                         isStreamingCodeBlock = isStreamingCodeBlock,
                         showLineNumbers = shouldShowCodeLineNumbers,
                         allowHtmlDownload = canDownloadHtml(segment, isStreaming),
+                        htmlFileName = segment.htmlFileName,
                     )
                 }
             }
@@ -1369,12 +1366,25 @@ private fun CodeBlockCard(
     isStreamingCodeBlock: Boolean = false,
     showLineNumbers: Boolean = true,
     allowHtmlDownload: Boolean = false,
+    htmlFileName: String? = null,
 ) {
     val clipboardManager = LocalClipboardManager.current
-    val codeLines = remember(code) { buildCodeLinesForDisplay(code) }
+    val isHtml = remember(lang, code) { isHtmlCode(lang, code) }
+    val isLongHtml = isHtml && code.length > CODE_PREVIEW_MAX_CHARS
+    val usePreview = isLongHtml || !showLineNumbers && code.length > CODE_PREVIEW_MAX_CHARS
+    val renderedCode = remember(code, usePreview) {
+        if (usePreview) {
+            val end = if (code[CODE_PREVIEW_MAX_CHARS - 1].isHighSurrogate())
+                CODE_PREVIEW_MAX_CHARS - 1 else CODE_PREVIEW_MAX_CHARS
+            code.substring(0, end) + "\n…"
+        } else code
+    }
+    val codeLines = remember(renderedCode, showLineNumbers) {
+        if (showLineNumbers) buildCodeLinesForDisplay(renderedCode) else emptyList()
+    }
     var expanded by remember(code) { mutableStateOf(false) }
-    val collapsible = showLineNumbers && codeLines.size > 24
-    val visibleLines = if (collapsible && !expanded) codeLines.take(12) else codeLines
+    val collapsible = showLineNumbers && !isLongHtml && codeLines.size > 24
+    val visibleLines = if (isLongHtml || collapsible && !expanded) codeLines.take(12) else codeLines
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -1445,8 +1455,8 @@ private fun CodeBlockCard(
                             )
                         }
                     }
-                    if (allowHtmlDownload && isHtmlCode(lang, code)) {
-                        HtmlCodeDownloadActions(code)
+                    if (allowHtmlDownload && isHtml) {
+                        HtmlCodeDownloadActions(code, htmlFileName)
                     }
                     if (!showLineNumbers) {
                         Row(
@@ -1455,7 +1465,7 @@ private fun CodeBlockCard(
                                 .horizontalScroll(rememberScrollState()),
                         ) {
                             Text(
-                                text = code,
+                                text = renderedCode,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
                                 softWrap = false,
@@ -1490,7 +1500,14 @@ private fun CodeBlockCard(
                             }
                         }
                     }
-                    if (collapsible) {
+                    if (isLongHtml && showLineNumbers) {
+                        Text(
+                            text = "HTMLの先頭を表示",
+                            modifier = Modifier.testTag("htmlCodePreview"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (collapsible) {
                         TextButton(
                             onClick = { expanded = !expanded },
                             modifier = Modifier.testTag("expandCodeBlock"),

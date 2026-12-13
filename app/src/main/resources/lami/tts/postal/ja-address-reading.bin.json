@@ -1,0 +1,50 @@
+{
+  "format": "LPR1",
+  "retrieved": "2026-12-13",
+  "entries": 1114996,
+  "ambiguous_entries": 6633,
+  "packed_bytes": 10596625,
+  "payload_bytes": 23659543,
+  "sha256": "94b538db6192f5b4022a9873dd805761582f21e9546fb3de2c23c57c49cb6eec",
+  "sources": {
+    "postal": {
+      "url": "https://www.post.japanpost.jp/service/search/zipcode/download/utf/zip/utf_ken_all.zip",
+      "license": "Japan Post postal-code data",
+      "sha256": "a091fca4727f031abdf17235f6835984de6e4a8f14b053e9c5424d6aa1108cf4",
+      "date": "2026-11-30",
+      "rows": 124531,
+      "entries": 288175
+    },
+    "abr": {
+      "url": "https://data.address-br.digital.go.jp/mt_town_fullset/mt_town_fullset_all.csv.zip",
+      "license": "Public Data License 1.0",
+      "sha256": "5e2fb794076451f004ba9503463208d5f9f3fcc86a4268766d38226efd9119eb",
+      "added_municipality_forms": 817777
+    },
+    "stations": {
+      "url": "https://query.wikidata.org/sparql",
+      "license": "CC0 1.0",
+      "sha256": "c61479c67e68f9b2e2f4756c5127892ab6b0126505c9316bb2831f63852be885",
+      "query": "SELECT DISTINCT ?station ?label ?kana WHERE {\n  ?station wdt:P17 wd:Q17; wdt:P1814 ?kana; wdt:P31/wdt:P279* wd:Q55488; rdfs:label ?label .\n  FILTER(LANG(?label) = \"ja\")\n} ORDER BY ?station ?label ?kana",
+      "scope_query": "SELECT DISTINCT ?station ?prefLabel WHERE {\n  VALUES ?station { %s }\n  ?station wdt:P131+ ?pref .\n  ?pref wdt:P31 wd:Q50337; rdfs:label ?prefLabel .\n  FILTER(LANG(?prefLabel) = \"ja\")\n} ORDER BY ?station ?prefLabel",
+      "names": 6899,
+      "prefecture_forms": 272,
+      "prefecture_results": {
+        "url": "https://query.wikidata.org/sparql",
+        "license": "CC0 1.0",
+        "sha256": "137d0b45f746a3b80cb0ba5778f2cb5a2ca344a7e4eb90f171540adb984a3cef"
+      }
+    },
+    "natural": {
+      "url": "https://www.gsi.go.jp/common/000238259.pdf",
+      "license": "GSI public data terms",
+      "sha256": "fcb3e9feb6f05a31060d16dab581b071a1502c405e19a08e9e2657454862441d",
+      "names": 2081,
+      "errata": {
+        "url": "https://www.gsi.go.jp/common/000240221.pdf",
+        "license": "GSI public data terms",
+        "sha256": "31d4fa007a9249a6fdd6c54c74fb803f2694c4478a82c6aa8ef2a1ec2c869eca"
+      }
+    }
+  }
+}

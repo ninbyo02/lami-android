@@ -8,6 +8,13 @@ import org.junit.Test
 class LamiUniDicPronunciationTest {
     private fun lexicon() = UniDicPronunciationLexicon.read(checkNotNull(javaClass.getResourceAsStream("/lami/tts/unidic/ja-pronunciation.bin.gz")))
 
+    @Test fun usesNewExactPredicateFormsInTheNormalSynthesisPath() {
+        assertNull(lexicon().lookup("取仕切る"))
+        assertEquals("トリシキル", LamiUniDicPronunciation.unambiguousReading("取仕切る"))
+        assertEquals("会議をとりしきる。", LamiSupertonicJapaneseText.nativeInput("会議を取仕切る。"))
+        assertEquals("`取仕切る`", LamiSupertonicJapaneseText.nativeInput("`取仕切る`"))
+    }
+
     @Test fun usesExactInflectedFormsAndExcludesAmbiguousReadings() {
         val dictionary = lexicon()
         assertEquals(327_819, dictionary.entryCount)

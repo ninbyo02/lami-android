@@ -4,6 +4,15 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.hardware.ConsumerIrManager
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.Spinner
+import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.db.entity.Message
@@ -31,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.json.JSONObject
@@ -38,6 +48,57 @@ import org.json.JSONObject
 /** Production Android adapter and HTTP client, isolated stores and no accessible phone emitter. */
 @RunWith(AndroidJUnit4::class)
 class RemoteControlRemoTransportInstrumentedTest {
+    @Test fun openingAResultSelectsItsDeviceAndARequestedSourceChangeDoesNotTransmit() {
+        assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
+        assumeTrue(InstrumentationRegistry.getArguments().getString("remoteActivitySandbox") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registration = context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val routing = context.getSharedPreferences(InfraredTransmitSettingsStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val savedDevices = registration.getString(InfraredRemoteStore.STORAGE_KEY, null)
+        val savedSelection = registration.getString("selected_device_id", null)
+        val savedRouting = routing.getString(InfraredTransmitSettingsStore.STORAGE_KEY, null)
+        val signal = panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)
+        val action = IrRemoteAction("full", "全灯", signal, IrPlaybackMode.ORIGINAL,
+            signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
+        val devices = listOf(
+            IrRemoteDevice("other-light", "書斎の照明", "照明", listOf(action.copy(id = "other-full"))),
+            IrRemoteDevice("result-light", "リビング照明", "照明", listOf(action)),
+        )
+        LoopbackRemo(signal).use { remo ->
+            val settings = InfraredTransmitSettingsStore(routing)
+            try {
+                InfraredRemoteStore(registration).save(devices)
+                assertTrue(registration.edit().putString("selected_device_id", "other-light").commit())
+                settings.save(InfraredTransmitSettings(InfraredTransmitSource.PHONE, remo.origin))
+                val intent = InfraredRemotesActivity.operationIntent(context, deviceId = "result-light")
+                ActivityScenario.launch<InfraredRemotesActivity>(intent).use { scenario ->
+                    scenario.onActivity { activity ->
+                        fun findDeviceSpinner(view: View): Spinner? =
+                            if (view is Spinner && view.contentDescription == "操作する機器") view
+                            else (view as? ViewGroup)?.let { group ->
+                                (0 until group.childCount).firstNotNullOfOrNull { findDeviceSpinner(group.getChildAt(it)) }
+                            }
+                        assertTrue(findDeviceSpinner(activity.window.decorView)?.selectedItem.toString().contains("リビング照明"))
+                        activity.window.decorView.findViewWithTag<Button>("infrared-transmit-source-change").performClick()
+                    }
+                    onView(withText("Nature Remo")).perform(click())
+                    onView(withText("変更する")).perform(click())
+                    runBlocking {
+                        withTimeout(5_000) {
+                            while (settings.load().source != InfraredTransmitSource.NATURE_REMO) delay(20)
+                        }
+                    }
+                    assertTrue(remo.posts.isEmpty())
+                    assertEquals(devices, InfraredRemoteStore(registration).load())
+                }
+            } finally {
+                assertTrue(registration.edit().putString(InfraredRemoteStore.STORAGE_KEY, savedDevices)
+                    .putString("selected_device_id", savedSelection).commit())
+                assertTrue(routing.edit().putString(InfraredTransmitSettingsStore.STORAGE_KEY, savedRouting).commit())
+            }
+        }
+    }
+
     @Test fun chatUsesTheSelectedRemoForOne35KhzSignalAndOneFactualReply() = runBlocking {
         Fixture().use { fixture ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -134,8 +195,8 @@ class RemoteControlRemoTransportInstrumentedTest {
             assertEquals(heating, stateStore.get(device.id).lastSent)
             assertTrue(api.setAcMode(device.id, ToshibaAcMode.HEAT, request, device.revision).replayed)
 
-            val post = fixture.server.requests.single()
-            assertEquals("POST", post.method)
+            assertEquals(listOf("GET", "POST"), fixture.server.requests.map { it.method })
+            val post = fixture.server.posts.single()
             val postedSignal = RemoSignal.parse(post.body)
             assertEquals(registeredSignal.copy(data = registeredSignal.data.dropLast(1)), postedSignal)
             assertEquals(299, postedSignal.pulseCount)
@@ -157,22 +218,25 @@ class RemoteControlRemoTransportInstrumentedTest {
         }
     }
 
-    @Test fun fractionalQuietHeatingRetainsTheCompleteSignalAndFinalQuietWindow() {
+    @Test fun firstPowerOnRecoversFromALostReadAndSendsTheCompleteHalfDegreeSignalOnce() {
         val heating = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.5, ToshibaAcFan.QUIET)
         val canonical = toshibaAcSignal(heating)
         val device = IrRemoteDevice(UUID.randomUUID().toString(), "エアコン", "エアコン", emptyList(),
             RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
         Fixture(device).use { fixture ->
+            fixture.server.dropFirstGetReply.set(true)
+            fixture.server.emptyReceiveBuffer.set(true)
             val states = ToshibaAcStateStore(fixture.context)
             states.save(device.id, ToshibaAcSavedState(heating.copy(power = false)))
             val api = createAndroidRemoteControlApi(fixture.context) { true }
             val revision = api.catalog().devices.single().revision
             val request = newRemoteControlRequestId()
-            val result = api.setAcState(device.id, heating, request, revision)
+            val result = api.changeAcSettings(device.id, request, revision, start = true)
             assertTrue(result.ok && result.emitted)
             assertFalse(result.remoCloudAccepted)
-            assertTrue(api.setAcState(device.id, heating, request, revision).replayed)
-            val post = fixture.server.requests.single()
+            assertTrue(api.changeAcSettings(device.id, request, revision, start = true).replayed)
+            assertEquals(listOf("GET", "GET", "POST"), fixture.server.requests.map { it.method })
+            val post = fixture.server.posts.single()
             val posted = RemoSignal.parse(post.body)
             assertEquals(canonical.data, posted.data + 109455)
             assertEquals(299, posted.pulseCount)
@@ -241,20 +305,17 @@ class RemoteControlRemoTransportInstrumentedTest {
         } }
     }
 
-    @Test fun traceSeparatesARefusedConnectionFromACommandWithALostReplyWithoutRetrying() {
+    @Test fun aRefusedConnectionSendsNothingAndALostPostReplyIsNeverRetried() {
         Fixture().use { fixture ->
             fixture.server.close()
             val api = createAndroidRemoteControlApi(fixture.context) { true }
             val device = api.catalog().devices.single()
             val result = api.press(device.id, device.actions.single().id, newRemoteControlRequestId(), device.revision)
-            assertEquals(RemoteControlStatus.INDETERMINATE, result.status)
-            val record = JSONObject(File(fixture.context.filesDir, RemoDiagnostics.SEND_ATTEMPT_FILE).readText())
-            val trace = record.getJSONObject("transport_trace")
-            assertEquals("connect", trace.getString("failure_stage"))
-            assertFalse(trace.getBoolean("socket_write_attempted"))
-            assertEquals(1, trace.getInt("connection_attempts"))
-            assertFalse(record.getBoolean("automatic_retry"))
-            assertFalse(record.isNull("cause_class"))
+            assertEquals(RemoteControlStatus.TRANSMISSION_FAILED, result.status)
+            assertFalse(result.emitted)
+            assertTrue(result.message.contains("送信していません"))
+            assertTrue(fixture.server.requests.isEmpty())
+            assertFalse(File(fixture.context.filesDir, RemoDiagnostics.SEND_ATTEMPT_FILE).exists())
             fixture.assertRegistrationUnchanged()
         }
         Fixture().use { fixture ->
@@ -274,6 +335,24 @@ class RemoteControlRemoTransportInstrumentedTest {
             assertFalse(record.getBoolean("automatic_retry"))
             assertEquals(0, fixture.context.irLookups.get())
             fixture.assertRegistrationUnchanged()
+        }
+    }
+
+    @Test fun cancellationDuringTheConnectionCheckLeavesTheAcSettingsAndApplianceUntouched() {
+        val initial = ToshibaAcSavedState(ToshibaAcState(false, ToshibaAcMode.HEAT, 27.5))
+        val ac = IrRemoteDevice("cancel-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
+        Fixture(ac).use { fixture ->
+            val states = ToshibaAcStateStore(fixture.context)
+            states.save(ac.id, initial)
+            val active = AtomicBoolean(true)
+            fixture.server.onGet = { active.set(false) }
+            val api = createAndroidRemoteControlApi(fixture.context, active::get)
+            val device = api.catalog().devices.single()
+            val result = api.changeAcSettings(ac.id, newRemoteControlRequestId(), device.revision, start = true)
+            assertEquals(RemoteControlStatus.REJECTED, result.status)
+            assertFalse(result.emitted)
+            assertEquals(listOf("GET"), fixture.server.requests.map { it.method })
+            assertEquals(initial, states.get(ac.id))
         }
     }
 
@@ -330,6 +409,9 @@ class RemoteControlRemoTransportInstrumentedTest {
         val posts get() = requests.filter { it.method == "POST" }
         val rejectPosts = AtomicBoolean()
         val dropPostReply = AtomicBoolean()
+        val dropFirstGetReply = AtomicBoolean()
+        val emptyReceiveBuffer = AtomicBoolean()
+        @Volatile var onGet: () -> Unit = {}
         init { executor.submit {
             while (!socket.isClosed) try {
                 socket.accept().use { client ->
@@ -348,10 +430,22 @@ class RemoteControlRemoTransportInstrumentedTest {
                     val request = HttpRequest(first[0], first[1], body)
                     requests += request
                     if (request.method == "POST" && dropPostReply.get()) return@use
-                    val failed = request.method == "POST" && rejectPosts.get()
-                    val response = if (request.method == "GET") signal.toJson() else ""
+                    val isGet = request.method == "GET"
+                    if (isGet) {
+                        onGet()
+                        if (dropFirstGetReply.compareAndSet(true, false)) {
+                            input.read() // Wait for the timed-out client to close this connection.
+                            return@use
+                        }
+                    }
+                    val status = when {
+                        isGet && emptyReceiveBuffer.get() -> "404 Not Found"
+                        !isGet && rejectPosts.get() -> "503 Service Unavailable"
+                        else -> "200 OK"
+                    }
+                    val response = if (isGet && !emptyReceiveBuffer.get()) signal.toJson() else ""
                     val bytes = response.toByteArray(Charsets.UTF_8)
-                    val headers = "HTTP/1.1 ${if (failed) "503 Service Unavailable" else "200 OK"}\r\n" +
+                    val headers = "HTTP/1.1 $status\r\n" +
                         "Server: Remo/test\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
                     client.getOutputStream().apply { write(headers.toByteArray(Charsets.US_ASCII)); write(bytes); flush() }
                 }

@@ -93,6 +93,14 @@ Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグ�
 
 Sprite Settings provides per-state frame sequences, timing, insertion animations, previews, persistent settings, and JSON copying. These tools are implemented; QR sharing and a complete personality-sharing package remain planned.
 
+## Model downloads and setup
+
+See [model downloads and setup](docs/model-setup.md) for the pinned Nemotron GGUF/mmproj downloads, Japanese ASR, and the preparation status of the LAMI Supertonic 3 Light5 and Laya distributions. Hugging Face release materials for `takaX15` are in [distribution/huggingface](distribution/huggingface/README.md).
+
+## PC tasks with Codex
+
+LAMI can use Codex CLI on a Linux PC to edit files and run commands with a local model. The PC setup detects running inference servers such as Lemonade, Ollama, Strata, and YASAKANI. Scan its QR code in LAMI, then select and verify the backends you want to register together. [LAMI Codex setup guide (Japanese)](tools/codex_bridge/README.md#はじめてのセットアップ)
+
 ## Current Focus
 
 - LiteRT local inference experiments

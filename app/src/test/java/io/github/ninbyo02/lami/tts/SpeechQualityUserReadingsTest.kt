@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.tts
 
 import com.google.gson.JsonParser
 import java.nio.file.Files
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -59,6 +60,110 @@ class SpeechQualityUserReadingsTest {
         assertTrue(SpeechQualityUserReadings.candidates(state.rules.single { it.id == id }).all {
             SpeechQualityReading.canonical(it.nativeText) == SpeechQualityReading.canonical("れきし")
         })
+    }
+
+    @Test fun englishKanaKeepsDigraphsInTheManualPhonemeReference() {
+        val store = store()
+        store.addUserReading("software", "そふとうぇあ")
+        sync(store)
+        val check = store.read().userChecks.single()
+        assertEquals(4, check.cases.size)
+        assertEquals("s o f u t o w e a", check.cases.first().phoneReference(check.reading))
+        assertTrue(check.cases.all { it.phoneReference(check.reading) != null })
+        assertEquals("ソ|エ|イェ", SpeechQualityReading.canonical("そえいぇ"))
+        assertEquals("ト|オ|エ|エ", SpeechQualityReading.canonical("とうえい"))
+    }
+
+    @Test fun englishSuggestionsIncludeKnownWordReadingsAndSkipUnknownIdentifiers() {
+        assertEquals(listOf("なす"), SpeechQualityUserReadings.suggestions("ＮＡＳ"))
+        assertEquals(listOf("ねいちゃーりも"), SpeechQualityUserReadings.suggestions("Nature Remo"))
+        assertEquals(listOf("ぴんぐ", "ぴーえぬじー"), SpeechQualityUserReadings.suggestions("PNG"))
+        assertEquals(listOf("じぇいそん"), SpeechQualityUserReadings.suggestions("JSON"))
+        assertEquals(listOf("じーぴーゆー"), SpeechQualityUserReadings.suggestions("GPU"))
+        for (word in listOf("NAS2", "UNKNOWN", "https://example.test/NAS", "舞台")) {
+            assertTrue(word, SpeechQualityUserReadings.suggestions(word).isEmpty())
+        }
+    }
+
+    @Test fun previewUsesTheDraftWithoutChangingTheSavedReadingOrChecks() {
+        val store = store()
+        store.addUserReading("NAS", "えぬえーえす")
+        sync(store)
+        val before = store.read()
+        val preview = store.previewReading(fingerprint, "NAS", "なす")
+        val source = JapaneseCodeSpeechText.normalize("NAS", preview)
+        assertEquals("なす", preview.decision(source, LamiSupertonicJapaneseText.nativeInput(source))?.nativeText)
+        val after = store.read()
+        assertEquals("えぬえーえす", SpeechQualitySnapshot(fingerprint, after.rules).decision(source,
+            LamiSupertonicJapaneseText.nativeInput(source))?.nativeText)
+        assertEquals(before, after)
+    }
+
+    @Test fun englishTuningTriesKanaAndFiveOrSevenStepsFirst() {
+        val store = store()
+        store.addUserReading("ＮＡＳ", "なす")
+        val rule = store.read().rules.single()
+        val candidates = SpeechQualityUserReadings.candidates(rule)
+        assertEquals(SpeechQualityProfile("なす", 7), SpeechQualityUserReadings.profile(rule))
+        assertEquals(listOf(SpeechQualityProfile("ナス", 5), SpeechQualityProfile("ナス", 7),
+            SpeechQualityProfile("なす", 5)), candidates.take(3))
+        assertTrue(candidates.all { SpeechQualityReading.canonical(it.nativeText) == "ナ|ス" })
+    }
+
+    @Test fun registeredEnglishWordsReachTheManualReadingBeforeGenericCodeSpeech() {
+        val store = store()
+        store.addUserReading("NAS", "なす")
+        store.addUserReading("GitHub", "ぎっとはぶ")
+        store.addUserReading("Nature Remo", "ねいちゃーりも")
+        val snapshot = SpeechQualitySnapshot(fingerprint, store.read().rules)
+        val source = "GitHubとNASを確認します。"
+        val projected = JapaneseCodeSpeechText.normalize(source, snapshot)
+        assertEquals(source, projected)
+        assertNotEquals(source, JapaneseCodeSpeechText.normalize(source))
+        val native = LamiSupertonicJapaneseText.nativeInput(projected)
+        assertTrue(snapshot.decision(projected, native)!!.nativeText.startsWith("ぎっとはぶとなす"))
+        for (literal in listOf("NASA", "NAS2", "`NAS`", "https://example.test/NAS")) {
+            assertEquals(literal, JapaneseCodeSpeechText.normalize(literal), JapaneseCodeSpeechText.normalize(literal, snapshot))
+        }
+        runBlocking<Unit> {
+            kotlinx.coroutines.withContext(SpeechQualityCapture(snapshot, false)) {
+                val stream = JapaneseSpeechStream()
+                assertTrue(stream.append("Nature ").isEmpty())
+                assertEquals(listOf("Nature Remoです。"), stream.append("Remoです。", final = true))
+            }
+        }
+    }
+
+    @Test fun allLight5PlaybackRoutesApplyTheSavedReading() {
+        val runtime = SpeechQualityRuntime.Runtime(RuntimeEnvironment.getApplication())
+        try {
+            runtime.store.adoptFingerprint(fingerprint)
+            runtime.store.addUserReading("Nature Remo", "ねいちゃーりも")
+            runtime.store.addUserReading("Nature Remoが", "ねいちゃーりもが")
+            runtime.refresh()
+
+            val source = "Nature Remoが送信要求を受け付けました。"
+            val native = LamiSupertonicJapaneseText.nativeInput(source)
+            val modelIds = listOf(LamiSupertonicNpuBundle.CPU_MODEL_ID, LamiSupertonicNpuBundle.MODEL_ID,
+                LamiSupertonicGpuBundle.MODEL_ID)
+            for (modelId in modelIds) {
+                val capture = checkNotNull(runtime.begin(modelId))
+                val decision = checkNotNull(capture.decision(source, native))
+                assertTrue(modelId, decision.nativeText.startsWith("ねいちゃーりもが"))
+                assertTrue(modelId, decision.cpu)
+                assertTrue(modelId, capture.collecting)
+            }
+            assertNull(runtime.begin(ANDROID_VOICE_MODEL_ID))
+
+            runtime.store.update { it.enabled = false }
+            runtime.refresh()
+            val capture = checkNotNull(runtime.begin(LamiSupertonicGpuBundle.MODEL_ID))
+            assertFalse(capture.collecting)
+            assertEquals("ねいちゃーりも", capture.decision("Nature Remo", "Nature Remo")?.nativeText)
+        } finally {
+            runtime.scope.cancel()
+            runtime.recorder.close()
+        }
     }
 
     @Test fun all128WordsRemainVisibleRatherThanBeingTruncatedToASmallSample() {

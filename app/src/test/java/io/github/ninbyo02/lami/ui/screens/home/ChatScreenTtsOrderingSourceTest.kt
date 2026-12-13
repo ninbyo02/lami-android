@@ -33,7 +33,7 @@ class ChatScreenTtsOrderingSourceTest {
         assertTrue("Normal success path must exist", normalPathStart >= 0)
         val normalPath = successBranch.substring(normalPathStart)
 
-        val speechTailIndex = normalPath.indexOf("speakStreamingTailIfNeeded(response)")
+        val speechTailIndex = normalPath.indexOf("speakStreamingTailIfNeeded(")
         val speechFullIndex = normalPath.indexOf("streamingSpeechState.speakReply(ttsController, assistantId, speechText)")
         val resetIndex = normalPath.indexOf("viewModel.resetUiState()")
         val declarationCount = Regex("var streamingSpeechStateResetForQueuedTail = false").findAll(normalPath).count()
@@ -59,7 +59,7 @@ class ChatScreenTtsOrderingSourceTest {
         assertTrue("Normal success path must exist", normalPathStart >= 0)
         val normalPath = successBranch.substring(normalPathStart)
 
-        val speechTailIndex = normalPath.indexOf("speakStreamingTailIfNeeded(response)")
+        val speechTailIndex = normalPath.indexOf("speakStreamingTailIfNeeded(")
         val resetIndex = normalPath.indexOf("viewModel.resetUiState()")
         val yieldIndex = normalPath.indexOf("yield()")
 
@@ -92,7 +92,7 @@ class ChatScreenTtsOrderingSourceTest {
     @Test
     fun `streaming speech consumes raw inference updates without falling back to rendered text`() {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
-        val consumeIndex = source.indexOf("consumeStreamingSentenceAndSpeak(fullText)")
+        val consumeIndex = source.indexOf("consumeStreamingSentenceAndSpeak(fullText,")
         assertTrue("The streaming observer must deliver raw updates to speech", consumeIndex >= 0)
         val effectStart = source.lastIndexOf("LaunchedEffect(", consumeIndex)
         assertTrue("The streaming speech observer must exist", effectStart >= 0)
@@ -100,10 +100,12 @@ class ChatScreenTtsOrderingSourceTest {
 
         assertTrue("Speech must observe raw inference text", effect.contains("streamingResponseText"))
         assertFalse("Rendered text can survive after the raw inference stream closes", effect.contains("streamingResponseTextForRender"))
+        val consumeCall = source.substring(consumeIndex).substringBefore('\n')
+        assertTrue("Codex progress should queue finite utterances", consumeCall.contains("completeUtterances = codexStreamingSpeechText != null"))
     }
 
     @Test
-    fun `live camera shows only its active streamed reply and prioritizes the final answer`() {
+    fun `live conversation shows only its active local or server stream and prioritizes the final answer`() {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
         val liveDialog = source.substringAfter("liveConversation.sessionId?.let { sessionId ->", "")
             .substringBefore("if (remoteControlChatOpen)")
@@ -112,8 +114,10 @@ class ChatScreenTtsOrderingSourceTest {
         assertTrue("The camera dialog must have a live turn", liveDialog.contains("val liveTurn = liveConversation.turn"))
         assertTrue("The final answer must take priority over the partial reply",
             answer.startsWith("liveConversation.answer ?:"))
-        assertTrue("The foreground dialog must display the raw streamed reply",
-            answer.contains("localStreamingResponseText?.takeIf"))
+        assertTrue("The foreground dialog must display the raw local stream",
+            answer.contains("localStreamingResponseText"))
+        assertTrue("A server live turn must use its raw server stream before applying the same ownership guard",
+            answer.contains("liveTurn?.server == true") && answer.contains("remoteStreamingResponseText") && answer.contains("?.takeIf"))
         assertTrue("The partial reply must belong to the current live session",
             answer.contains("liveTurn.conversationSessionId == sessionId"))
         assertTrue("The partial reply must belong to the current chat",

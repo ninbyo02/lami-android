@@ -74,9 +74,51 @@ class RemoteVoiceCommandsTest {
         assertSony("ネットフリックスを開いて", SonyTvOperation.NETFLIX)
         assertSony("ユーチューブ", SonyTvOperation.YOUTUBE)
         assertSony("フールー", SonyTvOperation.HULU)
-        assertSony("ユーネクストを開いて", SonyTvOperation.U_NEXT)
+        for (text in listOf("ユーネクストを開いて", "U NEXTを開いて", "U−NEXTを起動して", "Uネクスト開いて",
+                "ユウネクスト", "ゆーねくすとをひらいて", "You Nextを開いて", "ユーNEXTつけて")) {
+            assertSony(text, SonyTvOperation.U_NEXT)
+        }
         assertSony("アベマを開いて", SonyTvOperation.ABEMA)
         assertUnsupported("ネットの映画をつけて")
+        assertUnsupported("U NEXTを開かないで")
+        assertUnsupported("ユーネクストを開いてからテレビを切って")
+    }
+
+    @Test
+    fun recognitionHintsPrioritizeRegisteredStreamingAppNames() {
+        val tv = television.copy(actions = listOf(sony(SonyTvOperation.GUIDE), sony(SonyTvOperation.U_NEXT)))
+        val hints = remoteVoiceHints(tv)
+        assertEquals(listOf("U-NEXT", "ユーネクスト", "ユーネクストを開いて"), hints.take(3))
+        assertTrue("番組表" in hints)
+        assertFalse("YouTube" in hints)
+    }
+
+    @Test
+    fun streamingSuggestionsAcceptViewingRequestsAndConfirmNearSpelling() {
+        assertEquals(RemoteVoiceSuggestion("U-NEXTを開いて"), suggestRemoteVoiceCommand("テレビ", "ユーネクストが見たい"))
+        for (text in listOf("ユネクストを開いて", "ゆーねくすを開いて", "ユーネクストトが見たい")) {
+            assertEquals(RemoteVoiceSuggestion("U-NEXTを開いて", "「U-NEXT」を開きますか？"),
+                suggestRemoteVoiceCommand("テレビ", text))
+        }
+        for (text in listOf("ゆーねっとを開いて", "ユーネクスト以外が見たい", "ユネクストを開かないで", "ユーネクストとYouTubeが見たい")) {
+            assertNull(suggestRemoteVoiceCommand("テレビ", text))
+        }
+    }
+
+    @Test
+    fun suggestionsUseTheSelectedCategoryAndDistinguishRequestsFromInferences() {
+        assertEquals(RemoteVoiceSuggestion("暗くして"), suggestRemoteVoiceCommand("照明", "少し落として"))
+        assertEquals(RemoteVoiceSuggestion("音量を下げて"), suggestRemoteVoiceCommand("テレビ", "音をもうちょい絞って"))
+        assertEquals(RemoteVoiceSuggestion("明るくして", "照明を1段階明るくしますか？"),
+            suggestRemoteVoiceCommand("照明", "部屋が少し暗い"))
+        assertEquals(RemoteVoiceSuggestion("冷房にして", "冷房に切り替えますか？"),
+            suggestRemoteVoiceCommand("エアコン", "部屋が暑い"))
+        assertEquals(RemoteVoiceSuggestion("温度を下げて", "設定温度を1段階下げますか？"),
+            suggestRemoteVoiceCommand("エアコン", "もう少し涼しくして"))
+        assertEquals(RemoteVoiceSuggestion("冷房26.5度で運転して"),
+            suggestRemoteVoiceCommand("エアコン", "冷房26.5度くらいで運転して"))
+        assertNull(suggestRemoteVoiceCommand("テレビ", "部屋が暑い"))
+        assertNull(suggestRemoteVoiceCommand("照明", "もっと暗くしないで"))
     }
 
     @Test

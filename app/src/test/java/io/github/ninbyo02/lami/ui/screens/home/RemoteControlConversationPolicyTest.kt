@@ -179,6 +179,31 @@ class RemoteControlConversationPolicyTest {
         }
     }
 
+    @Test fun modeAndPowerPhrasesResolveTheNamedAirConditionerWithoutAChatModel() {
+        val ac = catalog.last().copy(name = "ラミエアコン", supportsAcState = true,
+            typedAcCapabilities = RemoteControlAcCapabilities(true, null))
+        val bedroom = ac.copy(id = "bedroom-ac", name = "寝室エアコン", revision = "bedroom-revision")
+        val policy = RemoteControlConversationPolicy()
+        for ((text, devices) in listOf(
+            "エアコン暖房をオンにして。" to listOf(ac),
+            "オッケー！ラミエアコン暖房をオンにして。" to listOf(ac, bedroom),
+            "オッケー！ラミ、エアコンを暖房にして。" to listOf(ac),
+        )) {
+            assertTrue(text, policy.canRouteWithoutChatModel(text, devices))
+            val route = policy.route(text, devices, nowMs = 1_000)
+            assertEquals(text, DirectRemoteAcMode(ac.id, ac.revision, ToshibaAcMode.HEAT),
+                (route as? RemoteControlConversationRoute.Operation)?.directAcMode)
+        }
+        val ambiguous = policy.route("エアコン暖房をオンにして。", listOf(ac, bedroom), nowMs = 1_000)
+        assertTrue((ambiguous as? RemoteControlConversationRoute.Reply)?.message?.contains("1台に特定") == true)
+        val missing = policy.route("エアコン暖房をオンにして。", emptyList(), nowMs = 1_000)
+        assertTrue((missing as? RemoteControlConversationRoute.Reply)?.message?.contains("登録されていません") == true)
+        for (text in listOf("オッケー！ラミエアコン暖房をオンにしないで。", "『エアコン暖房をオンにして』を翻訳して。",
+            "オッケー！ラミエアコン暖房をオンにしてもいい？", "エアコン暖房をオンにしてから切って。")) {
+            assertFalse(text, policy.route(text, listOf(ac), nowMs = 1_000) is RemoteControlConversationRoute.Operation)
+        }
+    }
+
     @Test fun explicitStopsResolveToOneSupportedAirConditionerWithoutAPlanner() {
         val ac = catalog.last().copy(supportsAcState = true, typedAcCapabilities = RemoteControlAcCapabilities(true, null))
         val devices = catalog.dropLast(1) + ac
@@ -247,12 +272,16 @@ class RemoteControlConversationPolicyTest {
         val policy = RemoteControlConversationPolicy()
         for ((command, expected) in mapOf(
             "エアコンを27.5℃にして" to DirectRemoteAcSettings(temperatureC = 27.5),
+            "エアコン暖房1度上げて。" to DirectRemoteAcSettings(temperatureStepHalfDegrees = 2, expectedMode = ToshibaAcMode.HEAT),
             "エアコンの温度を0.5℃上げて" to DirectRemoteAcSettings(temperatureStepHalfDegrees = 1),
             "エアコンの温度を一段下げて" to DirectRemoteAcSettings(temperatureStepHalfDegrees = -1),
             "エアコンの温度を最低にして" to DirectRemoteAcSettings(temperatureC = 17.0))) {
             val route = policy.route(command, listOf(ac), nowMs = 1_000) as RemoteControlConversationRoute.Operation
             assertEquals(expected, route.directAcMode?.settings)
             assertTrue(policy.canRouteWithoutChatModel(command, listOf(ac)))
+        }
+        for (text in listOf("エアコン暖房1度上げないで。", "『エアコン暖房1度上げて』を翻訳して。")) {
+            assertFalse(text, policy.route(text, listOf(ac), nowMs = 1_000) is RemoteControlConversationRoute.Operation)
         }
     }
 
@@ -297,6 +326,54 @@ class RemoteControlConversationPolicyTest {
         val bedroom = ac.copy(id = "bedroom-ac", name = "寝室エアコン", revision = "bedroom")
         val ambiguous = policy.route("エアコンをつけて", devices + bedroom, nowMs = 1_000) as RemoteControlConversationRoute.Reply
         assertTrue(ambiguous.message.contains("1台に特定できません"))
+    }
+
+    @Test fun liveFanCommandsUseTypedSettingsWithOrWithoutACloudLinkAndPreserveTheOriginalRequest() {
+        for (linked in listOf(false, true)) {
+            val ac = catalog.last().copy(supportsAcState = true, typedAcCapabilities = RemoteControlAcCapabilities(true, null, cloudLinked = linked))
+            val policy = RemoteControlConversationPolicy()
+            for ((text, fan) in mapOf("エアコン風量台にして。" to ToshibaAcFan.HIGH,
+                "エアコンの風量を大にして" to ToshibaAcFan.HIGH, "エアコンの風量を小にして" to ToshibaAcFan.LOW,
+                "エアコンの風量を中にして" to ToshibaAcFan.MEDIUM)) {
+                assertTrue(text, policy.canRouteWithoutChatModel(text, listOf(ac)))
+                val route = policy.routeLiveRemoteControl(text, listOf(ac), 1_000) as RemoteControlConversationRoute.Operation
+                assertEquals(text, route.originalCommand)
+                assertEquals(DirectRemoteAcSettings(fan = fan), route.directAcMode?.settings)
+            }
+            val step = policy.routeLiveRemoteControl("エアコンの風量を大きくして", listOf(ac), 1_000) as RemoteControlConversationRoute.Operation
+            assertEquals(1, step.directAcMode?.settings?.fanStep)
+        }
+    }
+
+    @Test fun anUnknownOrUnspecifiedFanSettingCannotFallThroughToAnImageModelClaimingSuccess() {
+        val ac = catalog.last().copy(supportsAcState = true, typedAcCapabilities = RemoteControlAcCapabilities(true, null))
+        val policy = RemoteControlConversationPolicy()
+        for (text in listOf("エアコン風量を不明にして", "エアコン風量を調整して", "エアコンの風量を変えて")) {
+            val route = policy.routeLiveRemoteControl(text, listOf(ac), 1_000) as RemoteControlConversationRoute.Reply
+            assertTrue(text, route.message.contains("送信は行っていません"))
+        }
+        for (text in listOf("エアコン風量台にしないで", "『エアコン風量台にして』を翻訳して", "エアコンの風量は大ですか？"))
+            assertEquals(text, RemoteControlConversationRoute.Chat, policy.routeLiveRemoteControl(text, listOf(ac), 1_000))
+    }
+
+    @Test fun trailingSpeechAfterACompleteAcRequestProducesANoSendReplyWithoutAModel() {
+        val policy = RemoteControlConversationPolicy()
+        for (text in listOf("エアコン暖房27度にしてこれ。", "エアコンの風量を静かにして。テレビの別の声が混ざりました。",
+            "エアコンをオンにして、背景の音声が続いていますか？")) {
+            val route = policy.route(text, catalog, nowMs = 1_000)
+            assertTrue(text, route is RemoteControlConversationRoute.Reply)
+            assertTrue((route as RemoteControlConversationRoute.Reply).message.contains("送信は行っていません"))
+            assertTrue(policy.canRouteWithoutChatModel(text, catalog))
+        }
+    }
+
+    @Test fun quotedReportedAndNegativeAcRequestsStillRemainOrdinaryConversation() {
+        val policy = RemoteControlConversationPolicy()
+        for (text in listOf("「エアコンオンにして」を翻訳して", "エアコンオンにしないで", "エアコンオンにしてと言われた",
+            "エアコンをオンにしてもいい？", "エアコンオンにしてほしくない", "エアコンをオンにしている",
+            "エアコンをオンにしていた", "エアコンをオンにしてあります")) {
+            assertEquals(text, RemoteControlConversationRoute.Chat, policy.route(text, catalog, nowMs = 1_000))
+        }
     }
 
     @Test fun linkedAcUnderstandsNamedFanSettingsWithoutGuessingAnUnspecifiedSetting() {

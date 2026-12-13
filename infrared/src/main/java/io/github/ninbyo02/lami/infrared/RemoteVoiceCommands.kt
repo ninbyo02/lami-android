@@ -6,7 +6,7 @@ import java.util.Locale
 /** A proposed single-button operation. Resolving words never sends infrared or changes storage. */
 sealed class RemoteVoiceResolution {
     data class Match(val actionId: String, val description: String, val notice: String? = null) : RemoteVoiceResolution()
-    data class Ambiguous(val actionIds: List<String>, val description: String) : RemoteVoiceResolution()
+    data class Ambiguous(val actionIds: List<String>, val description: String, val notice: String? = null) : RemoteVoiceResolution()
     data class Unsupported(val message: String) : RemoteVoiceResolution()
 }
 
@@ -102,7 +102,7 @@ private fun resultFor(actions: List<IrRemoteAction>, device: IrRemoteDevice, not
     return if (candidates.size == 1) {
         val action = candidates.single()
         RemoteVoiceResolution.Match(action.id, "${device.name} / ${action.name}", notice)
-    } else RemoteVoiceResolution.Ambiguous(candidates.map { it.id }, "「${device.name}」に候補が複数あります。送信するボタンを選んでください。")
+    } else RemoteVoiceResolution.Ambiguous(candidates.map { it.id }, "「${device.name}」に候補が複数あります。送信するボタンを選んでください。", notice)
 }
 
 private fun unsupported(message: String) = RemoteVoiceResolution.Unsupported(message)
@@ -157,6 +157,70 @@ private fun noticeForExactName(phrase: String, device: IrRemoteDevice): String? 
 private const val POWER_NOTICE = "電源はON/OFFを切り替えるボタンです。現在の電源状態は確認できません。"
 private val TV_SEARCH_REQUESTS = setOf("音声入力", "音声検索", "検索", "検索して", "テレビで検索", "テレビの音声検索")
 
+private val SONY_APP_SPOKEN_NAMES = mapOf(
+    SonyTvOperation.HULU to "フールー",
+    SonyTvOperation.NETFLIX to "ネットフリックス",
+    SonyTvOperation.YOUTUBE to "ユーチューブ",
+    SonyTvOperation.ABEMA to "アベマ",
+    SonyTvOperation.U_NEXT to "ユーネクスト",
+)
+
+private val STREAMING_APP_REQUEST = Regex(
+    "(.+?)(?:(?:を|が)?(?:開いて|ひらいて|起動して|つけて|見たい|観たい|みたい|見せて|視聴して)|にして|(?:で|を)(?:見る|観る))",
+)
+private val STREAMING_APP_SEPARATORS = Regex("[-‐‑‒–—―−]")
+private val STREAMING_APP_WORD = Regex("[a-z0-9ァ-ヺー]{5,}")
+private val streamingAppKeys = SONY_APP_SPOKEN_NAMES.mapValues { (operation, reading) ->
+    listOf(operation.displayName, reading).map(::streamingAppKey)
+}
+
+internal fun suggestStreamingApp(phrase: String): RemoteVoiceSuggestion? {
+    val name = STREAMING_APP_REQUEST.matchEntire(phrase)?.groupValues?.get(1) ?: phrase
+    val exact = SONY_ALIASES[normalizeVoiceText(name)]
+    if (exact != null && exact in SONY_APP_SPOKEN_NAMES) return RemoteVoiceSuggestion("${exact.displayName}を開いて")
+
+    // Compare full names of known apps. Filtering by registration first could make an
+    // unregistered app sound like a different one that happens to have a button.
+    val key = streamingAppKey(name)
+    if (!STREAMING_APP_WORD.matches(key)) return null
+    val operation = streamingAppKeys.entries.singleOrNull { (_, keys) ->
+        keys.any { differsByAtMostOneEdit(key, it) }
+    }?.key ?: return null
+    return RemoteVoiceSuggestion("${operation.displayName}を開いて", "「${operation.displayName}」を開きますか？")
+}
+
+private fun streamingAppKey(name: String): String = buildString {
+    normalizeVoiceText(name).replace(STREAMING_APP_SEPARATORS, "").forEach { letter ->
+        append(if (letter in 'ぁ'..'ゖ') letter + ('ァ' - 'ぁ') else letter)
+    }
+}
+
+private fun differsByAtMostOneEdit(name: String, key: String): Boolean {
+    val (shorter, longer) = if (name.length <= key.length) name to key else key to name
+    if (longer.length - shorter.length > 1) return false
+    val difference = shorter.indices.firstOrNull { shorter[it] != longer[it] } ?: return true
+    return if (shorter.length == longer.length) {
+        shorter.regionMatches(difference + 1, longer, difference + 1, shorter.length - difference - 1)
+    } else {
+        shorter.regionMatches(difference, longer, difference + 1, shorter.length - difference)
+    }
+}
+
+internal fun remoteVoiceHints(device: IrRemoteDevice): List<String> {
+    val common = when (device.category) {
+        "テレビ" -> listOf("番組表", "地デジ", "音量")
+        "照明" -> listOf("消灯", "全灯", "常夜灯")
+        "エアコン" -> listOf("冷房", "暖房", "除湿", "風量", "温度")
+        else -> emptyList()
+    }
+    val apps = if (device.category == "テレビ") device.actions.mapNotNull(::identifySonyTvAction)
+        .distinct().flatMap { operation ->
+            SONY_APP_SPOKEN_NAMES[operation]?.let { listOf(operation.displayName, it, "${it}を開いて") }.orEmpty()
+        } else emptyList()
+    return (apps + device.name + common + device.actions.map { it.name })
+        .map(String::trim).filter { it.length in 1..40 }.distinct().take(32)
+}
+
 private val SONY_ALIASES: Map<String, SonyTvOperation> = buildMap {
     fun aliases(operation: SonyTvOperation, vararg values: String) {
         values.forEach { put(normalizeVoiceText(it), operation) }
@@ -193,8 +257,15 @@ private val SONY_ALIASES: Map<String, SonyTvOperation> = buildMap {
     for ((operation, direction) in listOf(SonyTvOperation.UP to "上", SonyTvOperation.DOWN to "下", SonyTvOperation.LEFT to "左", SonyTvOperation.RIGHT to "右")) {
         aliases(operation, "${direction}に", "${direction}へ", "${direction}に移動", "${direction}に移動して", "${direction}へ移動して")
     }
-    for ((operation, spokenName) in listOf(SonyTvOperation.HULU to "フールー", SonyTvOperation.NETFLIX to "ネットフリックス", SonyTvOperation.YOUTUBE to "ユーチューブ", SonyTvOperation.ABEMA to "アベマ", SonyTvOperation.U_NEXT to "ユーネクスト")) {
-        aliases(operation, spokenName, "${spokenName}を開いて", "${operation.displayName}を開いて")
+    for ((operation, spokenName) in SONY_APP_SPOKEN_NAMES) {
+        val names = listOf(operation.displayName, spokenName) + if (operation == SonyTvOperation.U_NEXT) {
+            listOf("U NEXT", "U‐NEXT", "U‑NEXT", "U−NEXT", "UーNEXT", "Uネクスト", "U-ネクスト",
+                "ユーNEXT", "ユウネクスト", "ゆーねくすと", "ゆうねくすと", "You Next")
+        } else emptyList()
+        for (name in names) {
+            aliases(operation, name, "${name}を開いて", "${name}開いて", "${name}をひらいて", "${name}ひらいて",
+                "${name}を起動して", "${name}起動して", "${name}をつけて", "${name}つけて", "${name}にして")
+        }
     }
     aliases(SonyTvOperation.APPS, "アプリを開いて")
     aliases(SonyTvOperation.RECORDINGS, "録画一覧", "録画リストを開いて")

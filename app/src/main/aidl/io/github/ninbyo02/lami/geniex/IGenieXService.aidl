@@ -8,5 +8,5 @@ oneway interface IGenieXService {
     void cancel(long requestId);
     void probeToolCalling(long requestId, String modelPath, String compute, IGenieXCallback callback);
     void releaseResident(long ownerId);
-    void prepareResident(long ownerId, String modelPath, String projectorPath);
+    void prepareResident(long ownerId, String modelPath, String projectorPath, String compute);
 }

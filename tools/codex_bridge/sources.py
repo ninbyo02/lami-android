@@ -1,6 +1,7 @@
 """Resolve an explicitly selected local inference service without remote fallback."""
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
 import urllib.parse
 import urllib.request
@@ -8,6 +9,43 @@ import urllib.request
 
 class SourceError(ValueError):
     pass
+
+
+def validate_gpu_admission(setting, source, model):
+    guard = setting.get("gpu_memory_guard")
+    if not guard:
+        return
+    device = Path(guard["device"])
+    try:
+        free = int((device / "mem_info_vram_total").read_text()) - int((device / "mem_info_vram_used").read_text())
+        headers = {"Accept": "application/json"}
+        if source.api_key:
+            headers["Authorization"] = "Bearer " + source.api_key
+
+        def get(url):
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5) as response:
+                return json.load(response)
+
+        health = get(source.base_url + "/health")
+        retained = 0
+        for loaded in health.get("all_models_loaded", []):
+            if loaded.get("model_name") != model or loaded.get("recipe") != "loom" or not loaded.get("backend_alive"):
+                continue
+            backend = urllib.parse.urlsplit(loaded.get("backend_url", ""))
+            if backend.scheme != "http" or backend.hostname not in ("127.0.0.1", "localhost", "::1"):
+                raise ValueError("Loom backend must be on loopback.")
+            status = get(urllib.parse.urlunsplit((backend.scheme, backend.netloc, "/v1/status", "", "")))
+            retained += sum(pool.get("memory", {}).get("retained", {}).get("committed_bytes", 0)
+                            for pool in status.get("server", {}).get("resources", {}).get("pools", []))
+        available_mib = (free + retained) // (1024 * 1024)
+        required = int(guard["required_free_mib"])
+        if available_mib < required:
+            raise SourceError(f"Loom用GPUメモリが不足しています（利用可能 {available_mib} MiB、必要 {required} MiB）。"
+                              "Strata・Ollamaなどのロード済みモデルを解放してから再送してください。")
+    except SourceError:
+        raise
+    except (OSError, ValueError, KeyError) as error:
+        raise SourceError("LoomのGPUメモリを確認できません。LemonadeとGPUの状態を確認してください。") from error
 
 
 def canonical_url(value):
@@ -33,8 +71,8 @@ class Source:
 
 def resolve_source(config, payload):
     selection = payload.get("lami_codex")
-    if not isinstance(selection, dict) or selection.get("provider") not in ("strata", "lemonade", "ollama"):
-        raise SourceError("Strata・Lemonade・Ollamaと、使用するモデルを選択してください。")
+    if not isinstance(selection, dict) or selection.get("provider") not in ("strata", "lemonade", "ollama", "openai_compatible"):
+        raise SourceError("Strata・Lemonade・Ollama・OpenAI互換と、使用するモデルを選択してください。")
     name = selection["provider"]
     setting = config.get("sources", {}).get(name)
     if not isinstance(setting, dict):
@@ -81,7 +119,7 @@ def model_context(source, model):
         context = min(context, maximum)
     else:
         context = source.context_window or metadata.get("context_length") or metadata.get("context_window") or metadata.get("meta", {}).get("n_ctx") or 16384
-    return max(4096, min(int(context), 131072))
+    return max(4096, min(int(context), 262144))
 
 
 def codex_arguments(codex, source, model, context):
@@ -92,8 +130,8 @@ def codex_arguments(codex, source, model, context):
         "wire_api": "responses",
         "requires_openai_auth": False,
         "supports_websockets": False,
-        "request_max_retries": 0,
-        "stream_max_retries": 0,
+        "request_max_retries": 2,
+        "stream_max_retries": 2,
         "stream_idle_timeout_ms": 300000,
     }
     if source.api_key:

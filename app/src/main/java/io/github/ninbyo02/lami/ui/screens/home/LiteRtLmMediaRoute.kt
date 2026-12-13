@@ -6,6 +6,7 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,12 @@ internal enum class LiteRtMediaBackend {
 internal data class LiteRtMediaBackends(
     val image: LiteRtMediaBackend?,
     val audio: LiteRtMediaBackend?,
+)
+
+internal data class LiteRtMediaReply(
+    val text: String,
+    val backend: LiteRtMediaBackend,
+    val stats: InferenceStats?,
 )
 
 internal fun LiteRtLmModelCapabilities.targetsSm8750(deviceSoc: String, knownPackageName: Boolean): Boolean {
@@ -61,7 +68,7 @@ internal data class LiteRtLmMediaRoute(
         imageFiles: List<File>,
         audioFile: File?,
         onPartial: (String) -> Unit,
-    ): Pair<String, LiteRtMediaBackend> = withContext(Dispatchers.IO) {
+    ): LiteRtMediaReply = withContext(Dispatchers.IO) {
         val usesImages = imageFiles.isNotEmpty() || initialTurns.any { it.imageFilePaths.isNotEmpty() }
         val usesAudio = audioFile != null || initialTurns.any { it.audioFilePath != null }
         val visionBackend = if (usesImages) requireNotNull(mediaBackends.image).engineBackend() else null
@@ -76,7 +83,7 @@ internal data class LiteRtLmMediaRoute(
             val answer = StringBuilder()
             try {
                 val cacheDir = context.cacheDir.resolve("litertlm_media").apply { mkdirs() }
-                Engine(
+                val decodeMetrics = Engine(
                     EngineConfig(
                         modelPath = modelPath,
                         backend = backend.engineBackend(context.applicationInfo.nativeLibraryDir),
@@ -87,6 +94,7 @@ internal data class LiteRtLmMediaRoute(
                         cacheDir = cacheDir.absolutePath,
                     ),
                 ).use { engine ->
+                    enableLiteRtLmBenchmarkMetrics()
                     engine.initialize()
                     engine.createConversation(conversationConfig).use { conversation ->
                         try {
@@ -104,10 +112,23 @@ internal data class LiteRtLmMediaRoute(
                             runCatching { conversation.cancelProcess() }
                             throw cancelled
                         }
+                        if (answer.isNotBlank()) conversation.completedDecodeMetrics() else null
                     }
                 }
                 val reply = answer.toString().trim()
-                if (reply.isNotEmpty()) return@withContext reply to backend
+                if (reply.isNotEmpty()) {
+                    val stats = decodeMetrics?.let {
+                        InferenceStats(
+                            modelName = File(modelPath).name,
+                            outputTokens = it.outputTokens,
+                            tokensPerSecond = it.tokensPerSecond,
+                            generationDurationNs = it.durationNs,
+                            decodeDurationMs = it.durationNs?.div(1_000_000L),
+                            tokenCountMode = "native_reported",
+                        )
+                    }
+                    return@withContext LiteRtMediaReply(reply, backend, stats)
+                }
                 failure = IllegalStateException("LiteRT-LM returned no text for the attachment")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -124,6 +145,7 @@ internal data class LiteRtLmMediaRoute(
             modelPath: String,
             capabilities: LiteRtLmModelCapabilities,
             preference: PreferredBackendDryRunSetting,
+            allowTextOnly: Boolean = false,
         ): LiteRtLmMediaRoute? {
             if (capabilities.requiresAcceleratorDispatch) return null
             val candidates = when (preference) {
@@ -133,7 +155,7 @@ internal data class LiteRtLmMediaRoute(
                 PreferredBackendDryRunSetting.NPU, PreferredBackendDryRunSetting.QUALCOMM_QNN_NPU -> return null
             }.filter { it.isAllowedBy(capabilities.backendConstraint) }
             val mediaBackends = capabilities.mediaBackends()
-            if (candidates.isEmpty() || (mediaBackends.image == null && mediaBackends.audio == null)) return null
+            if (candidates.isEmpty() || (!allowTextOnly && mediaBackends.image == null && mediaBackends.audio == null)) return null
             return LiteRtLmMediaRoute(modelPath, candidates, mediaBackends)
         }
     }

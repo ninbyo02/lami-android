@@ -35,7 +35,7 @@ class UniDicPronunciationInstrumentedTest {
             // Test-only GC measures retained rather than decompression scratch memory.
             System.gc()
             val after = runtime.totalMemory() - runtime.freeMemory()
-            assertEquals(327_819, count)
+            assertEquals(370_986, count)
             assertTrue(LamiUniDicPronunciation.isPrepared)
             assertTrue("Dictionary initialization stalled: $initialization", initialization < 4_000)
             assertTrue("Dictionary exceeds the ordinary app heap", after < runtime.maxMemory() * 3 / 4)

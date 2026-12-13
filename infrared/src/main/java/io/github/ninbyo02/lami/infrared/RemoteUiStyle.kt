@@ -57,7 +57,7 @@ data class RemoteUiPalette(
 class RemoteUiStyle(private val context: Context) {
     val colors: RemoteUiPalette = palette(context)
 
-    fun topBar(title: String, onBack: () -> Unit): View = LinearLayout(context).apply {
+    fun topBar(title: String, action: View? = null, onBack: () -> Unit): View = LinearLayout(context).apply {
         tag = "remote-ui-top-bar"; orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(colors.surface)
         layoutParams = LinearLayout.LayoutParams(-1, dp(48))
@@ -73,6 +73,9 @@ class RemoteUiStyle(private val context: Context) {
             tag = "remote-ui-title"; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END
             setPadding(0, 0, dp(12), 0)
         }, LinearLayout.LayoutParams(0, -1, 1f))
+        action?.let {
+            addView(it, LinearLayout.LayoutParams(-2, -1).apply { marginEnd = dp(8) })
+        }
     }
 
     fun text(value: String, size: Int = 14, bold: Boolean = false): TextView = TextView(context).apply {

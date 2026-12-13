@@ -1,0 +1,14 @@
+{
+  "actions": ["local_llm", "server_llm", "device_action", "tool", "ask_user"],
+  "question": {
+    "type": "choice",
+    "instructions": "Choose the LAMI route. Registered household appliances are Android remote controls. Commands for air-conditioner modes, temperature or fan speed, TV buttons, and lights are device_action. Questions, negations and quotations are not commands. Ask only when the target is unknown.",
+    "criteria": {
+      "local_llm": "Explanation, conversation, translation or reasoning without execution.",
+      "server_llm": "External research or current information.",
+      "device_action": "Execute a command on a registered air conditioner, television, light or Android device.",
+      "tool": "Connected services such as Drive, Gmail, Calendar or GitHub; not appliance remote controls.",
+      "ask_user": "The device or required target is unidentified."
+    }
+  }
+}

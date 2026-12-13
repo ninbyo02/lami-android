@@ -71,7 +71,9 @@ import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Shared by LAMI and the standalone learning app. Playback uses the explicitly selected source. */
-class InfraredRemotesActivity : Activity() {
+open class InfraredRemotesActivity : Activity() {
+    protected open val remoteVoiceInput: RemoteVoiceInput? = null
+
     private val ui by lazy { RemoteUiStyle(this) }
     private val preferences by lazy { getSharedPreferences("lami_infrared", MODE_PRIVATE) }
     private val store by lazy { InfraredRemoteStore(preferences) }
@@ -122,6 +124,9 @@ class InfraredRemotesActivity : Activity() {
     private var voiceRequestMode: String? = null
     private var pendingVoiceResult: Triple<String, String, String>? = null
     private var pendingConfirmedAction: Pair<String, IrRemoteAction>? = null
+    private var lamiVoiceButton: Button? = null
+    private var lamiVoiceRequest: LamiVoiceRequest? = null
+    private var lamiVoicePermissionRequest: LamiVoiceRequest? = null
     private var chatPermissionDialog: AlertDialog? = null
     private var pendingChatPermissionOperation: (() -> Unit)? = null
     @Volatile private var operationResumed = false
@@ -236,6 +241,9 @@ class InfraredRemotesActivity : Activity() {
             runOnUiThread {
                 val id = inlineVoiceExpectedId
                 if (id != null && !inlineVoiceTargetMatches(id)) cancelInlineVoice()
+                if (prefs === preferences && lamiVoiceRequest?.let { !lamiVoiceTargetMatches(it) } == true) {
+                    cancelLamiVoice()
+                }
             }
         }
     }
@@ -244,6 +252,21 @@ class InfraredRemotesActivity : Activity() {
         val label: CharSequence, val description: CharSequence?, val colors: ColorStateList,
         val tint: ColorStateList?, val minHeight: Int, val minimumHeight: Int,
     )
+
+    private class LamiVoiceRequest(
+        val device: IrRemoteDevice,
+        val api: RemoteControlApi,
+        val snapshot: InfraredTransmitSnapshot,
+        val revision: String,
+    ) {
+        var started = false
+        var capture: AutoCloseable? = null
+        var dialog: AlertDialog? = null
+        var afterDialog: (() -> Unit)? = null
+        var transcript: String? = null
+
+        fun feedback(message: String): String = transcript?.let { "聞き取り「$it」\n$message" } ?: message
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         RemoteUiStyle.prepare(this)
@@ -269,10 +292,17 @@ class InfraredRemotesActivity : Activity() {
             tag = "operation-status-overlay"
             addView(scroll, FrameLayout.LayoutParams(-1, -1))
         }
+        if (!isLearningScreen && remoteVoiceInput != null) {
+            lamiVoiceButton = ui.quiet(ui.button(LAMI_VOICE_LABEL, ::startLamiVoiceInput)).apply {
+                tag = "remote-lami-voice"
+                minWidth = dp(112)
+                setSingleLine(true)
+            }
+        }
         val screen = column().apply {
             tag = "remote-ui-screen"
             setBackgroundColor(ui.colors.background)
-            addView(ui.topBar(if (isLearningScreen) "機器の登録・学習" else "リモコン操作") { finish() })
+            addView(ui.topBar(if (isLearningScreen) "機器の登録・学習" else "リモコン操作", lamiVoiceButton) { finish() })
             addView(operationLayer, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         inlineVoiceStatus = text("", 14).apply {
@@ -300,6 +330,8 @@ class InfraredRemotesActivity : Activity() {
         transmitProblem = text("", 13).apply { tag = "infrared-transmit-problem" }
         content.addView(transmitSourceInfo)
         content.addView(transmitProblem)
+        if (!isLearningScreen) content.addView(ui.quiet(button("送信元を変更", ::chooseTransmitSource))
+            .apply { tag = "infrared-transmit-source-change" })
         refreshTransmitRoute()
         status = text(if (isLearningScreen) "登録先の機器を選ぶか、新しい機器を追加してください。" else "", 14).apply {
             tag = "remote-ui-status"
@@ -353,6 +385,7 @@ class InfraredRemotesActivity : Activity() {
                     // Read the current adapter item: callbacks from an earlier adapter may arrive late.
                     val next = (parent?.selectedItem as? DeviceChoiceItem)?.deviceId
                     if (next != selectedId) {
+                        cancelLamiVoice()
                         cancelInlineVoice()
                         cancelRepeatInteraction()
                         selectedId = next
@@ -642,7 +675,13 @@ class InfraredRemotesActivity : Activity() {
             storageAvailable = false
             report("保存データを読み込めません。元データは保持しています。" + error.message.orEmpty(), true)
         }
-        selectedId = (savedInstanceState?.getString("device_id")
+        val requestedId = if (isLearningScreen) null else intent.getStringExtra(EXTRA_OPERATION_DEVICE_ID)
+        if (savedInstanceState == null && requestedId != null && devices.none { it.id == requestedId }) {
+            Toast.makeText(this, "対象の機器が見つかりません。リモコンの登録を確認してください。", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        selectedId = (savedInstanceState?.getString("device_id") ?: requestedId
             ?: preferences.getString("selected_device_id", null))?.takeIf { id -> devices.any { it.id == id } }
             ?: devices.firstOrNull()?.id
         captured = if (isLearningScreen) savedInstanceState?.getString("signal")?.let { runCatching { RemoSignal.parse(it) }.getOrNull() } else null
@@ -1088,6 +1127,45 @@ class InfraredRemotesActivity : Activity() {
         null -> "設定を確認してください"
     }
 
+    private fun chooseTransmitSource() {
+        if (busy || lamiVoiceRequest != null || !operationResumed) return
+        val settings = InfraredTransmitSettingsStore(this)
+        val current = try { settings.load() } catch (error: IOException) {
+            report(error.message.orEmpty(), true)
+            return
+        }
+        val phone = PhoneInfraredSender(this).capabilities()
+        val choices = InfraredTransmitSource.entries.filter { option ->
+            option == current.source || when (option) {
+                InfraredTransmitSource.PHONE -> phone.hasEmitter && phone.carrierRangesHz.isNotEmpty()
+                InfraredTransmitSource.NATURE_REMO -> current.remoHost.isNotBlank()
+            }
+        }
+        if (choices.size < 2) {
+            report("別の送信元を利用できません。スマホの赤外線機能またはRemoの接続先を確認してください。", true)
+            return
+        }
+        val labels = choices.map {
+            if (it == InfraredTransmitSource.PHONE) "スマホの赤外線" else "Nature Remo"
+        }.toTypedArray()
+        var selection = choices.indexOf(current.source)
+        AlertDialog.Builder(this)
+            .setTitle("送信元の変更（アプリ共通）")
+            .setSingleChoiceItems(labels, selection) { _, index -> selection = index }
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("変更する") { _, _ ->
+                val chosen = choices[selection]
+                if (chosen != current.source) runRequest("送信元を変更中…", {
+                    synchronized(transmitLock) {
+                        settings.save(current.copy(source = chosen), expected = current)
+                    }
+                }) {
+                    refreshTransmitRoute()
+                    report("送信元を${labels[selection]}に変更しました。")
+                }
+            }.show()
+    }
+
     private fun prepareSelectedTransmission(action: IrRemoteAction, snapshot: InfraredTransmitSnapshot? = transmitSnapshot): RemoSignal =
         transmitRouter.prepare(action, snapshot ?: throw IOException("赤外線の送信元を確認してください。"))
 
@@ -1135,6 +1213,7 @@ class InfraredRemotesActivity : Activity() {
         transmitSnapshot = transmitRouter::snapshot,
         transmitRouted = { snapshot, signal -> transmitUsingSnapshot(signal, snapshot) },
         cloudAc = cloudAcProvider,
+        prepareRemo = transmitRouter::prepareRemo,
     ))
 
     private fun reportControlResult(device: IrRemoteDevice, result: RemoteControlResult, permissionNotice: String? = null) {
@@ -1211,7 +1290,7 @@ class InfraredRemotesActivity : Activity() {
     }.getOrDefault(false)
 
     private fun canRequestToshibaAc(device: IrRemoteDevice): Boolean =
-        !isLearningScreen && !busy && !hasInlineVoiceWork() && storageAvailable && toshibaAcStateReadable &&
+        !isLearningScreen && !busy && lamiVoiceRequest == null && !hasInlineVoiceWork() && storageAvailable && toshibaAcStateReadable &&
             operationResumed && hasWindowFocus() && !isFinishing && !isDestroyed && currentToshibaAcTarget(device)
 
     private fun canRequestToshibaAux(device: IrRemoteDevice): Boolean =
@@ -1569,7 +1648,7 @@ class InfraredRemotesActivity : Activity() {
     }
 
     private fun sendAction(action: IrRemoteAction, offerChatPermission: Boolean = true) {
-        if (busy || hasInlineVoiceWork() || isLearningScreen || !hasWindowFocus() || isFinishing) return
+        if (busy || lamiVoiceRequest != null || hasInlineVoiceWork() || isLearningScreen || !hasWindowFocus() || isFinishing) return
         val device = selectedDevice() ?: return
         val current = runCatching { preferences.getString("selected_device_id", null) == device.id &&
             store.load().singleOrNull { it.id == device.id }?.actions?.singleOrNull { it.id == action.id } == action }.getOrDefault(false)
@@ -1641,7 +1720,7 @@ class InfraredRemotesActivity : Activity() {
             isFinishing || isDestroyed) return
         val send = pendingChatPermissionOperation ?: return
         pendingChatPermissionOperation = null
-        if (!hasInlineVoiceWork()) send()
+        if (!hasInlineVoiceWork() && lamiVoiceRequest == null) send()
     }
 
     private fun saveChatPermissionAfterSend(
@@ -1676,8 +1755,8 @@ class InfraredRemotesActivity : Activity() {
         val voice = key == RemoteLayoutKey.VoiceInput
         val operation = (key as? RemoteLayoutKey.Sony)?.operation
         val control = when {
-            voice -> button("音声\n入力") { startRemoteVoiceInput() }.also {
-                it.contentDescription = "スマホで音声入力"
+            voice -> button(if (remoteVoiceInput != null) "テレビに\n話す" else "音声\n入力") { startRemoteVoiceInput() }.also {
+                it.contentDescription = if (remoteVoiceInput != null) "テレビに話す" else "スマホで音声入力"
                 voiceButtons.add(it); rowButtons.add(it)
             }
             action != null -> button((key as RemoteLayoutKey.Sony).label) { sendAction(action) }.also {
@@ -1839,13 +1918,202 @@ class InfraredRemotesActivity : Activity() {
         }) { report("CH${preset.channel}の設定信号を送信しました。照明の反応を確認してください。") }
     }
 
+    private fun startLamiVoiceInput() {
+        if (lamiVoiceRequest != null) {
+            cancelLamiVoice()
+            report("音声入力を取り消しました。")
+            return
+        }
+        if (remoteVoiceInput == null || busy || hasInlineVoiceWork() || voiceRequestDeviceId != null ||
+            !operationResumed || !hasWindowFocus() || isFinishing || !storageAvailable) return
+        val device = selectedDevice() ?: return
+        val snapshot = operationSnapshot() ?: return
+        val api = operationApi(device)
+        val revision = operationRevision(api, device, snapshot) ?: return
+        val request = LamiVoiceRequest(device, api, snapshot, revision)
+        if (!lamiVoiceTargetMatches(request) || lamiVoicePermissionRequest != null) return
+        cancelRepeatInteraction()
+        clearOperationNotices()
+        lamiVoiceRequest = request
+        updateEnabled()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            lamiVoicePermissionRequest = request
+            try {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), LAMI_REMOTE_MIC_PERMISSION)
+            } catch (_: RuntimeException) {
+                lamiVoicePermissionRequest = null
+                cancelLamiVoice()
+                report("マイクの許可画面を開けませんでした。", true)
+            }
+        } else resumeLamiVoiceInput()
+    }
+
+    private fun lamiVoiceTargetMatches(request: LamiVoiceRequest): Boolean = runCatching {
+        val device = request.device
+        selectedId == device.id && preferences.getString("selected_device_id", null) == device.id &&
+            store.load().singleOrNull { it.id == device.id } == device &&
+            transmitRouter.snapshot() == request.snapshot &&
+            request.api.deviceRevision(device, request.snapshot) == request.revision
+    }.getOrDefault(false)
+
+    private fun resumeLamiVoiceInput() {
+        val request = lamiVoiceRequest ?: return
+        if (!operationResumed || !hasWindowFocus() || isFinishing || isDestroyed ||
+            lamiVoicePermissionRequest === request || request.dialog != null) return
+        if (!lamiVoiceTargetMatches(request)) {
+            cancelLamiVoice()
+            report("機器または送信先が変わったため、音声操作を中止しました。", true)
+            return
+        }
+        request.afterDialog?.let { confirmed ->
+            request.afterDialog = null
+            confirmed()
+            return
+        }
+        if (request.started) return
+        val input = remoteVoiceInput ?: return
+        request.started = true
+        report("マイクを準備しています…")
+        try {
+            request.capture = input.listen(
+                hints = remoteVoiceHints(request.device),
+                onStatus = { message -> runOnUiThread { if (lamiVoiceRequest === request) report(message) } },
+                onResult = { result -> window.decorView.post { finishLamiVoiceCapture(request, result, input) } },
+            )
+        } catch (_: RuntimeException) {
+            cancelLamiVoice()
+            report("端末内の音声認識を開始できませんでした。", true)
+        }
+    }
+
+    private fun finishLamiVoiceCapture(request: LamiVoiceRequest, result: RemoteSpeechResult, input: RemoteVoiceInput) {
+        if (lamiVoiceRequest !== request || request.capture == null) return
+        request.capture?.close()
+        request.capture = null
+        if (!operationResumed || !hasWindowFocus() || isFinishing || !lamiVoiceTargetMatches(request)) {
+            cancelLamiVoice()
+            return
+        }
+        if (result is RemoteSpeechResult.Failed) {
+            cancelLamiVoice()
+            report(result.message, true)
+            return
+        }
+        val text = (result as RemoteSpeechResult.Transcript).text
+        request.transcript = text.replace(Regex("\\s+"), " ").trim().take(100)
+        runRequest(request.feedback("「${request.device.name}」の操作を確認中…"), {
+            val catalog = request.api.catalog(request.snapshot)
+            val target = catalog.devices.singleOrNull { it.id == request.device.id && it.revision == request.revision }
+            when {
+                !catalog.ok -> RemoteVoicePlan.Reply(catalog.message)
+                target == null -> RemoteVoicePlan.Reply("対象の登録内容が変わりました。もう一度指示してください。")
+                else -> input.resolve(text, target, catalog.devices)
+            }
+        }, onFailure = {
+            if (lamiVoiceRequest === request) {
+                cancelLamiVoice()
+                report(request.feedback("音声で指定した操作を確認できませんでした。"), true)
+            }
+        }) { plan ->
+            if (lamiVoiceRequest !== request) return@runRequest
+            if (!operationResumed || !hasWindowFocus() || !lamiVoiceTargetMatches(request)) {
+                cancelLamiVoice()
+                return@runRequest
+            }
+            when (plan) {
+                is RemoteVoicePlan.Send -> confirmLamiVoiceSend(request, plan)
+                is RemoteVoicePlan.Reply -> {
+                    cancelLamiVoice()
+                    report(request.feedback(plan.message), true)
+                }
+                null -> resolveRegisteredLamiVoiceAction(request, text)
+            }
+        }
+    }
+
+    private fun resolveRegisteredLamiVoiceAction(request: LamiVoiceRequest, text: String) {
+        val device = request.device
+        fun use(action: IrRemoteAction, notice: String?) = confirmLamiVoiceSend(
+            request, RemoteVoicePlan.Send("${device.name} / ${action.name}", notice) { api, requestId ->
+                api.press(device.id, action.id, requestId, expectedRevision = request.revision)
+            },
+        )
+        when (val resolution = resolveRemoteVoiceCommand(text, device)) {
+            is RemoteVoiceResolution.Match -> {
+                val action = device.actions.singleOrNull { it.id == resolution.actionId }
+                if (action != null) use(action, resolution.notice)
+                else {
+                    cancelLamiVoice()
+                    report(request.feedback("送信するボタンを1つに特定できませんでした。"), true)
+                }
+            }
+            is RemoteVoiceResolution.Ambiguous -> {
+                val choices = device.actions.filter { it.id in resolution.actionIds }
+                val dialog = AlertDialog.Builder(this).setTitle("送信するボタンを選択")
+                    .setItems(choices.map { it.name }.toTypedArray()) { _, index ->
+                        request.afterDialog = { use(choices[index], resolution.notice) }
+                    }.setNegativeButton("キャンセル", null).create()
+                showLamiVoiceDialog(request, dialog)
+            }
+            is RemoteVoiceResolution.Unsupported -> {
+                cancelLamiVoice()
+                report(request.feedback(resolution.message), true)
+            }
+        }
+    }
+
+    private fun confirmLamiVoiceSend(request: LamiVoiceRequest, plan: RemoteVoicePlan.Send) {
+        fun send() {
+            if (lamiVoiceRequest !== request) return
+            cancelLamiVoice()
+            if (!operationResumed || !hasWindowFocus() || !lamiVoiceTargetMatches(request)) return
+            runRemoteOperation(request.device, request.snapshot, request.revision,
+                request.feedback("「${plan.description}」を実行中…"), offerChatPermission = false) { requestId ->
+                val result = plan.execute(request.api, requestId)
+                result.copy(message = request.feedback(result.message))
+            }
+        }
+        val notice = plan.notice
+        if (notice == null) send()
+        else {
+            val dialog = AlertDialog.Builder(this).setTitle(LAMI_VOICE_LABEL)
+                .setMessage(request.feedback("${plan.description}\n\n$notice"))
+                .setNegativeButton("キャンセル", null)
+                .setPositiveButton("1回送信") { _, _ -> request.afterDialog = ::send }
+                .create()
+            showLamiVoiceDialog(request, dialog)
+        }
+    }
+
+    private fun showLamiVoiceDialog(request: LamiVoiceRequest, dialog: AlertDialog) {
+        report("")
+        request.dialog = dialog
+        dialog.setOnDismissListener {
+            if (lamiVoiceRequest === request) {
+                request.dialog = null
+                if (request.afterDialog == null) cancelLamiVoice()
+                else window.decorView.post(::resumeLamiVoiceInput)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun cancelLamiVoice() {
+        val request = lamiVoiceRequest ?: return
+        lamiVoiceRequest = null
+        request.capture?.close()
+        request.dialog?.dismiss()
+        report("")
+        updateEnabled()
+    }
+
     private fun startRemoteVoiceInput() {
         // The same control always remains available to cancel its own pending/session work.
         if (hasInlineVoiceWork()) {
             if (inlineVoiceExpectedId == selectedId) cancelInlineVoice()
             return
         }
-        if (busy || isLearningScreen || !storageAvailable || voiceRequestDeviceId != null ||
+        if (busy || lamiVoiceRequest != null || isLearningScreen || !storageAvailable || voiceRequestDeviceId != null ||
             !operationResumed || !hasWindowFocus() || isFinishing || isDestroyed) return
         val device = selectedDevice() ?: return
         if (preferences.getString("selected_device_id", device.id) != device.id) return
@@ -2036,7 +2304,8 @@ class InfraredRemotesActivity : Activity() {
                 control.setTextColor(original.colors)
                 control.minHeight = original.minHeight
                 control.minimumHeight = original.minimumHeight
-                control.isEnabled = !work && !busy && storageAvailable && selectedDevice() != null && voiceRequestDeviceId == null
+                control.isEnabled = !work && !busy && lamiVoiceRequest == null && storageAvailable &&
+                    selectedDevice() != null && voiceRequestDeviceId == null
             }
         }
     }
@@ -2265,7 +2534,8 @@ class InfraredRemotesActivity : Activity() {
             supportsSonyTvContinuousAction(action))
 
     private fun startContinuousAction(button: Button, action: IrRemoteAction): Boolean {
-        if (isLearningScreen || busy || hasInlineVoiceWork() || !hasWindowFocus() || isFinishing || !button.isEnabled || !button.isPressed ||
+        if (isLearningScreen || busy || lamiVoiceRequest != null || hasInlineVoiceWork() || !hasWindowFocus() ||
+            isFinishing || !button.isEnabled || !button.isPressed ||
             !storageAvailable || !emitterAvailable || !supportsContinuousAction(action)) return false
         val snapshot = operationSnapshot() ?: return true
         if (snapshot.source != InfraredTransmitSource.PHONE) return false
@@ -2432,9 +2702,11 @@ class InfraredRemotesActivity : Activity() {
                     val channel = preferredPanasonicLightingSettings(device.actions)?.channel
                     selectedActionsInfo.text = "Panasonic HK9488 · ${channel?.let { "CH$it" } ?: "CH未設定"}"
                     selectedActionsInfo.tag = "lighting-current-channel"
-                    val voice = button("音声で操作") { startRemoteVoiceInput() }
-                        .apply { contentDescription = "スマホで音声入力" }
-                    voiceButtons.add(voice); rowButtons.add(voice); actionList.addView(voice)
+                    if (remoteVoiceInput == null) {
+                        val voice = button("音声で操作") { startRemoteVoiceInput() }
+                            .apply { contentDescription = "スマホで音声入力" }
+                        voiceButtons.add(voice); rowButtons.add(voice); actionList.addView(voice)
+                    }
                     laidOut.addAll(lightingConfigurationActions(device).map { it.id })
                     addRemoteHelp((if (transmitSnapshot?.source == InfraredTransmitSource.PHONE)
                         "明るい・暗いは、短押しで1回、長押しで連続操作。離すと停止します。"
@@ -2450,10 +2722,15 @@ class InfraredRemotesActivity : Activity() {
                         "\n\nマイクを押すとTVに話せます。音声入力中は同じボタンで取り消せます。")
                 }
                 if (laidOut.size < device.actions.size) actionList.addView(text("追加のボタン", 17, true))
-            } else {
-                val voice = button(if (device.category == "テレビ") "TVの音声入力" else "音声で操作") {
+            } else if (device.category == "テレビ" || remoteVoiceInput == null) {
+                val label = when {
+                    device.category != "テレビ" -> "音声で操作"
+                    remoteVoiceInput != null -> "テレビに話す"
+                    else -> "TVの音声入力"
+                }
+                val voice = button(label) {
                     startRemoteVoiceInput()
-                }.apply { contentDescription = "スマホで音声入力" }
+                }.apply { if (remoteVoiceInput == null) contentDescription = "スマホで音声入力" }
                 voiceButtons.add(voice); rowButtons.add(voice); actionList.addView(voice)
             }
         }
@@ -2789,25 +3066,30 @@ class InfraredRemotesActivity : Activity() {
 
     private fun updateEnabled() {
         val inlineVoiceBusy = hasInlineVoiceWork()
+        val lamiVoiceBusy = lamiVoiceRequest != null
+        val canOperate = !busy && !inlineVoiceBusy && !lamiVoiceBusy && storageAvailable
         buttons.forEach {
             // Never temporarily disable the pressed control: doing so cancels Android's gesture.
-            it.isEnabled = if (it === holdingButton) true else !busy && !inlineVoiceBusy && storageAvailable
+            it.isEnabled = it === holdingButton || canOperate
         }
         deviceChoice.isEnabled = !busy && devices.isNotEmpty()
         sendButtons.forEach {
-            it.isEnabled = if (it === holdingButton) true else !busy && !inlineVoiceBusy && storageAvailable &&
+            it.isEnabled = it === holdingButton || canOperate &&
                 (emitterAvailable || it in natureCloudSendButtons)
         }
         unavailableModelButtons.forEach { it.isEnabled = false }
         toshibaAcView?.let { view ->
             val localIrAvailable = toshibaAcLocalIrAvailable()
             view.setControlsEnabled(
-                !busy && !inlineVoiceBusy && storageAvailable && toshibaAcStateReadable &&
-                    (view.natureCloudLinked || localIrAvailable),
+                canOperate && toshibaAcStateReadable && (view.natureCloudLinked || localIrAvailable),
                 localIrAvailable,
             )
         }
-        voiceButtons.forEach { it.isEnabled = !busy && storageAvailable && selectedDevice() != null && voiceRequestDeviceId == null }
+        lamiVoiceButton?.apply {
+            text = if (lamiVoiceBusy) "取り消す" else LAMI_VOICE_LABEL
+            contentDescription = if (lamiVoiceBusy) "LAMIへの音声入力を取り消す" else LAMI_VOICE_LABEL
+            isEnabled = lamiVoiceBusy || canOperate && selectedDevice() != null && voiceRequestDeviceId == null
+        }
         updateInlineVoiceControls()
         if (!isLearningScreen || !::saveButton.isInitialized) return
         host.isEnabled = !busy
@@ -2952,7 +3234,8 @@ class InfraredRemotesActivity : Activity() {
             status.visibility = if (!hasInlineVoiceWork() && !inlineStatusShown && message.isNotBlank()) View.VISIBLE else View.INVISIBLE
             val hide = object : Runnable {
                 override fun run() {
-                    if (!isDestroyed && (busy || holdingButton != null)) window.decorView.postDelayed(this, 500)
+                    if (!isDestroyed && (busy || holdingButton != null || lamiVoiceRequest != null))
+                        window.decorView.postDelayed(this, 500)
                     else { status.visibility = View.INVISIBLE; operationStatusHide = null }
                 }
             }
@@ -3043,6 +3326,7 @@ class InfraredRemotesActivity : Activity() {
         hasResumed = true
         window.decorView.post { consumePendingVoice() }
         window.decorView.post { consumeInlineVoicePermission() }
+        window.decorView.post { resumeLamiVoiceInput() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -3053,10 +3337,13 @@ class InfraredRemotesActivity : Activity() {
             // Permission UI may temporarily take focus. Its explicit continuation is retained;
             // an already running voice session always stops immediately.
             if (inlineVoiceSession?.isBusy == true) cancelInlineVoice()
+            val voice = lamiVoiceRequest
+            if (voice != null && voice.started && voice.dialog == null && voice.afterDialog == null) cancelLamiVoice()
         } else {
             consumeChatPermissionOperation()
             consumePendingVoice()
             consumeInlineVoicePermission()
+            resumeLamiVoiceInput()
         }
     }
 
@@ -3064,6 +3351,7 @@ class InfraredRemotesActivity : Activity() {
         operationResumed = false
         inlineVoiceFocused = false
         if (inlineVoiceSession?.isBusy == true) cancelInlineVoice()
+        if (lamiVoiceRequest !== lamiVoicePermissionRequest) cancelLamiVoice()
         pendingConfirmedAction = null
         pendingVoiceResult = null
         pendingChatPermissionOperation = null
@@ -3074,6 +3362,7 @@ class InfraredRemotesActivity : Activity() {
     }
 
     override fun onStop() {
+        cancelLamiVoice()
         cancelInlineVoice()
         cancelRepeatInteraction()
         cancelSignalReception("画面を離れたため、受信待ちを中止しました。")
@@ -3081,6 +3370,8 @@ class InfraredRemotesActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelLamiVoice()
+        lamiVoicePermissionRequest = null
         cancelInlineVoice()
         inlineVoiceSession?.close()
         preferences.unregisterOnSharedPreferenceChangeListener(inlinePreferenceListener)
@@ -3097,6 +3388,20 @@ class InfraredRemotesActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == LAMI_REMOTE_MIC_PERMISSION) {
+            val request = lamiVoicePermissionRequest
+            lamiVoicePermissionRequest = null
+            if (request == null || lamiVoiceRequest !== request) return
+            val index = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            if (results.getOrNull(index) == PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                resumeLamiVoiceInput()
+            } else {
+                cancelLamiVoice()
+                report("LAMIに話すにはマイクの許可が必要です。", true)
+            }
+            return
+        }
         if (requestCode != INLINE_TV_MIC_PERMISSION) return
         val id = inlinePermissionDeviceId ?: return
         inlinePermissionDeviceId = null
@@ -3158,10 +3463,12 @@ class InfraredRemotesActivity : Activity() {
     companion object {
         private const val EXTRA_SCREEN = "io.github.ninbyo02.lami.infrared.SCREEN"
         private const val EXTRA_OFFER_CHAT_PERMISSION = "io.github.ninbyo02.lami.infrared.OFFER_CHAT_PERMISSION"
+        private const val EXTRA_OPERATION_DEVICE_ID = "io.github.ninbyo02.lami.infrared.OPERATION_DEVICE_ID"
         private const val SCREEN_LEARNING = "learning"
 
-        fun operationIntent(context: Context, offerChatPermission: Boolean = false): Intent = RemoteUiStyle.inherit(
-            Intent(context, InfraredRemotesActivity::class.java).putExtra(EXTRA_OFFER_CHAT_PERMISSION, offerChatPermission), context,
+        fun operationIntent(context: Context, offerChatPermission: Boolean = false, deviceId: String? = null): Intent = RemoteUiStyle.inherit(
+            Intent(context, InfraredRemotesActivity::class.java).putExtra(EXTRA_OFFER_CHAT_PERMISSION, offerChatPermission)
+                .putExtra(EXTRA_OPERATION_DEVICE_ID, deviceId), context,
         )
 
         fun learningIntent(context: Context): Intent = RemoteUiStyle.inherit(Intent(context, InfraredRemotesActivity::class.java)
@@ -3171,6 +3478,8 @@ class InfraredRemotesActivity : Activity() {
         private const val IMPORT = 502
         private const val VOICE_INPUT = 503
         private const val INLINE_TV_MIC_PERMISSION = 505
+        private const val LAMI_REMOTE_MIC_PERMISSION = 506
+        private const val LAMI_VOICE_LABEL = "LAMIに話す"
         private const val VOICE_COMMAND = "command"
         private const val VOICE_TV_TEXT = "tv_text"
         private val CATEGORIES = listOf("テレビ", "照明", "エアコン", "扇風機", "オーディオ", "その他")

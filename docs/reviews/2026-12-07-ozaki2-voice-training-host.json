@@ -1,0 +1,966 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "conclusion": "host backward-only numerical integration passed; device performance pending",
+  "device_measured": false,
+  "long_term_learning_quality_measured": false,
+  "scope": "one Conv1d(512,2048,1), second of five denoising calls, frozen model, train-only objectives",
+  "ozaki_commit": "807993e635d7e1d7c5604df6f4c0a6605e41de5c",
+  "ozaki_adreno_source_sha256": "46cb221f86a0f0f83fc576f035e8711f3c1e1a1966ac27ca9d60dfe545ae161a",
+  "threads": 4,
+  "torch": "2.13.0+rocm7.1",
+  "gates": {
+    "local_output_relative_l2": 1e-05,
+    "local_input_gradient_relative_l2": 1e-05,
+    "audio_relative_l2": 0.0001,
+    "ttl_gradient_relative_l2": 0.001,
+    "ttl_gradient_cosine_min": 0.99999,
+    "projected_adam_update_rms": 1e-06
+  },
+  "host_arithmetic_tests_passed": 9,
+  "backward_all_numeric_gates_passed": true,
+  "combined_all_numeric_gates_passed": false,
+  "host_long_double_mantissa_bits": 64,
+  "android_long_double_mantissa_bits": 113,
+  "host_process_peak_rss_mib": {
+    "profile": 6014.01953125,
+    "backward_comparison": 4987.86328125
+  },
+  "frozen_state_hashes_before": {
+    "tts": "d50ad1ef4091b3dfe092f85ae4fab723df982bb88dcdabaafb436b1892c7f208",
+    "wavlm": "81ba02f674c9cd74abe44c11122a06fa51038c6d3077f98b655080d869b5daab",
+    "quality": "c2b3c856ecfb4cad9b9ae5fc30705076b144315fb72dc20907a35d0fa77512cb"
+  },
+  "frozen_state_hashes_after": {
+    "tts": "d50ad1ef4091b3dfe092f85ae4fab723df982bb88dcdabaafb436b1892c7f208",
+    "wavlm": "81ba02f674c9cd74abe44c11122a06fa51038c6d3077f98b655080d869b5daab",
+    "quality": "c2b3c856ecfb4cad9b9ae5fc30705076b144315fb72dc20907a35d0fa77512cb"
+  },
+  "training_provenance": {
+    "initial_style_sha256": "7cca4ce9ce4fa1e4ff5ef98017b913d27b9d06f2907cd71ac233b5f272844502",
+    "train_manifest_sha256": "26b0123397022a1a962bda4849c01f5b07525aee11b7e5a6137280cd6fbc3ebc",
+    "calibration_sha256": "f0d649a1a734c00be9a372e84dc1d68c4af5fb44379f55084ffccc283ad8befb",
+    "sources": {
+      "model-port/frozen_supertonic3.py": "aab327746f87be8faf1e89e34e9f49e4ca1fbafaba450d6bc2dc7b848d169ef1",
+      "training/wavlm_style_loss.py": "e33d1be0151d8e27459d90a01f89dd4f54074b00ee91484956874ba16e797f27",
+      "reports/qwen-clear-high-20261124/voice_target_loss.py": "0f5ddac9e4f66cd4c342d13e2aecaa40e84de7c29708cc49f6421d64090e1cb3",
+      "reports/qwen-clear-high-20261124/train_clear_high.py": "f2f4eb3c889be86730a5961f0f5a23af98d4263ed4ef677e1a052ca42cf37dbc"
+    },
+    "synthesis_models": {
+      "text_encoder.onnx": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+      "vector_estimator.onnx": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+      "vocoder.onnx": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba",
+      "duration_predictor.onnx": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+    },
+    "objective": "Unmodified clear-high objective, archived calibrated weights, full train29 centroid; no optimizer update",
+    "held_out_audio_features_computed": false,
+    "test_split_accessed": false,
+    "validation_access": "metadata and file hashes through the original dataset validator only"
+  },
+  "samples": [
+    {
+      "id": "usual-thanks",
+      "teacher_duration_sec": 1.44,
+      "predicted_duration_sec": 1.6045156717300415,
+      "baseline_step_median_ms": 540.6459830701351,
+      "convolution_self_time_percent": 52.10103046859905,
+      "matrix_self_time_percent": 17.92806633130376,
+      "combined_gradient_error": {
+        "max_absolute": 0.0041964054107666016,
+        "rms": 0.000342537168779945,
+        "relative_l2": 0.0017545122207234913,
+        "cosine": 0.9999985170638231
+      },
+      "combined_update_error": {
+        "max_absolute": 9.995209984481335e-05,
+        "rms": 1.973144191902371e-06,
+        "relative_l2": 3.157030651691066e-05,
+        "cosine": 0.9999999995016577
+      },
+      "combined_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": false,
+        "projected_adam_update": false,
+        "reference_repeat_identical": true
+      },
+      "backward_gradient_error": {
+        "max_absolute": 2.980232238769531e-07,
+        "rms": 2.4544822451068115e-08,
+        "relative_l2": 1.2572122055914148e-07,
+        "cosine": 0.9999999999999923
+      },
+      "backward_update_error": {
+        "max_absolute": 1.862645149230957e-09,
+        "rms": 5.55896226628134e-11,
+        "relative_l2": 8.894339470104255e-10,
+        "cosine": 1.0000000000000002
+      },
+      "backward_audio_error": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 0.9999999999999998
+      },
+      "backward_local_checks": [
+        {
+          "phase": "forward",
+          "mode": "unchanged_torch_conv",
+          "input_shape": [
+            2,
+            512,
+            24
+          ],
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        {
+          "phase": "input_gradient",
+          "input_shape": [
+            2,
+            2048,
+            24
+          ],
+          "max_absolute": 7.450580596923828e-09,
+          "rms": 4.0338073952772407e-10,
+          "relative_l2": 1.5879647457129062e-07,
+          "cosine": 0.9999999999999873
+        }
+      ],
+      "backward_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": true,
+        "projected_adam_update": true,
+        "reference_repeat_identical": true
+      },
+      "backward_native_tiles": 52,
+      "backward_plane_counts": {
+        "6x3": 42,
+        "6x4": 10
+      },
+      "combined_device_fixtures": [
+        {
+          "label": "forward",
+          "shape": [
+            24,
+            512,
+            64
+          ],
+          "absolute_tolerance": 9.212766187482183e-10,
+          "request_sha256": "9c3b11c3e66c8c6ab898703ddcb3bf963be10cdf1dd1315ec4ef0352c4921acf",
+          "file": "forward.json",
+          "npu_direct_input_supported": false
+        },
+        {
+          "label": "input_gradient",
+          "shape": [
+            24,
+            2048,
+            20
+          ],
+          "absolute_tolerance": 3.370488480840382e-11,
+          "request_sha256": "6aacbe8d8991a90f62361a8d4cd09151f45494742df8d6ca186416889b21abf1",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "backward_device_fixtures": [
+        {
+          "label": "input_gradient",
+          "shape": [
+            24,
+            2048,
+            20
+          ],
+          "absolute_tolerance": 3.3794832878268364e-11,
+          "request_sha256": "8c78ab8ffbdf2ab785add62e071128b1103aa74eba850081af53c93a3f6f40b0",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "combined_exact_host_fixture_checks": [
+        {
+          "label": "forward",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 0.9656504169106483,
+          "maximum_absolute_error_bound_bits": 4379194284734152704,
+          "maximum_absolute_error_fraction": "2819/4611686018427387904"
+        },
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.0686643139924854,
+          "maximum_absolute_error_bound_bits": 4338686498280618608,
+          "maximum_absolute_error_fraction": "388978546887591/324518553658426726783156020576256"
+        }
+      ],
+      "backward_exact_host_fixture_checks": [
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.2867713188752532,
+          "maximum_absolute_error_bound_bits": 4340981989616642560,
+          "maximum_absolute_error_fraction": "16638961105909/10141204801825835211973625643008"
+        }
+      ],
+      "controls": [
+        {
+          "mode": "control_custom_function",
+          "forward": "torch_conv",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999998
+          },
+          "update_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          }
+        },
+        {
+          "mode": "forward_replay_only",
+          "forward": "replay",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.0041964054107666016,
+            "rms": 0.0003425376969387757,
+            "relative_l2": 0.0017545149260098298,
+            "cosine": 0.9999985170584397
+          },
+          "audio_error": {
+            "max_absolute": 1.0591000318527222e-05,
+            "rms": 5.304255386002703e-07,
+            "relative_l2": 5.97634882782229e-06,
+            "cosine": 0.9999999999821422
+          },
+          "update_error": {
+            "max_absolute": 9.995209984481335e-05,
+            "rms": 1.9731441326122793e-06,
+            "relative_l2": 3.1570305568269206e-05,
+            "cosine": 0.9999999995016581
+          }
+        },
+        {
+          "mode": "backward_replay_only",
+          "forward": "torch_conv",
+          "backward": "replay",
+          "gradient_error": {
+            "max_absolute": 2.980232238769531e-07,
+            "rms": 2.4544822451068115e-08,
+            "relative_l2": 1.2572122055914148e-07,
+            "cosine": 0.9999999999999923
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999998
+          },
+          "update_error": {
+            "max_absolute": 1.862645149230957e-09,
+            "rms": 5.55896226628134e-11,
+            "relative_l2": 8.894339470104255e-10,
+            "cosine": 1.0000000000000002
+          }
+        },
+        {
+          "mode": "torch_fp32_matmul",
+          "forward": "torch_matmul",
+          "backward": "torch_matmul",
+          "gradient_error": {
+            "max_absolute": 0.0019001960754394531,
+            "rms": 0.00015394941649105685,
+            "relative_l2": 0.0007885454695876619,
+            "cosine": 0.9999996987935775
+          },
+          "audio_error": {
+            "max_absolute": 1.2099742889404297e-05,
+            "rms": 8.219893124060621e-07,
+            "relative_l2": 9.26142220950354e-06,
+            "cosine": 0.9999999999571135
+          },
+          "update_error": {
+            "max_absolute": 9.983964264392853e-05,
+            "rms": 8.828019738763827e-07,
+            "relative_l2": 1.4124831334369177e-05,
+            "cosine": 0.9999999999002448
+          }
+        }
+      ]
+    },
+    {
+      "id": "expanded-train-15",
+      "teacher_duration_sec": 3.36,
+      "predicted_duration_sec": 3.032366991043091,
+      "baseline_step_median_ms": 782.7684311196208,
+      "convolution_self_time_percent": 50.04036015178365,
+      "matrix_self_time_percent": 19.57566700938581,
+      "combined_gradient_error": {
+        "max_absolute": 0.00194549560546875,
+        "rms": 0.0001277772159633238,
+        "relative_l2": 0.0002952913507400333,
+        "cosine": 0.9999999684177946
+      },
+      "combined_update_error": {
+        "max_absolute": 9.992060950025916e-05,
+        "rms": 1.5188980709315312e-06,
+        "relative_l2": 2.4302368566569204e-05,
+        "cosine": 0.9999999997046973
+      },
+      "combined_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": true,
+        "projected_adam_update": false,
+        "reference_repeat_identical": true
+      },
+      "backward_gradient_error": {
+        "max_absolute": 1.1920928955078125e-06,
+        "rms": 9.117553739565185e-08,
+        "relative_l2": 2.1070538584702247e-07,
+        "cosine": 0.9999999999999781
+      },
+      "backward_update_error": {
+        "max_absolute": 3.725290298461914e-09,
+        "rms": 6.690205254162303e-11,
+        "relative_l2": 1.0704328156328221e-09,
+        "cosine": 0.9999999999999999
+      },
+      "backward_audio_error": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 0.9999999999999999
+      },
+      "backward_local_checks": [
+        {
+          "phase": "forward",
+          "mode": "unchanged_torch_conv",
+          "input_shape": [
+            2,
+            512,
+            44
+          ],
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        {
+          "phase": "input_gradient",
+          "input_shape": [
+            2,
+            2048,
+            44
+          ],
+          "max_absolute": 2.2351741790771484e-08,
+          "rms": 1.1338924539542603e-09,
+          "relative_l2": 1.7024013964042292e-07,
+          "cosine": 0.9999999999999855
+        }
+      ],
+      "backward_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": true,
+        "projected_adam_update": true,
+        "reference_repeat_identical": true
+      },
+      "backward_native_tiles": 140,
+      "backward_plane_counts": {
+        "6x3": 120,
+        "6x4": 20
+      },
+      "combined_device_fixtures": [
+        {
+          "label": "forward",
+          "shape": [
+            32,
+            512,
+            61
+          ],
+          "absolute_tolerance": 1.2430110793800965e-09,
+          "request_sha256": "1643d1911ef53bc683ac2e884a1f3ec6f3e2269351fe1c1fcd91ce3ba7463070",
+          "file": "forward.json",
+          "npu_direct_input_supported": false
+        },
+        {
+          "label": "input_gradient",
+          "shape": [
+            32,
+            2048,
+            15
+          ],
+          "absolute_tolerance": 1.7687249305392576e-10,
+          "request_sha256": "3e367ec7467ccb8c04b1e8e41ac80c346ba135c7a405478107528894a846d142",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "backward_device_fixtures": [
+        {
+          "label": "input_gradient",
+          "shape": [
+            32,
+            2048,
+            15
+          ],
+          "absolute_tolerance": 1.7685551078030574e-10,
+          "request_sha256": "cd88ebc2ca6b69315f6f46ddc475907fd0a3f329ae26c035f3ff8e9c96bf6802",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "combined_exact_host_fixture_checks": [
+        {
+          "label": "forward",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.1414051540195942,
+          "maximum_absolute_error_bound_bits": 4377133799943700480,
+          "maximum_absolute_error_fraction": "1965/4611686018427387904"
+        },
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.075087423203513,
+          "maximum_absolute_error_bound_bits": 4348025600233963520,
+          "maximum_absolute_error_fraction": "1562967169/309485009821345068724781056"
+        }
+      ],
+      "backward_exact_host_fixture_checks": [
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.256161950994283,
+          "maximum_absolute_error_bound_bits": 4348288564430635008,
+          "maximum_absolute_error_fraction": "13005301753/2475880078570760549798248448"
+        }
+      ],
+      "controls": [
+        {
+          "mode": "control_custom_function",
+          "forward": "torch_conv",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999999
+          },
+          "update_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999999
+          }
+        },
+        {
+          "mode": "forward_replay_only",
+          "forward": "replay",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.00194549560546875,
+            "rms": 0.00012777767484805939,
+            "relative_l2": 0.00029529241121620963,
+            "cosine": 0.9999999684190917
+          },
+          "audio_error": {
+            "max_absolute": 3.1188130378723145e-05,
+            "rms": 1.507726190253655e-06,
+            "relative_l2": 1.3312209304845303e-05,
+            "cosine": 0.9999999999115451
+          },
+          "update_error": {
+            "max_absolute": 9.992060950025916e-05,
+            "rms": 1.5184765903206705e-06,
+            "relative_l2": 2.429562487695314e-05,
+            "cosine": 0.9999999997048613
+          }
+        },
+        {
+          "mode": "backward_replay_only",
+          "forward": "torch_conv",
+          "backward": "replay",
+          "gradient_error": {
+            "max_absolute": 1.1920928955078125e-06,
+            "rms": 9.117553739565185e-08,
+            "relative_l2": 2.1070538584702247e-07,
+            "cosine": 0.9999999999999781
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999999
+          },
+          "update_error": {
+            "max_absolute": 3.725290298461914e-09,
+            "rms": 6.690205254162303e-11,
+            "relative_l2": 1.0704328156328221e-09,
+            "cosine": 0.9999999999999999
+          }
+        },
+        {
+          "mode": "torch_fp32_matmul",
+          "forward": "torch_matmul",
+          "backward": "torch_matmul",
+          "gradient_error": {
+            "max_absolute": 0.0007736682891845703,
+            "rms": 8.414388835483109e-05,
+            "relative_l2": 0.00019445534371282996,
+            "cosine": 0.999999991363824
+          },
+          "audio_error": {
+            "max_absolute": 1.3627111911773682e-05,
+            "rms": 8.315403640940685e-07,
+            "relative_l2": 7.341942750483886e-06,
+            "cosine": 0.9999999999736118
+          },
+          "update_error": {
+            "max_absolute": 8.083879947662354e-07,
+            "rms": 1.0512289402090499e-08,
+            "relative_l2": 1.6819662650000096e-07,
+            "cosine": 0.9999999999999858
+          }
+        }
+      ]
+    },
+    {
+      "id": "bright-c-long",
+      "teacher_duration_sec": 7.04,
+      "predicted_duration_sec": 8.150806427001953,
+      "baseline_step_median_ms": 1922.124148113653,
+      "convolution_self_time_percent": 45.742160636404854,
+      "matrix_self_time_percent": 20.53533119842225,
+      "combined_gradient_error": {
+        "max_absolute": 0.001431584358215332,
+        "rms": 0.00013149795534193333,
+        "relative_l2": 0.0004170651124847276,
+        "cosine": 0.999999913137941
+      },
+      "combined_update_error": {
+        "max_absolute": 9.974464774131775e-05,
+        "rms": 1.2421663185775295e-06,
+        "relative_l2": 1.9874660693531667e-05,
+        "cosine": 0.9999999998024991
+      },
+      "combined_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": true,
+        "projected_adam_update": false,
+        "reference_repeat_identical": true
+      },
+      "backward_gradient_error": {
+        "max_absolute": 5.364418029785156e-07,
+        "rms": 5.0890973467645153e-08,
+        "relative_l2": 1.614082098733008e-07,
+        "cosine": 0.9999999999999873
+      },
+      "backward_update_error": {
+        "max_absolute": 1.862645149230957e-09,
+        "rms": 5.603653638954723e-11,
+        "relative_l2": 8.965845640206669e-10,
+        "cosine": 0.9999999999999997
+      },
+      "backward_audio_error": {
+        "max_absolute": 0.0,
+        "rms": 0.0,
+        "relative_l2": 0.0,
+        "cosine": 0.9999999999999999
+      },
+      "backward_local_checks": [
+        {
+          "phase": "forward",
+          "mode": "unchanged_torch_conv",
+          "input_shape": [
+            2,
+            512,
+            118
+          ],
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0000000000000002
+        },
+        {
+          "phase": "input_gradient",
+          "input_shape": [
+            2,
+            2048,
+            118
+          ],
+          "max_absolute": 1.4901161193847656e-08,
+          "rms": 3.848667629784997e-10,
+          "relative_l2": 1.8383622722586616e-07,
+          "cosine": 0.9999999999999835
+        }
+      ],
+      "backward_gates": {
+        "local_output": true,
+        "local_input_gradient": true,
+        "audio": true,
+        "ttl_gradient": true,
+        "projected_adam_update": true,
+        "reference_repeat_identical": true
+      },
+      "backward_native_tiles": 280,
+      "backward_plane_counts": {
+        "6x3": 240,
+        "6x4": 40
+      },
+      "combined_device_fixtures": [
+        {
+          "label": "forward",
+          "shape": [
+            32,
+            512,
+            61
+          ],
+          "absolute_tolerance": 9.414772889255504e-10,
+          "request_sha256": "3604dda6f6a5b01fe418162d7202228ab952dbff463cdc83159b080d11db4897",
+          "file": "forward.json",
+          "npu_direct_input_supported": false
+        },
+        {
+          "label": "input_gradient",
+          "shape": [
+            32,
+            2048,
+            15
+          ],
+          "absolute_tolerance": 8.295908397399231e-12,
+          "request_sha256": "ffa02b55a3d90a4cf764121a6d6e92e5482e14af289eda04233b04b3bfc49c24",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "backward_device_fixtures": [
+        {
+          "label": "input_gradient",
+          "shape": [
+            32,
+            2048,
+            15
+          ],
+          "absolute_tolerance": 8.296836353480095e-12,
+          "request_sha256": "a06f4c02494080dea458eb3a9dc5bed696edec339a0f20c5484281654ce22577",
+          "file": "input_gradient.json",
+          "npu_direct_input_supported": false
+        }
+      ],
+      "combined_exact_host_fixture_checks": [
+        {
+          "label": "forward",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.1392349069938064,
+          "maximum_absolute_error_bound_bits": 4377417473943666688,
+          "maximum_absolute_error_fraction": "4059/9223372036854775808"
+        },
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.0921540230046958,
+          "maximum_absolute_error_bound_bits": 4327919485538271232,
+          "maximum_absolute_error_fraction": "4175791/19342813113834066795298816"
+        }
+      ],
+      "backward_exact_host_fixture_checks": [
+        {
+          "label": "input_gradient",
+          "scope": "exact-rational host replay check; no device execution",
+          "host_verification_sec": 1.1208487111143768,
+          "maximum_absolute_error_bound_bits": 4327946677103696976,
+          "maximum_absolute_error_fraction": "562164653461957/2596148429267413814265248164610048"
+        }
+      ],
+      "controls": [
+        {
+          "mode": "control_custom_function",
+          "forward": "torch_conv",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0000000000000002
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999999
+          },
+          "update_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 1.0
+          }
+        },
+        {
+          "mode": "forward_replay_only",
+          "forward": "replay",
+          "backward": "torch_conv",
+          "gradient_error": {
+            "max_absolute": 0.0014316439628601074,
+            "rms": 0.00013149733934760652,
+            "relative_l2": 0.0004170631587680897,
+            "cosine": 0.9999999131386835
+          },
+          "audio_error": {
+            "max_absolute": 5.473382771015167e-05,
+            "rms": 2.1357379977856953e-06,
+            "relative_l2": 2.0981685917250462e-05,
+            "cosine": 0.9999999997798855
+          },
+          "update_error": {
+            "max_absolute": 9.974464774131775e-05,
+            "rms": 1.2421590908991907e-06,
+            "relative_l2": 1.987454505068059e-05,
+            "cosine": 0.9999999998025012
+          }
+        },
+        {
+          "mode": "backward_replay_only",
+          "forward": "torch_conv",
+          "backward": "replay",
+          "gradient_error": {
+            "max_absolute": 5.364418029785156e-07,
+            "rms": 5.0890973467645153e-08,
+            "relative_l2": 1.614082098733008e-07,
+            "cosine": 0.9999999999999873
+          },
+          "audio_error": {
+            "max_absolute": 0.0,
+            "rms": 0.0,
+            "relative_l2": 0.0,
+            "cosine": 0.9999999999999999
+          },
+          "update_error": {
+            "max_absolute": 1.862645149230957e-09,
+            "rms": 5.603653638954723e-11,
+            "relative_l2": 8.965845640206669e-10,
+            "cosine": 0.9999999999999997
+          }
+        },
+        {
+          "mode": "torch_fp32_matmul",
+          "forward": "torch_matmul",
+          "backward": "torch_matmul",
+          "gradient_error": {
+            "max_absolute": 0.0015637874603271484,
+            "rms": 0.00017545191953018095,
+            "relative_l2": 0.0005564715767955487,
+            "cosine": 0.9999998516878238
+          },
+          "audio_error": {
+            "max_absolute": 8.171051740646362e-05,
+            "rms": 3.3084214293336646e-06,
+            "relative_l2": 3.250223547277318e-05,
+            "cosine": 0.9999999994718087
+          },
+          "update_error": {
+            "max_absolute": 9.988248348236084e-05,
+            "rms": 1.763016015607894e-06,
+            "relative_l2": 2.8208255676739358e-05,
+            "cosine": 0.9999999996021471
+          }
+        }
+      ]
+    }
+  ],
+  "short_sample_component_breakdown": [
+    {
+      "mode": "control_custom_function",
+      "components": {
+        "speaker": {
+          "reference_value": 1.7946933507919312,
+          "candidate_value": 1.7946933507919312,
+          "reference_gradient_norm": 13.018467903137207,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0000000000000002
+        },
+        "weighted_pitch": {
+          "reference_value": 8.496170043945312,
+          "candidate_value": 8.496170043945312,
+          "reference_gradient_norm": 15.68065071105957,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        "weighted_spectral": {
+          "reference_value": 0.17135263979434967,
+          "candidate_value": 0.17135263979434967,
+          "reference_gradient_norm": 11.833698272705078,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": 1.0
+        },
+        "weighted_retention": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        },
+        "anchor": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        }
+      }
+    },
+    {
+      "mode": "forward_replay_only",
+      "components": {
+        "speaker": {
+          "reference_value": 1.7946933507919312,
+          "candidate_value": 1.7946922779083252,
+          "reference_gradient_norm": 13.018467903137207,
+          "max_absolute": 0.0042223334312438965,
+          "rms": 0.00034402002071395795,
+          "relative_l2": 0.002989708298626369,
+          "cosine": 0.999998343000942
+        },
+        "weighted_pitch": {
+          "reference_value": 8.496170043945312,
+          "candidate_value": 8.496170043945312,
+          "reference_gradient_norm": 15.68065071105957,
+          "max_absolute": 4.565715789794922e-05,
+          "rms": 3.965237931250235e-06,
+          "relative_l2": 2.8609492252930173e-05,
+          "cosine": 0.9999999996882503
+        },
+        "weighted_spectral": {
+          "reference_value": 0.17135263979434967,
+          "candidate_value": 0.17135301232337952,
+          "reference_gradient_norm": 11.833698272705078,
+          "max_absolute": 1.843273639678955e-05,
+          "rms": 2.25041642251473e-06,
+          "relative_l2": 2.1515298510312714e-05,
+          "cosine": 0.9999999997818756
+        },
+        "weighted_retention": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        },
+        "anchor": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        }
+      }
+    },
+    {
+      "mode": "torch_fp32_matmul",
+      "components": {
+        "speaker": {
+          "reference_value": 1.7946933507919312,
+          "candidate_value": 1.7946934700012207,
+          "reference_gradient_norm": 13.018467903137207,
+          "max_absolute": 0.001981377601623535,
+          "rms": 0.00016310601988882138,
+          "relative_l2": 0.0014174739603977412,
+          "cosine": 0.9999995977915481
+        },
+        "weighted_pitch": {
+          "reference_value": 8.496170043945312,
+          "candidate_value": 8.496172904968262,
+          "reference_gradient_norm": 15.68065071105957,
+          "max_absolute": 9.122490882873535e-05,
+          "rms": 7.816877245436148e-06,
+          "relative_l2": 5.639936187256717e-05,
+          "cosine": 0.9999999984110349
+        },
+        "weighted_spectral": {
+          "reference_value": 0.17135263979434967,
+          "candidate_value": 0.17135445773601532,
+          "reference_gradient_norm": 11.833698272705078,
+          "max_absolute": 5.7220458984375e-05,
+          "rms": 5.695534747197874e-06,
+          "relative_l2": 5.445264664612028e-05,
+          "cosine": 0.9999999987196719
+        },
+        "weighted_retention": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        },
+        "anchor": {
+          "reference_value": 0.0,
+          "candidate_value": 0.0,
+          "reference_gradient_norm": 0.0,
+          "max_absolute": 0.0,
+          "rms": 0.0,
+          "relative_l2": 0.0,
+          "cosine": null
+        }
+      }
+    }
+  ],
+  "evidence_files": {
+    "profile-v2/profile.json": "8027370d088b2821d9b050dca9fd13560356fd6390680679ef89960a93cbc786",
+    "comparison-gradient-path/comparison.json": "8016bfd41e8e7d1d2be50e28b529f120221f9e1410bb51cc4f6eba2336b30187",
+    "comparison-backward-only/comparison.json": "48144eabd35d2ce92a27e69de8290fc08c80f02d3347b13d1ed285f1f1f8257a",
+    "diagnosis-gradient-path/diagnosis.json": "02ece293eb7b0650b9e4b637cbc40a8890cb13042f93b16cb2beef35cff268e2",
+    "backend-checks-final/checks.json": "6631c8de214dfdd883de7a5c0fb5264c37754ebb1894cb6c25b19bc0a583dbdc",
+    "android-gpu-build/build-manifest.json": "3f20fe9bdff2842a70e3315c1f905c5a26b768f11bdf538822f33187c9bcba8f"
+  },
+  "probe_sources": {
+    "check_host_backend.py": "d92a6efae000f8cb7ba0da06449ce5c017fcd6b486600acc2e1148656d41ea63",
+    "compare_training.py": "2ce8998867822c2b999f27ef2793ccdf147b19c7cdfbbe38d6d48fe869fbbd45",
+    "diagnose_gradients.py": "80b71685329dfd1cfe35414d1abe7c2c0c4d586e5595c507a5d9a2775fd42c07",
+    "host_backend.py": "3abd89d82d3384972c54ab4ce7f26f8765fec9fcfdc070eee61c32c4f3fe0096",
+    "profile_training.py": "2c1fc7e82d0a4ef7e6e6b3ef989d5d05beb437294f701e1181d97136aa0d4de3",
+    "replay_device.py": "debdc6c40a6b88b89ec9d8dbce4f9eeba9bc10181be260b95853e78fbe732e20",
+    "summarize_results.py": "57e2a773e3625bc254c736fb56475491333e76094eda001d8416910d9840c261"
+  }
+}

@@ -38,4 +38,12 @@ class GenieXCompletionTest {
         assertNull(stats.totalTokens)
         assertNull(genieXCompletion(null, null, null, 1536).toInferenceStats().tokenCountMode)
     }
+
+    @Test fun exactTokenRateUsesNativeDecodeTime() {
+        val stats = genieXCompletion("eos", 40, 12, 1536, decodeTimeMs = 600.5).toInferenceStats()
+
+        assertEquals(600_500_000L, stats.generationDurationNs)
+        assertEquals(20.0, requireNotNull(stats.tokensPerSecond), 0.02)
+        assertNull(genieXCompletion("eos", 40, 12, 1536, decodeTimeMs = 0.0).toInferenceStats().tokensPerSecond)
+    }
 }

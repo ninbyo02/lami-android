@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -21,14 +22,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -41,25 +46,61 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent
+import io.github.ninbyo02.lami.skills.calendar.calendarReadIntent
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import io.github.ninbyo02.lami.ui.screens.settings.LiveTurnComparisonPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.tts.LiveConversationSpeech
+import io.github.ninbyo02.lami.tts.LiveConversationLatency
+import io.github.ninbyo02.lami.tts.LiveVoiceOutput
+import io.github.ninbyo02.lami.tts.withoutWebSearchSources
+import io.github.ninbyo02.lami.laya.LayaChatTrial
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 internal data class ChatLiveConversationConfig(
     val enabled: Boolean,
     val busy: Boolean,
     val microphone: LiveConversationMicPreference,
-    val onQuestion: (List<ChatLiveCameraFrame>, String, Long?) -> Boolean,
+    val onQuestion: (List<ChatLiveCameraFrame>, String, LiveSpeechRequest) -> Boolean,
     val answer: String? = null,
     val speaking: Boolean = false,
     val turnError: String? = null,
     val readAloudUnavailable: Boolean = false,
+    val backchannelVoice: LiveConversationSpeech? = null,
+    val visualSearch: LiveVisualSearch? = null,
+    val operationStatus: String? = null,
+    val onInterrupt: (microphoneSpeechStartedAt: Long?) -> Boolean = { false },
+    val continuation: () -> LiveSpeechContinuation? = { null },
+    val memorySummary: String? = null,
+    val onClearMemory: (() -> Unit)? = null,
+    val latency: LiveConversationLatency? = null,
+    val camera: LiveConversationCamera? = null,
+    val cameraAvailable: Boolean = true,
+    val onCameraChanged: (Boolean) -> Unit = {},
+    val onCalendarQuestion: ((String, CalendarReadIntent, LiveSpeechTiming) -> Boolean)? = null,
+    val remoteResult: InlineRemoteControlCardMetadata? = null,
+    val onLeaveForRemote: (() -> Unit)? = null,
+    val completedAddressedAnswer: LiveMemoryTurn? = null,
+    val onResumeReading: (() -> Unit)? = null,
+    val specificationDiscussion: Boolean = false,
 )
+
+internal val LocalLiveSpeechRecognition = staticCompositionLocalOf<ChatLiveSpeechRecognition?> { null }
 
 @Composable
 internal fun ChatLiveConversationControls(
     config: ChatLiveConversationConfig,
     cameraReady: Boolean,
     framesAt: (Long, Long) -> List<ChatLiveCameraFrame>,
+    recognition: ChatLiveSpeechRecognition? = null,
+    retainIntentRuntime: (Context) -> AutoCloseable? = LayaChatTrial::retainRouterRuntime,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -67,6 +108,51 @@ internal fun ChatLiveConversationControls(
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val latestConfig by rememberUpdatedState(config)
     val latestFramesAt by rememberUpdatedState(framesAt)
+    val preferences = remember(context) { SettingsPreferences(context.applicationContext) }
+    val backchannelEnabled by preferences.liveConversationBackchannelFlow.collectAsState(initial = true)
+    val characterAnimation by preferences.characterAnimationEnabledFlow.collectAsState(initial = true)
+    val customSprite by preferences.spriteCurrentSheetOverrideEnabled.collectAsState(initial = false)
+    val requireAddress by preferences.liveConversationRequireAddressFlow.collectAsState(initial = false)
+    val followUpEnabled by preferences.liveConversationFollowUpFlow.collectAsState(initial = false)
+    val showLatency by preferences.liveConversationLatencyFlow.collectAsState(initial = false)
+    val comparisonPreferences = remember(context) { LiveTurnComparisonPreferences(context) }
+    val turnComparisonEnabled by comparisonPreferences.enabled.collectAsState(initial = false)
+    val latestRequireAddress by rememberUpdatedState(requireAddress)
+    val scope = rememberCoroutineScope()
+    val compareNow = turnComparisonEnabled && resumed && config.enabled
+    val comparison = remember(context, scope, compareNow) {
+        if (compareNow) LiveTurnComparison(context.assets, scope) else null
+    }
+    DisposableEffect(comparison) { onDispose { comparison?.close() } }
+    val recognizer = recognition ?: LocalLiveSpeechRecognition.current ?: remember(context, comparison) {
+        ChatLiveSpeechRecognition { callbacks ->
+            ChatLiveSpeechRecognizer.recognizeWithComparison(context, callbacks.onListening, callbacks.onSpeechStart,
+                callbacks.onSpeechEnd, callbacks.onPartialTranscript, callbacks.audioFeedback,
+                comparison = comparison,
+                mayCompare = {
+                    val current = latestConfig
+                    !current.busy && !current.speaking && current.backchannelVoice?.isSpeaking?.value != true &&
+                        current.camera?.spokenNotice == null && current.visualSearch?.spokenProgress == null
+                },
+            )
+        }
+    }
+    var reactionSerial by remember { mutableStateOf(0L) }
+    var reactionPhrase by remember { mutableStateOf<String?>(null) }
+    val voice = config.backchannelVoice
+    val backchannels = remember(scope, voice, backchannelEnabled) {
+        LiveConversationBackchannelController(
+            scope = scope,
+            clock = SystemClock::elapsedRealtime,
+            prepare = { voice?.prepareBackchannel(it) },
+            play = { voice?.playBackchannel(it) },
+            onReaction = {
+                reactionPhrase = it.phrase
+                reactionSerial++
+            },
+        )
+    }
+    DisposableEffect(backchannels) { onDispose { backchannels.close() } }
     val permission = Manifest.permission.RECORD_AUDIO
     fun hasPermission() = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -91,6 +177,10 @@ internal fun ChatLiveConversationControls(
 
     var audioRoute by remember { mutableStateOf<ChatLiveConversationAudioRoute?>(null) }
     val audioActive = resumed && config.enabled && microphoneGranted
+    DisposableEffect(context, audioActive, retainIntentRuntime) {
+        val retained = if (audioActive) retainIntentRuntime(context) else null
+        onDispose { retained?.close() }
+    }
     DisposableEffect(context, config.microphone, audioActive) {
         if (audioActive) {
             val route = ChatLiveConversationAudioRoute.open(context, config.microphone)
@@ -104,89 +194,239 @@ internal fun ChatLiveConversationControls(
         }
     }
     val routeStatus = audioRoute?.status?.collectAsState()?.value
-    var recognitionStatus by remember { mutableStateOf("発話を待っています") }
+    var echoCancellationReady by remember(audioRoute, backchannels) { mutableStateOf(false) }
+    val backchannelSpeechAllowed = !config.busy && backchannelEnabled && voice != null &&
+        (routeStatus?.headset == true || echoCancellationReady)
+    SideEffect {
+        backchannels.speechAllowed = backchannelSpeechAllowed
+    }
+    var capturePhase by remember { mutableStateOf(LiveSpeechCapturePhase.WAITING) }
+    var captureNotice by remember { mutableStateOf<String?>(null) }
     var recognitionError by remember { mutableStateOf<String?>(null) }
     var lastQuestion by remember { mutableStateOf<String?>(null) }
+    var recognitionRestart by remember { mutableStateOf(0) }
     var awaitingTurn by remember { mutableStateOf(false) }
-    LaunchedEffect(awaitingTurn, config.busy) {
-        if (awaitingTurn) {
-            if (!config.busy) {
-                delay(3_000)
-                recognitionError = "質問を開始できませんでした。"
+    val mayListen = audioActive && routeStatus?.canListen == true &&
+        recognitionError == null
+    val followUpMode = requireAddress && followUpEnabled
+    val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
+        if (followUpMode && mayListen) LiveConversationFollowUp(SystemClock::elapsedRealtime, config.completedAddressedAnswer) else null
+    }
+    SideEffect {
+        followUp?.observe(config.completedAddressedAnswer, ready = !config.busy && !config.speaking &&
+            voice?.isSpeaking?.value != true && config.turnError == null && config.camera?.spokenNotice == null &&
+            config.visualSearch?.spokenProgress == null)
+    }
+    val visualSearch = config.visualSearch
+    val progressRequest = visualSearch?.progressRequest
+    LaunchedEffect(visualSearch, progressRequest, voice, mayListen, audioRoute, routeStatus?.label, config.speaking) {
+        if (visualSearch != null && progressRequest != null) {
+            visualSearch.speakProgress(progressRequest, voice.takeIf { mayListen && !config.speaking }) {
+                val current = latestConfig
+                current.enabled && current.visualSearch === visualSearch && current.backchannelVoice === voice &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    !current.speaking && voice?.isSpeaking?.value != true &&
+                    current.camera?.spokenNotice == null && capturePhase == LiveSpeechCapturePhase.WAITING &&
+                    (routeStatus?.headset == true || echoCancellationReady)
             }
-            awaitingTurn = false
         }
     }
-
-    val mayListen = audioActive && cameraReady && routeStatus?.canListen == true &&
-        !config.busy && !awaitingTurn && recognitionError == null
-    LaunchedEffect(mayListen, audioRoute, routeStatus?.label) {
+    LaunchedEffect(mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart, followUp) {
         if (!mayListen) return@LaunchedEffect
-        while (true) {
-            recognitionStatus = "発話を待っています"
-            var speechStartedAt = SystemClock.elapsedRealtime()
-            var speechEndedAt: Long? = null
-            var speechFrames: List<ChatLiveCameraFrame>? = null
-            val result = ChatLiveSpeechRecognizer.recognize(
-                context = context,
-                onListening = { recognitionStatus = "発話を待っています" },
-                onSpeechStart = {
-                    speechStartedAt = SystemClock.elapsedRealtime()
-                    recognitionStatus = "聞き取り中…"
-                },
-                onSpeechEnd = {
-                    val endedAt = SystemClock.elapsedRealtime()
-                    speechEndedAt = endedAt
-                    speechFrames = latestFramesAt(speechStartedAt, endedAt)
-                    recognitionStatus = "文字起こし中…"
-                },
-            )
-            when (result) {
-                is ChatLiveSpeechResult.Recognized -> {
-                    val frames = speechFrames ?: latestFramesAt(speechStartedAt, SystemClock.elapsedRealtime())
-                    if (frames.isEmpty()) {
-                        recognitionStatus = "映像を取得できませんでした。もう一度話してください。"
-                        delay(600)
-                    } else {
-                        if (latestConfig.enabled && !latestConfig.busy &&
-                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            latestConfig.onQuestion(frames, result.text, speechEndedAt)
-                        ) {
-                            lastQuestion = result.text
-                            awaitingTurn = true
-                        } else {
-                            recognitionError = "質問を開始できませんでした。"
+        val recovery = LiveSpeechRecovery()
+        try {
+            while (true) {
+                var captureCamera = latestConfig.camera
+                var cameraEpoch = captureCamera?.epoch
+                var utteranceStarted = false
+                capturePhase = LiveSpeechCapturePhase.WAITING
+                captureNotice = null
+                val captured = LiveConversationSpeechCapture(
+                    recognition = recognizer,
+                    current = {
+                        val current = latestConfig
+                        val progress = current.visualSearch?.spokenProgress
+                        LiveSpeechReplyState(current.busy, current.speaking || current.backchannelVoice?.isSpeaking?.value == true ||
+                            current.camera?.spokenNotice != null || progress != null,
+                            listOfNotNull(current.answer, current.camera?.notice, liveCameraNoticeEchoText(current.camera?.spokenNotice),
+                                progress).joinToString("\n"))
+                    },
+                    interrupt = { latestConfig.onInterrupt(it).also { stopped -> if (stopped) followUp?.close() } },
+                    framesAt = { start, end ->
+                        if (captureCamera === latestConfig.camera && cameraEpoch == captureCamera?.epoch)
+                            latestFramesAt(start, end) else emptyList()
+                    },
+                    backchannels = backchannels,
+                    backchannelEnabled = backchannelEnabled,
+                    headset = { routeStatus?.headset == true },
+                    requireAddress = { latestRequireAddress },
+                    clock = SystemClock::elapsedRealtime,
+                    status = { phase ->
+                        // One microphone session may span many button presses before
+                        // the user starts talking. Own the image generation at speech
+                        // onset, not at recognizer creation.
+                        if (phase == LiveSpeechCapturePhase.HEARING && !utteranceStarted) {
+                            utteranceStarted = true
+                            captureCamera = latestConfig.camera
+                            cameraEpoch = captureCamera?.epoch
+                            latestConfig.visualSearch?.cancelProgress()
                         }
+                        capturePhase = phase; captureNotice = null
+                    },
+                    echoReady = { echoCancellationReady = it },
+                    continuation = { latestConfig.continuation() },
+                    appControl = { text ->
+                        val current = latestConfig
+                        (!latestRequireAddress || liveSpeechHasAddress(text)) &&
+                            (current.camera?.acceptsControl(text, SystemClock.elapsedRealtime()) == true ||
+                                current.onResumeReading != null && liveReadingResumeCommand(text))
+                    },
+                    followUp = followUp,
+                ).recognize()
+                currentCoroutineContext().ensureActive()
+                when (val result = captured.speech) {
+                    is ChatLiveSpeechResult.Recognized -> {
+                        recovery.recovered()
+                        val decision = checkNotNull(captured.decision)
+                        val resumeReading = latestConfig.onResumeReading
+                        if (resumeReading != null && decision.intent == LiveSpeechIntent.REQUEST &&
+                            (!latestRequireAddress || liveSpeechHasAddress(result.text)) && liveReadingResumeCommand(result.text)
+                        ) {
+                            followUp?.close()
+                            resumeReading()
+                            continue
+                        }
+                        val camera = latestConfig.camera
+                        val cameraChanged = captureCamera !== camera || cameraEpoch != camera?.epoch
+                        val controlText = decision.text.ifBlank { result.text }
+                        if (camera != null && decision.intent != LiveSpeechIntent.IGNORE &&
+                            (!latestRequireAddress || liveSpeechHasAddress(result.text)) &&
+                            camera.acceptsControl(controlText, SystemClock.elapsedRealtime())) {
+                            // A late command captured before a button press must not undo it.
+                            if (cameraChanged) continue
+                            followUp?.close()
+                            val command = liveCameraVoiceCommand(controlText)
+                            val requested = command?.enabled ?: camera.confirmation(controlText, SystemClock.elapsedRealtime())
+                            val announce = !latestConfig.busy && !latestConfig.speaking
+                            if (requested == null) camera.ask(SystemClock.elapsedRealtime(), announce)
+                            else if (requested && !latestConfig.cameraAvailable) camera.reject("このモデルではカメラ入力を使えません。音声のみで続けます。", announce)
+                            else {
+                                camera.request(requested, announce); latestConfig.onCameraChanged(requested)
+                                if (!requested && command?.continueTalking == true && latestConfig.busy)
+                                    latestConfig.onQuestion(emptyList(), "さっきの説明の続きをお願い", LiveSpeechRequest(captured.timing))
+                            }
+                            continue
+                        }
+                        if (captured.continued) {
+                            lastQuestion = decision.text
+                            continue
+                        }
+                        if (decision.intent != LiveSpeechIntent.REQUEST) continue
+                        followUp?.close()
+                        val current = latestConfig
+                        val conversational = decision.address == LiveSpeechAddress.FOLLOW_UP
+                        val calendarIntent = if (conversational) null else current.onCalendarQuestion?.let { calendarReadIntent(decision.text) }
+                        val needsFrames = !conversational && calendarIntent == null && !isStandaloneLiveGreeting(decision.text) && camera?.enabled != false
+                        if (needsFrames && cameraChanged) {
+                            captureNotice = "カメラを切り替えました。画像については、もう一度話してください。"
+                            delay(600)
+                            continue
+                        }
+                        val frames = if (needsFrames) captured.frames else emptyList()
+                        if (needsFrames && frames.isEmpty()) {
+                            captureNotice = "映像を取得できませんでした。「音声だけにして」と話すか、カメラをオフにしてください。"
+                            delay(600)
+                        } else {
+                            val accepted = current.enabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                                if (calendarIntent != null) {
+                                    current.onCalendarQuestion?.invoke(decision.text, calendarIntent, captured.timing) == true
+                                } else current.onQuestion(frames, decision.text, LiveSpeechRequest(captured.timing, decision.address))
+                            if (!accepted) {
+                                captureNotice = "発話を受け付けられませんでした。もう一度話してください。"
+                                delay(900)
+                                continue
+                            }
+                            lastQuestion = decision.text
+                            awaitingTurn = true
+                            val acknowledged = try {
+                                awaitLiveConversationTurnAcknowledgment { latestConfig }
+                            } finally {
+                                awaitingTurn = false
+                            }
+                            if (!acknowledged) {
+                                captureNotice = "質問の開始を確認できませんでした。もう一度話してください。"
+                                delay(900)
+                            }
+                        }
+                    }
+                    ChatLiveSpeechResult.NoSpeech -> { recovery.recovered(); delay(400) }
+                    ChatLiveSpeechResult.Unavailable -> {
+                        recognitionError = "端末内の日本語音声認識を利用できません。端末の音声認識設定を確認してください。"
+                        return@LaunchedEffect
+                    }
+                    is ChatLiveSpeechResult.Failed -> {
+                        val retryDelay = recovery.nextDelay(result)
+                        if (retryDelay != null) {
+                            echoCancellationReady = false
+                            captureNotice = "聞き取りを再開しています…"
+                            delay(retryDelay)
+                            continue
+                        }
+                        recognitionError = result.message
                         return@LaunchedEffect
                     }
                 }
-                ChatLiveSpeechResult.NoSpeech -> delay(400)
-                ChatLiveSpeechResult.Unavailable -> {
-                    recognitionError = "端末内の日本語音声認識を利用できません。端末の音声認識設定を確認してください。"
-                    return@LaunchedEffect
-                }
-                is ChatLiveSpeechResult.Failed -> {
-                    recognitionError = result.message
-                    return@LaunchedEffect
-                }
             }
+        } finally {
+            withContext(NonCancellable) { backchannels.finishAndJoin() }
         }
     }
 
-    val status = when {
-        !config.enabled -> "画像入力に対応したローカルモデルを選択してください。"
-        !microphoneGranted -> "ライブ会話にはマイクの許可が必要です。"
-        config.speaking -> "読み上げ中…"
-        config.busy || awaitingTurn -> "回答中…"
-        recognitionError != null -> recognitionError
-        !cameraReady -> "映像を準備中…"
-        routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
-        else -> recognitionStatus
+    val spokenProgress = visualSearch?.spokenProgress
+    val playback = voice?.playbackState
+    val output = remember(playback) { playback?.map { it.output }?.distinctUntilChanged() }
+        ?.collectAsState(initial = null)?.value
+    val preparingVoice = config.speaking && playback != null && output != LiveVoiceOutput.PCM_REPLY &&
+        output != LiveVoiceOutput.ANDROID_REPLY
+    val speakingNow = if (playback == null) config.speaking || spokenProgress != null else when (output) {
+        LiveVoiceOutput.PCM_REPLY, LiveVoiceOutput.ANDROID_REPLY -> true
+        LiveVoiceOutput.CUE -> spokenProgress != null || config.camera?.spokenNotice != null
+        null -> false
     }
+    val status = when {
+        !config.enabled -> "会話に使うモデルを選択してください。"
+        !microphoneGranted -> "ライブ会話にはマイクの許可が必要です。"
+        recognitionError != null -> recognitionError
+        spokenProgress != null -> spokenProgress
+        speakingNow -> "読み上げ中…"
+        preparingVoice -> "音声を準備中…"
+        config.busy || awaitingTurn -> config.operationStatus ?: config.visualSearch?.statusTitle ?: "回答中…"
+        config.camera?.enabled != false && !cameraReady -> config.camera?.error ?: "カメラを準備中…（声でオフにできます）"
+        routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
+        else -> captureNotice ?: capturePhase.label
+    }
+    val avatarPhase = liveConversationAvatarPhase(
+        enabled = config.enabled,
+        foreground = resumed,
+        microphoneGranted = microphoneGranted,
+        recognitionFailed = recognitionError != null,
+        speaking = speakingNow,
+        responding = config.busy || awaitingTurn || preparingVoice,
+        // Missing output audio is a warning; listening and visual backchannels still work.
+        turnFailed = config.turnError != null,
+        cameraPreparing = config.camera?.enabled != false && !cameraReady,
+        cameraFailed = config.camera?.enabled != false && !cameraReady && config.camera?.error != null,
+        routeReady = routeStatus?.canListen == true,
+        routeFailed = routeStatus?.canListen == false && routeStatus.error != null,
+        capture = capturePhase,
+    )
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
+        if (config.specificationDiscussion) {
+            Text("PC作業の仕様相談", style = MaterialTheme.typography.labelMedium)
+        }
         if (routeStatus != null) {
             Text(
                 "音声経路　${routeStatus.label}",
@@ -197,14 +437,57 @@ internal fun ChatLiveConversationControls(
             )
         }
         status?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("chat-live-conversation-status")
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiveConversationListeningAvatar(
+                    reactionSerial = reactionSerial,
+                    phrase = reactionPhrase,
+                    phase = avatarPhase,
+                    backchannelEnabled = backchannelEnabled,
+                    animationsEnabled = characterAnimation && resumed,
+                    playback = playback,
+                    output = output,
+                    preparingVoice = preparingVoice,
+                    defaultSprite = !customSprite,
+                )
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("chat-live-conversation-status")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        if (config.enabled && (config.busy || config.speaking)) {
+            TextButton(onClick = {
+                if (config.onInterrupt(null)) {
+                    recognitionRestart++
+                    recognitionError = null
+                }
+            }, modifier = Modifier.testTag("chat-live-conversation-interrupt")) { Text("返答を止める") }
+        }
+        if (config.enabled && requireAddress) {
+            Text(if (followUpMode) "「ラミィ」と呼びかけて話します。返答の直後は「もう少し短く」などで続けられます。"
+                else "「ラミィ」と呼びかけてから話してください。", style = MaterialTheme.typography.labelSmall)
+        }
+        if (config.speaking && routeStatus?.headset != true && !echoCancellationReady) {
+            Text("続けて話すときは「返答を止める」を押してください。", style = MaterialTheme.typography.labelSmall)
+        } else if (config.enabled && config.visualSearch?.acceptsConditions == true && recognitionError == null) {
+            Text("検索中も「いま何を調べてる？」「予算は1万円まで」と話せます。", style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("live-search-refinement-hint"))
+        } else if (config.enabled && config.busy && recognitionError == null) {
+            Text(if (followUpMode) "「ラミィ、待って」で返答を止めます。"
+                else "「うん」では続け、「待って」で返答を止めます。", style = MaterialTheme.typography.labelSmall)
+        }
+        config.visualSearch?.let {
+            if (it.conditions.isNotEmpty() || it.refinementCount > 0) {
+                val label = if (it.refinementCount > 0) "更新した検索条件" else "検索条件"
+                Text("$label：${liveSearchConditionSummary(it.conditions).ifEmpty { "追加指定なし" }}", style = MaterialTheme.typography.labelMedium,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("live-search-conditions").semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            WebSearchPanel(it.web, LocalWebSearchHomeBindings.current)
         }
         if (config.enabled && !microphoneGranted && permissionRequested) {
             Row {
@@ -216,7 +499,7 @@ internal fun ChatLiveConversationControls(
                 }) { Text("アプリの設定") }
             }
         }
-        if (recognitionError != null && config.enabled && microphoneGranted && !config.busy) {
+        if (recognitionError != null && config.enabled && microphoneGranted) {
             TextButton(
                 onClick = { recognitionError = null },
                 modifier = Modifier.testTag("chat-live-conversation-retry"),
@@ -231,15 +514,48 @@ internal fun ChatLiveConversationControls(
                 modifier = Modifier.testTag("chat-live-conversation-question"),
             )
         }
+        val applianceResult = config.remoteResult
+        val appliance = applianceResult?.target
+        if (applianceResult != null && appliance != null) {
+            Text(appliance.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("live-remote-target"))
+            Text(applianceResult.status, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.testTag("live-remote-status"))
+        }
         val answerHeight = if (LocalConfiguration.current.screenHeightDp < 480) 44.dp else 112.dp
         config.answer?.takeIf(String::isNotBlank)?.let {
             Text(
-                it,
+                withoutWebSearchSources(it),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.heightIn(max = answerHeight)
                     .verticalScroll(rememberScrollState())
                     .testTag("chat-live-conversation-answer"),
             )
+        }
+        if (appliance != null && config.onLeaveForRemote != null) {
+            RemoteControlOpenButton(appliance, beforeOpen = config.onLeaveForRemote)
+        }
+        config.visualSearch?.takeIf { it.stage == null && it.sources.isNotEmpty() }?.let {
+            LiveVisualSearchSources(it.sources)
+        }
+        config.memorySummary?.let {
+            Text("引き継ぎ中：$it", style = MaterialTheme.typography.labelSmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("live-conversation-memory"))
+            if (!config.busy && !config.speaking && config.onClearMemory != null) {
+                TextButton(onClick = {
+                    followUp?.close()
+                    config.onClearMemory()
+                }, modifier = Modifier.testTag("live-conversation-memory-clear")) {
+                    Text("引き継ぎ情報を消す")
+                }
+            }
+        }
+        if (showLatency) {
+            val report = config.latency?.snapshot?.collectAsState()?.value
+            LiveConversationLatencyPanel(report)
+        }
+        if (comparison != null) {
+            val stats by comparison.snapshot.collectAsState()
+            LiveTurnComparisonPanel(stats)
         }
         val turnMessage = config.turnError ?: if (config.readAloudUnavailable) "端末内で使える読み上げ音声がありません。" else null
         if (turnMessage != null) {

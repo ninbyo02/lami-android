@@ -36,9 +36,10 @@ internal fun buildGenieXConversation(
     currentTurn: GenieXTurn,
     imageSupported: Boolean,
     audioSupported: Boolean,
+    reservedContextCharacters: Int = 0,
 ): List<GenieXTurn> {
     // Budget the 4096-token window for the prompt, reply, and optional media.
-    var remainingHistoryCharacters = (3_000 - currentTurn.text.length).coerceAtLeast(0)
+    var remainingHistoryCharacters = (3_000 - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
     var includeRecentMedia = (imageSupported || audioSupported) &&
         currentTurn.orderedImagePaths.isEmpty() && currentTurn.audioPath == null
     val history = mutableListOf<GenieXTurn>()

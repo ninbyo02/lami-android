@@ -69,7 +69,7 @@ data class RemoteControlCatalogResult(
 /**
  * emitted means the transmit port was invoked, including an uncertain/partially failed call.
  * It never proves optical output or appliance reception. INDETERMINATE must not be retried.
- * transmitSource identifies the source that completed a successful send.
+ * transmitSource identifies the source selected when the transmit port was invoked.
  * acState is the sent setting for a known AC state change.
  */
 data class RemoteControlResult(
@@ -83,6 +83,7 @@ data class RemoteControlResult(
     val transmitSource: InfraredTransmitSource? = null,
     val acState: ToshibaAcState? = null,
     val remoCloudAccepted: Boolean = false,
+    val remoErrorKind: RemoErrorKind? = null,
 ) { val ok: Boolean get() = status == RemoteControlStatus.OK }
 
 /** A device-bound Nature API route. Preparing it can read settings, but cannot send. */
@@ -107,6 +108,7 @@ data class RemoteControlPorts(
     val transmitSnapshot: () -> InfraredTransmitSnapshot = { InfraredTransmitSnapshot() },
     val transmitRouted: ((InfraredTransmitSnapshot, RemoSignal) -> Unit)? = null,
     val cloudAc: (String) -> RemoteControlCloudAc? = { null },
+    val prepareRemo: ((String, () -> Unit) -> Unit)? = null,
 )
 
 /**
@@ -168,13 +170,19 @@ class RemoteControlCoordinator(private val clock: () -> Long = System::currentTi
         Claim(record, null)
     }
 
-    internal fun started(record: RequestRecord) = synchronized(monitor) { record.transmitStarted = true }
+    internal fun started(record: RequestRecord, source: InfraredTransmitSource) = synchronized(monitor) {
+        record.transmitSource = source
+        record.transmitStarted = true
+    }
     internal fun isWithinValidityWindow(record: RequestRecord): Boolean = synchronized(monitor) {
         val now = clock()
         now >= record.timestamp && now - record.timestamp <= REQUEST_TTL_MILLIS
     }
     internal fun complete(record: RequestRecord, result: RemoteControlResult) = synchronized(monitor) { record.result = result }
-    internal class RequestRecord(val content: String, val timestamp: Long, var result: RemoteControlResult? = null, var transmitStarted: Boolean = false)
+    internal class RequestRecord(val content: String, val timestamp: Long, var result: RemoteControlResult? = null) {
+        var transmitStarted: Boolean = false
+        var transmitSource: InfraredTransmitSource? = null
+    }
     internal data class Claim(val record: RequestRecord?, val result: RemoteControlResult?)
     companion object {
         val shared = RemoteControlCoordinator()
@@ -318,6 +326,7 @@ class RemoteControlApi(
                     val requested = if (knownState.power) knownState else previous.desired.copy(power = false)
                     sendKnownState(device, requested, signal, previous, record, expectedRevision, snapshot, cloud)
                 } else {
+                    if (prepareInfraredConnection(record, snapshot)) validateCurrent(device, expectedRevision, snapshot)
                     var stateWarning: String? = null
                     if (isToshiba(device)) {
                         val previous = loadAc(device.id)
@@ -391,7 +400,7 @@ class RemoteControlApi(
         }
     }
 
-    /** Applies only the requested fields to the latest desired setting, under the send lock. */
+    /** Applies the requested fields under the send lock and checks [expectedMode] against the saved setting. */
     fun changeAcSettings(
         deviceId: String,
         requestId: String,
@@ -402,9 +411,10 @@ class RemoteControlApi(
         start: Boolean = false,
         temperatureStepHalfDegrees: Int = 0,
         fanStep: Int = 0,
+        expectedMode: ToshibaAcMode? = null,
     ): RemoteControlResult = execute(
         requestId,
-        listOf("change_ac_settings", deviceId, expectedRevision, mode, temperatureC, fan, start, temperatureStepHalfDegrees, fanStep)
+        listOf("change_ac_settings", deviceId, expectedRevision, mode, temperatureC, fan, start, temperatureStepHalfDegrees, fanStep, expectedMode)
             .joinToString("\u0000"),
     ) { record ->
         requireIdentifier(deviceId)
@@ -426,6 +436,10 @@ class RemoteControlApi(
             validateCurrent(device, expectedRevision, snapshot)
             val previous = loadAc(deviceId)
             val desired = previous.desired
+            if (expectedMode != null && desired.mode != expectedMode) {
+                fail(RemoteControlStatus.CONFLICT,
+                    "LAMIに保存されている運転モードは${desired.mode.label}です。${expectedMode.label}に切り替えてから温度を変更してください。")
+            }
             val targetMode = mode ?: desired.mode
             val adjustsTemperature = temperatureC != null || temperatureStepHalfDegrees != 0
             require(!adjustsTemperature || targetMode != ToshibaAcMode.FAN) { "送風では温度を指定できません。" }
@@ -462,10 +476,17 @@ class RemoteControlApi(
                 fan = targetFan,
             ))
             if (state.power) {
+                // Restore an exact whole-degree setting through the linked Nature preset on an
+                // explicit power-on. Keep compatible temperature/fan edits local, and never
+                // round a saved half degree or retry a failed cloud send through another route.
+                val cloudStart = start && mode == null && temperatureC == null && fan == null &&
+                    temperatureStepHalfDegrees == 0 && fanStep == 0 && state.temperatureHalfDegrees % 2 == 0
+                val selectedCloud = if (cloudStart) cloudAc(device, snapshot, starting = true) else cloud
                 val capabilities = effectiveCapabilities(snapshot)
-                val signal = if (cloud == null) prepareAcSignal(state, capabilities, snapshot) else null
-                if (cloud == null) checkCapabilities(capabilities, snapshot)
-                sendKnownState(device, state, signal, previous, record, expectedRevision, snapshot, cloud)
+                val signal = if (selectedCloud == null) prepareAcSignal(state, capabilities, snapshot) else null
+                if (selectedCloud == null) checkCapabilities(capabilities, snapshot)
+                sendKnownState(device, state, signal, previous, record, expectedRevision, snapshot, selectedCloud,
+                    preferCloudStart = cloudStart)
             } else {
                 checkCloudAc(device, snapshot, cloud)
                 saveAc(deviceId, previous.copy(desired = state))
@@ -494,7 +515,7 @@ class RemoteControlApi(
             validateCurrent(device, expectedRevision, snapshot)
             checkCloudAc(device, snapshot, cloud)
             checkTransmissionAllowed(record, snapshot)
-            coordinator.started(record)
+            coordinator.started(record, snapshot.source)
             send()
             RemoteControlResult(RemoteControlStatus.OK, "Nature APIが${button.label}の送信要求を受け付けました。",
                 emitted = true, transmitSource = snapshot.source, remoCloudAccepted = true)
@@ -517,6 +538,7 @@ class RemoteControlApi(
             IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.TOSHIBA_AC_COMPATIBLE)
         actionProblem(device, action, capabilities, snapshot)?.let { fail(RemoteControlStatus.REJECTED, it) }
         val signal = prepareInfraredTransmitSignal(action, capabilities, snapshot)
+        prepareInfraredConnection(record, snapshot)
         validateCurrent(device, expectedRevision, snapshot)
         checkCapabilities(capabilities, snapshot)
         checkCloudAc(device, snapshot, null)
@@ -544,29 +566,29 @@ class RemoteControlApi(
 
     private fun sendKnownState(device: IrRemoteDevice, state: ToshibaAcState, signal: RemoSignal?,
         previous: ToshibaAcSavedState, record: RemoteControlCoordinator.RequestRecord, expectedRevision: String?,
-        snapshot: InfraredTransmitSnapshot, cloud: RemoteControlCloudAc?): RemoteControlResult {
+        snapshot: InfraredTransmitSnapshot, cloud: RemoteControlCloudAc?, preferCloudStart: Boolean = false): RemoteControlResult {
         val sendCloud = cloud?.let { prepareCloud { it.prepareState(state) } }
-        if (cloud != null) {
+        if (cloud != null || prepareInfraredConnection(record, snapshot)) {
             validateCurrent(device, expectedRevision, snapshot)
             if (loadAc(device.id) != previous)
                 fail(RemoteControlStatus.CONFLICT, "運転設定が変わったため、送信しませんでした。")
         }
-        checkCloudAc(device, snapshot, cloud, stopping = !state.power)
+        checkCloudAc(device, snapshot, cloud, stopping = !state.power, starting = preferCloudStart)
         val saved = previous.copy(desired = state)
         saveAc(device.id, saved)
         validateCurrent(device, expectedRevision, snapshot)
-        checkCloudAc(device, snapshot, cloud, stopping = !state.power)
+        checkCloudAc(device, snapshot, cloud, stopping = !state.power, starting = preferCloudStart)
         if (loadAc(device.id) != saved) fail(RemoteControlStatus.CONFLICT, "運転設定が変わったため、送信しませんでした。")
         if (sendCloud == null) {
             transmit(checkNotNull(signal), record, snapshot)
         } else {
             checkTransmissionAllowed(record, snapshot)
-            coordinator.started(record)
+            coordinator.started(record, snapshot.source)
             sendCloud()
         }
         val warning = try {
             if (snapshotDevices().singleOrNull { it.id == device.id } != device || ports.transmitSnapshot() != snapshot ||
-                cloudRevision(cloudAc(device, snapshot, stopping = !state.power)) != cloudRevision(cloud))
+                cloudRevision(cloudAc(device, snapshot, stopping = !state.power, starting = preferCloudStart)) != cloudRevision(cloud))
                 "送信後に登録内容が変わったため、送信履歴を保存しませんでした。"
             else {
                 val latest = ports.loadAcState(device.id)
@@ -609,7 +631,10 @@ class RemoteControlApi(
                 if (error is PhoneIrException) RemoteControlStatus.REJECTED else
                 if (error is IllegalArgumentException) RemoteControlStatus.INVALID_REQUEST else RemoteControlStatus.STORAGE_ERROR,
                 if (record.transmitStarted) unconfirmedSendMessage(error)
-                else "操作を実行できませんでした。${detail(error)}", emitted = record.transmitStarted)
+                else "操作を実行できませんでした。${detail(error)}",
+                emitted = record.transmitStarted,
+                transmitSource = record.transmitSource,
+                remoErrorKind = (error as? RemoException)?.kind?.takeIf { record.transmitStarted })
         } finally { if (acquired) coordinator.endRequest() }
         coordinator.complete(record, result)
         return result
@@ -623,16 +648,31 @@ class RemoteControlApi(
             cloudCode != null -> "Nature APIがHTTP ${cloudCode}を返しました。"
             error is NatureCloudAcStopException -> "Nature APIの受理を確認できません。"
             code != null -> "Nature RemoがHTTP ${code}を返しました。"
+            error is RemoException && error.kind == RemoErrorKind.TIMEOUT -> "Nature Remoの応答を確認できませんでした。"
             else -> "送信処理の完了を確認できません。"
         }
         return problem + "家電の反応を確認してください。自動再送は行いません。"
+    }
+
+    private fun prepareInfraredConnection(record: RemoteControlCoordinator.RequestRecord, snapshot: InfraredTransmitSnapshot): Boolean {
+        val prepare = ports.prepareRemo ?: return false
+        if (snapshot.source != InfraredTransmitSource.NATURE_REMO) return false
+        val endpoint = snapshot.remoEndpoint ?: fail(RemoteControlStatus.REJECTED, "Nature Remoの接続先が未設定です。")
+        checkTransmissionAllowed(record, snapshot)
+        try {
+            prepare(endpoint) { checkTransmissionAllowed(record, snapshot) }
+        } catch (error: RemoException) {
+            fail(RemoteControlStatus.TRANSMISSION_FAILED, "Nature Remoに接続できなかったため、送信していません。${detail(error)}")
+        }
+        checkTransmissionAllowed(record, snapshot)
+        return true
     }
 
     private fun transmit(signal: RemoSignal, record: RemoteControlCoordinator.RequestRecord, snapshot: InfraredTransmitSnapshot) {
         checkTransmissionAllowed(record, snapshot)
         if (snapshot.source == InfraredTransmitSource.NATURE_REMO && ports.transmitRouted == null)
             fail(RemoteControlStatus.REJECTED, "Nature Remoへの送信処理が設定されていません。")
-        coordinator.started(record)
+        coordinator.started(record, snapshot.source)
         ports.transmitRouted?.invoke(snapshot, signal) ?: ports.transmit(signal)
     }
 
@@ -646,15 +686,18 @@ class RemoteControlApi(
     private fun cloudAcBinding(device: IrRemoteDevice, snapshot: InfraredTransmitSnapshot): RemoteControlCloudAc? =
         if (snapshot.source == InfraredTransmitSource.NATURE_REMO && isToshiba(device)) ports.cloudAc(device.id) else null
 
-    private fun cloudAc(device: IrRemoteDevice, snapshot: InfraredTransmitSnapshot, stopping: Boolean = false): RemoteControlCloudAc? =
-        cloudAcBinding(device, snapshot)?.takeIf { stopping || !it.compatibleStateIr }
+    private fun cloudAc(device: IrRemoteDevice, snapshot: InfraredTransmitSnapshot, stopping: Boolean = false,
+        starting: Boolean = false): RemoteControlCloudAc? =
+        cloudAcBinding(device, snapshot)?.takeIf { stopping || starting || !it.compatibleStateIr }
 
     private fun cloudRevision(cloud: RemoteControlCloudAc?): String? = cloud?.let {
+        // Keep the existing token so this routing improvement preserves daily permission grants.
         it.revision + if (it.compatibleStateIr) "\u0000compatible_state_ir_cloud_stop" else ""
     }
 
-    private fun checkCloudAc(device: IrRemoteDevice, snapshot: InfraredTransmitSnapshot, expected: RemoteControlCloudAc?, stopping: Boolean = false) {
-        if (cloudRevision(cloudAc(device, snapshot, stopping)) != cloudRevision(expected))
+    private fun checkCloudAc(device: IrRemoteDevice, snapshot: InfraredTransmitSnapshot, expected: RemoteControlCloudAc?,
+        stopping: Boolean = false, starting: Boolean = false) {
+        if (cloudRevision(cloudAc(device, snapshot, stopping, starting)) != cloudRevision(expected))
             fail(RemoteControlStatus.CONFLICT, "Nature APIの連携先が変わったため、送信しませんでした。")
     }
 

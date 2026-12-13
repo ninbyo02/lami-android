@@ -40,6 +40,43 @@ class CalendarReadRequestTest {
         assertEquals(LocalDate.parse("2026-12-05"), query("カレンダーの予定を見せて").start)
     }
 
+    @Test fun screenshotQuestionsReadTheWholeRequestedWeekFromTheDeviceClock() {
+        val reportedClock = Clock.fixed(Instant.parse("2026-12-10T22:32:00Z"), zone)
+        for ((prompt, start) in listOf(
+            "今週の予定は?" to "2026-12-07",
+            "来週の予定は?" to "2026-12-14",
+            "再来週の予定は?" to "2026-12-21",
+        )) {
+            assertTrue(prompt, isCalendarSkillRequest(prompt, hasAttachments = false))
+            val request = query(prompt, reportedClock)
+            assertEquals(prompt, LocalDate.parse(start), request.start)
+            assertEquals(prompt, request.start.plusWeeks(1), request.endExclusive)
+        }
+    }
+
+    @Test fun briefAndConversationalQuestionsAlsoReachTheCalendarReader() {
+        for (prompt in listOf("今週の予定", "来週のスケジュール", "再来週の予定？", "12月19日の予定",
+            "予定を確認", "今週の予定はありますか？", "来週の予定はどうなってる？", "再来週の予定はある？")) {
+            assertTrue(prompt, isCalendarSkillRequest(prompt, hasAttachments = false))
+            assertTrue(prompt, calendarReadIntent(prompt, clock) is CalendarReadIntent.Query)
+        }
+        for (prompt in listOf("来週の予定を立てて", "今週のスケジュールを作って", "予定を確認しないで"))
+            assertNull(prompt, calendarReadIntent(prompt, clock))
+    }
+
+    @Test fun weeksAcrossNewYearAndLongerRelativePeriodsDoNotMatchTheirSuffixes() {
+        val sunday = Clock.fixed(Instant.parse("2026-12-27T00:00:00Z"), zone)
+        assertEquals(LocalDate.parse("2026-12-21"), query("今週の予定は？", sunday).start)
+        assertEquals(LocalDate.parse("2026-12-28"), query("来週の予定は？", sunday).start)
+        assertEquals(LocalDate.parse("2027-01-04"), query("再来週の予定は？", sunday).start)
+        assertEquals(LocalDate.parse("2026-12-07"), query("先々週の予定を教えて", sunday).start)
+        assertEquals(LocalDate.parse("2027-02-01"), query("再来月の予定を教えて", sunday).start)
+        assertEquals(LocalDate.parse("2026-10-01"), query("先々月の予定を教えて", sunday).start)
+        assertEquals(LocalDate.parse("2027-02-19"), query("再来月19日の予定を教えて", sunday).start)
+        assertEquals(LocalDate.parse("2026-10-19"), query("先々月19日の予定を教えて", sunday).start)
+        assertTrue(calendarReadIntent("今週と来週の予定を教えて", sunday) is CalendarReadIntent.Invalid)
+    }
+
     @Test fun omittedMonthRollsForwardAndExplicitRangesAndPastDatesStayBounded() {
         val later = Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"), zone)
         assertEquals(LocalDate.parse("2027-01-19"), query("19日の予定を教えて", later).start)

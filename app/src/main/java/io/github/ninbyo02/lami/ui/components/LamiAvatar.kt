@@ -62,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +94,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
+import io.github.ninbyo02.lami.tts.LiveVoiceMouth
+import io.github.ninbyo02.lami.tts.LiveVoicePlaybackState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.viewmodels.LamiState
@@ -103,6 +106,7 @@ import io.github.ninbyo02.lami.viewmodels.ModelInputCapabilities
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
 
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -127,6 +131,15 @@ data class ModelToolCheckUi(
     val showBadge: Boolean,
     val onCheck: (() -> Unit)?,
 )
+
+internal val LocalLamiAvatarPlayback = staticCompositionLocalOf<StateFlow<LiveVoicePlaybackState>?> { null }
+
+internal val LiveVoiceMouth.spriteFrameIndex: Int
+    get() = when (this) {
+        LiveVoiceMouth.CLOSED -> 0
+        LiveVoiceMouth.SMALL -> 1
+        LiveVoiceMouth.OPEN -> 6
+    }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -157,6 +170,7 @@ fun LamiAvatar(
     videoCheck: VideoCheckUi? = null,
     modelToolCheck: ModelToolCheckUi? = null,
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
+    onLightErrorCycleFinished: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val selectModelAndKeepSheetOpen: (String) -> Unit = { modelName ->
@@ -167,26 +181,35 @@ fun LamiAvatar(
     val context = LocalContext.current
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
-    val remoteProvider by settingsPreferences.remoteProviderFlow.collectAsState(initial = RemoteProvider.OLLAMA)
-    val codexSettings by settingsPreferences.codexExecutionSettingsFlow.collectAsState(initial = CodexExecutionSettings())
-    val strataSettings by settingsPreferences.remoteConnectionSettingsFlow.collectAsState(initial = StrataConnectionSettings())
-    val connectionSettings = strataSettings.takeIf { remoteProvider.usesConnectionApiKey() } ?: StrataConnectionSettings()
+    val voicePlayback = LocalLamiAvatarPlayback.current?.collectAsState()
+    val speechPlaying by remember(voicePlayback) {
+        derivedStateOf { voicePlayback?.value?.output != null }
+    }
+    val waitingForVoice = voicePlayback != null && !speechPlaying && lamiStatus != LamiStatus.ERROR &&
+        (lamiState == LamiState.Thinking || lamiState is LamiState.Speaking ||
+            lamiStatus == LamiStatus.THINKING || lamiStatus == LamiStatus.TALKING)
+    val avatarStatus = when {
+        speechPlaying -> LamiStatus.TALKING
+        waitingForVoice -> LamiStatus.THINKING
+        else -> lamiStatus
+    }
+    val showErrorAnimation = avatarStatus == LamiStatus.ERROR
+    val avatarState = when {
+        waitingForVoice -> LamiState.Thinking
+        speechPlaying || showErrorAnimation -> LamiState.Idle
+        else -> lamiState
+    }
+    val remoteProfile by remember(settingsPreferences) { settingsPreferences.remoteConnectionProfileFlow }
+        .collectAsState(initial = null)
+    val remoteProvider = remoteProfile?.provider ?: RemoteProvider.OLLAMA
+    val codexSettings = remoteProfile?.codex ?: CodexExecutionSettings()
+    val connectionSettings = remoteProfile?.connection ?: StrataConnectionSettings()
     var replacementEnabled by rememberSaveable { mutableStateOf(true) }
     // 左上アバターもセンターと同じ Ready アニメになるよう既定は true
     var blinkEffectEnabled by rememberSaveable { mutableStateOf(true) }
-    val clampedInitialSize = initialAvatarSize.value
-        .roundToInt()
-        .coerceIn(minAvatarSize.value.roundToInt(), maxAvatarSize.value.roundToInt())
-    var avatarSize by rememberSaveable(
-        inputs = arrayOf<Any>(minAvatarSize.value, maxAvatarSize.value, clampedInitialSize)
-    ) {
-        mutableStateOf(clampedInitialSize)
-    }
-    LaunchedEffect(clampedInitialSize) {
-        if (avatarSize != clampedInitialSize) {
-            avatarSize = clampedInitialSize
-        }
-    }
+    val minSizeDp = minAvatarSize.value.roundToInt().dp
+    val avatarSize = initialAvatarSize.value.roundToInt().dp
+        .coerceIn(minSizeDp, maxAvatarSize.value.roundToInt().dp)
     var lastUpdated by rememberSaveable { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val formatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
@@ -196,11 +219,10 @@ fun LamiAvatar(
     val debugEnabled = BuildConfig.DEBUG
     val outlineColor = MaterialTheme.colorScheme.outline
     val resolvedBackgroundColor = resolveLamiSpriteBackgroundColor(
-        state = lamiState,
+        state = avatarState,
         backgroundColor = backgroundColor,
     )
-    // センターのスプライトと同じ State<LamiStatus> 経路に合わせる
-    val avatarStatusState = rememberUpdatedState(lamiStatus)
+    val avatarStatusState = rememberUpdatedState(avatarStatus)
     val controlUiText = remember(
         selectedInferenceTarget,
         baseUrl,
@@ -251,7 +273,7 @@ fun LamiAvatar(
 
     Box(
         modifier = modifier
-            .size(avatarSize.dp)
+            .size(avatarSize)
             // 背景色の責務はアバター側に統一して外部依存を減らす
             .background(resolvedBackgroundColor, avatarShape)
             .clip(avatarShape)
@@ -273,9 +295,8 @@ fun LamiAvatar(
                 }
             )
     ) {
-        val minSizeDpInt = minAvatarSize.value.roundToInt()
         val computedOffsetDp =
-            if (avatarSize <= minSizeDpInt) {
+            if (avatarSize <= minSizeDp) {
                 AVATAR_SPRITE_OFFSET_X_DP - AVATAR_MIN_OFFSET_ADJUST_DP
             } else {
                 AVATAR_SPRITE_OFFSET_X_DP
@@ -283,12 +304,12 @@ fun LamiAvatar(
         // 表示サイズごとに非線形の補正を入れる。
         // 54dp 以上は、丸め誤差とスプライト余白の見え方が急に強くなるため左補正を段階的に増やす。
         // 調整ポイント: headerAvatarExtraOffsetBySizeDp() の dp -> offset テーブル値。
-        val sizeBasedOffsetAdjustDp = headerAvatarExtraOffsetBySizeDp(avatarSize.dp)
+        val sizeBasedOffsetAdjustDp = headerAvatarExtraOffsetBySizeDp(avatarSize)
         val adjustedOffsetDp = computedOffsetDp + sizeBasedOffsetAdjustDp
         LamiStatusSprite(
             status = avatarStatusState,
-            lamiState = lamiState,
-            layout = LamiStatusSpriteLayout(sizeDp = avatarSize.dp, contentOffsetDp = 0.dp),
+            lamiState = avatarState,
+            layout = LamiStatusSpriteLayout(sizeDp = avatarSize, contentOffsetDp = 0.dp),
             modifier = Modifier
                 .offset(x = adjustedOffsetDp)
                 .fillMaxWidth()
@@ -298,8 +319,11 @@ fun LamiAvatar(
                 replacementEnabled = replacementEnabled,
                 blinkEffectEnabled = blinkEffectEnabled,
                 debugOverlayEnabled = debugOverlayEnabled,
+                onLightErrorCycleFinished = onLightErrorCycleFinished,
             ),
-            syncEpochMs = syncEpochMs,
+            // Streaming text updates must not restart the speech or thinking loop.
+            syncEpochMs = if (speechPlaying || waitingForVoice) 0L else syncEpochMs,
+            lastError = lastError.takeIf { showErrorAnimation },
         )
         if (debugEnabled && debugOverlayEnabled) {
             Canvas(modifier = Modifier.fillMaxSize()) {

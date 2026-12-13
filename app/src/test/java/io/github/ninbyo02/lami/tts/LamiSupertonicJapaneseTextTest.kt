@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LamiSupertonicJapaneseTextTest {
+    @Test fun sentenceEndsFollowTheTextBeforePunctuationIsAdjustedForSynthesis() {
+        val text = "まず、科学。\n次は2.5ですか？ 例：朝に確認します。"
+        val sentenceEnds = mutableListOf<Int>()
+        val phrases = LamiSupertonicJapaneseText.split(text) { sentenceEnds.add(it) }
+
+        assertEquals(LamiSupertonicJapaneseText.split(text), phrases)
+        assertEquals(listOf("まず", "、", "科学", "\n", "次は2.5ですか？", "たとえば。", "朝に確認します。"), phrases)
+        assertEquals(listOf(2, 4, 6), sentenceEnds)
+    }
+
     @Test fun numericMeterQuantitiesKeepAllDigitsAndTheSavedUnitReadingInConnectedSpeech() {
         for ((source, expected) in listOf("16" to "じゅうろく", "25" to "にじゅうご", "33" to "さんじゅうさん", "2000" to "にせん", "２５" to "にじゅうご")) {
             val phrase = "半径およそ${source}メートルです。"

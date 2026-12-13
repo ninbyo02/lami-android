@@ -26,7 +26,7 @@ internal class RemoteControlChatHttpModel(
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build(),
     private val strata: StrataConnectionSettings = StrataConnectionSettings(),
 ) : RemoteControlChatModel {
-    private val client = if (provider.usesConnectionApiKey()) {
+    private val client = if (provider.usesConnectionApiKey() || strata.apiKeyFor(baseUrl) != null) {
         client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     } else {
         client
@@ -34,8 +34,9 @@ internal class RemoteControlChatHttpModel(
 
     override suspend fun generate(prompt: String): String = suspendCancellableCoroutine { continuation ->
         if (modelName.isBlank()) { continuation.resumeWithException(IOException("モデルを選択してください。")); return@suspendCancellableCoroutine }
-        val compatible = provider != RemoteProvider.OLLAMA
+        val compatible = provider.usesOpenAiCompatibleApi()
         val configuration = if (compatible) provider.toOpenAiCompatibleConfig(baseUrl, strata) else null
+        val apiKey = if (configuration != null) configuration.defaultApiKey else strata.apiKeyFor(baseUrl)
         val endpoint = if (configuration != null) configuration.baseUrl + "chat/completions"
             else baseUrl.trimEnd('/') + "/api/generate"
         val body = if (compatible) JSONObject().put("model", modelName).put("stream", false)
@@ -45,7 +46,7 @@ internal class RemoteControlChatHttpModel(
             .put("options", JSONObject().put("temperature", 0).put("num_predict", 384))
         val request = try {
             Request.Builder().url(endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
-                .apply { configuration?.defaultApiKey?.takeIf(String::isNotBlank)?.let { header("Authorization", "Bearer $it") } }.build()
+                .apply { apiKey?.let { header("Authorization", "Bearer $it") } }.build()
         } catch (error: Exception) { continuation.resumeWithException(error); return@suspendCancellableCoroutine }
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }

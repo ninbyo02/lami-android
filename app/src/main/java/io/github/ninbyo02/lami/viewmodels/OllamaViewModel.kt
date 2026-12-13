@@ -22,7 +22,11 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
+import io.github.ninbyo02.lami.ui.model.InferenceDisplayRate
 import io.github.ninbyo02.lami.ui.model.InferenceStats
+import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
+import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
+import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.NpuImageInputPolicy
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
@@ -72,7 +76,24 @@ data class ModelInfo(
     val isVideoProbeCandidate: Boolean = false,
     val transcribesVideoAudioSeparately: Boolean = false,
     val contextWindow: Int? = null,
+    internal val supportsStreamingTimings: Boolean = false,
 )
+
+internal class RemoteInferenceProgress(val chatId: Int?, val progress: LiveInferenceProgress) {
+    val displayText = MutableStateFlow<String?>(null)
+    private val displayRate = InferenceDisplayRate()
+    private var lastDisplayedAtMs: Long? = null
+
+    fun publishText(text: String, nowMs: Long) {
+        if (text.isNotBlank() && text != displayText.value) {
+            if (lastDisplayedAtMs == null) displayRate.sample(text, nowMs)
+            lastDisplayedAtMs = nowMs
+        }
+        displayText.value = text
+    }
+
+    fun completedDisplayRate(): Double? = lastDisplayedAtMs?.let { displayRate.sample(displayText.value, it) }
+}
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
 
@@ -90,6 +111,10 @@ internal fun fetchAvailableModelsFromServer(
         connection.requestMethod = "GET"
         connection.connectTimeout = 5000
         connection.readTimeout = 10000
+        strata.apiKeyFor(baseUrl)?.let { apiKey ->
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer $apiKey")
+        }
         val responseCode = connection.responseCode
         val responseStream =
             if (responseCode in 200..299) {
@@ -199,94 +224,6 @@ internal fun notifyLemonadeUnloadEvent(
 private fun sanitizeLemonadeLogValue(value: String): String =
     URLEncoder.encode(value.take(120), Charsets.UTF_8.name())
 
-internal fun resolveLoadedLemonadeModelName(
-    baseUrl: String,
-): String? {
-    val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl)
-    val url = URL("${config.baseUrl}health")
-    val connection = url.openConnection() as HttpURLConnection
-    return try {
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 3000
-        connection.readTimeout = 5000
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        val response = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (responseCode !in 200..299 || response.isBlank()) {
-            Log.w("LemonadeUnload", "Failed to resolve loaded Lemonade model: HTTP $responseCode")
-            return null
-        }
-        val json = JSONObject(response)
-        json.optString("model_loaded").takeIf { it.isNotBlank() && it != "null" }
-            ?: json.optJSONArray("all_models_loaded")
-                ?.optJSONObject(0)
-                ?.optString("model_name")
-                ?.takeIf { it.isNotBlank() }
-    } catch (error: Exception) {
-        Log.w("LemonadeUnload", "Failed to resolve loaded Lemonade model: ${error.message}")
-        null
-    } finally {
-        connection.disconnect()
-    }
-}
-
-internal fun unloadLoadedLemonadeModelFromServer(
-    baseUrl: String,
-    fallbackModelName: String,
-    unloadEventUrl: String = DEFAULT_LEMONADE_UNLOAD_EVENT_URL,
-): Boolean {
-    val loadedModelName = resolveLoadedLemonadeModelName(baseUrl)
-    val targetModelName = loadedModelName?.takeIf { it.isNotBlank() } ?: fallbackModelName
-    Log.i(
-        "LemonadeUnload",
-        "unload target resolved loaded=${loadedModelName?.let(::sanitizeLemonadeLogValue) ?: "none"} " +
-            "fallback=${sanitizeLemonadeLogValue(fallbackModelName)} target=${sanitizeLemonadeLogValue(targetModelName)}"
-    )
-    return unloadLemonadeModelFromServer(
-        baseUrl = baseUrl,
-        modelName = targetModelName,
-        unloadEventUrl = unloadEventUrl,
-    )
-}
-
-internal fun unloadLemonadeModelFromServer(
-    baseUrl: String,
-    modelName: String,
-    unloadEventUrl: String = DEFAULT_LEMONADE_UNLOAD_EVENT_URL,
-): Boolean {
-    if (modelName.isBlank()) return false
-    val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl)
-    val url = URL("${config.baseUrl}unload")
-    val connection = url.openConnection() as HttpURLConnection
-    try {
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 5000
-        connection.readTimeout = 15000
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json")
-        val apiKey = config.defaultApiKey
-        if (!apiKey.isNullOrBlank()) {
-            connection.setRequestProperty("Authorization", "Bearer $apiKey")
-        }
-        val requestBody = JSONObject()
-            .put("model_name", modelName)
-            .toString()
-        connection.outputStream.use { output ->
-            output.write(requestBody.toByteArray(Charsets.UTF_8))
-        }
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        val response = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (responseCode !in 200..299) {
-            throw IOException(response.ifEmpty { "Lemonade unload failed (HTTP $responseCode)" })
-        }
-        notifyLemonadeUnloadEvent(modelName = modelName, eventUrl = unloadEventUrl)
-        return true
-    } finally {
-        connection.disconnect()
-    }
-}
-
 class OllamaViewModel(
     private val chatRepository: ChatRepository,
     private val modelPreferenceRepository: ModelPreferenceRepository,
@@ -294,11 +231,11 @@ class OllamaViewModel(
     private val initialSelectedModel: String?,
     baseUrlFlow: StateFlow<String>,
     private val shouldAutoLoadModels: Boolean = true,
+    initialChatLamiAvatarSizeDp: Int? = null,
     private val availableModelsFetcher: suspend (String, RemoteProvider) -> List<ModelInfo> = { baseUrl, provider ->
         withContext(Dispatchers.IO) {
-            val strata = if (provider.usesConnectionApiKey()) settingsPreferences.remoteConnectionSettingsFlow.first()
-            else StrataConnectionSettings()
-            fetchAvailableModelsFromServer(baseUrl, provider, strata)
+            val profile = settingsPreferences.remoteProfileFor(baseUrl, provider)
+            fetchAvailableModelsFromServer(baseUrl, profile.provider, profile.connection)
         }
     },
 ) : ViewModel() {
@@ -322,6 +259,8 @@ class OllamaViewModel(
     val isTtsPlaying: StateFlow<Boolean> = _isTtsPlaying.asStateFlow()
     private val _latestInferenceStats = MutableStateFlow<InferenceStats?>(null)
     val latestInferenceStats: StateFlow<InferenceStats?> = _latestInferenceStats.asStateFlow()
+    private val _remoteInferenceProgress = MutableStateFlow<RemoteInferenceProgress?>(null)
+    internal val remoteInferenceProgress = _remoteInferenceProgress.asStateFlow()
     @Volatile
     private var activeRemoteCall: Call<ResponseBody>? = null
     @Volatile
@@ -361,9 +300,12 @@ class OllamaViewModel(
     private val _isLoadingModels = MutableStateFlow(false)
     val isLoadingModels: StateFlow<Boolean> = _isLoadingModels.asStateFlow()
     val baseUrl: StateFlow<String> = baseUrlFlow
-    // These model/runtime selections belong to the activity-scoped runtime, not to a
-    // conversation route. Eager StateFlows retain the latest DataStore values while
-    // Home is recreated for /chat/{id}, avoiding transient null/default availability.
+    // Eager StateFlows keep the saved settings available when a new chat destination is composed.
+    internal val chatLamiAvatarSizeDp: StateFlow<Int?> = settingsPreferences.chatLamiAvatarSizeDpFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = initialChatLamiAvatarSizeDp,
+    )
     internal val localModelRoutingSettings = settingsPreferences.localModelRoutingSettingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -481,11 +423,8 @@ class OllamaViewModel(
         }
         if (shouldAutoLoadModels) {
             viewModelScope.launch {
-                val remoteModelListSettings = combine(
-                    settingsPreferences.remoteProviderFlow,
-                    settingsPreferences.remoteConnectionSettingsFlow,
-                ) { provider, strata ->
-                    provider to strata.takeIf { provider.usesConnectionApiKey() }
+                val remoteModelListSettings = settingsPreferences.remoteConnectionProfileFlow.map { profile ->
+                    profile.provider to profile.connection
                 }
                 combine(baseUrl, settingsPreferences.inferenceTargetFlow, remoteModelListSettings) { url, target, remote ->
                     Triple(url, target, remote)
@@ -512,7 +451,9 @@ class OllamaViewModel(
         }
     }
 
-    fun allMessages(chatId: Int): Flow<List<Message>> = chatRepository.getMessages(chatId)
+    internal fun observeChatHistory(chatId: Int) = chatRepository.observeChatHistory(chatId)
+
+    suspend fun readHistoryBody(messageId: Int): String? = chatRepository.readHistoryBody(messageId)
 
     suspend fun getLatestMessagesByChatIds(chatIds: List<Int>): List<ChatLatestMessage> =
         chatRepository.getLatestMessagesByChatIds(chatIds)
@@ -546,6 +487,10 @@ class OllamaViewModel(
 
     suspend fun insertMessage(message: Message) {
         chatRepository.insert(message)
+    }
+
+    internal suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String) {
+        chatRepository.insertCompletedTurn(chatId, prompt, reply)
     }
 
     suspend fun markAssistantMessageGenerating(messageId: Int): Boolean =
@@ -619,14 +564,8 @@ class OllamaViewModel(
     }
 
     fun moveToIdleIfStale(referenceTimeMs: Long, idleTimeoutMs: Long) {
-        val snapshot = _lamiUiState.value
-        if (snapshot.state is LamiState.Thinking) {
-            return
-        }
-        val elapsed = System.currentTimeMillis() - referenceTimeMs
-        if (snapshot.lastInteractionTimeMs == referenceTimeMs && elapsed >= idleTimeoutMs) {
-            _lamiUiState.value =
-                LamiUiState(state = LamiState.Idle, lastInteractionTimeMs = System.currentTimeMillis())
+        _lamiUiState.update { current ->
+            current.idleAfterTimeout(referenceTimeMs, idleTimeoutMs, System.currentTimeMillis())
         }
     }
 
@@ -658,23 +597,32 @@ class OllamaViewModel(
         conversationId: String? = null,
         onAttachmentPrepared: ((List<String>?) -> Unit)? = null,
         onRequestPrepared: (suspend (List<String>?) -> Unit)? = null,
+        includeHistory: Boolean = true,
+        systemInstructions: String? = null,
+        isLiveConversation: Boolean = false,
         onInferenceStarting: (suspend () -> Unit)? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
         activeRemoteRequestJob = job
         val requestGeneration = beginRemoteRequestGeneration()
-        val activeRemoteProvider = remoteProvider
         val activeBaseUrl = RetrofitClient.currentBaseUrl()
-        val codexSettings = settingsPreferences.codexExecutionSettingsFlow.first()
-        val useCodex = codexSettings.isActive(activeRemoteProvider)
         onPromptSubmitted()
         cancelScheduledLemonadeUnload()
         _uiState.value = UiState.Loading
         _latestInferenceStats.value = null
+        _remoteInferenceProgress.value = null
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
         try {
+            val profile = settingsPreferences.remoteProfileFor(activeBaseUrl)
+            val activeRemoteProvider = profile.provider
+            val codexSettings = profile.codex
+            val codexEnabled = codexSettings.isActive(activeRemoteProvider)
+            val useCodex = codexEnabled && !isLiveConversation
+            val instructions = if (codexEnabled && isLiveConversation) {
+                listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
+            } else systemInstructions
             if (model == null) {
                 onResponseReceived("Please Choose A model".length)
                 _uiState.value = UiState.Success("Please Choose A model")
@@ -687,7 +635,10 @@ class OllamaViewModel(
             check(videoAttachmentUri == null || activeRemoteProvider == RemoteProvider.LEMONADE) {
                 "動画は対応するLemonadeサーバーで送信できます。"
             }
-            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null else RetrofitClient.instance
+            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null else {
+                val apiKey = profile.connection.apiKeyFor(activeBaseUrl).orEmpty()
+                RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            }
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
                 val appContext = checkNotNull(context) { "添付ファイルを読み込めませんでした。" }.applicationContext
                 withContext(Dispatchers.IO) {
@@ -724,17 +675,25 @@ class OllamaViewModel(
                 prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
                 else -> effectivePrompt
             }
-            val priorMessages = chatId?.let { chatRepository.getMessagesSnapshot(it) }.orEmpty()
             val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
                 resolveEffectiveContextWindowForRequest(model)
             } else getCachedEffectiveContextWindow(model)
+            val priorMessages = if (includeHistory) {
+                chatId?.let {
+                    chatRepository.getRecentModelMessages(
+                        it, REMOTE_CHAT_HISTORY_MESSAGE_LIMIT, remoteChatHistoryByteLimit(effectiveContextWindow),
+                    )
+                }.orEmpty()
+            } else {
+                emptyList()
+            }
             val remoteTokenBudget = resolveRemoteChatTokenBudget(
                 contextWindow = effectiveContextWindow,
-                currentContent = preparedPrompt,
+                currentContent = instructions?.let { "$it\n\n$preparedPrompt" } ?: preparedPrompt,
                 currentImageCount = prepared?.base64Images.orEmpty().size,
                 history = priorMessages,
             )
-            val remoteMessages = buildRemoteChatMessages(
+            val remoteMessages = instructions?.let { listOf(OllamaChatMessage(role = "system", content = it)) }.orEmpty() + buildRemoteChatMessages(
                 history = priorMessages.map { it.copy(message = io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) },
                 currentContent = preparedPrompt,
                 currentImages = prepared?.base64Images.orEmpty(),
@@ -762,13 +721,16 @@ class OllamaViewModel(
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
             val generationStartedAtMs = SystemClock.elapsedRealtime()
+            val progress = LiveInferenceProgress(generationStartedAtMs)
+            val requestProgress = RemoteInferenceProgress(chatId, progress)
+            _remoteInferenceProgress.value = requestProgress
             val contextWindowFetchState = resolveContextWindowFetchState(model)
             prefetchEffectiveContextWindow(model)
             val streamingResult = withContext(Dispatchers.IO) {
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
                         val videoTranscript = transcribeLemonadeVideoAudio(
-                            activeBaseUrl, model, requireNotNull(encodedAudio), requestGeneration,
+                            activeBaseUrl, model, requireNotNull(encodedAudio), requestGeneration, profile.connection,
                         )
                         if (videoTranscript.equals(NO_SPEECH_TRANSCRIPT, ignoreCase = true)) {
                             "$effectivePrompt\n\n動画の音声から発話を聞き取れませんでした。"
@@ -789,10 +751,12 @@ class OllamaViewModel(
                         includesExtractedVideoAudio = !transcribeVideoAudio && prepared?.includesExtractedVideoAudio == true,
                         history = remoteMessages.dropLast(1),
                         maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
-                        requestStartedAtMs = generationStartedAtMs,
                         requestGeneration = requestGeneration,
+                        requestProgress = requestProgress,
                         conversationId = conversationId,
                         codexSettings = codexSettings.takeIf { useCodex },
+                        connectionSettings = profile.connection,
+                        unloadMode = profile.unloadMode,
                     )
                 } else {
                     val request = OllamaRequest(
@@ -800,8 +764,9 @@ class OllamaViewModel(
                         messages = remoteMessages,
                         stream = true,
                         options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
+                        keepAlive = if (activeRemoteProvider == RemoteProvider.OLLAMA) profile.unloadMode.ollamaKeepAlive() else null,
                     )
-                    collectStreamingResponse(nativeApi, request, generationStartedAtMs, requestGeneration)
+                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress)
                 }
             }
             ensureRemoteRequestGenerationActive(requestGeneration)
@@ -810,7 +775,7 @@ class OllamaViewModel(
                 onResponseReceived(0)
                 updateErrorState("Empty response")
             } else {
-                val generationTimeMs = (SystemClock.elapsedRealtime() - generationStartedAtMs).coerceAtLeast(0L)
+                val generationTimeMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                 val finalChunk = streamingResult.finalChunk
                 val inputTokens = finalChunk?.promptEvalCount
                 val outputTokens = finalChunk?.evalCount
@@ -819,11 +784,7 @@ class OllamaViewModel(
                 } else {
                     null
                 }
-                val tokensPerSecond = finalChunk?.evalDurationNs
-                    ?.takeIf { it > 0L }
-                    ?.let { evalDurationNs ->
-                        outputTokens?.toDouble()?.div(evalDurationNs)?.times(1_000_000_000)
-                    }
+                val tokensPerSecond = finalChunk?.decodeRate
                 val inferenceTimeSec = finalChunk?.totalDurationNs
                     ?.takeIf { it > 0L }
                     ?.div(1_000_000_000.0)
@@ -836,8 +797,11 @@ class OllamaViewModel(
                     outputTokens = outputTokens,
                     totalTokens = totalTokens,
                     tokensPerSecond = tokensPerSecond,
+                    charsPerSecond = requestProgress.completedDisplayRate(),
+                    tokenCountMode = outputTokens?.let { "exact" },
                     inferenceTimeSec = inferenceTimeSec,
                     generationTimeMs = generationTimeMs,
+                    totalDurationMs = generationTimeMs,
                     modelLoadDurationNs = finalChunk?.loadDurationNs,
                     promptEvalDurationNs = finalChunk?.promptEvalDurationNs,
                     generationDurationNs = finalChunk?.evalDurationNs,
@@ -861,13 +825,18 @@ class OllamaViewModel(
                     assistantUpdateCount = streamingResult.assistantUpdateCount,
                 )
                 ensureRemoteRequestGenerationActive(requestGeneration)
-                _uiState.value = UiState.Success(finalText)
-                if (activeRemoteProvider != RemoteProvider.LEMONADE || lemonadeAutoUnloadMode.delayMs != 0L) {
+                _uiState.value = UiState.Success(
+                    outputText = finalText,
+                    codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
+                    codexSpeechText = streamingResult.codexSpeechText,
+                )
+                if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != 0L) {
                     scheduleLemonadeAutoUnloadIfNeeded(
-                        provider = activeRemoteProvider,
                         baseUrl = activeBaseUrl,
                         modelName = finalChunk?.model ?: model,
                         requestGeneration = requestGeneration,
+                        mode = profile.unloadMode,
+                        connection = profile.connection,
                     )
                 }
             }
@@ -886,9 +855,12 @@ class OllamaViewModel(
             updateErrorState(message)
         } finally {
             if (!attachmentsRetained) prepared?.delete()
+            if (isRemoteRequestGenerationActive(requestGeneration)) _remoteInferenceProgress.value = null
             if (activeRemoteRequestJob === job) activeRemoteRequestJob = null
         }
     }
+
+    internal fun hasActiveRemoteRequest(): Boolean = activeRemoteRequestJob?.isActive == true
 
     fun cancelRemoteRequest() {
         remoteRequestGeneration += 1
@@ -902,6 +874,7 @@ class OllamaViewModel(
         call?.cancel()
         connection?.disconnect()
         _latestInferenceStats.value = null
+        _remoteInferenceProgress.value = null
     }
 
     private fun beginRemoteRequestGeneration(): Long {
@@ -922,9 +895,10 @@ class OllamaViewModel(
     private fun collectStreamingResponse(
         api: OllamaApiService,
         request: OllamaRequest,
-        requestStartedAtMs: Long,
         requestGeneration: Long,
+        requestProgress: RemoteInferenceProgress,
     ): StreamingResult {
+        val progress = requestProgress.progress
         val call = api.generateTextStream(request)
         activeRemoteCall = call
         try {
@@ -962,9 +936,10 @@ class OllamaViewModel(
                         continue
                     }
                     val chunk = parseStreamingChunk(line)
+                    chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
                     if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
                         // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
-                        timeToFirstTokenMs = (SystemClock.elapsedRealtime() - requestStartedAtMs).coerceAtLeast(0L)
+                        timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                     }
                     val chunkText = chunk.text
                     val shouldAppendChunk = when (activeMarkdownStreamingMode) {
@@ -991,22 +966,21 @@ class OllamaViewModel(
                                 currentText.lastOrNull() in priorityFlushChars
                         if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
                             ensureRemoteRequestGenerationActive(requestGeneration)
-                            onResponseReceived(currentText.length)
-                            _uiState.value = UiState.Streaming(currentText)
+                            publishStreamingText(requestProgress, currentText)
                             assistantUpdateCount += 1
                             lastUiUpdateAtMs = nowMs
                             latestFlushedText = currentText
                         }
                     }
                     if (chunk.done) {
+                        progress.complete(SystemClock.elapsedRealtime())
                         finalChunk = chunk
                         val currentText = when (activeMarkdownStreamingMode) {
                             MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).buildDisplayText()
                             MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
                         }
                         if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                            onResponseReceived(currentText.length)
-                            _uiState.value = UiState.Streaming(currentText)
+                            publishStreamingText(requestProgress, currentText)
                             assistantUpdateCount += 1
                             latestFlushedText = currentText
                         }
@@ -1028,8 +1002,7 @@ class OllamaViewModel(
             }
             if (latestFlushedText != finalizedTextForPersist) {
                 ensureRemoteRequestGenerationActive(requestGeneration)
-                onResponseReceived(finalizedTextForPersist.length)
-                _uiState.value = UiState.Streaming(finalizedTextForPersist)
+                publishStreamingText(requestProgress, finalizedTextForPersist)
                 assistantUpdateCount += 1
             }
             return StreamingResult(
@@ -1056,17 +1029,15 @@ class OllamaViewModel(
         includesExtractedVideoAudio: Boolean,
         history: List<OllamaChatMessage>,
         maxOutputTokens: Int,
-        requestStartedAtMs: Long,
         requestGeneration: Long,
+        requestProgress: RemoteInferenceProgress,
         conversationId: String? = null,
         codexSettings: CodexExecutionSettings? = null,
+        connectionSettings: StrataConnectionSettings,
+        unloadMode: LemonadeAutoUnloadMode,
     ): StreamingResult {
-        val strata = if (provider.usesConnectionApiKey()) {
-            settingsPreferences.remoteConnectionSettingsFlow.first()
-        } else {
-            StrataConnectionSettings()
-        }
-        val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, strata)
+        val progress = requestProgress.progress
+        val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, connectionSettings)
         val request = buildOpenAiCompatibleChatRequest(
             model, prompt, base64Images, base64Wav, base64Mp4, includesExtractedVideoAudio,
         )
@@ -1074,12 +1045,22 @@ class OllamaViewModel(
         for (message in history) messages.put(JSONObject().put("role", message.role).put("content", message.content))
         messages.put(request.getJSONArray("messages").getJSONObject(0))
         request.put("messages", messages).put("max_tokens", maxOutputTokens)
+        if (codexSettings == null) provider.lmStudioIdleTtl(unloadMode)?.let { request.put("ttl", it) }
+        if (codexSettings == null &&
+            availableModelsSource == ModelSource(baseUrl.trimEnd('/'), provider) &&
+            _availableModels.value.any { it.name == model && it.supportsStreamingTimings }
+        ) {
+            request.put("timings_per_token", true)
+        }
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
         val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
+        val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
         var finishReason: String
+        var finalUsage: OpenAiCompatibleStreamUsage? = null
+        var codexReport: String? = null
         var responseModel: String? = null
         var timeToFirstTokenMs: Long? = null
         var assistantUpdateCount = 0
@@ -1100,6 +1081,9 @@ class OllamaViewModel(
                         val rawLine = reader.readLine() ?: break
                         ensureRemoteRequestGenerationActive(requestGeneration)
                         val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
+                        chunk.usage?.let { usage ->
+                            usage.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+                        }
                         if (!deviceTimeSent && deviceTimeTool != null) {
                             chunk.toolCalls?.let(deviceTimeTool::collect)
                         }
@@ -1107,26 +1091,28 @@ class OllamaViewModel(
                         val chunkText = chunk.text
                         if (!chunkText.isNullOrEmpty()) {
                             if (timeToFirstTokenMs == null) {
-                                timeToFirstTokenMs = (SystemClock.elapsedRealtime() - requestStartedAtMs).coerceAtLeast(0L)
+                                timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                             }
                             // JSON has decoded the transport escapes. Keep source literals intact
                             // in both direct-chat and Codex execution modes.
                             textBuilder.append(chunkText)
+                            val codexSpeechUpdated = codexSpeech?.append(chunkText) == true
                             val currentText = textBuilder.toString()
                             val nowMs = System.currentTimeMillis()
                             val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
                             val endsWithPriorityChar =
                                 chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
-                            if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
+                            if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
                                 ensureRemoteRequestGenerationActive(requestGeneration)
-                                onResponseReceived(currentText.length)
-                                _uiState.value = UiState.Streaming(currentText)
+                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text)
                                 assistantUpdateCount += 1
                                 latestFlushedText = currentText
                                 lastUiUpdateAtMs = nowMs
                             }
                         }
                         if (chunk.done) {
+                            finalUsage = chunk.usage
+                            codexReport = chunk.codexReport
                             streamFinishReason = chunk.finishReason ?: "stop"
                             break
                         }
@@ -1139,22 +1125,23 @@ class OllamaViewModel(
             ensureRemoteRequestGenerationActive(requestGeneration)
             deviceTimeTool.complete(request, textBuilder.toString())
             deviceTimeSent = true
+            progress.backendTokensPerSecond = null
             if (textBuilder.isNotBlank()) textBuilder.append("\n\n")
         }
+        progress.complete(SystemClock.elapsedRealtime())
         val finalText = textBuilder.toString().trim()
         if (finalText.isEmpty()) {
             throw IOException("Empty OpenAI compatible response")
         }
         if (latestFlushedText != finalText) {
             ensureRemoteRequestGenerationActive(requestGeneration)
-            onResponseReceived(finalText.length)
-            _uiState.value = UiState.Streaming(finalText)
+            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text)
             assistantUpdateCount += 1
         }
-        if (provider == RemoteProvider.LEMONADE && lemonadeAutoUnloadMode.delayMs == 0L) {
+        if (provider == RemoteProvider.LEMONADE && codexSettings == null && unloadMode.delayMs == 0L) {
             Log.i("LemonadeUnload", "inline immediate auto-unload after Lemonade stream for model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
             runCatching {
-                unloadLoadedLemonadeModelFromServer(baseUrl = baseUrl, fallbackModelName = responseModel ?: model)
+                RemoteModelRelease(provider, baseUrl, connectionSettings).release(responseModel ?: model)
             }.onSuccess { unloaded ->
                 Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
             }.onFailure { error ->
@@ -1168,10 +1155,23 @@ class OllamaViewModel(
                 done = true,
                 model = responseModel ?: model,
                 doneReason = finishReason,
+                evalCount = finalUsage?.outputTokens,
+                evalDurationNs = finalUsage?.decodeDurationNs,
+                decodeTokensPerSecond = finalUsage?.decodeTokensPerSecond,
+                promptEvalCount = finalUsage?.inputTokens,
+                promptEvalDurationNs = finalUsage?.promptDurationNs,
             ),
             timeToFirstTokenMs = timeToFirstTokenMs,
             assistantUpdateCount = assistantUpdateCount,
+            codexReport = codexReport,
+            codexSpeechText = codexSpeech?.finish(codexReport),
         )
+    }
+
+    private fun publishStreamingText(requestProgress: RemoteInferenceProgress, text: String, codexSpeechText: String? = null) {
+        requestProgress.publishText(text, SystemClock.elapsedRealtime())
+        onResponseReceived(text.length)
+        _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)
     }
 
     private fun transcribeLemonadeVideoAudio(
@@ -1179,11 +1179,13 @@ class OllamaViewModel(
         model: String,
         base64Wav: String,
         requestGeneration: Long,
+        connection: StrataConnectionSettings,
     ): String {
         val request = buildLemonadeVideoAudioTranscriptionRequest(model, base64Wav)
         return withOpenAiCompatibleChatResponse(
             baseUrl, RemoteProvider.LEMONADE, request, hasVideo = false, requestGeneration,
             fixedLength = true,
+            config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
         ) { stream ->
             val response = JSONObject(stream.bufferedReader().readText())
             ensureRemoteRequestGenerationActive(requestGeneration)
@@ -1251,98 +1253,65 @@ class OllamaViewModel(
     private fun restorePendingLemonadeAutoUnloadIfNeeded() {
         viewModelScope.launch {
             val pending = settingsPreferences.getPendingLemonadeAutoUnloadOrNull() ?: return@launch
-            if (remoteProvider != RemoteProvider.LEMONADE || lemonadeAutoUnloadMode == LemonadeAutoUnloadMode.OFF) {
-                settingsPreferences.clearPendingLemonadeAutoUnload()
+            if (remoteProvider != RemoteProvider.LEMONADE || pending.mode != lemonadeAutoUnloadMode ||
+                pending.baseUrl.trimEnd('/') != baseUrl.value.trimEnd('/') || pending.expectedLastUse == null
+            ) {
+                settingsPreferences.clearPendingLemonadeAutoUnload(pending)
                 return@launch
             }
             schedulePendingLemonadeAutoUnload(pending, requestGeneration = remoteRequestGeneration)
         }
     }
 
-    private fun schedulePendingLemonadeAutoUnload(
-        pending: PendingLemonadeAutoUnload,
-        requestGeneration: Long,
-    ) {
+    private fun schedulePendingLemonadeAutoUnload(pending: PendingLemonadeAutoUnload, requestGeneration: Long) {
         cancelScheduledLemonadeUnload()
-        val remainingMs = pending.deadlineEpochMs - System.currentTimeMillis()
         scheduledLemonadeUnloadJob = viewModelScope.launch {
-            if (remainingMs > 0L) {
-                Log.i("LemonadeUnload", "restored auto-unload in ${remainingMs}ms for model=${sanitizeLemonadeLogValue(pending.targetModel)}")
-                delay(remainingMs)
-            } else {
-                Log.i("LemonadeUnload", "running overdue auto-unload for model=${sanitizeLemonadeLogValue(pending.targetModel)}")
-            }
-            if (!isRemoteRequestGenerationActive(requestGeneration)) {
-                Log.i("LemonadeUnload", "skip restored auto-unload: stale generation=$requestGeneration current=$remoteRequestGeneration")
-                return@launch
-            }
-            runLemonadeAutoUnload(baseUrl = pending.baseUrl, targetModel = pending.targetModel, mode = pending.mode)
+            delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
+            if (isRemoteRequestGenerationActive(requestGeneration)) runLemonadeAutoUnload(pending)
         }
     }
 
     private fun scheduleLemonadeAutoUnloadIfNeeded(
-        provider: RemoteProvider,
         baseUrl: String,
         modelName: String?,
         requestGeneration: Long,
+        mode: LemonadeAutoUnloadMode,
+        connection: StrataConnectionSettings,
     ) {
-        val mode = lemonadeAutoUnloadMode
-        val delayMs = mode.delayMs
-        val targetModel = modelName?.takeIf { it.isNotBlank() }
-        Log.i(
-            "LemonadeUnload",
-            "schedule check provider=$provider mode=${mode.storageValue} delayMs=$delayMs " +
-                "model=${targetModel ?: "blank"} baseUrl=$baseUrl generation=$requestGeneration"
-        )
-        if (delayMs == null) {
-            Log.i("LemonadeUnload", "skip auto-unload: mode=${mode.storageValue}")
-            viewModelScope.launch { settingsPreferences.clearPendingLemonadeAutoUnload() }
-            return
-        }
-        if (targetModel == null) {
-            Log.w("LemonadeUnload", "skip auto-unload: model is blank")
-            return
-        }
-        if (provider != RemoteProvider.LEMONADE) {
-            Log.i("LemonadeUnload", "skip auto-unload: provider=$provider")
-            return
-        }
+        val delayMs = mode.delayMs ?: return
+        val targetModel = modelName?.takeIf { it.isNotBlank() } ?: return
         cancelScheduledLemonadeUnload()
-        val pending = PendingLemonadeAutoUnload(
-            baseUrl = baseUrl,
-            targetModel = targetModel,
-            mode = mode,
-            deadlineEpochMs = System.currentTimeMillis() + delayMs,
-        )
-        viewModelScope.launch { settingsPreferences.savePendingLemonadeAutoUnload(pending) }
-        if (delayMs == 0L) {
-            Log.i("LemonadeUnload", "immediate auto-unload for model=$targetModel")
-            scheduledLemonadeUnloadJob = viewModelScope.launch(Dispatchers.IO + NonCancellable) {
-                runLemonadeAutoUnload(baseUrl = baseUrl, targetModel = targetModel, mode = mode)
-            }
-            return
+        scheduledLemonadeUnloadJob = viewModelScope.launch {
+            val lastUse = try {
+                RemoteModelRelease(RemoteProvider.LEMONADE, baseUrl, connection)
+                    .models().firstOrNull { it.id == targetModel }?.lastUsed
+            } catch (error: IOException) {
+                Log.w("LemonadeUnload", "Failed to capture model state: ${error.message}")
+                null
+            } ?: return@launch
+            if (!isRemoteRequestGenerationActive(requestGeneration)) return@launch
+            val pending = PendingLemonadeAutoUnload(
+                baseUrl = baseUrl, targetModel = targetModel, mode = mode,
+                deadlineEpochMs = System.currentTimeMillis() + delayMs, expectedLastUse = lastUse,
+            )
+            settingsPreferences.savePendingLemonadeAutoUnload(pending)
+            schedulePendingLemonadeAutoUnload(pending, requestGeneration)
         }
-        schedulePendingLemonadeAutoUnload(pending, requestGeneration = requestGeneration)
     }
 
-    private suspend fun runLemonadeAutoUnload(
-        baseUrl: String,
-        targetModel: String,
-        mode: LemonadeAutoUnloadMode,
-    ) {
-        runCatching {
-            withContext(Dispatchers.IO) {
-                unloadLoadedLemonadeModelFromServer(baseUrl = baseUrl, fallbackModelName = targetModel)
-            }
-        }.onSuccess { unloaded ->
-                if (unloaded) {
-                    settingsPreferences.clearPendingLemonadeAutoUnload()
-                    Log.i("LemonadeUnload", "Auto-unloaded Lemonade model: $targetModel mode=${mode.storageValue}")
-                } else {
-                    Log.w("LemonadeUnload", "Auto-unload returned false: $targetModel mode=${mode.storageValue}")
-                }
-        }.onFailure { error ->
+    private suspend fun runLemonadeAutoUnload(pending: PendingLemonadeAutoUnload) {
+        val lastUse = pending.expectedLastUse ?: return
+        try {
+            if (baseUrl.value.trimEnd('/') != pending.baseUrl.trimEnd('/')) return
+            val profile = settingsPreferences.remoteProfileFor(pending.baseUrl, RemoteProvider.LEMONADE)
+            if (profile.provider != RemoteProvider.LEMONADE || profile.unloadMode != pending.mode) return
+            RemoteModelRelease(profile.provider, pending.baseUrl, profile.connection).release(pending.targetModel, lastUse)
+        } catch (error: IOException) {
             Log.w("LemonadeUnload", "Failed to auto-unload Lemonade model: ${error.message}")
+        } catch (error: IllegalStateException) {
+            Log.i("LemonadeUnload", "Auto-unload skipped: ${error.message}")
+        } finally {
+            settingsPreferences.clearPendingLemonadeAutoUnload(pending)
         }
     }
 
@@ -1867,6 +1836,8 @@ class OllamaViewModel(
         val finalChunk: StreamChunk? = null,
         val timeToFirstTokenMs: Long? = null,
         val assistantUpdateCount: Int = 0,
+        val codexReport: String? = null,
+        val codexSpeechText: String? = null,
     )
 
     private data class StreamChunk(
@@ -1875,12 +1846,16 @@ class OllamaViewModel(
         val model: String? = null,
         val evalCount: Int? = null,
         val evalDurationNs: Long? = null,
+        val decodeTokensPerSecond: Double? = null,
         val loadDurationNs: Long? = null,
         val promptEvalCount: Int? = null,
         val promptEvalDurationNs: Long? = null,
         val totalDurationNs: Long? = null,
         val doneReason: String? = null,
-    )
+    ) {
+        val decodeRate: Double?
+            get() = measuredDecodeRate(evalCount, evalDurationNs, decodeTokensPerSecond)
+    }
 
     private fun updateAvailableModelsSource(source: ModelSource) {
         if (availableModelsSource != source) {
@@ -2124,14 +2099,21 @@ class OllamaViewModel(
         }
     }
 
-    private fun fetchRemoteModelDetails(cacheKey: ModelDetailsKey): RemoteModelDetails? {
+    private suspend fun fetchRemoteModelDetails(cacheKey: ModelDetailsKey): RemoteModelDetails? {
+        if (!cacheKey.source.provider.supportsOllamaModelDetails()) return null
         val url = URL("${cacheKey.source.baseUrl}/api/show")
+        val profile = settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider)
+        val apiKey = profile.connection.apiKeyFor(cacheKey.source.baseUrl)
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 5000
             readTimeout = 10000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
+            apiKey?.let {
+                instanceFollowRedirects = false
+                setRequestProperty("Authorization", "Bearer $it")
+            }
         }
         try {
             val requestBody = JSONObject().put("model", cacheKey.modelName).toString()

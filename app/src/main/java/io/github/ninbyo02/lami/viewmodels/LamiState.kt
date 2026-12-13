@@ -49,7 +49,7 @@ fun mapToLamiState(uiState: UiState, selectedModel: String?): LamiState {
         UiState.Loading -> LamiState.Thinking
         is UiState.Thinking -> LamiState.Thinking
         is UiState.Error -> LamiState.Idle
-        is UiState.Streaming -> LamiState.Speaking(uiState.partialText.length)
+        is UiState.Streaming -> LamiState.Thinking
         is UiState.Success -> LamiState.Idle
         is UiState.ModelsLoaded -> LamiState.Idle
         UiState.Initial -> LamiState.Idle

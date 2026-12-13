@@ -13,6 +13,7 @@ class OllamaViewModelFactory(
     private val settingsPreferences: SettingsPreferences,
     private val initialSelectedModel: String?,
     private val baseUrlFlow: StateFlow<String>,
+    private val initialChatLamiAvatarSizeDp: Int,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(OllamaViewModel::class.java)) {
@@ -22,7 +23,8 @@ class OllamaViewModelFactory(
                 modelPreferenceRepository,
                 settingsPreferences,
                 initialSelectedModel,
-                baseUrlFlow
+                baseUrlFlow,
+                initialChatLamiAvatarSizeDp = initialChatLamiAvatarSizeDp,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

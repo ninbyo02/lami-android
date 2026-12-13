@@ -58,6 +58,8 @@ internal object ChatReplyPacing {
 
     fun isExampleLabel(text: String): Boolean = text.trim() == EXAMPLE_LABEL
     fun isComma(text: String): Boolean = text == COMMA
+    fun endsSentence(text: String): Boolean =
+        text.trimEnd { it.isWhitespace() || it in CLOSERS }.lastOrNull()?.let { it in "。.!！?？" } == true
 
     /** A tiny opening such as "はい、" provides less playback time for the next synthesis. */
     fun cpuOpeningReserveMillis(frames: Int): Long {
@@ -123,10 +125,9 @@ internal object ChatReplyPacing {
     fun prepare(phrase: String, parts: List<FloatArray>): ChatReplyPcm {
         require(phrase.isNotBlank())
         val prepared = ChatReplyPcm.prepare(parts, trailingPauseMillis = 160)
-        val ending = phrase.trimEnd { it.isWhitespace() || it in CLOSERS }.lastOrNull()
         // This is the sentence's rest, not a wait before its first samples.
         // Existing line/paragraph spacing counts this tail instead of adding it twice.
-        return if (ending != null && ending in "。.!！?？") {
+        return if (endsSentence(phrase)) {
             prepared.withMinimumTrailingPauseMillis(SENTENCE_PAUSE_MILLIS)
         } else prepared
     }

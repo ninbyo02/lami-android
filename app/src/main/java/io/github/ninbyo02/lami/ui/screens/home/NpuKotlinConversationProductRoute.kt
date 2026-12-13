@@ -216,6 +216,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                         ),
                     )
                     engine = activeEngine
+                    enableLiteRtLmBenchmarkMetrics()
                     activeEngine.initialize()
                     engineModelPath = modelPath
                     engineVisionEnabled = visionEnabled
@@ -309,6 +310,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 currentCoroutineContext().ensureActive()
                 val sendMs = streamingResult.durationMs
                 val response = streamingResult.response
+                val decodeMetrics = if (response.isNotBlank() && !videoCheck) activeConversation.completedDecodeMetrics() else null
                 if (videoCheck) {
                     closeConversationLocked("local-video-check-sample-finished", trace)
                     return@withLock NpuKotlinConversationProductAttempt(videoCheckReply = response)
@@ -362,11 +364,14 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                         selectedModelName = modelFile.name,
                         selectedModelFile = modelPath,
                         npuModelEligible = true,
+                        nativeDecodeMs = decodeMetrics?.durationNs?.div(1_000_000L),
+                        nativeTokensPerSecond = decodeMetrics?.tokensPerSecond,
                         npuS1DecodeMs = sendMs,
                         npuS1NativeTtftMs = streamingResult.timeToFirstNativeChunkMs,
                         npuS1TtftMs = streamingResult.timeToFirstChunkMs,
-                        npuS1OutputTokens = NpuStandardRouteS1Contract.estimateOutputTokensFromText(response),
-                        npuS1TokenCountMode = NpuStandardRouteS1Contract.TOKEN_COUNT_MODE_ESTIMATED_CODE_POINTS,
+                        npuS1OutputTokens = decodeMetrics?.outputTokens ?: NpuStandardRouteS1Contract.estimateOutputTokensFromText(response),
+                        npuS1TokenCountMode = if (decodeMetrics != null) NpuStandardRouteS1Contract.TOKEN_COUNT_MODE_NATIVE_REPORTED
+                            else NpuStandardRouteS1Contract.TOKEN_COUNT_MODE_ESTIMATED_CODE_POINTS,
                         inputPrompt = prompt,
                     ),
                 )
@@ -441,6 +446,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                         cacheDir = cacheDir.absolutePath,
                     ),
                 )
+                enableLiteRtLmBenchmarkMetrics()
                 candidate.initialize()
                 trace(
                     "$ROUTE_ID engine_created_ms=${SystemClock.elapsedRealtime() - startedAt} " +

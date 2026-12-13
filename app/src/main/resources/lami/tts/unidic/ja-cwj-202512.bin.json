@@ -1,0 +1,21 @@
+{
+  "format": "LUD2",
+  "source": {
+    "url": "https://clrd.ninjal.ac.jp/unidic_archive/2512/unidic-cwj-202512.zip",
+    "license": "UniDic modified BSD",
+    "sha256": "d94216b589d15d05c408ed59abc5259086703ebbac14e225b5314e4cd106c4db"
+  },
+  "version": "2025.12",
+  "base_sha256": "ab9845bcca9bf3be42256f337eadcc7354cbaf4e2ee4629ca27a3d5b8eadf940",
+  "entries": 43167,
+  "uncompressed_bytes": 2222917,
+  "packed_bytes": 465729,
+  "sha256": "61ee97c2a77364edd6cabccb67bf786d8a860154482a6433593ba3f5b3ebe469",
+  "fields": [
+    "exact_written_form",
+    "pronunciation",
+    "model_spelling",
+    "accent_types"
+  ],
+  "policy": "Unambiguous verb and adjective forms missing from the existing UniDic index."
+}

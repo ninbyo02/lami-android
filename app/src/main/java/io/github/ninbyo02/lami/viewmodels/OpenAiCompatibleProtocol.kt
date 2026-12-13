@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,11 +10,15 @@ enum class RemoteProvider(
     val storageValue: String,
     val displayName: String,
     val description: String,
+    val defaultPort: Int? = null,
+    val defaultApiPath: String = "/v1",
 ) {
     OLLAMA(
         storageValue = "ollama",
         displayName = "Ollama",
         description = "Ollama の /api/chat と /api/tags を使います。",
+        defaultPort = 11434,
+        defaultApiPath = "/",
     ),
     OPENAI_COMPATIBLE(
         storageValue = "openai_compatible",
@@ -24,45 +29,75 @@ enum class RemoteProvider(
         storageValue = "lemonade",
         displayName = "Lemonade",
         description = "Lemonade Server 向け。例: http://PC-IP:13305/api/v1。APIキーは通常 lemonade で未使用です。",
+        defaultPort = 13305,
+        defaultApiPath = "/api/v1",
     ),
     STRATA(
         storageValue = "strata",
         displayName = "Strata",
         description = "Strata サーバー向け。標準ポートは 8080 です。",
+        defaultPort = 8080,
+    ),
+    YASAKANI(
+        storageValue = "yasakani",
+        displayName = "YASAKANI",
+        description = "YASAKANIのOpenAI互換APIに接続します。",
+        defaultPort = 8765,
     ),
     CODEX(
         storageValue = "codex",
         displayName = "Codex（PC）",
         description = "PCにインストールしたCodexで作業を実行します。接続先と接続キーを設定してください。",
+        defaultPort = 18081,
     ),
     LM_STUDIO(
         storageValue = "lm_studio",
         displayName = "LM Studio",
         description = "LM Studio のローカルサーバー向け。画像添付と、端末で文字起こしした音声を送信できます。",
+        defaultPort = 1234,
+    ),
+    VLLM(
+        storageValue = "vllm",
+        displayName = "vLLM",
+        description = "vLLMのOpenAI互換APIに接続します。",
+        defaultPort = 8000,
+    ),
+    LAMI_TERMUX(
+        storageValue = "lami_termux",
+        displayName = "LAMI（Termux）",
+        description = "Termuxで動くLAMI Gatewayの /api/chat と /api/tags を使います。",
+        defaultPort = 13511,
+        defaultApiPath = "/",
     );
 
-    internal fun usesOpenAiCompatibleApi(): Boolean = this != OLLAMA
+    internal fun usesOpenAiCompatibleApi(): Boolean = this != OLLAMA && this != LAMI_TERMUX
 
     internal fun supportsOllamaModelDetails(): Boolean = this == OLLAMA || this == LEMONADE
 
-    internal fun usesConnectionApiKey(): Boolean = this == STRATA || this == CODEX
+    internal fun usesConnectionApiKey(): Boolean = this != OLLAMA
 
-    internal fun supportsCodexExecution(): Boolean = this == STRATA || this == LEMONADE || this == OLLAMA
+    internal fun supportsCodexExecution(): Boolean =
+        this == STRATA || this == LEMONADE || this == OLLAMA || this == OPENAI_COMPATIBLE || this == YASAKANI
+
+    internal val codexSourceName: String get() = if (this == YASAKANI) OPENAI_COMPATIBLE.storageValue else storageValue
 
     internal fun toOpenAiCompatibleConfig(
         rawBaseUrl: String,
         strata: StrataConnectionSettings = StrataConnectionSettings(),
     ): OpenAiCompatibleConfig {
-        val strataUrl = if (usesConnectionApiKey()) strataEndpoint(rawBaseUrl) else null
-        val normalized = strataUrl?.toString() ?: normalizeOpenAiCompatibleBaseUrl(rawBaseUrl, this)
-        val useStrataSettings = strataUrl != null && strata.matches(rawBaseUrl)
+        val matches = strata.matches(rawBaseUrl)
+        val exactProfile = matches && strata.exactApiPath
+        val usesLegacyKey = this == STRATA || this == CODEX || this == OPENAI_COMPATIBLE || this == YASAKANI
+        val normalized = if (exactProfile) {
+            requireNotNull(parseConnectionUrl(rawBaseUrl)).toString().trimEnd('/') + "/"
+        } else {
+            strataEndpoint(rawBaseUrl)?.toString()?.takeIf { usesLegacyKey }
+                ?: normalizeOpenAiCompatibleBaseUrl(rawBaseUrl, this)
+        }
         return OpenAiCompatibleConfig(
             baseUrl = normalized,
-            defaultApiKey = when (this) {
-                LEMONADE -> "lemonade"
-                STRATA, CODEX -> strata.apiKey.takeIf { useStrataSettings && it.isNotBlank() }
-                else -> null
-            },
+            defaultApiKey = strata.apiKey.takeIf { matches && (exactProfile || usesLegacyKey) && it.isNotBlank() }
+                ?: "lemonade".takeIf { this == LEMONADE },
         )
     }
 
@@ -80,16 +115,29 @@ internal data class OpenAiCompatibleConfig(
 internal data class StrataConnectionSettings(
     val baseUrl: String = "",
     val apiKey: String = "",
+    val exactApiPath: Boolean = false,
 ) {
-    fun matches(url: String): Boolean = strataEndpoint(baseUrl)?.let { it == strataEndpoint(url) } == true
+    fun apiKeyFor(url: String): String? = apiKey.takeIf { it.isNotBlank() && matches(url) }
+
+    fun matches(url: String): Boolean {
+        if (!exactApiPath) return strataEndpoint(baseUrl)?.let { it == strataEndpoint(url) } == true
+        return parseConnectionUrl(baseUrl)?.let { expected ->
+            parseConnectionUrl(url)?.toString()?.trimEnd('/') == expected.toString().trimEnd('/')
+        } == true
+    }
 }
 
-private fun strataEndpoint(rawUrl: String): okhttp3.HttpUrl? {
+internal fun parseConnectionUrl(rawUrl: String): okhttp3.HttpUrl? {
     val input = rawUrl.trim().takeIf(String::isNotEmpty) ?: return null
     val url = (if ("://" in input) input else "http://$input").toHttpUrlOrNull() ?: return null
     if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
         return null
     }
+    return url
+}
+
+private fun strataEndpoint(rawUrl: String): okhttp3.HttpUrl? {
+    val url = parseConnectionUrl(rawUrl) ?: return null
     val path = url.encodedPath.trimEnd('/')
     val versionPath = if (path.endsWith("/v1")) path else "$path/v1"
     return url.newBuilder().encodedPath("$versionPath/").build()
@@ -102,7 +150,19 @@ internal data class OpenAiCompatibleStreamChunk(
     val finishReason: String? = null,
     val model: String? = null,
     val toolCalls: JSONArray? = null,
+    val usage: OpenAiCompatibleStreamUsage? = null,
+    val codexReport: String? = null,
 )
+
+internal data class OpenAiCompatibleStreamUsage(
+    val inputTokens: Int?,
+    val outputTokens: Int?,
+    val promptDurationNs: Long?,
+    val decodeDurationNs: Long?,
+    val decodeTokensPerSecond: Double?,
+) {
+    val decodeRate: Double? get() = measuredDecodeRate(outputTokens, decodeDurationNs, decodeTokensPerSecond)
+}
 
 internal fun effectiveRemoteVideoPrompt(prompt: String): String =
     prompt.ifBlank { "この動画の内容を説明して。" }
@@ -188,10 +248,12 @@ internal fun parseOpenAiCompatibleModels(
                     videoConfigurationKey = video.configurationKey,
                     isVideoProbeCandidate = video.isProbeCandidate,
                     transcribesVideoAudioSeparately = hasLemonadeGemma4AudioProjector(model),
+                    supportsStreamingTimings = model.optString("recipe") == "llamacpp",
                 ))
             } else {
                 models.add(ModelInfo(name = id, contextWindow = model.optInt("context_length").takeIf { it > 0 },
-                    capabilities = parseDeclaredModelCapabilities(model)))
+                    capabilities = parseDeclaredModelCapabilities(model),
+                    supportsStreamingTimings = model.optStringSet("supported_parameters")?.contains("timings_per_token") == true))
             }
         }
     }
@@ -211,7 +273,7 @@ private fun parseDeclaredModelCapabilities(model: JSONObject): ModelInputCapabil
         text = modalities.declaredBoolean("text") ?: capabilities.declaredBoolean("text", "completion")
             ?: inputs?.contains("text"),
         image = modalities.declaredBoolean("image", "vision") ?: capabilities.declaredBoolean("vision", "image")
-            ?: inputs?.contains("image"),
+            ?: model.declaredBoolean("vision") ?: inputs?.contains("image"),
         audio = modalities.declaredBoolean("audio") ?: capabilities.declaredBoolean("audio")
             ?: inputs?.contains("audio"),
         // An image declaration alone does not establish support for video files.
@@ -293,6 +355,8 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
     val choice = json.optJSONArray("choices")?.optJSONObject(0)
     val delta = choice?.optJSONObject("delta")
     val finishReason = choice?.optNullableStringCompat("finish_reason")
+    val usage = json.optJSONObject("usage")
+    val timings = json.optJSONObject("timings")
     return OpenAiCompatibleStreamChunk(
         // A delta containing only a space or newline is still part of the source.
         text = delta?.opt("content") as? String,
@@ -301,8 +365,20 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
         finishReason = finishReason,
         model = json.optNullableStringCompat("model"),
         toolCalls = delta?.optJSONArray("tool_calls"),
+        usage = if (usage != null || timings != null) OpenAiCompatibleStreamUsage(
+            inputTokens = usage?.optInt("prompt_tokens", -1)?.takeIf { it >= 0 },
+            outputTokens = usage?.optInt("completion_tokens", -1)?.takeIf { it >= 0 }
+                ?: timings?.optInt("predicted_n", -1)?.takeIf { it >= 0 },
+            promptDurationNs = timings?.readMillisecondsAsNs("prompt_ms"),
+            decodeDurationNs = timings?.readMillisecondsAsNs("predicted_ms"),
+            decodeTokensPerSecond = timings?.optDouble("predicted_per_second")?.takeIf { it.isFinite() && it > 0.0 },
+        ) else null,
+        codexReport = if (finishReason != null) json.opt("lami_codex_report") as? String else null,
     )
 }
+
+private fun JSONObject.readMillisecondsAsNs(name: String): Long? =
+    (optDouble(name) * 1_000_000.0).takeIf { it >= 0 && it < Long.MAX_VALUE.toDouble() }?.toLong()
 
 private fun normalizeOpenAiCompatibleBaseUrl(rawBaseUrl: String, provider: RemoteProvider): String {
     val trimmed = rawBaseUrl.trim().trimEnd('/')

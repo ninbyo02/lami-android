@@ -60,8 +60,15 @@ internal object JapaneseCodeSpeechText {
     private val urls = Regex("(?:[a-z][a-z0-9+.-]*://|mailto:|tel:|www\\.)[^\\s`、。！？「」『』]+", RegexOption.IGNORE_CASE)
     val celsiusUnit = Regex("°[ \\t]*[CcＣｃ](?![A-Za-z0-9_])")
 
-    fun normalize(text: String): String {
+    fun knownWordReading(word: String): String? = words[word.lowercase(Locale.ROOT)]
+
+    fun normalize(text: String): String = normalize(text, null)
+
+    fun normalize(text: String, manualReadings: SpeechQualitySnapshot?): String {
         val code = codeSpans.findAll(text).map { it.range }.toList()
+        val registered = manualReadings?.registeredLatinSpans(text).orEmpty().filterNot { span ->
+            code.any { it.first <= span.last && span.first <= it.last }
+        }
         val preservedSpans = (urls.findAll(text) + celsiusUnit.findAll(text)).map { it.range }.toList() +
             SpeechIsoDateTime.streamingTokenRanges(text)
         val candidates = token.findAll(text).filter { match -> preservedSpans.none { match.range.first in it } }.toList()
@@ -69,7 +76,7 @@ internal object JapaneseCodeSpeechText {
             text.none { Character.UnicodeScript.of(it.code) in japaneseScripts } &&
             candidates.size > 1 && candidates.none { isStructured(it.value) }
         return token.replace(text) { match ->
-            if (preservedSpans.any { match.range.first in it }) return@replace match.value
+            if (preservedSpans.any { match.range.first in it } || registered.any { match.range.first in it }) return@replace match.value
             val value = match.value
             val structured = isStructured(value)
             if (ordinaryEnglishProse && !structured) return@replace value

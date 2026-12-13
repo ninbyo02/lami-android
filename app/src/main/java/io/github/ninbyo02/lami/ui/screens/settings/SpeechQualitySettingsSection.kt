@@ -25,12 +25,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.ninbyo02.lami.tts.SpeechQualityEvidencePolicy
+import io.github.ninbyo02.lami.tts.SpeechQualityReview
 import io.github.ninbyo02.lami.tts.SpeechQualityJobs
 import io.github.ninbyo02.lami.tts.SpeechQualityRuntime
 import io.github.ninbyo02.lami.tts.SpeechQualityPreviewController
 import io.github.ninbyo02.lami.tts.SpeechQualityPreviewState
 import io.github.ninbyo02.lami.tts.SpeechQualityRule
 import io.github.ninbyo02.lami.tts.SpeechQualityUserCheck
+import io.github.ninbyo02.lami.tts.SpeechQualityUserReadings
+import io.github.ninbyo02.lami.tts.isSupertonicLight5Voice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,8 +52,10 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
     var result by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val previewState by preview.state.collectAsState()
-    val supported = appliedModelId?.let { "supertonic3" in it && "light5" in it } == true
+    val supported = appliedModelId.isSupertonicLight5Voice()
     val rules = state.rules.filter { it.active && it.fingerprint == state.fingerprint }
+    var reviews by remember { mutableStateOf(emptyList<SpeechQualityReview>()) }
+    LaunchedEffect(state) { reviews = withContext(Dispatchers.Default) { SpeechQualityEvidencePolicy.reviews(state) } }
     val running = state.runningUntil > System.currentTimeMillis()
     LaunchedEffect(runtime) {
         while (true) { withContext(Dispatchers.IO) { runtime.refresh() }; delay(2_000) }
@@ -65,10 +71,10 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
                 }
             }, modifier = Modifier.testTag("speech-quality-enabled"))
         }
-        Text("通常チャットで読み上げた全区間を記録し、充電中・待機中に順番に無音で検査します。会話・音声入力を優先します。音声は端末内だけに最大128MB、3日間保存します。保存できない音声も文章を残し、再合成して点検します。",
+        Text("通常チャットとライブ会話で再生が完了した区間を記録し、充電中にLAMIを使用していないとき、順番に無音で検査します。会話・音声入力を優先します。音声は端末内だけに最大128MB、3日間保存します。判断材料待ちの文章は最大256区間、30日間残し、読みなどの根拠が増えたときに再検査します。保存できない音声も文章を残し、再合成して点検します。",
             style = MaterialTheme.typography.bodySmall)
         if (!supported) Text("自動検査は Supertonic 3 Light5 を使用するときに動作します。", style = MaterialTheme.typography.bodySmall)
-        Text("読み一致 ${state.checked} ／ 判定保留 ${state.deferred} ／ 検査待ち ${state.tasks.count { it.confirmed }} ／ 補正 ${rules.size}",
+        Text("読み一致 ${state.checked} ／ 判定保留 ${state.deferred} ／ 検査待ち ${state.tasks.count { it.confirmed }} ／ 補正 ${rules.count { !it.pendingProof }}",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("speech-quality-counts"))
         Text("一致の内訳：原音声 ${state.originalChecked} ／ 再合成 ${state.replayChecked}", style = MaterialTheme.typography.bodySmall)
         val legacyChecked = state.checked - state.originalChecked - state.replayChecked
@@ -78,6 +84,27 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
         if (replayPending > 0) Text("原音声なしの検査待ち $replayPending 件：文章を再合成して点検します。", style = MaterialTheme.typography.bodySmall)
         if (state.cancelled > 0) Text("再生中断などによる除外 ${state.cancelled} 区間", style = MaterialTheme.typography.bodySmall)
         if (state.lastError.isNotBlank()) Text(state.lastError, style = MaterialTheme.typography.bodySmall)
+        val transferStates = rules.mapNotNull { it.transfer }
+        Text("別文への自動補正 ${transferStates.count { it.status == "verified" }}語 ／ 検証待ち ${transferStates.count { it.pending }}語 ／ 保留 ${transferStates.count { it.status == "deferred" }}語",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("speech-quality-transfer-counts"))
+        val study = state.study
+        Text("実利用の読みの測定", style = MaterialTheme.typography.titleSmall)
+        Text("再生音声の初回検査 ${study.originals}件：読み一致 ${study.correct} ／ 誤読疑い ${study.errors} ／ 判定保留 ${study.uncertain} ／ 音声異常 ${study.audioErrors}",
+            style = MaterialTheme.typography.bodySmall)
+        Text("別文補正の比較対象 ${study.pairEligible} ／ 比較できた ${study.pairs} ／ 両側を判定できず ${study.pairUncertain}",
+            style = MaterialTheme.typography.bodySmall)
+        if (study.pairs > 0) {
+            fun rate(value: Double?) = value?.let { String.format(java.util.Locale.JAPAN, "%.1f", it) } ?: "—"
+            Text("同じ実利用文の比較 ${study.pairs}件・${study.contexts.size}${if (study.contextLimitReached) "+" else ""}文脈：補正なし再生成 ${study.beforeErrors}件（${rate(study.beforeRate)}%） → 実再生 ${study.actualErrors}件（${rate(study.actualRate)}%）",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("speech-quality-study-rates"))
+            Text("改善 ${study.improved} ／ 悪化 ${study.regressed}", style = MaterialTheme.typography.bodySmall)
+            if (!study.enoughContexts) Text("まだ少数の参考値です。会話を続けて、違う文章での結果を集めます。", style = MaterialTheme.typography.bodySmall)
+        } else Text("別文への補正を実際の会話で使うと、充電中に同じ文章を補正なしでも再生成して比較します。まだ改善率を出せるデータがありません。",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("speech-quality-study-empty"))
+        Text("補正の検証に使った文章と試験用の音声は改善率から除外します。認識器による自動評価で、元の再生音声と再生成音声は区別します。",
+            style = MaterialTheme.typography.bodySmall)
+        if (study.pairUncertain > 0) Text("認識が不確かな区間や、補正前の処理にNPUを使い得る区間は、現在は比較を保留します。",
+            style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { scope.launch(Dispatchers.IO) {
                 SpeechQualityJobs.manual(context); runtime.refresh()
@@ -93,6 +120,28 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
         if (running || state.userAuditRequested) TextButton(onClick = { scope.launch(Dispatchers.IO) {
             SpeechQualityJobs.stop(context); runtime.refresh()
         } }, modifier = Modifier.testTag("speech-quality-stop")) { Text("検査を停止") }
+        SpeechQualityEvidenceSection(reviews,
+            unresolved = state.evidence.count { it.outcome == "uncertain" },
+            rechecked = state.evidence.sumOf { it.rechecks }, resolved = state.evidence.count { it.outcome != "uncertain" },
+            pendingProof = rules.count { it.pendingProof }, saving = saving,
+            canListen = supported && canInspect && !previewState.busy,
+            retainedIds = state.evidence.filter { it.task.pcm != null }.map { it.id }.toSet(),
+            onConfirm = { review, kana ->
+                saving = true
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) { runCatching {
+                        runtime.store.confirmReview(review.id, review.evidenceId, kana)
+                        runtime.refresh(); runtime.wake.trySend(Unit); SpeechQualityRuntime.updated(context)
+                    } }
+                    result = saved.fold(onSuccess = { "読みを保存しました。使う文を自動で判断し、充電中に検証します。" },
+                        onFailure = { it.message ?: "読みを保存できませんでした。" })
+                    saving = false
+                }
+            },
+            onPostpone = { id -> scope.launch(Dispatchers.IO) { runtime.store.postponeReview(id); runtime.refresh() } },
+            onListen = { id -> state.evidence.firstOrNull { it.id == id }?.let { preview.playRecorded(it.task, runtime.store) } })
+        val regeneratedEvidence = state.evidence.count { it.rechecks > 0 && it.assessmentKind == "regenerated" }
+        if (regeneratedEvidence > 0) Text("再判定のうち $regeneratedEvidence 区間は原音声がないため再合成で点検しました。過去の発音の判定とは区別します。", style = MaterialTheme.typography.bodySmall)
         SpeechQualityUserChecksSection(state.userChecks, rules.count { it.origin == "user" },
             canRecheck = state.enabled && supported && canInspect && !running && state.fingerprint.isNotBlank(),
             onRecheck = { scope.launch(Dispatchers.IO) {
@@ -109,6 +158,7 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
                         runtime.store.addUserReading(word, kana)
                         SpeechQualityRuntime.updated(context)
                         runtime.refresh()
+                        runtime.wake.trySend(Unit)
                         runtime.nextReplySnapshot
                     } }
                     saved.fold(onSuccess = { snapshot ->
@@ -121,11 +171,23 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
                     saving = false
                 }
             },
+            onPreviewDraft = { word, kana ->
+                val fingerprint = state.fingerprint
+                saving = true
+                result = null
+                scope.launch {
+                    val draft = withContext(Dispatchers.IO) { runCatching { runtime.store.previewReading(fingerprint, word, kana) } }
+                    draft.onSuccess { snapshot ->
+                        if (!preview.play(word, snapshot)) result = "試聴を開始できませんでした。"
+                    }.onFailure { result = "この読みを試聴できませんでした。" }
+                    saving = false
+                }
+            },
             onPreview = { rule ->
                 // Consult the saved state, including a just-saved reading while another reply is active.
                 scope.launch {
                     val snapshot = withContext(Dispatchers.IO) { runtime.refresh(); runtime.nextReplySnapshot }
-                    preview.play(rule.aliases.firstOrNull() ?: rule.source, snapshot)
+                    preview.play(rule.scopeSources?.firstOrNull() ?: rule.aliases.firstOrNull() ?: rule.source, snapshot)
                 }
             },
             onStop = preview::stop,
@@ -204,27 +266,40 @@ internal fun SpeechQualityUserChecksSection(checks: List<SpeechQualityUserCheck>
 internal fun SpeechQualityReadingEditor(
     rules: List<SpeechQualityRule>, canSave: Boolean, canPreview: Boolean, saving: Boolean,
     preview: SpeechQualityPreviewState, result: String?,
-    onSave: (String, String, Boolean) -> Unit, onPreview: (SpeechQualityRule) -> Unit,
+    onSave: (String, String, Boolean) -> Unit, onPreviewDraft: (String, String) -> Unit,
+    onPreview: (SpeechQualityRule) -> Unit,
     onStop: () -> Unit, onUndo: (String) -> Unit,
 ) {
     var surface by rememberSaveable { mutableStateOf("") }
     var reading by rememberSaveable { mutableStateOf("") }
     var showAll by rememberSaveable { mutableStateOf(false) }
-    val filled = surface.isNotBlank() && reading.isNotBlank()
+    val word = surface.trim()
+    val suggestions = remember(word) { SpeechQualityUserReadings.suggestions(word) }
+    val filled = word.isNotBlank() && reading.isNotBlank()
     val ready = canPreview && !saving && !preview.busy
     Text("発音を修正", style = MaterialTheme.typography.titleSmall)
     OutlinedTextField(surface, { surface = it }, label = { Text("語・短い発話句") }, singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("speech-quality-source"))
+    for (kana in suggestions) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { reading = kana }, enabled = !saving,
+                modifier = Modifier.weight(1f).testTag("speech-quality-suggestion-$kana")) {
+                Text("$word → $kana")
+            }
+            TextButton(onClick = { onPreviewDraft(word, kana) }, enabled = ready,
+                modifier = Modifier.testTag("speech-quality-suggestion-preview-$kana")) { Text("試聴") }
+        }
+    }
     OutlinedTextField(reading, { reading = it }, label = { Text("正しい読み（かな）") }, singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("speech-quality-reading"))
-    Text("保存後の次の発話から反映します。試聴は保存した読みを使い、すぐに再生します。数字を含む語や1文字の補正は単独の語句に適用します。",
+    Text("保存後の次の発話から反映します。数字を含む語や1文字の補正は単独の語句に適用します。",
         style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(enabled = canSave && !saving && filled,
-            onClick = { onSave(surface.trim(), reading.trim(), false) },
+            onClick = { onSave(word, reading.trim(), false) },
             modifier = Modifier.testTag("speech-quality-save")) { Text("読みを保存") }
         Button(enabled = ready && filled,
-            onClick = { onSave(surface.trim(), reading.trim(), true) },
+            onClick = { onSave(word, reading.trim(), true) },
             modifier = Modifier.testTag("speech-quality-save-preview")) { Text("保存して試聴") }
     }
     if (preview.busy) {
@@ -240,7 +315,8 @@ internal fun SpeechQualityReadingEditor(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${rule.aliases.firstOrNull() ?: rule.source} → ${rule.profile.nativeText}",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onPreview(rule) }, enabled = ready,
+            if (rule.pendingProof) Text("音声検証待ち", style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onPreview(rule) }, enabled = ready && !rule.pendingProof,
                 modifier = Modifier.testTag("speech-quality-preview-${rule.id}")) { Text("試聴") }
             TextButton(onClick = { onUndo(rule.id) }, enabled = !saving) { Text("戻す") }
         }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.ninbyo02.lami.skills.calendar.CalendarAgenda
 import io.github.ninbyo02.lami.skills.calendar.CalendarAppointmentDraft
 import io.github.ninbyo02.lami.skills.calendar.CalendarPreparedInput
 import io.github.ninbyo02.lami.skills.calendar.CalendarSaveReceipt
@@ -26,6 +27,7 @@ internal data class CalendarMessagePorts(
     val user: suspend (chatId: Int, prompt: String, imageUris: List<String>) -> Unit,
     val assistant: suspend (chatId: Int, text: String) -> Unit,
     val assistantWithSpeech: suspend (chatId: Int, text: String, speech: String) -> Unit = { id, text, _ -> assistant(id, text) },
+    val recordReadHistory: (suspend (chatId: Int, prompt: String, agenda: CalendarAgenda) -> Unit)? = null,
 )
 
 /** Preparing, permission requests, and calendar discovery cannot commit an event. */

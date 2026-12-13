@@ -17,7 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,18 +31,30 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+import kotlin.coroutines.EmptyCoroutineContext
+
+internal const val LIVE_SEARCH_PROGRESS_CLIP_MS = 2_400
 
 internal fun supportsLiveEarlyPlayback(modelId: String?): Boolean =
     modelId == QWEN_LAMI_GPU_VOICE_MODEL_ID || modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID ||
-        modelId == LamiSupertonicNpuBundle.MODEL_ID
+        modelId == LamiSupertonicNpuBundle.MODEL_ID || modelId == LamiSupertonicGpuBundle.MODEL_ID
 
 @MainThread
 internal interface LiveConversationSpeech {
     val isSpeaking: StateFlow<Boolean>
     val offlineVoiceAvailable: StateFlow<Boolean?>
+    val playbackState: StateFlow<LiveVoicePlaybackState>? get() = null
     fun prewarm() = Unit
     fun releaseResidentModel() = Unit
     fun speak(text: String)
+    fun speak(text: String, trace: LiveConversationTtsTrace?) = speak(text)
+    fun speakCompletedReply(answer: String, text: String, trace: LiveConversationTtsTrace?) = speak(text, trace)
+    fun interruptReading() = stop()
+    fun resumeReading(): String? = null
+    fun discardReading() = Unit
+    suspend fun prepareBackchannel(text: String): FloatArray? = null
+    suspend fun prepareSearchProgress(text: String): FloatArray? = prepareBackchannel(text)
+    suspend fun playBackchannel(samples: FloatArray) = Unit
     fun stop()
     fun shutdown()
 }
@@ -48,14 +63,24 @@ internal interface LiveConversationSpeech {
 internal class LiveConversationModelTts(
     context: Context,
     private val modelId: String,
-    allowDefaultOutput: Boolean,
-    preferredOutput: () -> AudioDeviceInfo?,
+    private val allowDefaultOutput: Boolean,
+    private val preferredOutput: () -> AudioDeviceInfo?,
     private val earlyPlaybackEnabled: Boolean = false,
     playPcm: (suspend (ReceiveChannel<FloatArray>, CompletableDeferred<Long>, AudioDeviceInfo?) -> Unit)? = null,
+    captureFactory: (Context, String) -> SpeechQualityCapture? = SpeechQualityRuntime::begin,
+    startupPreload: LamiLight5GpuStartupPreload? = null,
 ) : LiveConversationSpeech {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val androidTts = LiveConversationTtsPlayer(app, allowDefaultOutput, preferredOutput)
+    private val playback = LiveVoicePlayback()
+    override val playbackState = playback.state
+    private data class Reading(val answer: String, val parts: List<String>, val streamed: Boolean)
+    private class ReadingAttempt(val progress: LivePcmSentencePauses, var reading: Reading? = null)
+    private data class InterruptedReading(val reading: Reading, val completedSentences: Int)
+
+    private var readingAttempt: ReadingAttempt? = null
+    private var interruptedReading: InterruptedReading? = null
+    private val androidTts = LiveConversationTtsPlayer(app, allowDefaultOutput, preferredOutput, playback)
     private val localReady = MutableStateFlow<Boolean?>(null)
     private val engine = LamiChatModelVoiceEngine(
         context = app,
@@ -74,18 +99,33 @@ internal class LiveConversationModelTts(
                         models.firstOrNull { it.id == modelId && it.unavailableReason == null }
                             ?: models.firstOrNull { it.id == LamiSupertonicNpuBundle.CPU_MODEL_ID }
                     }
+                    modelId == LamiSupertonicGpuBundle.MODEL_ID -> resolveSupertonicChatModel(app, modelId)
                     else -> resolveVoiceAuditionModel(app, modelId)
                 }
             }
         },
         keepResident = true,
+        captureFactory = captureFactory,
+        startupPreload = startupPreload.takeIf { modelId == LamiSupertonicGpuBundle.MODEL_ID },
+        animateSentencePauses = true,
         playPcm = { chunks, started ->
             val output = withContext(Dispatchers.Main.immediate) { preferredOutput() }
             check(allowDefaultOutput || output != null) { "選択した音声出力を使用できませんでした" }
-            if (playPcm == null) {
-                playVoicePcm(chunks, started, output, prepareTrackBeforePcm = earlyPlaybackEnabled || usesQwenRealtimePhrases)
-            } else {
-                playPcm(chunks, started, output)
+            currentCoroutineContext().ensureActive()
+            playback.begin(LiveVoiceOutput.PCM_REPLY).use { mouth ->
+                withContext(mouth ?: EmptyCoroutineContext) {
+                    if (playPcm == null) {
+                        playVoicePcm(chunks, started, output, onTrackReady = {}, onTrackDrained = {},
+                            prepareTrackBeforePcm = true, communicationUsage = true, beforePlay = { track ->
+                                // The output can change while the first PCM is being synthesized.
+                                val current = withContext(Dispatchers.Main.immediate) { preferredOutput() }
+                                check(allowDefaultOutput || current != null) { "選択した音声出力を使用できませんでした" }
+                                check(current == null || track.setPreferredDevice(current)) { "選択した音声出力を使用できませんでした" }
+                            })
+                    } else {
+                        playPcm(chunks, started, output)
+                    }
+                }
             }
         },
         onLocalVoiceAvailable = { localReady.value = it },
@@ -100,12 +140,68 @@ internal class LiveConversationModelTts(
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     override fun prewarm() = engine.prewarm()
-    override fun releaseResidentModel() = engine.releaseResidentModel()
-    val preparesGenieXVision: Boolean get() = earlyPlaybackEnabled && modelId == LamiSupertonicNpuBundle.MODEL_ID
-    override fun speak(text: String) = engine.speakQueued(text)
-    fun speak(text: String, trace: LiveConversationTtsTrace?) {
-        if (trace == null) speak(text) else engine.speakLive(text, trace)
+    override fun releaseResidentModel() {
+        discardReading()
+        playback.clear()
+        engine.releaseResidentModel()
     }
+    val preparesGenieXVision: Boolean get() = earlyPlaybackEnabled &&
+        modelId in setOf(LamiSupertonicNpuBundle.MODEL_ID, LamiSupertonicGpuBundle.MODEL_ID)
+    override fun speak(text: String) {
+        discardReading()
+        engine.speakQueued(text)
+    }
+    override suspend fun prepareBackchannel(text: String): FloatArray? = engine.prepareBackchannel(text)
+    override suspend fun prepareSearchProgress(text: String): FloatArray? = engine.prepareBackchannel(text, LIVE_SEARCH_PROGRESS_CLIP_MS)
+    override suspend fun playBackchannel(samples: FloatArray) =
+        playLiveBackchannel(samples, allowDefaultOutput, preferredOutput, playback)
+    override fun speak(text: String, trace: LiveConversationTtsTrace?) {
+        if (trace == null) return speak(text)
+        discardReading()
+        engine.speakLive(text, trace)
+    }
+
+    override fun speakCompletedReply(answer: String, text: String, trace: LiveConversationTtsTrace?) {
+        if (!modelId.usesShortChatPhrases()) return speak(text, trace)
+        discardReading()
+        playReading(Reading(answer, listOf(text), streamed = false), LivePcmSentencePauses(), trace)
+    }
+
+    private fun playReading(reading: Reading, progress: LivePcmSentencePauses, trace: LiveConversationTtsTrace?) {
+        readingAttempt = ReadingAttempt(progress, reading)
+        if (reading.streamed) {
+            val input = Channel<String>(reading.parts.size)
+            for (part in reading.parts) input.trySend(part).getOrThrow()
+            input.close()
+            engine.speakStream(input, trace, sentenceProgress = progress)
+        } else {
+            engine.speakLive(reading.parts.single(), trace, progress)
+        }
+    }
+
+    override fun interruptReading() {
+        readingAttempt?.let { attempt ->
+            interruptedReading = attempt.reading?.let { reading ->
+                attempt.progress.interruptionPoint()?.let { InterruptedReading(reading, it) }
+            }
+        }
+        readingAttempt = null
+        playback.clear()
+        engine.stop()
+    }
+
+    override fun resumeReading(): String? {
+        val saved = interruptedReading ?: return null
+        interruptedReading = null
+        playReading(saved.reading, LivePcmSentencePauses(saved.completedSentences), trace = null)
+        return saved.reading.answer
+    }
+
+    override fun discardReading() {
+        readingAttempt = null
+        interruptedReading = null
+    }
+
     fun newGenieXNpuActivity(): LiveConversationGenieXNpu? =
         if (modelId == LamiSupertonicNpuBundle.MODEL_ID && (earlyPlaybackEnabled || liveSupertonicCpuOpeningEnabled())) {
             LiveConversationGenieXNpu(useCpuForSecondShortPhrase = earlyPlaybackEnabled)
@@ -114,6 +210,7 @@ internal class LiveConversationModelTts(
     val usesQwenRealtimePhrases: Boolean get() = modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 
     fun maxEarlySpeechSentences(genieXNpu: LiveConversationGenieXNpu?): Int = when {
+        modelId == LamiSupertonicGpuBundle.MODEL_ID && earlyPlaybackEnabled -> 2
         usesQwenRealtimePhrases -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         modelId == QWEN_LAMI_GPU_VOICE_MODEL_ID && qwenEarlyPcmEnabled() -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         genieXNpu != null && (earlyPlaybackEnabled ||
@@ -122,15 +219,35 @@ internal class LiveConversationModelTts(
     }
 
     fun allowsOpeningClause(genieXNpu: LiveConversationGenieXNpu?): Boolean =
-        earlyPlaybackEnabled && modelId == LamiSupertonicNpuBundle.MODEL_ID && genieXNpu != null
+        earlyPlaybackEnabled && (modelId == LamiSupertonicGpuBundle.MODEL_ID ||
+            modelId == LamiSupertonicNpuBundle.MODEL_ID && genieXNpu != null)
 
     fun speakStream(
         phrases: ReceiveChannel<String>,
         trace: LiveConversationTtsTrace? = null,
         genieXNpu: LiveConversationGenieXNpu? = null,
-    ) = engine.speakStream(phrases, trace, genieXNpu)
-    override fun stop() = engine.stop()
+        sentenceProgress: LivePcmSentencePauses? = null,
+    ) {
+        discardReading()
+        val progress = sentenceProgress?.takeIf { modelId.usesShortChatPhrases() }
+        readingAttempt = progress?.let { ReadingAttempt(it) }
+        engine.speakStream(phrases, trace, genieXNpu, sentenceProgress = progress)
+    }
+
+    fun commitStreamReading(progress: LivePcmSentencePauses, answer: String, parts: List<String>) {
+        // Keep the exact fragments queued for this stream, including its early opening.
+        readingAttempt?.takeIf { it.progress === progress && parts.isNotEmpty() }?.reading =
+            Reading(answer, parts.toList(), streamed = true)
+    }
+
+    override fun stop() {
+        discardReading()
+        playback.clear()
+        engine.stop()
+    }
     override fun shutdown() {
+        discardReading()
+        playback.clear()
         engine.shutdown()
         androidTts.shutdown()
         scope.cancel()
@@ -143,16 +260,35 @@ internal class LiveConversationTtsPlayer(
     context: Context,
     private val allowDefaultOutput: Boolean = true,
     private val preferredOutput: () -> AudioDeviceInfo?,
+    private val playback: LiveVoicePlayback = LiveVoicePlayback(),
 ) : LiveConversationSpeech, LamiVoiceEngine {
     // Android initializes the offline engine in the constructor.
     override fun prewarm() = Unit
 
-    private data class Utterance(val id: String, val file: File)
+    override suspend fun prepareBackchannel(text: String): FloatArray? = prepareCue(text, 1_200)
+    override suspend fun prepareSearchProgress(text: String): FloatArray? = prepareCue(text, LIVE_SEARCH_PROGRESS_CLIP_MS)
+
+    private suspend fun prepareCue(text: String, maxDurationMs: Int): FloatArray? = withContext(Dispatchers.Main.immediate) {
+        val model = androidAuditionModels(appContext).firstOrNull { it.unavailableReason == null }
+            ?: return@withContext null
+        val session = model.open()
+        try {
+            liveBackchannelPcm(session.synthesize(text), maxDurationMs)
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable) { session.close() }
+        }
+    }
+
+    override suspend fun playBackchannel(samples: FloatArray) =
+        playLiveBackchannel(samples, allowDefaultOutput, preferredOutput, playback)
+
+    private data class Utterance(val id: String, val file: File, val trace: LiveConversationTtsTrace?, val ownsTrace: Boolean)
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mutableSpeaking = MutableStateFlow(false)
     override val isSpeaking: StateFlow<Boolean> = mutableSpeaking.asStateFlow()
+    override val playbackState = playback.state
     private val mutableOfflineVoiceAvailable = MutableStateFlow<Boolean?>(null)
     override val offlineVoiceAvailable: StateFlow<Boolean?> = mutableOfflineVoiceAvailable.asStateFlow()
 
@@ -161,8 +297,13 @@ internal class LiveConversationTtsPlayer(
         mainHandler.post { onInitialized(status) }
     }
     private var pendingText: String? = null
+    private var waitingForPlaceReadings = false
+    private var pendingTrace: LiveConversationTtsTrace? = null
+    private var pendingOwnsTrace = true
     private var utterance: Utterance? = null
     private var player: MediaPlayer? = null
+    private var progressPoll: Runnable? = null
+    private var mouthTrack: LiveVoicePlayback.Track? = null
     private var utteranceSequence = 0L
     private var onPlaybackStateChanged: (Boolean) -> Unit = {}
 
@@ -185,6 +326,7 @@ internal class LiveConversationTtsPlayer(
             synthesizePendingText()
         } else {
             Log.w(TAG, "Offline TTS initialization failed, status=$status")
+            (utterance?.trace ?: pendingTrace)?.finish("voice_unavailable")
             stop()
         }
     }
@@ -195,6 +337,7 @@ internal class LiveConversationTtsPlayer(
         override fun onDone(utteranceId: String?) {
             mainHandler.post {
                 val current = utterance?.takeIf { it.id == utteranceId } ?: return@post
+                current.trace?.mark("tts_first_pcm")
                 if (player == null) play(current)
             }
         }
@@ -211,12 +354,20 @@ internal class LiveConversationTtsPlayer(
         }
     }
 
-    override fun speak(text: String) {
-        if (engine == null || mutableOfflineVoiceAvailable.value == false) return
-        val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text)).trim()
-        if (speech.isEmpty()) return
+    override fun speak(text: String) = speak(text, null)
+
+    override fun speak(text: String, trace: LiveConversationTtsTrace?) = speakInternal(text, trace, ownsTrace = true)
+
+    internal fun speakSharedTrace(text: String, trace: LiveConversationTtsTrace?) = speakInternal(text, trace, ownsTrace = false)
+
+    private fun speakInternal(text: String, trace: LiveConversationTtsTrace?, ownsTrace: Boolean) {
+        if (engine == null || mutableOfflineVoiceAvailable.value == false) { trace?.finish("voice_unavailable"); return }
         cancelSpeech()
-        pendingText = speech
+        pendingText = text
+        pendingTrace = trace
+        pendingOwnsTrace = ownsTrace
+        trace?.mark("tts_queued")
+        trace?.mark("tts_prepare_start")
         publishSpeaking(true)
         if (mutableOfflineVoiceAvailable.value == true) synthesizePendingText()
     }
@@ -228,23 +379,43 @@ internal class LiveConversationTtsPlayer(
     }
 
     private fun synthesizePendingText() {
-        val text = pendingText ?: return
+        val source = pendingText ?: return
+        if (!LamiPostalPronunciation.isPrepared && LamiPostalPronunciation.mayContainPlace(source)) {
+            if (!waitingForPlaceReadings) {
+                waitingForPlaceReadings = true
+                LamiPostalPronunciation.prepareInBackground(appContext.cacheDir) {
+                    mainHandler.post {
+                        waitingForPlaceReadings = false
+                        if (mutableOfflineVoiceAvailable.value == true) synthesizePendingText()
+                    }
+                }
+            }
+            return
+        }
+        val text = TtsSummaryBuilder.build(source, SpeechTextBuilder.build(source, replacePlaceNames = true)).trim()
+        if (text.isEmpty()) { finishSpeech("no_speech"); return }
+        val trace = pendingTrace
+        val ownsTrace = pendingOwnsTrace
         pendingText = null
+        pendingTrace = null
         runCatching {
             val file = File.createTempFile("live-tts-", ".wav", appContext.cacheDir)
-            val current = Utterance("live-tts-${++utteranceSequence}", file)
+            val current = Utterance("live-tts-${++utteranceSequence}", file, trace, ownsTrace)
             utterance = current
+            trace?.mark("tts_prepare_end")
+            trace?.mark("tts_synthesis_start")
             check(engine?.synthesizeToFile(text, Bundle(), file, current.id) == TextToSpeech.SUCCESS)
         }.onFailure { failure ->
             Log.w(TAG, "TTS synthesis could not start, error=${failure.javaClass.simpleName}")
-            finishSpeech()
+            trace?.finish("failed")
+            finishSpeech("failed")
         }
     }
 
     private fun onSynthesisEndedEarly(utteranceId: String?, reason: String) {
         if (utterance?.id != utteranceId || utteranceId == null || player != null) return
         Log.w(TAG, "TTS synthesis ended, $reason")
-        finishSpeech()
+        finishSpeech("failed")
     }
 
     private fun play(current: Utterance) {
@@ -252,26 +423,21 @@ internal class LiveConversationTtsPlayer(
             val output = preferredOutput()
             if (output == null && !allowDefaultOutput) {
                 Log.w(TAG, "Selected TTS output is unavailable")
-                finishSpeech()
+                finishSpeech("voice_unavailable")
                 return
-            }
-            val usage = if (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                AudioAttributes.USAGE_MEDIA
-            } else {
-                AudioAttributes.USAGE_VOICE_COMMUNICATION
             }
             val media = MediaPlayer()
             player = media
             media.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(usage)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
             FileInputStream(current.file).use { media.setDataSource(it.fd) }
             if (output != null && !media.setPreferredDevice(output)) {
                 Log.w(TAG, "Preferred TTS output rejected, type=${output.type}")
-                finishSpeech()
+                finishSpeech("voice_unavailable")
                 return
             }
             media.addOnRoutingChangedListener({ routing ->
@@ -282,9 +448,13 @@ internal class LiveConversationTtsPlayer(
             }, mainHandler)
             media.setOnPreparedListener { prepared ->
                 if (player === prepared) {
-                    runCatching { prepared.start() }.onFailure { failure ->
+                    runCatching {
+                        prepared.start()
+                        current.trace?.audioTrackStarted(android.os.SystemClock.elapsedRealtime())
+                        observeOutput(prepared, current)
+                    }.onFailure { failure ->
                         Log.w(TAG, "TTS playback could not start, error=${failure.javaClass.simpleName}")
-                        finishSpeech()
+                        finishSpeech("failed")
                     }
                 }
             }
@@ -294,14 +464,14 @@ internal class LiveConversationTtsPlayer(
             media.setOnErrorListener { failed, what, extra ->
                 if (player === failed) {
                     Log.w(TAG, "TTS playback failed, what=$what extra=$extra")
-                    finishSpeech()
+                    finishSpeech("failed")
                 }
                 true
             }
             media.prepareAsync()
         }.onFailure { failure ->
             Log.w(TAG, "TTS playback could not prepare, error=${failure.javaClass.simpleName}")
-            finishSpeech()
+            finishSpeech("failed")
         }
     }
 
@@ -318,12 +488,18 @@ internal class LiveConversationTtsPlayer(
     }
 
     private fun cancelSpeech() {
+        (utterance?.trace ?: pendingTrace)?.finish("cancelled")
         pendingText = null
+        pendingTrace = null
         if (utterance != null && player == null) runCatching { engine?.stop() }
         releaseUtterance()
     }
 
-    private fun finishSpeech() {
+    private fun finishSpeech(status: String = "fallback_complete") {
+        val current = utterance
+        if (current?.ownsTrace == true || status != "fallback_complete") (current?.trace ?: pendingTrace)?.finish(status)
+        pendingText = null
+        pendingTrace = null
         releaseUtterance()
         publishSpeaking(false)
     }
@@ -335,6 +511,10 @@ internal class LiveConversationTtsPlayer(
     }
 
     private fun releaseUtterance() {
+        progressPoll?.let(mainHandler::removeCallbacks)
+        progressPoll = null
+        mouthTrack?.close()
+        mouthTrack = null
         val media = player
         val file = utterance?.file
         player = null
@@ -343,7 +523,50 @@ internal class LiveConversationTtsPlayer(
         runCatching { file?.delete() }
     }
 
+    private fun observeOutput(media: MediaPlayer, current: Utterance) {
+        val trace = current.trace?.takeIf { it.observesPlayback }
+        val mouth = playback.begin(LiveVoiceOutput.ANDROID_REPLY)
+        mouthTrack = mouth
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+        val poll = object : Runnable {
+            override fun run() {
+                if (player !== media || utterance !== current) return
+                if (runCatching { media.isPlaying && media.currentPosition > 0 }.getOrDefault(false)) {
+                    mouth?.present(LiveVoiceMouth.SMALL)
+                    trace?.audioPresented(android.os.SystemClock.elapsedRealtime())
+                } else if (android.os.SystemClock.elapsedRealtime() < deadline) mainHandler.postDelayed(this, 10)
+            }
+        }
+        progressPoll = poll
+        mainHandler.post(poll)
+    }
+
     private companion object {
         const val TAG = "LiveConversationTts"
+    }
+}
+
+/** Cached cues use their own cancellable track, never the answer queue or its busy state. */
+private suspend fun playLiveBackchannel(
+    samples: FloatArray,
+    allowDefaultOutput: Boolean,
+    preferredOutput: () -> AudioDeviceInfo?,
+    playback: LiveVoicePlayback,
+) {
+    val output = withContext(Dispatchers.Main.immediate) { preferredOutput() }
+    check(allowDefaultOutput || output != null) { "選択した音声出力を使用できませんでした" }
+    val chunks = Channel<FloatArray>(1)
+    chunks.trySend(samples).getOrThrow()
+    chunks.close()
+    try {
+        withContext(Dispatchers.IO) {
+            playback.begin(LiveVoiceOutput.CUE).use { mouth ->
+                withContext(mouth ?: EmptyCoroutineContext) {
+                    playVoicePcm(chunks, CompletableDeferred(), output, onTrackReady = {}, onTrackDrained = {}, communicationUsage = true)
+                }
+            }
+        }
+    } finally {
+        chunks.cancel()
     }
 }

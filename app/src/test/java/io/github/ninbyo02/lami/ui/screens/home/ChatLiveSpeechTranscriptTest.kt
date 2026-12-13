@@ -5,6 +5,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatLiveSpeechTranscriptTest {
+    @Test fun theReportedFanTranscriptCorrectsDaiWithoutChangingThePartialOrOtherUsesOfDai() {
+        val transcript = ChatLiveSpeechTranscript()
+        assertEquals("エアコン風量台にして。", transcript.update(listOf("エアコン風量台にして。")))
+        assertEquals("エアコン風量大にして。", transcript.finish(null))
+        for (text in listOf("台所でエアコンを使います。", "エアコン風量台にしないで", "「エアコン風量台にして」と言った"))
+            assertEquals(text, ChatLiveSpeechTranscript().finish(listOf(text)))
+    }
+
     @Test fun finalLightingCommandCorrectsZentoWithoutRewritingOrdinaryProse() {
         val transcript = ChatLiveSpeechTranscript()
         transcript.update(listOf("照明を全頭にして"))

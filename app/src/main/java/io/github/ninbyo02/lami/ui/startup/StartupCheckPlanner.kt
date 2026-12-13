@@ -32,9 +32,10 @@ internal suspend fun loadStartupCheckPlan(
 ): StartupCheckPlan = withContext(Dispatchers.IO) {
     val settings = settingsPreferences.localModelRoutingSettingsFlow.first()
     if (settings.inferenceTarget == InferenceTarget.SERVER) {
-        val title = when (settings.remoteProvider) {
+        val provider = settingsPreferences.remoteProfileFor(resolvedBaseUrl).provider
+        val title = when (provider) {
             RemoteProvider.OPENAI_COMPATIBLE -> "OAI API"
-            else -> settings.remoteProvider.displayName
+            else -> provider.displayName
         }
         // Retrofit has already resolved a valid stored endpoint.
         return@withContext StartupCheckPlan.server(title, configured = resolvedBaseUrl.isNotBlank())

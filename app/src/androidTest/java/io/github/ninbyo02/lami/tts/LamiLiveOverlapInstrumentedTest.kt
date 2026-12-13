@@ -26,7 +26,7 @@ import io.github.ninbyo02.lami.geniex.GgufModelPolicy
 import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.geniex.readGenieXDeviceCapabilities
 import io.github.ninbyo02.lami.ui.screens.home.LiveConversationSpeechChunks
-import io.github.ninbyo02.lami.ui.screens.home.liveConversationInferencePrompt
+import io.github.ninbyo02.lami.ui.screens.home.liveConversationGenieXTurns
 import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.File
@@ -42,9 +42,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ChannelIterator
-import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.produce
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,10 +73,10 @@ class LamiLiveOverlapInstrumentedTest {
         val short = args.getString("liveOverlapFixedShort") == "true"
         val integratedEarlyPlayback = args.getString("liveOverlapIntegratedEarlyPlayback") == "true"
         val voiceId = args.getString("liveOverlapVoice") ?: QWEN_LAMI_GPU_VOICE_MODEL_ID
-        require(voiceId == QWEN_LAMI_GPU_VOICE_MODEL_ID || voiceId == SUPERTONIC_LIGHT5) {
+        require(voiceId == QWEN_LAMI_GPU_VOICE_MODEL_ID || voiceId == SUPERTONIC_LIGHT5 || voiceId == LamiSupertonicGpuBundle.MODEL_ID) {
             "The fixed reply supports the Qwen GPU and Supertonic Light5 voices"
         }
-        val supertonic = if (voiceId == SUPERTONIC_LIGHT5) supertonicOptions(args) else null
+        val supertonic = if (voiceId == SUPERTONIC_LIGHT5 || voiceId == LamiSupertonicGpuBundle.MODEL_ID) supertonicOptions(args) else null
         val paired = "paired" to LamiQwenWaveformPolicy.PAIRED
         val perSegment = "per-segment" to LamiQwenWaveformPolicy.PER_SEGMENT
         val policies = if (supertonic != null) listOf(null) else when (args.getString("liveOverlapWaveformPolicy") ?: "compare") {
@@ -229,15 +229,19 @@ class LamiLiveOverlapInstrumentedTest {
         check(!captureVisionPreparation || Log.isLoggable("LamiLiveTiming", Log.DEBUG)) {
             "Enable preparation evidence with adb shell setprop log.tag.LamiLiveTiming DEBUG"
         }
-        require(!cpuOpening || (replyStream && compute == ComputeTarget.NPU && voiceId == LamiSupertonicNpuBundle.MODEL_ID)) {
-            "CPU opening requires a live stream with both the GenieX and Supertonic NPU routes"
+        require(!cpuOpening || (replyStream && compute == ComputeTarget.NPU &&
+            voiceId in setOf(LamiSupertonicNpuBundle.MODEL_ID, LamiSupertonicGpuBundle.MODEL_ID))) {
+            "Early playback requires a live GenieX NPU stream with a Supertonic accelerator route"
         }
         require(earlySentenceLimit == 1 || cpuOpening) { "Early second sentence requires the CPU opening fixture" }
         val route = withContext(Dispatchers.IO) {
             hardwareRoute(context, compute, args.getString("liveOverlapGguf"), withImage)
         }
         val model = withContext(Dispatchers.IO) {
-            val available = if (voiceId == LamiSupertonicNpuBundle.MODEL_ID) {
+            val available = if (voiceId == LamiSupertonicGpuBundle.MODEL_ID) {
+                supertonicAuditionModels(context, normalChatPlayback = true, profileStages = true,
+                    preparedPhraseCacheEnabled = false, gpuAccelerationEnabled = args.getString("liveOverlapSupertonicGpuEnabled") != "false")
+            } else if (voiceId == LamiSupertonicNpuBundle.MODEL_ID) {
                 supertonicAuditionModels(context, npuPreparation = liveSupertonicNpuPreparation())
             } else readVoiceAuditionModels(context)
             available.single { it.id == voiceId }
@@ -255,13 +259,26 @@ class LamiLiveOverlapInstrumentedTest {
 
         val image = if (withImage) withContext(Dispatchers.IO) { createTestImage(context) } else null
         try {
+            if (voiceId == LamiSupertonicGpuBundle.MODEL_ID && args.getString("liveOverlapAwaitGpu") == "true") {
+                require(residentVoice) { "Awaiting GPU preparation requires residentVoice" }
+                val active = sharedVoiceSession ?: model.open().also { sharedVoiceSession = it }
+                val began = SystemClock.elapsedRealtime()
+                withTimeout(90_000) {
+                    do { active.prewarm(); if (active.hasPendingPrewarm) delay(100) } while (active.hasPendingPrewarm)
+                }
+                if (args.getString("liveOverlapSupertonicGpuEnabled") != "false")
+                    assertEquals("GPU preparation must succeed", 1, (active as LamiGpuExperimentSession).gpuPreparationState)
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                    putString("light5_gpu_preparation", JSONObject().put("elapsed_ms", SystemClock.elapsedRealtime() - began).toString())
+                })
+            }
             val fixturePrompt = when {
                 naturalPrompt && naturalQuestion == "short" -> SHORT_IMAGE_PROMPT
                 naturalPrompt -> NATURAL_IMAGE_PROMPT
                 withImage -> HARDWARE_IMAGE_PROMPT
                 else -> HARDWARE_PROMPT
             }
-            val prompt = if (promptGuidance) liveConversationInferencePrompt(fixturePrompt) else fixturePrompt
+            val prompt = fixturePrompt
             val client = GenieXClient(context)
             withScreenAwake(context, turnCount) {
                 val listeningStartedMs = SystemClock.elapsedRealtime()
@@ -277,7 +294,8 @@ class LamiLiveOverlapInstrumentedTest {
                                 val controller = LiveConversationModelTts(context, voiceId, allowDefaultOutput = true,
                                     preferredOutput = { null }, earlyPlaybackEnabled = true)
                                 try {
-                                    val activity = checkNotNull(controller.newGenieXNpuActivity())
+                                    val activity = controller.newGenieXNpuActivity()
+                                    if (voiceId != LamiSupertonicGpuBundle.MODEL_ID) checkNotNull(activity)
                                     val limit = controller.maxEarlySpeechSentences(activity)
                                     assertEquals("Integrated early playback must enable the second sentence", 2, limit)
                                     Triple(activity, limit, controller.allowsOpeningClause(activity))
@@ -294,7 +312,8 @@ class LamiLiveOverlapInstrumentedTest {
                             trace = trace, reportPss = reportPss, genieXNpu = genieXNpu,
                             prepareTrackBeforePcm = integratedEarlyPlayback,
                             maxEarlySentences = trialEarlySentenceLimit, allowOpeningClause = allowOpeningClause) { _, onToken ->
-                            val turns = listOf(GenieXTurn("user", prompt, imagePath = image?.absolutePath))
+                            val inputTurns = listOf(GenieXTurn("user", prompt, imagePath = image?.absolutePath))
+                            val turns = if (promptGuidance) liveConversationGenieXTurns(inputTurns) else inputTurns
                             val onRequestSubmitted: (Long) -> Unit = {
                                 requestId.set(it)
                                 trace.mark("geniex_request", requestId = it)
@@ -659,6 +678,7 @@ class LamiLiveOverlapInstrumentedTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun exerciseOverlap(
         context: Context,
         model: VoiceAuditionModel,
@@ -755,13 +775,15 @@ class LamiLiveOverlapInstrumentedTest {
                         if (!playingControl.get()) capturedPcm += chunk.copyOf()
                     }
                 }
-                if (pacedOutput) {
+                if (pacedOutput) coroutineScope {
                     var drainedNs = -1L
                     var underruns = 0
                     var underrunsBeforeDrain: Int? = null
                     var outputType: Int? = null
                     var trackForMeter: AudioTrack? = null
-                    val metered = MeteredPcmChannel(chunks, observe) {
+                    // A rendezvous forwarder also observes receives performed through select.
+                    val metered = produce<FloatArray>(capacity = Channel.RENDEZVOUS) {
+                        for (chunk in chunks) { observe(chunk); send(chunk) }
                         if (recordPlaybackSupply) underrunsBeforeDrain = trackForMeter?.underrunCount
                     }
                     playVoicePcm(metered, started, output = speaker,
@@ -854,6 +876,24 @@ class LamiLiveOverlapInstrumentedTest {
                     }
                     check(localReady.await()) { "The local speech model could not be prewarmed" }
                     val pcm16Hash = withContext(Dispatchers.Default) { pcm16Sha256(capturedPcm) }
+                    if (model.id == LamiSupertonicGpuBundle.MODEL_ID &&
+                        InstrumentationRegistry.getArguments().getString("liveOverlapSavePcm") == "true") {
+                        withContext(Dispatchers.IO) {
+                            val folder = context.filesDir.resolve("diagnostics/light5-gpu/live-${start / 1_000_000L}")
+                            check(folder.mkdirs())
+                            java.io.DataOutputStream(folder.resolve("reply.f32le").outputStream().buffered()).use { output ->
+                                for (block in capturedPcm) for (value in block) {
+                                    output.writeInt(Integer.reverseBytes(value.toRawBits()))
+                                }
+                            }
+                            folder.resolve("reply.json").writeText(JSONObject()
+                                .put("sample_rate", LamiPcmContract.SAMPLE_RATE).put("began_elapsed_ms", start / 1_000_000L)
+                                .put("answer", answer).put("queued_speech", JSONArray(queued))
+                                .put("pcm16_sha256", pcm16Hash).toString(2))
+                            InstrumentationRegistry.getInstrumentation().sendStatus(0,
+                                Bundle().apply { putString("light5_gpu_audio", folder.absolutePath) })
+                        }
+                    }
                     val overlapRun = OverlapRun(
                         warmNs = warmDoneNs.get() - warmStart,
                         firstEnqueueNs = firstEnqueue,
@@ -1080,6 +1120,7 @@ class LamiLiveOverlapInstrumentedTest {
         val vocoderFrames: Int?,
         val vocoderTailFrames: Int?,
         val profileStages: Boolean,
+        val gpu: Boolean,
     )
 
     private fun supertonicOptions(args: Bundle) = SupertonicOptions(
@@ -1087,12 +1128,13 @@ class LamiLiveOverlapInstrumentedTest {
         vocoderFrames = args.getString("liveOverlapSupertonicVocoderFrames")?.toInt(),
         vocoderTailFrames = args.getString("liveOverlapSupertonicVocoderTailFrames")?.toInt(),
         profileStages = args.getString("liveOverlapSupertonicProfileStages") == "true",
+        gpu = args.getString("liveOverlapVoice") == LamiSupertonicGpuBundle.MODEL_ID,
     )
 
     private fun supertonicModel(context: Context, options: SupertonicOptions): VoiceAuditionModel =
         supertonicAuditionModels(context, numThreads = options.threads, vocoderFrames = options.vocoderFrames,
             vocoderTailFrames = options.vocoderTailFrames, profileStages = options.profileStages)
-            .single { it.id == SUPERTONIC_LIGHT5 }
+            .single { it.id == if (options.gpu) LamiSupertonicGpuBundle.MODEL_ID else SUPERTONIC_LIGHT5 }
 
     private fun reportSupertonicOptions(report: JSONObject, options: SupertonicOptions) {
         val available = LamiSupertonicStreamingRuntime.available
@@ -1119,22 +1161,6 @@ class LamiLiveOverlapInstrumentedTest {
         }
         digest.update(bytes.array(), 0, bytes.position())
         return digest.digest().toHexString()
-    }
-
-    private class MeteredPcmChannel(
-        private val source: ReceiveChannel<FloatArray>,
-        private val observe: (FloatArray) -> Unit,
-        private val onExhausted: () -> Unit,
-    ) : ReceiveChannel<FloatArray> by source {
-        override suspend fun receiveCatching(): ChannelResult<FloatArray> = source.receiveCatching().also { result ->
-            result.getOrNull()?.let(observe)
-        }
-
-        override fun iterator(): ChannelIterator<FloatArray> = object : ChannelIterator<FloatArray> {
-            private val iterator = source.iterator()
-            override suspend fun hasNext(): Boolean = iterator.hasNext().also { if (!it) onExhausted() }
-            override fun next(): FloatArray = iterator.next().also(observe)
-        }
     }
 
     private object SilentVoice : LamiVoiceEngine {

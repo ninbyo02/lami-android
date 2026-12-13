@@ -22,6 +22,16 @@ class NaturalAcCommandTest {
             assertNotNull(text, parseNaturalAcCommand(text)?.reply)
     }
 
+    @Test fun aModeBeforeARelativeTemperatureQualifiesTheChangeWithoutStartingTheAc() {
+        val cases = mapOf(
+            "暖房1度上げて" to DirectRemoteAcSettings(temperatureStepHalfDegrees = 2, expectedMode = ToshibaAcMode.HEAT),
+            "暖房の温度を半度下げて" to DirectRemoteAcSettings(temperatureStepHalfDegrees = -1, expectedMode = ToshibaAcMode.HEAT),
+            "冷房を一度上げて" to DirectRemoteAcSettings(temperatureStepHalfDegrees = 2, expectedMode = ToshibaAcMode.COOL),
+        )
+        for ((text, settings) in cases) assertEquals(text, NaturalAcCommand(settings = settings), parseNaturalAcCommand(text))
+        assertNull(parseNaturalAcCommand("暖房1度上げて、切って"))
+    }
+
     @Test fun parsesPowerAndExplicitModes() {
         for (command in listOf("電源off", "運転を終了して", "止めてね", "オフでお願いします", "停止ボタンを押して")) {
             assertEquals(command, NaturalAcCommand(), parseNaturalAcCommand(command))
@@ -31,6 +41,8 @@ class NaturalAcCommandTest {
         }
         assertEquals(ToshibaAcMode.COOL, parseNaturalAcCommand("冷房つけて")?.mode)
         assertEquals(ToshibaAcMode.HEAT, parseNaturalAcCommand("暖房をかけて")?.mode)
+        assertEquals(NaturalAcCommand(mode = ToshibaAcMode.HEAT), parseNaturalAcCommand("暖房をオンにして"))
+        assertEquals(NaturalAcCommand(mode = ToshibaAcMode.COOL), parseNaturalAcCommand("冷房onに設定して"))
         assertEquals(ToshibaAcMode.AUTO, parseNaturalAcCommand("自動で")?.mode)
         assertEquals(ToshibaAcMode.AUTO, parseNaturalAcCommand("オートで運転お願いします")?.mode)
         assertEquals(ToshibaAcMode.HEAT, parseNaturalAcCommand("暖房ボタンを押して")?.mode)
@@ -51,6 +63,25 @@ class NaturalAcCommandTest {
         assertEquals(1, parseNaturalAcCommand("もっと風量を強めて")?.settings?.fanStep)
         assertNotNull(parseNaturalAcCommand("風量を5段階上げて")?.reply)
         assertNotNull(parseNaturalAcCommand("風量を6にして")?.reply)
+    }
+
+    @Test fun parsesLargeMediumSmallAndTheReportedAsrHomophoneAsExplicitFanSettings() {
+        val cases = mapOf("風量大にして" to ToshibaAcFan.HIGH, "風量を台にして" to ToshibaAcFan.HIGH,
+            "風量を小にして" to ToshibaAcFan.LOW, "風量を中にして" to ToshibaAcFan.MEDIUM)
+        for ((text, fan) in cases) assertEquals(text, DirectRemoteAcSettings(fan = fan), parseNaturalAcCommand(text)?.settings)
+        assertEquals(1, parseNaturalAcCommand("風量を大きくして")?.settings?.fanStep)
+        assertEquals(-1, parseNaturalAcCommand("風量を小さくして")?.settings?.fanStep)
+        for (text in listOf("台にして", "風量を台にしないで", "風量台にしてもいい？", "「風量台にして」を翻訳して"))
+            assertNull(text, parseNaturalAcCommand(text))
+    }
+
+    @Test fun asksForTheFanSettingRatherThanGuessingForAnUnspecifiedAdjustment() {
+        for (text in listOf("風量を調整して", "風量を変えて", "風量を切り替えて")) {
+            val request = parseNaturalAcCommand(text)
+            assertNotNull(text, request?.reply)
+            assertNull(text, request?.settings)
+            assertNull(text, request?.mode)
+        }
     }
 
     @Test fun parsesTemperatureAndCombinesSettingsInOneRequest() {

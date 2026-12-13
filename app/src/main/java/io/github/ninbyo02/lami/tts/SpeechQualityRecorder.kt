@@ -78,18 +78,20 @@ internal class SpeechQualityRecorder(
     private fun submit(entry: Entry) { pending.add(entry); wake.trySend(Unit) }
 
     fun capture(snapshot: SpeechQualitySnapshot, enabled: Boolean, onFinished: (Boolean) -> Unit = {}): SpeechQualityCapture {
+        val sampleKind = if (SpeechQualityRuntime.testRuntime()) "test_playback" else "live_playback"
         lateinit var capture: SpeechQualityCapture
         capture = SpeechQualityCapture(snapshot, enabled,
             onPart = { part ->
-                val retained = reserve(part.pcm)
+                val retained = part.pcm?.let(::reserve) == true
                 val manual = snapshot.rules.any { it.id in part.ruleIds.orEmpty().ifEmpty { listOfNotNull(part.ruleId) } && it.origin == "user" }
                 val key = speechQualityHash(snapshot.fingerprint + part.context)
                 val task = SpeechQualityTask(key, snapshot.fingerprint, part.source, part.nativeText, part.steps, part.cpu,
                     if (manual) "manual" else null, if (retained) "$key.pcm" else null,
                     part.context, System.currentTimeMillis(), part.ruleId, captureId = capture.id, confirmed = false,
                     evidenceFingerprint = snapshot.fingerprint, speechSpeed = part.speechSpeed, voiceSeed = part.voiceSeed,
-                    appliedRuleIds = part.ruleIds,
-                    audioUnavailable = if (retained) null else if (part.pcm.size > SpeechQualityPolicy.MAX_CLIP_FRAMES) "length" else "memory")
+                    appliedRuleIds = part.ruleIds, sampleKind = sampleKind, comparisonProfile = part.comparisonProfile,
+                    generalizedRuleIds = part.generalizedRuleIds, originalContext = part.originalContext,
+                    audioUnavailable = if (retained) null else if (part.pcm == null || part.pcm.size > SpeechQualityPolicy.MAX_CLIP_FRAMES) "length" else "memory")
                 submit(Entry.Part(task, part.pcm.takeIf { retained }))
             },
             onFinished = { valid -> submit(Entry.Seal(capture.id, valid)); onFinished(valid) })

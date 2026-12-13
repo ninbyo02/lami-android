@@ -42,9 +42,10 @@ class InfraredTransmitSettingsStore(private val preferences: SharedPreferences) 
 
     fun load(): InfraredTransmitSettings = synchronized(lock) { readRaw()?.let(::decode) ?: InfraredTransmitSettings() }
 
-    fun save(settings: InfraredTransmitSettings) = synchronized(lock) {
+    fun save(settings: InfraredTransmitSettings, expected: InfraredTransmitSettings? = null) = synchronized(lock) {
         val before = readRaw()
-        before?.let(::decode) // Never overwrite corruption with an apparently successful default.
+        val current = before?.let(::decode) ?: InfraredTransmitSettings()
+        if (expected != null && current != expected) throw IOException("送信元の設定が変更されました。設定を開き直してください。")
         val host = normalizedHost(settings.remoHost)
         val after = JSONObject().put("version", 1).put("source", settings.source.name).put("remoHost", host).toString()
         if (before != after) {

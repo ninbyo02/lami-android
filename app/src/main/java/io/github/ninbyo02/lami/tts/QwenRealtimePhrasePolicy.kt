@@ -43,10 +43,19 @@ internal object QwenRealtimePhrasePolicy {
         val isoTokens = SpeechIsoDateTime.streamingTokenRanges(text) + SpeechJapaneseDateTime.streamingTokenRanges(text)
         val inlineCodes = SpeechInlineCode.protectedRanges(text)
             .filter { text.codePointCount(it.first, it.last + 1) <= MAX_CODE_POINTS }
+        val usable = text.substring(0, usableEnd)
+        val places = LamiPostalPronunciation.scanIfPrepared(usable, keepPending = true)
+        val contextual = LamiContextualPronunciation.scan(usable, keepPending = true)
+        val readingPrefix = listOfNotNull(places.pendingStart, contextual.pendingStart)
+            .filter { text.codePointCount(it, usableEnd) < MAX_CODE_POINTS }.minOrNull()
         val candidates = LamiQwenTextChunks.characterBoundaries(text).drop(1)
             .takeWhile { end -> end <= usableEnd && text.codePointCount(0, end) <= MAX_CODE_POINTS }
             .filterNot { end -> isoTokens.any { end > it.first && end <= it.last } }
             .filterNot { end -> inlineCodes.any { end > it.first && end <= it.last } }
+            .filterNot { end -> places.places.any { it.splits(end) && text.codePointCount(it.start, it.end) <= MAX_CODE_POINTS } ||
+                contextual.readings.any { end > it.context.first && end <= it.context.last &&
+                    text.codePointCount(it.context.first, it.context.last + 1) <= MAX_CODE_POINTS } ||
+                readingPrefix != null && end > readingPrefix }
             .filterNot { end -> shortPhrases && LamiSupertonicJapaneseText.splitsReading(text, end) }
         // An open parenthetical fragment can produce speech that omits its contents.
         // Preserve the complete aside for Light5, while keeping the hard text budget.

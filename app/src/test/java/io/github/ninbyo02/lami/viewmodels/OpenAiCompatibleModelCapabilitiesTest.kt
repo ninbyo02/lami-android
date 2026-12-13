@@ -44,6 +44,31 @@ class OpenAiCompatibleModelCapabilitiesTest {
     }
 
     @Test
+    fun `top level vision is a boolean only fallback and does not imply audio video or tools`() {
+        val response = """
+            {"data":[
+              {"id":"yasakani-vision","vision":true,"context_length":65536},
+              {"id":"text-only","vision":false},
+              {"id":"malformed","vision":"true"},
+              {"id":"disabled","vision":true,"capabilities":{"vision":false}},
+              {"id":"enabled","vision":false,"modalities":{"image":true}}
+            ]}
+        """.trimIndent()
+        val models = parseOpenAiCompatibleModels(response)
+        assertEquals(65536, models[0].contextWindow)
+        assertEquals(
+            listOf(
+                ModelInputCapabilities(image = true),
+                ModelInputCapabilities(image = false),
+                ModelInputCapabilities(),
+                ModelInputCapabilities(image = false),
+                ModelInputCapabilities(image = true),
+            ),
+            models.map { it.capabilities },
+        )
+    }
+
+    @Test
     fun `explicit disabled capabilities override a broad modality list`() {
         val response = """
             {"data":[{"id":"disabled","architecture":{"input_modalities":["text","image","audio","video"]},

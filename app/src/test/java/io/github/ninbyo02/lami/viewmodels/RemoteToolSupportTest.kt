@@ -34,12 +34,12 @@ class RemoteToolSupportTest {
         for (provider in RemoteProvider.entries) {
             lateinit var reference: String
             ToolServer { request ->
-                val native = provider == RemoteProvider.OLLAMA
                 val endpoint = when (provider) {
-                    RemoteProvider.OLLAMA -> "/api/chat"
+                    RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX -> "/api/chat"
                     RemoteProvider.LEMONADE -> "/api/v1/chat/completions"
                     else -> "/v1/chat/completions"
                 }
+                val native = endpoint == "/api/chat"
                 assertEquals("POST $endpoint HTTP/1.1", request.line)
                 assertEquals("Bearer lemonade".takeIf { provider == RemoteProvider.LEMONADE }, request.headers["authorization"])
                 assertEquals("test-model", request.body.getString("model"))
@@ -191,6 +191,9 @@ class RemoteToolSupportTest {
         assertEquals("http://example.test:11434/subpath/api/chat", remoteToolProbeUrl(
             RemoteProvider.OLLAMA, "example.test:11434/subpath/api/",
         ).toString())
+        assertEquals("http://localhost:13511/api/chat", remoteToolProbeUrl(
+            RemoteProvider.LAMI_TERMUX, "http://localhost:13511/",
+        ).toString())
     }
 
     private fun probeReference(messages: JSONArray): String = requireNotNull(
@@ -206,8 +209,10 @@ class RemoteToolSupportTest {
     private fun assistant(provider: RemoteProvider, content: JSONObject): String {
         content.put("role", "assistant")
         val message = JSONObject().put("message", content)
-        return if (provider == RemoteProvider.OLLAMA) message.toString()
-        else JSONObject().put("choices", JSONArray().put(message)).toString()
+        return when (provider) {
+            RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX -> message.toString()
+            else -> JSONObject().put("choices", JSONArray().put(message)).toString()
+        }
     }
 
     private data class WireRequest(val line: String, val headers: Map<String, String>, val body: JSONObject)

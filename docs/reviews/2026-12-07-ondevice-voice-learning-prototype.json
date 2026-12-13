@@ -1,0 +1,533 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "user_preference": "long charging-time execution is acceptable",
+  "scope": "fixed one-utterance speaker-loss CPU prototype, independent of LAMI production voice",
+  "all_runtime_functional_gates_passed": false,
+  "android_gradient_update_and_save_executed": true,
+  "android_optimizer_and_checkpoint_verified": true,
+  "original_eager_gradient_parity_passed": false,
+  "physical_phone_executed": false,
+  "ozaki2_accelerator_in_android_prototype": false,
+  "full_quality_objective_ported": false,
+  "charging_scheduler_implemented": false,
+  "process_restart_resume_verified": false,
+  "production_voice_changed": false,
+  "evidence": {
+    "export": {
+      "path": "artifacts/ondevice-tts-20261207/speaker-export-static-v11/export-result.json",
+      "sha256": "f827749fd9337445980422478ff1d0fe406a4b4cfd02f4bd10f9d7277c470902"
+    },
+    "android": {
+      "path": "artifacts/ondevice-tts-20261207/android-smoke-lr5e-6/android-result.json",
+      "sha256": "35c653205352506ad341355ba45033038e2457c949b0bc903617d55678e9ee47"
+    },
+    "pitch": {
+      "path": "artifacts/ozaki2-training-20261207/pitch-terms-crosscheck/pitch-terms.json",
+      "sha256": "8fe251f948d582d2a8c27c99652fef3556f558528d0de3c805e490a57159de02"
+    },
+    "domain": {
+      "path": "artifacts/ozaki2-training-20261207/synthesis-domain/domain-crosscheck.json",
+      "sha256": "9bec1fbf0a4de272da8d798fd914b3bc8a91883c3bb24afe79f3698d2fbf1619"
+    },
+    "longitudinal": {
+      "path": "artifacts/ozaki2-training-20261207/longitudinal-50/longitudinal.json",
+      "sha256": "1672803656970d6983e011c0450785c03b80e020cc942da52006964f80c9f8dc"
+    },
+    "kernel_checks": {
+      "path": "artifacts/ondevice-tts-20261207/portable-backward-and-padding-checks.json",
+      "sha256": "988a225da76e5b050126599371b40b0aa725ab7bbecd970f7ed05844c99157ca"
+    },
+    "audit": {
+      "path": "artifacts/ondevice-tts-20261207/android-update-audit-lr5e-6/update-audit.json",
+      "sha256": "9cf5066448b014a06af3f4fbf25290480f25f6018d0d13ad4c61220f480eef98"
+    },
+    "baseline_android": {
+      "path": "artifacts/ondevice-tts-20261207/android-smoke-v11/android-result.json",
+      "sha256": "7ad1ddb642b25fba385e96a1d6a29c8efb03000b9249a1270af6a5d99a5f1c15"
+    },
+    "baseline_audit": {
+      "path": "artifacts/ondevice-tts-20261207/android-update-audit-v2/update-audit.json",
+      "sha256": "bba7924a2cfc1f560ed33a61cce2596a26740dabe8397330400ee855389091d8"
+    }
+  },
+  "generated_model": {
+    "path": "artifacts/ondevice-tts-20261207/speaker-export-static-v11/speaker-update.pte",
+    "bytes": 653211648,
+    "sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed"
+  },
+  "portable_kernel_checks": {
+    "passed": true,
+    "backward_cases": 8,
+    "padding_cases": 4
+  },
+  "pitch_outlier": {
+    "id": "expanded-validation-02",
+    "text": "お待たせしました。準備はできています。",
+    "total_loss_candidate_minus_baseline": 1.3156866431236267,
+    "weighted_pitch_term_differences": {
+      "mean_height": 1.276637710923049,
+      "pitch_spread": -0.0022011834375719715,
+      "soft_voicing": -0.00456261869664466
+    },
+    "mean_height_fraction_of_total_excess": 0.9703204920376253,
+    "teacher_praat": {
+      "median_hz": 304.81047020175487,
+      "mean_semitones": -5.942188746944375,
+      "std_semitones": 4.015301604337621,
+      "voiced_frames": 161,
+      "frames": 324
+    },
+    "variants": [
+      {
+        "variant": "initial",
+        "float32_praat": {
+          "median_hz": 271.20162603916674,
+          "mean_semitones": -8.143346559416884,
+          "std_semitones": 3.811543517061198,
+          "voiced_frames": 147,
+          "frames": 293
+        },
+        "native_int8_praat": {
+          "median_hz": 284.42610196570973,
+          "mean_semitones": -7.623325004621803,
+          "std_semitones": 3.592791043750378,
+          "voiced_frames": 148,
+          "frames": 293
+        }
+      },
+      {
+        "variant": "baseline_conv_backward",
+        "float32_praat": {
+          "median_hz": 306.4573407538925,
+          "mean_semitones": -6.705992402331444,
+          "std_semitones": 3.9004780581252168,
+          "voiced_frames": 153,
+          "frames": 293
+        },
+        "native_int8_praat": {
+          "median_hz": 292.6368982038192,
+          "mean_semitones": -7.391875896514902,
+          "std_semitones": 3.657216442598851,
+          "voiced_frames": 147,
+          "frames": 293
+        }
+      },
+      {
+        "variant": "ozaki_cpu_replay_backward",
+        "float32_praat": {
+          "median_hz": 276.6575970034061,
+          "mean_semitones": -7.610727497698008,
+          "std_semitones": 3.9375628820204596,
+          "voiced_frames": 147,
+          "frames": 293
+        },
+        "native_int8_praat": {
+          "median_hz": 293.77785733547125,
+          "mean_semitones": -7.407348995922737,
+          "std_semitones": 3.693536123629257,
+          "voiced_frames": 145,
+          "frames": 293
+        }
+      },
+      {
+        "variant": "torch_fp32_matmul_backward",
+        "float32_praat": {
+          "median_hz": 273.95671878360645,
+          "mean_semitones": -7.817111424077739,
+          "std_semitones": 3.8033748520187376,
+          "voiced_frames": 150,
+          "frames": 293
+        },
+        "native_int8_praat": {
+          "median_hz": 288.2365883120534,
+          "mean_semitones": -7.456605108740661,
+          "std_semitones": 3.6488515098956005,
+          "voiced_frames": 146,
+          "frames": 293
+        }
+      }
+    ]
+  },
+  "controlled_synthesis": {
+    "candidate_minus_baseline_praat_median_semitones": {
+      "ort_float32": -1.7710170268965681,
+      "ort_int8": -0.6433198088100371
+    },
+    "int8_minus_float_praat_median_semitones": {
+      "initial": 0.04183582904553971,
+      "baseline_conv_backward": -1.3513593758904725,
+      "ozaki_cpu_replay_backward": -0.22366215780394072,
+      "torch_fp32_matmul_backward": 0.2097219671080316
+    },
+    "native_rng_identical_to_training": false
+  },
+  "export": {
+    "status": "incomplete",
+    "protocol": {
+      "scope": "real single-utterance speaker-loss functional export, not the full quality objective",
+      "sample_id": "usual-thanks",
+      "teacher_sha256": "76e90e3d45f368400205c60f47b3da0012566735a0a1e26cd9d5724f959e81b4",
+      "teacher_shape": [
+        1,
+        34560
+      ],
+      "mutable_parameters": 12800,
+      "frozen_models": [
+        "Supertonic duration/text/vector/vocoder",
+        "WavLM"
+      ],
+      "loss": "paired frozen WavLM mean/std + .02*MSE(TTL, initial)/.001^2",
+      "excluded_loss_terms": [
+        "pitch",
+        "spectral",
+        "text-encoder retention",
+        "train29 speaker centroid"
+      ],
+      "phone_executed": false,
+      "deployed_voice_changed": false,
+      "static_adapter_gradient_relative_l2_max": 1e-05,
+      "cpp_vs_joint_gradient_relative_l2_max": 0.0001,
+      "strict_cpp_vs_original_eager_gradient_relative_l2_max": 0.0001,
+      "export_drift_policy": "record original eager parity separately; functional runtime test does not establish full-quality equivalence"
+    },
+    "adapter_gradient_error": {
+      "max_absolute": 1.0952353477478027e-06,
+      "rms": 8.589405211717264e-08,
+      "relative_l2": 4.11406779936445e-07,
+      "cosine": 0.9999999999999165
+    },
+    "original_joint_gradient_error": {
+      "max_absolute": 0.002117633819580078,
+      "rms": 0.000174237645073102,
+      "relative_l2": 0.0008345461267265413,
+      "cosine": 0.9999999456223323
+    },
+    "rewrite_only_gradient_error": {
+      "max_absolute": 2.86102294921875e-06,
+      "rms": 2.191324360257149e-07,
+      "relative_l2": 1.0503840334984149e-06,
+      "cosine": 0.9999999999997714
+    },
+    "cpp_vs_joint_gradient_error": {
+      "max_absolute": 0.00805974006652832,
+      "rms": 0.0006565917661707886,
+      "relative_l2": 0.003147293366076649,
+      "cosine": 0.9999993593104602
+    },
+    "gradient_error": null,
+    "one_update_error_vs_original_eager": null,
+    "pte_bytes": null,
+    "pte_sha256": null,
+    "process_peak_rss_mib": 4987.36328125,
+    "frozen_weights_unchanged": null,
+    "stages": [
+      {
+        "stage": "eager_real_audio_gradient",
+        "status": "passed",
+        "seconds": 0.7209308319725096
+      },
+      {
+        "stage": "freeze_single_shape_converter_metadata",
+        "status": "passed",
+        "seconds": 0.2883949731476605
+      },
+      {
+        "stage": "check_static_metadata_equivalence",
+        "status": "passed",
+        "seconds": 0.5877118920907378
+      },
+      {
+        "stage": "torch_export_forward",
+        "status": "passed",
+        "seconds": 9.294872310012579
+      },
+      {
+        "stage": "capture_joint_forward_backward",
+        "status": "passed",
+        "seconds": 28.488835045835003
+      },
+      {
+        "stage": "check_original_joint_gradient",
+        "status": "passed",
+        "seconds": 0.6131220678798854
+      },
+      {
+        "stage": "rewrite_frozen_input_backward",
+        "status": "passed",
+        "seconds": 0.5502170068211854
+      },
+      {
+        "stage": "rewrite_negative_constant_padding",
+        "status": "passed",
+        "seconds": 0.52127441088669
+      },
+      {
+        "stage": "evaluate_rewritten_joint_gradient",
+        "status": "passed",
+        "seconds": 0.6342784049920738
+      },
+      {
+        "stage": "check_rewrite_against_original_joint",
+        "status": "passed",
+        "seconds": 1.2498348951339722e-06
+      },
+      {
+        "stage": "save_joint_debug_artifact",
+        "status": "passed",
+        "seconds": 14.260757946176454
+      },
+      {
+        "stage": "lower_to_edge",
+        "status": "passed",
+        "seconds": 75.79723973595537
+      },
+      {
+        "stage": "memory_plan_and_lower",
+        "status": "passed",
+        "seconds": 39.87701683095656
+      },
+      {
+        "stage": "serialize_pte",
+        "status": "passed",
+        "seconds": 0.1622494498733431
+      },
+      {
+        "stage": "load_cpp_training_runtime",
+        "status": "passed",
+        "seconds": 9.962008334696293e-05
+      },
+      {
+        "stage": "execute_cpp_forward_backward",
+        "status": "passed",
+        "seconds": 149.78028835402802
+      },
+      {
+        "stage": "check_cpp_against_exported_joint",
+        "status": "failed",
+        "seconds": 3.830064088106155e-06,
+        "exception_type": "AssertionError",
+        "detail": "{'max_absolute': 0.00805974006652832, 'rms': 0.0006565917661707886, 'relative_l2': 0.003147293366076649, 'cosine': 0.9999993593104602}"
+      }
+    ]
+  },
+  "android": {
+    "gradient_relative_l2": 0.013692927428151124,
+    "gradient_cosine": 0.9999208989370091,
+    "strict_original_eager_gradient_parity_passed": false,
+    "loss_before": 2.1804707050323486,
+    "checkpoint_step": 1,
+    "learning_rate": 4.999999873689376e-06,
+    "checkpoint_roundtrip_byte_exact": true,
+    "native_parameter_write_verified": true,
+    "forward_backward_ms": 107547.511371,
+    "total_ms": 107586.226691,
+    "native_heap_bytes": 1298095488,
+    "total_pss_kib": 1296931,
+    "VmHWM": 1456623616,
+    "VmRSS": 1447743488,
+    "android_api": 35,
+    "abi": "x86_64",
+    "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "status": "one_audio_one_update_saved",
+    "scope": "speaker-loss diagnostic only; not the full quality objective",
+    "serial": "emulator-5580",
+    "apk_sha256": "d561ec3a9610476ed3798c8648f5ab0ed22e5852988a69a2f38e06860f6314dc",
+    "model_file_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "android_adam_update_rms_vs_torch_same_gradient": 3.778865856633225e-09,
+    "android_adam_update_matches": true,
+    "checkpoint_independently_verified": true,
+    "gradient_error_vs_original_eager": {
+      "max_absolute": 0.029041171073913574,
+      "rms": 0.0028588275145392137,
+      "relative_l2": 0.013692927428151277,
+      "cosine": 0.999920898937019
+    },
+    "gradient_error_vs_exported_joint": {
+      "max_absolute": 0.030467689037322998,
+      "rms": 0.002971155245302371,
+      "relative_l2": 0.014241873984590358,
+      "cosine": 0.9999177287903921
+    },
+    "functional_checks_passed": false
+  },
+  "audit": {
+    "scope": "read-only host audit on the same train sample; not validation or listening",
+    "sample_id": "usual-thanks",
+    "learning_rate": 4.999999873689376e-06,
+    "rows": [
+      {
+        "variant": "initial",
+        "total": 2.180464267730713,
+        "speaker": 2.180464267730713,
+        "anchor": 0.0,
+        "ttl_sha256": "f051ef3c72432f96c9d7dbba9abf169d8dcbc1185be75f08b2d31cc45de1ea9b"
+      },
+      {
+        "variant": "original_eager_first_update",
+        "total": 2.1753275394439697,
+        "speaker": 2.1753270626068115,
+        "anchor": 4.76837158203125e-07,
+        "ttl_sha256": "98e86e8f2dfaabbf92bb5e24d560b3bb8be9f3e5ef1bd8af536be817713275ed"
+      },
+      {
+        "variant": "android_first_update",
+        "total": 2.1753530502319336,
+        "speaker": 2.1753525733947754,
+        "anchor": 4.76837158203125e-07,
+        "ttl_sha256": "962bb8eea771fc16211443c031f8d71ccea76775a10208c9bcb29c931e74f53e"
+      }
+    ],
+    "repeat_eager_gradient_error": {
+      "max_absolute": 0.0,
+      "rms": 0.0,
+      "relative_l2": 0.0,
+      "cosine": 1.0
+    },
+    "android_update_error_vs_original_eager_update": {
+      "max_absolute": 1.0008923709392548e-05,
+      "rms": 5.85911871200593e-07,
+      "relative_l2": 9.374589757693075e-06,
+      "cosine": 0.9999999999560589
+    },
+    "checkpoint_moment_errors": {
+      "first": {
+        "max_absolute": 3.725290298461914e-09,
+        "rms": 3.820402058134707e-10,
+        "relative_l2": 8.644582490017839e-08,
+        "cosine": 0.9999999999999987
+      },
+      "second": {
+        "max_absolute": 4.3655745685100555e-11,
+        "rms": 1.3390443886697005e-12,
+        "relative_l2": 1.6074074589544043e-07,
+        "cosine": 0.9999999999999977
+      }
+    },
+    "original_objective_improved": true,
+    "deployed_voice_changed": false,
+    "android_style_sha256": "eeb7aa6edab33bda78ea58d09d8fb3d163553d90d6207fe524a64f828bf34945"
+  },
+  "baseline_android": {
+    "gradient_relative_l2": 0.013692927428151124,
+    "gradient_cosine": 0.9999208989370091,
+    "strict_original_eager_gradient_parity_passed": false,
+    "loss_before": 2.1804707050323486,
+    "checkpoint_step": 1,
+    "checkpoint_roundtrip_byte_exact": true,
+    "native_parameter_write_verified": true,
+    "forward_backward_ms": 120399.659443,
+    "total_ms": 120427.97659,
+    "native_heap_bytes": 1298095024,
+    "total_pss_kib": 1296859,
+    "VmHWM": 1449562112,
+    "VmRSS": 1447583744,
+    "android_api": 35,
+    "abi": "x86_64",
+    "model_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "status": "one_audio_one_update_saved",
+    "scope": "speaker-loss diagnostic only; not the full quality objective",
+    "serial": "emulator-5580",
+    "apk_sha256": "b474ac312ed6430f976a8db00c0437b683c3785626103771e38b97f287861d55",
+    "model_file_sha256": "bb37f5b147b7f34bca340e7bce881a51deaacc36401a78a7cb4d79544075a6ed",
+    "android_adam_update_rms_vs_torch_same_gradient": 3.6935349429948503e-09,
+    "android_adam_update_matches": true,
+    "checkpoint_independently_verified": true,
+    "gradient_error_vs_original_eager": {
+      "max_absolute": 0.029041171073913574,
+      "rms": 0.0028588275145392137,
+      "relative_l2": 0.013692927428151277,
+      "cosine": 0.999920898937019
+    },
+    "gradient_error_vs_exported_joint": {
+      "max_absolute": 0.030467689037322998,
+      "rms": 0.002971155245302371,
+      "relative_l2": 0.014241873984590358,
+      "cosine": 0.9999177287903921
+    },
+    "functional_checks_passed": false
+  },
+  "baseline_audit": {
+    "scope": "read-only host audit on the same train sample; not validation or listening",
+    "sample_id": "usual-thanks",
+    "learning_rate": 5e-05,
+    "rows": [
+      {
+        "variant": "initial",
+        "total": 2.180464267730713,
+        "speaker": 2.180464267730713,
+        "anchor": 0.0,
+        "ttl_sha256": "f051ef3c72432f96c9d7dbba9abf169d8dcbc1185be75f08b2d31cc45de1ea9b"
+      },
+      {
+        "variant": "original_eager_first_update",
+        "total": 2.2040889263153076,
+        "speaker": 2.2040393352508545,
+        "anchor": 4.9591064453125e-05,
+        "ttl_sha256": "24cfb25c797392fc360a8180a7829e5940c99d14b96b42b07c0b0bdb3643e836"
+      },
+      {
+        "variant": "android_first_update",
+        "total": 2.2040648460388184,
+        "speaker": 2.2040152549743652,
+        "anchor": 4.9591064453125e-05,
+        "ttl_sha256": "4ce273a062ca82833456e30c19e0ffc549649186b54dda58794e742463637c45"
+      }
+    ],
+    "repeat_eager_gradient_error": {
+      "max_absolute": 0.0,
+      "rms": 0.0,
+      "relative_l2": 0.0,
+      "cosine": 1.0
+    },
+    "android_update_error_vs_original_eager_update": {
+      "max_absolute": 0.00010006967931985855,
+      "rms": 5.858851385877313e-06,
+      "relative_l2": 9.374162096187157e-05,
+      "cosine": 0.999999995606254
+    },
+    "checkpoint_moment_errors": {
+      "first": {
+        "max_absolute": 3.725290298461914e-09,
+        "rms": 3.820402058134707e-10,
+        "relative_l2": 8.644582490017839e-08,
+        "cosine": 0.9999999999999987
+      },
+      "second": {
+        "max_absolute": 4.3655745685100555e-11,
+        "rms": 1.3390443886697005e-12,
+        "relative_l2": 1.6074074589544043e-07,
+        "cosine": 0.9999999999999977
+      }
+    },
+    "original_objective_improved": false,
+    "deployed_voice_changed": false,
+    "train_only_learning_rate_probes": [
+      {
+        "learning_rate": 5e-05,
+        "total": 2.2040646076202393,
+        "speaker": 2.204015016555786,
+        "improved_on_same_train_utterance": false
+      },
+      {
+        "learning_rate": 1e-05,
+        "total": 2.1784214973449707,
+        "speaker": 2.178419589996338,
+        "improved_on_same_train_utterance": true
+      },
+      {
+        "learning_rate": 5e-06,
+        "total": 2.1753523349761963,
+        "speaker": 2.175351858139038,
+        "improved_on_same_train_utterance": true
+      },
+      {
+        "learning_rate": 1e-06,
+        "total": 2.1807303428649902,
+        "speaker": 2.1807303428649902,
+        "improved_on_same_train_utterance": false
+      }
+    ],
+    "android_style_sha256": "e7e7df76a0b56f91aa03d283a95c53aac73e31798a1b11d306ecc5ee38523b07"
+  }
+}

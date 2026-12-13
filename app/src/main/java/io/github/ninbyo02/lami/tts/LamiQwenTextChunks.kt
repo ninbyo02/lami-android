@@ -122,6 +122,7 @@ internal object LamiQwenTextChunks {
         val previous = text.codePointBefore(boundary)
         val next = text.codePointAt(boundary)
         if (previous == 0x200D || next == 0x200D || previous == '\r'.code && next == '\n'.code) return false
+        if (JisX0213SpeechText.joinsSpacingMark(previous, next)) return false
         if (next in 0xFE00..0xFE0F || next in 0xE0100..0xE01EF || next in 0x1F3FB..0x1F3FF) return false
         if (Character.getType(next) in setOf(Character.NON_SPACING_MARK.toInt(),
                 Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())) return false

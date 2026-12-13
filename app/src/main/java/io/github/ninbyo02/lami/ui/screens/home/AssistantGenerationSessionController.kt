@@ -1,5 +1,10 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
+
 /**
  * Single owner for generation-session state transitions.
  *
@@ -9,12 +14,18 @@ package io.github.ninbyo02.lami.ui.screens.home
 internal class AssistantGenerationSessionController {
     var session: AssistantGenerationSession? = null
         private set
+    var inferenceProgress by mutableStateOf<LiveInferenceProgress?>(null)
+        private set
 
     fun start(requestId: Long, chatId: Int): AssistantGenerationSession {
         val next = AssistantGenerationSession(requestId = requestId, chatId = chatId)
+        inferenceProgress = null
         session = next
         return next
     }
+
+    fun beginInferenceMeasurement(startedAtMs: Long): LiveInferenceProgress =
+        LiveInferenceProgress(startedAtMs).also { inferenceProgress = it }
 
     fun claimMessage(messageId: Int): AssistantGenerationSession? =
         session?.claimMessage(messageId)?.also { session = it }

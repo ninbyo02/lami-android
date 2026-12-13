@@ -1,10 +1,8 @@
 package io.github.ninbyo02.lami.tts
 
-import java.text.Normalizer
-
 /** Retain pronunciation marks and supplementary letters while removing speech decorations. */
 internal fun prepareSpeechUnicode(text: String): String = buildString {
-    val canonical = Normalizer.normalize(SpeechUnits.render(text), Normalizer.Form.NFC)
+    val canonical = JisX0213SpeechText.normalize(SpeechUnits.render(text))
     var index = 0
     while (index < canonical.length) {
         val point = canonical.codePointAt(index)

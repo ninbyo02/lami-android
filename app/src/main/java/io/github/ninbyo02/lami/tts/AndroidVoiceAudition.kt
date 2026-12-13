@@ -58,6 +58,10 @@ private class AndroidVoiceAuditionSession @MainThread constructor(private val co
     }
 
     override suspend fun synthesize(text: String): FloatArray = withContext(Dispatchers.IO) {
+        LamiPostalPronunciation.prepare(context.cacheDir)
+        val spoken = LamiContextualPronunciation.render(
+            LamiPostalPronunciation.renderIfPrepared(JisX0213SpeechText.normalize(text, forSynthesis = true)),
+        )
         val output = File.createTempFile("voice-audition-", ".wav", context.cacheDir)
         val request = AndroidPcmSynthesis(output.name)
         var synthesized = false
@@ -68,7 +72,7 @@ private class AndroidVoiceAuditionSession @MainThread constructor(private val co
                 prepareVoice()
                 // File synthesis supplies PCM callbacks without playing through the system TTS service.
                 check(engine.setOnUtteranceProgressListener(request) == TextToSpeech.SUCCESS &&
-                    engine.synthesizeToFile(text, Bundle(), output, output.name) == TextToSpeech.SUCCESS) {
+                    engine.synthesizeToFile(spoken, Bundle(), output, output.name) == TextToSpeech.SUCCESS) {
                     "Android TTS の音声合成を開始できませんでした"
                 }
             }

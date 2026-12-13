@@ -41,6 +41,17 @@ class AssistantSpeechIntegrityTest {
             "前の説明。中間の説明。最後の説明。")
     }
 
+    @Test(timeout = 10_000) fun replaySummarizesLargeHtmlBeforeNormalizingTheSpokenText() {
+        val embeddedImage = "A".repeat(600_000)
+        val html = "<!doctype html>\n<img src=\"data:image/png;base64,$embeddedImage\">"
+
+        for (fence in listOf("```", "````", "~~~")) {
+            val reply = "保存しました。\n\n${fence}html\n$html\n$fence\n\n次に進みます。"
+            assertEquals("保存しました。\n\n詳細なコード例があります\n\n次に進みます。", sanitizeAssistantTextForTts(reply, preserveLayout = true))
+        }
+        assertEquals("詳細なコード例があります", sanitizeAssistantTextForTts(html))
+    }
+
     @Test fun longerFencesDoNotCloseOnAnEmbeddedShorterFence() {
         verify("前の文。\n````markdown\n```\n読まない内容。\n```\n````\n最後の文。", "前の文。最後の文。")
         verify("前の文。\n~~~\n```\n読まない内容。\n~~~\n最後の文。", "前の文。最後の文。")

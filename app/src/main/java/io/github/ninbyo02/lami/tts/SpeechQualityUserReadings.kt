@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.tts
 
 import androidx.annotation.Keep
+import java.text.Normalizer
+import java.util.Locale
 
 @Keep
 internal data class SpeechQualityUserCase(val label: String, val source: String, val prefix: String, val suffix: String,
@@ -34,10 +36,31 @@ internal data class SpeechQualityUserCheck(
 
 /** Derives disposable inspection targets from the authoritative manual dictionary. */
 internal object SpeechQualityUserReadings {
-    private const val REVISION = 2
+    private const val REVISION = 3
     const val REPEATS = 2
     const val MAX_CANDIDATES = 36
     private val kanaOnly = Regex("[ぁ-ゖァ-ヶー]+")
+    private val englishTerm = Regex("[a-z]+(?:[ -][a-z]+)*")
+    private val englishSuggestions = mapOf(
+        "nature remo" to listOf("ねいちゃーりも"),
+        "github" to listOf("ぎっとはぶ"),
+        "firefox" to listOf("ふぁいあふぉっくす", "ふぁいやーふぉっくす"),
+        "software" to listOf("そふとうぇあ"), "download" to listOf("だうんろーど"),
+        "voiceover" to listOf("ぼいすおーばー"),
+        "nas" to listOf("なす"), "ram" to listOf("らむ"), "rom" to listOf("ろむ"),
+        "nasa" to listOf("なさ"), "jpeg" to listOf("じぇいぺぐ"), "pin" to listOf("ぴん"),
+        "png" to listOf("ぴんぐ", "ぴーえぬじー"),
+    )
+
+    fun suggestions(word: String): List<String> {
+        if (word.length !in 1..24) return emptyList()
+        val term = Normalizer.normalize(word, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        if (!englishTerm.matches(term)) return emptyList()
+        englishSuggestions[term]?.let { return it }
+        val reading = JapaneseCodeSpeechText.knownWordReading(term) ?: LamiJapaneseLoanwords.render(term)
+        val kana = SpeechQualityReading.hiragana(reading.replace(" ", ""))
+        return if (kanaOnly.matches(kana)) listOf(kana) else emptyList()
+    }
 
     fun validTuning(reading: String, tuning: SpeechQualityProfile): Boolean =
         tuning.cpu && tuning.steps in listOf(5, 7, 9) && tuning.actualSpeed in .97f..1.03f &&
@@ -53,7 +76,7 @@ internal object SpeechQualityUserReadings {
         val rules = state.rules.filter { it.active && it.origin == "user" && it.fingerprint == state.fingerprint }
             .sortedByDescending { it.createdAt }
         // Tuning is assessed against the saved reading, independently of prior adjustments.
-        val snapshot = SpeechQualitySnapshot(state.fingerprint, rules.map { it.copy(tuning = null) })
+        val snapshot = SpeechQualitySnapshot(state.fingerprint, rules.map { it.copy(tuning = null) }, forValidation = true)
         return rules.map { rule ->
             val word = rule.aliases.firstOrNull() ?: rule.source
             val subject = word.endsWith("が") && JapaneseMorphology.tokenize(word).lastOrNull()?.partOfSpeechLevel1 == "助詞"
@@ -63,9 +86,9 @@ internal object SpeechQualityUserReadings {
                 Triple("例文2", "", "についておはなしします。"),
                 if (word.lastOrNull() in listOf('が', 'を', 'は', 'に', 'へ', 'と', 'で', 'も'))
                     Triple("前後付き", "「", "」といいます。") else Triple("助詞付き", "", "がきになります。"))
-            val cases = if (SpeechQualityReading.canonical(rule.profile.nativeText).isEmpty()) emptyList() else templates.mapNotNull { (label, prefix, suffix) ->
+            val cases = if (rule.scopeSources != null || SpeechQualityReading.canonical(rule.profile.nativeText).isEmpty()) emptyList() else templates.mapNotNull { (label, prefix, suffix) ->
                 // Preserve the existing standalone scope of numeric/one-character corrections.
-                if (label != "単語" && (word.length == 1 || word.any(Char::isDigit))) return@mapNotNull null
+                if (label != "単語" && SpeechQualityWordBoundary.standalone(word, rule.reviewConfirmed)) return@mapNotNull null
                 val text = prefix + word + suffix
                 val pieces = LamiSupertonicJapaneseText.split(SpeechTextBuilder.build(text))
                     .filter { it.isNotBlank() && !ChatReplyPacing.isComma(it) }
@@ -79,14 +102,16 @@ internal object SpeechQualityUserReadings {
                     return@mapNotNull null
                 case
             }
-            val observed = if (word.length > 1 && word.none(Char::isDigit)) {
+            val observed = if (rule.scopeSources != null || !SpeechQualityWordBoundary.standalone(word, rule.reviewConfirmed)) {
                 val previous = state.userChecks.firstOrNull { it.ruleId == rule.id && it.reading == rule.profile.nativeText }
                     ?.cases.orEmpty().filter { it.label.startsWith("実際の発話") }.mapNotNull { observedCase(it.source, rule, snapshot) }
-                val recordings = state.tasks.filter { it.confirmed && it.captureId != null &&
+                val recordings = (state.tasks + state.evidence.map { it.task }).filter { it.confirmed && it.captureId != null &&
                     it.evidenceFingerprint == state.fingerprint && it.source.contains(word) }.sortedByDescending { it.createdAt }
                     .mapNotNull { recorded -> observedCase(recorded.source, rule, snapshot) }
-                (previous + recordings).distinctBy { it.source }.take(2)
-                    .mapIndexed { index, case -> case.copy(label = "実際の発話${index + 1}") }
+                val selected = if (rule.scopeSources != null) rule.scopeSources.mapNotNull { observedCase(it, rule, snapshot) }
+                    .takeIf { it.size == rule.scopeSources.size }.orEmpty()
+                else (previous + recordings).distinctBy { it.source }.take(2)
+                selected.mapIndexed { index, case -> case.copy(label = "実際の発話${index + 1}") }
             } else emptyList()
             val allCases = cases + observed
             val signature = speechQualityHash(listOf(REVISION, state.fingerprint, rule.id, word, rule.profile.nativeText,
@@ -103,7 +128,7 @@ internal object SpeechQualityUserReadings {
         val text = pieces.single()
         val native = LamiSupertonicJapaneseText.nativeInput(text)
         val decision = snapshot.decision(text, native) ?: return null
-        if (decision.ids.toSet() != setOf(rule.id) || decision.nativeText.length > 80) return null
+        if (rule.id !in decision.ids || decision.nativeText.length > 80) return null
         val reading = rule.profile.nativeText; val at = decision.nativeText.indexOf(reading)
         if (at < 0 || decision.nativeText.indexOf(reading, at + reading.length) >= 0) return null
         val prefix = decision.nativeText.substring(0, at); val suffix = decision.nativeText.substring(at + reading.length)
@@ -144,6 +169,12 @@ internal object SpeechQualityUserReadings {
             "pitch_jump" in issues || "pitch" in issues -> varied + base + speeds
             else -> base + varied + speeds
         }
-        return ordered.filter { validTuning(reading, it) && it.key != profile(rule).key }.distinctBy { it.key }.take(MAX_CANDIDATES)
+        val word = rule.aliases.firstOrNull() ?: rule.source
+        val english = Normalizer.normalize(word, Normalizer.Form.NFKC).any { it in 'A'..'Z' || it in 'a'..'z' }
+        val englishProfiles = if (english) listOf(kata, hira).flatMap { text ->
+            listOf(5, 7).map { SpeechQualityProfile(text, it) }
+        } else emptyList()
+        return (englishProfiles + ordered).filter { validTuning(reading, it) && it.key != profile(rule).key }
+            .distinctBy { it.key }.take(MAX_CANDIDATES)
     }
 }

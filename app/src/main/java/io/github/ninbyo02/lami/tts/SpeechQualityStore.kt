@@ -32,7 +32,29 @@ internal class SpeechQualityStore(val directory: File) {
             check(state.tasks.all { it.id.matches(Regex("[a-f0-9]{64}")) && it.source.length <= 256 &&
                 it.nativeText.length <= 256 && (it.pcm == null || it.pcm == "${it.id}.pcm") && it.steps in 5..10 })
             check(state.rules.all { it.source.length in 1..80 && it.profile.nativeText.length in 1..96 &&
+                (it.scopeSources == null || it.scopeSources.size in 1..6 && it.scopeSources.all { source -> source.length in 1..256 }) &&
                 it.profile.steps in listOf(5, 7) && it.origin in listOf("auto", "user") && it.aliases.size <= 8 && it.nativeAliases.size <= 8 })
+            for (index in state.rules.indices) {
+                val rule = state.rules[index]
+                if (rule.reviewConfirmed && !rule.pendingProof && (rule.proofSources.isNullOrEmpty() ||
+                    rule.proofSources.size > 6 || rule.proofSources.any { !it.matches(Regex("[a-f0-9]{64}")) }))
+                    state.rules[index] = rule.copy(pendingProof = true, proofSources = null)
+                if (rule.transfer != null && !SpeechQualityTransfers.valid(rule.transfer)) {
+                    state.rules[index] = rule.copy(transfer = null)
+                    state.tasks.removeAll { it.transferRuleId == rule.id }
+                    state.lastError = "別文への補正の検証情報をリセットしました。元の補正は保持しています。"
+                }
+            }
+            if (state.evidence.size > SpeechQualityEvidencePolicy.MAX_ITEMS || state.evidence.any { item ->
+                item.id != item.task.id || !item.id.matches(Regex("[a-f0-9]{64}")) ||
+                    item.task.source.length > 256 || item.task.originalSource?.length?.let { it > 512 } == true ||
+                    item.task.originalContext?.length?.let { it > 512 } == true ||
+                    item.task.pcm?.let { it != "${item.id}.pcm" } == true || item.reason !in SpeechQualityEvidencePolicy.reasons
+            }) {
+                state.evidence.clear(); state.tasks.removeAll { it.evidenceId != null }
+                state.lastError = "保留の再検査情報をリセットしました。保存した読みは保持しています。"
+            }
+            if (!state.study.valid()) state.study = SpeechQualityStudy(fingerprint = state.fingerprint)
             val validUserChecks = runCatching { state.userChecks.size <= SpeechQualityPolicy.MAX_RULES && state.userChecks.all {
                 it.word.length in 1..24 && it.reading.length in 1..64 && it.cases.size <= 6 &&
                     it.status in listOf("pending", "checking", "verified", "improved", "deferred") &&
@@ -61,6 +83,15 @@ internal class SpeechQualityStore(val directory: File) {
 
     fun read(): SpeechQualityState = locked { readLocked() }
 
+    fun writeStudyReport(): File {
+        val file = AtomicFile(directory.resolve("measurement-summary.json"))
+        val bytes = read().study.report().toString(2).toByteArray()
+        val output = file.startWrite()
+        try { output.write(bytes); file.finishWrite(output) }
+        catch (failure: Throwable) { file.failWrite(output); throw failure }
+        return file.baseFile
+    }
+
     fun record(capture: SpeechQualityCapture) {
         for (part in capture.selected()) {
             val key = speechQualityHash(capture.snapshot.fingerprint + part.context)
@@ -69,13 +100,15 @@ internal class SpeechQualityStore(val directory: File) {
                 part.steps, part.cpu, if (manual) "manual" else null, "$key.pcm", part.context,
                 System.currentTimeMillis(), part.ruleId, captureId = capture.id,
                 evidenceFingerprint = capture.snapshot.fingerprint, speechSpeed = part.speechSpeed, voiceSeed = part.voiceSeed,
-                appliedRuleIds = part.ruleIds), part.pcm)
+                appliedRuleIds = part.ruleIds, sampleKind = if (SpeechQualityRuntime.testRuntime()) "test_playback" else "live_playback",
+                comparisonProfile = part.comparisonProfile, generalizedRuleIds = part.generalizedRuleIds, originalContext = part.originalContext), part.pcm)
         }
     }
 
     fun recordPart(task: SpeechQualityTask, pcm: ChatReplyPcm?) {
         val samples = pcm?.takeIf { it.size <= SpeechQualityPolicy.MAX_CLIP_FRAMES }?.qualitySamples()
-        val prepared = task.copy(expected = if (task.expected == "manual")
+        val prepared = task.copy(originalSource = task.originalSource ?: SpeechQualityOrigins.source(task.originalContext, task.source),
+            originalContext = task.originalContext?.takeIf { it.length <= 512 }, expected = if (task.expected == "manual")
             SpeechQualityReading.reading(task.nativeText, strict = false) else task.expected,
             clipped = samples?.let { SpeechQualityWave.inspect(it, pitch = false).clipped > 0 } == true)
         enqueue(prepared, samples)
@@ -109,7 +142,10 @@ internal class SpeechQualityStore(val directory: File) {
         rollbackUserTuning(state, task, immediate = true)
         val index = state.rules.indexOfFirst { it.id == task.appliedRule && it.origin == "auto" && it.active }
         if (index >= 0) {
-            state.rules[index] = state.rules[index].copy(active = false)
+            val old = state.rules[index]
+            state.rules[index] = if (old.id in task.generalizedRuleIds.orEmpty() && old.transfer != null)
+                old.copy(transfer = old.transfer.copy(status = "deferred", detail = "実再生の音割れを確認したため、別文への適用を戻しました。"))
+            else old.copy(active = false)
             state.rollbacks++
             event(state, "rollback", task.source, "再生済みの音声に飽和を確認したため補正を戻しました。")
         }
@@ -135,12 +171,24 @@ internal class SpeechQualityStore(val directory: File) {
         while (state.events.size > 64) state.events.removeAt(state.events.lastIndex)
     }
 
-    fun adoptFingerprint(fingerprint: String): SpeechQualityState = update { state ->
+    fun adoptFingerprint(fingerprint: String): SpeechQualityState = update { state -> adoptFingerprint(state, fingerprint) }
+
+    fun adoptGeneration(signature: String, compatibleLegacy: String? = null, evaluator: String? = null): String = update { state ->
+        val epoch = if (state.fingerprint.isNotBlank() && (state.generationSignature == signature ||
+            state.generationSignature.isBlank() && state.fingerprint == compatibleLegacy)) state.fingerprint else signature
+        adoptFingerprint(state, epoch)
+        state.generationSignature = signature
+        if (evaluator != null) state.evaluationSignature = evaluator
+        epoch
+    }
+
+    private fun adoptFingerprint(state: SpeechQualityState, fingerprint: String): SpeechQualityState {
         if (state.fingerprint != fingerprint) {
             val previous = state.fingerprint
             state.fingerprint = fingerprint; state.seen.clear(); state.cursor = 0
-            state.tasks.removeAll { it.userRuleId != null }
+            state.tasks.removeAll { it.userRuleId != null || it.transferRuleId != null }
             state.userChecks.clear()
+            state.study = state.study.forModel(fingerprint)
             for (index in state.tasks.indices) {
                 val task = state.tasks[index]
                 state.tasks[index] = task.copy(fingerprint = fingerprint,
@@ -153,38 +201,114 @@ internal class SpeechQualityStore(val directory: File) {
                 val raw = rule.aliases.firstOrNull() ?: rule.source
                 val pieces = LamiSupertonicJapaneseText.split(raw).filter { it.isNotBlank() && !ChatReplyPacing.isComma(it) }
                 if (pieces.size != 1) {
-                    state.rules[index] = rule.copy(fingerprint = fingerprint, tuning = null, tuningFailures = 0)
+                    state.rules[index] = rule.copy(fingerprint = fingerprint, tuning = null, tuningFailures = 0, pendingProof = rule.reviewConfirmed)
                     continue
                 }
                 val source = pieces.single()
                 val native = LamiSupertonicJapaneseText.nativeInput(source)
                 val aliases = listOf(raw, LamiSupertonicJapaneseText.normalize(raw), source).distinct()
                 state.rules[index] = rule.copy(fingerprint = fingerprint, source = source, baselineNative = native,
-                    aliases = aliases, nativeAliases = nativeAliases(aliases, native), tuning = null, tuningFailures = 0)
+                    aliases = aliases, nativeAliases = nativeAliases(aliases, native), tuning = null, tuningFailures = 0, pendingProof = rule.reviewConfirmed)
             }
         }
         prune(state)
-        state
+        return state
     }
 
-    fun addUserReading(word: String, kana: String) = update { state ->
+    fun addUserReading(word: String, kana: String) = update { state -> addReading(state, word, kana) }
+
+    fun confirmReview(id: String, evidenceId: String, kana: String) = update { state ->
+        require(SpeechQualityEvidencePolicy.kana(kana)) { "読みをかなで入力してください。" }
+        val review = SpeechQualityEvidencePolicy.reviewFromEvidence(state, id, evidenceId)
+            ?: error("確認対象の保存期限が切れました。画面を開き直してください。")
+        val expected = SpeechQualityReading.canonical(kana)
+        restrictConflictingAutomaticReadings(state, review.word, expected, review.scopeSource)
+        val generalize = SpeechQualityReadingScope.canGeneralize(review.word, kana,
+            state.rules.filter { it.fingerprint == state.fingerprint })
+        val knownContexts = (listOf(review.scopeSource) + state.rules.filter { it.active && it.origin == "user" &&
+            it.aliases.firstOrNull() == review.word && SpeechQualityReading.canonical(it.profile.nativeText) == expected }
+            .flatMap { state.automaticReadingContexts[it.id].orEmpty() }).distinct()
+            .take(SpeechQualityReadingScope.MAX_CONFIRMED_CONTEXTS)
+        val rule = addReading(state, review.word, kana,
+            scopeSources = if (generalize) null else listOf(review.scopeSource), pendingProof = true)
+        state.automaticReadingContexts[rule] = if (generalize) knownContexts else listOf(review.scopeSource)
+        trimReadingContexts(state)
+        val index = state.evidence.indexOfFirst { it.id == evidenceId }
+        if (index >= 0 && state.evidence[index].outcome != "uncertain")
+            state.evidence[index] = state.evidence[index].copy(outcome = "uncertain", reason = "expected_unknown")
+        state.reviewSnoozed[id] = System.currentTimeMillis() + SpeechQualityEvidencePolicy.SNOOZE_MS
+        rule
+    }
+
+    /** A new conflicting reading narrows earlier automatic defaults to the contexts actually
+     * confirmed by the user. Previously explicit dictionary choices remain authoritative. */
+    private fun restrictConflictingAutomaticReadings(state: SpeechQualityState, word: String, reading: String, source: String) {
+        val changed = mutableSetOf<String>()
+        for (index in state.rules.indices) {
+            val old = state.rules[index]
+            if (!old.active || old.origin != "user" || old.fingerprint != state.fingerprint ||
+                old.aliases.firstOrNull() != word || old.id !in state.automaticReadingContexts ||
+                SpeechQualityReading.canonical(old.profile.nativeText) == reading) continue
+            val contexts = state.automaticReadingContexts[old.id].orEmpty().filter { it != source }
+            if (old.scopeSources == contexts && contexts.isNotEmpty()) continue
+            changed += old.id
+            state.rules[index] = if (contexts.isEmpty()) old.copy(active = false)
+                else old.copy(scopeSources = contexts, pendingProof = true, proofSources = null, tuning = null)
+            if (contexts.isEmpty()) state.automaticReadingContexts.remove(old.id)
+            else state.automaticReadingContexts[old.id] = contexts
+        }
+        if (changed.isNotEmpty()) {
+            state.userChecks.removeAll { it.ruleId in changed }
+            state.tasks.removeAll { it.userRuleId in changed }
+            // Derived phrase rules must not retain a formerly global reading after its scope changed.
+            for (index in state.rules.indices) {
+                val rule = state.rules[index]
+                if (rule.origin == "auto" && rule.teacherIds.orEmpty().any(changed::contains))
+                    state.rules[index] = rule.copy(active = false)
+            }
+        }
+    }
+
+    private fun trimReadingContexts(state: SpeechQualityState) {
+        val active = state.rules.filter { it.active && it.origin == "user" }.map { it.id }.toSet()
+        state.automaticReadingContexts.keys.retainAll(active)
+    }
+
+    fun postponeReview(id: String) = update { state ->
+        require(id.matches(Regex("[a-f0-9]{64}")))
+        state.reviewSnoozed[id] = System.currentTimeMillis() + SpeechQualityEvidencePolicy.SNOOZE_MS
+        trimEvidence(state)
+    }
+
+    fun previewReading(fingerprint: String, word: String, kana: String): SpeechQualitySnapshot {
+        val id = speechQualityHash(listOf("preview", fingerprint, word, kana).joinToString("\u0000"))
+        return SpeechQualitySnapshot(fingerprint, listOf(prepareUserReading(fingerprint, word, kana, id)))
+    }
+
+    private fun prepareUserReading(fingerprint: String, word: String, kana: String, id: String): SpeechQualityRule {
         require(word.length in 1..24 && word.none { it in "`<>/\\" })
         require(kana.length in 1..64 && kana.all { it in 'ぁ'..'ゖ' || it in 'ァ'..'ヶ' || it == 'ー' })
-        check(state.fingerprint.isNotBlank())
+        check(fingerprint.isNotBlank())
         val pieces = LamiSupertonicJapaneseText.split(word).filter { it.isNotBlank() && !ChatReplyPacing.isComma(it) }
         require(pieces.size == 1)
         val source = pieces.single(); val native = LamiSupertonicJapaneseText.nativeInput(source)
         val aliases = listOf(word, LamiSupertonicJapaneseText.normalize(word), source).distinct()
-        val previous = state.rules.filter { it.origin == "user" && it.active && it.aliases.firstOrNull() == word }
+        return SpeechQualityRule(id, fingerprint, source, native, SpeechQualityProfile(kana, 7),
+            "user", System.currentTimeMillis(), aliases, nativeAliases(aliases, native))
+    }
+
+    private fun addReading(state: SpeechQualityState, word: String, kana: String,
+        scopeSources: List<String>? = null, pendingProof: Boolean = false): String {
+        val id = speechQualityHash(state.fingerprint + word + kana + System.nanoTime())
+        val rule = prepareUserReading(state.fingerprint, word, kana, id)
+        val previous = state.rules.filter { it.origin == "user" && it.active && it.aliases.firstOrNull() == word && (scopeSources == null || it.scopeSources == scopeSources) }
         for (old in previous) state.rules[state.rules.indexOf(old)] = old.copy(active = false)
         state.userChecks.removeAll { check -> previous.any { it.id == check.ruleId } }
         state.tasks.removeAll { task -> previous.any { it.id == task.userRuleId } }
         check(makeRoomForRule(state)) { "補正は最大128件です。不要な補正を戻してください。" }
-        val id = speechQualityHash(state.fingerprint + word + kana + System.nanoTime())
-        state.rules += SpeechQualityRule(id, state.fingerprint, source, native, SpeechQualityProfile(kana, 7),
-            "user", System.currentTimeMillis(), aliases, nativeAliases(aliases, native))
+        state.rules += rule.copy(pendingProof = pendingProof, scopeSources = scopeSources, reviewConfirmed = pendingProof)
         event(state, "user", word, "指定した読みを保存しました。")
-        id
+        return id
     }
 
     fun requestUserAudit(force: Boolean = false, requestId: String = java.util.UUID.randomUUID().toString()) = update {
@@ -195,6 +319,43 @@ internal class SpeechQualityStore(val directory: File) {
         (state.userAuditRequestId != state.lastUserAuditRequest || state.userChecks.any { it.pending } ||
             state.rules.any { rule -> rule.active && rule.origin == "user" && rule.fingerprint == state.fingerprint &&
                 state.userChecks.none { it.ruleId == rule.id } }) }
+
+    fun hasPendingTransfers(): Boolean = read().let { state -> state.enabled && state.rules.any {
+        it.active && it.fingerprint == state.fingerprint && it.transfer?.pending == true } }
+
+    private fun transferTaskId(rule: SpeechQualityRule): String = speechQualityHash(
+        "transfer-v1:${rule.fingerprint}:${rule.id}:${rule.transfer?.word}:${rule.transfer?.profile?.key}:${rule.transfer?.cases}")
+
+    fun syncTransfers() = update { state ->
+        state.tasks.removeAll { task -> task.transferRuleId != null && state.rules.none {
+            it.id == task.transferRuleId && it.active && it.fingerprint == state.fingerprint && it.transfer?.pending == true && transferTaskId(it) == task.id } }
+        for (rule in state.rules.filter { it.active && it.fingerprint == state.fingerprint && it.transfer?.pending == true }.take(8)) {
+            if (state.tasks.size >= SpeechQualityPolicy.MAX_TASKS) break
+            if (state.tasks.any { it.transferRuleId == rule.id }) continue
+            val transfer = rule.transfer!!
+            state.tasks += SpeechQualityTask(transferTaskId(rule), state.fingerprint, rule.source, transfer.profile.nativeText,
+                transfer.profile.steps, true, transfer.reading, null, "transfer:${rule.id}", System.currentTimeMillis(), transferRuleId = rule.id)
+        }
+    }
+
+    fun finishTransfer(task: SpeechQualityTask, next: SpeechQualityTransfer) = update { state ->
+        val current = state.tasks.firstOrNull { it.id == task.id && it.owner == task.owner } ?: return@update
+        val index = state.rules.indexOfFirst { it.id == task.transferRuleId && it.active && it.fingerprint == state.fingerprint }
+        if (index < 0 || task.fingerprint != state.fingerprint || !state.enabled) return@update
+        val old = state.rules[index]
+        if (transferTaskId(old) != task.id || old.transfer?.pending != true) return@update
+        require(SpeechQualityTransfers.valid(next))
+        require(next.word == old.transfer.word && next.reading == old.transfer.reading && next.nativeWord == old.transfer.nativeWord &&
+            next.profile == old.transfer.profile && next.cases == old.transfer.cases)
+        if (next.status == "verified") require(SpeechQualityTransfers.complete(next))
+        state.rules[index] = old.copy(transfer = next)
+        state.tasks.remove(current)
+        if (next.pending) state.tasks += current.copy(owner = "", leaseUntil = 0)
+        else {
+            if (next.status == "verified") state.improved++ else state.deferred++
+            event(state, "transfer-${next.status}", next.word, next.detail)
+        }
+    }
 
     /** Rebuild targets, retaining matching results; never delete manual dictionary entries or recordings. */
     fun syncUserChecks(fingerprint: String, plans: List<SpeechQualityUserCheck>) = update { state ->
@@ -254,14 +415,17 @@ internal class SpeechQualityStore(val directory: File) {
         if (status == "improved") {
             require(tuning != null && SpeechQualityUserReadings.validTuning(rule.profile.nativeText, tuning))
         }
-        if (status == "verified" || status == "improved") require(progress != null &&
+        if (status == "verified" || status == "improved") require((rule.scopeSources == null ||
+            rule.scopeSources.all { source -> state.userChecks[index].cases.any { it.source == source } }) && progress != null &&
             completeUserProof(state.userChecks[index], progress, if (status == "improved") tuning else null)) {
             "すべての条件で繰り返し確認した検査記録が必要です。"
         }
         if (status == "improved") {
-            state.rules[ruleIndex] = rule.copy(tuning = tuning, tuningFailures = 0)
+            state.rules[ruleIndex] = rule.copy(tuning = tuning, tuningFailures = 0, pendingProof = false)
             state.improved++
         }
+        if (status == "verified" || status == "improved") state.rules[ruleIndex] = state.rules[ruleIndex].copy(pendingProof = false,
+            proofSources = if (rule.reviewConfirmed) state.userChecks[index].cases.map { SpeechQualityTransfers.contextKey(it.source) }.distinct() else rule.proofSources)
         state.tasks.remove(current)
         state.userChecks[index] = state.userChecks[index].copy(status = status, detail = detail.take(240),
             checkedAt = System.currentTimeMillis(), progress = progress ?: state.userChecks[index].progress)
@@ -304,13 +468,15 @@ internal class SpeechQualityStore(val directory: File) {
     }
 
     private fun rollbackUserTuning(state: SpeechQualityState, task: SpeechQualityTask, immediate: Boolean) {
-        val index = state.rules.indexOfFirst { it.id == task.appliedRule && it.origin == "user" && it.active && it.tuning != null }
+        val index = state.rules.indexOfFirst { it.id == task.appliedRule && it.origin == "user" && it.active && (it.tuning != null || it.reviewConfirmed && !it.pendingProof) }
         if (index < 0) return
-        val rule = state.rules[index]; val profile = rule.tuning ?: return
+        val rule = state.rules[index]; val profile = rule.tuning ?: rule.profile
         if (task.steps != profile.steps || !task.nativeText.contains(profile.nativeText) ||
             (task.speechSpeed ?: 1f) != profile.actualSpeed || (task.voiceSeed ?: 42) != profile.actualSeed) return
         val failures = rule.tuningFailures + 1
-        state.rules[index] = rule.copy(tuning = if (immediate || failures >= 2) null else profile, tuningFailures = failures)
+        state.rules[index] = rule.copy(tuning = if (immediate || failures >= 2) null else profile, tuningFailures = failures,
+            pendingProof = rule.pendingProof || rule.reviewConfirmed && (immediate || failures >= 2),
+            proofSources = if (rule.reviewConfirmed && (immediate || failures >= 2)) null else rule.proofSources)
         if (immediate || failures >= 2) {
             state.rollbacks++
             val check = state.userChecks.indexOfFirst { it.ruleId == rule.id }
@@ -357,10 +523,64 @@ internal class SpeechQualityStore(val directory: File) {
         true
     }
 
+    private fun rememberEvidence(state: SpeechQualityState, current: SpeechQualityTask, assessed: SpeechQualityTask,
+        result: String, reason: String?) {
+        if (!SpeechQualityEvidencePolicy.retainable(current)) return
+        val id = current.evidenceId ?: current.id
+        val index = state.evidence.indexOfFirst { it.id == id }
+        val old = state.evidence.getOrNull(index)
+        if (result !in listOf("uncertain", "deferred") && old == null) return
+        val keep = result in listOf("uncertain", "deferred")
+        val original = old?.task ?: current.copy(owner = "", leaseUntil = 0, candidate = 0,
+            evidenceId = null, evidenceKey = null, assessmentKey = null, referenceKana = null)
+        val item = SpeechQualityEvidence(id, original.copy(pcm = if (keep) current.pcm else null),
+            reason?.takeIf { it in SpeechQualityEvidencePolicy.reasons } ?: old?.reason ?: "manual_uncertain",
+            System.currentTimeMillis(), assessed.assessmentKey ?: SpeechQualityEvidencePolicy.key(state, original),
+            outcome = if (keep) "uncertain" else result, rechecks = (old?.rechecks ?: 0) + if (current.evidenceId != null) 1 else 0,
+            assessmentKind = if (current.pcm != null) "recorded_pcm" else if (assessed.referenceKana != null || assessed.expected != null) "regenerated" else "text_only",
+            evaluatedFingerprint = assessed.fingerprint,
+            evaluatedProfile = if (current.pcm == null && (assessed.referenceKana != null || assessed.expected != null))
+                SpeechQualityProfile(assessed.nativeText, assessed.steps, true, assessed.speechSpeed, assessed.voiceSeed) else null)
+        if (index >= 0) state.evidence[index] = item else state.evidence += item
+        trimEvidence(state)
+    }
+
+    private fun trimEvidence(state: SpeechQualityState, now: Long = System.currentTimeMillis()) {
+        val leased = state.tasks.filter { it.evidenceId != null && it.leaseUntil > now }.map { it.evidenceId }.toSet()
+        state.evidence.removeAll { it.id !in leased && now - it.task.createdAt > SpeechQualityEvidencePolicy.TEXT_RETENTION_MS }
+        val excess = state.evidence.groupBy { it.task.source }.values.flatMap { items ->
+            items.sortedByDescending { it.task.createdAt }.drop(SpeechQualityEvidencePolicy.MAX_PER_SOURCE)
+        }.map { it.id }.filter { it !in leased }.toSet()
+        state.evidence.removeAll { it.id in excess }
+        while (state.evidence.size > SpeechQualityEvidencePolicy.MAX_ITEMS) {
+            val old = state.evidence.filter { it.id !in leased }.minByOrNull { it.task.createdAt } ?: break
+            state.evidence.remove(old)
+        }
+        state.reviewSnoozed.entries.removeAll { it.value <= now }
+        while (state.reviewSnoozed.size > 128) state.reviewSnoozed.remove(state.reviewSnoozed.minBy { it.value }.key)
+        val ids = state.evidence.map { it.id }.toSet()
+        state.tasks.removeAll { it.evidenceId != null && it.evidenceId !in ids && it.leaseUntil <= now }
+    }
+
+    fun syncEvidence() = update { state ->
+        if (!state.enabled) return@update
+        prune(state)
+        for (item in state.evidence.filter { it.outcome == "uncertain" }) {
+            if (state.tasks.size >= SpeechQualityPolicy.MAX_TASKS) break
+            if (state.tasks.any { it.id == item.id }) continue
+            val key = SpeechQualityEvidencePolicy.key(state, item.task)
+            if (key == item.evaluationKey) continue
+            state.tasks += item.task.copy(fingerprint = state.fingerprint, sampleKind = "evidence_recheck",
+                evidenceId = item.id, evidenceKey = key, owner = "", leaseUntil = 0, candidate = 0)
+        }
+    }
+
     /** Expiring/evicting PCM never discards its pending text or marks it inspected. */
     fun prune(state: SpeechQualityState, now: Long = System.currentTimeMillis()) {
         while (state.seen.size > 512) state.seen.remove(state.seen.minBy { it.value }.key)
-        val retained = state.tasks.mapNotNull { it.pcm }.toSet()
+        trimEvidence(state, now)
+        trimReadingContexts(state)
+        val retained = (state.tasks.mapNotNull { it.pcm } + state.evidence.mapNotNull { it.task.pcm }).toSet()
         for (name in retained) {
             val file = audioDirectory.resolve(name)
             if (!file.exists() && File(file.path + ".bak").exists()) runCatching { AtomicFile(file).openRead().close() }
@@ -369,16 +589,25 @@ internal class SpeechQualityStore(val directory: File) {
             it.name.endsWith(".pcm.new") || it.name.endsWith(".pcm.bak") || it.extension == "pcm" && it.name !in retained
         }.forEach(File::delete)
         var bytes = audioDirectory.listFiles().orEmpty().sumOf(File::length)
-        for (index in state.tasks.indices) {
-            val task = state.tasks[index]
-            if (task.pcm == null || task.leaseUntil > now) continue
-            val file = audioDirectory.resolve(task.pcm)
+        val recordings = (state.tasks + state.evidence.map { it.task }).distinctBy { it.id }.sortedBy { it.createdAt }
+        for (task in recordings) {
+            val name = task.pcm ?: continue
+            if (state.tasks.any { it.id == task.id && it.leaseUntil > now }) continue
+            val file = audioDirectory.resolve(name)
             val expired = now - task.createdAt > SpeechQualityPolicy.RETENTION_MS
             if (!expired && bytes <= SpeechQualityPolicy.MAX_AUDIO_BYTES && file.isFile) continue
             bytes -= file.length(); file.delete()
-            state.tasks[index] = task.copy(pcm = null, audioUnavailable = if (expired) "expired" else "storage",
-                captureId = task.captureId ?: "legacy:${task.id}")
-            if (task.confirmed && task.audioUnavailable == null) state.audioUnavailable++
+            val why = if (expired) "expired" else "storage"
+            for (index in state.tasks.indices) if (state.tasks[index].id == task.id) {
+                val old = state.tasks[index]
+                state.tasks[index] = old.copy(pcm = null, audioUnavailable = why,
+                    captureId = old.captureId ?: "legacy:${old.id}")
+                if (old.evidenceId == null && old.confirmed && old.audioUnavailable == null) state.audioUnavailable++
+            }
+            for (index in state.evidence.indices) if (state.evidence[index].id == task.id) {
+                val old = state.evidence[index]
+                state.evidence[index] = old.copy(task = old.task.copy(pcm = null, audioUnavailable = why))
+            }
         }
     }
 
@@ -389,8 +618,24 @@ internal class SpeechQualityStore(val directory: File) {
         if (state.dailyCount >= dailyLimit) return@update null
         prune(state, now)
         fun eligible(task: SpeechQualityTask) = task.confirmed && task.fingerprint == state.fingerprint && task.leaseUntil <= now
-        val userIndex = state.tasks.indexOfFirst { it.userRuleId != null && eligible(it) }
-        val index = if (userIndex >= 0) userIndex else state.tasks.indexOfFirst(::eligible)
+        fun lane(task: SpeechQualityTask): Int = when {
+            task.userRuleId != null -> 0
+            task.evidenceId != null -> 2
+            task.transferRuleId != null -> 3
+            SpeechQualityMeasurement.isLive(task, state.fingerprint) -> 1
+            else -> 4
+        }
+        val lanes = listOf(0, 1, 2, 3, 1, 4)
+        val competing = state.tasks.filter(::eligible).map(::lane).distinct().size > 1
+        var index = -1
+        for (offset in lanes.indices) {
+            val slot = (state.claimCursor.coerceAtLeast(0) + offset) % lanes.size
+            val candidates = state.tasks.indices.filter { eligible(state.tasks[it]) && lane(state.tasks[it]) == lanes[slot] }
+            index = if (lanes[slot] == 0) candidates.firstOrNull { candidate ->
+                state.rules.any { it.id == state.tasks[candidate].userRuleId && it.pendingProof }
+            } ?: candidates.firstOrNull() ?: -1 else candidates.firstOrNull() ?: -1
+            if (index >= 0) { if (competing) state.claimCursor = (slot + 1) % lanes.size; break }
+        }
         if (index < 0) return@update null
         state.tasks[index].copy(owner = owner, leaseUntil = now + 120_000).also {
             state.tasks[index] = it
@@ -400,19 +645,30 @@ internal class SpeechQualityStore(val directory: File) {
         }
     }
 
-    fun finish(task: SpeechQualityTask, result: String, transcript: String, rule: SpeechQualityRule? = null) = update { state ->
+    fun finish(task: SpeechQualityTask, result: String, transcript: String, rule: SpeechQualityRule? = null,
+        observation: SpeechQualityObservation? = null, reason: String? = null) = update { state ->
         val current = state.tasks.firstOrNull { it.id == task.id && it.owner == task.owner } ?: return@update
         if (!state.enabled || state.fingerprint != task.fingerprint) return@update
+        if (task.assessmentKey != null && task.assessmentKey != SpeechQualityEvidencePolicy.key(state, current)) {
+            val index = state.tasks.indexOf(current)
+            state.tasks[index] = current.copy(owner = "", leaseUntil = 0, candidate = 0)
+            return@update
+        }
         if (result == "retry") {
             state.tasks.remove(current)
             state.tasks += current.copy(candidate = current.candidate + 1, owner = "", leaseUntil = 0)
             return@update
         }
+        if (observation != null && SpeechQualityMeasurement.isLive(current, state.fingerprint)) {
+            state.study = state.study.forModel(state.fingerprint)
+            state.study.record(observation)
+        }
         state.tasks.remove(current)
-        task.pcm?.let { audioDirectory.resolve(it).delete() }
+        rememberEvidence(state, current, task, result, reason)
+        if (state.evidence.none { it.task.pcm == task.pcm }) task.pcm?.let { audioDirectory.resolve(it).delete() }
         state.seen[speechQualityHash(task.source)] = System.currentTimeMillis()
         when (result) {
-            "verified" -> {
+            "verified" -> if (task.evidenceId == null) {
                 state.checked++
                 if (task.pcm != null) state.originalChecked++ else state.replayChecked++
             }
@@ -421,18 +677,26 @@ internal class SpeechQualityStore(val directory: File) {
                     state.rules += rule; state.improved++
                 }
             }
-            else -> state.deferred++
+            else -> if (task.evidenceId == null) state.deferred++
         }
-        if (task.appliedRule != null && result == "mismatch") {
+        if (task.evidenceId == null && task.appliedRule != null && result == "mismatch") {
             rollbackUserTuning(state, task, immediate = false)
             val index = state.rules.indexOfFirst { it.id == task.appliedRule && it.origin == "auto" && it.active }
             if (index >= 0) {
                 val old = state.rules[index]; val failures = old.failures + 1
-                state.rules[index] = old.copy(failures = failures, active = failures < 2)
-                if (failures >= 2) { state.rollbacks++; event(state, "rollback", old.source, "再検査で一致しないため、元の設定へ戻しました。") }
+                if (old.id in task.generalizedRuleIds.orEmpty() && old.transfer != null) {
+                    val transferFailures = old.transfer.failures + 1
+                    state.rules[index] = old.copy(transfer = old.transfer.copy(failures = transferFailures,
+                        status = if (transferFailures >= 2) "deferred" else old.transfer.status,
+                        detail = if (transferFailures >= 2) "再検査の不一致が続いたため、別文への適用を戻しました。" else old.transfer.detail))
+                    if (transferFailures >= 2) { state.rollbacks++; event(state, "transfer-rollback", old.transfer.word, "元の句の補正を保持し、別文への適用を戻しました。") }
+                } else {
+                    state.rules[index] = old.copy(failures = failures, active = failures < 2)
+                    if (failures >= 2) { state.rollbacks++; event(state, "rollback", old.source, "再検査で一致しないため、元の設定へ戻しました。") }
+                }
             }
         }
-        event(state, result, task.source, transcript)
+        event(state, if (task.evidenceId == null) result else "recheck-$result", task.source, transcript)
         prune(state)
     }
 
@@ -442,11 +706,16 @@ internal class SpeechQualityStore(val directory: File) {
             state.rules[index] = state.rules[index].copy(active = false)
             state.rollbacks++; event(state, "undo", state.rules[index].source, "補正を元へ戻しました。")
             state.userChecks.removeAll { it.ruleId == id }
-            state.tasks.removeAll { it.userRuleId == id }
+            state.tasks.removeAll { it.userRuleId == id || it.transferRuleId == id }
         }
     }
 
     fun clearAudio() = update { state ->
+        for (index in state.evidence.indices) {
+            val old = state.evidence[index]
+            old.task.pcm?.let { audioDirectory.resolve(it).delete() }
+            state.evidence[index] = old.copy(task = old.task.copy(pcm = null, audioUnavailable = "deleted"))
+        }
         for (index in state.tasks.indices) {
             val task = state.tasks[index]
             if (task.pcm == null) continue
@@ -458,7 +727,7 @@ internal class SpeechQualityStore(val directory: File) {
     }
 
     fun clearPending() = update { state ->
-        state.tasks.clear(); state.userChecks.removeAll { it.pending }; state.userAuditRequested = false
+        state.tasks.clear(); state.evidence.clear(); state.reviewSnoozed.clear(); state.userChecks.removeAll { it.pending }; state.userAuditRequested = false
         state.lastError = ""; prune(state)
     }
 

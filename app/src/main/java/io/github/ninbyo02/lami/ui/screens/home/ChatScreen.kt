@@ -6,10 +6,10 @@ import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
 import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
 import io.github.ninbyo02.lami.skills.calendar.isCalendarScheduleRequest
 import io.github.ninbyo02.lami.skills.calendar.isCalendarSkillRequest
+import io.github.ninbyo02.lami.skills.calendar.isCalendarReadRequest
 import io.github.ninbyo02.lami.skills.calendar.calendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
-import io.github.ninbyo02.lami.skills.web.webSearchRequest
-import io.github.ninbyo02.lami.skills.web.webSearchQueryProblem
+import io.github.ninbyo02.lami.skills.web.webSearchSubject
 import io.github.ninbyo02.lami.skills.motion.AndroidDeviceAccelerationSource
 import io.github.ninbyo02.lami.skills.motion.deviceMotionRequest
 
@@ -133,6 +133,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -166,6 +167,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
@@ -184,7 +187,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavHostController
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.geniex.GenieXClient
-import io.github.ninbyo02.lami.geniex.GenieXCompletion
 import io.github.ninbyo02.lami.geniex.GenieXReply
 import io.github.ninbyo02.lami.geniex.GenieXRoute
 import io.github.ninbyo02.lami.geniex.GenieXTurn
@@ -199,6 +201,7 @@ import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
@@ -213,10 +216,13 @@ import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
 import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
+import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.LiveConversationModelTts
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveConversationTtsPlayer
 import io.github.ninbyo02.lami.tts.LiveConversationTtsTrace
+import io.github.ninbyo02.lami.tts.LiveConversationLatency
+import io.github.ninbyo02.lami.tts.LiveLatencyPhase
 import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.supportsLiveEarlyPlayback
 import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
@@ -226,7 +232,7 @@ import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.components.InferenceTargetIcon
 import io.github.ninbyo02.lami.ui.components.LamiHeaderStatus
 import io.github.ninbyo02.lami.ui.components.LocalInferenceEngineState
-import io.github.ninbyo02.lami.ui.screens.settings.DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP
+import io.github.ninbyo02.lami.ui.components.LocalLamiAvatarPlayback
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceBackendSelection
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
 import io.github.ninbyo02.lami.ui.screens.settings.ResidentInferenceBackend
@@ -360,14 +366,35 @@ private data class LocalLiveVoiceQuestion(
     val transcript: String? = null,
     val conversationSessionId: Long? = null,
     val timing: LiveConversationTtsTrace? = null,
+    val clarification: String? = null,
+    val memoryTurn: LiveMemoryTurn? = null,
+    val searchSeed: LiveVisualSearchSeed? = null,
+    val cameraEpoch: Long? = null,
+    val server: Boolean = false,
+    val speechAddress: LiveSpeechAddress = LiveSpeechAddress.NONE,
+    val searchResult: LiveVisualSearchResult? = null,
 )
 
 private class LocalLiveConversationState {
+    val remoteControl = LiveConversationRemoteControl()
+    val memory = LiveConversationMemory(SystemClock::elapsedRealtime)
+    val latency = LiveConversationLatency(SystemClock::elapsedRealtime)
+    var latencyEnabled = false
+    val camera = LiveConversationCamera()
+    var preferredCamera = false
+    var specificationDiscussion by mutableStateOf(false)
+    var lastTiming: LiveConversationTtsTrace? = null
+    var memorySummary by mutableStateOf<String?>(null)
+    var modelKey: String? = null
     var pendingQuestion by mutableStateOf<LocalLiveVoiceQuestion?>(null)
     var sessionId by mutableStateOf<Long?>(null)
     var turn by mutableStateOf<LocalLiveVoiceQuestion?>(null)
     var answer by mutableStateOf<String?>(null)
+    var completedAddressedAnswer by mutableStateOf<LiveMemoryTurn?>(null)
     var turnError by mutableStateOf<String?>(null)
+    var lastQuestion: String? = null
+    var interruptedQuestion: String? = null
+    var interruptedAt: Long = 0
 }
 
 private data class LocalLiveConversationAudio(
@@ -395,8 +422,9 @@ private fun rememberLocalLiveConversationAudio(
     val earlyPlaybackEnabled = earlyPlayback && supportsLiveEarlyPlayback(selectedVoiceModel)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appContext = context.applicationContext
+    val startupPreload = LocalLight5GpuStartupPreload.current
     val micPreference = microphone
-    val controller = remember(appContext, sessionId, readAloud, micPreference, selectedVoiceModel, earlyPlaybackEnabled) {
+    val controller = remember(appContext, sessionId, readAloud, micPreference, selectedVoiceModel, earlyPlaybackEnabled, startupPreload) {
         if (sessionId != null && readAloud && selectedVoiceModel != null) {
             val audio = appContext.getSystemService(AudioManager::class.java)
             val allowDefaultOutput = micPreference == LiveConversationMicPreference.AUTO
@@ -411,6 +439,7 @@ private fun rememberLocalLiveConversationAudio(
                 LiveConversationModelTts(
                     appContext, selectedVoiceModel, allowDefaultOutput, preferredOutput,
                     earlyPlaybackEnabled = earlyPlaybackEnabled,
+                    startupPreload = startupPreload,
                 )
             }
         } else null
@@ -448,6 +477,9 @@ private fun rememberLiteRtModelCapabilities(modelPath: String?): LiteRtLmModelCa
 }
 private const val LOCAL_RESPONDING_PLACEHOLDER_DELAY_MS = 350L
 private const val TTS_HEADER_TALKING_GRACE_MS = 900L
+
+private class CodexHeaderFailure(val message: String)
+
 internal const val LOCAL_ASSISTANT_RESPONSE_SOURCE_ONE_SHOT = "one-shot"
 internal const val LOCAL_ASSISTANT_RESPONSE_SOURCE_OFFICIAL_FLOW = "official-flow"
 internal const val LOCAL_ASSISTANT_RESPONSE_SOURCE_OFFICIAL_BLOCKING = "official-blocking"
@@ -1081,7 +1113,7 @@ fun Home(
 ) {
 
     val uiState by viewModel.uiState.collectAsState()
-    val chats by viewModel.chats.collectAsState()
+    val chats by viewModel.chats.collectAsStateWithLifecycle()
     var effectiveChatId by rememberSaveable { mutableStateOf<Int?>(chatId) }
     val assistantMessageLifecycleCoordinator = remember(viewModel, effectiveChatId) {
         AssistantMessageLifecycleCoordinator(
@@ -1123,15 +1155,12 @@ fun Home(
         }
     }
     var prompt: String by remember { mutableStateOf("") }
-    val allChatsState = effectiveChatId?.let {
+    val messageHistory = effectiveChatId?.let {
         key(it) {
-            remember(viewModel, it) {
-                viewModel.allMessages(it).map { messages -> messages as List<Message>? }
-            }.collectAsState(initial = null)
+            remember(viewModel, it) { viewModel.observeChatHistory(it) }.collectAsStateWithLifecycle(initialValue = null).value
         }
     }
-    val allChatsOrNull = allChatsState?.value
-    val localChatHistoryReady = effectiveChatId == null || allChatsOrNull != null
+    val allChatsOrNull = messageHistory?.rows
     val localImageRunState by localImageRunCoordinator.state.collectAsState()
     var toggle by remember { mutableStateOf(false) }
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
@@ -1140,12 +1169,12 @@ fun Home(
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
     val liveConversation = remember(effectiveChatId) { LocalLiveConversationState() }
+    DisposableEffect(liveConversation) { onDispose { liveConversation.memory.clear(); liveConversation.latency.clear() } }
     var remoteControlChatOpen by remember { mutableStateOf(false) }
     var expandDialogOpen by rememberSaveable { mutableStateOf(false) }
     val selectedModel by viewModel.selectedModel.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
     val isLoadingServerModels by viewModel.isLoadingModels.collectAsState()
-    val lamiAnimationStatus by viewModel.lamiAnimationStatus.collectAsState()
     val isTtsPlaying by viewModel.isTtsPlaying.collectAsState()
     val animationEpochMs by viewModel.animationEpochMs.collectAsState()
     val latestInferenceStats by viewModel.latestInferenceStats.collectAsState()
@@ -1158,18 +1187,19 @@ fun Home(
     val remoteFocusManager = LocalFocusManager.current
     val remoteKeyboard = LocalSoftwareKeyboardController.current
     val webSearchBindings = LocalWebSearchHomeBindings.current
-    val webSearch = remember(coroutineScope, webSearchBindings) {
-        WebSearchConversation(coroutineScope, webSearchBindings?.pageReader ?: WebSearchPageClient) {
+    val webSearches = remember(coroutineScope, webSearchBindings) {
+        fun conversation() = WebSearchConversation(coroutineScope, webSearchBindings?.pageReader ?: WebSearchPageClient) {
             WebSearchSkill.load(context.applicationContext)
         }
+        HomeWebSearches(conversation(), LiveVisualSearch(conversation()), webSearchBindings)
     }
     var webSearchMode by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(assistantLifecycle, webSearch) {
+    DisposableEffect(assistantLifecycle, webSearches) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) webSearch.cancel()
+            if (event == Lifecycle.Event.ON_STOP) { webSearches.composer.cancel(); webSearches.live.clear() }
         }
         assistantLifecycle.addObserver(observer)
-        onDispose { assistantLifecycle.removeObserver(observer); webSearch.cancel() }
+        onDispose { assistantLifecycle.removeObserver(observer); webSearches.composer.cancel(); webSearches.live.clear() }
     }
     LaunchedEffect(context.applicationContext) {
         if (!BuildConfig.DEBUG) return@LaunchedEffect
@@ -1297,9 +1327,7 @@ fun Home(
             }
         }
     }
-    val savedChatLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow.collectAsState(
-        initial = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP,
-    )
+    val savedChatLamiAvatarSizeDp by viewModel.chatLamiAvatarSizeDp.collectAsState()
     val devEnableStreamingSentenceTts by settingsPreferences.devEnableStreamingSentenceTtsFlow.collectAsState(
         initial = true,
     )
@@ -1378,14 +1406,50 @@ fun Home(
     val chatTtsVoiceModelId by settingsPreferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val streamingChatVoice = chatTtsVoiceModelId.supportsNpuStreamingSpeech()
     val conversationAudio = rememberLocalLiveConversationAudio(context, settingsPreferences, liveConversation.sessionId)
+    LaunchedEffect(liveConversation, settingsPreferences) {
+        launch { settingsPreferences.liveConversationCameraFlow.collect { liveConversation.preferredCamera = it } }
+        settingsPreferences.liveConversationLatencyFlow.collect { enabled ->
+            liveConversation.latencyEnabled = enabled
+            if (!enabled) liveConversation.latency.clear()
+        }
+    }
     val latestConversationAudio by rememberUpdatedState(conversationAudio)
+    val liveCalendarReading = remember(liveConversation, calendarStore, coroutineScope, effectiveChatId, viewModel) {
+        CalendarReadingConversation(
+            coroutineScope, calendarStore,
+            CalendarMessagePorts(
+                user = { _, _, _ -> },
+                assistant = { _, _ -> },
+                recordReadHistory = { chatId, question, agenda ->
+                    viewModel.insertAssistantMessageAndReturnId(calendarReadHistoryMessage(chatId, question, agenda))
+                },
+                assistantWithSpeech = { _, text, speech ->
+                    if (liveConversation.sessionId != null) {
+                        liveConversation.answer = text
+                        val timing = liveConversation.lastTiming
+                        timing?.answerReady()
+                        val audio = latestConversationAudio
+                        val voice = audio.tts?.takeIf { audio.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+                        if (voice == null) timing?.noAudio() else {
+                            timing?.mark("final_reply_queued")
+                            runCatching { voice.speak(speech, timing) }.onFailure { timing?.noAudio() }
+                        }
+                    }
+                },
+            ),
+        ) { hasCalendarReadPermission(context.applicationContext) }
+    }
+    DisposableEffect(liveCalendarReading) { onDispose { liveCalendarReading.close() } }
     val liveConversationVision = rememberLiveConversationVision(
-        genieXClient, genieXRoute, liveConversation.sessionId,
+        genieXClient, genieXRoute, liveConversation.sessionId.takeIf { liveConversation.camera.enabled },
         prepareModel = (conversationAudio.tts as? LiveConversationModelTts)?.preparesGenieXVision == true,
     )
     val clipboardManager = LocalClipboardManager.current
-    val ttsController = remember(settingsPreferences) {
-        LamiVoiceEngineFactory.createForChat(context.applicationContext, settingsPreferences.ttsVoiceModelIdFlow)
+    val startupPreload = LocalLight5GpuStartupPreload.current
+    val ttsController = remember(settingsPreferences, startupPreload) {
+        LamiVoiceEngineFactory.createForChat(
+            context.applicationContext, settingsPreferences.ttsVoiceModelIdFlow, startupPreload = startupPreload,
+        )
     }
     val isTtsSpeaking by ttsController.isSpeaking.collectAsState()
     var keepTtsTalkingInHeader by remember(effectiveChatId) { mutableStateOf(false) }
@@ -1397,11 +1461,24 @@ fun Home(
     var selectedAudioName by rememberSaveable(effectiveChatId) { mutableStateOf<String?>(null) }
     var pendingAssistantImageInputCount by rememberSaveable { mutableStateOf<Int?>(null) }
     val savedInferenceTarget by viewModel.inferenceTarget.collectAsState()
-    val activeRemoteProvider by settingsPreferences.remoteProviderFlow.collectAsState(initial = RemoteProvider.OLLAMA)
+    val activeRemoteProfile by settingsPreferences.remoteConnectionProfileFlow.collectAsState(initial = null)
+    val activeRemoteProvider = activeRemoteProfile?.provider ?: RemoteProvider.OLLAMA
     val savedInferenceStatsDisplayMode by settingsPreferences.inferenceStatsDisplayModeFlow.collectAsState(
         initial = InferenceStatsDisplayMode.SIMPLE,
     )
     var selectedInferenceTarget by rememberSaveable { mutableStateOf(InferenceTarget.LOCAL) }
+    val localHistoryForInference = rememberLocalHistoryForInference(
+        messageHistory,
+        enabled = selectedInferenceTarget == InferenceTarget.LOCAL,
+        viewModel = viewModel,
+    )
+    val localChatHistoryReady = effectiveChatId == null || localHistoryForInference != null
+    LaunchedEffect(liveConversation, settingsPreferences, selectedInferenceTarget) {
+        settingsPreferences.remoteConnectionProfileFlow.collect { profile ->
+            liveConversation.specificationDiscussion = selectedInferenceTarget == InferenceTarget.SERVER &&
+                profile.codex.isActive(profile.provider)
+        }
+    }
     var isLocalInferenceRunning by rememberSaveable { mutableStateOf(false) }
     val genieXActiveInChat = selectedInferenceTarget == InferenceTarget.LOCAL && genieXRoute != null
     val genieXImageEnabled = genieXActiveInChat && genieXRoute.model.imageInputSupported
@@ -1421,7 +1498,8 @@ fun Home(
         null
     }
     val genericLiteRtMediaRoute = if (genericLiteRtModelPath != null && genericLiteRtCapabilities != null) {
-        LiteRtLmMediaRoute.resolve(genericLiteRtModelPath, genericLiteRtCapabilities, preferredBackendDryRunSetting)
+        LiteRtLmMediaRoute.resolve(genericLiteRtModelPath, genericLiteRtCapabilities, preferredBackendDryRunSetting,
+            allowTextOnly = liveConversation.sessionId != null)
     } else {
         null
     }
@@ -1643,7 +1721,9 @@ fun Home(
         }
     }
     val errorMessage = (uiState as? UiState.Error)?.errorMessage
-    val remoteStreamingResponseText = (uiState as? UiState.Streaming)?.partialText
+    val remoteStreamingState = uiState as? UiState.Streaming
+    val remoteStreamingResponseText = remoteStreamingState?.partialText
+    val codexStreamingSpeechText = remoteStreamingState?.codexSpeechText
     var localStreamingResponseText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var showDelayedLocalRespondingPlaceholder by remember(effectiveChatId) { mutableStateOf(false) }
     var localStopRequested by remember(effectiveChatId) { mutableStateOf(false) }
@@ -1688,6 +1768,7 @@ fun Home(
             (
                 remoteRequestJob?.isActive == true ||
                     uiState is UiState.Loading ||
+                    uiState is UiState.Thinking ||
                     uiState is UiState.Streaming
                 )
     val isServerRunningRaw = isServerRunning
@@ -1743,8 +1824,13 @@ fun Home(
         }
     }
     val hasComposerMedia = selectedImageUriStrings.isNotEmpty() || selectedAudioUriString != null || remoteVideo.hasDraft
-    GenieXChatWarmupEffects(genieXClient, genieXRoute, enabled = genieXActiveInChat && liveConversation.sessionId == null &&
-        (effectiveChatId == null || allChatsOrNull != null) && shouldPrewarmGenieXText(hasComposerMedia, allChatsOrNull.orEmpty()))
+    val warmGenieXText = genieXActiveInChat && if (liveConversation.sessionId != null) {
+        !liveConversation.camera.enabled
+    } else {
+        (effectiveChatId == null || allChatsOrNull != null) &&
+            shouldPrewarmGenieXText(hasComposerMedia, allChatsOrNull.modelChatHistory())
+    }
+    GenieXChatWarmupEffects(genieXClient, genieXRoute, enabled = warmGenieXText)
     val isComposerStopActive = isInferenceRunningUi || isTtsSpeaking || isTtsPlaying || keepTtsTalkingInHeader
     val isLocalTtsPlayingUi =
         selectedInferenceTarget == InferenceTarget.LOCAL &&
@@ -1778,7 +1864,19 @@ fun Home(
             showDelayedLocalRespondingPlaceholder = true
         }
     }
+    val isCodexChat = selectedInferenceTarget == InferenceTarget.SERVER && liveConversation.sessionId == null &&
+        activeRemoteProfile?.codex?.isActive(activeRemoteProvider) == true
+    var codexHeaderFailure by remember(effectiveChatId, baseUrl, selectedModel, isCodexChat) {
+        mutableStateOf<CodexHeaderFailure?>(null)
+    }
+    val visibleCodexFailure = codexHeaderFailure.takeUnless { isStopRequested }
+    val dismissLightCodexFailure: (() -> Unit)? = remember(visibleCodexFailure) {
+        visibleCodexFailure?.let { failure ->
+            { if (codexHeaderFailure === failure) codexHeaderFailure = null }
+        }
+    }
     val headerStatusTitleOverride = when {
+        visibleCodexFailure != null -> "Error"
         isHeaderRunningUi -> "Responding..."
         isStopRequested -> "Ready"
         else -> null
@@ -1807,33 +1905,18 @@ fun Home(
         isLoadingServerModels = isLoadingServerModels,
         serverModelLookupFailed = uiState is UiState.Error,
     )
-    val lamiStatusForChatUi = if (isHeaderRunningUi) lamiAnimationStatus else LamiStatus.READY
     val lamiUiState by viewModel.lamiUiState.collectAsState()
-    val lamiHeaderStateForChatUi = if (isHeaderRunningUi) lamiUiState.state else LamiState.Idle
     val effectiveLamiStatusForChatUi = when {
         isStopRequested -> LamiStatus.READY
+        visibleCodexFailure != null -> LamiStatus.ERROR
         isTtsPlayingForHeaderUi -> LamiStatus.TALKING
-        isServerRunningUi -> lamiStatusForChatUi
-        isLocalRunningUi -> when (lamiStatusForChatUi) {
-            LamiStatus.READY,
-            LamiStatus.DEGRADED,
-            LamiStatus.NO_MODELS,
-            LamiStatus.OFFLINE,
-            LamiStatus.ERROR,
-            -> LamiStatus.CONNECTING
-            else -> lamiStatusForChatUi
-        }
+        isInferenceRunningUi -> LamiStatus.THINKING
         emptyChatUiState.useOfflineLoop -> LamiStatus.OFFLINE
         else -> emptyChatUiState.serverStatus ?: LamiStatus.READY
     }
     val effectiveLamiHeaderStateForChatUi = when {
-        isStopRequested -> LamiState.Idle
-        isTtsPlayingForHeaderUi -> {
-            LamiState.Speaking(1)
-        }
-        isServerRunningUi -> lamiHeaderStateForChatUi
-        isLocalRunningUi -> if (lamiHeaderStateForChatUi == LamiState.Idle) LamiState.Thinking else lamiHeaderStateForChatUi
-        emptyChatUiState.useOfflineLoop -> LamiState.Idle
+        isStopRequested || visibleCodexFailure != null -> LamiState.Idle
+        isHeaderRunningUi -> LamiState.Thinking
         else -> LamiState.Idle
     }
     // NOTE: debug-only top gradient adjustments. Default OFF.
@@ -3507,12 +3590,15 @@ fun Home(
             streamingResponseTextForRender = latestText
         }
     }
-    LaunchedEffect(effectiveChatId, BuildConfig.DEBUG) {
-        if (!BuildConfig.DEBUG) return@LaunchedEffect
-        devUiAliveSeconds = 0
-        while (true) {
-            delay(1000)
-            devUiAliveSeconds += 1
+    if (BuildConfig.DEBUG && DEV_UI_DEBUG_MODE) {
+        LaunchedEffect(effectiveChatId, assistantLifecycle) {
+            devUiAliveSeconds = 0
+            assistantLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(1_000)
+                    devUiAliveSeconds += 1
+                }
+            }
         }
     }
     val devStreamingTailLimitEnabled = BuildConfig.DEBUG && DEV_STREAMING_RENDER_TAIL_LIMIT_ENABLED
@@ -4233,50 +4319,147 @@ fun Home(
     fun publishLiveConversationAnswer(
         question: LocalLiveVoiceQuestion?,
         reply: String,
-        speakReply: ((String) -> Unit)? = null,
+        speakReply: ((String, Boolean) -> Unit)? = null,
+        allowReadingResume: Boolean = false,
     ): Boolean {
         val sessionId = question?.conversationSessionId ?: return false
         if (sessionId != liveConversation.sessionId || liveConversation.turn !== question ||
             effectiveChatId != question.chatId || localStopRequested || reply.isBlank()
         ) return false
+        webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(question.memoryTurn, it, question.frames) }
+        val completedReply = liveConversation.memory.complete(question.memoryTurn, reply)
+        liveConversation.completedAddressedAnswer = completedReply?.takeIf { question.speechAddress != LiveSpeechAddress.NONE }
+        val resumable = allowReadingResume && completedReply != null
+        liveConversation.memorySummary = liveConversation.memory.summary()
+        question.timing?.answerReady()
         liveConversation.answer = reply
         val audio = latestConversationAudio
         if (audio.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             if (speakReply != null) {
-                speakReply(reply)
+                speakReply(reply, resumable)
             } else {
-                sanitizeAssistantTextForTts(reply).takeIf(String::isNotBlank)?.let { speech ->
+                val speech = sanitizeAssistantTextForTts(reply)
+                if (speech.isNotBlank()) {
                     val controller = audio.tts
-                    if (controller is LiveConversationModelTts) {
-                        question.timing?.mark("final_reply_queued")
-                        controller.speak(speech, question.timing)
-                    } else {
-                        controller?.speak(speech)
+                    question.timing?.mark("final_reply_queued")
+                    when {
+                        controller == null -> question.timing?.noAudio()
+                        resumable -> controller.speakCompletedReply(reply, speech, question.timing)
+                        else -> controller.speak(speech, question.timing)
                     }
-                }
+                } else question.timing?.noAudio()
             }
-        }
+        } else question.timing?.noAudio()
         return true
     }
 
     fun finishLiveConversationTurn(question: LocalLiveVoiceQuestion?) {
         if (question == null || liveConversation.turn !== question) return
+        if (liveConversation.answer == null) {
+            question.timing?.fail()
+            webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(question.memoryTurn, it, question.frames) }
+            liveConversation.memory.interrupt(question.memoryTurn, question.frames)
+        }
+        liveConversation.memorySummary = liveConversation.memory.summary()
         liveConversation.turn = null
-        if (question.conversationSessionId == liveConversation.sessionId && liveConversation.answer == null) {
-            liveConversation.turnError = "ローカルモデルの回答を取得できませんでした。"
+        if (question.conversationSessionId == liveConversation.sessionId && liveConversation.answer == null && liveConversation.turnError == null) {
+            liveConversation.turnError = "会話モデルの回答を取得できませんでした。"
+        }
+    }
+
+    fun startLiveTextSearch(question: LocalLiveVoiceQuestion, seed: LiveVisualSearchSeed) {
+        val owner = WebSearchOwner(question.chatId, seed.question, "live-text:${SystemClock.elapsedRealtimeNanos()}")
+        localStopRequested = false
+        liveConversation.turn = question
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            fun current() = liveConversation.turn === question && liveConversation.sessionId == question.conversationSessionId &&
+                effectiveChatId == question.chatId && !localStopRequested
+            try {
+                val result = webSearches.live.lookupText(owner, seed, ::current) { phase ->
+                    question.timing?.beginPhase(if (phase == LiveVisualSearchStage.ANSWERING) LiveLatencyPhase.ANSWERING else LiveLatencyPhase.SEARCHING)
+                }
+                if (current()) {
+                    webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(question.memoryTurn, it, emptyList()) }
+                    liveConversation.memorySummary = liveConversation.memory.summary()
+                    liveConversation.pendingQuestion = question.copy(searchResult = result)
+                    liveConversation.turn = null
+                }
+            } catch (cancelled: CancellationException) {
+                if (current()) {
+                    question.timing?.cancel()
+                    liveConversation.turnError = "ウェブ検索を中止しました。"
+                }
+                throw cancelled
+            } catch (failure: Exception) {
+                if (current()) liveConversation.turnError = (failure as? WebSearchFailedException)?.message ?: "ウェブ検索を完了できませんでした。"
+            } finally {
+                webSearches.live.finish(owner)
+                finishLiveConversationTurn(question)
+            }
         }
     }
 
     fun endLiveConversation() {
         val sessionId = liveConversation.sessionId ?: return
         liveConversation.sessionId = null
+        liveCalendarReading.dismiss()
+        liveConversation.answer = null
+        liveConversation.completedAddressedAnswer = null
+        liveConversation.camera.close()
+        liveConversation.latency.clear()
+        liveConversation.lastTiming = null
+        liveConversation.modelKey = null
+        liveConversation.memory.clear()
+        liveConversation.memorySummary = null
+        liveConversation.lastQuestion = null
+        liveConversation.interruptedQuestion = null
+        liveConversation.remoteControl.cancel()
+        webSearches.live.clear()
         latestConversationAudio.tts?.stop()
         if (liveConversation.pendingQuestion?.conversationSessionId == sessionId) liveConversation.pendingQuestion = null
         if (liveConversation.turn?.conversationSessionId == sessionId) {
             liveConversation.turn = null
             localStopRequested = true
+            RemoteControlChatModelLease.trackNormal(localInferenceJob)
             localInferenceJob?.cancel()
+            remoteStopRequested = true
+            RemoteControlChatModelLease.trackNormal(remoteRequestJob)
+            remoteRequestJob?.cancel()
+            viewModel.cancelRemoteRequest()
         }
+    }
+
+    fun interruptLiveConversation(microphoneSpeechStartedAt: Long? = null, rememberReading: Boolean = true): Boolean {
+        if (liveConversation.sessionId == null) return false
+        liveConversation.lastTiming?.cancel(microphoneSpeechStartedAt)
+        liveCalendarReading.dismiss()
+        val previous = liveConversation.pendingQuestion ?: liveConversation.turn
+        if (previous != null) {
+            webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(previous.memoryTurn, it, previous.frames) }
+            liveConversation.memory.interrupt(previous.memoryTurn, previous.frames)
+        }
+        liveConversation.memorySummary = liveConversation.memory.summary()
+        liveConversation.interruptedQuestion = previous?.transcript ?: liveConversation.lastQuestion
+        liveConversation.interruptedAt = SystemClock.elapsedRealtime()
+        // Revoke ownership before cancellation. Native cleanup and an accepted transmission may finish later.
+        liveConversation.turn = null
+        liveConversation.pendingQuestion = null
+        latestConversationAudio.playbackEpoch.incrementAndGet()
+        if (rememberReading) latestConversationAudio.tts?.interruptReading() else latestConversationAudio.tts?.stop()
+        localStopRequested = true
+        RemoteControlChatModelLease.trackNormal(localInferenceJob)
+        localInferenceJob?.cancel()
+        if (previous?.server == true) {
+            remoteStopRequested = true
+            RemoteControlChatModelLease.trackNormal(remoteRequestJob)
+            remoteRequestJob?.cancel()
+            viewModel.cancelRemoteRequest()
+        }
+        liveConversation.remoteControl.cancel()
+        webSearches.live.clear()
+        liveConversation.answer = null
+        liveConversation.turnError = null
+        return true
     }
 
     fun sanitizeTextForTts(text: String): String =
@@ -4302,8 +4485,8 @@ fun Home(
         }
     }
 
-    fun queueStreamingSpeechChunks(fullText: String, final: Boolean) {
-        if (!ttsEnabled) return
+    fun queueStreamingSpeechChunks(fullText: String, final: Boolean, completeUtterances: Boolean = false) {
+        if (!ttsEnabled || liveConversation.turn?.server == true) return
         val targetMessageId = streamingSpeechState.streamingSpeechStartedForMessageId
             ?: assistantGenerationSessionController.session?.messageId
             ?: streamingAssistantMessageId?.also { messageId ->
@@ -4334,7 +4517,9 @@ fun Home(
                 }
             }
             streamingSpeechState.isStreamingSentencePlaybackActive = true
-            if (targetMessageId == null) {
+            // Complete Codex reports can be separated by a long tool run. Giving each
+            // utterance an end lets the voice engine start with the audio it has.
+            if (targetMessageId == null || completeUtterances) {
                 ttsController.speakQueued(normalized)
             } else {
                 streamingSpeechState.appendReplySpeech(ttsController, targetMessageId, normalized)
@@ -4342,10 +4527,11 @@ fun Home(
         }
     }
 
-    fun consumeStreamingSentenceAndSpeak(fullText: String) = queueStreamingSpeechChunks(fullText, final = false)
+    fun consumeStreamingSentenceAndSpeak(fullText: String, completeUtterances: Boolean) =
+        queueStreamingSpeechChunks(fullText, final = false, completeUtterances = completeUtterances)
 
-    fun speakStreamingTailIfNeeded(fullText: String) {
-        queueStreamingSpeechChunks(fullText, final = true)
+    fun speakStreamingTailIfNeeded(fullText: String, completeUtterances: Boolean = false) {
+        queueStreamingSpeechChunks(fullText, final = true, completeUtterances = completeUtterances)
         ttsController.finishReplySpeech()
     }
 
@@ -4374,7 +4560,6 @@ fun Home(
             return
         }
         val requestId = SystemClock.elapsedRealtimeNanos()
-        val startedAt = SystemClock.elapsedRealtime()
         val timing = voiceQuestion?.timing
         timing?.mark("media_request_started")
         var source = when (route) {
@@ -4418,6 +4603,10 @@ fun Home(
         localInferenceEngineState = LocalInferenceEngineState.PREPARING
 
         val mediaJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
+            var evidenceContext = replyContext
+            val visualSearchOwner = voiceQuestion?.conversationSessionId?.takeIf { voiceQuestion.searchSeed?.usesImage == true }?.let {
+                WebSearchOwner(chatId, text, "live:$it:$requestId:$source")
+            }
             var imageFiles = emptyList<File>()
             var audioFile: File? = null
             var videoAudioFile: File? = null
@@ -4446,7 +4635,7 @@ fun Home(
                     speechStarted = true
                     timing?.mark("first_sentence_queued")
                     if (text.endsWith('、')) timing?.mark("opening_clause_queued")
-                    controller.speakStream(input, timing, speechGenieXNpu)
+                    controller.speakStream(input, timing, speechGenieXNpu, speechChunks?.sentenceProgress)
                 }
             }
 
@@ -4473,6 +4662,8 @@ fun Home(
             try {
                 withContext(Dispatchers.IO) {
                     if (voiceQuestion != null) {
+                        if (voiceQuestion.cameraEpoch != null && voiceQuestion.cameraEpoch != liveConversation.camera.epoch)
+                            throw CancellationException("カメラ入力が切り替わりました")
                         imageFiles = ChatAttachmentImagePreparer.saveCapturedJpegs(
                             context.applicationContext, voiceQuestion.frames.map { it.jpeg },
                         )
@@ -4529,108 +4720,175 @@ fun Home(
                 }
                 currentCoroutineContext().ensureActive()
                 timing?.mark("chat_rows_ready")
+                val inferenceProgress = assistantGenerationSessionController.beginInferenceMeasurement(SystemClock.elapsedRealtime())
                 val partial = StringBuilder()
+                var liveAnswerHasToken = false
+                var acceptsVisualPartial: () -> Boolean = { true }
                 val onPartial: (String) -> Unit = onPartial@ { token ->
                     if (imageRunLease.acceptsCallbacks && !localStopRequested && effectiveChatId == chatId && streamEpoch == streamingGuardEpoch &&
-                        assistantGenerationSessionController.acceptsStreamingUpdate(requestId)
+                        assistantGenerationSessionController.acceptsStreamingUpdate(requestId) && acceptsVisualPartial()
                     ) {
                         if (!didReceiveRealLocalPartial) timing?.mark("inference_first_token")
+                        if (!liveAnswerHasToken) { timing?.mark("answer_first_token"); liveAnswerHasToken = true }
                         didReceiveRealLocalPartial = true
                         realLocalPartialChunkCount++
                         localInferenceEngineState = LocalInferenceEngineState.READY
                         val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(
                             userPrompt = text, response = partial.append(token).toString(),
                         )
-                        val streamedText = replyContext.partialReplyWithContext(candidate.acceptedText)
+                        val streamedText = evidenceContext.partialReplyWithContext(candidate.acceptedText)
                         if (candidate.disposition != LocalInferenceOutputDisposition.ACCEPT) return@onPartial
 
                         localStreamingResponseText = streamedText
-                        if (progressiveSpeech != null && canContinueProgressiveSpeech()) {
+                        if (visualSearchOwner == null && progressiveSpeech != null && canContinueProgressiveSpeech()) {
                             speechChunks?.onPartial(streamedText, ::queueProgressiveSpeech)
                         }
                     }
                 }
                 val inferenceImages = imageFiles + videoFrames.map { it.file }
                 val inferenceAudio = audioFile ?: videoAudioFile
-                val inferencePrompt = localVideoInferencePrompt(
-                    localPromptWithDeviceTime(replyContext.withReplyContext(text)), videoFrames, hasVideoAudio = videoAudioFile != null,
-                )
-                var genieXCompletion: GenieXCompletion? = null
-                val (modelReply, imageInputCount) = RemoteControlChatModelLease.runMaintenance {
+                var generationStats: InferenceStats? = null
+                suspend fun generateMedia(
+                    inferencePrompt: String,
+                    emit: (String) -> Unit,
+                    useHistory: Boolean = true,
+                    includeMemory: Boolean = useHistory,
+                ): Pair<String, Int> = RemoteControlChatModelLease.runMaintenance {
+                    val live = voiceQuestion?.conversationSessionId != null
+                    val memoryNote = voiceQuestion?.memoryTurn?.context?.take(if (useHistory) 1_000 else 512)
+                    if (voiceQuestion?.cameraEpoch != null && voiceQuestion.cameraEpoch != liveConversation.camera.epoch)
+                        throw CancellationException("カメラ入力が切り替わりました")
+                    val modelPrompt = if (live && useHistory && isStandaloneLiveGreeting(text)) {
+                        text
+                    } else {
+                        val inputPrompt = if (live && imageFiles.isEmpty()) liveAudioOnlyPrompt(inferencePrompt) else inferencePrompt
+                        if (live && includeMemory) withLiveConversationMemory(memoryNote, inputPrompt) else inputPrompt
+                    }
                     when (route) {
                         is LocalMediaSendRoute.GenieX -> {
                             localInferenceEngineHolder.clear(reason = "geniex-model-selected")
-                            val promptForModel = if (progressiveSpeech != null && liveConversationPromptGuidanceEnabled()) {
-                                liveConversationInferencePrompt(inferencePrompt)
-                            } else inferencePrompt
+                            val guideLiveReply = useHistory && voiceQuestion?.conversationSessionId != null && liveConversationPromptGuidanceEnabled()
                             val turn = if (videoFrames.isEmpty()) {
-                                GenieXTurn("user", promptForModel, imageFiles.singleOrNull()?.absolutePath, inferenceAudio?.absolutePath)
+                                GenieXTurn("user", modelPrompt, imageFiles.singleOrNull()?.absolutePath, inferenceAudio?.absolutePath)
                             } else {
                                 GenieXTurn(
-                                    "user", promptForModel, audioPath = inferenceAudio?.absolutePath,
+                                    "user", modelPrompt, audioPath = inferenceAudio?.absolutePath,
                                     imagePaths = inferenceImages.map { it.absolutePath },
                                 )
                             }
                             val conversation = withContext(Dispatchers.IO) {
-                                buildGenieXConversation(
-                                    route.history, turn,
+                                val turns = buildGenieXConversation(
+                                    if (useHistory && !live) route.history else emptyList(), turn,
                                     imageSupported = route.route.model.imageInputSupported,
                                     audioSupported = route.route.model.audioInputSupported,
+                                    reservedContextCharacters = if (guideLiveReply) LIVE_CONVERSATION_INSTRUCTIONS.length else 0,
                                 )
+                                if (guideLiveReply) liveConversationGenieXTurns(turns) else turns
                             }
                             timing?.mark("geniex_call")
                             val submitted: (Long) -> Unit = { id -> timing?.mark("geniex_request", requestId = id) }
                             suspend fun generateReply(): GenieXReply = when {
-                                residentVision != null -> residentVision.generateReplyTraced(route.route, conversation, submitted, onPartial)
-                                else -> genieXClient.generateReplyTraced(route.route, conversation, submitted, onPartial)
+                                residentVision != null -> residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
+                                else -> genieXClient.generateReplyTraced(route.route, conversation, submitted, emit)
                             }
                             val response = if (speechGenieXNpu == null) generateReply()
                                 else speechGenieXNpu.duringRequest { generateReply() }
-                            genieXCompletion = response.completion
+                            response.compute?.let { source = "GenieX / ${it.name}" }
+                            generationStats = response.completion?.toInferenceStats()
                             response.text to conversation.sumOf { it.orderedImagePaths.size }
                         }
                         is LocalMediaSendRoute.LiteRtLm -> {
                             localInferenceEngineHolder.clear(reason = "litertlm-media-model-selected")
                             NpuKotlinConversationProductRoute.reset("litertlm-media-model-selected")
-                            val (response, backend) = route.route.generate(
-                                context.applicationContext, inferencePrompt, route.history, inferenceImages, inferenceAudio, onPartial,
+                            val (response, backend, stats) = route.route.generate(
+                                context.applicationContext, modelPrompt, if (useHistory && !live) route.history else emptyList(), inferenceImages, inferenceAudio, emit,
                             )
                             source = "LiteRT-LM / ${backend.name}"
+                            generationStats = stats
                             response to inferenceImages.size
                         }
                     }
                 }
-                val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(userPrompt = text, response = modelReply)
-                check(candidate.disposition == LocalInferenceOutputDisposition.ACCEPT) {
-                    "添付ファイルへの回答を確認できませんでした。"
+                var answerQuestion = text
+                val (modelReply, imageInputCount) = if (visualSearchOwner != null) {
+                    val answer = webSearches.live.answer(
+                        visualSearchOwner, text,
+                        isCurrent = {
+                            imageRunLease.acceptsCallbacks && !localStopRequested && effectiveChatId == chatId &&
+                                streamEpoch == streamingGuardEpoch && liveConversation.turn === voiceQuestion &&
+                                liveConversation.sessionId == voiceQuestion?.conversationSessionId
+                        },
+                        describe = { generateMedia(it, {}, useHistory = false).first },
+                        seed = voiceQuestion?.searchSeed,
+                        onStage = { phase -> timing?.beginPhase(when (phase) {
+                            LiveVisualSearchStage.OBSERVING -> LiveLatencyPhase.OBSERVING
+                            LiveVisualSearchStage.SEARCHING -> LiveLatencyPhase.SEARCHING
+                            LiveVisualSearchStage.ANSWERING -> LiveLatencyPhase.ANSWERING
+                        }) },
+                        generate = { lookup, isCurrent ->
+                            evidenceContext = LocalReplyContext.create(webSearch = lookup.evidence)
+                            partial.clear()
+                            liveAnswerHasToken = false
+                            localStreamingResponseText = null
+                            acceptsVisualPartial = isCurrent
+                            val inferencePrompt = localVideoInferencePrompt(
+                                localPromptWithDeviceTime(evidenceContext.withReplyContext(lookup.prompt)), videoFrames,
+                                hasVideoAudio = videoAudioFile != null,
+                            )
+                            generateMedia(inferencePrompt, onPartial, useHistory = false, includeMemory = true)
+                        },
+                    )
+                    answerQuestion = answer.question
+                    answer.value
+                } else {
+                    timing?.beginPhase(LiveLatencyPhase.ANSWERING)
+                    val inferencePrompt = localVideoInferencePrompt(
+                        localPromptWithDeviceTime(evidenceContext.withReplyContext(voiceQuestion?.searchResult?.prompt ?: text)),
+                        videoFrames, hasVideoAudio = videoAudioFile != null,
+                    )
+                    generateMedia(inferencePrompt, onPartial)
                 }
-                val reply = replyContext.finalReplyWithContext(candidate.acceptedText)
+                inferenceProgress.complete(SystemClock.elapsedRealtime())
+                val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(userPrompt = answerQuestion, response = modelReply)
+                check(candidate.disposition == LocalInferenceOutputDisposition.ACCEPT) {
+                    Log.w("ChatScreen", "Rejected $source response: ${candidate.rejectionReason}")
+                    if (imageInputCount > 0 || audioFile != null || videoFile != null) {
+                        "添付ファイルへの回答を確認できませんでした。"
+                    } else {
+                        "会話モデルの返答を確認できませんでした。もう一度話してください。"
+                    }
+                }
+                val reply = evidenceContext.finalReplyWithContext(candidate.acceptedText)
                 timing?.mark("inference_finished")
                 currentCoroutineContext().ensureActive()
                 assistantGenerationSessionController.beginFinalizing()
                 if (voiceQuestion?.conversationSessionId == null) localStreamingResponseText = null
                 val replyId = finalizeStreamingAssistantMessageSerialized(
                     chatId = chatId, response = reply, localSourceSummary = source,
-                    latestInferenceStats = genieXCompletion?.toInferenceStats(),
+                    latestInferenceStats = generationStats,
                     imageInputCount = imageInputCount,
-                    generationTimeMs = SystemClock.elapsedRealtime() - startedAt,
-                    replyContext = replyContext,
+                    generationTimeMs = inferenceProgress.elapsedMs(SystemClock.elapsedRealtime()),
+                    replyContext = evidenceContext,
                     imageRunLease = imageRunLease,
                 )
+                currentCoroutineContext().ensureActive()
                 if (replyId != null) {
                     assistantGenerationSessionController.complete(replyId)
                     if (effectiveChatId == chatId && streamEpoch == streamingGuardEpoch &&
                         assistantGenerationSessionController.session?.requestId == requestId
                     ) {
-                        val speakTail: ((String) -> Unit)? =
+                        val speakTail: ((String, Boolean) -> Unit)? =
                             if (progressiveSpeech != null && speechChunks?.hasQueuedSpeech == true) {
-                                { finalText ->
+                                { finalText, resumable ->
                                     if (canContinueProgressiveSpeech()) {
                                         speechChunks.finish(finalText, ::cancelProgressiveSpeech, ::queueProgressiveSpeech)
+                                        if (resumable) progressiveSpeech.commitStreamReading(
+                                            speechChunks.sentenceProgress, finalText, speechChunks.deliveredParts,
+                                        )
                                     }
                                 }
                             } else null
-                        liveReplyPublished = publishLiveConversationAnswer(voiceQuestion, reply, speakTail)
+                        liveReplyPublished = publishLiveConversationAnswer(voiceQuestion, reply, speakTail, allowReadingResume = true)
                     }
                     if (voiceQuestion?.conversationSessionId == null && ttsEnabled && !localStopRequested &&
                         effectiveChatId == chatId && !isTtsSuppressedForAssistant(replyId)
@@ -4649,6 +4907,10 @@ fun Home(
                     }
                 }
             } catch (cancelled: CancellationException) {
+                timing?.cancel()
+                if (visualSearchOwner != null && liveConversation.turn === voiceQuestion && !localStopRequested) {
+                    liveConversation.turnError = "検索を中止しました。もう一度話してください。"
+                }
                 stopUnfinishedProgressiveSpeech()
                 withContext(NonCancellable) {
                     assistantGenerationSessionController.cancel()
@@ -4659,15 +4921,18 @@ fun Home(
                 }
                 throw cancelled
             } catch (failure: LocalImagePersistenceException) {
+                timing?.fail()
                 stopUnfinishedProgressiveSpeech()
                 Log.e("ChatScreen", "Media terminal persistence failed", failure)
                 coroutineScope.launch { snackbarHostState.showSnackbar("回答の保存を確認できなかったため、推論を停止しました。") }
             } catch (failure: Exception) {
+                timing?.fail()
                 stopUnfinishedProgressiveSpeech()
                 Log.e("ChatScreen", "$source chat generation failed", failure)
                 if (!localStopRequested && effectiveChatId == chatId) {
                     assistantGenerationSessionController.fail()
-                    val explanation = replyContext?.knownFailureReply() ?: when {
+                    val explanation = evidenceContext?.knownFailureReply() ?: when {
+                        failure is WebSearchFailedException -> failure.message ?: "検索結果を取得できませんでした。もう一度話してください。"
                         failure is ChatAttachmentVideoPreparer.InvalidAttachmentException ||
                             failure is ChatAttachmentAudioPreparer.InvalidAttachmentException -> failure.message.orEmpty()
                         video != null -> LOCAL_VIDEO_FAILURE_MESSAGE
@@ -4676,8 +4941,11 @@ fun Home(
                             (voiceQuestion != null || audio != null || route.history.any { it.audioFilePath != null }) -> NpuImageInputPolicy.AUDIO_FAILURE_MESSAGE
                         else -> NpuImageInputPolicy.FAILURE_MESSAGE
                     }
+                    if (voiceQuestion?.conversationSessionId != null && liveConversation.turn === voiceQuestion) {
+                        liveConversation.turnError = explanation
+                    }
                     if (userMessageSaved) {
-                        finalizeStreamingAssistantFailureSerialized(chatId, explanation, localSourceSummary = source, replyContext = replyContext)
+                        finalizeStreamingAssistantFailureSerialized(chatId, explanation, localSourceSummary = source, replyContext = evidenceContext)
                     } else {
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar(explanation, duration = SnackbarDuration.Short)
@@ -4685,6 +4953,7 @@ fun Home(
                     }
                 }
             } finally {
+                visualSearchOwner?.let(webSearches.live::finish)
                 if (!liveReplyPublished) stopUnfinishedProgressiveSpeech()
                 speechInput?.close()
                 finishLiveConversationTurn(voiceQuestion)
@@ -4729,12 +4998,13 @@ fun Home(
         effectiveStreamingSentenceTtsEnabled,
         isInferenceRunningUi,
         streamingResponseText,
+        codexStreamingSpeechText,
     ) {
         if (!effectiveStreamingSentenceTtsEnabled || !isInferenceRunningUi) return@LaunchedEffect
         // Speech must see punctuation as soon as it arrives, before display batching (32 chars).
-        val fullText = streamingResponseText ?: return@LaunchedEffect
+        val fullText = codexStreamingSpeechText ?: streamingResponseText ?: return@LaunchedEffect
         if (fullText.isBlank()) return@LaunchedEffect
-        consumeStreamingSentenceAndSpeak(fullText)
+        consumeStreamingSentenceAndSpeak(fullText, completeUtterances = codexStreamingSpeechText != null)
     }
 
     ChatVoiceWarmupEffects(
@@ -4963,7 +5233,8 @@ fun Home(
                         viewModel.resetUiState()
                         return@LaunchedEffect
                     }
-                    val response = (uiState as UiState.Success).outputText
+                    val success = uiState as UiState.Success
+                    val response = success.outputText
                     var assistantId: Int? = null
                     if (currentChatId != null) {
                         if (guardEpoch != streamingGuardEpoch) return@LaunchedEffect
@@ -4984,9 +5255,20 @@ fun Home(
                     // Queue TTS before resetting UiState. resetUiState() changes the LaunchedEffect key;
                     // if this coroutine suspends or is cancelled after that, speech scheduled later can
                     // be skipped intermittently even though the assistant text was displayed and saved.
-                    if (effectiveStreamingSentenceTtsEnabled || streamingSpeechState.streamingSpeechLastConsumedLength > 0) {
+                    if (liveConversation.turn?.server == true) {
+                        val question = liveConversation.turn
+                        question?.timing?.mark("inference_finished")
+                        if (assistantId != null) publishLiveConversationAnswer(question, response, allowReadingResume = true)
+                        finishLiveConversationTurn(question)
+                    } else if (
+                        streamingSpeechState.streamingSpeechLastConsumedLength > 0 ||
+                        effectiveStreamingSentenceTtsEnabled && (success.codexSpeechText != null || success.codexReport == null)
+                    ) {
                         maybeReleaseHeldEngineForTtsPlayback()
-                        speakStreamingTailIfNeeded(response)
+                        speakStreamingTailIfNeeded(
+                            success.codexSpeechText ?: response,
+                            completeUtterances = success.codexSpeechText != null,
+                        )
                         // Keep the streaming TTS playback flag active after queueing the final tail.
                         // A second unconditional reset here clears ownership while the queued final
                         // utterance is still pending, which can make the last sentence disappear from
@@ -4999,7 +5281,7 @@ fun Home(
                         suppressedTtsAssistantMessageId != assistantId &&
                         !ttsController.isInCooldown()
                     ) {
-                        sanitizeTextForTts(response).takeIf { it.isNotEmpty() }?.let { speechText ->
+                        sanitizeTextForTts(success.codexReport ?: response).takeIf { it.isNotEmpty() }?.let { speechText ->
                             currentSpeakingAssistantMessageId = assistantId
                             if (!isTtsSuppressedForAssistant(assistantId)) {
                                 streamingSpeechState.stopButtonOwnerAssistantMessageId = assistantId
@@ -5032,9 +5314,15 @@ fun Home(
                         viewModel.resetUiState()
                         return@LaunchedEffect
                     }
+                    val errorText = (uiState as UiState.Error).errorMessage
+                    if (isCodexChat) codexHeaderFailure = CodexHeaderFailure(errorText)
                     if (currentChatId != null) {
                         if (guardEpoch != streamingGuardEpoch) return@LaunchedEffect
-                        val errorText = (uiState as UiState.Error).errorMessage
+                        liveConversation.turn?.takeIf { it.server }?.let { question ->
+                            question.timing?.fail()
+                            liveConversation.turnError = errorText
+                            finishLiveConversationTurn(question)
+                        }
                         val assistantId = finalizeStreamingAssistantFailureSerialized(
                             chatId = currentChatId,
                             response = errorText,
@@ -5064,6 +5352,7 @@ fun Home(
                         return@LaunchedEffect
                     }
                     val streamingState = uiState as UiState.Streaming
+                    liveConversation.turn?.takeIf { it.server }?.timing?.mark("answer_first_token")
                     val partialText = streamingState.partialText.trim()
                     if (guardEpoch != streamingGuardEpoch) return@LaunchedEffect
                     val session = assistantGenerationSessionController.session
@@ -5129,12 +5418,11 @@ fun Home(
                         val modelName = requestSelectedModel?.takeIf(String::isNotBlank) ?: throw RemoteControlPlannerException(
                             RemoteControlPlannerFailureCategory.BACKEND_UNAVAILABLE, "SERVER", "server_model_unavailable",
                         )
-                        val active = server ?: RemoteControlChatHttpModel(
-                            requestBaseUrl,
-                            settingsPreferences.remoteProviderFlow.first(),
-                            modelName,
-                            strata = settingsPreferences.remoteConnectionSettingsFlow.first(),
-                        ).also { server = it }
+                        val active = server ?: run {
+                            val profile = settingsPreferences.remoteProfileFor(requestBaseUrl, activeRemoteProvider)
+                            RemoteControlChatHttpModel(requestBaseUrl, profile.provider, modelName, strata = profile.connection)
+                                .also { server = it }
+                        }
                         active.generate(plan)
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (error: Exception) { throw remoteControlPlannerBackendFailure("SERVER", error) }
@@ -5226,7 +5514,7 @@ fun Home(
     val speakRemoteResult by rememberUpdatedState<(Message, String) -> Unit>({ row, speech ->
         if (row.chatId == currentRemoteChatId && remoteForeground.get() &&
             remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-            ttsEnabled && !isInferenceRunningUi && liveConversation.turn == null &&
+            ttsEnabled && !isInferenceRunningUi && liveConversation.turn == null && !liveConversation.remoteControl.active &&
             !isTtsSuppressedForAssistant(row.messageID)
         ) {
             if (remoteHomeBindings != null) {
@@ -5533,11 +5821,12 @@ fun Home(
     ) {
         if (selectedInferenceTarget == InferenceTarget.SERVER) {
             remoteVideo.cancelAutomaticCheck()
+            val profile = settingsPreferences.remoteProfileFor(baseUrl, activeRemoteProvider)
             val result = probeRemoteToolSupport(
-                activeRemoteProvider,
+                profile.provider,
                 baseUrl,
                 requireNotNull(serverModelName),
-                strata = settingsPreferences.remoteConnectionSettingsFlow.first(),
+                strata = profile.connection,
             )
             when (result.support) {
                 RemoteToolSupport.SUPPORTED -> ToolProbeResult.VERIFIED
@@ -5583,17 +5872,29 @@ fun Home(
         selectedInferenceTarget = target
         coroutineScope.launch { settingsPreferences.saveInferenceTarget(target) }
     }
-    val canUseLocalLiveConversation = selectedInferenceTarget == InferenceTarget.LOCAL &&
-        savedInferenceTarget == InferenceTarget.LOCAL && canAttachChatImage && effectiveChatId != null
+    val canUseLocalLiveConversation = liveConversationAvailable(selectedInferenceTarget, savedInferenceTarget,
+        effectiveChatId != null, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
     val canStartLocalCameraQuestion = canUseLocalLiveConversation &&
         !isComposerStopActive && !isLocalRunningRaw && !isServerRunningRaw &&
+        !localImageRunState.busy && !liveConversation.remoteControl.active &&
         !inlineRemoteState.busy && !remoteControlChatOpen && !isRemoteControlModelBusy &&
         !isRemoteControlNormalDraining && !preferredBackendManualRecreateInProgress &&
         localInferenceJob?.isCompleted != false && remoteRequestJob?.isCompleted != false &&
         localInferenceEngineState != LocalInferenceEngineState.PREPARING
     val canAskLocalLiveVoice = canStartLocalCameraQuestion && canAttachChatAudio
-    LaunchedEffect(canUseLocalLiveConversation, liveConversation.sessionId) {
-        if (!canUseLocalLiveConversation) endLiveConversation()
+    val liveConversationModelKey = if (selectedInferenceTarget == InferenceTarget.LOCAL)
+        "${composerLocalModelPath.orEmpty()}:${genieXRoute?.compute?.name.orEmpty()}" else "server:${activeRemoteProvider.storageValue}:$baseUrl:$selectedModel"
+    LaunchedEffect(canUseLocalLiveConversation, liveConversation.sessionId, liveConversationModelKey) {
+        if (!canUseLocalLiveConversation || liveConversation.sessionId != null && liveConversation.modelKey != liveConversationModelKey) endLiveConversation()
+    }
+    LaunchedEffect(liveConversation, liveConversation.sessionId, assistantLifecycle) {
+        if (liveConversation.sessionId == null) return@LaunchedEffect
+        assistantLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                liveConversation.memorySummary = liveConversation.memory.summary()
+                delay(30_000)
+            }
+        }
     }
     var remoteCatalog by remember(effectiveChatId, remoteApiFactory) { mutableStateOf(emptyList<RemoteControlDeviceInfo>()) }
     var remoteCatalogLoaded by remember(effectiveChatId, remoteApiFactory) { mutableStateOf(false) }
@@ -5625,6 +5926,7 @@ fun Home(
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
                     releaseWeatherRuntime()
                     remoteForeground.set(false)
+                    liveConversation.remoteControl.cancel()
                     layaTrial.cancelObservation()
                     remoteConversation.onBackground()
                 }
@@ -5635,6 +5937,7 @@ fun Home(
         onDispose {
             releaseWeatherRuntime()
             remoteForeground.set(false)
+            liveConversation.remoteControl.cancel()
             layaTrial.cancelObservation()
             remoteConversation.close()
             lifecycle.removeObserver(observer)
@@ -5674,6 +5977,16 @@ fun Home(
                         supportingContent = { Text("登録した家電に指示を送ります") },
                     )
                     ListItem(
+                        modifier = Modifier.testTag("calendar-read-compose").clickable(enabled = !hasComposerMedia) {
+                            attachSheetOpen = false
+                            webSearchMode = false
+                            if (userPrompt.isBlank()) userPrompt = "今日の予定を教えて"
+                            else if (!isCalendarReadRequest(userPrompt)) userPrompt += "\nGoogleカレンダーの予定を教えて"
+                        },
+                        headlineContent = { Text("予定を確認") },
+                        supportingContent = { Text(if (hasComposerMedia) "添付を取り除いてから予定を確認できます" else "Googleカレンダーの今日・今週・来週の予定を確認") },
+                    )
+                    ListItem(
                         modifier = Modifier.testTag("calendar-compose").clickable {
                             attachSheetOpen = false
                             webSearchMode = false
@@ -5711,18 +6024,26 @@ fun Home(
                             },
                             headlineContent = { Text("ライブカメラ") },
                         )
-                        if (canUseLocalLiveConversation) {
-                            ListItem(
-                                modifier = Modifier.testTag("chat-live-conversation-open").clickable(enabled = canStartLocalCameraQuestion) {
-                                    attachSheetOpen = false
-                                    liveConversation.answer = null
-                                    liveConversation.turnError = null
-                                    liveConversation.sessionId = SystemClock.elapsedRealtimeNanos()
-                                },
-                                headlineContent = { Text("ライブ会話を開始") },
-                            )
-                        }
                     }
+                    LiveConversationStartItem(
+                        available = canUseLocalLiveConversation,
+                        ready = canStartLocalCameraQuestion,
+                        cleanupFailed = localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED,
+                        onStart = {
+                            attachSheetOpen = false
+                            remoteConversation.cancel()
+                            liveConversation.answer = null
+                            liveConversation.turnError = null
+                            liveConversation.memory.clear()
+                            liveConversation.latency.clear()
+                            liveConversation.lastTiming = null
+                            liveConversation.memorySummary = null
+                            liveConversation.camera.close()
+                            if (liveConversation.preferredCamera && canAttachChatImage) liveConversation.camera.request(true)
+                            liveConversation.modelKey = liveConversationModelKey
+                            liveConversation.sessionId = SystemClock.elapsedRealtimeNanos()
+                        },
+                    )
                     remoteVideo.AttachmentOption {
                         if (!attachSheetOpen) {
                             false
@@ -5781,6 +6102,180 @@ fun Home(
         }
     }
 
+    fun beginLiveConversationTiming(speech: LiveSpeechTiming): LiveConversationTtsTrace? {
+        val timing = if (liveConversation.latencyEnabled || Log.isLoggable("LamiLiveTiming", Log.DEBUG)) {
+            val diagnostic = if (liveConversation.latencyEnabled) liveConversation.latency.begin(speech.boundaryAt,
+                latestConversationAudio.tts != null && !latestConversationAudio.readAloudUnavailable) else null
+            LiveConversationTtsTrace(speech.boundaryAt ?: SystemClock.elapsedRealtime(), diagnostic).apply {
+                questionAccepted(speech.boundaryAt, speech.microphonePauseAt)
+            }
+        } else null
+        liveConversation.lastTiming = timing
+        return timing
+    }
+
+    // The live dialog owns its captures so the drawer content stays below the JVM parameter limit.
+    val liveConversationDialog: @Composable () -> Unit = {
+        liveConversation.sessionId?.let { sessionId ->
+            val liveTurn = liveConversation.turn
+            val calendarRequest = liveCalendarReading.pending
+            ChatLiveCameraDialog(
+                onDismiss = ::endLiveConversation,
+                onFramesSelected = {},
+                maxFrames = if (genieXActiveInChat) 1 else ChatLiveCameraBuffer.MAX_FRAMES,
+                conversation = ChatLiveConversationConfig(
+                    enabled = canUseLocalLiveConversation,
+                    busy = !canStartLocalCameraQuestion || liveConversation.turn != null || conversationAudio.speaking ||
+                        liveConversation.pendingQuestion?.conversationSessionId == sessionId || calendarRequest != null,
+                    microphone = conversationAudio.microphone,
+                    answer = liveConversation.answer ?: (if (liveTurn?.server == true) remoteStreamingResponseText else localStreamingResponseText)?.takeIf {
+                        liveTurn != null && liveTurn.conversationSessionId == sessionId &&
+                            liveTurn.chatId == effectiveChatId && !localStopRequested
+                    },
+                    speaking = conversationAudio.speaking,
+                    turnError = liveConversation.turnError ?: liveCalendarReading.failure ?:
+                        LIVE_CONVERSATION_CLEANUP_FAILED.takeIf { localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED },
+                    readAloudUnavailable = conversationAudio.readAloudUnavailable,
+                    backchannelVoice = conversationAudio.tts,
+                    visualSearch = webSearches.live,
+                    operationStatus = when (calendarRequest?.stage) {
+                        CalendarReadingStage.PERMISSION -> "カレンダーの読み取り許可を確認中…"
+                        CalendarReadingStage.READING -> "Googleカレンダーの予定を確認中…"
+                        null -> liveConversation.remoteControl.status ?:
+                            LIVE_CONVERSATION_DRAINING.takeIf { isRemoteControlNormalDraining }
+                    },
+                    remoteResult = liveConversation.remoteControl.result,
+                    onLeaveForRemote = ::endLiveConversation,
+                    memorySummary = liveConversation.memorySummary,
+                    latency = liveConversation.latency,
+                    camera = liveConversation.camera,
+                    cameraAvailable = canAttachChatImage,
+                    completedAddressedAnswer = liveConversation.completedAddressedAnswer.takeIf { liveConversation.answer != null },
+                    specificationDiscussion = liveConversation.specificationDiscussion,
+                    onCameraChanged = { enabled ->
+                        coroutineScope.launch { settingsPreferences.setLiveConversationCamera(enabled) }
+                        if (!enabled) {
+                            liveConversation.pendingQuestion = liveConversation.pendingQuestion?.let { pending ->
+                                if (pending.searchSeed?.usesImage == false) pending else pending.copy(
+                                    frames = emptyList(), cameraEpoch = null, searchSeed = null,
+                                    clarification = pending.clarification ?: if (pending.searchSeed?.usesImage == true)
+                                        "画像を使う検索には、カメラをオンにしてください。" else null,
+                                )
+                            }
+                            if (liveConversation.turn?.frames?.isNotEmpty() == true && !liveConversation.remoteControl.active)
+                                interruptLiveConversation(rememberReading = false)
+                            liveConversation.memory.discardImages()
+                            liveConversation.memorySummary = liveConversation.memory.summary()
+                            webSearches.live.clearImage()
+                        }
+                    },
+                    onClearMemory = {
+                        latestConversationAudio.tts?.discardReading()
+                        liveConversation.memory.clear()
+                        liveConversation.completedAddressedAnswer = null
+                        liveConversation.memorySummary = null
+                        liveConversation.lastQuestion = null
+                        liveConversation.interruptedQuestion = null
+                        webSearches.live.clear()
+                    },
+                    onInterrupt = { interruptLiveConversation(it) },
+                    onResumeReading = resume@{
+                        val audio = latestConversationAudio
+                        if (sessionId != liveConversation.sessionId || liveConversation.turn != null ||
+                            liveConversation.pendingQuestion != null || liveCalendarReading.pending != null ||
+                            !audio.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) return@resume
+                        val answer = audio.tts?.resumeReading()
+                        if (answer != null) {
+                            liveConversation.answer = answer
+                            liveConversation.turnError = null
+                            liveConversation.interruptedQuestion = null
+                        } else if (audio.tts?.isSpeaking?.value != true) {
+                            liveConversation.turnError = "再開できる読み上げがありません。"
+                        }
+                    },
+                    continuation = {
+                        webSearches.live.beginContinuation {
+                            localStreamingResponseText = null
+                            liveConversation.answer = null
+                            liveConversation.turn?.let { question ->
+                                webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(question.memoryTurn, it, question.frames) }
+                            }
+                            liveConversation.memorySummary = liveConversation.memory.summary()
+                        }
+                    },
+                    onCalendarQuestion = if (liveConversation.specificationDiscussion) null else calendar@{ transcript, intent, speechTiming ->
+                        val chatId = effectiveChatId ?: return@calendar false
+                        if (sessionId != liveConversation.sessionId || liveConversation.turn != null ||
+                            liveConversation.pendingQuestion != null || liveCalendarReading.pending != null
+                        ) return@calendar false
+                        latestConversationAudio.tts?.discardReading()
+                        liveCalendarReading.dismiss()
+                        liveConversation.remoteControl.clearResult()
+                        webSearches.live.clear()
+                        liveConversation.answer = null
+                        liveConversation.turnError = null
+                        liveConversation.lastQuestion = null
+                        liveConversation.interruptedQuestion = null
+                        beginLiveConversationTiming(speechTiming)?.beginPhase(LiveLatencyPhase.ACTION)
+                        liveCalendarReading.submit(chatId, transcript, intent)
+                    },
+                    onQuestion = { frames, transcript, speech ->
+                        val currentChatId = effectiveChatId
+                        val greeting = isStandaloneLiveGreeting(transcript)
+                        val followUp = speech.address == LiveSpeechAddress.FOLLOW_UP
+                        val textSearch = liveTextSearchSubject(transcript, liveConversation.camera.enabled)
+                        if (currentChatId == null || liveConversation.sessionId != sessionId ||
+                            liveConversation.turn != null || liveConversation.pendingQuestion != null || liveCalendarReading.pending != null ||
+                            localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED ||
+                            (liveConversation.camera.enabled && frames.isEmpty() && !greeting && !followUp && textSearch == null) || transcript.isBlank() ||
+                            (!canStartLocalCameraQuestion && liveConversation.interruptedQuestion == null)
+                        ) {
+                            false
+                        } else {
+                            latestConversationAudio.tts?.discardReading()
+                            webSearches.live.clear()
+                            liveConversation.answer = null
+                            liveConversation.turnError = null
+                            val correctionContext = liveConversation.interruptedQuestion.takeIf {
+                                !followUp && SystemClock.elapsedRealtime() - liveConversation.interruptedAt in 0L..20_000L
+                            }
+                            val request = if (liveConversation.specificationDiscussion) transcript else
+                                resolveLiveConversationCorrection(transcript, correctionContext, remoteCatalog)
+                            val allowImages = liveConversation.camera.enabled
+                            val memory = liveConversation.memory.prepare(LiveMemoryScope(currentChatId, sessionId, liveConversationModelKey), request,
+                                if (allowImages && !greeting && textSearch == null) frames else emptyList(),
+                                allowImages = allowImages, textSearchSubject = textSearch)
+                            val clarification = if (liveConversation.specificationDiscussion) null else
+                                unresolvedLiveAcCorrectionReply(transcript, correctionContext, request, remoteCatalog) ?: memory.clarification ?:
+                                    if (!allowImages && liveSearchRefersToImage(request)) "画像から調べるには「カメラをつけて」と話してください。" else null
+                            liveConversation.memorySummary = liveConversation.memory.summary()
+                            liveConversation.interruptedQuestion = null
+                            liveConversation.lastQuestion = request
+                            liveCalendarReading.dismiss()
+                            liveConversation.remoteControl.clearResult()
+                            val timing = beginLiveConversationTiming(speech.timing)
+                            liveConversation.pendingQuestion = LocalLiveVoiceQuestion(
+                                chatId = currentChatId,
+                                frames = memory.frames,
+                                transcript = request,
+                                conversationSessionId = sessionId,
+                                timing = timing,
+                                clarification = clarification,
+                                memoryTurn = memory.turn,
+                                searchSeed = memory.search,
+                                cameraEpoch = liveConversation.camera.epoch.takeIf { memory.frames.isNotEmpty() },
+                                server = selectedInferenceTarget == InferenceTarget.SERVER,
+                                speechAddress = speech.address,
+                            )
+                            true
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
     // Keep the header captures out of the drawer content lambda to fit the DEX invoke limit.
     val chatTopBar: @Composable () -> Unit = {
         val topAppBarContainerColor = MaterialTheme.colorScheme.surface
@@ -5801,48 +6296,54 @@ fun Home(
                 modifier = Modifier
                     .padding(bottom = 4.dp)
             ) {
-                Box(
-                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                        measuredSpriteBottomPx = coordinates.positionInRoot().y + coordinates.size.height
+                val avatarSizeDp = savedChatLamiAvatarSizeDp
+                if (avatarSizeDp != null) {
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                            measuredSpriteBottomPx = coordinates.positionInRoot().y + coordinates.size.height
+                        }
+                    ) {
+                        CompositionLocalProvider(LocalLamiAvatarPlayback provides ttsController.playbackState) {
+                            HeaderAvatar(
+                                baseUrl = baseUrl,
+                                selectedModel = selectedModel,
+                                lastError = visibleCodexFailure?.message ?: errorMessage,
+                                lamiStatus = effectiveLamiStatusForChatUi,
+                                lamiState = effectiveLamiHeaderStateForChatUi,
+                                availableModels = availableModels,
+                                initialAvatarSize = avatarSizeDp.dp,
+                                minAvatarSize = MIN_CHAT_LAMI_AVATAR_SIZE_DP.dp,
+                                maxAvatarSize = MAX_CHAT_LAMI_AVATAR_SIZE_DP.dp,
+                                onSelectModel = { modelName ->
+                                    if (!inlineRemoteState.busy && !RemoteControlChatModelLease.busy.value) {
+                                        remoteVideo.cancelAutomaticCheck()
+                                        remoteConversation.cancel()
+                                        viewModel.onUserInteraction()
+                                        viewModel.updateSelectedModel(modelName)
+                                    }
+                                },
+                                onNavigateSettings = { remoteConversation.cancel(); navHostController.navigate(Routes.SETTINGS) },
+                                selectedInferenceTarget = selectedInferenceTarget,
+                                onSelectInferenceTarget = ::selectInferenceTarget,
+                                localBaseModelDisplayName = controlLocalModelName,
+                                modelInputCapabilities = selectedModelCapabilities,
+                                videoCheck = localVideoCheckUi ?: remoteVideo.checkUi?.let {
+                                    if (canCheckModel) it else it.copy(onCheck = null)
+                                },
+                                modelToolCheck = modelToolCheckUi,
+                                modelCheckHistoryContent = { ModelCheckHistoryPanel(modelCheckHistorySubject) },
+                                localInferenceAvailable = localInferenceAvailable,
+                                localInferenceEngineState = localInferenceEngineState,
+                                debugOverlayEnabled = false,
+                                syncEpochMs = animationEpochMs,
+                                openControlRequestKey = openLamiControlRequestKey,
+                                onLightErrorCycleFinished = dismissLightCodexFailure,
+                            )
+                        }
                     }
-                ) {
-                    HeaderAvatar(
-                        baseUrl = baseUrl,
-                        selectedModel = selectedModel,
-                        lastError = errorMessage,
-                        lamiStatus = effectiveLamiStatusForChatUi,
-                        lamiState = effectiveLamiHeaderStateForChatUi,
-                        availableModels = availableModels,
-                        initialAvatarSize = savedChatLamiAvatarSizeDp.dp,
-                        minAvatarSize = MIN_CHAT_LAMI_AVATAR_SIZE_DP.dp,
-                        maxAvatarSize = MAX_CHAT_LAMI_AVATAR_SIZE_DP.dp,
-                        onSelectModel = { modelName ->
-                            if (!inlineRemoteState.busy && !RemoteControlChatModelLease.busy.value) {
-                                remoteVideo.cancelAutomaticCheck()
-                                remoteConversation.cancel()
-                                viewModel.onUserInteraction()
-                                viewModel.updateSelectedModel(modelName)
-                            }
-                        },
-                        onNavigateSettings = { remoteConversation.cancel(); navHostController.navigate(Routes.SETTINGS) },
-                        selectedInferenceTarget = selectedInferenceTarget,
-                        onSelectInferenceTarget = ::selectInferenceTarget,
-                        localBaseModelDisplayName = controlLocalModelName,
-                        modelInputCapabilities = selectedModelCapabilities,
-                        videoCheck = localVideoCheckUi ?: remoteVideo.checkUi?.let {
-                            if (canCheckModel) it else it.copy(onCheck = null)
-                        },
-                        modelToolCheck = modelToolCheckUi,
-                        modelCheckHistoryContent = { ModelCheckHistoryPanel(modelCheckHistorySubject) },
-                        localInferenceAvailable = localInferenceAvailable,
-                        localInferenceEngineState = localInferenceEngineState,
-                        debugOverlayEnabled = false,
-                        syncEpochMs = animationEpochMs,
-                        openControlRequestKey = openLamiControlRequestKey,
-                    )
+                    // ヘッダー内の最小間隔だけ確保して左余白を増やさない
+                    Spacer(modifier = Modifier.size(2.dp))
                 }
-                // ヘッダー内の最小間隔だけ確保して左余白を増やさない
-                Spacer(modifier = Modifier.size(2.dp))
                     LamiHeaderStatus(
                         baseUrl = baseUrl,
                         selectedModel = selectedModel,
@@ -5863,9 +6364,6 @@ fun Home(
                         localInferenceEngineState = localInferenceEngineState,
                         debugOverlayEnabled = false,
                         syncEpochMs = animationEpochMs,
-                        initialAvatarSize = savedChatLamiAvatarSizeDp.dp,
-                    minAvatarSize = MIN_CHAT_LAMI_AVATAR_SIZE_DP.dp,
-                    maxAvatarSize = MAX_CHAT_LAMI_AVATAR_SIZE_DP.dp,
                     // title 内で HeaderAvatar を表示しているため二重表示を防ぐ
                     showAvatar = false,
                     onOpenControl = {
@@ -5874,7 +6372,7 @@ fun Home(
                     },
                     statusTitleOverride = when {
                         deviceMotion.active -> "傾き・揺れを測定中"
-                        webSearch.busy -> webSearch.statusTitle
+                        webSearches.composer.busy -> webSearches.composer.statusTitle
                         inlineRemoteState.busy -> if (inlineRemoteState.card?.timer == true) "タイマーを処理中" else
                             inlineRemoteState.card?.readoutLabel?.let { "${it}を取得中" } ?: "家電を操作中"
                         headerStatusTitleOverride != null -> headerStatusTitleOverride
@@ -5911,180 +6409,9 @@ fun Home(
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            // drawerBg は必ず @Composable スコープ（Home() 内）で評価すること
-            val drawerBg = MaterialTheme.colorScheme.surface
-            val drawerColor = drawerBg
-
-            // Golden ratio based midpoint (1/φ)
-            val fadeMidPos = 0.618f
-            val fadeMidAlpha = 0.55f
-            val fadeMaxAlpha = 0.68f
-
-            // 下端フェード（透明→濃い）
-            val bottomFadeStops = arrayOf(
-                0.0f to drawerColor.copy(alpha = 0.0f),
-                fadeMidPos to drawerColor.copy(alpha = fadeMidAlpha),
-                1.0f to drawerColor.copy(alpha = fadeMaxAlpha),
-            )
-
-            // 上端フェード（濃い→透明）※ bottom の反転
-            val topFadeStops = arrayOf(
-                0.0f to drawerColor.copy(alpha = fadeMaxAlpha),
-                fadeMidPos to drawerColor.copy(alpha = fadeMidAlpha),
-                1.0f to drawerColor.copy(alpha = 0.0f),
-            )
-            ModalDrawerSheet(
-                // 上：Drawer 側のデフォルト safe drawing inset を無効化して検索窓の先頭位置を詰める
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                drawerContainerColor = drawerBg,
-                drawerTonalElevation = 0.dp,
-            ) {
-                val newChatButtonHeight = 40.dp
-                val newChatListTopGap = 0.dp
-                // 下端フェード：帯感を減らすため高さを少し詰める（overlayのみでレイアウトは壊さない）
-                val drawerBottomFadeHeight = 32.dp
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .fillMaxWidth()
-                        // 上：詰めすぎ防止のため最小限の top padding を残す
-                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp)
-                ) {
-                    DrawerSearchPill(
-                        value = chatSearchQuery,
-                        onValueChange = { chatSearchQuery = it },
-                        onClear = { chatSearchQuery = "" },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            // 上：検索ピルと New chat ボタンの間隔を 8dp 維持する
-                            .padding(top = 8.dp)
-                    ) {
-                        if (filteredChats.isEmpty()) {
-                            Text(
-                                text = "該当なし",
-                                // 上：New chat ボタン下から空状態メッセージを表示する
-                                modifier = Modifier.padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = newChatButtonHeight + newChatListTopGap + 12.dp,
-                                    bottom = 12.dp,
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(
-                                    top = newChatButtonHeight + newChatListTopGap,
-                                    // 最終行がフェードに被らないように bottom padding を増やす
-                                    bottom = 12.dp + drawerBottomFadeHeight,
-                                )
-                            ) {
-                                items(filteredChats, key = { it.chatId }) { chat ->
-                                    val previewText = latestMessagePreviewByChatId[chat.chatId].orEmpty()
-                                    TextButton(
-                                        onClick = {
-                                            remoteConversation.cancel()
-                                            suppressChatContentWhileClosingDrawer = true
-                                            suppressAutoNewChat = true
-                                            pendingNavigateChatId = chat.chatId
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp)
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = chat.title,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            if (previewText.isNotEmpty()) {
-                                                Text(
-                                                    text = previewText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 下端フェードは帯に見えないよう max alpha を落として midpoint を前倒し
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .height(drawerBottomFadeHeight)
-                                .drawBehind {
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            colorStops = bottomFadeStops
-                                        )
-                                    )
-                                }
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .fillMaxWidth()
-                                // New chat ボタン下端より 8dp 下までフェードを伸ばし、透明側の境目をさらに目立たせない
-                                // ※スレッド開始位置は維持（LazyColumn の contentPadding.top は変更しない）
-                                .height(newChatButtonHeight + 6.dp)
-                                .drawBehind {
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            colorStops = topFadeStops
-                                        )
-                                    )
-                                }
-                        )
-                        ElevatedButton(
-                            onClick = createNewChatAndNavigate,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .zIndex(1f)
-                                .height(newChatButtonHeight),
-                            elevation = ButtonDefaults.elevatedButtonElevation(
-                                defaultElevation = 6.dp,
-                                pressedElevation = 8.dp,
-                                focusedElevation = 6.dp,
-                                hoveredElevation = 6.dp,
-                                disabledElevation = 0.dp,
-                            )
-                        ) {
-                            Text("New chat")
-                        }
-                    }
-                }
-            }
-        }
-    ) {
-    if (suppressChatContentWhileClosingDrawer) {
-        Box(modifier = Modifier.fillMaxSize())
-    } else {
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-    Scaffold(
-        // 上部の自動 Insets を無効化し、TopAppBar 側でのみ安全領域を制御する
-        contentWindowInsets = WindowInsets(left = 0, top = 0, right = 0, bottom = 0),
-        topBar = chatTopBar,
-        bottomBar = {
+    // Give the composer its own captures so the drawer lambda stays below the DEX argument limit.
+    val chatComposer: @Composable () -> Unit = composer@{
+        if (suppressChatContentWhileClosingDrawer) return@composer
         val textMeasurer = rememberTextMeasurer()
         val maxComposerLines = 6
         val composerTextStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -6177,11 +6504,11 @@ fun Home(
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                    WebSearchPanel(webSearch, webSearchBindings)
+                                    WebSearchPanel(webSearches.composer, webSearches.bindings)
                                     if (webSearchMode) {
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                                             Text("ウェブ検索：DuckDuckGo", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                            TextButton(onClick = { webSearch.cancel(); webSearchMode = false }) { Text("解除") }
+                                            TextButton(onClick = { webSearches.composer.cancel(); webSearchMode = false }) { Text("解除") }
                                         }
                                     }
                                 assistantRequests.status?.let { status ->
@@ -6242,7 +6569,7 @@ fun Home(
                                     Spacer(modifier = Modifier.width(0.dp))
 
                                     IconButton(
-                                        enabled = !webSearch.busy && !inlineRemoteState.busy && !isRemoteControlModelBusy,
+                                        enabled = !webSearches.composer.busy && !inlineRemoteState.busy && !isRemoteControlModelBusy,
                                         onClick = { cancelAssistantCapture(); attachSheetOpen = true },
                                         modifier = Modifier
                                             .size(ComposerButtonSize)
@@ -6269,7 +6596,7 @@ fun Home(
                                         value = userPrompt,
                                         onValueChange = { newValue ->
                                             cancelAssistantCapture()
-                                            webSearch.cancel()
+                                            webSearches.composer.cancel()
                                             userPrompt = newValue
                                             viewModel.onUserInteraction()
                                         },
@@ -6345,14 +6672,14 @@ fun Home(
                                             cancelAssistantCapture()
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
-                                            if (webSearch.busy) { webSearch.cancel(); return@send }
+                                            if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
                                             if (pendingWeatherQuestion != null || pendingLayaWeatherTurn != null || pendingCurrentLocationQuestion != null || pendingTimerQuestion != null) return@send
                                             if (voiceQuestion != null) {
                                                 if (voiceQuestion.chatId != effectiveChatId) return@send
                                                 val conversationId = voiceQuestion.conversationSessionId
                                                 if (conversationId != null && conversationId != liveConversation.sessionId) return@send
                                                 if (!canStartLocalCameraQuestion || (voiceQuestion.wav != null && !canAttachChatAudio)) {
-                                                    if (conversationId != null) liveConversation.turnError = "ローカル推論を開始できませんでした。"
+                                                    if (conversationId != null) liveConversation.turnError = "会話の処理を開始できませんでした。"
                                                     coroutineScope.launch {
                                                         snackbarHostState.showSnackbar("カメラ音声の質問を開始できませんでした。ローカルモデルと実行状態を確認してください。")
                                                     }
@@ -6365,6 +6692,82 @@ fun Home(
                                             }
                                             if (remoteControlChatOpen || RemoteControlChatModelLease.busy.value) return@send
                                             viewModel.onUserInteraction()
+                                            if (voiceQuestion?.conversationSessionId != null && !voiceQuestion.transcript.isNullOrBlank() &&
+                                                !liveConversation.specificationDiscussion
+                                            ) {
+                                                val transcript = voiceQuestion.transcript.orEmpty()
+                                                val checkReply = liveMicrophoneCheckReply(transcript)
+                                                if (checkReply != null) {
+                                                    localStopRequested = false
+                                                    liveConversation.turn = voiceQuestion
+                                                    voiceQuestion.timing?.beginPhase(LiveLatencyPhase.ANSWERING)
+                                                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                        try {
+                                                            publishLiveConversationAnswer(voiceQuestion, checkReply)
+                                                            viewModel.insertCompletedTurn(voiceQuestion.chatId, transcript, checkReply)
+                                                        } catch (cancelled: CancellationException) {
+                                                            throw cancelled
+                                                        } catch (failure: Exception) {
+                                                            Log.e("ChatScreen", "Saving the live microphone check failed", failure)
+                                                            if (liveConversation.turn === voiceQuestion) {
+                                                                liveConversation.turnError = "聞き取り確認を履歴に保存できませんでした。"
+                                                            }
+                                                        } finally {
+                                                            finishLiveConversationTurn(voiceQuestion)
+                                                        }
+                                                    }
+                                                    return@send
+                                                }
+                                                val route = voiceQuestion.clarification?.let { RemoteControlConversationRoute.Reply(it) } ?: synchronized(remoteConversationPolicy) {
+                                                    if (voiceQuestion.searchSeed?.usesImage == false) {
+                                                        remoteConversationPolicy.clear()
+                                                        RemoteControlConversationRoute.Chat
+                                                    } else {
+                                                        remoteConversationPolicy.routeLiveRemoteControl(
+                                                            transcript, remoteCatalog, System.currentTimeMillis(), voiceQuestion.speechAddress,
+                                                        )
+                                                    }
+                                                }
+                                                if (route !is RemoteControlConversationRoute.Chat) {
+                                                    voiceQuestion.timing?.beginPhase(LiveLatencyPhase.ACTION)
+                                                    liveConversation.memory.markRemote(voiceQuestion.memoryTurn)
+                                                    liveConversation.memorySummary = liveConversation.memory.summary()
+                                                    stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                    localStopRequested = false
+                                                    liveConversation.turn = voiceQuestion
+                                                    liveConversation.answer = null
+                                                    liveConversation.turnError = null
+                                                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                        fun current() = effectiveChatId == voiceQuestion.chatId &&
+                                                            liveConversation.sessionId == voiceQuestion.conversationSessionId &&
+                                                            liveConversation.turn === voiceQuestion
+                                                        try {
+                                                            if (!liveConversation.remoteControl.run(
+                                                                    remoteConversation, route, transcript, voiceQuestion.chatId, ::current,
+                                                                    operationBlockReason = { layaTrial.liveOperationBlockReason(route, remoteCatalog) },
+                                                                    reply = { publishLiveConversationAnswer(voiceQuestion, it) },
+                                                                )) liveConversation.turnError = "前の家電操作が終わるまでお待ちください。"
+                                                        } catch (cancelled: CancellationException) {
+                                                            voiceQuestion.timing?.cancel()
+                                                            if (current()) liveConversation.turnError = "家電操作の処理を中止しました。"
+                                                            throw cancelled
+                                                        } catch (_: Exception) {
+                                                            voiceQuestion.timing?.fail()
+                                                            if (current()) liveConversation.turnError = "家電操作の結果を確認できませんでした。自動では再送しません。"
+                                                        } finally {
+                                                            finishLiveConversationTurn(voiceQuestion)
+                                                        }
+                                                    }
+                                                    return@send
+                                                }
+                                            }
+                                            val liveTextSearch = voiceQuestion?.searchSeed?.takeUnless { it.usesImage }
+                                            if (voiceQuestion != null && liveTextSearch != null && voiceQuestion.searchResult == null &&
+                                                voiceQuestion.clarification == null
+                                            ) {
+                                                startLiveTextSearch(voiceQuestion, liveTextSearch)
+                                                return@send
+                                            }
                                             if (!isInferenceRunningUi && isComposerStopActive) {
                                                 stopTtsWithCleanup(
                                                     suppressedMessageId = streamingSpeechState.stopButtonOwnerAssistantMessageId
@@ -6518,12 +6921,13 @@ fun Home(
                                                 return@send
                                             }
 
-                                            val requestedWebSearch = if (voiceQuestion == null) webSearchRequest(userPrompt, webSearchMode) else null
+                                            val requestedWebSearch = if (voiceQuestion == null) webSearchSubject(userPrompt, webSearchMode) else null
+                                            if (voiceQuestion == null && webSearchMode && requestedWebSearch == null) return@send
                                             val preparedWebSearch = if (requestedWebSearch != null) {
                                                 val problem = when {
                                                     hasComposerMedia -> "ウェブ検索は文章だけで利用できます。添付を取り除いてください。"
                                                     !sendAvailability.enabled -> chatSendBlockedSnackbarMessage(sendAvailability.blockedReason)
-                                                    else -> webSearchQueryProblem(requestedWebSearch)
+                                                    else -> null
                                                 }
                                                 if (problem != null) {
                                                     coroutineScope.launch { snackbarHostState.showSnackbar(problem) }
@@ -6531,14 +6935,17 @@ fun Home(
                                                 }
                                                 val owner = WebSearchOwner(effectiveChatId ?: return@send, userPrompt,
                                                     webSearchDestination(selectedInferenceTarget, composerLocalModelPath, baseUrl, activeRemoteProvider.storageValue, selectedModel))
-                                                webSearch.takeReady(owner) ?: run {
+                                                webSearches.composer.takeReady(owner) ?: run {
                                                     stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
                                                     remoteFocusManager.clearFocus()
                                                     remoteKeyboard?.hide()
-                                                    webSearch.start(owner, requestedWebSearch)
+                                                    val previousTopic = allChatsOrNull.modelChatHistory().lastOrNull {
+                                                        it.chatId == owner.chatId && it.isSendbyMe && it.status == MessageStatus.COMPLETED
+                                                    }?.message
+                                                    webSearches.composer.startInferred(owner, requestedWebSearch, previousTopic)
                                                     return@send
                                                 }
-                                            } else null
+                                            } else voiceQuestion?.searchResult?.evidence
 
                                             val layaWeatherMode = if (requestedWebSearch == null && voiceQuestion == null && !hasComposerMedia &&
                                                 selectedInferenceTarget == InferenceTarget.LOCAL
@@ -6635,14 +7042,13 @@ fun Home(
                                             Log.i("ChatScreen", "send entry selectedInferenceTarget=$selectedInferenceTarget")
                                             when (selectedInferenceTarget) {
                                                 InferenceTarget.SERVER -> {
-                                                    if (voiceQuestion != null) return@send
                                                     val currentChatId = effectiveChatId
                                                     if (currentChatId != null) {
-                                                        val requestDraft = userPrompt
-                                                        val requestAttachmentUris = selectedImageUris
-                                                        val requestAudioUri = selectedAudioUriString?.let(Uri::parse)
+                                                        val requestDraft = voiceQuestion?.transcript ?: userPrompt
+                                                        val requestAttachmentUris = if (voiceQuestion == null) selectedImageUris else emptyList()
+                                                        val requestAudioUri = if (voiceQuestion == null) selectedAudioUriString?.let(Uri::parse) else null
                                                         val requestAudioName = selectedAudioName
-                                                        val requestVideo = remoteVideo.draft
+                                                        val requestVideo = if (voiceQuestion == null) remoteVideo.draft else null
                                                         val requestPrompt = if (requestVideo != null) {
                                                             effectiveRemoteVideoPrompt(requestDraft)
                                                         } else NpuImageInputPolicy.effectivePrompt(
@@ -6651,7 +7057,8 @@ fun Home(
                                                             hasAudio = requestAudioUri != null,
                                                         )
                                                         if (requestPrompt.isBlank()) return@send
-                                                        val sensorAwarePrompt = promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.orEmpty(), currentChatId)
+                                                        val sensorAwarePrompt = promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.modelChatHistory(), currentChatId)
+                                                        codexHeaderFailure = null
                                                         pendingAssistantImageInputCount = requestAttachmentUris.size
                                                         placeholder = "I'm thinking ... "
                                                         toggle = true
@@ -6664,6 +7071,7 @@ fun Home(
                                                         )
                                                         prompt = requestPrompt
                                                         remoteStopRequested = false
+                                                        if (voiceQuestion?.conversationSessionId != null) { liveConversation.turn = voiceQuestion; localStopRequested = false }
                                                         assistantGenerationSessionController.start(
                                                             requestId = SystemClock.elapsedRealtimeNanos(),
                                                             chatId = currentChatId,
@@ -6671,17 +7079,29 @@ fun Home(
                                                         val requestJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
                                                             var userMessageSaved = false
                                                             try {
+                                                                val liveAttachments = if (voiceQuestion != null) withContext(Dispatchers.IO) {
+                                                                    if (voiceQuestion.cameraEpoch != null && voiceQuestion.cameraEpoch != liveConversation.camera.epoch)
+                                                                        throw CancellationException("カメラ入力が切り替わりました")
+                                                                    ChatAttachmentImagePreparer.saveCapturedJpegs(context.applicationContext, voiceQuestion.frames.map { it.jpeg })
+                                                                        .map { Uri.fromFile(it) }
+                                                                } else requestAttachmentUris
                                                                 viewModel.sendPrompt(
-                                                                    prompt = sensorAwarePrompt,
+                                                                    prompt = if (voiceQuestion == null) sensorAwarePrompt else withLiveConversationMemory(
+                                                                        voiceQuestion.memoryTurn?.context,
+                                                                        if (liveAttachments.isEmpty()) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt),
                                                                     chatId = currentChatId,
-                                                                    conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId",
+                                                                    conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId" +
+                                                                        (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
                                                                     replyContext = preparedWebSearch,
                                                                     model = selectedModel,
-                                                                    attachmentUris = requestAttachmentUris,
+                                                                    attachmentUris = liveAttachments,
                                                                     context = context.applicationContext,
                                                                     audioUri = requestAudioUri,
                                                                     videoAttachmentUri = requestVideo?.uri,
                                                                     includeVideoAudio = remoteVideo.includesRemoteVideoAudio,
+                                                                    includeHistory = voiceQuestion == null,
+                                                                    systemInstructions = if (voiceQuestion != null) LIVE_CONVERSATION_INSTRUCTIONS else null,
+                                                                    isLiveConversation = voiceQuestion?.conversationSessionId != null || liveConversation.sessionId != null,
                                                                     onRequestPrepared = { savedAttachmentUriStrings ->
                                                                         viewModel.insertMessage(
                                                                             Message(
@@ -6697,7 +7117,9 @@ fun Home(
                                                                     },
                                                                     onInferenceStarting = {
                                                                         withContext(NonCancellable) {
-                                                                            if (remoteStopRequested || effectiveChatId != currentChatId) {
+                                                                            if (remoteStopRequested || effectiveChatId != currentChatId ||
+                                                                                voiceQuestion != null && (liveConversation.turn !== voiceQuestion ||
+                                                                                    voiceQuestion.cameraEpoch != null && voiceQuestion.cameraEpoch != liveConversation.camera.epoch)) {
                                                                                 throw CancellationException("server request ended before inference")
                                                                             }
                                                                             val lifecycle = startStreamingAssistantLifecycleSerialized(
@@ -6714,11 +7136,21 @@ fun Home(
                                                                                 throw CancellationException("server request ended before inference")
                                                                             }
                                                                             assistantGenerationSessionController.claimMessage(assistantId)
+                                                                            voiceQuestion?.timing?.beginPhase(LiveLatencyPhase.ANSWERING)
                                                                         }
                                                                     },
                                                                 )
+                                                            } catch (cancelled: CancellationException) {
+                                                                voiceQuestion?.timing?.cancel()
+                                                                throw cancelled
+                                                            } catch (failure: Exception) {
+                                                                if (voiceQuestion != null && liveConversation.turn === voiceQuestion) {
+                                                                    voiceQuestion.timing?.fail()
+                                                                    liveConversation.turnError = "会話の送信を開始できませんでした。"
+                                                                    finishLiveConversationTurn(voiceQuestion)
+                                                                }
                                                             } finally {
-                                                                if (!userMessageSaved && effectiveChatId == currentChatId) {
+                                                                if (!userMessageSaved && voiceQuestion == null && effectiveChatId == currentChatId) {
                                                                     if (userPrompt.isEmpty()) userPrompt = requestDraft
                                                                     if (selectedImageUriStrings.isEmpty()) {
                                                                         selectedImageUriStrings = requestAttachmentUris.map(Uri::toString)
@@ -6786,7 +7218,7 @@ fun Home(
                                                         )
                                                     }
                                                     if (requestPrompt.isBlank()) return@send
-                                                    val recentTurns = allChatsOrNull.orEmpty().takeLast(2)
+                                                    val recentTurns = allChatsOrNull.modelChatHistory().takeLast(2)
                                                     val previousQuestion = recentTurns.firstOrNull()
                                                         ?.takeIf { recentTurns.size == 2 && it.isSendbyMe && it.status == MessageStatus.COMPLETED }
                                                     val previousReply = recentTurns.lastOrNull()
@@ -6858,8 +7290,8 @@ fun Home(
                                                         weather = weatherRequest?.let { LocalWeatherContext(context.applicationContext, it, requestPrompt) },
                                                         webSearch = preparedWebSearch,
                                                     )
-                                                    val localConversationHistorySnapshot = allChatsOrNull.orEmpty()
-                                                        .filter { it.status == MessageStatus.COMPLETED }
+                                                    val localConversationHistorySnapshot = localHistoryForInference.orEmpty()
+                                                        .filter { voiceQuestion?.conversationSessionId == null && it.status == MessageStatus.COMPLETED }
                                                         .mapNotNull { message ->
                                                             val images = if (message.isSendbyMe) message.localConversationImageFilePaths() else emptyList()
                                                             val audio = if (message.isSendbyMe && voiceQuestion?.conversationSessionId == null) {
@@ -6947,14 +7379,14 @@ fun Home(
                                                         }
                                                         if (voiceQuestion?.conversationSessionId != null) liveConversation.turn = voiceQuestion
                                                         sendLocalMedia(
-                                                            LocalMediaSendRoute.GenieX(genieXRoute, allChatsOrNull.orEmpty().map { it.copy(message = historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) }),
+                                                            LocalMediaSendRoute.GenieX(genieXRoute, allChatsOrNull.modelChatHistory().map { it.copy(message = historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) }),
                                                             currentChatId, requestPrompt, requestImageUriStrings.map(Uri::parse), requestAudioUri, voiceQuestion,
                                                             video = requestVideo,
                                                             replyContext = replyContext,
                                                         )
                                                         return@send
                                                     }
-                                                    if (genericLiteRtMediaRoute != null && requestHasMediaContext) {
+                                                    if (genericLiteRtMediaRoute != null && (requestHasMediaContext || voiceQuestion != null)) {
                                                         val currentChatId = effectiveChatId ?: return@send
                                                         val history = NpuConversationPrefacePlanner.plan(
                                                             history = localConversationHistorySnapshot,
@@ -7403,6 +7835,8 @@ fun Home(
                                                                             AssistantGenerationSession.StreamingOwner.NPU_NATIVE,
                                                                         )
                                                                         npuS1DecodeStartedAtMs = SystemClock.elapsedRealtime()
+                                                                        didReceiveRealLocalPartial = false
+                                                                        assistantGenerationSessionController.beginInferenceMeasurement(requireNotNull(npuS1DecodeStartedAtMs))
                                                                         recordNpuS1MemorySnapshot(MEMORY_STAGE_BEFORE_ENGINE_CALL)
                                                                         npuRealPromptTrace(
                                                                             buildNpuRealPromptHandoffTrace(
@@ -7431,9 +7865,12 @@ fun Home(
                                                                             )
                                                                             val prefacePlan = NpuConversationPrefacePlanner.plan(
                                                                                 history = localConversationHistorySnapshot,
-                                                                                currentUserPrompt = requestPrompt,
+                                                                                currentUserPrompt = if (voiceQuestion?.conversationSessionId != null) withLiveConversationMemory(
+                                                                                    voiceQuestion.memoryTurn?.context, if (voiceQuestion.frames.isEmpty()) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt,
+                                                                                ) else requestPrompt,
                                                                             )
                                                                             if (NpuKotlinConversationProductRoute.enabled) {
+                                                                                if (voiceQuestion?.conversationSessionId != null) NpuKotlinConversationProductRoute.reset("live-conversation-turn")
                                                                                 val kotlinConversationAttempt = NpuKotlinConversationProductRoute.run(
                                                                                     context = context.applicationContext,
                                                                                     chatId = npuChatId,
@@ -7467,7 +7904,7 @@ fun Home(
                                                                                         }
                                                                                     },
                                                                                     trace = npuRealPromptTrace,
-                                                                                    retainConversation = replyContext == null,
+                                                                                    retainConversation = replyContext == null && voiceQuestion?.conversationSessionId == null,
                                                                                 )
                                                                                 npuProductNativeStreamingUsed = kotlinConversationAttempt.nativeStreamingUsed
                                                                                 npuProductStreamingChunkCount = kotlinConversationAttempt.nativeStreamingChunkCount
@@ -7500,8 +7937,10 @@ fun Home(
                                                                                         mode = effectiveNpuStandardRouteMode,
                                                                                         trace = npuRealPromptTrace,
                                                                                     ).run(
-                                                                                        userPrompt = localPromptWithDeviceTime(replyContext.withReplyContext(requestPrompt)),
-                                                                                        contextText = LocalConversationHistoryPolicy.npuContext(localConversationHistorySnapshot),
+                                                                                        userPrompt = localPromptWithDeviceTime(replyContext.withReplyContext(
+                                                                                            if (voiceQuestion?.conversationSessionId != null && voiceQuestion.frames.isEmpty()) liveAudioOnlyPrompt(requestPrompt) else requestPrompt,
+                                                                                        )),
+                                                                                        contextText = if (voiceQuestion?.conversationSessionId != null) voiceQuestion.memoryTurn?.context.orEmpty() else LocalConversationHistoryPolicy.npuContext(localConversationHistorySnapshot),
                                                                                         selectedModelFile = localBaseModelFilePath,
                                                                                         maxOutputTokens = npuStandardRouteMaxOutputTokens,
                                                                                     )
@@ -7518,6 +7957,9 @@ fun Home(
                                                                         decodeStartedAtMs = npuS1DecodeStartedAtMs,
                                                                     ),
                                                                 )
+                                                                if (s1Result.successCriteriaMet) {
+                                                                    assistantGenerationSessionController.inferenceProgress?.complete(SystemClock.elapsedRealtime())
+                                                                }
                                                                 if (
                                                                     npuModelEligibility.npuModelEligible &&
                                                                     !npuStandardRouteRolloutSelection.completedRouteDisabledByProperty
@@ -8127,7 +8569,9 @@ fun Home(
                                                                     // after the native NPU response has already been committed as COMPLETED.
                                                                     assistantGenerationSessionController.complete(assistantId)
                                                                     npuStandardRoutePreviewMessageId = assistantId
-                                                                    publishLiveConversationAnswer(voiceQuestion, npuStandardRouteAssistantTextForPersist)
+                                                                    publishLiveConversationAnswer(
+                                                                        voiceQuestion, npuStandardRouteAssistantTextForPersist, allowReadingResume = true,
+                                                                    )
                                                                     streamingGuardEpoch += 1
                                                                     lastPersistedStreamingAssistantText =
                                                                         npuStandardRouteAssistantTextForPersist
@@ -9287,6 +9731,7 @@ fun Home(
                                                         isLocalInferenceRunning = true
                                                         val localRunGuardEpoch = streamingGuardEpoch
                                                         val localRunStartedAtMs = SystemClock.elapsedRealtime()
+                                                        assistantGenerationSessionController.beginInferenceMeasurement(localRunStartedAtMs)
                                                         val localRunStartedAtNs = SystemClock.elapsedRealtimeNanos()
                                                         val localRouteTimedOut = AtomicBoolean(false)
                                                         val gpuRouteProgressTracker = GpuRouteProgressTracker(
@@ -10358,6 +10803,7 @@ fun Home(
                                                             }
                                                             localInferenceEngineState = runResult?.state
                                                                 ?: LocalInferenceEngineState.ERROR
+                                                            assistantGenerationSessionController.inferenceProgress?.complete(SystemClock.elapsedRealtime())
                                                             val localGenerationTimeMs =
                                                                 (SystemClock.elapsedRealtime() - localRunStartedAtMs).coerceAtLeast(0L)
                                                             val runResultWithUiTrace = normalizeLocalInferenceRunResult(
@@ -10925,12 +11371,12 @@ fun Home(
                                         WebSearchOwner(requireNotNull(effectiveChatId), userPrompt,
                                             webSearchDestination(selectedInferenceTarget, composerLocalModelPath, baseUrl, activeRemoteProvider.storageValue, selectedModel))
                                     } else null
-                                    LaunchedEffect(webSearchOwner) { webSearch.invalidateUnless(webSearchOwner) }
-                                    LaunchedEffect(webSearch.ready?.id, webSearchOwner) {
-                                        if (webSearch.ready?.owner == webSearchOwner && webSearch.ready != null &&
+                                    LaunchedEffect(webSearchOwner) { webSearches.composer.invalidateUnless(webSearchOwner) }
+                                    LaunchedEffect(webSearches.composer.ready?.id, webSearchOwner) {
+                                        if (webSearches.composer.ready?.owner == webSearchOwner && webSearches.composer.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantExternalBusy = deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearch.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
+                                    val assistantExternalBusy = deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
@@ -11055,16 +11501,16 @@ fun Home(
                                             if (chatId == effectiveChatId && question == userPrompt && !hasComposerMedia) sendComposer(null)
                                         }
                                     }
-                                    LaunchedEffect(liveConversation.pendingQuestion) {
-                                        liveConversation.pendingQuestion?.let { voiceQuestion ->
+                                    LaunchedEffect(liveConversation.pendingQuestion, canStartLocalCameraQuestion) {
+                                        liveConversation.pendingQuestion?.takeIf { canStartLocalCameraQuestion }?.let { voiceQuestion ->
                                             liveConversation.pendingQuestion = null
                                             sendComposer(voiceQuestion)
                                         }
                                     }
                                     IconButton(
-                                        enabled = !deviceMotion.active && !webSearch.busy && !isComposerStopActive && !inlineRemoteState.busy && !isRemoteControlModelBusy &&
+                                        enabled = !deviceMotion.active && !webSearches.composer.busy && !isComposerStopActive && !inlineRemoteState.busy && !isRemoteControlModelBusy &&
                                             !hasComposerMedia,
-                                        onClick = { cancelAssistantCapture(); webSearch.cancel(); webSearchMode = !webSearchMode },
+                                        onClick = { cancelAssistantCapture(); webSearches.composer.cancel(); webSearchMode = !webSearchMode },
                                         modifier = Modifier.testTag("chat-web-search-toggle").size(ComposerButtonSize).align(Alignment.Bottom),
                                     ) {
                                         Icon(Icons.Default.Language,
@@ -11072,7 +11518,7 @@ fun Home(
                                             tint = if (webSearchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     IconButton(
-                                        enabled = webSearch.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
+                                        enabled = webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
@@ -11104,12 +11550,12 @@ fun Home(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                            imageVector = if (webSearch.busy || isComposerStopActive || inlineRemoteState.busy) {
+                                            imageVector = if (webSearches.composer.busy || isComposerStopActive || inlineRemoteState.busy) {
                                                     Icons.Filled.Stop
                                                 } else {
                                                     Icons.Filled.ArrowUpward
                                                 },
-                                            contentDescription = if (webSearch.busy || isComposerStopActive || inlineRemoteState.busy) {
+                                            contentDescription = if (webSearches.composer.busy || isComposerStopActive || inlineRemoteState.busy) {
                                                     "Stop Button"
                                                 } else {
                                                     "Send Button"
@@ -11263,7 +11709,181 @@ fun Home(
                 }
             }
         }
-    }) { paddingValues ->
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            // drawerBg は必ず @Composable スコープ（Home() 内）で評価すること
+            val drawerBg = MaterialTheme.colorScheme.surface
+            val drawerColor = drawerBg
+
+            // Golden ratio based midpoint (1/φ)
+            val fadeMidPos = 0.618f
+            val fadeMidAlpha = 0.55f
+            val fadeMaxAlpha = 0.68f
+
+            // 下端フェード（透明→濃い）
+            val bottomFadeStops = arrayOf(
+                0.0f to drawerColor.copy(alpha = 0.0f),
+                fadeMidPos to drawerColor.copy(alpha = fadeMidAlpha),
+                1.0f to drawerColor.copy(alpha = fadeMaxAlpha),
+            )
+
+            // 上端フェード（濃い→透明）※ bottom の反転
+            val topFadeStops = arrayOf(
+                0.0f to drawerColor.copy(alpha = fadeMaxAlpha),
+                fadeMidPos to drawerColor.copy(alpha = fadeMidAlpha),
+                1.0f to drawerColor.copy(alpha = 0.0f),
+            )
+            ModalDrawerSheet(
+                // 上：Drawer 側のデフォルト safe drawing inset を無効化して検索窓の先頭位置を詰める
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                drawerContainerColor = drawerBg,
+                drawerTonalElevation = 0.dp,
+            ) {
+                val newChatButtonHeight = 40.dp
+                val newChatListTopGap = 0.dp
+                // 下端フェード：帯感を減らすため高さを少し詰める（overlayのみでレイアウトは壊さない）
+                val drawerBottomFadeHeight = 32.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .fillMaxWidth()
+                        // 上：詰めすぎ防止のため最小限の top padding を残す
+                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    DrawerSearchPill(
+                        value = chatSearchQuery,
+                        onValueChange = { chatSearchQuery = it },
+                        onClear = { chatSearchQuery = "" },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            // 上：検索ピルと New chat ボタンの間隔を 8dp 維持する
+                            .padding(top = 8.dp)
+                    ) {
+                        if (filteredChats.isEmpty()) {
+                            Text(
+                                text = "該当なし",
+                                // 上：New chat ボタン下から空状態メッセージを表示する
+                                modifier = Modifier.padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = newChatButtonHeight + newChatListTopGap + 12.dp,
+                                    bottom = 12.dp,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(
+                                    top = newChatButtonHeight + newChatListTopGap,
+                                    // 最終行がフェードに被らないように bottom padding を増やす
+                                    bottom = 12.dp + drawerBottomFadeHeight,
+                                )
+                            ) {
+                                items(filteredChats, key = { it.chatId }) { chat ->
+                                    val previewText = latestMessagePreviewByChatId[chat.chatId].orEmpty()
+                                    TextButton(
+                                        onClick = {
+                                            remoteConversation.cancel()
+                                            suppressChatContentWhileClosingDrawer = true
+                                            suppressAutoNewChat = true
+                                            pendingNavigateChatId = chat.chatId
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = chat.title,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            if (previewText.isNotEmpty()) {
+                                                Text(
+                                                    text = previewText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 下端フェードは帯に見えないよう max alpha を落として midpoint を前倒し
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(drawerBottomFadeHeight)
+                                .drawBehind {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colorStops = bottomFadeStops
+                                        )
+                                    )
+                                }
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                // New chat ボタン下端より 8dp 下までフェードを伸ばし、透明側の境目をさらに目立たせない
+                                // ※スレッド開始位置は維持（LazyColumn の contentPadding.top は変更しない）
+                                .height(newChatButtonHeight + 6.dp)
+                                .drawBehind {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colorStops = topFadeStops
+                                        )
+                                    )
+                                }
+                        )
+                        ElevatedButton(
+                            onClick = createNewChatAndNavigate,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .zIndex(1f)
+                                .height(newChatButtonHeight),
+                            elevation = ButtonDefaults.elevatedButtonElevation(
+                                defaultElevation = 6.dp,
+                                pressedElevation = 8.dp,
+                                focusedElevation = 6.dp,
+                                hoveredElevation = 6.dp,
+                                disabledElevation = 0.dp,
+                            )
+                        ) {
+                            Text("New chat")
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+        ) {
+    Scaffold(
+        // 上部の自動 Insets を無効化し、TopAppBar 側でのみ安全領域を制御する
+        contentWindowInsets = WindowInsets(left = 0, top = 0, right = 0, bottom = 0),
+        topBar = chatTopBar,
+        bottomBar = chatComposer,
+    ) messages@{ paddingValues ->
+        if (suppressChatContentWhileClosingDrawer) return@messages
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -11282,7 +11902,7 @@ fun Home(
 
             if (allChatsOrNull != null) {
                 val currentChatId = effectiveChatId
-                val messagesForListBase: List<Message> = allChatsOrNull
+                val messagesForListBase = allChatsOrNull
                 val pendingLocalUserMessageForRender = pendingLocalUserMessageText
                     ?.takeIf {
                         shouldShowPendingLocalUserMessage(
@@ -11399,7 +12019,9 @@ fun Home(
                         }
                         // LazyColumn tail layout:
                         // [messages...] + [assistant_streaming_indicator?] + [composer_spacer]
-                        val hasLoadingTailItem = isServerLoadingUi
+                        val hasLoadingTailItem = isServerLoadingUi && messagesForList.none { message ->
+                            message.messageID == streamingAssistantMessageId && !message.isSendbyMe
+                        }
 
                         val lastContentIndex = remember(messagesForList.size, hasLoadingTailItem) {
                             val lastMessageIndex = messagesForList.lastIndex
@@ -11696,7 +12318,21 @@ fun Home(
                                     itemsIndexed(
                                         items = messagesForList,
                                         key = { index, _ -> stableChatMessageKey(messagesForList, index) }
-                                    ) { index, message ->
+                                    ) { index, row ->
+                                        val loaded = rememberVisibleHistoryMessage(
+                                            row,
+                                            transient = shouldShowTransientAssistantRow && index == messagesForList.lastIndex,
+                                            recentBody = messageHistory?.recentBodies?.get(row),
+                                            viewModel = viewModel,
+                                        )
+                                        val message = loaded?.getOrNull()
+                                        if (message == null) {
+                                            Text(
+                                                if (loaded == null) "メッセージを読み込み中…" else "メッセージを読み込めませんでした。",
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                                            )
+                                            return@itemsIndexed
+                                        }
                                         if (message.isSendbyMe) {
                                             ChatBubble(
                                                 message = message.message,
@@ -11705,6 +12341,9 @@ fun Home(
                                                 attachmentUriStringsJson = message.attachmentUriStringsJson,
                                                 createdAtEpochMs = message.createdAtEpochMs,
                                             )
+                                        } else if (message.isCalendarReadHistory()) {
+                                            CalendarReadHistoryCard(message,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                                         } else if (message.isRemoteControlCard()) {
                                             InlineRemoteControlCard(message = message, state = inlineRemoteState,
                                                 onCancel = remoteConversation::cancel,
@@ -11733,6 +12372,7 @@ fun Home(
                                                     message.messageID == streamingAssistantMessageId
                                             val isProvisionalStreamingAssistantRow =
                                                 streamingAssistantMessageId == null &&
+                                                    shouldShowTransientAssistantRow &&
                                                     index == messagesForList.lastIndex
                                             val isStreamingMessageRow =
                                                 isInferenceRunningUi &&
@@ -11740,16 +12380,13 @@ fun Home(
                                                         isPersistedStreamingAssistantRow ||
                                                             isProvisionalStreamingAssistantRow
                                                         )
-                                            val assistantDisplayMessage = buildAssistantDisplayText(
-                                                originalMessage = message.message,
-                                                tailLimitChars = if (devStreamingTailLimitEnabled || isStreamingMessageRow) {
-                                                    assistantRenderTailLimitChars
-                                                } else {
-                                                    Int.MAX_VALUE
-                                                },
-                                            ).text
+                                            val assistantDisplayMessage = remember(message.message) {
+                                                sanitizeAssistantMessageForDisplay(message.message)
+                                            }
                                             PlainAssistantMessage(
-                                                message = assistantDisplayMessage,
+                                                message = if (isStreamingMessageRow && assistantDisplayMessage.isBlank()) {
+                                                    "生成中…"
+                                                } else assistantDisplayMessage,
                                                 isStreaming = isStreamingMessageRow,
                                                 lifecycleStatus = message.status,
                                                 showMessageActions = true,
@@ -11828,6 +12465,22 @@ fun Home(
                                                         showInferenceStatsSheet = true
                                                     }
                                                 },
+                                                liveInferenceSummary = if (isStreamingMessageRow) {
+                                                    {
+                                                        if (isLocalInferenceRunning) {
+                                                            assistantGenerationSessionController.inferenceProgress?.let { progress ->
+                                                                LiveInferenceIndicator(
+                                                                    progress,
+                                                                    localStreamingResponseText.takeIf {
+                                                                        didReceiveRealLocalPartial && !npuStandardRouteS4PseudoStreamingActive
+                                                                    },
+                                                                )
+                                                            }
+                                                        } else {
+                                                            RemoteLiveInferenceIndicator(viewModel.remoteInferenceProgress, effectiveChatId)
+                                                        }
+                                                    }
+                                                } else null,
                                             )
                                         }
                                     }
@@ -12965,7 +13618,7 @@ fun Home(
                                         )
                                     }
                                 }
-                                if (isServerLoadingUi) {
+                                if (hasLoadingTailItem) {
                                     item(key = "assistant_streaming_indicator") {
                                         AssistantStreamingIndicator()
                                     }
@@ -13117,6 +13770,8 @@ fun Home(
             )
         }
     }
+
+    if (suppressChatContentWhileClosingDrawer) return@ModalNavigationDrawer
 
     if (showInferenceStatsSheet && selectedInferenceStats != null && !inlineRemoteState.busy &&
         !isRemoteControlModelBusy && !isRemoteControlNormalDraining) {
@@ -13471,6 +14126,7 @@ fun Home(
 
     DeviceMotionDialog(deviceMotion)
     CalendarReadDialog(calendarReading)
+    CalendarReadPermissionEffect(liveCalendarReading)
     CalendarScheduleDialog(calendarScheduling)
     attachmentSheetContent()
 
@@ -13507,52 +14163,7 @@ fun Home(
         )
     }
 
-    liveConversation.sessionId?.let { sessionId ->
-        val liveTurn = liveConversation.turn
-        ChatLiveCameraDialog(
-            onDismiss = ::endLiveConversation,
-            onFramesSelected = {},
-            maxFrames = if (genieXActiveInChat) 1 else ChatLiveCameraBuffer.MAX_FRAMES,
-            conversation = ChatLiveConversationConfig(
-                enabled = canUseLocalLiveConversation,
-                busy = !canStartLocalCameraQuestion || liveConversation.turn != null || conversationAudio.speaking ||
-                    liveConversation.pendingQuestion?.conversationSessionId == sessionId,
-                microphone = conversationAudio.microphone,
-                answer = liveConversation.answer ?: localStreamingResponseText?.takeIf {
-                    liveTurn != null && liveTurn.conversationSessionId == sessionId &&
-                        liveTurn.chatId == effectiveChatId && !localStopRequested
-                },
-                speaking = conversationAudio.speaking,
-                turnError = liveConversation.turnError,
-                readAloudUnavailable = conversationAudio.readAloudUnavailable,
-                onQuestion = { frames, transcript, speechEndedAt ->
-                    val currentChatId = effectiveChatId
-                    if (currentChatId == null || liveConversation.sessionId != sessionId ||
-                        !canStartLocalCameraQuestion || liveConversation.turn != null ||
-                        liveConversation.pendingQuestion != null || frames.isEmpty() || transcript.isBlank()
-                    ) {
-                        false
-                    } else {
-                        liveConversation.answer = null
-                        liveConversation.turnError = null
-                        val timing = if (Log.isLoggable("LamiLiveTiming", Log.DEBUG)) {
-                            LiveConversationTtsTrace(speechEndedAt ?: SystemClock.elapsedRealtime()).apply {
-                                mark(if (speechEndedAt != null) "question_accepted" else "question_accepted_without_speech_end")
-                            }
-                        } else null
-                        liveConversation.pendingQuestion = LocalLiveVoiceQuestion(
-                            chatId = currentChatId,
-                            frames = frames,
-                            transcript = transcript,
-                            conversationSessionId = sessionId,
-                            timing = timing,
-                        )
-                        true
-                    }
-                },
-            ),
-        )
-    }
+    liveConversationDialog()
 
     if (remoteControlChatOpen) {
         RemoteControlChatSheet(
@@ -13580,7 +14191,6 @@ fun Home(
             )
         }
     }
-}
 }
 }
 
@@ -19849,7 +20459,7 @@ internal fun buildNpuStandardRouteS1UiTiming(
         ttftMs = result.timing.ttftMs,
         outputTokens = outputTokens,
         tokenCountMode = tokenCountMode,
-        tokensPerSecond = NpuStandardRouteS1Contract.tokensPerSecond(
+        tokensPerSecond = result.timing.tokensPerSecond ?: NpuStandardRouteS1Contract.tokensPerSecond(
             outputTokens = outputTokens,
             decodeMs = generationMs,
         ),
@@ -20443,7 +21053,7 @@ private fun escapeDevQairt244DiagnosticValue(value: String): String =
 private fun List<String>.toAttachmentUriStringsJson(): String =
     JSONArray().apply { forEach { uri -> put(uri) } }.toString()
 
-private fun Message.localConversationImageFilePaths(): List<String> =
+internal fun Message.localConversationImageFilePaths(): List<String> =
     chatAttachmentUris().filterNot { isChatAudio(it) || isChatVideo(it) }.map { uri ->
         // Keep malformed/missing image attachments so LiteRT can report the failure.
         runCatching { File(java.net.URI(uri.toString())).absolutePath }.getOrDefault(uri.toString())

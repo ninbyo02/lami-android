@@ -75,10 +75,32 @@ class OpenAiCompatibleProtocolTest {
             assertNull(other.defaultApiKey)
         }
 
-        val otherProvider = RemoteProvider.OPENAI_COMPATIBLE.toOpenAiCompatibleConfig(endpoint, settings)
+        val otherProvider = RemoteProvider.LM_STUDIO.toOpenAiCompatibleConfig(endpoint, settings)
         assertNull(otherProvider.defaultApiKey)
         assertEquals("lemonade", RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(endpoint, settings).defaultApiKey)
         assertEquals(RemoteProvider.STRATA, RemoteProvider.fromStorage("strata"))
+    }
+
+    @Test
+    fun `OpenAI compatible credentials only accompany their normalized endpoint`() {
+        val settings = StrataConnectionSettings("http://yasakani.local:8765/gateway", "yasakani-fixture")
+        val provider = RemoteProvider.OPENAI_COMPATIBLE
+        val config = provider.toOpenAiCompatibleConfig("http://YASAKANI.local:8765/gateway/v1/", settings)
+
+        assertEquals("http://yasakani.local:8765/gateway/v1/", config.baseUrl)
+        assertEquals("yasakani-fixture", config.defaultApiKey)
+        assertNull(provider.toOpenAiCompatibleConfig(settings.baseUrl).defaultApiKey)
+        for (otherEndpoint in listOf(
+            "https://yasakani.local:8765/gateway",
+            "http://other.local:8765/gateway",
+            "http://yasakani.local:8766/gateway",
+            "http://yasakani.local:8765/other",
+            "http://yasakani.local:8765/gateway?redirect=1",
+            "http://yasakani.local:8765/gateway#fragment",
+            "http://name:password@yasakani.local:8765/gateway",
+        )) {
+            assertNull(otherEndpoint, provider.toOpenAiCompatibleConfig(otherEndpoint, settings).defaultApiKey)
+        }
     }
 
     @Test
@@ -327,6 +349,61 @@ class OpenAiCompatibleProtocolTest {
         assertEquals("こんにちは", chunk.text)
         assertFalse(chunk.done)
         assertNull(chunk.finishReason)
+        assertNull(chunk.usage)
+    }
+
+    @Test
+    fun `reads the Codex report only on the completion event`() {
+        val progress = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"delta":{"content":"確認中"}}],"lami_codex_report":"早すぎる報告"}"""
+        ))
+        val completed = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"finish_reason":"stop"}],"lami_codex_report":"テストが通りました。"}"""
+        ))
+        val silent = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"finish_reason":"stop"}],"lami_codex_report":""}"""
+        ))
+        val legacy = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"finish_reason":"stop"}]}"""
+        ))
+
+        assertEquals("確認中", progress.text)
+        assertNull(progress.codexReport)
+        assertNull(completed.text)
+        assertEquals("テストが通りました。", completed.codexReport)
+        assertEquals("", silent.codexReport)
+        assertNull(legacy.codexReport)
+    }
+
+    @Test
+    fun `parses llama cpp timings on a live delta and the final choice`() {
+        val live = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"delta":{"content":"あ"}}],"timings":{"prompt_n":12,"predicted_n":4,"predicted_ms":200.0}}"""
+        ))
+        val final = requireNotNull(parseOpenAiCompatibleStreamingLine(
+            """data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":8},"timings":{"prompt_ms":10.5,"predicted_n":8,"predicted_ms":500,"predicted_per_second":16}}"""
+        ))
+        val liveUsage = requireNotNull(live.usage)
+        val finalUsage = requireNotNull(final.usage)
+
+        assertFalse(live.done)
+        assertNull(liveUsage.inputTokens)
+        assertEquals(20.0, requireNotNull(liveUsage.decodeRate), 0.001)
+        assertTrue(final.done)
+        assertEquals(40, finalUsage.inputTokens)
+        assertEquals(8, finalUsage.outputTokens)
+        assertEquals(10_500_000L, finalUsage.promptDurationNs)
+        assertEquals(16.0, requireNotNull(finalUsage.decodeRate), 0.001)
+    }
+
+    @Test
+    fun `a model must declare support before requesting per token timings`() {
+        val models = parseOpenAiCompatibleModels(
+            """{"data":[{"id":"cpp","recipe":"llamacpp"},{"id":"other","recipe":"oga"}]}""",
+            RemoteProvider.LEMONADE,
+        )
+        assertTrue(models.first().supportsStreamingTimings)
+        assertFalse(models.last().supportsStreamingTimings)
     }
 
     @Test

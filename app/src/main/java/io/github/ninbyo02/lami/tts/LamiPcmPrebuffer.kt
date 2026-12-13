@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.tts
 
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.currentCoroutineContext
@@ -7,6 +9,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+
+/** Session playback reserve, including playback without presentation tracking. */
+internal class LamiPcmStartupBuffer(val minimumMs: Int) : AbstractCoroutineContextElement(Key) {
+    init { require(minimumMs in 1..30_000) }
+    companion object Key : CoroutineContext.Key<LamiPcmStartupBuffer>
+}
 
 internal data class LamiPcmPrebufferConfig(
     val minimumMs: Int = 640,
@@ -32,11 +40,13 @@ internal object LamiPcmPrebuffer {
         config: LamiPcmPrebufferConfig,
         nowMs: () -> Long,
         onChunk: (FloatArray) -> Unit,
+        firstChunk: FloatArray? = null,
     ): FloatArray {
         val buffered = mutableListOf<FloatArray>()
         var totalSamples = 0
         var requiredMs = config.minimumMs.toLong()
         var previousArrivalMs: Long? = null
+        var initial = firstChunk
         while (true) {
             currentCoroutineContext().ensureActive()
             val reserveReady = totalSamples > 0 && totalSamples >= requiredMs * SAMPLES_PER_MS
@@ -44,19 +54,26 @@ internal object LamiPcmPrebuffer {
             // Codec EOS / decoder progress can make an existing reserve safe
             // without producing another PCM chunk. Re-evaluate that gate while
             // still receiving chunks normally; select never drops a winner.
-            val next = if (reserveReady && config.startupReady != null) select<ChannelResult<FloatArray>?> {
-                chunks.onReceiveCatching { it }
-                onTimeout(20L) { null }
-            } else chunks.receiveCatching()
-            if (next == null) continue
-            if (next.isClosed) {
-                // Failed generation must not be mistaken for a short successful EOS.
-                next.exceptionOrNull()?.let { throw it }
-                require(totalSamples > 0) { "No PCM was generated for startup playback" }
-                break
+            val first = initial
+            val samples: FloatArray
+            if (first != null) {
+                samples = first
+                initial = null
+            } else {
+                val next = if (reserveReady && config.startupReady != null) select<ChannelResult<FloatArray>?> {
+                    chunks.onReceiveCatching { it }
+                    onTimeout(20L) { null }
+                } else chunks.receiveCatching()
+                if (next == null) continue
+                if (next.isClosed) {
+                    // Failed generation must not be mistaken for a short successful EOS.
+                    next.exceptionOrNull()?.let { throw it }
+                    require(totalSamples > 0) { "No PCM was generated for startup playback" }
+                    break
+                }
+                samples = next.getOrThrow()
             }
             val arrivalMs = nowMs()
-            val samples = next.getOrThrow()
             require(samples.isNotEmpty()) { "Empty PCM chunk" }
             require(samples.size.toLong() + totalSamples <= MAXIMUM_SAMPLES) { "Startup PCM exceeds 30 seconds" }
             require(samples.all { it.isFinite() && it in -1f..1f }) { "Invalid startup PCM" }

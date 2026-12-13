@@ -57,6 +57,28 @@ class InferenceStatsFactoryTest {
     }
 
     @Test
+    fun `LiteRT decode measurement takes priority over a tokenizer recount`() {
+        val trace = LocalInferenceTrace(
+            localModelDisplayName = "local-model.litertlm",
+            measuredTokenSnapshot = LocalInferenceMeasuredTokenSnapshot(
+                inputTokens = 40,
+                outputTokens = 32,
+                tokensPerSecond = 16.0,
+                lastDecodeTokenCount = 48,
+                rawDecodeTokensPerSecond = "24.0",
+                tokenCountMode = "tokenizer_recount",
+            ),
+        )
+        val stats = requireNotNull(InferenceStatsFactory.fromLocalTrace(trace, 3500L, 96))
+
+        assertEquals(48, stats.outputTokens)
+        assertEquals(24.0, requireNotNull(stats.tokensPerSecond), 0.0)
+        assertEquals(2_000_000_000L, stats.generationDurationNs)
+        assertEquals(3500L, stats.totalDurationMs)
+        assertEquals("native_reported", stats.tokenCountMode)
+    }
+
+    @Test
     fun `NPU route uses native timing and canonical source summary`() {
         val result = successfulNpuResult(
             timing = NpuStandardRouteS1Timing(

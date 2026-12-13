@@ -12,6 +12,7 @@ internal data class LayaInputTensors(
 internal class LayaRoutingPrompt(val ids: IntArray, val markerPositions: IntArray)
 
 internal val layaRouteV2Prompt = LayaRoutingPrompt(LayaRouteV2Prefix.ids, LayaRouteV2Prefix.markers)
+internal val layaAppliancePrompt = LayaRoutingPrompt(LayaAppliancePrefix.ids, LayaAppliancePrefix.markers)
 
 /** Native mmBERT tokenizer for the fixed 256-token Laya-LAMI v2 routing graph. */
 internal class LayaTokenizer(tokenizerFile: File) : AutoCloseable {

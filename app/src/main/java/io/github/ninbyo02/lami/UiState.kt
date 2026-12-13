@@ -12,9 +12,17 @@ sealed interface UiState {
         val receivedChunks: Int,
     ) : UiState
 
-    data class Streaming(val partialText: String) : UiState
+    data class Streaming(
+        val partialText: String,
+        val isCodex: Boolean = false,
+        val codexSpeechText: String? = null,
+    ) : UiState
 
-    data class Success(val outputText: String) : UiState
+    data class Success(
+        val outputText: String,
+        val codexReport: String? = null,
+        val codexSpeechText: String? = null,
+    ) : UiState
 
     data class Error(val errorMessage: String) : UiState
 

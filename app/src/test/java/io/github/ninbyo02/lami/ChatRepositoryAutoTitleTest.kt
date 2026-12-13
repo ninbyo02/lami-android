@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami
 
 import io.github.ninbyo02.lami.db.dao.ChatDao
+import io.github.ninbyo02.lami.db.dao.ChatMessageRow
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
 import io.github.ninbyo02.lami.db.entity.Chat
@@ -158,7 +159,17 @@ private class FakeMessageDao(seed: List<Message>) : MessageDao {
         return MutableStateFlow(messages.filter { it.chatId == chatId })
     }
 
-    override suspend fun getMessageById(messageId: Int): Message? = null
+    override fun observeHistoryPreviews(chatId: Int): Flow<List<Message>> = getAllMessages(chatId)
+
+    override suspend fun getRecentModelMessageRows(chatId: Int, limit: Int, calendarPrefix: String, maxBodyBytes: Long): List<ChatMessageRow> =
+        messages.filter { it.chatId == chatId }.takeLast(limit)
+            .map { ChatMessageRow(it, it.message.toByteArray().size.toLong()) }
+
+    override suspend fun readHistoryBodyChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
+
+    override suspend fun getMessageRowById(messageId: Int): ChatMessageRow? = null
+
+    override suspend fun getFirstMessageRow(chatId: Int, userOnly: Boolean): ChatMessageRow? = null
 
     override suspend fun updateMessage(message: Message) = Unit
 

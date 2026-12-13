@@ -1,0 +1,306 @@
+{
+  "schema": 1,
+  "date": "2026-12-07",
+  "scope": "API35 x86_64 emulator CPU; 3 cached teacher targets x 2 rounds; fixed generated text",
+  "functional_checks_passed": true,
+  "multi_audio_training_executed_on_android": true,
+  "android_teacher_extraction_passed": true,
+  "screen_asleep_during_compute": true,
+  "committed_updates": 6,
+  "ordered_sample_ids": [
+    "usual-thanks",
+    "expanded-train-15",
+    "bright-c-long",
+    "usual-thanks",
+    "expanded-train-15",
+    "bright-c-long"
+  ],
+  "cursor_restored_at_step": 4,
+  "continuous_equals_restart_byte_exact": true,
+  "rejected_input_changes": [
+    "reordered_samples",
+    "feature_corruption"
+  ],
+  "idempotent_retry_passed": true,
+  "independent_adam_max_ttl_rms": 4.493365236686403e-09,
+  "independent_adam_max_m_relative_l2": 2.0354448125508756e-07,
+  "independent_adam_max_v_relative_l2": 2.6419079597638405e-07,
+  "update_elapsed_seconds": [
+    93.34,
+    89.124,
+    89.421,
+    89.323,
+    88.92,
+    89.004
+  ],
+  "six_update_queue_elapsed_seconds": 540.1683628321625,
+  "max_sampled_compute_process_hwm_mib": 1329.21875,
+  "resource_caveat": "Emulator measurements, including cold start; not NX733J speed, total app memory, thermal or energy measurements",
+  "strict_gradient_relative_l2_limit": 0.0001,
+  "strict_gradient_checks_passed": false,
+  "same_state_gradient_errors": [
+    {
+      "step": 1,
+      "max_absolute": 0.029027283191680908,
+      "rms": 0.0028578251133884553,
+      "relative_l2": 0.01368812879412282,
+      "cosine": 0.9999209245168094,
+      "passed": false
+    },
+    {
+      "step": 2,
+      "max_absolute": 0.000765681266784668,
+      "rms": 5.894606259572052e-05,
+      "relative_l2": 0.0005662907056739624,
+      "cosine": 0.9999998466132887,
+      "passed": false
+    },
+    {
+      "step": 3,
+      "max_absolute": 0.0011742115020751953,
+      "rms": 9.571108325323634e-05,
+      "relative_l2": 0.0006209038331996949,
+      "cosine": 0.9999999309400324,
+      "passed": false
+    },
+    {
+      "step": 4,
+      "max_absolute": 0.0004391670227050781,
+      "rms": 3.183699956137928e-05,
+      "relative_l2": 0.00027689205576914586,
+      "cosine": 0.9999999893722029,
+      "passed": false
+    },
+    {
+      "step": 5,
+      "max_absolute": 0.000162552110850811,
+      "rms": 1.598813667941519e-05,
+      "relative_l2": 0.00022247313985136624,
+      "cosine": 0.9999999755370228,
+      "passed": false
+    },
+    {
+      "step": 6,
+      "max_absolute": 0.007585287094116211,
+      "rms": 0.0006497792524381139,
+      "relative_l2": 0.006034192512442795,
+      "cosine": 0.9999850273947716,
+      "passed": false
+    }
+  ],
+  "final_style_trajectory_passed": true,
+  "final_trajectory_error": {
+    "ttl": {
+      "max_absolute": 1.02948397397995e-05,
+      "rms": 6.044211964156119e-07,
+      "relative_l2": 9.67073903964179e-06,
+      "cosine": 0.9999999999532385
+    },
+    "m": {
+      "max_absolute": 0.0036141257733106613,
+      "rms": 0.00045028003866995196,
+      "relative_l2": 0.03543436693957446,
+      "cosine": 0.9993731747450144
+    },
+    "v": {
+      "max_absolute": 2.5965506210923195e-05,
+      "rms": 9.580154646565477e-07,
+      "relative_l2": 0.023481353470750733,
+      "cosine": 0.9998149835619441
+    }
+  },
+  "train_only_losses": {
+    "initial": [
+      {
+        "total": 2.180468797683716,
+        "speaker": 2.180468797683716
+      },
+      {
+        "total": 1.3605369329452515,
+        "speaker": 1.3605369329452515
+      },
+      {
+        "total": 2.520872116088867,
+        "speaker": 2.520872116088867
+      }
+    ],
+    "host6": [
+      {
+        "total": 2.1695666313171387,
+        "speaker": 2.1695613861083984
+      },
+      {
+        "total": 1.354393482208252,
+        "speaker": 1.3543882369995117
+      },
+      {
+        "total": 2.5131609439849854,
+        "speaker": 2.513155698776245
+      }
+    ],
+    "android6": [
+      {
+        "total": 2.1696274280548096,
+        "speaker": 2.1696221828460693
+      },
+      {
+        "total": 1.35442054271698,
+        "speaker": 1.3544152975082397
+      },
+      {
+        "total": 2.5132391452789307,
+        "speaker": 2.5132339000701904
+      }
+    ]
+  },
+  "native_clip_count": 21,
+  "native_asr_summaries": {
+    "initial": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.9344182504805408
+    },
+    "host6": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 0.0
+    },
+    "android6": {
+      "validation_clips": 6,
+      "asr_matches_host_count": 6,
+      "asr_matches_initial_count": 6,
+      "clipped_clip_count": 0,
+      "max_wave_relative_l2_from_host": 1.0107954267484711
+    }
+  },
+  "native_speaker_summaries": {
+    "initial": {
+      "validation_mean_distance": 0.4608130653699239,
+      "max_ratio_to_host": 1.0331053877730132
+    },
+    "host6": {
+      "validation_mean_distance": 0.46340639889240265,
+      "max_ratio_to_host": 1.0
+    },
+    "android6": {
+      "validation_mean_distance": 0.45644889771938324,
+      "max_ratio_to_host": 1.0093240601268572
+    }
+  },
+  "native_pitch_comparison": [
+    {
+      "id": "bright-c-ending",
+      "android_median_f0_hz": 316.45031312399124,
+      "host_median_f0_hz": 316.49590617827954,
+      "median_f0_relative_difference": -0.00014405574732023751,
+      "android_voiced_frames": 201,
+      "host_voiced_frames": 201
+    },
+    {
+      "id": "bright-c-battery",
+      "android_median_f0_hz": 328.61827891839033,
+      "host_median_f0_hz": 327.41980644164937,
+      "median_f0_relative_difference": 0.0036603542399153977,
+      "android_voiced_frames": 249,
+      "host_voiced_frames": 250
+    },
+    {
+      "id": "expanded-validation-01",
+      "android_median_f0_hz": 317.05821405074306,
+      "host_median_f0_hz": 315.3992066542328,
+      "median_f0_relative_difference": 0.00526002399977199,
+      "android_voiced_frames": 245,
+      "host_voiced_frames": 246
+    },
+    {
+      "id": "expanded-validation-02",
+      "android_median_f0_hz": 285.22582752933863,
+      "host_median_f0_hz": 285.03639783969595,
+      "median_f0_relative_difference": 0.0006645807029501682,
+      "android_voiced_frames": 147,
+      "host_voiced_frames": 148
+    },
+    {
+      "id": "expanded-validation-03",
+      "android_median_f0_hz": 355.0478907730403,
+      "host_median_f0_hz": 350.97854979437034,
+      "median_f0_relative_difference": 0.011594272587467591,
+      "android_voiced_frames": 254,
+      "host_voiced_frames": 256
+    },
+    {
+      "id": "expanded-validation-04",
+      "android_median_f0_hz": 292.5289254235255,
+      "host_median_f0_hz": 291.9907573416845,
+      "median_f0_relative_difference": 0.0018430997156915208,
+      "android_voiced_frames": 224,
+      "host_voiced_frames": 225
+    }
+  ],
+  "native_fixed_seed_repeatability_byte_exact": true,
+  "native_repeatability_control_calls": 24,
+  "native_speaker_metric_independent": false,
+  "perceptual_voice_quality_reviewed": false,
+  "full_quality_objective_ported": false,
+  "arbitrary_generated_text_training_supported": false,
+  "physical_phone_executed": false,
+  "ozaki2_android_acceleration_used": false,
+  "quality_acceptance_established": false,
+  "production_voice_changed": false,
+  "accuracy_gate_waived": false,
+  "tested_source_snapshot_verified": true,
+  "evidence": {
+    "export": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/export/cached-export.json",
+      "sha256": "62290b47198dd7b3c0cee0de57ee2d7d4522ff4d08b86b917d227c0dc74a212e"
+    },
+    "teacher": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/teacher-cache/android-teacher-features.json",
+      "sha256": "9e87803fa9dd7cea781341b34d462f64992f45055f9296d54d27f526de4108e1"
+    },
+    "android": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/android-run2/multi-training-result.json",
+      "sha256": "42c5b83832ab77a8949e332d08993e09a2f8b5e6075b96d6332e4b89cef88bdd"
+    },
+    "host": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/host/host-training.json",
+      "sha256": "2af2980b8d8a23a046a521bfb1cac4485eaf9111e1e3c0f07112c09759ec86ba"
+    },
+    "comparison": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/comparison/cached-comparison.json",
+      "sha256": "6364e8f440cf0bb9745c160304f65b7b5009372301b48e02aff8d9840be9c761"
+    },
+    "native": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/native/native.json",
+      "sha256": "3b65b22bfd875e7afa2bb2d223831334fadfbbcced0bbf7d9f63d59c3682341d"
+    },
+    "analysis": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/native-analysis/native-analysis.json",
+      "sha256": "b2394eb53065848897fb4c8927ca503e8ff7abcf2821a7233cf1f7b9a447fe26"
+    },
+    "speaker": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/native-speaker/native-speaker.json",
+      "sha256": "a2e0f514f874514e6243a7c43e5759103579561037ced140dd2b5e1cceb8ebbb"
+    },
+    "repeatability": {
+      "path": "artifacts/ondevice-tts-20261207-multi-training/native-repeatability.json",
+      "sha256": "1cefba5c5b2e1b9cd36e489e46fb6c939f6ee4e8e63e6248bab5e37674cf82e2"
+    }
+  },
+  "tested_apk": {
+    "path": "artifacts/ondevice-tts-20261207-multi-training/multi-training-tested.apk",
+    "sha256": "11f254a97d02f1f50387ee2d220bab2e5703728d6914e10e87f2f4976c2e676d"
+  },
+  "source_snapshot_manifest": {
+    "path": "artifacts/ondevice-tts-20261207-multi-training/tested-source-sha256.json",
+    "sha256": "4fdc4d5f27721d869c2845e0784000bb4df079075305439b07a52361998d57b1"
+  },
+  "final_checkpoint": {
+    "path": "artifacts/ondevice-tts-20261207-multi-training/android-run2/main-step-0006.bin",
+    "sha256": "14c0ece2dc7b05ba3806992e8362bd7cca7686ea850ee69b9ae6f3d60a7362eb"
+  }
+}

@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.tts
 
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.os.PersistableBundle
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,6 +15,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SpeechQualityJobsTest {
     private val context get() = RuntimeEnvironment.getApplication()
+
+    @Test fun periodicChecksRequireChargingButDoNotWaitForSystemIdle() {
+        SpeechQualityJobs.schedule(context)
+        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(SpeechQualityJobs.PERIODIC)!!
+        assertTrue(job.isRequireCharging)
+        assertTrue(job.isRequireBatteryNotLow)
+        assertTrue(job.isRequireStorageNotLow)
+        assertTrue(job.isPeriodic)
+        assertTrue(job.isPersisted)
+        assertFalse(job.isRequireDeviceIdle)
+        assertEquals(15 * 60_000L, job.intervalMillis)
+    }
+
+    @Test fun anOldIdleConstrainedReservationIsReplacedOnUpgrade() {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        scheduler.schedule(JobInfo.Builder(SpeechQualityJobs.PERIODIC, ComponentName(context, SpeechQualityJobService::class.java))
+            .setRequiresCharging(true).setRequiresDeviceIdle(true).setRequiresBatteryNotLow(true)
+            .setRequiresStorageNotLow(true).setPeriodic(15 * 60_000L).setPersisted(true).build())
+        SpeechQualityJobs.schedule(context)
+        assertFalse(scheduler.getPendingJob(SpeechQualityJobs.PERIODIC)!!.isRequireDeviceIdle)
+    }
 
     @Test fun explicitChecksUseAnExpeditedJobWithoutTimingOrIdleConstraints() {
         val jobs = mutableListOf<JobInfo>()
@@ -83,5 +105,68 @@ class SpeechQualityJobsTest {
         assertTrue(state.userChecks.any { (it.progress?.rendered ?: 0) > (before[it.signature] ?: 0) })
         state.lastUserAuditRequest = state.userAuditRequestId; state.forceUserAudit = false
         assertEquals(3, SpeechQualityJobs.progressBaseline(state)[check.signature])
+    }
+
+    private fun queuedPlayback(now: Long): Pair<SpeechQualityStore, String> {
+        val store = SpeechQualityStore(java.nio.file.Files.createTempDirectory("speech-playback-priority-").toFile())
+        val fp = "f".repeat(64)
+        store.adoptFingerprint(fp)
+        store.addUserReading("天気", "てんき")
+        store.syncUserChecks(fp, SpeechQualityUserReadings.plans(store.read()))
+        store.enqueue(SpeechQualityTask(speechQualityHash("legacy"), fp, "天気", "天気。", 5, true,
+            null, null, "legacy", now, captureId = "old-capture", evidenceFingerprint = "old"))
+        val capture = "a".repeat(64); val context = "$capture:0"; val id = speechQualityHash(fp + context)
+        store.enqueue(SpeechQualityTask(id, fp, "天気", "天気。", 5, true, null, null, context, now,
+            captureId = capture, evidenceFingerprint = fp, sampleKind = "live_playback"), FloatArray(4_800) { .1f })
+        return store to id
+    }
+
+    @Test fun freshPcmRunsBeforeSavedWordChecksAndLegacyWorkWithoutChangingItsProvenance() {
+        val now = System.currentTimeMillis(); val (store, id) = queuedPlayback(now)
+        val original = store.read().tasks.single { it.id == id }
+        val check = SpeechQualityJobs.beginPlaybackCheck(store, now)!!
+        assertEquals(1, check.count)
+        val claimed = store.claim("recording-auditor", now + 1)!!
+        assertEquals(id, claimed.id)
+        assertEquals(original.evidenceFingerprint, claimed.evidenceFingerprint)
+        assertEquals(original.sampleKind, claimed.sampleKind)
+        assertEquals(original.pcm, claimed.pcm)
+        SpeechQualityJobs.finishPlaybackCheck(store, check)
+        assertEquals("recording-auditor", store.read().tasks.single { it.id == id }.owner)
+        assertNotNull(store.claim("saved-reading-auditor", now + 2)!!.userRuleId)
+        assertEquals(3, store.read().tasks.size)
+    }
+
+    @Test fun oldOrTestAudioDoesNotReserveAnActualPlaybackWindow() {
+        val now = System.currentTimeMillis(); val (store, id) = queuedPlayback(now)
+        store.update { state ->
+            val at = state.tasks.indexOfFirst { it.id == id }
+            state.tasks[at] = state.tasks[at].copy(sampleKind = "test_playback")
+        }
+        val before = store.read().tasks.toList()
+        assertNull(SpeechQualityJobs.beginPlaybackCheck(store, now))
+        assertEquals(before, store.read().tasks)
+    }
+
+    @Test fun releasingThePlaybackWindowCannotReleaseANewlyClaimedManualCheck() {
+        val now = System.currentTimeMillis(); val (store, _) = queuedPlayback(now)
+        val window = SpeechQualityJobs.beginPlaybackCheck(store, now)!!
+        store.update(SpeechQualityJobs::pauseState)
+        val manual = store.claim("new-worker", now + 1)!!
+        assertNotNull(manual.userRuleId)
+        SpeechQualityJobs.finishPlaybackCheck(store, window)
+        assertEquals("new-worker", store.read().tasks.single { it.id == manual.id }.owner)
+        assertEquals("", store.read().tasks.single { it.context == "legacy" }.owner)
+    }
+
+    @Test fun anActivePlaybackOwnerIsNeverPreemptedByPriorityScheduling() {
+        val now = System.currentTimeMillis(); val (store, id) = queuedPlayback(now)
+        store.update { state ->
+            val at = state.tasks.indexOfFirst { it.id == id }
+            state.tasks[at] = state.tasks[at].copy(owner = "active-worker", leaseUntil = now + 120_000)
+        }
+        val before = store.read().tasks.toList()
+        assertNull(SpeechQualityJobs.beginPlaybackCheck(store, now))
+        assertEquals(before, store.read().tasks)
     }
 }

@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.infrared.NatureCloudAcFixedButton
 import io.github.ninbyo02.lami.infrared.ToshibaAcFan
 import io.github.ninbyo02.lami.infrared.ToshibaAcMode
+import io.github.ninbyo02.lami.infrared.correctAcFanClauseHomophones
 
 internal data class NaturalAcCommand(
     val mode: ToshibaAcMode? = null,
@@ -15,7 +16,7 @@ internal data class NaturalAcCommand(
 internal fun parseNaturalAcCommand(body: String, minimumTemperatureC: Double = 16.0,
     defaultTemperatureStepHalfDegrees: Int = 1,
 ): NaturalAcCommand? {
-    val command = body.trimStart('、', ',').replaceFirst(IMMEDIATE_PREFIX, "").replace(POLITE_END, "")
+    val command = correctAcFanClauseHomophones(body.trimStart('、', ',').replaceFirst(IMMEDIATE_PREFIX, "").replace(POLITE_END, ""))
     when {
         STOP.matches(command) -> return NaturalAcCommand()
         START.matches(command) -> return NaturalAcCommand(settings = DirectRemoteAcSettings(start = true))
@@ -27,6 +28,7 @@ internal fun parseNaturalAcCommand(body: String, minimumTemperatureC: Double = 1
     relativeFan(command)?.let { return it }
     relativeTemperature(command, defaultTemperatureStepHalfDegrees)?.let { return it }
     setting(command, minimumTemperatureC)?.let { return it }
+    if (UNSPECIFIED_FAN.matches(command)) return NaturalAcCommand(reply = FAN_SETTING_REPLY)
     if (UNSPECIFIED_SETTING.matches(command)) return NaturalAcCommand(reply = SETTING_REPLY)
     return null
 }
@@ -40,7 +42,9 @@ private fun relativeFan(command: String): NaturalAcCommand? {
 }
 
 private fun relativeTemperature(command: String, defaultStepHalfDegrees: Int): NaturalAcCommand? {
-    val values = (RELATIVE_TEMPERATURE.matchEntire(command) ?: RELATIVE_DEGREES.matchEntire(command))
+    val mode = MODE.matchAt(command, 0)
+    val change = if (mode == null) command else command.drop(mode.value.length).replaceFirst(RELATIVE_MODE_SEPARATOR, "")
+    val values = (RELATIVE_TEMPERATURE.matchEntire(change) ?: RELATIVE_DEGREES.matchEntire(change))
         ?.groupValues ?: return null
     val amount = if (values[1].isEmpty()) 0.5 else if (values[1] == "半") 0.5
         else values[1].toDoubleOrNull() ?: integer(values[1])?.toDouble() ?: return null
@@ -53,7 +57,10 @@ private fun relativeTemperature(command: String, defaultStepHalfDegrees: Int): N
         (values[2] in listOf("段", "段階") && amount % 1.0 != 0.0))
         return NaturalAcCommand(reply = "温度は0.5℃刻みで、0.5〜14℃の範囲で変更してください。")
     val step = halfDegrees.toInt() * if (UP_TEMPERATURE.matches(values[3])) 1 else -1
-    return NaturalAcCommand(settings = DirectRemoteAcSettings(temperatureStepHalfDegrees = step))
+    return NaturalAcCommand(settings = DirectRemoteAcSettings(
+        temperatureStepHalfDegrees = step,
+        expectedMode = mode?.let { MODES.getValue(it.groupValues[1]) },
+    ))
 }
 
 private fun setting(command: String, minimumTemperatureC: Double): NaturalAcCommand? {
@@ -145,10 +152,10 @@ private val FANS = mapOf(
     "自動" to ToshibaAcFan.AUTO, "オート" to ToshibaAcFan.AUTO, "おまかせ" to ToshibaAcFan.AUTO,
     "最小" to ToshibaAcFan.QUIET, "最低" to ToshibaAcFan.QUIET, "最弱" to ToshibaAcFan.QUIET,
     "静音" to ToshibaAcFan.QUIET, "しずか" to ToshibaAcFan.QUIET, "静か" to ToshibaAcFan.QUIET,
-    "微風" to ToshibaAcFan.LOW,
+    "微風" to ToshibaAcFan.LOW, "小" to ToshibaAcFan.LOW,
     "弱" to ToshibaAcFan.MEDIUM, "弱風" to ToshibaAcFan.MEDIUM,
     "中" to ToshibaAcFan.MEDIUM, "中風" to ToshibaAcFan.MEDIUM,
-    "強" to ToshibaAcFan.HIGH, "強風" to ToshibaAcFan.HIGH,
+    "強" to ToshibaAcFan.HIGH, "強風" to ToshibaAcFan.HIGH, "大" to ToshibaAcFan.HIGH,
     "最強" to ToshibaAcFan.POWERFUL, "最大" to ToshibaAcFan.POWERFUL, "最大風量" to ToshibaAcFan.POWERFUL,
     "マックス" to ToshibaAcFan.POWERFUL, "max" to ToshibaAcFan.POWERFUL,
     "全開" to ToshibaAcFan.POWERFUL, "パワフル" to ToshibaAcFan.POWERFUL,
@@ -162,12 +169,13 @@ private const val DECIMAL = "(?:[0-9]{1,3}(?:\\.[0-9]{1,2})?|[一二三四五六
 private const val FAN_PREFIX = "(?:風の強さ|風量|風力|風速|風|ファン)(?:を|は)?"
 private const val TEMPERATURE_PREFIX = "(?:設定温度|温度設定|温度)(?:を|は)?"
 private const val SMALL_CHANGE = "(?:もう少し|もうちょっと|もうちょい|少し|ちょっと|ちょい|もっと)"
-private const val UP_FAN_WORDS = "上げ(?:て|る)|増やして|強(?:く(?:して)?|めて|めにして|めに?)"
-private const val DOWN_FAN_WORDS = "下げ(?:て|る)|減らして|弱(?:く(?:して)?|めて|めにして|めに?)|落として"
+private const val UP_FAN_WORDS = "上げ(?:て|る)|増やして|大きく(?:して)?|強(?:く(?:して)?|めて|めにして|めに?)"
+private const val DOWN_FAN_WORDS = "下げ(?:て|る)|減らして|小さく(?:して)?|弱(?:く(?:して)?|めて|めにして|めに?)|落として"
 private const val UP_TEMPERATURE_WORDS = "上げ(?:て|る)|高く(?:して)?|高めて"
 private const val DOWN_TEMPERATURE_WORDS = "下げ(?:て|る)|低く(?:して)?|低めて"
 private const val SETTING_CHANGE = "に(?:設定して|しておいて|しといて|して|変更して|変更|変えて|切り替えて|合わせて|戻して|セットして)"
-private const val START_SETTING = "(?:で(?:運転|稼働|動作)(?:(?:を)?開始)?(?:して)?|で動かして|を?(?:つけて|付けて|点けて|入れて|かけて|オン|on))"
+internal const val AC_MODE_POWER_ON = "を?(?:オン|on)(?:に(?:設定)?して)?"
+private const val START_SETTING = "(?:で(?:運転|稼働|動作)(?:(?:を)?開始)?(?:して)?|で動かして|を?(?:つけて|付けて|点けて|入れて|かけて)|$AC_MODE_POWER_ON)"
 private val IMMEDIATE_PREFIX = Regex("^(?:今すぐ|すぐに|直ちに)[、,]?")
 private val POLITE_END = Regex("(?:(?:ください|下さい|お願いします|お願い)ね?|(?<=て)(?:くれる|もらえる|ほしい|くれ|ね))$")
 private val START = Regex("(?:(?:電源(?:を|は)?)?(?:入れて|つけて|つけといて|付けて|点けて|(?:オン|on)(?:にして|で)?)|(?:運転|稼働)(?:して|(?:を)?(?:開始|再開)(?:して)?)?|動かして|起動(?:して)?)")
@@ -187,11 +195,14 @@ private val START_SETTING_END = Regex("$START_SETTING|運転して")
 private val RELATIVE_FAN = Regex("(?:$SMALL_CHANGE)?$FAN_PREFIX(?:$SMALL_CHANGE)?(?:($INTEGER)(?:段階|段|レベル|つ)(?:だけ)?)?($UP_FAN_WORDS|$DOWN_FAN_WORDS)")
 private val RELATIVE_TEMPERATURE = Regex("(?:$SMALL_CHANGE)?$TEMPERATURE_PREFIX(?:$SMALL_CHANGE)?(?:($DECIMAL|半)(℃|度|段階|段)(?:だけ)?)?($UP_TEMPERATURE_WORDS|$DOWN_TEMPERATURE_WORDS)")
 private val RELATIVE_DEGREES = Regex("($DECIMAL|半)(℃|度)(?:だけ)?($UP_TEMPERATURE_WORDS|$DOWN_TEMPERATURE_WORDS)")
+private val RELATIVE_MODE_SEPARATOR = Regex("^[、,]*(?:の|で|を)?[、,]*")
 private val UP_FAN = Regex(UP_FAN_WORDS)
 private val UP_TEMPERATURE = Regex(UP_TEMPERATURE_WORDS)
 private val SWING = Regex("(?:スイング|スウィング)(?:(?:を|は)?(?:切り替えて|切替|切り替え|トグルして)|ボタン(?:を)?押して)")
 private val TILT = Regex("(?:上下の)?(?:風向き?|ルーバー)(?:(?:を|は)?(?:(?:一|1)段)?(?:変えて|切り替えて|進めて|動かして)|ボタン(?:を)?押して)")
 private val WIND_POSITION = Regex("(?:(?:上下|左右)の)?(?:風向き?|ルーバー|スイング|スウィング).*(?:して|止めて|入れて|切って|上げて|下げて|押して|に|で)")
 private val UNSPECIFIED_SETTING = Regex("(?:[1-5]にして|快適にして|(?:$SMALL_CHANGE)?(?:涼しくして|冷やして|暖かくして|温かくして|暖めて|弱めて|強めて|弱くして|強くして))")
+private val UNSPECIFIED_FAN = Regex("$FAN_PREFIX(?:調整して|変えて|変更して|切り替えて)")
+private const val FAN_SETTING_REPLY = "風量を指定してください。『エアコンの風量を強にして』『エアコンの風量を3にして』『エアコンの風量を1段上げて』のように言えます。"
 private const val SETTING_REPLY = "温度か風量を指定してください。『エアコンを26℃にして』『エアコンを微風にして』のように言えます。"
 private const val WIND_REPLY = "風向は1段ずつ、スイングは現在の状態から切り替えられます。『エアコンの風向を変えて』または『エアコンのスイングを切り替えて』と指定してください。"

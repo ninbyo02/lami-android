@@ -47,6 +47,21 @@ class LiteRtLmMediaRouteTest {
     }
 
     @Test
+    fun `audio only live conversation can use a text only model without media encoders`() {
+        val textOnly = capabilities.copy(supportsImage = false, supportsAudio = false)
+        assertNull(LiteRtLmMediaRoute.resolve("text.litertlm", textOnly, PreferredBackendDryRunSetting.CPU))
+        val route = requireNotNull(LiteRtLmMediaRoute.resolve(
+            "text.litertlm", textOnly, PreferredBackendDryRunSetting.CPU, allowTextOnly = true,
+        ))
+        assertEquals(listOf(LiteRtMediaBackend.CPU), route.textBackends)
+        assertNull(route.mediaBackends.image)
+        assertNull(route.mediaBackends.audio)
+        assertNull(LiteRtLmMediaRoute.resolve(
+            "text.litertlm", textOnly.copy(backendConstraint = "gpu"), PreferredBackendDryRunSetting.CPU, allowTextOnly = true,
+        ))
+    }
+
+    @Test
     fun `accelerator package needs a compatible target rather than a matching filename`() {
         val packageCapabilities = capabilities.copy(
             requiresAcceleratorDispatch = true,

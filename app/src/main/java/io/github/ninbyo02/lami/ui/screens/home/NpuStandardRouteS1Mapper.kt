@@ -20,6 +20,7 @@ internal data class NpuStandardRouteS1RawResult(
     val npuModelEligible: Boolean? = null,
     val prefillMs: Long? = null,
     val nativeDecodeMs: Long? = null,
+    val nativeTokensPerSecond: Double? = null,
     val npuS1DecodeMs: Long? = null,
     val npuS1NativeTtftMs: Long? = null,
     val npuS1TtftMs: Long? = null,
@@ -100,7 +101,7 @@ internal object NpuStandardRouteS1Mapper {
             ttftMs = raw.npuS1TtftMs,
             outputTokens = outputTokens,
             tokenCountMode = tokenCountMode,
-            tokensPerSecond = NpuStandardRouteS1Contract.tokensPerSecond(
+            tokensPerSecond = raw.nativeTokensPerSecond ?: NpuStandardRouteS1Contract.tokensPerSecond(
                 outputTokens = outputTokens,
                 decodeMs = generationMs,
             ),
