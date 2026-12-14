@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.IBinder
 import io.github.ninbyo02.lamigeniexprobe.ipc.IGenieXCallback
 import io.github.ninbyo02.lamigeniexprobe.ipc.IGenieXEngine
@@ -40,25 +41,25 @@ class GenieXBridgeClient(context: Context) : LamiTextEngine, Closeable {
     private val connectionMutex = Mutex()
     private val activeFlows = ConcurrentHashMap<Int, SendChannel<LamiEngineEvent>>()
     @Volatile private var engine: IGenieXEngine? = null
-    @Volatile private var pending: CompletableDeferred<IGenieXEngine>? = null
+    @Volatile private var pending: CompletableDeferred<IBinder>? = null
     @Volatile private var bound = false
     private val closed = AtomicBoolean(false)
 
-    private val intent = Intent().setClassName(
+    private val companion = ComponentName(
         "io.github.ninbyo02.lamigeniexprobe",
         "io.github.ninbyo02.lamigeniexprobe.ipc.GenieXEngineService",
     )
+    private val intent = Intent().setComponent(companion)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val proxy = IGenieXEngine.Stub.asInterface(binder)
-            if (proxy == null) {
-                pending?.completeExceptionally(IllegalStateException("Null engine binder"))
+            val signal = pending ?: return
+            if (closed.get()) return
+            if (name != companion || binder == null) {
+                signal.completeExceptionally(IllegalStateException("Unexpected GenieX engine connection"))
                 return
             }
-            if (closed.get()) return
-            engine = proxy
-            pending?.complete(proxy)
+            signal.complete(binder)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -78,29 +79,54 @@ class GenieXBridgeClient(context: Context) : LamiTextEngine, Closeable {
         override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
     }
 
+    private fun checkCompanionSignature() {
+        val manager = app.packageManager
+        val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+        val client = manager.getPackageInfo(app.packageName, flags).signingInfo
+        val peer = try {
+            manager.getPackageInfo(companion.packageName, flags).signingInfo
+        } catch (_: PackageManager.NameNotFoundException) {
+            error("GenieX Engine is not installed or is unavailable")
+        }
+        val trusted = client?.apkContentsSigners.orEmpty().toSet()
+        val current = peer?.apkContentsSigners.orEmpty().toSet()
+        // Allow the companion to rotate from LAMI's current signer. A shared older
+        // signer alone is insufficient. APKs with multiple signers must match exactly.
+        val rotated = trusted.size == 1 && current.size == 1 &&
+            peer?.signingCertificateHistory.orEmpty().contains(trusted.single())
+        if (trusted.isEmpty() || (current != trusted && !rotated)) {
+            throw SecurityException("GenieX Engine must be signed by a signer trusted by LAMI")
+        }
+    }
+
     private suspend fun connect(): IGenieXEngine = connectionMutex.withLock {
         check(!closed.get()) { "GenieX client has been closed" }
-        engine?.let { return@withLock it }
-        // A previously disconnected binder can retain a stale binding.
-        // Rebind to force a fresh connection when there is no live proxy.
-        if (bound) {
-            runCatching { app.unbindService(connection) }
-            bound = false
-        }
-        val signal = CompletableDeferred<IGenieXEngine>()
-        pending = signal
         try {
-            if (!bound) {
-                val okay = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-                check(okay) { "GenieX service is not installed or permission is denied" }
-                bound = true
+            checkCompanionSignature()
+            engine?.takeIf { it.asBinder().isBinderAlive }?.let { return@withLock it }
+            engine = null
+            // A disconnected proxy can leave a binding registered with Android.
+            if (bound) {
+                runCatching { app.unbindService(connection) }
+                bound = false
             }
+            val signal = CompletableDeferred<IBinder>()
+            pending = signal
+            val okay = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            check(okay) { "GenieX service is not installed or permission is denied" }
+            bound = true
             check(!closed.get()) { "GenieX client has been closed" }
-            val proxy = withTimeout(10_000L) { signal.await() }
+            val binder = withTimeout(10_000L) { signal.await() }
+
+            // The package may change while Android is establishing the binding.
+            checkCompanionSignature()
+            val proxy = IGenieXEngine.Stub.asInterface(binder)
             check(proxy.protocolVersion == LamiInferenceRequest.PROTOCOL_VERSION) {
                 "Update the LAMI GenieX Engine companion"
             }
-            return@withLock proxy
+            check(!closed.get() && binder.isBinderAlive) { "GenieX engine connection was lost" }
+            engine = proxy
+            proxy
         } catch (error: Throwable) {
             if (bound) runCatching { app.unbindService(connection) }
             bound = false
