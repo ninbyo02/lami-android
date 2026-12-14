@@ -87,10 +87,12 @@ class NpuKotlinConversationProductRouteSourceContractTest {
     @Test
     fun `Standard NPU packaging requires sampler aligned stock JNI`() {
         val build = File(root, "app/build.gradle.kts").readText()
+        val nativeBuild = File(root, "scripts/rebuild_qairt250_standard_native_stack.sh").readText()
+        val stage = File(root, "scripts/stage_standard_qairt250.py").readText()
 
-        assertTrue(build.contains("qairt244_kotlin_npu_conversation_sampler_v1"))
-        assertTrue(build.contains("File(outputDir, \"liblitertlm_jni.so\")"))
-        assertTrue(build.contains("standardDebug NPU Conversation route requires patched stock-name liblitertlm_jni.so"))
-        assertTrue(build.contains("Enabled Standard Release NPU Conversation runtime requires patched liblitertlm_jni.so"))
+        assertTrue(build.contains("rootProject.file(\"scripts/stage_standard_qairt250.py\")"))
+        assertTrue(nativeBuild.contains("qairt244_litertlm_kotlin_npu_conversation_sampler"))
+        assertTrue(nativeBuild.contains("//kotlin/java/com/google/ai/edge/litertlm/jni:litertlm_jni"))
+        assertTrue(stage.contains("qairt244_kotlin_npu_conversation_sampler_v1"))
     }
 }

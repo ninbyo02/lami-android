@@ -55,6 +55,8 @@ class IntegratedBuildTests(unittest.TestCase):
         sums = []
         for name in sorted(builder.runtime_gate.LITERT_LIBRARIES):
             data = f"LiteRT fixture {name}".encode()
+            if name == builder.runtime_gate.KOTLIN_CONVERSATION_JNI:
+                data += b"\0" + builder.runtime_gate.SAMPLER_MARKER + b"\0"
             path = self.source / name
             path.write_bytes(data)
             self.files[name] = data
@@ -105,6 +107,19 @@ class IntegratedBuildTests(unittest.TestCase):
         self.assertTrue(result["verify_only"])
         self.assertEqual(len(self.files) - len(builder.runtime_gate.DELEGATE_LIBRARIES), result["library_count"])
         self.assertFalse((self.root / builder.NATIVE_DIRECTORY).exists())
+        run.assert_not_called()
+
+    def test_rejects_jni_without_the_sampler_patch_even_when_its_checksum_matches(self):
+        name = builder.runtime_gate.KOTLIN_CONVERSATION_JNI
+        jni = self.source / name
+        original_digest = builder.runtime_gate.digest(jni)
+        jni.write_bytes(b"unpatched Kotlin JNI")
+        sums = self.source / "SHA256SUMS"
+        sums.write_text(sums.read_text().replace(original_digest, builder.runtime_gate.digest(jni)))
+
+        run = mock.Mock()
+        with self.assertRaisesRegex(ValueError, "requires the sampler-aligned liblitertlm_jni.so"):
+            builder.build_integrated(self.root, self.source, run=run, sdk_dir=self.sdk)
         run.assert_not_called()
 
     def test_valid_inputs_build_both_apks_and_verify_final_package(self):

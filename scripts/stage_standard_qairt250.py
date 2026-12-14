@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import mmap
 from pathlib import Path
 import re
 import shutil
@@ -17,10 +18,12 @@ ANDROID_ABI = "arm64-v8a"
 DELEGATE_AAR = "lib/android/qtld-release.aar"
 DELEGATE_LIBRARIES = {"libQnnTFLiteDelegate.so", "libqnn_delegate_jni.so"}
 APP_QNN_PROBE = "libqnn_direct_probe_debug.so"
+KOTLIN_CONVERSATION_JNI = "liblitertlm_jni.so"
+SAMPLER_MARKER = b"qairt244_kotlin_npu_conversation_sampler_v1"
 LITERT_LIBRARIES = {
     "libLiteRt.so", "libLiteRtDispatch_Qualcomm.so", "libLiteRtCompilerPlugin_Qualcomm.so",
     "libGemmaModelConstraintProvider.so", "libLiteRtOpenClAccelerator.so",
-    "liblitertlm_jni.so", "liblami_qairt244_npu_jni.so",
+    KOTLIN_CONVERSATION_JNI, "liblami_qairt244_npu_jni.so",
 }
 
 
@@ -59,6 +62,11 @@ def expected_files(sdk, native, manifest_path=MANIFEST):
         if digest(path) != sha:
             raise ValueError(f"The LiteRT input changed since the native build: {path}")
         inputs[name] = (path, sha)
+
+    with (native / KOTLIN_CONVERSATION_JNI).open("rb") as stream, \
+            mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as jni:
+        if jni.find(SAMPLER_MARKER) < 0:
+            raise ValueError(f"The Standard NPU route requires the sampler-aligned {KOTLIN_CONVERSATION_JNI}")
     return inputs
 
 
