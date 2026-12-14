@@ -49,10 +49,16 @@ def verify_geniex_packages(root, sherpa_aar):
         companion_entries = set(companion.namelist())
         geniex_libs = {entry.removeprefix(AAR_ARM64) for entry in sdk.namelist()
                        if entry.startswith(AAR_ARM64) and entry.endswith(".so")}
-        if not {"libnpu_jni.so", "libgeniex_plugin_llama_cpp.so", "libggml-htp-v79.so"} <= geniex_libs:
+        rebuilt_geniex = {"libgeniex_plugin_llama_cpp.so", "libmtmd.so"}
+        if not (rebuilt_geniex | {"libnpu_jni.so", "libggml-htp-v79.so"}) <= geniex_libs:
             raise ValueError("The GenieX SDK archive is missing the arm64 inference runtime")
-        if any(entry.startswith(APK_ARM64 + "libgeniex") for entry in lami_entries):
-            raise ValueError("GenieX native libraries must be packaged in the companion APK")
+        # The app's :geniex service uses its rebuilt plugin and projector.
+        for name in sorted(rebuilt_geniex | {"libnpu_jni.so"}):
+            apk_entry = APK_ARM64 + name
+            if apk_entry not in lami_entries:
+                raise ValueError(f"LAMI APK is missing {name} from its GenieX runtime")
+            if name in rebuilt_geniex and digest_entry(lami, apk_entry) == digest_entry(sdk, AAR_ARM64 + name):
+                raise ValueError(f"LAMI APK must contain the rebuilt GenieX library {name}")
         for name in sorted(geniex_libs):
             if (APK_ARM64 + name not in companion_entries or
                     digest_entry(sdk, AAR_ARM64 + name) != digest_entry(companion, APK_ARM64 + name)):

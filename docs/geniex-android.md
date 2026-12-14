@@ -18,7 +18,7 @@ python3 scripts/build_tts_integrated.py --geniex \
 | LAMI統合版 | `app/build/outputs/apk/standard/debug/app-standard-debug.apk` |
 | GenieXコンパニオン | `geniex-engine/build/outputs/apk/debug/geniex-engine-debug.apk` |
 
-ビルドスクリプトは、LAMI APKのQAIRT 2.50.40、LiteRT、TTSランタイムを検査します。コンパニオンAPKではGenieX Android SDK 0.10.0のarm64ライブラリをSDKのAARと照合します。GenieXのコンパニオンは`:geniex`プロセスでQAIRTを読み込みます。
+ビルドスクリプトは、LAMI APKのQAIRT 2.50.40、LiteRT、TTSランタイムと、LAMI用に再ビルドしたGenieXライブラリを検査します。LAMIのGenieXサービスは専用の`:geniex`プロセスで動きます。コンパニオンも自身の`:geniex`プロセスを持ち、同梱のarm64ライブラリをGenieX Android SDK 0.10.0のAARと照合します。
 
 ## インストールとモデル取り込み
 

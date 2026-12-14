@@ -148,25 +148,29 @@ class IntegratedBuildTests(unittest.TestCase):
             builder.build_integrated(self.root, self.source, run=run, sdk_dir=self.sdk)
         self.assertEqual(1, run.call_count)
 
-    def test_geniex_companion_preserves_sdk_bytes_and_is_separate_from_lami(self):
+    def test_geniex_companion_preserves_sdk_bytes_and_lami_uses_rebuilt_libraries(self):
         sdk = {name: name.encode() for name in
-               ("libnpu_jni.so", "libgeniex_plugin_llama_cpp.so", "libggml-htp-v79.so", "libQnnHtp.so")}
+               ("libnpu_jni.so", "libgeniex_plugin_llama_cpp.so", "libmtmd.so", "libggml-htp-v79.so", "libQnnHtp.so")}
         sherpa = {name: name.encode() for name in ("libonnxruntime.so", "libsherpa-onnx-jni.so")}
 
-        def write(path, prefix, files, mode="w"):
+        def write(path, prefix, files):
             path = self.root / path
             path.parent.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(path, mode) as archive:
+            with zipfile.ZipFile(path, "w") as archive:
                 for name, data in files.items():
                     archive.writestr(prefix + name, data)
 
         write(builder.GENIEX_SDK, builder.AAR_ARM64, sdk)
         write(builder.SHERPA_STREAM, builder.AAR_ARM64, sherpa)
-        write(builder.APK, builder.APK_ARM64, sherpa | {
+        lami = sherpa | {
             "libexecutorch.so": b"executor",
             "liblami_voice_matrix.so": b"voice",
             "liblami_kokoro_scratch.so": b"kokoro",
-        })
+            "libnpu_jni.so": sdk["libnpu_jni.so"],
+            "libgeniex_plugin_llama_cpp.so": b"rebuilt plugin",
+            "libmtmd.so": b"rebuilt projector",
+        }
+        write(builder.APK, builder.APK_ARM64, lami)
         write(builder.GENIEX_APK, builder.APK_ARM64, sdk)
         sherpa_aar = self.root / builder.SHERPA_STREAM
         self.assertEqual(len(sdk), builder.verify_geniex_packages(self.root, sherpa_aar))
@@ -175,8 +179,9 @@ class IntegratedBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or modified libQnnHtp.so"):
             builder.verify_geniex_packages(self.root, sherpa_aar)
 
-        write(builder.APK, builder.APK_ARM64, {"libgeniex.so": b"wrong package"}, mode="a")
-        with self.assertRaisesRegex(ValueError, "must be packaged in the companion APK"):
+        write(builder.GENIEX_APK, builder.APK_ARM64, sdk)
+        write(builder.APK, builder.APK_ARM64, lami | {"libmtmd.so": sdk["libmtmd.so"]})
+        with self.assertRaisesRegex(ValueError, "must contain the rebuilt GenieX library libmtmd.so"):
             builder.verify_geniex_packages(self.root, sherpa_aar)
 
     def test_geniex_verifies_the_same_streaming_runtime_passed_to_gradle(self):
