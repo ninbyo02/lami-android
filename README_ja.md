@@ -64,6 +64,7 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 
 ### 実験段階
 
+- SESAME／WiFiモジュール2連携（2026-12-14追加）：接続設定、クラウドの状態・電池表示、確認付き施錠、端末の本人確認を伴う解錠を実装。**設定 → セサミの鍵**、またはチャットの「セサミ」から開けます。実際の鍵と端末での検証は未実施です。[設定方法と動作範囲](docs/sesame-wifi2-integration.md)。
 - LiteRT-LMによるローカルCPU／GPU推論、モデルに依存する画像・音声・動画入力、エンジン保持・再利用、性能調整。
 - Qualcomm NPU推論。条件付きのConversation API経路と非同期の部分応答を実装。Automaticの選択候補にも適格な設定済みNPUモデルを含みますが、対応ビルド・native runtime・モデル・端末が必要です。
 - GenieXによるGGUF推論とストリーミング。バックエンド・モデル・端末ごとに利用条件があります。

@@ -64,6 +64,7 @@ The feature list covers the development source. Experimental features have addit
 
 ### Experimental
 
+- SESAME / WiFi Module 2 integration (added 2026-12-14): native setup, cloud status/battery, explicit lock, and device-authenticated unlock. Open **Settings → セサミの鍵** or type **セサミ** in chat. Real-lock and device-authentication validation is pending. [Setup and behavior](docs/sesame-wifi2-integration.md).
 - LiteRT-LM local CPU/GPU inference, model-dependent image/audio/video input, held-engine reuse, and performance tuning.
 - Qualcomm NPU inference, including a gated Conversation API route with asynchronous partial responses. Automatic routing can consider an eligible configured NPU model; a compatible build, native runtime, model, and device are still required.
 - GenieX GGUF inference and streaming, with backend/model/device-specific requirements.
