@@ -1762,6 +1762,31 @@ internal fun Home(
     var didReceiveRealLocalPartial by remember(effectiveChatId) { mutableStateOf(false) }
     var realLocalPartialChunkCount by remember(effectiveChatId) { mutableStateOf(0) }
     var localInferenceJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
+    val localSendOwner = remember { LocalSendOwner() }
+    val composerChatId = effectiveChatId
+    val localSendModel = LocalSendModel(
+        composerPath = composerLocalModelPath,
+        selectedPath = selectedLocalModelFilePath,
+        npuPath = localBaseModelFilePath,
+        fallbackPath = localGenericModelFilePath,
+        backend = preferredBackendDryRunSetting,
+        npuRoute = effectiveNpuStandardRouteMode,
+    )
+    val currentLocalSendModel by rememberUpdatedState(localSendModel)
+    fun currentLocalSendDestination(): LocalSendDestination? {
+        val currentChatId = effectiveChatId ?: return null
+        if (selectedInferenceTarget != InferenceTarget.LOCAL ||
+            pendingNavigateChatId?.let { it != currentChatId } == true
+        ) return null
+        return LocalSendDestination(currentChatId, currentLocalSendModel)
+    }
+    fun isCurrentLocalSend(request: LocalSendRequest): Boolean =
+        localSendOwner.isCurrent(request, currentLocalSendDestination())
+    fun requireCurrentLocalSend(request: LocalSendRequest) =
+        localSendOwner.requireCurrent(request, currentLocalSendDestination())
+    LaunchedEffect(effectiveChatId, pendingNavigateChatId, selectedInferenceTarget, localSendModel) {
+        RemoteControlChatModelLease.trackNormal(localSendOwner.cancelUnless(currentLocalSendDestination()))
+    }
     var localGpuWatchdogJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
     var remoteStopRequested by remember(effectiveChatId) { mutableStateOf(false) }
     var remoteRequestJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
@@ -1806,6 +1831,7 @@ internal fun Home(
     val isServerRunningRaw = isServerRunning
     val isStopRequested = localStopRequested || remoteStopRequested
     val isLocalRunningUi = isLocalRunningRaw && !isStopRequested
+    val localSendStarting = localSendOwner.request != null && !isLocalRunningUi
     val isServerRunningUi = isServerRunningRaw && !isStopRequested
     val isInferenceRunningUi = isLocalRunningUi || isServerRunningUi
     val isRemoteControlModelBusy by RemoteControlChatModelLease.busy.collectAsState()
@@ -3741,6 +3767,46 @@ internal fun Home(
         assistantMessageLifecycleCoordinator.cancel(messageId)
     }
 
+    fun launchAcceptedLocalSend(
+        request: LocalSendRequest,
+        onFinished: () -> Unit,
+        run: suspend () -> Unit,
+    ) {
+        val generation = localSendOwner.createJob(coroutineScope, request, onFinished = { completed ->
+            if (localInferenceJob === completed) localInferenceJob = null
+            isLocalInferenceRunning = false
+            pendingLocalUserMessageText = null
+            showDelayedLocalRespondingPlaceholder = false
+            onFinished()
+        }) {
+            try {
+                run()
+            } catch (cancelled: CancellationException) {
+                val session = assistantGenerationSessionController.session
+                    ?.takeIf { it.requestId == request.id && it.chatId == request.chatId }
+                if (session != null && !session.isTerminal) {
+                    assistantGenerationSessionController.cancel()
+                    session.messageId?.let { messageId ->
+                        withContext(NonCancellable) {
+                            runCatching { cancelStreamingAssistantLifecycleSerialized(messageId) }
+                                .onFailure { Log.e("ChatScreen", "Could not cancel local assistant message", it) }
+                        }
+                    }
+                }
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrentLocalSend(request)) {
+                    Log.e("ChatScreen", "Local send failed", failure)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("ローカル送信を処理できませんでした。")
+                    }
+                }
+            }
+        }
+        localInferenceJob = generation
+        generation.start()
+    }
+
     suspend fun finalizeStreamingAssistantFailure(
         chatId: Int,
         response: String,
@@ -3811,7 +3877,9 @@ internal fun Home(
         localSourceSummary: String? = null,
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
+        localRequest: LocalSendRequest? = null,
     ): Int? = streamingAssistantPersistMutex.withLock {
+        if (localRequest != null) requireCurrentLocalSend(localRequest)
         val terminalMessageId = finalizeStreamingAssistantFailure(
             chatId = chatId,
             response = response,
@@ -3869,8 +3937,6 @@ internal fun Home(
         localInferenceEngineState = LocalInferenceEngineState.READY
         viewModel.resetUiState()
         isLocalInferenceRunning = false
-        RemoteControlChatModelLease.trackNormal(localInferenceJob)
-        localInferenceJob = null
         File(context.applicationContext.filesDir, "qairt244_dev_npu_ui_cleanup_state.txt").writeText(
             listOf(
                 "reason=$reason",
@@ -3968,11 +4034,12 @@ internal fun Home(
     }
 
     fun launchGpuExperimentalLocalRouteWatchdog(
-        currentChatId: Int,
+        request: LocalSendRequest,
         diagnosticContext: LocalRouteDiagnosticContext,
         runGuardEpoch: Long,
         runStartedAtMs: Long,
         timedOut: AtomicBoolean,
+        onTimeout: () -> Unit,
         progressFlagsProvider: () -> LocalRouteDiagnosticFlags = { LocalRouteDiagnosticFlags() },
     ): Job? {
         val preferredBackend = PreferredBackendDryRunSetting.values().firstOrNull {
@@ -3988,15 +4055,18 @@ internal fun Home(
         return coroutineScope.launch {
             delay(GPU_EXPERIMENTAL_STAGE_TIMEOUT_MS)
             if (timedOut.get()) return@launch
-            if (runGuardEpoch != streamingGuardEpoch) return@launch
+            if (runGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(request)) return@launch
             if (!isLocalInferenceRunning || didReceiveRealLocalPartial || localStopRequested) return@launch
 
-            timedOut.set(true)
-            RemoteControlChatModelLease.trackNormal(kotlinx.coroutines.currentCoroutineContext()[Job])
+            val currentChatId = request.chatId
             val elapsedMs = SystemClock.elapsedRealtime() - runStartedAtMs
             val holderSnapshotBeforeTimeoutCleanup = withContext(Dispatchers.IO) {
                 localInferenceEngineHolder.getDevDiagnosticSnapshot()
             }
+            if (!isCurrentLocalSend(request) || didReceiveRealLocalPartial || localStopRequested) return@launch
+            if (!timedOut.compareAndSet(false, true)) return@launch
+            onTimeout()
+            RemoteControlChatModelLease.trackNormal(currentCoroutineContext()[Job])
             val diagnosticsText = buildGpuExperimentalTimeoutDiagnosticsText(
                 context = diagnosticContext,
                 failureStage = "gpu_watchdog_timeout",
@@ -4027,7 +4097,9 @@ internal fun Home(
                 response = GPU_EXPERIMENTAL_TIMEOUT_MESSAGE,
                 localSourceSummary = diagnosticsText,
                 generationTimeMs = elapsedMs,
+                localRequest = request,
             )
+            if (!isCurrentLocalSend(request)) return@launch
             resetStreamingAssistantPlaceholderId(reason = "gpu-watchdog-timeout")
             localInferenceEngineState = LocalInferenceEngineState.ERROR
             isLocalInferenceRunning = false
@@ -4221,19 +4293,26 @@ internal fun Home(
         return result.messageId ?: existingId
     }
 
-    suspend fun upsertStreamingAssistantPlaceholderSerialized(chatId: Int, response: String): Int? =
+    suspend fun upsertStreamingAssistantPlaceholderSerialized(
+        chatId: Int,
+        response: String,
+        localRequest: LocalSendRequest? = null,
+    ): Int? =
         streamingAssistantPersistMutex.withLock {
+            if (localRequest != null && !isCurrentLocalSend(localRequest)) return@withLock null
             upsertStreamingAssistantPlaceholder(chatId = chatId, response = response)
         }
 
     LaunchedEffect(effectiveChatId, isLocalInferenceRunning, streamingAssistantMessageId) {
         if (!isLocalInferenceRunning) return@LaunchedEffect
-        val checkpointChatId = effectiveChatId ?: return@LaunchedEffect
+        val checkpointRequest = localSendOwner.request
+        val checkpointChatId = checkpointRequest?.chatId ?: effectiveChatId ?: return@LaunchedEffect
         if (streamingAssistantMessageId == null) return@LaunchedEffect
         var lastCheckpointText = lastPersistedStreamingAssistantText.orEmpty()
         while (true) {
             delay(LOCAL_STREAMING_ROOM_CHECKPOINT_INTERVAL_MS)
             if (!isLocalInferenceRunning || localStopRequested || effectiveChatId != checkpointChatId) break
+            if (checkpointRequest != null && !isCurrentLocalSend(checkpointRequest)) break
             val session = assistantGenerationSessionController.session
             if (session != null && !session.genericUiOwnsPersistence) break
             val checkpointText = localStreamingResponseText?.trim().orEmpty()
@@ -4241,6 +4320,7 @@ internal fun Home(
             upsertStreamingAssistantPlaceholderSerialized(
                 chatId = checkpointChatId,
                 response = checkpointText,
+                localRequest = checkpointRequest,
             )
             lastCheckpointText = checkpointText
             logStreamTrace(
@@ -6060,7 +6140,7 @@ internal fun Home(
     }
     val canUseLocalLiveConversation = liveConversationAvailable(selectedInferenceTarget, savedInferenceTarget,
         effectiveChatId != null, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
-    val canStartLocalCameraQuestion = canUseLocalLiveConversation &&
+    val canStartLocalCameraQuestion = canUseLocalLiveConversation && localSendOwner.request == null &&
         !isComposerStopActive && !isLocalRunningRaw && !isServerRunningRaw &&
         !localImageRunState.busy && !liveConversation.remoteControl.active &&
         !inlineRemoteState.busy && !remoteControlChatOpen && !isRemoteControlModelBusy &&
@@ -6945,6 +7025,7 @@ internal fun Home(
                                     }
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
+                                            if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
@@ -7693,35 +7774,23 @@ internal fun Home(
                                                         return@send
                                                     }
                                                     if (requestVideo != null && !npuChatRouteEnabled) return@send
-                                                    val immediateLocalChatId = effectiveChatId
-                                                    immediateLocalChatId?.let { currentChatId ->
-                                                        // Preflight failures belong to this new request too;
-                                                        // never reuse a previous native generation's terminal row.
-                                                        assistantGenerationSessionController.start(
-                                                            requestId = SystemClock.elapsedRealtimeNanos(),
-                                                            chatId = currentChatId,
-                                                        )
-                                                    }
-                                                    val immediateLocalUserInsertJob = immediateLocalChatId
-                                                        ?.takeUnless { requestHasAttachments }?.let { chatId ->
-                                                        coroutineScope.launch(Dispatchers.IO) {
-                                                            Log.i(
-                                                                "ChatScreen",
-                                                                "[LOCAL_UI] DB_INSERT_START dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=$chatId promptLength=${requestPrompt.length}",
-                                                            )
-                                                            viewModel.insert(
-                                                                Message(
-                                                                    chatId = chatId,
-                                                                    message = requestPrompt,
-                                                                    isSendbyMe = true,
-                                                                )
-                                                            )
-                                                            Log.i(
-                                                                "ChatScreen",
-                                                                "[LOCAL_UI] DB_INSERT_DONE dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=$chatId promptLength=${requestPrompt.length}",
-                                                            )
-                                                        }
-                                                    }
+                                                    val destination = currentLocalSendDestination()
+                                                        ?.takeIf { it.chatId == composerChatId && it.model == localSendModel } ?: return@send
+                                                    val localSendRequest = LocalSendRequest(
+                                                        id = SystemClock.elapsedRealtimeNanos(),
+                                                        destination = destination,
+                                                        draft = requestDraft,
+                                                        prompt = requestPrompt,
+                                                        history = localConversationHistorySnapshot,
+                                                        imageUriStrings = requestImageUriStrings,
+                                                        audioUri = requestAudioUri,
+                                                        audioName = requestAudioName,
+                                                        video = requestVideo,
+                                                    )
+                                                    if (!localSendOwner.reserve(localSendRequest)) return@send
+                                                    resetStreamingAssistantPlaceholderId(reason = "local-send")
+                                                    assistantGenerationSessionController.start(localSendRequest.id, localSendRequest.chatId)
+                                                    var userMessageSaved = false
                                                     // Show a Compose-only user row immediately while Room/Flow/Compose warms up.
                                                     // The render guard hides this pending row as soon as the persisted DB row matches,
                                                     // so it avoids the first-send lag without duplicating the message.
@@ -7740,26 +7809,46 @@ internal fun Home(
                                                     localStopRequested = false
                                                     debugLocalUiTrace(
                                                         label = "COMPOSER_CLEARED",
-                                                        extra = "dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=$immediateLocalChatId",
+                                                        extra = "dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=${localSendRequest.chatId}",
                                                     )
                                                     if (voiceQuestion?.conversationSessionId != null) liveConversation.turn = voiceQuestion
                                                     val ttsEnabled = ttsEnabled && voiceQuestion?.conversationSessionId == null
-                                                    coroutineScope.launch localSendLaunch@ {
-                                                        // Give Compose at least a few frames to render the cleared composer
-                                                        // and the user message before local/NPU route setup can occupy the UI.
-                                                        delay(50)
-                                                        if (requestVideo != null && selectedInferenceTarget != InferenceTarget.LOCAL) {
-                                                            pendingLocalUserMessageText = null
-                                                            if (effectiveChatId == immediateLocalChatId) {
-                                                                if (userPrompt.isEmpty()) userPrompt = requestDraft
-                                                                if (selectedImageUriStrings.isEmpty()) selectedImageUriStrings = requestImageUriStrings
-                                                                if (selectedAudioUriString == null && requestAudioUri != null) {
-                                                                    selectedAudioUriString = requestAudioUri.toString()
-                                                                    selectedAudioName = requestAudioName
-                                                                }
-                                                                remoteVideo.restoreIfEmpty(requestVideo)
+                                                    launchAcceptedLocalSend(localSendRequest, onFinished = {
+                                                        if (!userMessageSaved && voiceQuestion == null && effectiveChatId == localSendRequest.chatId) {
+                                                            if (userPrompt.isEmpty()) userPrompt = localSendRequest.draft
+                                                            if (selectedImageUriStrings.isEmpty()) selectedImageUriStrings = localSendRequest.imageUriStrings
+                                                            if (selectedAudioUriString == null && localSendRequest.audioUri != null) {
+                                                                selectedAudioUriString = localSendRequest.audioUri.toString()
+                                                                selectedAudioName = localSendRequest.audioName
                                                             }
-                                                            return@localSendLaunch
+                                                            remoteVideo.restoreIfEmpty(localSendRequest.video)
+                                                        }
+                                                        finishLiveConversationTurn(voiceQuestion)
+                                                    }) localSendLaunch@ {
+                                                        val requestPrompt = localSendRequest.prompt
+                                                        val requestImageUriStrings = localSendRequest.imageUriStrings
+                                                        val requestAudioUri = localSendRequest.audioUri
+                                                        val requestVideo = localSendRequest.video
+                                                        val acceptedModel = localSendRequest.destination.model
+                                                        val requestLocalModelFilePath = acceptedModel.npuPath
+                                                        val selectedLocalModelFilePath = acceptedModel.selectedPath
+                                                        val localBaseModelFilePath = acceptedModel.npuPath
+                                                        val localGenericModelFilePath = acceptedModel.fallbackPath
+                                                        val preferredBackendDryRunSetting = acceptedModel.backend
+                                                        val effectiveNpuStandardRouteMode = acceptedModel.npuRoute
+                                                        val localConversationHistorySnapshot = localSendRequest.history
+                                                        suspend fun saveLocalUserText() {
+                                                            if (userMessageSaved) return
+                                                            requireCurrentLocalSend(localSendRequest)
+                                                            withContext(Dispatchers.IO + NonCancellable) {
+                                                                viewModel.insertMessage(
+                                                                    Message(chatId = localSendRequest.chatId, message = requestPrompt, isSendbyMe = true),
+                                                                )
+                                                                userMessageSaved = true
+                                                            }
+                                                        }
+                                                        localSendOwner.awaitInferenceStart(localSendRequest, ::currentLocalSendDestination) {
+                                                            if (!requestHasAttachments) saveLocalUserText()
                                                         }
                                                         if (voiceQuestion?.conversationSessionId != null &&
                                                             (voiceQuestion.conversationSessionId != liveConversation.sessionId ||
@@ -7772,7 +7861,7 @@ internal fun Home(
                                                         }
                                                         debugLocalUiTrace(
                                                             label = "ROUTE_DEFERRED_START",
-                                                            extra = "dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=$immediateLocalChatId",
+                                                            extra = "dt=${SystemClock.elapsedRealtime() - localSendTapElapsedMs}ms chatId=${localSendRequest.chatId}",
                                                         )
                                                     val rawNpuStandardRouteRequested =
                                                         NpuStandardRouteS1GateConfig.isEnabledForMode(npuStandardRouteMode)
@@ -7877,11 +7966,13 @@ internal fun Home(
                                                             currentIdentity = currentIdentity@{
                                                                 val current = assistantGenerationSessionController.session ?: return@currentIdentity null
                                                                 val assistantId = current.messageId ?: return@currentIdentity null
-                                                                if (effectiveChatId != current.chatId) return@currentIdentity null
+                                                                if (current.requestId != localSendRequest.id ||
+                                                                    effectiveChatId != current.chatId
+                                                                ) return@currentIdentity null
                                                                 NpuRealtimeSpeechIdentity(current.requestId, current.chatId, assistantId)
                                                             },
                                                             deliveryAllowed = { assistantId ->
-                                                                !localStopRequested && ttsEnabled &&
+                                                                isCurrentLocalSend(localSendRequest) && !localStopRequested && ttsEnabled &&
                                                                     chatTtsVoiceModelId.supportsNpuStreamingSpeech() &&
                                                                     !isTtsSuppressedForAssistant(assistantId) && !ttsController.isInCooldown()
                                                             },
@@ -7907,8 +7998,8 @@ internal fun Home(
                                                                 "automatic=$automaticNpuRouteSelected " +
                                                                 "dev_gate=${npuStandardRouteRolloutSelection.devGateEnabled}",
                                                         )
-                                                        localInferenceJob = coroutineScope.launch {
-                                                            var resolvedNpuChatId: Int? = null
+                                                        kotlinx.coroutines.coroutineScope<Unit> npuSend@ {
+                                                            val resolvedNpuChatId = localSendRequest.chatId
                                                             var npuS1DecodeStartedAtMs: Long? = null
                                                             var npuProductNativeStreamingUsed = false
                                                             var npuProductStreamingChunkCount = 0
@@ -7917,7 +8008,6 @@ internal fun Home(
                                                             var preparedVideoAudioFile: File? = null
                                                             var preparedLocalVideoFile: File? = null
                                                             var localVideoFrames = emptyList<LocalChatVideoFrame>()
-                                                            var userMessageSaved = false
                                                             val npuS1MemorySnapshots = mutableListOf<MemorySnapshot>()
                                                             fun recordNpuS1MemorySnapshot(stage: String) {
                                                                 npuS1MemorySnapshots += captureLocalMemorySnapshot(
@@ -8019,27 +8109,10 @@ internal fun Home(
                                                                 var acceptNpuProductPartial = true
                                                                 val immediateNpuRun = runNpuInferenceAfterImmediateUserMessage(
                                                                     requestPrompt = requestPrompt,
-                                                                    currentChatId = effectiveChatId,
-                                                                    createChat = {
-                                                                        isCreatingChat = true
-                                                                        try {
-                                                                            withContext(Dispatchers.IO) {
-                                                                                viewModel.insertChatAndReturnId(
-                                                                                    Chat(title = "New chat", titleSource = TitleSource.TEMP)
-                                                                                )
-                                                                            }
-                                                                        } finally {
-                                                                            isCreatingChat = false
-                                                                        }
-                                                                    },
-                                                                    onChatCreated = { newChatId ->
-                                                                        effectiveChatId = newChatId
-                                                                    },
+                                                                    currentChatId = resolvedNpuChatId,
                                                                     insertUserMessage = { chatId, promptText ->
-                                                                        resolvedNpuChatId = chatId
-                                                                        if (immediateLocalChatId == chatId && immediateLocalUserInsertJob != null) {
-                                                                            immediateLocalUserInsertJob.join()
-                                                                        } else {
+                                                                        requireCurrentLocalSend(localSendRequest)
+                                                                        if (!userMessageSaved) {
                                                                             val imageUris = requestImageUriStrings.map(Uri::parse)
                                                                             withContext(Dispatchers.IO) {
                                                                                 if (voiceQuestion != null) {
@@ -8076,7 +8149,7 @@ internal fun Home(
                                                                             }
                                                                             val attachments = (preparedLocalImageFiles + listOfNotNull(preparedLocalAudioFile, preparedLocalVideoFile))
                                                                                 .map { it.toURI().toString() }
-                                                                            currentCoroutineContext().ensureActive()
+                                                                            requireCurrentLocalSend(localSendRequest)
                                                                             withContext(NonCancellable) {
                                                                                 viewModel.insertMessage(
                                                                                     Message(
@@ -8093,13 +8166,10 @@ internal fun Home(
                                                                             }
                                                                         }
                                                                         pendingLocalUserMessageText = null
-                                                                        currentCoroutineContext().ensureActive()
+                                                                        requireCurrentLocalSend(localSendRequest)
                                                                     },
                                                                     beforeInference = { chatId ->
-                                                                        assistantGenerationSessionController.start(
-                                                                            requestId = SystemClock.elapsedRealtimeNanos(),
-                                                                            chatId = chatId,
-                                                                        )
+                                                                        requireCurrentLocalSend(localSendRequest)
                                                                         assistantGenerationSessionController.setStreamingOwner(
                                                                             AssistantGenerationSession.StreamingOwner.NPU_NATIVE,
                                                                         )
@@ -8179,12 +8249,12 @@ internal fun Home(
                                                                                     audioFilePath = (preparedLocalAudioFile ?: preparedVideoAudioFile)?.absolutePath,
                                                                                     markdownStreamingMode = markdownStreamingMode,
                                                                                     onPartial = { rawPartial ->
-                                                                                        if (!localStopRequested && effectiveChatId == npuChatId) {
+                                                                                        if (!localStopRequested && isCurrentLocalSend(localSendRequest)) {
                                                                                             val partial = replyContext.partialReplyWithContext(rawPartial)
                                                                                             coroutineScope.launch {
                                                                                                 if (
                                                                                                     localStopRequested ||
-                                                                                                    effectiveChatId != npuChatId ||
+                                                                                                    !isCurrentLocalSend(localSendRequest) ||
                                                                                                     !acceptNpuProductPartial
                                                                                                 ) return@launch
                                                                                                 didReceiveRealLocalPartial = true
@@ -8244,8 +8314,8 @@ internal fun Home(
                                                                         }
                                                                     },
                                                                 )
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 val currentChatId = immediateNpuRun.chatId
-                                                                resolvedNpuChatId = currentChatId
                                                                 val s1Result = immediateNpuRun.result.withTiming(
                                                                     buildNpuStandardRouteS1UiTiming(
                                                                         result = immediateNpuRun.result,
@@ -8400,7 +8470,7 @@ internal fun Home(
                                                             localStreamingResponseText = null
                                                             streamingResponseTextForRender = null
                                                             showDelayedLocalRespondingPlaceholder = false
-                                                            return@launch
+                                                            return@npuSend
                                                         }
                                                         updateNpuDeveloperText(s1Result, s1Fallback?.kind)
                                                         if (shouldFallbackNpuFailure) {
@@ -8436,10 +8506,10 @@ internal fun Home(
                                                                     if (
                                                                         safePartial != null &&
                                                                         !localStopRequested &&
-                                                                        effectiveChatId == currentChatId
+                                                                        isCurrentLocalSend(localSendRequest)
                                                                     ) {
                                                                         coroutineScope.launch {
-                                                                            if (localStopRequested || effectiveChatId != currentChatId) return@launch
+                                                                            if (localStopRequested || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                             didReceiveRealLocalPartial = true
                                                                             realLocalPartialChunkCount += 1
                                                                             localStreamingResponseText = safePartial
@@ -8532,13 +8602,14 @@ internal fun Home(
                                                                 val fallbackAssistantResponse = if (replyContext?.knownFailureReply() == null) {
                                                                     "$fallbackAssistantResponsePrefix\n\n$finalizedFallbackResponse"
                                                                 } else finalizedFallbackResponse
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 val fallbackAssistantId = finalizeStreamingAssistantMessageSerialized(
                                                                     chatId = currentChatId,
                                                                     response = fallbackAssistantResponse,
                                                                     latestInferenceStats = fallbackPersistence.inferenceStats,
                                                                     localSourceSummary = fallbackPersistence.localSourceSummary,
                                                                     replyContext = replyContext,
-                                                                ) ?: return@launch
+                                                                ) ?: return@npuSend
                                                                 scheduleNpuFallbackTokenizerStatsUpdate(
                                                                     assistantId = fallbackAssistantId,
                                                                     chatId = currentChatId,
@@ -8553,7 +8624,7 @@ internal fun Home(
                                                                 localStreamingResponseText = null
                                                                 streamingResponseTextForRender = null
                                                                 showDelayedLocalRespondingPlaceholder = false
-                                                                return@launch
+                                                                return@npuSend
                                                             } else {
                                                                 val fallbackFailureMessage = buildNpuStandardRouteFallbackFailureMessage(
                                                                     localFailureDiagnosticsText = finalFallbackResult.trace.localFailureDiagnosticsText,
@@ -8567,7 +8638,7 @@ internal fun Home(
                                                                 localStreamingResponseText = null
                                                                 streamingResponseTextForRender = null
                                                                 showDelayedLocalRespondingPlaceholder = false
-                                                                return@launch
+                                                                return@npuSend
                                                             }
                                                         }
                                                         var npuStandardRouteUiAppendExecuted = false
@@ -8751,7 +8822,7 @@ internal fun Home(
                                                                 try {
                                                                     pseudoStreamingCandidate.chunks.forEach { chunk ->
                                                                         if (
-                                                                            !shouldContinueNpuStandardRouteS4APseudoStreaming(
+                                                                            !isCurrentLocalSend(localSendRequest) || !shouldContinueNpuStandardRouteS4APseudoStreaming(
                                                                                 localStopRequested = localStopRequested,
                                                                                 runGuardEpoch = s4GuardEpoch,
                                                                                 currentGuardEpoch = streamingGuardEpoch,
@@ -8759,7 +8830,7 @@ internal fun Home(
                                                                                 currentChatId = effectiveChatId,
                                                                             )
                                                                         ) {
-                                                                            return@launch
+                                                                            return@npuSend
                                                                         }
                                                                         localStreamingResponseText = chunk
                                                                         streamingResponseTextForRender = chunk
@@ -8848,6 +8919,7 @@ internal fun Home(
                                                                         }
                                                                     // Transition ownership before final persistence. From this point delayed
                                                                     // streaming events are invalid for this request and cannot create another row.
+                                                                    requireCurrentLocalSend(localSendRequest)
                                                                     assistantGenerationSessionController.beginFinalizing()
                                                                     acceptNpuProductPartial = false
                                                                     val assistantId = withContext(NonCancellable + Dispatchers.IO) {
@@ -8859,7 +8931,7 @@ internal fun Home(
                                                                             imageInputCount = requestImageCount,
                                                                             replyContext = replyContext,
                                                                         )
-                                                                    } ?: return@launch
+                                                                    } ?: return@npuSend
                                                                     // Invalidate delayed streaming observers before releasing the transient UI.
                                                                     // Otherwise a stale UiState.Streaming event can create a duplicate placeholder
                                                                     // after the native NPU response has already been committed as COMPLETED.
@@ -9190,7 +9262,7 @@ internal fun Home(
                                                                     try {
                                                                         s4PseudoStreamingCandidate.chunks.forEach { chunk ->
                                                                             if (
-                                                                                !shouldContinueNpuStandardRouteS4APseudoStreaming(
+                                                                                !isCurrentLocalSend(localSendRequest) || !shouldContinueNpuStandardRouteS4APseudoStreaming(
                                                                                     localStopRequested = localStopRequested,
                                                                                     runGuardEpoch = s4GuardEpoch,
                                                                                     currentGuardEpoch = streamingGuardEpoch,
@@ -9198,7 +9270,7 @@ internal fun Home(
                                                                                     currentChatId = effectiveChatId,
                                                                                 )
                                                                             ) {
-                                                                                return@launch
+                                                                                return@npuSend
                                                                             }
                                                                             localStreamingResponseText = chunk
                                                                             streamingResponseTextForRender = chunk
@@ -9212,7 +9284,7 @@ internal fun Home(
                                                                         npuStandardRouteS4PseudoStreamingActive = false
                                                                     }
                                                                     if (
-                                                                        !shouldContinueNpuStandardRouteS4APseudoStreaming(
+                                                                        !isCurrentLocalSend(localSendRequest) || !shouldContinueNpuStandardRouteS4APseudoStreaming(
                                                                             localStopRequested = localStopRequested,
                                                                             runGuardEpoch = s4GuardEpoch,
                                                                             currentGuardEpoch = streamingGuardEpoch,
@@ -9220,9 +9292,10 @@ internal fun Home(
                                                                             currentChatId = effectiveChatId,
                                                                         )
                                                                     ) {
-                                                                        return@launch
+                                                                        return@npuSend
                                                                     }
                                                                 }
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 val resolvedChatId = currentChatId
                                                                 val sharedInferenceStats = npuStandardRoutePersistedResult
                                                                     .toSharedInferenceStats(assistantTextForPersist)
@@ -9239,7 +9312,7 @@ internal fun Home(
                                                                     localSourceSummary = sharedInferenceStats.localSourceSummary,
                                                                     imageInputCount = requestImageCount,
                                                                     replyContext = replyContext,
-                                                                ) ?: return@launch
+                                                                ) ?: return@npuSend
                                                                 npuStandardRoutePreviewMessageId = assistantId
                                                                 lastPersistedStreamingAssistantText = assistantTextForPersist
                                                                 localStreamingResponseText = null
@@ -9369,7 +9442,7 @@ internal fun Home(
                                                                             ),
                                                                         )
                                                                     }
-                                                                return@launch
+                                                                return@npuSend
                                                             } else {
                                                                 suppressNpuStandardRouteDevDiagnosticsUntilReplyDisplayed = false
                                                                 npuStandardRouteS1DisplayText = appendNpuS1MemoryDiagnostics(
@@ -9414,10 +9487,11 @@ internal fun Home(
                                                             s4DisplayOnlyCandidate != null ||
                                                             prepareLegacyTtsProbe
                                                         ) {
-                                                            coroutineScope.launch {
+                                                            launch {
                                                                 if (s4DisplayOnlyCandidate != null) {
                                                                     npuStandardRouteS4PseudoStreamingActive = true
                                                                     s4DisplayOnlyCandidate.chunks.forEach { chunk ->
+                                                                        requireCurrentLocalSend(localSendRequest)
                                                                         npuStandardRouteS4PseudoStreamingText = chunk
                                                                         delay(NPU_STANDARD_ROUTE_S4A_PSEUDO_STREAMING_CHUNK_DELAY_MS)
                                                                     }
@@ -9472,6 +9546,7 @@ internal fun Home(
                                                                 throw exception
                                                             } catch (exception: Exception) {
             suspend fun handleNpuGenerationFailure() {
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 npuRealtimeSpeech.cancel("generation_failed")
                                                                 Log.e("ChatScreen", "NPU standard route execution failed", exception)
                                                                 if (exception is LocalImageReleaseException) {
@@ -9496,7 +9571,7 @@ internal fun Home(
                                                                         else -> NpuImageInputPolicy.FAILURE_MESSAGE
                                                                     }
                                                                     val failureChatId = resolvedNpuChatId
-                                                                    if (failureChatId != null && assistantGenerationSessionController.session?.messageId != null) {
+                                                                    if (assistantGenerationSessionController.session?.messageId != null) {
                                                                         finalizeStreamingAssistantFailureSerialized(
                                                                             chatId = failureChatId,
                                                                             response = failureMessage,
@@ -9544,11 +9619,10 @@ internal fun Home(
                                                                         if (
                                                                             safePartial != null &&
                                                                             !localStopRequested &&
-                                                                            effectiveChatId == resolvedNpuChatId
+                                                                            isCurrentLocalSend(localSendRequest)
                                                                         ) {
                                                                             coroutineScope.launch {
-                                                                                val fallbackChatId = resolvedNpuChatId ?: return@launch
-                                                                                if (localStopRequested || effectiveChatId != fallbackChatId) return@launch
+                                                                                if (localStopRequested || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                 didReceiveRealLocalPartial = true
                                                                                 realLocalPartialChunkCount += 1
                                                                                 localStreamingResponseText = safePartial
@@ -9577,6 +9651,7 @@ internal fun Home(
                                                                         ).shouldFallbackToNextBackend
                                                                     },
                                                                 )
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 val exceptionFallbackResult = exceptionFallbackChain.result
                                                                 val exceptionFallbackResponse = acceptedLocalInferenceResponse(
                                                                     userPrompt = requestPrompt,
@@ -9591,7 +9666,7 @@ internal fun Home(
                                                                         trace = exceptionFallbackResult?.trace,
                                                                     )
                                                                 val failureChatId = resolvedNpuChatId
-                                                                if (!localStopRequested && failureChatId != null) {
+                                                                if (!localStopRequested) {
                                                                     val assistantResponse = if (exceptionFallbackResponse.isNotBlank()) {
                                                                         val finalized = replyContext.finalReplyWithContext(exceptionFallbackResponse)
                                                                         if (replyContext?.knownFailureReply() == null) {
@@ -9643,7 +9718,6 @@ internal fun Home(
             handleNpuGenerationFailure()
         } finally {
                                                                 npuRealtimeSpeech.closeGeneration()
-                                                                finishLiveConversationTurn(voiceQuestion)
                                                                 LocalChatVideoPreparer.deleteFrames(localVideoFrames)
                                                                 withContext(Dispatchers.IO + NonCancellable) {
                                                                     preparedVideoAudioFile?.delete()
@@ -9654,26 +9728,12 @@ internal fun Home(
                                                                         preparedLocalAudioFile?.delete()
                                                                         preparedLocalVideoFile?.delete()
                                                                     }
-                                                                    if (effectiveChatId == (resolvedNpuChatId ?: immediateLocalChatId)) {
-                                                                        pendingLocalUserMessageText = null
-                                                                        if (voiceQuestion == null) {
-                                                                            if (userPrompt.isEmpty()) userPrompt = requestDraft
-                                                                            if (selectedImageUriStrings.isEmpty()) selectedImageUriStrings = requestImageUriStrings
-                                                                            if (selectedAudioUriString == null && requestAudioUri != null) {
-                                                                                selectedAudioUriString = requestAudioUri.toString()
-                                                                                selectedAudioName = requestAudioName
-                                                                            }
-                                                                            remoteVideo.restoreIfEmpty(requestVideo)
-                                                                        }
-                                                                    }
                                                                 }
                                                                 npuStandardRouteS4PseudoStreamingActive = false
                                                                 showDelayedLocalRespondingPlaceholder = false
                                                                 isLocalInferenceRunning = false
                                                                 npuStandardRouteStreamingSentenceTtsBlocked = false
                                                                 effectiveLocalModelDisplayNameForHeader = null
-                                                                RemoteControlChatModelLease.trackNormal(localInferenceJob)
-                                                                localInferenceJob = null
                                                             }
                                                         }
                                                         return@localSendLaunch
@@ -9711,32 +9771,10 @@ internal fun Home(
                                                                 ?: streamingSpeechState.streamingSpeechStartedForMessageId,
                                                             armTapGuards = false,
                                                         )
-                                                        localInferenceJob = coroutineScope.launch {
-                                                            var currentChatId = effectiveChatId
-                                                            if (currentChatId == null) {
-                                                                isCreatingChat = true
-                                                                try {
-                                                                    val newChatId = withContext(Dispatchers.IO) {
-                                                                        viewModel.insertChatAndReturnId(
-                                                                            Chat(title = "New chat", titleSource = TitleSource.TEMP)
-                                                                        )
-                                                                    }
-                                                                    effectiveChatId = newChatId
-                                                                    currentChatId = newChatId
-                                                                } finally {
-                                                                    isCreatingChat = false
-                                                                }
-                                                            }
-                                                            val resolvedChatId = currentChatId
-                                                            withContext(Dispatchers.IO) {
-                                                                viewModel.insert(
-                                                                    Message(
-                                                                        chatId = resolvedChatId,
-                                                                        message = requestPrompt,
-                                                                        isSendbyMe = true,
-                                                                    )
-                                                                )
-                                                            }
+                                                        kotlinx.coroutines.coroutineScope {
+                                                            val resolvedChatId = localSendRequest.chatId
+                                                            saveLocalUserText()
+                                                            requireCurrentLocalSend(localSendRequest)
                                                             isLocalInferenceRunning = true
                                                             localStreamingResponseText = null
                                                             showDelayedLocalRespondingPlaceholder = false
@@ -9761,6 +9799,7 @@ internal fun Home(
                                                                         prompt = requestPrompt,
                                                                     )
                                                                 }
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 val safetyGuardBlock = safetyGuardConversationBlockOrNull(
                                                                     chatId = resolvedChatId,
                                                                     reasonCode = devResult.reasonCode,
@@ -9892,6 +9931,7 @@ internal fun Home(
                                                             } catch (exception: CancellationException) {
                                                                 throw exception
                                                             } catch (exception: Exception) {
+                                                                requireCurrentLocalSend(localSendRequest)
                                                                 devDebugText = listOf(
                                                                     "selected_route=qairt244_sm8750_hidden_npu",
                                                                     "failure_stage=ui_exception",
@@ -9945,49 +9985,17 @@ internal fun Home(
                                                         armTapGuards = false,
                                                         keepIdleVoice = true,
                                                     )
-                                                    localInferenceJob = coroutineScope.launch {
+                                                    kotlinx.coroutines.coroutineScope<Unit> genericSend@ {
                                                         debugLocalUiTrace(
                                                             label = "LOCAL_UI_LAUNCH_ENTER",
                                                             extra = "effectiveChatId=$effectiveChatId pendingNavigateChatId=$pendingNavigateChatId isCreatingChat=$isCreatingChat",
                                                         )
-                                                        var currentChatId = effectiveChatId
-                                                        var localUserMessageAlreadyInserted = false
-                                                        if (currentChatId == null) {
-                                                            isCreatingChat = true
-                                                            try {
-                                                                val newChatId = withContext(Dispatchers.IO) {
-                                                                    viewModel.insertChatAndReturnId(
-                                                                        Chat(title = "New chat", titleSource = TitleSource.TEMP)
-                                                                    )
-                                                                }
-                                                                effectiveChatId = newChatId
-                                                                currentChatId = newChatId
-                                                            } finally {
-                                                                isCreatingChat = false
-                                                            }
-                                                        } else {
-                                                            immediateLocalUserInsertJob?.join()
-                                                            localUserMessageAlreadyInserted = true
-                                                        }
-                                                        val resolvedChatId = currentChatId
-                                                        debugLocalUiTrace(
-                                                            label = "LOCAL_UI_USER_INSERT_START",
-                                                            extra = "resolvedChatId=$resolvedChatId requestPromptLength=${requestPrompt.length} alreadyInserted=$localUserMessageAlreadyInserted",
-                                                        )
-                                                        if (!localUserMessageAlreadyInserted) {
-                                                            withContext(Dispatchers.IO) {
-                                                                viewModel.insert(
-                                                                    Message(
-                                                                        chatId = resolvedChatId,
-                                                                        message = requestPrompt,
-                                                                        isSendbyMe = true,
-                                                                    )
-                                                                )
-                                                            }
-                                                        }
+                                                        val currentChatId = localSendRequest.chatId
+                                                        saveLocalUserText()
+                                                        requireCurrentLocalSend(localSendRequest)
                                                         debugLocalUiTrace(
                                                             label = "LOCAL_UI_USER_INSERT_DONE",
-                                                            extra = "resolvedChatId=$resolvedChatId requestPromptLength=${requestPrompt.length} alreadyInserted=$localUserMessageAlreadyInserted",
+                                                            extra = "chatId=$currentChatId requestPromptLength=${requestPrompt.length} saved=$userMessageSaved",
                                                         )
                                                         appendLocalReflectionTrace(
                                                             context = context.applicationContext,
@@ -10000,14 +10008,10 @@ internal fun Home(
                                                                 context = localRouteDiagnosticContext,
                                                             ),
                                                         )
-                                                        if (isLocalInferenceRunning) return@launch
-                                                        assistantGenerationSessionController.start(
-                                                            requestId = SystemClock.elapsedRealtimeNanos(),
-                                                            chatId = resolvedChatId,
-                                                        )
+                                                        requireCurrentLocalSend(localSendRequest)
                                                         if (streamingAssistantMessageId == null) {
                                                             val lifecycle = startStreamingAssistantLifecycleSerialized(
-                                                                chatId = resolvedChatId,
+                                                                chatId = currentChatId,
                                                                 startFailureMessage = "Failed to start local generation",
                                                             )
                                                             if (!lifecycle.placeholderOwnershipReady) {
@@ -10016,9 +10020,10 @@ internal fun Home(
                                                                         "outcome=${lifecycle.outcome} " +
                                                                         "id=${lifecycle.messageId}",
                                                                 )
-                                                                return@launch
+                                                                return@genericSend
                                                             }
                                                         }
+                                                        requireCurrentLocalSend(localSendRequest)
                                                         val localReplyMessageId = streamingAssistantMessageId
                                                         localStopRequested = false
                                                         didReceiveRealLocalPartial = false
@@ -10035,6 +10040,7 @@ internal fun Home(
                                                             runStartedAtMs = localRunStartedAtMs,
                                                         )
                                                         var localGpuWatchdogForRun: Job? = null
+                                                        var watchdogFinalizing = false
                                                         try {
                                                             localInferenceEngineState = resolveLocalPreparingUiState()
                                                             localStreamingResponseText = null
@@ -10051,11 +10057,12 @@ internal fun Home(
                                                             var measuredModelLoadDurationNs: Long? = null
                                                             localGpuWatchdogJob?.cancel()
                                                             localGpuWatchdogForRun = launchGpuExperimentalLocalRouteWatchdog(
-                                                                currentChatId = currentChatId,
+                                                                request = localSendRequest,
                                                                 diagnosticContext = localRouteDiagnosticContext,
                                                                 runGuardEpoch = localRunGuardEpoch,
                                                                 runStartedAtMs = localRunStartedAtMs,
                                                                 timedOut = localRouteTimedOut,
+                                                                onTimeout = { watchdogFinalizing = true },
                                                                 progressFlagsProvider = {
                                                                     gpuRouteProgressTracker.snapshot(
                                                                         failureStage = "gpu_watchdog_timeout",
@@ -10751,7 +10758,7 @@ internal fun Home(
                                                                             if (normalizedPartial.isBlank()) return@runWithHeldEngine
                                                                             coroutineScope.launch {
                                                                                 if (localRouteTimedOut.get()) return@launch
-                                                                                if (localRunGuardEpoch != streamingGuardEpoch) return@launch
+                                                                                if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                 if (localStopRequested) return@launch
                                                                                 didReceiveRealLocalPartial = true
                                                                                 realLocalPartialChunkCount += 1
@@ -10954,7 +10961,7 @@ internal fun Home(
                                                                                     )
                                                                                     if (normalizedPartial.isBlank()) return@legacyPartial
                                                                                     coroutineScope.launch {
-                                                                                        if (localRunGuardEpoch != streamingGuardEpoch) return@launch
+                                                                                        if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                         if (localStopRequested) return@launch
                                                                                         didReceiveRealLocalPartial = true
                                                                                         realLocalPartialChunkCount += 1
@@ -11056,7 +11063,7 @@ internal fun Home(
                                                                             )
                                                                             if (normalizedPartial.isBlank()) return@legacyPartial
                                                                             coroutineScope.launch {
-                                                                                if (localRunGuardEpoch != streamingGuardEpoch) return@launch
+                                                                                if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                 if (localStopRequested) return@launch
                                                                                 didReceiveRealLocalPartial = true
                                                                                 realLocalPartialChunkCount += 1
@@ -11078,6 +11085,7 @@ internal fun Home(
                                                                 }
                                                                 }
                                                             }
+                                                            requireCurrentLocalSend(localSendRequest)
                                                             if (localRouteTimedOut.get() || localRunGuardEpoch != streamingGuardEpoch) {
                                                                 appendLocalReflectionTrace(
                                                                     context = context.applicationContext,
@@ -11096,7 +11104,7 @@ internal fun Home(
                                                                         elapsedMs = SystemClock.elapsedRealtime() - localRunStartedAtMs,
                                                                     ),
                                                                 )
-                                                                return@launch
+                                                                return@genericSend
                                                             }
                                                             localInferenceEngineState = runResult?.state
                                                                 ?: LocalInferenceEngineState.ERROR
@@ -11269,7 +11277,7 @@ internal fun Home(
                                                                         showDelayedLocalRespondingPlaceholder = false
                                                                         resetStreamingSpeechState()
                                                                         resetStreamingAssistantPlaceholderId(reason = "stop")
-                                                                        return@launch
+                                                                        return@genericSend
                                                                     }
                                                                     if (!didReceiveRealLocalPartial) {
                                                                         Log.i(
@@ -11279,7 +11287,9 @@ internal fun Home(
                                                                         streamLocalAssistantPreviewTextToUi(
                                                                             responseText = resolvedAssistantResponse,
                                                                             onChunk = { chunk ->
-                                                                                if (localStopRequested) return@streamLocalAssistantPreviewTextToUi
+                                                                                if (localStopRequested || !isCurrentLocalSend(localSendRequest)) {
+                                                                                    return@streamLocalAssistantPreviewTextToUi
+                                                                                }
                                                                                 logLocalStreamingWhitespace(
                                                                                     stage = "ChatScreen#preview.onChunk.raw",
                                                                                     raw = chunk,
@@ -11294,7 +11304,7 @@ internal fun Home(
                                                                                 )
                                                                                 if (normalizedChunk.isBlank()) return@streamLocalAssistantPreviewTextToUi
                                                                                 coroutineScope.launch {
-                                                                                    if (localRunGuardEpoch != streamingGuardEpoch) return@launch
+                                                                                    if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                     if (localStopRequested) return@launch
                                                                                 }
                                                                             },
@@ -11358,9 +11368,9 @@ internal fun Home(
                                                                         showDelayedLocalRespondingPlaceholder = false
                                                                         resetStreamingSpeechState()
                                                                         resetStreamingAssistantPlaceholderId(reason = "stop")
-                                                                        return@launch
+                                                                        return@genericSend
                                                                     }
-                                                                    if (localRunGuardEpoch != streamingGuardEpoch) return@launch
+                                                                    if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@genericSend
                                                                     bottomSheetUpdateStartedAtElapsedMs = SystemClock.elapsedRealtime()
                                                                     val assistantId = finalizeStreamingAssistantMessageSerialized(
                                                                         chatId = currentChatId,
@@ -11454,7 +11464,7 @@ internal fun Home(
                                                                             )
                                                                         }
                                                                     }
-                                                                    return@launch
+                                                                    return@genericSend
                                                             }
                                                             localStreamingResponseText = null
                                                             showDelayedLocalRespondingPlaceholder = false
@@ -11570,6 +11580,7 @@ internal fun Home(
                                                             throw exception
                                                         } catch (exception: Exception) {
             suspend fun handleLocalGenerationFailure() {
+                                                            requireCurrentLocalSend(localSendRequest)
                                                             val localGenerationTimeMs =
                                                                 (SystemClock.elapsedRealtime() - localRunStartedAtMs).coerceAtLeast(0L)
                                                             val localFailureCompactText = buildLocalInferenceFailureCompactDiagnosticsText(
@@ -11599,12 +11610,10 @@ internal fun Home(
                                                             localStreamingResponseText = null
                                                             showDelayedLocalRespondingPlaceholder = false
                                                             resetStreamingSpeechState()
-                                                            effectiveChatId?.let { chatId ->
-                                                                localInferenceEngineHolder.resetConversation(
-                                                                    chatId = chatId,
-                                                                    reason = "error",
-                                                                )
-                                                            }
+                                                            localInferenceEngineHolder.resetConversation(
+                                                                chatId = currentChatId,
+                                                                reason = "error",
+                                                            )
                                                             didReceiveRealLocalPartial = false
                                                             realLocalPartialChunkCount = 0
                                                             isLocalInferenceRunning = false
@@ -11613,26 +11622,26 @@ internal fun Home(
                                                                 "LOCAL inference execution failed",
                                                                 exception,
                                                             )
-                                                            effectiveChatId?.let { chatId ->
-                                                                if (!localStopRequested) {
-                                                                    val failureText = replyContext?.knownFailureReply() ?: "ローカル推論の応答取得に失敗しました"
-                                                                    val failureStats = InferenceStats(
-                                                                        modelName = selectedLocalModelDisplayName ?: selectedModel,
-                                                                        generationTimeMs = localGenerationTimeMs,
-                                                                        finishReason = "local_inference_exception",
-                                                                        localSourceSummary = localFailureCompactText,
-                                                                        model = selectedLocalModelDisplayName ?: selectedModel,
-                                                                        modelLabel = selectedLocalModelDisplayName ?: selectedModel,
-                                                                        responseCharCount = failureText.length,
-                                                                    )
-                                                                    finalizeStreamingAssistantFailureSerialized(
-                                                                        chatId = chatId,
-                                                                        response = failureText,
-                                                                        latestInferenceStats = failureStats,
-                                                                        localSourceSummary = localFailureCompactText,
-                                                                        generationTimeMs = localGenerationTimeMs,
-                                                                    )
-                                                                }
+                                                            requireCurrentLocalSend(localSendRequest)
+                                                            if (!localStopRequested) {
+                                                                val failureText = replyContext?.knownFailureReply() ?: "ローカル推論の応答取得に失敗しました"
+                                                                val failureStats = InferenceStats(
+                                                                    modelName = selectedLocalModelDisplayName ?: selectedModel,
+                                                                    generationTimeMs = localGenerationTimeMs,
+                                                                    finishReason = "local_inference_exception",
+                                                                    localSourceSummary = localFailureCompactText,
+                                                                    model = selectedLocalModelDisplayName ?: selectedModel,
+                                                                    modelLabel = selectedLocalModelDisplayName ?: selectedModel,
+                                                                    responseCharCount = failureText.length,
+                                                                )
+                                                                finalizeStreamingAssistantFailureSerialized(
+                                                                    chatId = currentChatId,
+                                                                    response = failureText,
+                                                                    latestInferenceStats = failureStats,
+                                                                    localSourceSummary = localFailureCompactText,
+                                                                    generationTimeMs = localGenerationTimeMs,
+                                                                    localRequest = localSendRequest,
+                                                                )
                                                             }
                                                             snackbarHostState.currentSnackbarData?.dismiss()
                                                             snackbarHostState.showSnackbar(
@@ -11642,7 +11651,9 @@ internal fun Home(
                                                         }
             handleLocalGenerationFailure()
         } finally {
-                                                            if (!localRouteTimedOut.get()) {
+                                                            if (watchdogFinalizing) {
+                                                                localGpuWatchdogForRun?.join()
+                                                            } else {
                                                                 localGpuWatchdogForRun?.cancel()
                                                             }
                                                             if (localGpuWatchdogJob == localGpuWatchdogForRun) {
@@ -11656,8 +11667,6 @@ internal fun Home(
                                                             didReceiveRealLocalPartial = false
                                                             realLocalPartialChunkCount = 0
                                                             isLocalInferenceRunning = false
-                                                            RemoteControlChatModelLease.trackNormal(localInferenceJob)
-                                                            localInferenceJob = null
                                                         }
                                                     }
                                                     }
@@ -11835,7 +11844,7 @@ internal fun Home(
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
+                                        enabled = !localSendStarting && (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
@@ -11852,7 +11861,7 @@ internal fun Home(
                                             hasImageInput = hasComposerMedia,
                                             isInferenceRunning = isInferenceRunningUi,
                                         ).enabled || (!hasComposerMedia &&
-                                            remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog))))))),
+                                            remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog)))))))),
                                         onClick = {
                                             if (canReviewThreePhaseY) {
                                                 cancelAssistantCapture()
@@ -20880,8 +20889,8 @@ internal data class ImmediateNpuInferenceRun<T>(
 internal suspend fun <T> runNpuInferenceAfterImmediateUserMessage(
     requestPrompt: String,
     currentChatId: Int?,
-    createChat: suspend () -> Int,
-    onChatCreated: (Int) -> Unit,
+    createChat: suspend () -> Int = { error("A local send needs a chat") },
+    onChatCreated: (Int) -> Unit = {},
     insertUserMessage: suspend (chatId: Int, promptText: String) -> Unit,
     beforeInference: suspend (chatId: Int) -> Unit = {},
     runInference: suspend (chatId: Int) -> T,
