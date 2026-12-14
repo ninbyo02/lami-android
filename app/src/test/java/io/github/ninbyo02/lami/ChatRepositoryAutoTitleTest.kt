@@ -86,7 +86,7 @@ private class FakeChatDao(initialChat: Chat) : ChatDao {
 
     private val tempTitleAliases = setOf("new chat", "newchat")
 
-    override suspend fun insertChat(chat: Chat): Long {
+    override suspend fun upsertChat(chat: Chat): Long {
         chats[chat.chatId] = chat
         flow.value = chats.values.toList()
         return chat.chatId.toLong()
@@ -115,7 +115,9 @@ private class FakeChatDao(initialChat: Chat) : ChatDao {
         return 1
     }
 
-    override suspend fun deleteChat(chat: Chat) {
+    override suspend fun enqueueChatAttachments(chatId: Int) = Unit
+
+    override suspend fun deleteChatRow(chat: Chat) {
         chats.remove(chat.chatId)
         flow.value = chats.values.toList()
     }

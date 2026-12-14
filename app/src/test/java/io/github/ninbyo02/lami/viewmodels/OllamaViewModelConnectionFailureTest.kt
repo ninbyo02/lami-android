@@ -631,13 +631,14 @@ class OllamaViewModelConnectionFailureTest {
 }
 
 private class FakeChatDao : ChatDao {
-    override suspend fun insertChat(chat: Chat): Long = 1L
+    override suspend fun upsertChat(chat: Chat): Long = 1L
     override fun getAllChats() = flowOf(emptyList<Chat>())
     override suspend fun getChatById(chatId: Int): Chat? = null
     override suspend fun updateChatTitle(chatId: Int, title: String, newSource: String, expectedSource: String): Int = 0
     override suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int, expectedSource: String): Int = 0
     override suspend fun deleteEmptyTempPlaceholderChats(expectedSource: String): Int = 0
-    override suspend fun deleteChat(chat: Chat) = Unit
+    override suspend fun enqueueChatAttachments(chatId: Int) = Unit
+    override suspend fun deleteChatRow(chat: Chat) = Unit
 }
 
 private class FakeMessageDao(private val initial: List<Message> = emptyList()) : MessageDao {

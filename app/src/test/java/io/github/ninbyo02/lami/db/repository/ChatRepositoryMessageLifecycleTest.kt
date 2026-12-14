@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.db.repository
 
 import androidx.room.Room
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.dao.CHAT_HISTORY_PREVIEW_LENGTH
 import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Message
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,6 +47,10 @@ class ChatRepositoryMessageLifecycleTest {
             .allowMainThreadQueries()
             .build()
         repository = ChatRepository(database.messageDao(), database.chatDao())
+        runBlocking {
+            repository.newChat(Chat(chatId = 1, title = "Test chat"))
+            repository.newChat(Chat(chatId = 2, title = "Other chat"))
+        }
     }
 
     @After

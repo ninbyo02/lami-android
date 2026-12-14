@@ -2,9 +2,11 @@ package io.github.ninbyo02.lami.db.dao
 
 import androidx.room.Room
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +33,7 @@ class MessageLifecycleDaoTest {
             .allowMainThreadQueries()
             .build()
         dao = database.messageDao()
+        runBlocking { database.chatDao().insertChat(Chat(chatId = 1, title = "Test chat")) }
     }
 
     @After
