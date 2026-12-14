@@ -110,7 +110,7 @@ class LiveSearchRefinementInstrumentedTest {
         lateinit var state: LiveVisualSearch
         lateinit var scope: CoroutineScope
         var job: Job? = null
-        val owner = WebSearchOwner(7, "写真に似た照明の候補を探して", "live-test:7")
+        val owner = WebSearchOwner(7, "写真に似た照明の候補をネットで探して", "live-test:7")
         fun show() {
             compose.setContent {
                 MaterialTheme {

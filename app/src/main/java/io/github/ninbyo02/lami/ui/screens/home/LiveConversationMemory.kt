@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.skills.web.webSearchRoutingText
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import java.text.Normalizer
 
@@ -107,7 +108,10 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         if (continueAny && previous?.kind == Kind.REMOTE) {
             return clarification(frames, "家電操作を続ける場合は、機器名と操作をもう一度指定してください。記憶した依頼だけでは再送していません。")
         }
-        if (referencedSearch || reference == null && (updates != null && searchFocused || continueAny && suspended?.kind == Kind.SEARCH)) {
+        val searchAllowed = webSearchRoutingText(text) != null
+        val continuePreviousSearch = reference == null &&
+            (updates != null && searchFocused || continueAny && suspended?.kind == Kind.SEARCH)
+        if (searchAllowed && (referencedSearch || continuePreviousSearch)) {
             val saved = namedSearch ?: search ?: return clarification(frames, "前の検索対象が残っていません。探したいものをもう一度指定してください。")
             if (saved.seed.usesImage && saved.frames.isEmpty()) return clarification(frames, "前の検索画像を引き継げませんでした。対象を映して、もう一度検索を依頼してください。")
             // An explicit reference still needs a complete supported filter or a bounded continuation.
@@ -140,7 +144,8 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             selectedFrames = pending.frames
             resumes = pending.token
         }
-        val kind = if (seed != null || reference == null && (textSearchSubject != null || allowImages && liveVisualSearchRequested(text))) Kind.SEARCH else Kind.CHAT
+        val newSearch = reference == null && (textSearchSubject != null || allowImages && liveVisualSearchRequested(text))
+        val kind = if (searchAllowed && (seed != null || newSearch)) Kind.SEARCH else Kind.CHAT
         val previousTopic = previous?.takeIf { it.kind != Kind.REMOTE }?.request
         val priorTopic = previous?.topicUpdates?.singleOrNull()?.takeIf { suspended == null && !searchFocused }
         val ordinaryNotes = if (kind == Kind.CHAT) liveConversationNoteUpdates(

@@ -2,12 +2,10 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.skills.web.WebSearchRequest
 import io.github.ninbyo02.lami.skills.web.cleanWebSearchText
+import io.github.ninbyo02.lami.skills.web.webSearchRoutingText
 import io.github.ninbyo02.lami.skills.web.webSearchSubject
 import org.json.JSONObject
 
-private val VISUAL_SEARCH_OPTOUT = Regex("(?:検索|調べ|ネット|インターネット).{0,6}(?:しない|しなく|せず|使わず|使わない|使わなく|不要)|画像だけで|写真だけで")
-private val VISUAL_WEB_SCOPE = Regex("(?i)インターネット|ネット|ウェブ|web|DuckDuckGo")
-private val VISUAL_SEARCH_ACTION = Regex("検索|調べ|探し|探す|探せ|探して|候補|見つけ")
 private val VISUAL_DIRECT_LOOKUP = Regex("(?:検索し|調べ|探し)て(?:ください|下さい|くれる|くれます|くれません|もらえる|もらえます|ほしい|欲しい)?(?:か|かな|でしょうか|よ|ね)?[。.!！?？\\s]*$")
 private val VISUAL_PRODUCT_INTENT = Regex("メーカー|製造元|ブランド|型番|品番|機種|商品名|製品名|同じ(?:物|もの|商品|製品)|似た(?:物|もの|商品|製品)|どこで(?:買|売)|どこに(?:売|販売)|いくら|購入先|候補")
 private val VISUAL_LOOKUP_REQUEST = Regex("教え|知り|わか|分か|特定|検索|調べ|探し|探す|探せ|探して|候補|どこ|いくら|何|かな|出して|見せて|挙げて|ほしい|欲しい|お願い|でき|出来|可能|[?？]")
@@ -25,14 +23,17 @@ internal fun isLiveSearchProgressQuestion(text: String): Boolean =
 
 /** Only the user's request authorizes a lookup; image text and model output cannot start another tool. */
 internal fun liveVisualSearchRequested(text: String): Boolean {
-    if (VISUAL_SEARCH_OPTOUT.containsMatchIn(text)) return false
-    return VISUAL_DIRECT_LOOKUP.containsMatchIn(text) || VISUAL_LOOKUP_REQUEST.containsMatchIn(text) &&
-        ((VISUAL_WEB_SCOPE.containsMatchIn(text) && VISUAL_SEARCH_ACTION.containsMatchIn(text)) ||
-            VISUAL_PRODUCT_INTENT.containsMatchIn(text))
+    val syntax = webSearchRoutingText(text) ?: return false
+    return webSearchSubject(text) != null || VISUAL_DIRECT_LOOKUP.containsMatchIn(syntax) ||
+        VISUAL_LOOKUP_REQUEST.containsMatchIn(syntax) && VISUAL_PRODUCT_INTENT.containsMatchIn(syntax)
 }
 
-internal fun liveSearchRefersToImage(text: String): Boolean = liveVisualSearchRequested(text) &&
-    Regex("この(?:画像|写真|映像)|(?:映|写)って(?:いる|る)(?:物|もの|商品)?|カメラ(?:の|に)|画像(?:から|で)|写真(?:から|で)").containsMatchIn(text)
+private val VISUAL_SUBJECT = Regex("この(?:画像|写真|映像)|(?:映|写)って(?:いる|る)(?:物|もの|商品)?|カメラ(?:の|に)|画像(?:から|で)|写真(?:から|で)")
+
+internal fun liveSearchRefersToImage(text: String): Boolean {
+    val syntax = webSearchRoutingText(text) ?: return false
+    return VISUAL_SUBJECT.containsMatchIn(syntax) && liveVisualSearchRequested(text)
+}
 
 internal fun liveTextSearchSubject(text: String, cameraEnabled: Boolean): String? {
     if (liveSearchRefersToImage(text)) return null

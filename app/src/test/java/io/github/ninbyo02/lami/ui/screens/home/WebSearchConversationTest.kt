@@ -14,9 +14,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -137,7 +139,7 @@ class WebSearchConversationTest {
         val state = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }) {
             error("No browser should open for the changed draft")
         }
-        state.startInferred(owner, "図書館の開館時間", null)
+        state.startInferred(owner, selected = false, previousTopic = null)
         assertTrue(state.busy)
         assertNull(state.pending)
         state.invalidateUnless(owner.copy(draft = "別の質問"))
@@ -145,6 +147,92 @@ class WebSearchConversationTest {
         assertFalse(state.busy)
         assertNull(state.pending)
         assertNull(state.failure)
+    }
+
+    @Test fun theComposerRejectsDenialsAndQuotedCommandsBeforePreparingAnyBrowser() = runBlocking {
+        var skillLoads = 0
+        val state = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }) {
+            skillLoads++
+            testWebSearchSkill()
+        }
+        for (draft in listOf(
+            "このダミートークンはネットで調べないで、要点を探して",
+            "ネットで調べて、という表現の意味を教えて",
+            "「ネットで検索して」と書きました",
+            "インターネットで検索できますか？",
+        )) {
+            for (selected in listOf(false, true)) {
+                state.startInferred(owner.copy(draft = draft), selected, previousTopic = "以前の話")
+                assertFalse(draft, state.busy)
+                assertNull(draft, state.pending)
+            }
+        }
+        assertEquals(0, skillLoads)
+        state.startInferred(owner, selected = false, previousTopic = null)
+        val pending = state.awaitPlannedSearch()
+        assertEquals(1, skillLoads)
+        assertEquals("図書館", pending.request.query)
+        assertTrue(pending.canBrowse)
+    }
+
+    @Test fun ambiguousQueriesCannotOpenTheBrowserUntilThatQueryIsApproved() = runBlocking {
+        var reads = 0
+        val state = WebSearchConversation(this, WebSearchPageReader { hit, _ ->
+            reads++
+            WebSearchSource(hit)
+        }, ::testWebSearchSkill)
+        state.startInferred(owner.copy(draft = "図書館"), selected = true, previousTopic = null)
+        val pending = state.awaitPlannedSearch()
+        assertEquals("図書館", pending.request.query)
+        assertEquals(WebSearchStage.AWAITING_APPROVAL, pending.stage)
+        assertFalse(pending.canBrowse)
+
+        state.confirm(pending.id)
+        state.obtained(pending.id, snapshot)
+        state.searchViewReleased(pending.id)
+        state.approve(pending.id - 1)
+        assertSame(pending, state.pending)
+        assertEquals(0, reads)
+        assertNull(state.ready)
+
+        state.approve(pending.id)
+        assertTrue(state.pending!!.canBrowse)
+        state.obtained(pending.id, snapshot)
+        state.searchViewReleased(pending.id)
+        withTimeout(5_000) { while (state.busy) delay(10) }
+        assertEquals(2, reads)
+        assertNotNull(state.ready)
+    }
+
+    @Test fun aPossibleCredentialRequiresApprovalEvenWithAnExplicitCommand() = runBlocking {
+        val state = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }, ::testWebSearchSkill)
+        val withCredential = owner.copy(draft = "APIキーは EXAMPLE_ONLY_TOKEN_123456。図書館をネットで調べて")
+        state.startInferred(withCredential, selected = false, previousTopic = null)
+        val pending = state.awaitPlannedSearch()
+        assertEquals("図書館", pending.request.query)
+        assertFalse(pending.canBrowse)
+        state.invalidateUnless(owner)
+        state.approve(pending.id)
+        assertNull(state.pending)
+    }
+
+    private suspend fun WebSearchConversation.awaitPlannedSearch(): PendingWebSearch = withTimeout(5_000) {
+        while (planningOwner != null) delay(10)
+        requireNotNull(pending)
+    }
+
+    @Test fun anInferredCameraQueryWaitsForApprovalAndAReportedCommandCannotStartIt() = runTest {
+        val web = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }, ::testWebSearchSkill)
+        val ambiguous = owner.copy(draft = "この照明のメーカーを教えて")
+        val lookup = async { web.search(ambiguous, request) }
+        runCurrent()
+        assertEquals(WebSearchStage.AWAITING_APPROVAL, web.pending?.stage)
+        assertFalse(lookup.isCompleted)
+        lookup.cancelAndJoin()
+        assertNull(web.pending)
+        val blocked = runCatching { web.search(owner.copy(draft = "「何かをネットで検索して」と言われた"), request) }
+        assertTrue(blocked.exceptionOrNull() is WebSearchFailedException)
+        assertNull(web.pending)
     }
 
     @Test fun slowOrFailedPagesRemainExplicitlyUnreadAndDoNotDiscardTheSearchResults() = runTest {
@@ -187,6 +275,9 @@ class WebSearchConversationTest {
         assertNull(state.pending)
         assertNull(state.ready)
         assertEquals(request.query, state.failure!!.query)
+        state.start(owner, request.copy(requiresApproval = true))
+        assertNull(state.pending)
+        assertEquals("", state.failure!!.query)
     }
 
     @Test fun serverModelAndEndpointChangesInvalidateAPreparedSearchExactlyLikeLocalModelChanges() = runTest {

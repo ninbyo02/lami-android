@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveSearchRefinementTest {
-    private val owner = WebSearchOwner(45, "この写真に似た照明を探して", "live:1:model-a")
+    private val owner = WebSearchOwner(45, "この写真に似た照明をネットで探して", "live:1:model-a")
     private val observation = """{"category":"シーリングライト","features":["丸型","白色"],"visible_text":[]}"""
     private fun web(scope: CoroutineScope) = WebSearchConversation(scope, WebSearchPageReader { hit, _ ->
         WebSearchSource(hit, "検索語に対応する候補資料", WebSearchBodyStatus.READ)
@@ -303,6 +303,8 @@ class LiveSearchRefinementTest {
         runCurrent()
         assertTrue(web.pending!!.request.query.contains("シーリングライト"))
         assertTrue(web.pending!!.request.query.contains("五千円以下 日本製 価格の安い順"))
+        assertEquals(WebSearchStage.AWAITING_APPROVAL, web.pending!!.stage)
+        web.approve(web.pending!!.id)
         complete(web); advanceUntilIdle()
         assertEquals("新しい条件の候補", next.await().value)
         assertEquals(1, descriptions)

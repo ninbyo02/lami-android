@@ -66,7 +66,7 @@ class WebSearchEvidenceTest {
         assertEquals(answer, web.finalReply(answer))
         assertEquals("午前9時から午後8時です。", withoutWebSearchSources(answer))
         assertTrue(answer.contains("https://example.org/library"))
-        assertTrue(answer.contains("DuckDuckGoで検索結果を見る"))
+        assertFalse(answer.contains("duckduckgo.com"))
         assertNull(combined.turnMemory())
         assertEquals("", web.finalReply(""))
     }
@@ -95,6 +95,7 @@ class WebSearchEvidenceTest {
         for (mode in MarkdownStreamingMode.entries) {
             val persisted = buildFinalizedStreamingResponseForPersist(cited, mode)
             assertTrue("$mode: $persisted", persisted.contains(WEB_SEARCH_SOURCE_DELIMITER))
+            assertFalse(persisted.contains("duckduckgo.com/?q="))
             assertEquals(cited.substringAfter(WEB_SEARCH_SOURCE_DELIMITER), persisted.substringAfter(WEB_SEARCH_SOURCE_DELIMITER))
             assertEquals(answer, sanitizeAssistantTextForTts(persisted))
             assertEquals(answer, historyTextWithoutWebSearchSources(persisted, isUserMessage = false))

@@ -20,8 +20,8 @@ class LiveVisualSearchPolicyTest {
         }
     }
 
-    @Test fun theReportedCapabilityQuestionAndNaturalProductQuestionsStartAVisualLookup() {
-        for (text in listOf("インターネットで検索できないですか？", "この照明のメーカーを教えて", "この製品の型番はわかる？",
+    @Test fun naturalProductQuestionsCanOfferAVisualLookup() {
+        for (text in listOf("この照明のメーカーを教えて", "この製品の型番はわかる？",
             "同じものを探して", "似た商品の候補を出してください", "これ、どこで買えますか", "これはいくらですか", "これをネットで調べて",
             "これを調べて", "これを検索して", "これを探してください。", "検索してくれませんか？")) {
             assertTrue(text, liveVisualSearchRequested(text))
@@ -31,14 +31,16 @@ class LiveVisualSearchPolicyTest {
     @Test fun ordinaryVisionQuestionsApplianceCommandsAndSearchOptOutStayOnTheirExistingRoute() {
         for (text in listOf("これは何色ですか", "今日は疲れました", "この照明をつけて", "メーカーの人と話しました",
             "画像だけでメーカーを教えて", "ネットを使わないで型番を教えて", "検索しないで、見える文字を読んで",
-            "写真だけで候補を出して", "ウェブ検索は不要です", "今日は調べてきました", "昨日探していた物です")) {
+            "写真だけで候補を出して", "ウェブ検索は不要です", "今日は調べてきました", "昨日探していた物です",
+            "インターネットで検索できないですか？", "この画像の型番はネットで調べないで",
+            "「この照明のメーカーを検索して」とはどういう意味？")) {
             assertFalse(text, liveVisualSearchRequested(text))
         }
     }
 
     @Test fun searchesVisibleFeaturesWithoutInventingAManufacturerOrSendingTheConversation() {
         val observation = parseLiveVisualSearchObservation("""{"category":"シーリングライト","features":["丸形","乳白色カバー"],"visible_text":[]}""")!!
-        val query = observation.request("インターネットで検索できないですか？").query
+        val query = observation.request("この照明をインターネットで検索して").query
         assertTrue(query.contains("シーリングライト"))
         assertTrue(query.contains("丸形"))
         assertTrue(query.contains("メーカー"))

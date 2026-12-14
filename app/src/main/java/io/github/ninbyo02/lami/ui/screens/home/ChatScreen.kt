@@ -4471,7 +4471,7 @@ internal fun Home(
     }
 
     fun startLiveTextSearch(question: LocalLiveVoiceQuestion, seed: LiveVisualSearchSeed, canDeliver: () -> Boolean) {
-        val owner = WebSearchOwner(question.chatId, seed.question, "live-text:${SystemClock.elapsedRealtimeNanos()}")
+        val owner = WebSearchOwner(question.chatId, question.transcript.orEmpty(), "live-text:${SystemClock.elapsedRealtimeNanos()}")
         val inBackground = !liveConversation.camera.enabled && liveConversation.memory.deferSearch(question.memoryTurn)
         if (inBackground) {
             liveConversation.backgroundSearch = question
@@ -7203,7 +7203,11 @@ internal fun Home(
                                             }
 
                                             val requestedWebSearch = if (voiceQuestion == null) webSearchSubject(userPrompt, webSearchMode) else null
-                                            if (voiceQuestion == null && webSearchMode && requestedWebSearch == null) return@send
+                                            if (voiceQuestion == null && webSearchMode && requestedWebSearch == null) {
+                                                webSearchMode = false
+                                                coroutineScope.launch { snackbarHostState.showSnackbar("ウェブ検索は開始していません。文章は入力欄に残っています。") }
+                                                return@send
+                                            }
                                             val preparedWebSearch = if (requestedWebSearch != null) {
                                                 val problem = when {
                                                     hasComposerMedia -> "ウェブ検索は文章だけで利用できます。添付を取り除いてください。"
@@ -7223,7 +7227,7 @@ internal fun Home(
                                                     val previousTopic = allChatsOrNull.modelChatHistory().lastOrNull {
                                                         it.chatId == owner.chatId && it.isSendbyMe && it.status == MessageStatus.COMPLETED
                                                     }?.message
-                                                    webSearches.composer.startInferred(owner, requestedWebSearch, previousTopic)
+                                                    webSearches.composer.startInferred(owner, webSearchMode, previousTopic)
                                                     return@send
                                                 }
                                             } else voiceQuestion?.searchResult?.evidence

@@ -98,7 +98,7 @@ internal class WebSearchContext(
             append("${index + 1}. [${webSourceLabel(source.hit.title)}]($escapedUrl) — ")
             appendLine(if (source.bodyStatus == WebSearchBodyStatus.READ) "本文抜粋を確認" else "検索結果の説明文のみ")
         }
-        appendLine("\n[DuckDuckGoで検索結果を見る](${duckDuckGoSearchUrl(snapshot.query)})")
+        appendLine()
         append("検索日時：${snapshot.obtainedAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("uuuu年M月d日 H時mm分", Locale.JAPAN))}")
     }
 }
