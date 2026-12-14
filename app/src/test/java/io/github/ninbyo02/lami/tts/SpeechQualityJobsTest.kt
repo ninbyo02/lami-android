@@ -28,6 +28,21 @@ class SpeechQualityJobsTest {
         assertEquals(15 * 60_000L, job.intervalMillis)
     }
 
+    @Test fun stoppingChecksStillCancelsJobsWhenTheStateCannotBeRead() {
+        SpeechQualityJobs.schedule(context)
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        assertNotNull(scheduler.getPendingJob(SpeechQualityJobs.PERIODIC))
+        val store = SpeechQualityStore.production(context)
+        store.directory.mkdirs()
+        val file = store.directory.resolve("state.json")
+        file.writeText("{broken")
+
+        SpeechQualityJobs.stop(context)
+
+        assertNull(scheduler.getPendingJob(SpeechQualityJobs.PERIODIC))
+        assertEquals("{broken", file.readText())
+    }
+
     @Test fun anOldIdleConstrainedReservationIsReplacedOnUpgrade() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         scheduler.schedule(JobInfo.Builder(SpeechQualityJobs.PERIODIC, ComponentName(context, SpeechQualityJobService::class.java))

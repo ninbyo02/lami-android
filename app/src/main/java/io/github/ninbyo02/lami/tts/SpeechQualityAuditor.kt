@@ -159,7 +159,7 @@ internal class SpeechQualityAuditor(
 
     private fun resolveReplay(claimed: SpeechQualityTask): SpeechQualityTask {
         return if (claimed.pcm == null && claimed.captureId != null) {
-            val state = store.read()
+            val state = store.readRequired()
             val native = LamiSupertonicJapaneseText.nativeInput(claimed.source)
             val snapshot = SpeechQualitySnapshot(state.fingerprint, state.rules)
             val decision = snapshot.decision(claimed.source, native)
@@ -175,7 +175,7 @@ internal class SpeechQualityAuditor(
 
     private suspend fun inspect(claimed: SpeechQualityTask) {
         ensureAllowed()
-        val state = store.read()
+        val state = store.readRequired()
         transcriptTeachers = SpeechQualityEvidencePolicy.teachers(state, claimed)
         if (claimed.userRuleId != null) { inspectUserReading(claimed); return }
         if (claimed.transferRuleId != null) { inspectTransfer(claimed); return }
@@ -189,7 +189,7 @@ internal class SpeechQualityAuditor(
             store.finish(task, "uncertain", "読みを確定するための判断材料を待っています。", reason = "expected_unknown"); return
         }
         val appliedIds = task.appliedRuleIds.orEmpty().ifEmpty { listOfNotNull(task.appliedRule) }
-        val manual = store.read().rules.any { it.id in appliedIds && it.origin == "user" }
+        val manual = store.readRequired().rules.any { it.id in appliedIds && it.origin == "user" }
         val baseline = if (captured == null) render(task.source, SpeechQualityProfile(task.nativeText, task.steps,
             speed = task.speechSpeed, seed = task.voiceSeed), userSettings = manual) else
             Render(captured, SpeechQualityWave.inspect(captured), 0)
@@ -207,7 +207,7 @@ internal class SpeechQualityAuditor(
                 val actual = SpeechQualityMeasurement.reading(expected, beforeReading, actualPhones(), baseline.wave, reference)
                 val ids = task.generalizedRuleIds.orEmpty()
                 val sourceHash = SpeechQualityTransfers.contextKey(task.source)
-                val rules = store.read().rules.filter { it.id in ids }
+                val rules = store.readRequired().rules.filter { it.id in ids }
                 val heldOut = ids.isNotEmpty() && rules.size == ids.size && rules.all {
                     if (it.reviewConfirmed && it.origin == "user") !it.pendingProof && it.scopeSources == null &&
                         !it.proofSources.isNullOrEmpty() && sourceHash !in it.proofSources
@@ -269,7 +269,7 @@ internal class SpeechQualityAuditor(
         }
         val durationFactor = (expected.split('|').size.toFloat() / beforeReading.split('|').size).coerceIn(.6f, 2f)
         val ruleId = speechQualityHash(task.fingerprint + task.source + candidate.nativeText + candidate.steps)
-        if (store.read().rules.any { it.id == ruleId && !it.active }) {
+        if (store.readRequired().rules.any { it.id == ruleId && !it.active }) {
             complete("retry", beforeText); return
         }
         val baselineProfile = SpeechQualityProfile(task.nativeText, task.steps, speed = task.speechSpeed, seed = task.voiceSeed)
@@ -284,7 +284,7 @@ internal class SpeechQualityAuditor(
     }
 
     private suspend fun inspectTransfer(task: SpeechQualityTask) {
-        val rule = store.read().rules.firstOrNull { it.id == task.transferRuleId && it.active && it.fingerprint == task.fingerprint } ?: return
+        val rule = store.readRequired().rules.firstOrNull { it.id == task.transferRuleId && it.active && it.fingerprint == task.fingerprint } ?: return
         val transfer = rule.transfer?.takeIf { it.pending } ?: return
         val index = transfer.checked.size
         if (index >= 6) return
@@ -322,7 +322,7 @@ internal class SpeechQualityAuditor(
     }
 
     private suspend fun inspectUserReading(task: SpeechQualityTask) {
-        val state = store.read()
+        val state = store.readRequired()
         val check = state.userChecks.firstOrNull { it.ruleId == task.userRuleId && it.signature == task.userCheckSignature } ?: return
         val rule = state.rules.firstOrNull { it.id == task.userRuleId && it.active && it.fingerprint == task.fingerprint } ?: return
         val progress = check.progress ?: SpeechQualityUserProgress()
@@ -398,7 +398,7 @@ internal class SpeechQualityAuditor(
     }
 
     private fun syncUserReadings() {
-        val state = store.read()
+        val state = store.readRequired()
         store.syncUserChecks(state.fingerprint, SpeechQualityUserReadings.plans(state))
     }
 
@@ -451,6 +451,7 @@ internal class SpeechQualityAuditor(
                 val task = store.claim(owner, dailyLimit = dailyLimit) ?: return
                 try { inspect(task) }
                 catch (cancelled: CancellationException) { throw cancelled }
+                catch (unavailable: SpeechQualityStateReadException) { throw unavailable }
                 catch (failure: Exception) {
                     android.util.Log.w("LamiSpeechQuality", "audit_deferred", failure)
                     store.update { state ->
@@ -473,7 +474,7 @@ internal class SpeechQualityAuditor(
 
     private suspend fun seedCorpus() {
         ensureAllowed()
-        val state = store.read()
+        val state = store.readRequired()
         if (!state.enabled || state.fingerprint.isBlank() || state.tasks.size >= 4) return
         val lines = context.assets.open("speech_quality/corpus.tsv").bufferedReader().use { it.readLines() }.drop(1)
         val plans = lines.flatMap { line ->

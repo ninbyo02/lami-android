@@ -61,11 +61,11 @@ internal object SpeechQualityJobs {
         val expedited = try { enqueueManual(context, extras, context.getSystemService(JobScheduler::class.java)::schedule) }
         catch (failure: Exception) {
             android.util.Log.w("LamiSpeechQuality", "schedule_deferred", failure)
-            store(context, diagnostic).update { it.lastError = "検査を予約できませんでした。保存した読みと途中までの結果は保持しています。" }
+            store(context, diagnostic).updateIfReadable { it.lastError = "検査を予約できませんでした。保存した読みと途中までの結果は保持しています。" }
             SpeechQualityRuntime.updated(context)
             return
         }
-        if (!expedited) store(context, diagnostic).update {
+        if (!expedited) store(context, diagnostic).updateIfReadable {
             it.lastError = "Androidの優先実行枠を待っています。途中までの検査結果は保存し、実行可能になったら再開します。"
         }
     }
@@ -96,7 +96,7 @@ internal object SpeechQualityJobs {
     }
 
     fun stop(context: Context, cancelUserAudit: Boolean = true) {
-        SpeechQualityStore.production(context).update { state ->
+        SpeechQualityStore.production(context).updateIfReadable { state ->
             if (cancelUserAudit) {
                 state.userAuditRequested = false; state.forceUserAudit = false
                 state.lastUserAuditRequest = state.userAuditRequestId
@@ -243,11 +243,11 @@ class SpeechQualityJobService : JobService() {
                 madeProgress = SpeechQualityJobs.progressBaseline(store.read()).any { (id, count) -> count > (before[id] ?: 0) }
             } catch (failure: Exception) {
                 android.util.Log.w("LamiSpeechQuality", "job_deferred", failure)
-                activeStore?.update { it.lastError = "検査を中断しました。次の待機時に再開します。" }
+                activeStore?.updateIfReadable { it.lastError = "検査を中断しました。次の待機時に再開します。" }
                 again = !manual
             } finally {
                 again = again || activeStore?.shouldResumeUserAudit() == true || manual && activeStore?.hasPendingTransfers() == true
-                activeStore?.update { it.runningUntil = 0 }
+                activeStore?.updateIfReadable { it.runningUntil = 0 }
                 activeStore = null; running.set(false)
                 SpeechQualityRuntime.updated(this@SpeechQualityJobService)
                 withContext(Dispatchers.Main.immediate) {
@@ -273,7 +273,7 @@ class SpeechQualityJobService : JobService() {
         val hadNativeWork = running.getAndSet(false)
         job?.cancel()
         // The process will be killed below: no stale native owner remains to justify its lease.
-        store?.update(SpeechQualityJobs::pauseState)
+        store?.updateIfReadable(SpeechQualityJobs::pauseState)
         // Native decode/generation is synchronous. Terminate only our audit process,
         // so a live request never waits for its locks or its remaining native call.
         if (hadNativeWork && Application.getProcessName().endsWith(":speech_quality")) Process.killProcess(Process.myPid())
