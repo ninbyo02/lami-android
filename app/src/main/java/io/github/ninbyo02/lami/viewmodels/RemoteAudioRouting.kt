@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.api.ServerHttpClient
+
 import android.content.Context
 import android.os.Build
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
@@ -24,7 +26,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -32,11 +33,9 @@ import org.json.JSONObject
 
 internal enum class RemoteAudioDelivery { DIRECT, LOCAL_TRANSCRIPT }
 
-private val lmStudioProbeClient = OkHttpClient.Builder()
+private val lmStudioProbeClient = ServerHttpClient(OkHttpClient.Builder()
     .callTimeout(3, TimeUnit.SECONDS)
-    .followRedirects(false)
-    .followSslRedirects(false)
-    .build()
+    .build())
 
 internal suspend fun resolveRemoteAudioDelivery(provider: RemoteProvider, baseUrl: String): RemoteAudioDelivery =
     when (provider) {
@@ -50,8 +49,7 @@ internal suspend fun resolveRemoteAudioDelivery(provider: RemoteProvider, baseUr
     }
 
 internal fun lmStudioNativeModelsUrl(baseUrl: String): HttpUrl? {
-    val configured = baseUrl.trim().takeIf(String::isNotEmpty) ?: return null
-    val url = (if ("://" in configured) configured else "http://$configured").toHttpUrlOrNull() ?: return null
+    val url = parseConnectionUrl(baseUrl) ?: return null
     val path = url.encodedPath.trimEnd('/')
     val apiSuffix = listOf("/api/v0", "/api/v1", "/v1").firstOrNull(path::endsWith)
     val prefix = path.removeSuffix(apiSuffix.orEmpty())

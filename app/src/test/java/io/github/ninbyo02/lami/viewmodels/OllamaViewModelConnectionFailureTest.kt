@@ -19,6 +19,7 @@ import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.liveAudioOnlyPrompt
 import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
+import io.github.ninbyo02.lami.util.AUTHENTICATED_HTTPS_REQUIRED
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -91,6 +92,42 @@ class OllamaViewModelConnectionFailureTest {
 
     private fun selectedServer(address: String) = BaseUrlProvider {
         listOfNotNull(address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) })
+    }
+
+    @Test
+    fun `a legacy connection key requires HTTPS before preparing attachments`() = runTest(dispatcher) {
+        val endpoint = "http://pc.local:8765/v1"
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousConnection = settings.openAiConnectionSettingsFlow.first()
+        val previousCodex = settings.codexExecutionSettingsFlow.first()
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        val vm = OllamaViewModel(
+            ChatRepository(FakeMessageDao(), FakeChatDao()),
+            ModelPreferenceRepository(FakeModelPreferenceDao()),
+            settings, "fixture-model", MutableStateFlow(endpoint), shouldAutoLoadModels = false,
+        )
+        try {
+            settings.saveRemoteProvider(RemoteProvider.OPENAI_COMPATIBLE)
+            settings.saveOpenAiConnectionSettings(StrataConnectionSettings(endpoint, "fixture-key"))
+            settings.saveCodexEnabled(false)
+            RetrofitClient.initialize(selectedServer(endpoint))
+            var prepared = false
+            vm.sendPrompt(
+                prompt = "Synthetic draft",
+                model = "fixture-model",
+                attachmentUris = listOf(Uri.parse("content://fixture/image")),
+                onRequestPrepared = { prepared = true },
+            )
+            assertEquals(UiState.Error(AUTHENTICATED_HTTPS_REQUIRED), vm.uiState.value)
+            assertFalse(prepared)
+        } finally {
+            closeModel(vm)
+            settings.saveRemoteProvider(previousProvider)
+            settings.saveOpenAiConnectionSettings(previousConnection)
+            settings.saveCodexEnabled(previousCodex.enabled)
+            RetrofitClient.initialize(selectedServer(previousUrl))
+        }
     }
 
     @Test

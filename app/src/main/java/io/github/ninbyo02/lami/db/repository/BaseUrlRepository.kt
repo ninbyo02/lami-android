@@ -13,7 +13,7 @@ fun interface BaseUrlProvider {
 }
 
 internal fun List<BaseUrl>.selectedServerBaseUrl(): String? =
-    singleOrNull { it.isActive }?.let { normalizeServerBaseUrl(it.url) }
+    singleOrNull { it.isActive }?.let { normalizeServerBaseUrl(it.url, authenticated = !it.apiKey.isNullOrBlank()) }
 
 class BaseUrlRepository(private val baseUrlDao: BaseUrlDao) : BaseUrlProvider {
     val activeBaseUrl: StateFlow<String> = activeBaseUrlFlow

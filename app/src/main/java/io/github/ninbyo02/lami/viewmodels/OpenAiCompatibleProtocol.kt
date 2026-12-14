@@ -1,7 +1,8 @@
 package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import io.github.ninbyo02.lami.util.parseServerUrl
+import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -28,7 +29,7 @@ enum class RemoteProvider(
     LEMONADE(
         storageValue = "lemonade",
         displayName = "Lemonade",
-        description = "Lemonade Server 向け。例: http://PC-IP:13305/api/v1。APIキーは通常 lemonade で未使用です。",
+        description = "Lemonade Server の /api/v1 を使います。サーバーが認証を要求する場合は接続キーを登録します。",
         defaultPort = 13305,
         defaultApiPath = "/api/v1",
     ),
@@ -96,8 +97,7 @@ enum class RemoteProvider(
         }
         return OpenAiCompatibleConfig(
             baseUrl = normalized,
-            defaultApiKey = strata.apiKey.takeIf { matches && (exactProfile || usesLegacyKey) && it.isNotBlank() }
-                ?: "lemonade".takeIf { this == LEMONADE },
+            defaultApiKey = strata.apiKey.takeIf { matches && (exactProfile || usesLegacyKey) && it.isNotBlank() },
         )
     }
 
@@ -127,16 +127,9 @@ internal data class StrataConnectionSettings(
     }
 }
 
-internal fun parseConnectionUrl(rawUrl: String): okhttp3.HttpUrl? {
-    val input = rawUrl.trim().takeIf(String::isNotEmpty) ?: return null
-    val url = (if ("://" in input) input else "http://$input").toHttpUrlOrNull() ?: return null
-    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
-        return null
-    }
-    return url
-}
+internal fun parseConnectionUrl(rawUrl: String): HttpUrl? = parseServerUrl(rawUrl)
 
-private fun strataEndpoint(rawUrl: String): okhttp3.HttpUrl? {
+private fun strataEndpoint(rawUrl: String): HttpUrl? {
     val url = parseConnectionUrl(rawUrl) ?: return null
     val path = url.encodedPath.trimEnd('/')
     val versionPath = if (path.endsWith("/v1")) path else "$path/v1"
@@ -381,12 +374,8 @@ private fun JSONObject.readMillisecondsAsNs(name: String): Long? =
     (optDouble(name) * 1_000_000.0).takeIf { it >= 0 && it < Long.MAX_VALUE.toDouble() }?.toLong()
 
 private fun normalizeOpenAiCompatibleBaseUrl(rawBaseUrl: String, provider: RemoteProvider): String {
-    val trimmed = rawBaseUrl.trim().trimEnd('/')
-    val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        trimmed
-    } else {
-        "http://$trimmed"
-    }
+    val withScheme = requireNotNull(parseConnectionUrl(rawBaseUrl)) { "接続先のURLを確認してください" }
+        .toString().trimEnd('/')
     val withVersionPath = when {
         provider == RemoteProvider.LM_STUDIO && withScheme.endsWith("/api/v1") ->
             "${withScheme.removeSuffix("/api/v1")}/v1"

@@ -208,7 +208,7 @@ The current chat microphone uses Android's on-device Japanese recognizer. Androi
 
 - Android 14 or later (`minSdk 34`)
 - Compiled and targeted against Android 16 (`compileSdk 36`, `targetSdk 36`)
-- Public server endpoints must use HTTPS. Plain HTTP is accepted only for explicitly configured loopback, private LAN, link-local, or Tailscale-range endpoints.
+- Model servers and the Codex bridge default to HTTPS when the URL omits a scheme. HTTP with a connection key is limited to on-device loopback. Explicit HTTP without a key is available for direct connections to loopback, private LAN, link-local, and Tailscale-range addresses.
 - CPU, GPU, and NPU availability still depends on the device, model, and runtime combination.
 
 ## Supported / Tested Devices

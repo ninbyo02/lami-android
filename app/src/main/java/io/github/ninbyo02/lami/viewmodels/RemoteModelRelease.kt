@@ -1,13 +1,21 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.api.bearerToken
+import io.github.ninbyo02.lami.api.serverHttpClient
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
+
+private val modelStatusClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000)
+private val modelReleaseClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 130_000)
+private val jsonMediaType = "application/json".toMediaType()
 
 internal data class ReleasableModel(
     val id: String,
@@ -187,7 +195,7 @@ internal class RemoteModelRelease(
         model?.let { payload.put("model", it) }
         return request(
             requireNotNull(parseConnectionUrl(endpoint.baseUrl)).child("model-release"), endpoint.defaultApiKey, payload,
-            readTimeoutMs = if (action == "status") 10_000 else 130_000,
+            waitForRelease = action != "status",
         )
     }
 
@@ -200,26 +208,16 @@ internal class RemoteModelRelease(
         url: HttpUrl,
         key: String?,
         body: JSONObject? = null,
-        readTimeoutMs: Int = if (body == null) 10_000 else 130_000,
+        waitForRelease: Boolean = body != null,
     ): JSONObject {
-        val request = url.toUrl().openConnection() as HttpURLConnection
-        try {
-            request.connectTimeout = 5_000
-            request.readTimeout = readTimeoutMs
-            request.instanceFollowRedirects = false
-            if (!key.isNullOrBlank()) request.setRequestProperty("Authorization", "Bearer $key")
-            if (body != null) {
-                request.requestMethod = "POST"
-                request.doOutput = true
-                request.setRequestProperty("Content-Type", "application/json")
-                request.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            }
-            val status = request.responseCode
-            if (status !in 200..299) throw HttpFailure(status)
-            val response = request.inputStream.bufferedReader().use { it.readText() }
-            return if (response.trimStart().startsWith('{')) JSONObject(response) else JSONObject()
-        } finally {
-            request.disconnect()
+        val request = Request.Builder().url(url).bearerToken(key).apply {
+            body?.let { post(it.toString().encodeToByteArray().toRequestBody(jsonMediaType)) }
+        }.build()
+        val client = if (waitForRelease) modelReleaseClient else modelStatusClient
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpFailure(response.code)
+            val payload = response.body?.string().orEmpty()
+            if (payload.trimStart().startsWith('{')) JSONObject(payload) else JSONObject()
         }
     }
 }

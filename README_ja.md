@@ -216,7 +216,7 @@ GenieXには、本体アプリのサービスを使うGGUFモデル・ストリ�
 
 - Android 14 以降（`minSdk 34`）
 - Android 16 を compile / target 対象とします（`compileSdk 36`、`targetSdk 36`）
-- 公開ネットワーク上のサーバーは HTTPS が必須です。平文HTTPは、ユーザーが明示設定したloopback、private LAN、link-local、Tailscaleレンジの接続先だけを許可します。
+- 推論サーバーや Codex ブリッジの URL でスキームを省略すると HTTPS を使います。接続キー付きの HTTP は端末内のループバックに限ります。鍵なしで明示指定した HTTP は、ループバック、プライベート LAN、リンクローカル、Tailscale のアドレス範囲に直接接続する場合に利用できます。
 - CPU / GPU / NPU の利用可否は、端末・モデル・ランタイムの組み合わせに依存します。
 
 ## Supported / Tested Devices

@@ -7,6 +7,8 @@ import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
@@ -14,9 +16,10 @@ import org.json.JSONObject
 internal class LocalStreamingChatServer(
     private val nativeChat: ((JSONObject, BufferedWriter) -> Unit)? = null,
     private val management: ((String, String, String) -> Pair<Int, JSONObject>)? = null,
+    private val listener: ServerSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")),
+    private val responseHeaders: Map<String, String> = emptyMap(),
     private val chat: (JSONObject, BufferedWriter) -> Unit = { _, _ -> error("Unexpected chat request") },
 ) : Closeable {
-    private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val workers = Executors.newCachedThreadPool { task -> Thread(task, "shared-search-http").apply { isDaemon = true } }
     val url = "http://127.0.0.1:${listener.localPort}"
     private val accepting = thread(name = "shared-search-accept", isDaemon = true) {
@@ -25,6 +28,13 @@ internal class LocalStreamingChatServer(
             workers.execute {
                 socket.use {
                     socket.soTimeout = 15_000
+                    if (socket is SSLSocket) {
+                        try {
+                            socket.startHandshake()
+                        } catch (_: SSLHandshakeException) {
+                            return@use
+                        }
+                    }
                     val input = socket.getInputStream().buffered()
                     val bytes = ByteArrayOutputStream()
                     var end = 0L
@@ -50,8 +60,9 @@ internal class LocalStreamingChatServer(
                         } else if (management != null) {
                             val (status, json) = management(headers.substringBefore("\r\n"), headers, body.toString(Charsets.UTF_8))
                             val payload = json.toString()
+                            val extraHeaders = responseHeaders.entries.joinToString("") { (name, value) -> "$name: $value\r\n" }
                             out.write("HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
-                                "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\nConnection: close\r\n\r\n")
+                                "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\nConnection: close\r\n$extraHeaders\r\n")
                             out.write(payload)
                         } else out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                     }

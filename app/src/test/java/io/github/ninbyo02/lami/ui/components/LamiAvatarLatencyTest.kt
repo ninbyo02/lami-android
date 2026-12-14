@@ -71,8 +71,7 @@ class LamiAvatarLatencyTest {
                     RemoteProvider.OLLAMA, RemoteProvider.LAMI_TERMUX -> "Bearer native-fixture-key"
                     RemoteProvider.STRATA, RemoteProvider.CODEX, RemoteProvider.OPENAI_COMPATIBLE, RemoteProvider.YASAKANI ->
                         "Bearer strata-fixture-key"
-                    RemoteProvider.LEMONADE -> "Bearer lemonade"
-                    RemoteProvider.LM_STUDIO, RemoteProvider.VLLM -> null
+                    RemoteProvider.LEMONADE, RemoteProvider.LM_STUDIO, RemoteProvider.VLLM -> null
                 }
                 assertEquals(provider.displayName, authorization, request.headers["authorization"])
                 assertEquals(1, server.requests.get())

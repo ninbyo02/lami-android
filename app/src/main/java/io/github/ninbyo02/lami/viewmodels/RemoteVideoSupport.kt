@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.api.ServerHttpClient
+
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
@@ -56,20 +58,20 @@ internal data class RemoteVideoProbeResult(
 private fun failedVideoProbe(failure: RemoteVideoProbeFailure, httpCode: Int? = null): RemoteVideoProbeResult =
     RemoteVideoProbeResult(RemoteVideoSupport.UNAVAILABLE, failure, httpCode)
 
-private val videoProbeClient = OkHttpClient.Builder()
+private val videoClientConfig = OkHttpClient.Builder()
     .callTimeout(45, TimeUnit.SECONDS)
-    .followRedirects(false)
-    .followSslRedirects(false)
     .build()
 
-private val manualVideoProbeClient = videoProbeClient.newBuilder()
+private val videoProbeClient = ServerHttpClient(videoClientConfig)
+
+private val manualVideoProbeClient = ServerHttpClient(videoClientConfig.newBuilder()
     .callTimeout(75, TimeUnit.SECONDS)
     .readTimeout(75, TimeUnit.SECONDS)
-    .build()
+    .build())
 
-private val videoHealthClient = videoProbeClient.newBuilder()
+private val videoHealthClient = ServerHttpClient(videoClientConfig.newBuilder()
     .callTimeout(5, TimeUnit.SECONDS)
-    .build()
+    .build())
 
 internal const val VIDEO_PROBE_PROMPT =
     "Which ordered sequence of colors fills the entire video, from the start to the end? " +
@@ -93,7 +95,7 @@ internal fun remoteVideoProbeUrl(provider: RemoteProvider, baseUrl: String): Htt
     lemonadeVideoBaseUrl(provider, baseUrl)?.resolve("chat/completions")
 
 private fun lemonadeVideoBaseUrl(provider: RemoteProvider, baseUrl: String): HttpUrl? {
-    if (provider != RemoteProvider.LEMONADE || baseUrl.isBlank()) return null
+    if (provider != RemoteProvider.LEMONADE || parseConnectionUrl(baseUrl) == null) return null
     val configuredUrl = provider.toOpenAiCompatibleConfig(baseUrl).baseUrl
     if (!validateUrlFormat(configuredUrl).isValid) return null
     val url = configuredUrl.toHttpUrlOrNull() ?: return null
@@ -323,7 +325,7 @@ internal fun buildRemoteVideoAudioProbeRequest(
 
 private suspend fun probeRemoteVideoSample(
     context: Context,
-    client: OkHttpClient,
+    client: ServerHttpClient,
     url: HttpUrl,
     apiKey: String?,
     modelName: String,
@@ -345,7 +347,7 @@ private suspend fun probeRemoteVideoSample(
     }
 }
 
-private suspend fun OkHttpClient.sendVideoProbeRequest(
+private suspend fun ServerHttpClient.sendVideoProbeRequest(
     url: HttpUrl,
     apiKey: String?,
     payload: JSONObject,
@@ -366,7 +368,7 @@ private suspend fun OkHttpClient.sendVideoProbeRequest(
     )
 }
 
-private suspend fun <T> OkHttpClient.readVideoResponse(
+private suspend fun <T> ServerHttpClient.readVideoResponse(
     request: Request,
     maxBytes: Long,
     onReadFailure: (RemoteVideoProbeFailure, Int?) -> T,

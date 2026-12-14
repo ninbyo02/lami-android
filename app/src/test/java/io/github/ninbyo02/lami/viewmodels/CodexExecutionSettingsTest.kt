@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 class CodexExecutionSettingsTest {
     @Test
     fun executionPreservesTheChosenServiceAndModelAndUsesSeparateBridgeCredentials() {
-        val settings = CodexExecutionSettings(true, StrataConnectionSettings("http://pc.test:18081/v1", "pc-fixture"))
+        val settings = CodexExecutionSettings(true, StrataConnectionSettings("pc.test:18081/v1", "pc-fixture"))
         for (provider in listOf(RemoteProvider.STRATA, RemoteProvider.LEMONADE, RemoteProvider.OLLAMA, RemoteProvider.OPENAI_COMPATIBLE)) {
             val url = when (provider) {
                 RemoteProvider.STRATA -> "http://pc.test:18080/v1"
@@ -26,11 +26,22 @@ class CodexExecutionSettingsTest {
             assertEquals("chosen-local-model", request.getString("model"))
             assertEquals(provider.storageValue, request.getJSONObject("lami_codex").getString("provider"))
             assertEquals(source.baseUrl, request.getJSONObject("lami_codex").getString("base_url"))
-            assertEquals("http://pc.test:18081/v1/", endpoint.baseUrl)
+            assertEquals("https://pc.test:18081/v1/", endpoint.baseUrl)
             assertEquals("pc-fixture", endpoint.defaultApiKey)
             assertEquals("phone:chat1", request.getString("user"))
             assertFalse(request.toString().contains("pc-fixture"))
         }
+    }
+
+    @Test
+    fun authenticatedBridgeRequiresHttpsOutsideLoopback() {
+        val request = JSONObject()
+        val source = RemoteProvider.OLLAMA.toOpenAiCompatibleConfig("http://server.local:11434")
+        val settings = CodexExecutionSettings(true, StrataConnectionSettings("http://server.local:18081/v1", "fixture"))
+        assertThrows(IllegalArgumentException::class.java) {
+            prepareCodexRequest(request, RemoteProvider.OLLAMA, source, settings, null)
+        }
+        assertFalse(request.has("lami_codex"))
     }
 
     @Test

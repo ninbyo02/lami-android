@@ -12,11 +12,13 @@ PCにsystemdのユーザーサービスとLandlock ABI 6以降が使えるLinux�
 
 1. Codex CLIをインストールし、`codex --version` で起動を確認します。LAMIからローカルモデルを使う場合、`codex login` と `~/.codex/config.toml` の編集は不要です。 [Codex CLIの公式手順](https://learn.chatgpt.com/docs/cli#quickstart)
 2. Lemonade・Ollama・Strataなどの推論サーバーを起動し、Codexで使うモデルを用意します。同じLANのAndroid端末から推論サーバーへ接続できるように設定してください。たとえばLemonadeの既定の待ち受け先は `localhost` です。 [Lemonadeのインストール](https://lemonade-server.ai/docs/guide/install/) · [Lemonadeのネットワーク設定](https://lemonade-server.ai/docs/guide/configuration/#remote-server-connection)
-3. GitHubからLAMIのソースを取得します。配布版を使う場合は、そのリリースと同じタグのソースを選びます。ソースのルートでLAMI Codexブリッジをインストールします。
+3. GitHubからLAMIのソースを取得します。配布版を使う場合は、そのリリースと同じタグのソースを選びます。Android が信頼する証明書を設定した HTTPS リバースプロキシから、PC 内のブリッジの待受に転送します。次の例ではリバースプロキシの URL が `https://pc.example.com/v1`、転送先が `http://127.0.0.1:18081` です。
 
    ```bash
-   python3 tools/codex_bridge/install.py
+   python3 tools/codex_bridge/install.py --host 127.0.0.1 --bridge-url https://pc.example.com/v1
    ```
+
+   `--bridge-url` は QR に載せる外向きの URL です。QR に載せる推論サービスの Android 向け URL は、ブリッジと同じホスト名の URL を `config.json` の `client_base_urls` に指定し、インストーラーを再実行します。接続キーを使うサービスの URL は HTTPS にします。
 
    スクリプトはPCのLANアドレスを調べ、起動中のLemonade・Ollama・Strata・YASAKANI・vLLM・LM Studioと、PC側で設定済みのOpenAI互換サーバーを検出します。vLLMは8000番、LM Studioは1234番のモデル一覧APIを確認します。追加のサービスを起動した場合は、セットアップを再実行してQRを生成し直してください。
 
@@ -34,7 +36,7 @@ Lemonade公式の `lemonade launch codex` はPCのターミナルからローカ
 2. 登録するバックエンドにチェックを入れ、「接続を確認して登録」を押します。接続できたバックエンドを一括で登録し、失敗したものは画面から再試行できます。登録後は「サーバー設定」の一覧で利用するバックエンドを選べます。
 3. Codexに対応するバックエンドでは、チャットでモデルを選び、「サーバー設定」またはチャットのモデル名をタップして開くLamiコントロールで「CodexでPC作業」をONにします。試しに「作業フォルダーに `lami-codex-check.txt` を作り、`LAMI OK` と書いてください」と送ります。PCの作業先にファイルができれば、モデルによるツール呼び出しも確認できます。vLLMとLM Studioの専用設定は通常チャット用です。
 
-手入力するときは「PCを追加」でPCと推論サービスを登録し、「PCの編集 → CodexのPC接続（任意）」にブリッジURLとPC接続キーを入力します。PC接続キーは `~/.config/lami-codex-bridge/config.json` の `token` です。「Codexの接続を確認」が成功したら保存します。
+手入力するときは「PCを追加」でPCと推論サービスを登録し、「PCの編集 → CodexのPC接続（任意）」に HTTPS のブリッジ URL と PC 接続キーを入力します。推論サービスとブリッジのホスト名が異なる場合も、手入力で登録できます。PC 接続キーは `~/.config/lami-codex-bridge/config.json` の `token` です。「Codexの接続を確認」が成功したら保存します。
 
 Lemonadeの公式資料で使われている `/v1` とLAMIの標準パス `/api/v1` は、Lemonadeで同じ推論APIに接続できます。 [Lemonadeのパス互換性](https://lemonade-server.ai/docs/dev/specs/http-server/#compatibility-with-v202642-and-prior)
 

@@ -96,6 +96,8 @@ import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.api.BaseUrlInitializationState
+import io.github.ninbyo02.lami.api.bearerToken
+import io.github.ninbyo02.lami.api.serverHttpClient
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
@@ -115,12 +117,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.net.MalformedURLException
-import java.net.URL
-import java.util.concurrent.TimeUnit
 import java.util.UUID
 
 internal data class ConnectionValidationResult(
@@ -1231,12 +1229,14 @@ private fun CardSectionHeader(
     }
 }
 
+private val settingsConnectionClient = serverHttpClient(connectTimeoutMs = 2_000, readTimeoutMs = 3_000)
+
 internal suspend fun isValidURL(
     urlString: String,
     provider: RemoteProvider = RemoteProvider.OLLAMA,
     strata: StrataConnectionSettings = StrataConnectionSettings(),
 ): ConnectionValidationResult {
-    val formatResult = validateUrlFormat(urlString)
+    val formatResult = validateUrlFormat(urlString, authenticated = strata.apiKey.isNotBlank())
     if (!formatResult.isValid) {
         return ConnectionValidationResult(
             normalizedUrl = formatResult.normalizedUrl,
@@ -1248,21 +1248,11 @@ internal suspend fun isValidURL(
     return try {
         val baseUrl = formatResult.normalizedUrl.trimEnd('/')
         val compatible = provider.toOpenAiCompatibleConfig(baseUrl, strata).takeIf { provider.usesOpenAiCompatibleApi() }
-        val requestUrl = URL(compatible?.let { "${it.baseUrl}models" } ?: "$baseUrl/api/tags")
-        // LAN 内利用を想定し、体感ラグを抑えるためにタイムアウトを短めに設定する
-        val connectTimeoutSeconds = 2L
-        val readTimeoutSeconds = 3L
-        val client = OkHttpClient.Builder()
-            .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
-            .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-        val requestBuilder = Request.Builder().url(requestUrl).get()
-        compatible?.defaultApiKey?.let { requestBuilder.header("Authorization", "Bearer $it") }
-        val request = requestBuilder.build()
+        val requestUrl = compatible?.let { "${it.baseUrl}models" } ?: "$baseUrl/api/tags"
+        val apiKey = compatible?.defaultApiKey ?: strata.apiKeyFor(baseUrl)
+        val request = Request.Builder().url(requestUrl).bearerToken(apiKey).build()
 
-        client.newCall(request).execute().use { response ->
+        settingsConnectionClient.newCall(request).execute().use { response ->
             val code = response.code
             val isSuccess = code in 200..299
             if (code == 401 && provider.usesConnectionApiKey()) {
@@ -1274,8 +1264,8 @@ internal suspend fun isValidURL(
                 )
             }
             val warningMessage = when (code) {
-                301, 302 -> "${requestUrl.host} はリダイレクトを返しました (HTTP $code)。認証やプロキシ設定を確認してください"
-                401 -> "${requestUrl.host} に認証が必要です (HTTP $code)。"
+                301, 302, 303, 307, 308 -> "${request.url.host} はリダイレクトを返しました (HTTP $code)。最終URLを設定してください"
+                401 -> "${request.url.host} に認証が必要です (HTTP $code)。"
                 else -> null
             }
 
@@ -1287,13 +1277,6 @@ internal suspend fun isValidURL(
                 errorMessage = if (!isSuccess && warningMessage == null) "接続できません (HTTP $code)" else null
             )
         }
-    } catch (e: MalformedURLException) {
-        ConnectionValidationResult(
-            normalizedUrl = formatResult.normalizedUrl,
-            isSuccess = false,
-            isReachable = false,
-            errorMessage = PORT_ERROR_MESSAGE
-        )
     } catch (e: IllegalArgumentException) {
         ConnectionValidationResult(
             normalizedUrl = formatResult.normalizedUrl,

@@ -37,20 +37,20 @@ internal fun parseServerSetupQr(text: String): ServerSetupRegistration? = try {
 
 private fun readServerSetupQr(json: JSONObject): ServerSetupRegistration {
     require(json.optString("type") == "lami-pc-setup" && json.opt("version") == 1)
-    val bridge = readSetupUrl(json.getString("bridge"))
-    require(bridge.encodedPath.trimEnd('/') == "/v1")
     val token = json.getString("token")
     require(token.length >= 32 && token.all { it in '!'..'~' })
+    val bridge = readSetupUrl(json.getString("bridge"), authenticated = true)
+    require(bridge.encodedPath.trimEnd('/') == "/v1")
     val entries = json.getJSONArray("services")
     val services = List(entries.length()) { index ->
         val entry = entries.getJSONObject(index)
         val provider = RemoteProvider.entries.firstOrNull { it.storageValue == entry.getString("provider") }
         require(provider != null && (provider.supportsCodexExecution() || provider == RemoteProvider.VLLM ||
             provider == RemoteProvider.LM_STUDIO))
-        val url = readSetupUrl(entry.getString("url"))
-        require(url.host == bridge.host && url != bridge)
         val key = entry.optString("key", "")
         require(key.all { it in '!'..'~' })
+        val url = readSetupUrl(entry.getString("url"), authenticated = key.isNotBlank())
+        require(url.host == bridge.host && url != bridge)
         ServerSetupService(provider, StrataConnectionSettings(url.toString().trimEnd('/'), key, exactApiPath = true))
     }
     require(services.isNotEmpty() && services.distinctBy { it.connection.baseUrl }.size == services.size)
@@ -62,8 +62,8 @@ private fun readServerSetupQr(json: JSONObject): ServerSetupRegistration {
     )
 }
 
-private fun readSetupUrl(raw: String): HttpUrl {
-    val validated = validateUrlFormat(raw)
+private fun readSetupUrl(raw: String, authenticated: Boolean): HttpUrl {
+    val validated = validateUrlFormat(raw, authenticated)
     require(validated.isValid)
     return requireNotNull(parseConnectionUrl(validated.normalizedUrl))
 }

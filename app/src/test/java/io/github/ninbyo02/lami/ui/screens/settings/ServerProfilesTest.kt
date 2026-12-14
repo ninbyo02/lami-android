@@ -35,7 +35,7 @@ class ServerProfilesTest {
         val token = "registration-test-token".repeat(3)
         val text = """{
             "type":"lami-pc-setup", "version":1, "name":"Work PC",
-            "bridge":"http://192.168.1.50:18081/v1", "token":"$token",
+            "bridge":"https://192.168.1.50:18081/v1", "token":"$token",
             "services":[{"provider":"lemonade","url":"http://192.168.1.50:13305/api/v1"},
                          {"provider":"ollama","url":"http://192.168.1.50:11434"},
                          {"provider":"lm_studio","url":"http://192.168.1.50:1234/v1"},
@@ -65,6 +65,7 @@ class ServerProfilesTest {
             profiles.registerFromSetup(setup, listOf(lemonade))
             assertEquals(ollama.connection.baseUrl, db.baseUrlDao().getActive()?.url)
             assertNull(parseServerSetupQr(text.replace("192.168.1.50:11434", "192.168.1.51:11434")))
+            assertNull(parseServerSetupQr(text.replace("https://192.168.1.50:18081", "http://192.168.1.50:18081")))
         } finally {
             db.close()
         }
@@ -117,11 +118,11 @@ class ServerProfilesTest {
             profiles.addHost("PC", "192.168.52.99", serverInferencePresets.reversed().toSet())
             val group = profiles.groups.first().single()
             assertEquals("", group.host.codexUrl)
-            assertEquals("http://192.168.52.99:18081/v1", defaultCodexBridgeUrl(group.host.address))
+            assertEquals("https://192.168.52.99:18081/v1", defaultCodexBridgeUrl(group.host.address))
             assertEquals(listOf("ollama", "lemonade", "strata", "yasakani", "lm_studio", "vllm", "lami_termux"),
                 group.connections.sortedBy { it.id }.map { it.provider })
-            assertEquals("http://192.168.52.99:8000/v1", group.connections.single { it.provider == "vllm" }.url)
-            assertEquals("http://192.168.52.99:13511", group.connections.single { it.provider == "lami_termux" }.url)
+            assertEquals("https://192.168.52.99:8000/v1", group.connections.single { it.provider == "vllm" }.url)
+            assertEquals("https://192.168.52.99:13511", group.connections.single { it.provider == "lami_termux" }.url)
             assertNull(db.baseUrlDao().getActive())
         } finally {
             db.close()
@@ -145,7 +146,7 @@ class ServerProfilesTest {
     @Test
     fun existingYasakaniUsesTheTypedNameOnlyAfterTheBridgeConfirmsTheSource() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
-        val yasakaniUrl = "http://192.168.52.99:8765/v1"
+        val yasakaniUrl = "https://192.168.52.99:8765/v1"
         LocalStreamingChatServer(management = { line, headers, body ->
             val payload = JSONObject(body)
             val source = payload.getJSONObject("lami_codex")
@@ -166,7 +167,7 @@ class ServerProfilesTest {
                 val original = BaseUrl(url = yasakaniUrl, hostId = host.id, provider = "openai_compatible",
                     apiKey = "service-fixture", exactApiPath = true)
                 profiles.saveEndpoint(original)
-                val customUrl = "http://192.168.52.99:8765/other/v1"
+                val customUrl = "https://192.168.52.99:8765/other/v1"
                 profiles.saveEndpoint(original.copy(url = customUrl))
                 db.modelPreferenceDao().upsert(SelectedModel(yasakaniUrl, "model-a"))
                 val confirmed = requireNotNull(db.serverProfileDao().findConnection(yasakaniUrl))
@@ -230,7 +231,7 @@ class ServerProfilesTest {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
         try {
             val profiles = ServerProfiles(db)
-            profiles.addHost("PC A", "192.168.52.99", setOf(RemoteProvider.OLLAMA, RemoteProvider.YASAKANI))
+            profiles.addHost("PC A", "192.168.52.99", setOf(RemoteProvider.OLLAMA, RemoteProvider.YASAKANI), scheme = "http")
             profiles.addHost("PC B", "192.168.52.100", setOf(RemoteProvider.STRATA))
             val groups = profiles.groups.first()
             val first = groups.first().connections.associateBy { it.provider }
@@ -238,8 +239,12 @@ class ServerProfilesTest {
             assertEquals("http://192.168.52.99:8765/v1", first["yasakani"]?.url)
             val second = groups.last()
             val strata = second.connections.single()
-            assertEquals("http://192.168.52.100:8080/v1", strata.url)
-            profiles.saveEndpoint(strata.copy(url = "http://192.168.52.100:18080/v1", apiKey = "test-strata"))
+            assertEquals("https://192.168.52.100:8080/v1", strata.url)
+            val plaintext = runCatching {
+                profiles.saveEndpoint(strata.copy(url = "http://192.168.52.100:18080/v1", apiKey = "test-strata"))
+            }
+            assertTrue(plaintext.exceptionOrNull() is IllegalArgumentException)
+            profiles.saveEndpoint(strata.copy(url = "https://192.168.52.100:18080/v1", apiKey = "test-strata"))
             val customUrl = "https://192.168.52.100:9443/team/inference"
             profiles.saveEndpoint(BaseUrl(
                 url = customUrl, hostId = second.host.id, provider = RemoteProvider.OPENAI_COMPATIBLE.storageValue,

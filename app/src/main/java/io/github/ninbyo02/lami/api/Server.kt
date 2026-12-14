@@ -4,6 +4,7 @@ import io.github.ninbyo02.lami.db.repository.BaseUrlProvider
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.db.repository.selectedServerBaseUrl
 import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
+import io.github.ninbyo02.lami.util.validateUrlFormat
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -30,8 +31,6 @@ object RetrofitClient {
         .connectTimeout(120, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
         .build()
 
     suspend fun initialize(
@@ -85,7 +84,9 @@ object RetrofitClient {
             ?: error(SERVER_SELECTION_REQUIRED_MESSAGE)
 
     internal fun forEndpoint(url: String, apiKey: String): OllamaApiService {
-        val endpoint = requireNotNull(normalizeServerBaseUrl(url)) { SERVER_SELECTION_REQUIRED_MESSAGE }
+        val endpoint = requireNotNull(normalizeServerBaseUrl(url, authenticated = apiKey.isNotBlank())) {
+            validateUrlFormat(url, authenticated = apiKey.isNotBlank()).errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE
+        }
         val cached = connection?.retrofit
         if (cached?.baseUrl()?.toString() == endpoint && apiKey.isBlank()) {
             return cached.create(OllamaApiService::class.java)
@@ -99,7 +100,7 @@ object RetrofitClient {
 
     private fun buildRetrofit(baseUrl: String, client: OkHttpClient): Retrofit = Retrofit.Builder()
         .baseUrl(baseUrl)
-        .client(client)
+        .callFactory(ServerHttpClient(client))
         .addConverterFactory(GsonConverterFactory.create())
         .build()
 }
