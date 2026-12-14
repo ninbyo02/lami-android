@@ -20,6 +20,7 @@ import io.github.ninbyo02.lami.assistant.AssistantComposerSubmission
 import io.github.ninbyo02.lami.assistant.AssistantAutoSendDecision
 import io.github.ninbyo02.lami.assistant.HeadsetVolumeAnnouncements
 import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
+import io.github.ninbyo02.lami.assistant.isAssistantInputUnlocked
 
 import android.Manifest
 import android.content.Context
@@ -11457,6 +11458,11 @@ fun Home(
                                         // Consume once before the normal send handler, whose busy action is STOP.
                                         pendingAssistantSubmission = null
                                         if (decision == AssistantAutoSendDecision.SEND) {
+                                            if (!assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                                                !isAssistantInputUnlocked(context)) {
+                                                IntegratedAssistantRequests.cancel(submission.requestId)
+                                                return@LaunchedEffect
+                                            }
                                             sendComposer(null)
                                         } else if (decision == AssistantAutoSendDecision.KEEP_DRAFT && latest) {
                                             snackbarHostState.showSnackbar("認識した音声を入力欄に残しました。モデルと実行状態を確認して送信してください。")

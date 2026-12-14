@@ -37,15 +37,20 @@ class AssistantAutoSubmitIntentInstrumentedTest {
                 }
                 try {
                     withContext(Dispatchers.Main.immediate) {
-                        context.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            if (explicit != null) putExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, explicit)
-                        })
+                        if (explicit == null) {
+                            context.startActivity(
+                                Intent(context, AssistantEntryActivity::class.java)
+                                    .setAction(Intent.ACTION_ASSIST)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        } else {
+                            AssistantLauncher.launchAssist(context, autoSubmit = explicit)
+                        }
                     }
                     val state = next.await()
                     val request = checkNotNull(state.active ?: state.pending)
                     IntegratedAssistantRequests.cancel(request.id)
-                    assertEquals("Intent must retain its automatic-send choice", explicit ?: true, request.autoSubmit)
+                    assertEquals("The launch must retain its automatic-send choice", explicit ?: true, request.autoSubmit)
                     cases.put(JSONObject().put("explicit", explicit ?: JSONObject.NULL).put("auto_submit", request.autoSubmit))
                     delay(500)
                 } finally { next.cancel(); IntegratedAssistantRequests.cancelLatest() }
