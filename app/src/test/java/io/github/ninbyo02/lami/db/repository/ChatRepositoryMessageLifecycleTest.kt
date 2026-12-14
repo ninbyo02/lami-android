@@ -7,6 +7,11 @@ import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticContext
+import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticFlags
+import io.github.ninbyo02.lami.ui.screens.home.appendStreamingChunk
+import io.github.ninbyo02.lami.ui.screens.home.buildFinalizedStreamingResponseForPersist
+import io.github.ninbyo02.lami.ui.screens.home.buildLocalRouteDiagnosticTrace
 import io.github.ninbyo02.lami.viewmodels.buildRemoteChatMessages
 import io.github.ninbyo02.lami.viewmodels.remoteChatHistoryByteLimit
 import kotlinx.coroutines.flow.first
@@ -74,6 +79,55 @@ class ChatRepositoryMessageLifecycleTest {
         val displayHistory = repository.observeChatHistory(1).first()
         assertEquals(longReply, displayHistory.recentBodies[displayHistory.rows.last()])
         assertTrue(repository.getLatestMessagesByChatIds(listOf(1)).single().message.length <= 256)
+    }
+
+    @Test
+    fun `local streaming traces show lengths and history returns the full answer`() = runTest {
+        val first = "LOCAL_REPLY_BEGIN 日本語の長文🍀\n"
+        val last = "あ".repeat(CHAT_HISTORY_PREVIEW_LENGTH) + " LOCAL_REPLY_END"
+        val trace = mutableListOf<String>()
+        val response = StringBuilder()
+        appendStreamingChunk(response, first, appendTrace = { trace += it })
+        appendStreamingChunk(response, last, appendTrace = { trace += it })
+
+        val reply = buildFinalizedStreamingResponseForPersist(response.toString())
+        assertEquals(first + last, reply)
+        assertTrue(trace.any { "len=" in it && "newlines=" in it })
+        assertFalse(trace.any { "LOCAL_REPLY" in it || "日本語の長文" in it })
+
+        val gpuTrace = buildLocalRouteDiagnosticTrace(
+            stage = "generate_streaming_completed",
+            context = LocalRouteDiagnosticContext(
+                selectedModelName = "fixture",
+                selectedModelFile = "fixture.litertlm",
+                preferredBackend = "GPU",
+                npuStandardRouteMode = "OFF",
+                effectiveNpuStandardRouteMode = "OFF",
+                shouldEnterNpuS1 = false,
+                localRouteEntered = true,
+                normalChatNativeRouteBlocked = false,
+                blockedReason = "none",
+                modelKind = "generic_litertlm",
+                baselineRole = "fixture",
+                genericModelCpuBaseline = false,
+            ),
+            flags = LocalRouteDiagnosticFlags(
+                gpuCallbackLastTextHead = first,
+                gpuCallbackExceptionMessage = first,
+                gpuOutputRawCallbackTextHead = first,
+                gpuOutputFinalAssistantTextLength = reply.length,
+                gpuOutputFinalAssistantTextTail = "LOCAL_REPLY_END",
+                gpuCallbackFirstChunksArtifact = "chunk_001 len=${first.length} text=\"LOCAL_REPLY_BEGIN 日本語の長文\"",
+            ),
+        )
+        assertTrue(gpuTrace.contains("gpu_output_final_assistant_text_length=${reply.length}"))
+        assertFalse(gpuTrace.contains("LOCAL_REPLY"))
+
+        val id = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = "", isSendbyMe = false, status = MessageStatus.GENERATING),
+        ).toInt()
+        assertTrue(repository.completeAssistantMessage(id, reply))
+        assertEquals(reply, repository.readHistoryBody(id))
     }
 
     @Test

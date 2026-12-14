@@ -4,7 +4,6 @@ import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 
 enum class RemoteProvider(
     val storageValue: String,
@@ -232,11 +231,11 @@ internal fun parseOpenAiCompatibleModels(
     response: String,
     provider: RemoteProvider = RemoteProvider.OPENAI_COMPATIBLE,
 ): List<ModelInfo> {
-    val json = JSONObject(response)
-    val data = json.getJSONArray("data")
+    val json = parseRemoteResponseJson(response)
+    val data = json.optJSONArray("data") ?: throw RemoteResponseException(RemoteResponseException.Reason.INVALID_JSON)
     val models = mutableListOf<ModelInfo>()
     for (index in 0 until data.length()) {
-        val model = data.getJSONObject(index)
+        val model = data.optJSONObject(index) ?: throw RemoteResponseException(RemoteResponseException.Reason.INVALID_JSON)
         val id = model.optString("id").takeIf { it.isNotBlank() }
         if (id != null) {
             if (provider == RemoteProvider.LEMONADE && model.hasLemonadeMetadata()) {
@@ -348,8 +347,8 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
         return OpenAiCompatibleStreamChunk(text = null, done = true)
     }
 
-    val json = JSONObject(payload)
-    json.optJSONObject("error")?.optNullableStringCompat("message")?.let { throw IOException(it) }
+    val json = parseRemoteResponseJson(payload)
+    if (!json.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
     // Strata publishes server-side MCP progress as its own event with an empty delta.
     if (json.optJSONObject("strata_mcp") != null) return null
     val choice = json.optJSONArray("choices")?.optJSONObject(0)

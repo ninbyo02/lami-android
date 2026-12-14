@@ -1,7 +1,9 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import androidx.room.Room
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.repository.BaseUrlProvider
@@ -13,8 +15,12 @@ import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
 import io.github.ninbyo02.lami.skills.web.WebSearchSource
 import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
+import io.github.ninbyo02.lami.ui.screens.home.AssistantMessageLifecycleCoordinator
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.OllamaViewModelAssistantMessageLifecycleStore
+import io.github.ninbyo02.lami.ui.screens.home.buildFinalizedStreamingResponseForPersist
+import io.github.ninbyo02.lami.ui.screens.home.createAssistantMessage
 import io.github.ninbyo02.lami.ui.screens.home.liveAudioOnlyPrompt
 import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
 import androidx.lifecycle.viewModelScope
@@ -66,6 +72,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowLog
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -85,6 +92,123 @@ class OllamaViewModelConnectionFailureTest {
 
     private suspend fun closeModel(model: OllamaViewModel?) {
         model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
+    }
+
+    @Test
+    fun `Ollama completes and stores the full reply while logging only repair metrics`() = runTest(dispatcher) {
+        val marker = "REMOTE_REPLY_FIXTURE"
+        val reply = "$marker 日本語🍀\n" + "あ".repeat(9_000) + " $marker"
+        LocalStreamingChatServer(nativeChat = { _, output ->
+            output.appendLine(JSONObject().put("response", reply).put("done", true).toString())
+        }).use { server ->
+            val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), ChatDatabase::class.java)
+                .allowMainThreadQueries().build()
+            try {
+                val repository = ChatRepository(database.messageDao(), database.chatDao())
+                val chatId = repository.newChat(Chat(title = "Reply privacy fixture"))
+                withReplyLoggingModel(server.url, RemoteProvider.OLLAMA, repository) { vm ->
+                    ShadowLog.clear()
+                    val prompt = "質問の全文"
+                    vm.insertMessage(Message(chatId = chatId, message = prompt, isSendbyMe = true))
+                    vm.sendPrompt(prompt, "fixture-model", chatId = chatId, includeHistory = false)
+                    val answer = (vm.uiState.value as UiState.Success).outputText
+                    assertEquals(reply, answer)
+                    val coordinator = AssistantMessageLifecycleCoordinator(OllamaViewModelAssistantMessageLifecycleStore(vm))
+                    val finalText = buildFinalizedStreamingResponseForPersist(answer)
+                    val saved = coordinator.complete(null, createAssistantMessage(chatId, finalText))
+                    assertEquals(reply, repository.readHistoryBody(requireNotNull(saved.messageId)))
+                    assertEquals(prompt, repository.getMessagesSnapshot(chatId).first().message)
+                    assertTrue(ShadowLog.getLogsForTag("PY_REPAIR").any { "outputLength=${reply.length}" in it.msg })
+                    assertNoReplyInLogs(marker)
+                }
+            } finally {
+                database.close()
+            }
+        }
+    }
+
+    @Test
+    fun `NDJSON and SSE error payloads are excluded from logs and chat errors`() = runTest(dispatcher) {
+        val marker = "PRIVATE_REMOTE_PAYLOAD_FIXTURE"
+        assertRemoteResponseError(
+            LocalStreamingChatServer(nativeChat = { _, out -> out.appendLine("invalid NDJSON $marker") }),
+            RemoteProvider.OLLAMA, marker, "reason=INVALID_JSON",
+        )
+        val error = JSONObject().put("error", JSONObject().put("message", marker))
+        assertRemoteResponseError(
+            LocalStreamingChatServer { _, out -> out.appendLine("data: $error") },
+            RemoteProvider.OPENAI_COMPATIBLE, marker, "reason=SERVER_ERROR",
+        )
+        assertRemoteResponseError(
+            LocalStreamingChatServer { _, out -> out.appendLine("data: invalid SSE $marker") },
+            RemoteProvider.OPENAI_COMPATIBLE, marker, "reason=INVALID_JSON",
+        )
+        assertRemoteResponseError(
+            LocalStreamingChatServer(management = { _, _, _ -> 503 to error }),
+            RemoteProvider.OLLAMA, marker, "reason=HTTP_ERROR httpStatus=503",
+        )
+        assertRemoteResponseError(
+            LocalStreamingChatServer(chatStatus = 503) { _, out -> out.write(error.toString()) },
+            RemoteProvider.OPENAI_COMPATIBLE, marker, "reason=HTTP_ERROR httpStatus=503",
+        )
+    }
+
+    private suspend fun assertRemoteResponseError(
+        server: LocalStreamingChatServer,
+        provider: RemoteProvider,
+        marker: String,
+        logDetails: String,
+    ) {
+        server.use {
+            withReplyLoggingModel(server.url, provider, ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                ShadowLog.clear()
+                vm.sendPrompt("fixture question", "fixture-model", includeHistory = false)
+                val error = (vm.uiState.value as UiState.Error).errorMessage
+                assertFalse(marker in error)
+                if (logDetails.endsWith("503")) assertTrue("HTTP 503" in error)
+                val log = ShadowLog.getLogsForTag("OllamaError").last()
+                assertTrue(log.msg, logDetails in log.msg)
+                assertNull(log.throwable)
+                assertNoReplyInLogs(marker)
+            }
+        }
+    }
+
+    private fun assertNoReplyInLogs(marker: String) {
+        assertFalse(ShadowLog.getLogs().any { marker in it.msg.orEmpty() || marker in it.throwable?.toString().orEmpty() })
+    }
+
+    private suspend fun withReplyLoggingModel(
+        url: String,
+        provider: RemoteProvider,
+        repository: ChatRepository,
+        check: suspend (OllamaViewModel) -> Unit,
+    ) {
+        fun urls(address: String) = object : BaseUrlProvider {
+            override suspend fun getActiveOrFirst() = address.takeIf { it.isNotBlank() }?.let { BaseUrl(url = it, isActive = true) }
+            override suspend fun getAll() = listOfNotNull(getActiveOrFirst())
+            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+        }
+
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousCodexEnabled = settings.codexExecutionSettingsFlow.first().enabled
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        var vm: OllamaViewModel? = null
+        try {
+            settings.saveRemoteProvider(provider)
+            settings.saveCodexEnabled(false)
+            RetrofitClient.initialize(urls(url))
+            val model = OllamaViewModel(repository, ModelPreferenceRepository(FakeModelPreferenceDao()), settings,
+                "fixture-model", MutableStateFlow(url), shouldAutoLoadModels = false)
+            vm = model
+            check(model)
+        } finally {
+            closeModel(vm)
+            settings.saveRemoteProvider(previousProvider)
+            settings.saveCodexEnabled(previousCodexEnabled)
+            RetrofitClient.initialize(urls(previousUrl))
+        }
     }
 
     @Test fun `live audio discusses specifications on the selected server even with Codex enabled`() = runTest(dispatcher) {

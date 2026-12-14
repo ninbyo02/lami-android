@@ -729,8 +729,6 @@ internal data class LocalInferenceTrace(
     val sessionListenerSignature: String? = null,
     val sessionLifecycleSignature: String? = null,
     val selectedAssistantResponseSource: String? = null,
-    val selectedAssistantResponseHead: String? = null,
-    val oneShotResponseHead: String? = null,
     val assistantUpdateCount: Int = 0,
     val streamedCharsPerSecond: Double? = null,
     val appendBatchSizeAvg: Double? = null,
@@ -5092,12 +5090,12 @@ fun Home(
             } catch (failure: LocalImagePersistenceException) {
                 timing?.fail()
                 stopUnfinishedProgressiveSpeech()
-                Log.e("ChatScreen", "Media terminal persistence failed", failure)
+                Log.e("ChatScreen", "Media terminal persistence failed: type=${failure.javaClass.simpleName}")
                 coroutineScope.launch { snackbarHostState.showSnackbar("回答の保存を確認できなかったため、推論を停止しました。") }
             } catch (failure: Exception) {
                 timing?.fail()
                 stopUnfinishedProgressiveSpeech()
-                Log.e("ChatScreen", "$source chat generation failed", failure)
+                Log.e("ChatScreen", "$source chat generation failed: type=${failure.javaClass.simpleName}")
                 if (!localStopRequested && effectiveChatId == chatId) {
                     assistantGenerationSessionController.fail()
                     val explanation = evidenceContext?.knownFailureReply() ?: when {
@@ -11105,7 +11103,7 @@ fun Home(
                                                             val timedOut = runResultWithUiTrace == null
                                                             Log.i(
                                                                 "ChatScreen",
-                                                                "LOCAL inference run entry completed. state=${runResultWithUiTrace?.state ?: LocalInferenceEngineState.ERROR}, responseBlank=${runResultWithUiTrace?.response.isNullOrBlank()}, responseLength=${runResultWithUiTrace?.response?.length ?: -1}, responseHead=${runResultWithUiTrace?.response?.take(80)}, timedOut=${runResultWithUiTrace == null}",
+                                                                "LOCAL inference run entry completed. state=${runResultWithUiTrace?.state ?: LocalInferenceEngineState.ERROR}, responseBlank=${runResultWithUiTrace?.response.isNullOrBlank()}, responseLength=${runResultWithUiTrace?.response?.length ?: -1}, timedOut=${runResultWithUiTrace == null}",
                                                             )
                                                             Log.i(
                                                                 "ChatScreen",
@@ -11226,7 +11224,7 @@ fun Home(
                                                                     )
                                                                     Log.i(
                                                                         "ChatScreen",
-                                                                        "LOCAL assistant insert payload length=${resolvedAssistantResponse.length}, head=${resolvedAssistantResponse.take(80)}",
+                                                                        "LOCAL assistant insert payload length=${resolvedAssistantResponse.length}",
                                                                     )
                                                                     appendLocalReflectionTrace(
                                                                         context = context.applicationContext,
@@ -16917,13 +16915,6 @@ internal fun sanitizeLocalResponseText(raw: String): String {
     return sanitized.ifEmpty { raw.trim() }
 }
 
-internal fun sanitizeDebugTraceHead(raw: String?): String? {
-    if (raw == null) return null
-    val sanitized = sanitizeLocalResponseText(raw)
-    val base = if (sanitized.isNotEmpty()) sanitized else raw.trim()
-    return base.take(80)
-}
-
 private suspend fun streamLocalAssistantPreviewTextToUi(
     responseText: String,
     onChunk: (String) -> Unit,
@@ -17093,17 +17084,15 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 selectedModelName = trace.mediaPipeProbeModelPath ?: trace.localModelDisplayName,
                 selectedFallbackPath = "none",
             )
-            Log.w("ChatScreen", "LiteRT-LM generate invocation failed on ${method.name}(String)", throwable)
+            Log.w("ChatScreen", "LiteRT-LM generate invocation failed on ${method.name}(String): type=${throwable.javaClass.simpleName}")
         }.getOrNull()
         val wallClockTotalInferenceDurationNs = (SystemClock.elapsedRealtimeNanos() - generateStartNs).coerceAtLeast(0L)
         when (result) {
             is String -> {
                 val oneShotResponse = sanitizeOneShotShortAnswerResponse(prompt = prompt, raw = result)
-                val oneShotResponseHead = sanitizeDebugTraceHead(oneShotResponse)
                 var inventoryTrace = trace.copy(
                     generateMethodSignature = method.toGenericString(),
                     wallClockTotalInferenceDurationNs = wallClockTotalInferenceDurationNs,
-                    oneShotResponseHead = oneShotResponseHead,
                     realPartialHookAttempted = partialHookSnapshot.attempted,
                     realPartialHookAttached = partialHookSnapshot.attached,
                     realPartialCallbackCount = partialHook.snapshot().callbackCount,
@@ -17112,7 +17101,6 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 val responseCompletedElapsedRealtimeMs = SystemClock.elapsedRealtime()
                 inventoryTrace = inventoryTrace.copy(
                     selectedAssistantResponseSource = LOCAL_ASSISTANT_RESPONSE_SOURCE_ONE_SHOT,
-                    selectedAssistantResponseHead = sanitizeDebugTraceHead(oneShotResponse),
                     localTraceFirstResponseElapsedRealtimeMs =
                         inventoryTrace.localTraceFirstResponseElapsedRealtimeMs
                             ?: responseCompletedElapsedRealtimeMs.takeIf { oneShotResponse.isNotBlank() },
@@ -17139,11 +17127,9 @@ private fun generateLiteRtStringResponseOnceViaReflection(
             }
             is CharSequence -> {
                 val oneShotResponse = sanitizeOneShotShortAnswerResponse(prompt = prompt, raw = result.toString())
-                val oneShotResponseHead = sanitizeDebugTraceHead(oneShotResponse)
                 var inventoryTrace = trace.copy(
                     generateMethodSignature = method.toGenericString(),
                     wallClockTotalInferenceDurationNs = wallClockTotalInferenceDurationNs,
-                    oneShotResponseHead = oneShotResponseHead,
                     realPartialHookAttempted = partialHookSnapshot.attempted,
                     realPartialHookAttached = partialHookSnapshot.attached,
                     realPartialCallbackCount = partialHook.snapshot().callbackCount,
@@ -17152,7 +17138,6 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 val responseCompletedElapsedRealtimeMs = SystemClock.elapsedRealtime()
                 inventoryTrace = inventoryTrace.copy(
                     selectedAssistantResponseSource = LOCAL_ASSISTANT_RESPONSE_SOURCE_ONE_SHOT,
-                    selectedAssistantResponseHead = sanitizeDebugTraceHead(oneShotResponse),
                     localTraceFirstResponseElapsedRealtimeMs =
                         inventoryTrace.localTraceFirstResponseElapsedRealtimeMs
                             ?: responseCompletedElapsedRealtimeMs.takeIf { oneShotResponse.isNotBlank() },
@@ -17580,8 +17565,8 @@ private fun logLocalStreamingWhitespace(
     normalized: String? = null,
 ) {
     if (!BuildConfig.DEBUG) return
-    val rawSummary = summarizeWhitespaceForDebug(raw)
-    val normalizedSummary = summarizeWhitespaceForDebug(normalized)
+    val rawSummary = summarizeWhitespaceForDiagnostics(raw)
+    val normalizedSummary = summarizeWhitespaceForDiagnostics(normalized)
     if (normalized == null) {
         Log.d(LOCAL_STREAMING_WHITESPACE_LOG_TAG, "$stage raw=$rawSummary")
     } else {
@@ -17590,22 +17575,6 @@ private fun logLocalStreamingWhitespace(
             "$stage raw=$rawSummary normalized=$normalizedSummary delta=${buildWhitespaceDeltaForDebug(raw, normalized)}",
         )
     }
-}
-
-private fun summarizeWhitespaceForDebug(text: String?): String {
-    if (text == null) return "null"
-    val spaces = text.count { it == ' ' }
-    val newlines = text.count { it == '\n' }
-    val tabs = text.count { it == '\t' }
-    val carriageReturns = text.count { it == '\r' }
-    val visualized = text
-        .replace(" ", "␠")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    val head = visualized.take(60)
-    val tail = if (visualized.length > 60) visualized.takeLast(60) else visualized
-    return "len=${text.length},spaces=$spaces,newlines=$newlines,tabs=$tabs,cr=$carriageReturns,head=\"$head\",tail=\"$tail\""
 }
 
 private fun buildWhitespaceDeltaForDebug(raw: String?, normalized: String?): String {

@@ -14,6 +14,7 @@ import org.json.JSONObject
 internal class LocalStreamingChatServer(
     private val nativeChat: ((JSONObject, BufferedWriter) -> Unit)? = null,
     private val management: ((String, String, String) -> Pair<Int, JSONObject>)? = null,
+    private val chatStatus: Int = 200,
     private val chat: (JSONObject, BufferedWriter) -> Unit = { _, _ -> error("Unexpected chat request") },
 ) : Closeable {
     private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -42,7 +43,7 @@ internal class LocalStreamingChatServer(
                     DataInputStream(input).readFully(body)
                     socket.getOutputStream().bufferedWriter(Charsets.UTF_8).use { out ->
                         if (headers.startsWith("POST /v1/chat/completions ")) {
-                            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                            out.write("HTTP/1.1 $chatStatus Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
                             chat(JSONObject(body.toString(Charsets.UTF_8)), out)
                         } else if (headers.startsWith("POST /api/chat ") && nativeChat != null) {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")

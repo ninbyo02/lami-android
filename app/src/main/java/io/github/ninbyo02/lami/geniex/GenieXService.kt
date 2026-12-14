@@ -197,7 +197,7 @@ class GenieXService : Service() {
                     cancelled = true
                     throw stopped
                 } catch (failure: Exception) {
-                    Log.e(TAG, "GenieX inference failed on $compute", failure)
+                    Log.e(TAG, "GenieX inference failed on $compute: type=${failure.javaClass.simpleName}")
                     failureMessage = failure.localizedMessage?.take(240) ?: "GenieX 推論に失敗しました"
                     gpuTextBackendFailed = failure is GpuTextBackendFailure
                 } catch (failure: LinkageError) {
