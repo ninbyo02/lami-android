@@ -8,7 +8,7 @@ import org.junit.Test
 class AssistantSubmissionWiringTest {
     private val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
     private val chat = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
-    @Test fun assistTrampolineCannotShareTheChatTaskAffinity() {
+    @Test fun exportedAssistTrampolineRequiresSystemPermissionAndCannotShowOverTheLockscreen() {
         val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
             .newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
         val ns = "http://schemas.android.com/apk/res/android"
@@ -18,10 +18,16 @@ class AssistantSubmissionWiringTest {
         assertTrue(entry.hasAttributeNS(ns, "taskAffinity"))
         assertEquals("", entry.getAttributeNS(ns, "taskAffinity"))
         assertEquals("true", entry.getAttributeNS(ns, "excludeFromRecents"))
+        assertEquals("android.permission.STATUS_BAR_SERVICE", entry.getAttributeNS(ns, "permission"))
+        assertFalse(entry.hasAttributeNS(ns, "showWhenLocked"))
+        assertFalse(entry.hasAttributeNS(ns, "turnScreenOn"))
+        assertFalse(main.contains("setShowWhenLocked("))
+        assertFalse(main.contains("setTurnScreenOn("))
     }
     @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
         val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
-        assertTrue(entry.contains("IntegratedAssistantRequests.request(autoSubmit)"))
+        val authorization = entry.indexOf("AssistantLauncher.consumeLaunch(this, request) ?: return")
+        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.request(autoSubmit)"))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
         assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id)"))
@@ -34,5 +40,7 @@ class AssistantSubmissionWiringTest {
         assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))
         assertTrue(chat.contains("submission.autoSendDecision(assistantComposer, assistantExternalBusy,"))
         assertTrue(chat.indexOf("submission.autoSendDecision(") < chat.indexOf("pendingAssistantSubmission = null", chat.indexOf("submission.autoSendDecision(")))
+        val send = chat.substringAfter("if (decision == AssistantAutoSendDecision.SEND)")
+        assertTrue(send.indexOf("!isAssistantInputUnlocked(context)") in 0 until send.indexOf("sendComposer(null)"))
     }
 }

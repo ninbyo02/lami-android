@@ -3,10 +3,8 @@ package io.github.ninbyo02.lami
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import io.github.ninbyo02.lami.assistant.AssistantLauncher
 import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_AUTO_SUBMIT
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_SHOW_WHEN_LOCKED
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_START_LISTENING
 
 import android.content.pm.ActivityInfo
 import android.os.Bundle
@@ -122,7 +120,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) acceptAssistantIntent(intent)
+        acceptAssistantIntent(intent)
         val neuralTtsProbeRequested = intent.getBooleanExtra("lami_neural_tts_main_load_probe", false)
         if (neuralTtsProbeRequested) {
             val probeFile = applicationContext.filesDir.resolve("neural_tts_probe.txt")
@@ -432,15 +430,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun acceptAssistantIntent(request: Intent) {
-        if (!request.getBooleanExtra(EXTRA_ASSISTANT_START_LISTENING, false)) return
-        val autoSubmit = request.getBooleanExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, false)
-        val showWhenLocked = request.getBooleanExtra(EXTRA_ASSISTANT_SHOW_WHEN_LOCKED, false)
-        // Consume before handing off; recreation must not replay a microphone request.
-        request.removeExtra(EXTRA_ASSISTANT_START_LISTENING)
-        request.removeExtra(EXTRA_ASSISTANT_AUTO_SUBMIT)
-        request.removeExtra(EXTRA_ASSISTANT_SHOW_WHEN_LOCKED)
-        setShowWhenLocked(showWhenLocked)
-        setTurnScreenOn(showWhenLocked)
+        val autoSubmit = AssistantLauncher.consumeLaunch(this, request) ?: return
         IntegratedAssistantRequests.request(autoSubmit)
     }
 
@@ -480,8 +470,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         taskRuntime.onHidden(taskVisibilityOwner)
-        setShowWhenLocked(false)
-        setTurnScreenOn(false)
         if (!isChangingConfigurations) {
             IntegratedAssistantRequests.cancelLatest()
         }

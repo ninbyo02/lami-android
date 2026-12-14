@@ -43,7 +43,17 @@ internal class ChatLiveSpeechAudioSource private constructor(
         feedback: ChatLiveSpeechAudioFeedback?,
         onPcm: ((ByteArray, Int) -> Unit)?,
         onStarted: suspend () -> Unit,
-    ) = withContext(Dispatchers.IO) {
+    ) {
+        stream(feedback, onPcm, { true }, onStarted)
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun stream(
+        feedback: ChatLiveSpeechAudioFeedback?,
+        onPcm: ((ByteArray, Int) -> Unit)?,
+        canStartRecording: () -> Boolean,
+        onStarted: suspend () -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
         val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) throw IOException("Microphone format unavailable")
         val recorder = AudioRecord.Builder()
@@ -57,7 +67,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
         var noiseSuppressor: NoiseSuppressor? = null
         try {
             currentCoroutineContext().ensureActive()
-            if (closed.get() || ending.get()) return@withContext
+            if (closed.get() || ending.get()) return@withContext false
             if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Microphone not initialized")
             if (feedback?.requestEchoCancellation == true) {
                 runCatching {
@@ -73,6 +83,8 @@ internal class ChatLiveSpeechAudioSource private constructor(
                     noiseSuppressor?.enabled = true
                 }
             }
+            currentCoroutineContext().ensureActive()
+            if (!canStartRecording()) return@withContext false
             recorder.startRecording()
             if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("Microphone not recording")
             onStarted()
@@ -99,6 +111,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
                     }
                 }
             }
+            true
         } finally {
             try {
                 activity?.close()

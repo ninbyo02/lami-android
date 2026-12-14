@@ -3,6 +3,12 @@
 ## Goal
 Allow the app to appear as an Android default assistant candidate and accept a user-initiated assist launch, without changing TTS, ASR, or chat implementation.
 
+## Current launch policy
+Android's assistant entry requires the system status-bar permission. LAMI's headset
+shortcuts and settings use a single-use request created by the app. Unlock the
+device before invoking the assistant. While the device is locked, the lock screen
+stays in place. The lock-screen device notes below describe earlier builds.
+
 ## Isolation
 - Worktree: ~/project/lami-android-assistant
 - Branch: feature/android-assistant

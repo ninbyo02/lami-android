@@ -138,12 +138,11 @@
         <activity
             android:name=".assistant.AssistantEntryActivity"
             android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:label="${lamiApplicationLabel}"
-            android:theme="@android:style/Theme.NoDisplay">
+            android:theme="@style/Theme.Ollama">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

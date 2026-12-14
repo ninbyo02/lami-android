@@ -163,8 +163,7 @@ class AssistantMicrophoneRecognitionInstrumentedTest {
                         }
                     } else {
                         // Dictation diagnostics opt out explicitly; production OS-assist invocations now send by default.
-                        context.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)
-                            .putExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, false).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        AssistantLauncher.launchAssist(context, autoSubmit = false)
                     }
                     val request = withTimeoutOrNull(15_000) {
                         IntegratedAssistantRequests.state.first { it.latestId > before && it.active != null }

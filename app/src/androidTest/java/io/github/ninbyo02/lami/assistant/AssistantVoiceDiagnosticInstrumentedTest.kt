@@ -93,8 +93,9 @@ class AssistantVoiceDiagnosticInstrumentedTest {
 
             val extended = InstrumentationRegistry.getArguments().getString("assistantExtendedPaths") == "true"
             val backgroundOnly = InstrumentationRegistry.getArguments().getString("assistantBackgroundOnly") == "true"
-            val phases = if (backgroundOnly) emptyList() else listOf("cold-main", "direct-main", "assist-entry") +
-                if (extended) listOf("system-assist-key", "from-settings", "rapid-reinvoke") else emptyList()
+            // All recording phases opt out of submission. The system entry has a fixed submission mode.
+            val phases = if (backgroundOnly) emptyList() else listOf("cold-main", "direct-main") +
+                if (extended) listOf("from-settings", "rapid-reinvoke") else emptyList()
             for (phase in phases) {
                 val phaseStart = SystemClock.elapsedRealtime() - began
                 event("phase", phase)
@@ -105,17 +106,11 @@ class AssistantVoiceDiagnosticInstrumentedTest {
                         settings.parent?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
                     delay(600)
                 }
-                suspend fun invoke(entry: Boolean) = withContext(Dispatchers.Main) {
-                    val intent = if (entry) Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)
-                    else Intent(context, MainActivity::class.java).putExtra(EXTRA_ASSISTANT_START_LISTENING, true)
-                    context.startActivity(intent.putExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, false).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                suspend fun invoke() = withContext(Dispatchers.Main) {
+                    AssistantLauncher.launchAssist(context, autoSubmit = false)
                 }
-                if (phase == "system-assist-key") shell("input keyevent 219")
-                else {
-                    invoke(phase in listOf("assist-entry", "from-settings"))
-                    if (phase == "rapid-reinvoke") { delay(60); invoke(true) }
-                }
+                invoke()
+                if (phase == "rapid-reinvoke") { delay(60); invoke() }
                 delay(if (phase == "cold-main") 16_000 else 8_000)
                 val latestId = IntegratedAssistantRequests.state.value.latestId
                 if (verify) assertTrue("$phase must reach microphone readiness rather than silently cancel", events.any {
@@ -132,9 +127,7 @@ class AssistantVoiceDiagnosticInstrumentedTest {
                 val backgroundStart = SystemClock.elapsedRealtime() - began
                 event("phase", "background-stop")
                 withContext(Dispatchers.Main) {
-                    context.startActivity(Intent(context, MainActivity::class.java)
-                        .putExtra(EXTRA_ASSISTANT_START_LISTENING, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    AssistantLauncher.launchAssist(context, autoSubmit = false)
                 }
                 assertTrue("Capture must start before testing background stop", withTimeoutOrNull(10_000) {
                     IntegratedAssistantRequests.state.first { it.active != null && it.status?.startsWith("話しかけてください") == true }
