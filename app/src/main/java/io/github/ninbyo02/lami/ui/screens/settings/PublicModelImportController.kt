@@ -78,22 +78,24 @@ internal class PublicModelImportController(
 
     fun select(bundle: PublicModelBundle) {
         if (closed || state.value.busy || bundle !in bundles) return
-        mutableState.update { it.copy(selected = bundle, message = null, error = null) }
+        updateState { it.copy(selected = bundle, message = null, error = null) }
     }
 
     fun refresh() {
         if (closed || state.value.importing || importJob?.isCompleted == false) return
         refreshJob?.cancel()
-        mutableState.update { it.copy(checking = true, error = null) }
-        refreshJob = scope.launch {
-            try {
-                val options = readOptions()
-                if (!closed) mutableState.update { it.copy(options = options, checking = false) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (!closed) mutableState.update { it.copy(checking = false, error = STATUS_ERROR) }
-            }
+        updateState { it.copy(checking = true, error = null) }
+        refreshJob = scope.launch { refreshOptions() }
+    }
+
+    private suspend fun refreshOptions() {
+        try {
+            val options = readOptions()
+            if (!closed) updateState { it.copy(options = options, checking = false) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (!closed) updateState { it.copy(checking = false, error = STATUS_ERROR) }
         }
     }
 
@@ -103,46 +105,61 @@ internal class PublicModelImportController(
 
     private fun startImport(bundle: PublicModelBundle, uri: Uri, zip: Boolean) {
         if (closed || state.value.importing || importJob?.isCompleted == false || bundle !in bundles) return
-        mutableState.update {
+        updateState {
             it.copy(selected = bundle, checking = false, importing = true, cancelling = false,
                 progress = null, message = null, error = null)
         }
-        importJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                refreshJob?.cancelAndJoin()
-                val onProgress: (PublicModelImportProgress) -> Unit = { progress ->
-                    if (!closed) mutableState.update { it.copy(progress = progress) }
-                }
-                withModelImport { importModel(bundle, uri, zip, onProgress) }
-                currentCoroutineContext().ensureActive()
-                if (!closed) mutableState.update { it.copy(message = "${bundle.label}を取り込みました。") }
-            } catch (cancelled: CancellationException) {
-                if (!closed) mutableState.update { it.copy(message = "取り込み処理を終了しました。保存状態をご確認ください。") }
-                throw cancelled
-            } catch (failure: Exception) {
-                if (!closed) mutableState.update {
-                    it.copy(error = failure.message?.take(240) ?: "取り込めませんでした。配布ファイルと空き容量を確認してください。")
-                }
-            } finally {
-                // Cancellation or a final fsync error can arrive after the atomic publication.
-                // Only inspect storage here; a cancelled job must not leave a stale "not imported" label.
-                if (!closed) withContext(NonCancellable) {
-                    try {
-                        val options = readOptions()
-                        if (!closed) mutableState.update { it.copy(options = options) }
-                    } catch (_: Exception) {
-                        if (!closed) mutableState.update { current ->
-                            current.copy(
-                                options = current.options.map { if (it.bundle == bundle) it.copy(installed = null) else it },
-                                error = current.error ?: STATUS_ERROR,
-                            )
-                        }
-                    } finally {
-                        if (!closed) mutableState.update { it.copy(importing = false, cancelling = false, progress = null) }
-                    }
-                }
+        importJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { runImport(bundle, uri, zip) }
+    }
+
+    private suspend fun runImport(bundle: PublicModelBundle, uri: Uri, zip: Boolean) {
+        try {
+            refreshJob?.cancelAndJoin()
+            withModelImport { importModel(bundle, uri, zip, ::updateProgress) }
+            currentCoroutineContext().ensureActive()
+            if (!closed) updateState { it.copy(message = "${bundle.label}を取り込みました。") }
+        } catch (cancelled: CancellationException) {
+            if (!closed) updateState { it.copy(message = "取り込み処理を終了しました。保存状態をご確認ください。") }
+            throw cancelled
+        } catch (failure: Exception) {
+            if (!closed) updateState {
+                it.copy(error = failure.message?.take(240) ?: "取り込めませんでした。配布ファイルと空き容量を確認してください。")
             }
+        } finally {
+            refreshAfterImport(bundle)
         }
+    }
+
+    private fun updateProgress(progress: PublicModelImportProgress) {
+        if (!closed) updateState { it.copy(progress = progress) }
+    }
+
+    private suspend fun refreshAfterImport(bundle: PublicModelBundle) {
+        if (closed) return
+        // Cancellation or a final fsync error can arrive after the atomic publication.
+        // Only inspect storage here; a cancelled job must not leave a stale "not imported" label.
+        withContext(NonCancellable) { reconcileImportStatus(bundle) }
+    }
+
+    private suspend fun reconcileImportStatus(bundle: PublicModelBundle) {
+        try {
+            val options = readOptions()
+            if (!closed) updateState { it.copy(options = options) }
+        } catch (_: Exception) {
+            if (!closed) updateState { current ->
+                current.copy(
+                    options = current.options.map { if (it.bundle == bundle) it.copy(installed = null) else it },
+                    error = current.error ?: STATUS_ERROR,
+                )
+            }
+        } finally {
+            if (!closed) updateState { it.copy(importing = false, cancelling = false, progress = null) }
+        }
+    }
+
+    // Keep StateFlow's inline CAS loop out of the suspend state machines and their finally paths.
+    private fun updateState(transform: (PublicModelImportUiState) -> PublicModelImportUiState) {
+        mutableState.update(transform)
     }
 
     private suspend fun readOptions(): List<PublicModelImportOption> = withContext(ioDispatcher) {
@@ -154,13 +171,13 @@ internal class PublicModelImportController(
 
     fun cancel() {
         if (!state.value.importing || state.value.cancelling) return
-        mutableState.update { it.copy(cancelling = true) }
+        updateState { it.copy(cancelling = true) }
         importJob?.cancel()
     }
 
     fun pickerFailed() {
         if (!closed && !state.value.busy) {
-            mutableState.update { it.copy(error = "ファイル選択を開けませんでした。端末のファイルアプリを確認してください。") }
+            updateState { it.copy(error = "ファイル選択を開けませんでした。端末のファイルアプリを確認してください。") }
         }
     }
 

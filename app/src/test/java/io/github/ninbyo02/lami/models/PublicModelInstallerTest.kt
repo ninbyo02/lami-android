@@ -33,7 +33,7 @@ class PublicModelInstallerTest {
         val installer = PublicModelInstaller(root, atomicMove = { staged, target ->
             assertFalse(Files.exists(target))
             fixture.files.forEach { (name, bytes) -> assertArrayEquals(bytes, Files.readAllBytes(staged.resolve(name))) }
-            assertEquals("trusted", Files.readString(staged.resolve("manifest.json")))
+            assertEquals("trusted", staged.resolve("manifest.json").toFile().readText())
             moves++
             Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
         })
@@ -193,7 +193,7 @@ class PublicModelInstallerTest {
         val root = root()
         val unrelated = root.resolve("models/learned/voice.bin")
         Files.createDirectories(unrelated.parent)
-        Files.writeString(unrelated, "learned voice")
+        unrelated.toFile().writeText("learned voice")
         var checks = 0
         assertThrows(CancellationException::class.java) {
             PublicModelInstaller(root).install(fixture.recipe, fixture.source(), checkCancellation = {
@@ -201,7 +201,7 @@ class PublicModelInstallerTest {
             })
         }
         assertTrue(checks >= 6)
-        assertEquals("learned voice", Files.readString(unrelated))
+        assertEquals("learned voice", unrelated.toFile().readText())
         assertFalse(Files.exists(root.resolve(fixture.recipe.relativeDirectory)))
         assertNoStages(root)
     }
@@ -249,13 +249,13 @@ class PublicModelInstallerTest {
         val work = root.resolve(".public-model-import")
         val stale = work.resolve("stage-00000000-0000-0000-0000-000000000000")
         Files.createDirectories(stale)
-        Files.writeString(stale.resolve("partial.bin"), "partial")
+        stale.resolve("partial.bin").toFile().writeText("partial")
         val unrelated = work.resolve("stage-user-data")
         Files.createDirectory(unrelated)
-        Files.writeString(unrelated.resolve("keep.txt"), "keep")
+        unrelated.resolve("keep.txt").toFile().writeText("keep")
         PublicModelInstaller(root).install(fixture.recipe, fixture.source())
         assertFalse(Files.exists(stale))
-        assertEquals("keep", Files.readString(unrelated.resolve("keep.txt")))
+        assertEquals("keep", unrelated.resolve("keep.txt").toFile().readText())
     }
 
     @Test fun `destination links cannot write outside the app model directory`() {
