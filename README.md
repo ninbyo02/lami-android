@@ -101,6 +101,10 @@ See [model downloads and setup](docs/model-setup.md) for the pinned Nemotron GGU
 
 LAMI can use Codex CLI on a Linux PC to edit files and run commands with a local model. The PC setup detects running inference servers such as Lemonade, Ollama, Strata, and YASAKANI. Scan its QR code in LAMI, then select and verify the backends you want to register together. [LAMI Codex setup guide (Japanese)](tools/codex_bridge/README.md#はじめてのセットアップ)
 
+### SSH on the same LAN
+
+HTTPS is the default. For an SSH connection at home, start the PC gateway with `serve --pair` and scan the displayed QR in **設定 → サーバー設定 → QRでPCを追加** (Settings → Server settings → Add PC by QR). Choose the services to register together. The same SSH connection carries traffic for the Codex bridge and the registered inference services. [PC setup and Android reconnection checks](tools/codex_bridge/README.md#同じ-lan-の-pc-を-ssh-で登録する)
+
 ## Current Focus
 
 - LiteRT local inference experiments

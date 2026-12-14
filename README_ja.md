@@ -109,6 +109,14 @@ NemotronのGGUF・mmproj、日本語音声認識、LAMI Supertonic 3 Light5とLa
 
 LAMIで選んだローカルモデルで、Linux PC上のCodexにファイル編集やコマンド実行を依頼できます。PCのセットアップでLemonade・Ollama・Strata・YASAKANIなどを検出し、LAMIの **「設定 → サーバー設定 → QRでPCを追加」** から複数のバックエンドを一括登録できます。 [LAMI Codexの導入手順](tools/codex_bridge/README.md#はじめてのセットアップ)
 
+### 自宅の PC に SSH で接続する
+
+通常の接続は HTTPS が標準です。同じ LAN の PC に SSH で接続する場合は、次の手順で登録します。
+
+1. PC で Codex ブリッジと推論サーバーを起動し、SSH ゲートウェイを `serve --pair` で起動します。 [PC 側の導入コマンド](tools/codex_bridge/README.md#同じ-lan-の-pc-を-ssh-で登録する)
+2. LAMI の **「設定 → サーバー設定 → QRでPCを追加」** を開き、PC に表示された QR をカメラで読み取ります。使うサービスを選び、**「接続を確認して登録」** を押します。
+3. 通常チャットと **「CodexでPC作業」** で応答を確認します。画面消灯からの復帰後と Wi-Fi 切り替え後にも、同じサービスに接続できるかを確認します。 [Android 実機での確認手順](tools/codex_bridge/README.md#android-実機で再接続を確認する)
+
 ## Current Focus
 
 - LiteRTローカル推論実験

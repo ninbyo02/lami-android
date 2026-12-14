@@ -6,7 +6,7 @@ Codex app-serverはプライベートなstdio接続で起動します。OpenAI�
 
 ## はじめてのセットアップ
 
-PCにsystemdのユーザーサービスとLandlock ABI 6以降が使えるLinux、Python 3.11以降（`/usr/bin/python3`）が必要です。PCとAndroid端末を同じLANに接続します。
+PCにsystemdのユーザーサービスとLandlock ABI 6以降が使えるLinux、Python 3.11以降（`/usr/bin/python3`）が必要です。PCとAndroid端末を同じLANに接続します。 SSH で登録する場合は [同じ LAN の PC を SSH で登録する](#同じ-lan-の-pc-を-ssh-で登録する) に進みます。
 
 ### PC側
 
@@ -92,19 +92,45 @@ llama.cppのResponses実装が名前空間付きツールを無視したり、�
 
 ## 同じ LAN の PC を SSH で登録する
 
-SSH を使う場合は、Codex ブリッジを起動した PC で次を実行します。推論サービスはブリッジの設定に登録します。同じ PC のループバックで待ち受ける HTTP API を転送できます。
+SSH 対応の LAMI を入れた Android 端末と Linux PC を同じ LAN に接続します。通常の接続には [HTTPS のセットアップ](#はじめてのセットアップ) を使えます。
 
-```bash
-python3 -m venv ~/.local/share/lami-ssh-venv
-~/.local/share/lami-ssh-venv/bin/pip install -r tools/codex_bridge/requirements-ssh.txt
-~/.local/share/lami-ssh-venv/bin/python tools/codex_bridge/ssh_gateway.py serve --pair
-```
+### PC で SSH ゲートウェイを起動する
 
-PC に出た QR を LAMI の「サーバー設定 → QRでPCを追加」で読み取り、登録するサービスを選びます。QR には PC のホスト公開鍵と、5分間に1回使える登録コードが入ります。LAMI が生成するスマホ用の秘密鍵は端末内に保存されます。ブリッジと推論サービスの接続キーは、ホスト公開鍵を照合した SSH 接続で受け取ります。
+1. PC で Codex CLI と使いたい推論サーバーを用意します。すでに Codex ブリッジが稼働していれば、その設定を使います。宅内 SSH 用にブリッジを新規導入する場合は、リポジトリのルートで次を実行します。
 
-同じ LAN なら、PC のファイアウォールで SSH 用の TCP 2223 番へ到達できれば使えます。Codex ブリッジと推論 API は1本の SSH 接続で転送されます。PC のアドレスやポートを指定する場合は、サブコマンドの前に `--host` や `--port` を付けてください。通常の HTTPS 設定は従来のセットアップ手順で使えます。
+   ```bash
+   python3 tools/codex_bridge/install.py --host 127.0.0.1
+   ```
 
-ゲートウェイを起動したまま QR を再表示するには、同じ設定で `serve --pair` の箇所を `pair` に変えて実行します。登録済みの端末鍵は `clients` で一覧でき、`revoke <fingerprint>` で次回の SSH 認証から無効にできます。アプリは Wi-Fi の経路が変わった後、次の要求時に端末鍵で再接続します。切断時に実行中だった生成の再開は、PC 側の会話の状態に従います。
+2. リポジトリのルートで、初回だけ SSH ゲートウェイ用の仮想環境と依存パッケージを用意します。
+
+   ```bash
+   python3 -m venv ~/.local/share/lami-ssh-venv
+   ~/.local/share/lami-ssh-venv/bin/pip install -r tools/codex_bridge/requirements-ssh.txt
+   ```
+
+3. ゲートウェイを起動し、登録用の QR を表示します。LAMI を使う間はこのターミナルでゲートウェイを動かしておきます。画面に QR が表示されない場合は、表示されたパスの `pairing.png` を PC で開きます。
+
+   ```bash
+   ~/.local/share/lami-ssh-venv/bin/python tools/codex_bridge/ssh_gateway.py serve --pair
+   ```
+
+ゲートウェイはブリッジの設定にあるサービスへの転送を受け付けます。同じ LAN では、Android から PC の TCP 2223 番へ到達できれば使えます。ゲートウェイのアドレスやポートを指定する場合は、`serve` や `pair` の前に `--host` や `--port` を付けます。
+
+### Android で登録する
+
+1. LAMI の **「設定 → サーバー設定 → QRでPCを追加」** を開き、PC の画面に表示した QR をカメラで読み取ります。権限の確認が出たらカメラの使用を許可します。QR の登録コードは発行から 5 分間、1 回だけ使えます。
+2. 使うバックエンドを選び、**「接続を確認して登録」** を押します。Android が生成した秘密鍵は端末に保存され、ブリッジと推論 API は同じ SSH 接続を使います。
+
+PC を再起動したら、手順 3 と同じコマンドから `--pair` を外してゲートウェイを起動します。登録済みの Android は保存した端末鍵で接続します。ゲートウェイの起動中に新しい端末を追加したり、期限切れの QR を出し直したりするときは、別のターミナルで `serve --pair` の箇所を `pair` に変えて実行します。登録済みの端末鍵は `clients` で一覧でき、`revoke <fingerprint>` で次回の SSH 認証から無効にできます。
+
+### Android 実機で再接続を確認する
+
+1. **接続直後**。サーバー設定で使いたいサービスを選び、モデル一覧が表示されることを確認します。通常チャットと、対応モデルで **「CodexでPC作業」** をオンにしたチャットの両方で同じ短い依頼を送り、応答を確認します。例として「ファイルやコマンドを使わず、2 + 3 の答えだけを返してください」と送れます。
+2. **画面消灯後**。応答が終わったら画面を消し、15 秒ほど待って LAMI に戻ります。同じサービスで通常チャットと Codex の新しい依頼を送り、QR を読み直さずに応答が返ることを確認します。
+3. **Wi-Fi 切り替え後**。応答が終わったら Wi-Fi をオフにし、オンに戻します。別の Wi-Fi に切り替える場合は、切り替え先から同じ PC に届くネットワークを選びます。接続が戻ったら LAMI で両方の依頼を送り、QR を読み直さずに応答が返ることを確認します。
+
+Wi-Fi の経路が変わると、LAMI は次の要求時に端末鍵で接続し直します。
 
 ## 推論サービスの詳細設定
 
