@@ -13,6 +13,8 @@ internal enum class LiveVoiceMouth { CLOSED, SMALL, OPEN }
 internal data class LiveVoicePlaybackState(
     val output: LiveVoiceOutput? = null,
     val mouth: LiveVoiceMouth = LiveVoiceMouth.CLOSED,
+    val isSentencePause: Boolean = false,
+    val replyExpression: LiveReplyExpressionCue? = null,
 )
 
 /** Output workers and the UI share ownership only for the current reply or cue. */
@@ -22,7 +24,14 @@ internal class LiveVoicePlayback {
     private var current: Track? = null
 
     inner class Track internal constructor(val output: LiveVoiceOutput) : AbstractCoroutineContextElement(Key), AutoCloseable {
-        fun present(mouth: LiveVoiceMouth) = update(this, mouth)
+        fun present(mouth: LiveVoiceMouth) = present(mouth, isSentencePause = false)
+
+        fun present(mouth: LiveVoiceMouth, isSentencePause: Boolean = false) =
+            present(mouth, isSentencePause, replyExpression = null)
+
+        fun present(mouth: LiveVoiceMouth, isSentencePause: Boolean, replyExpression: LiveReplyExpressionCue?) =
+            update(this, mouth, isSentencePause, replyExpression)
+
         override fun close() = release(this)
     }
 
@@ -32,9 +41,15 @@ internal class LiveVoicePlayback {
         return Track(output).also { current = it }
     }
 
-    @Synchronized private fun update(track: Track, mouth: LiveVoiceMouth) {
+    @Synchronized private fun update(
+        track: Track,
+        mouth: LiveVoiceMouth,
+        isSentencePause: Boolean,
+        replyExpression: LiveReplyExpressionCue?,
+    ) {
         if (current !== track || mutableState.value.output == null && mouth == LiveVoiceMouth.CLOSED) return
-        mutableState.value = LiveVoicePlaybackState(track.output, mouth)
+        mutableState.value = LiveVoicePlaybackState(track.output, mouth, isSentencePause,
+            replyExpression.takeIf { track.output == LiveVoiceOutput.PCM_REPLY })
     }
 
     @Synchronized private fun release(track: Track) {
@@ -54,13 +69,20 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
     private class Pause(val firstQuietFrame: Long, val sentence: Int) {
         @Volatile var nextVoiceFrame: Long = Long.MAX_VALUE
     }
+    private data class ExpressionStart(val frame: Long, val cue: LiveReplyExpressionCue?)
 
     private val pauses = ConcurrentLinkedQueue<Pause>()
-    // Only the PCM producer updates these. Playback consumes the published pauses.
+    private val expressionStarts = ConcurrentLinkedQueue<ExpressionStart>()
+    // Only the PCM producer updates offsets and pending markers. Playback consumes the published markers.
     private var sentFrames = 0L
     private var lastVoiceFrame = 0L
     private var pending: Pause? = null
     private var sentence = resumeAfterSentence ?: 0
+    private var pendingExpression: LiveReplyExpressionCue? = null
+    private var publishExpression = false
+    var needsSentenceOpening = true
+        private set
+    private var presentedExpression: LiveReplyExpressionCue? = null
     @Volatile private var presentedFrames = false
     @Volatile private var plannedSentences: Int? = null
     @Volatile private var finished = false
@@ -72,13 +94,26 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
             (plannedSentences?.let { completed < it } != false)
     }
 
+    fun prepareSentenceOpening(text: String) {
+        if (!needsSentenceOpening) return
+        needsSentenceOpening = false
+        pendingExpression = liveReplyExpressionCue(text)
+        publishExpression = true
+    }
+
     fun queue(samples: FloatArray) {
         val last = samples.indexOfLast { abs(it) >= LIVE_PCM_VOICE_THRESHOLD }
         if (last >= 0) {
-            pending?.let { pause ->
+            if (pending != null || publishExpression) {
                 val first = samples.indexOfFirst { abs(it) >= LIVE_PCM_VOICE_THRESHOLD }
-                pause.nextVoiceFrame = sentFrames + first + 1
+                val firstVoiceFrame = sentFrames + first + 1
+                pending?.nextVoiceFrame = firstVoiceFrame
                 pending = null
+                if (publishExpression) {
+                    expressionStarts.add(ExpressionStart(firstVoiceFrame, pendingExpression))
+                    pendingExpression = null
+                    publishExpression = false
+                }
             }
             lastVoiceFrame = sentFrames + last + 1
         }
@@ -86,6 +121,9 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
     }
 
     fun endSentence() {
+        needsSentenceOpening = true
+        pendingExpression = null
+        publishExpression = false
         sentence++
         if (lastVoiceFrame == 0L || pending != null) return
         val pause = Pause(lastVoiceFrame + 1, sentence)
@@ -113,6 +151,16 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
         }
     }
 
+    fun expressionAt(playedFrame: Long): LiveReplyExpressionCue? {
+        while (true) {
+            val start = expressionStarts.peek() ?: break
+            if (playedFrame < start.frame) break
+            presentedExpression = start.cue
+            expressionStarts.poll()
+        }
+        return presentedExpression
+    }
+
     companion object Key : CoroutineContext.Key<LivePcmSentencePauses>
 }
 
@@ -128,6 +176,10 @@ internal class LivePcmMouthTimeline(
     private var latest: Segment? = null
     private var played = 0L
     private var advancedAt = 0L
+    var isSentencePause = false
+        private set
+    var replyExpression: LiveReplyExpressionCue? = null
+        private set
 
     fun queue(samples: FloatArray, offset: Int, count: Int) {
         val end = offset + count
@@ -161,7 +213,9 @@ internal class LivePcmMouthTimeline(
             advancedAt = now
         }
         while (queued.firstOrNull()?.let { it.first <= played } == true) latest = queued.removeFirst()
-        if (sentencePauses?.isPausedAt(played) == true) return LiveVoiceMouth.CLOSED
+        isSentencePause = sentencePauses?.isPausedAt(played) == true
+        replyExpression = sentencePauses?.expressionAt(played)
+        if (isSentencePause) return LiveVoiceMouth.CLOSED
         val segment = latest ?: return LiveVoiceMouth.CLOSED
         return if (played - segment.last <= sampleRate * SILENCE_HOLD_MS / 1_000 && now - advancedAt < STALL_MS) {
             segment.mouth

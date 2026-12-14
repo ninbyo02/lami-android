@@ -468,7 +468,8 @@ internal suspend fun playVoicePcm(
         val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }?.framePosition
         if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
         mouthTimeline?.let {
-            liveMouth.present(it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime()))
+            val mouth = it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime())
+            liveMouth.present(mouth, isSentencePause = it.isSentencePause, replyExpression = it.replyExpression)
         }
         if (presentation == null || presented) return
         val target = presentationFrame ?: return

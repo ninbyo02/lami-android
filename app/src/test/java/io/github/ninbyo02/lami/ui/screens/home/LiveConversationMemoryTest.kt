@@ -302,6 +302,24 @@ class LiveConversationMemoryTest {
         assertTrue(f.request("もっと安い候補").clarification!!.contains("画像"))
     }
 
+    @Test fun returningToAnOlderImageUsesItsOwnFrameUntilTheCameraIsTurnedOff() {
+        val f = Fixture()
+        f.completeSearch()
+        val second = f.request("この扇風機の候補を探して", f.other)
+        f.memory.rememberSearch(second.turn, second.search!!.copy(observation = LiveVisualSearchObservation(
+            "扇風機", listOf("白色"), emptyList(),
+        )), f.other)
+        f.memory.complete(second.turn, "扇風機の候補です。")
+
+        val returned = f.request("照明の話に戻って、予算は五千円まで")
+        assertArrayEquals(f.original.single().jpeg, returned.frames.single().jpeg)
+        assertEquals(listOf("五千円以下", "日本製"), returned.search!!.conditions.map { it.text })
+        f.memory.discardImages()
+        val forgotten = f.memory.prepare(f.scope, "照明の話に戻って、探して", emptyList(), allowImages = false)
+        assertNull(forgotten.search)
+        assertNotNull(forgotten.clarification)
+    }
+
     @Test fun contextIsBoundedQuotedAndCannotCloseItsOwnReferenceBlock() {
         val f = Fixture()
         repeat(4) { index ->

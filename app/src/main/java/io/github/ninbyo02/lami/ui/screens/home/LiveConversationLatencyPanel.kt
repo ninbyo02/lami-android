@@ -80,13 +80,26 @@ internal fun LiveTurnComparisonPanel(stats: LiveTurnComparisonSnapshot) {
                     last.predictsEnd -> latencyTime(last.predictionDelayMs)
                     else -> "続きを待つ"
                 }
-                "現行 $baseline／Smart Turn $candidate"
+                val wait = when {
+                    last.shortenedByMs > 0 -> "／短縮 ${latencyTime(last.shortenedByMs)}"
+                    last.extraWaitMs > 0 -> "／延長 ${latencyTime(last.extraWaitMs)}"
+                    else -> ""
+                }
+                val baselineLabel = if (last.shortenedByMs > 0) "通常なら" else "通常判定"
+                "$baselineLabel $baseline／Smart Turn $candidate$wait"
             }
         }
         Text("話し終わりの比較（試験）　$summary", style = MaterialTheme.typography.labelSmall)
         if (stats.pauses > 0) {
             Text("判定 ${stats.classified}/${stats.pauses}件・発話が続いた間での終了候補 ${stats.earlyCandidates}/${stats.continuations}件",
                 style = MaterialTheme.typography.labelSmall)
+        }
+        if (stats.extendedPauses > 0) {
+            Text("待ち時間を延長 ${stats.extendedPauses}件・その後に発話を再開 ${stats.resumedAfterExtension}件",
+                style = MaterialTheme.typography.labelSmall)
+        }
+        if (stats.shortenedPauses > 0) {
+            Text("待ち時間を短縮 ${stats.shortenedPauses}件", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

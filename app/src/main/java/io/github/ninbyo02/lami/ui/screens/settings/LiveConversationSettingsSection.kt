@@ -32,6 +32,8 @@ import kotlinx.coroutines.launch
 internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
     val context = LocalContext.current
     val comparison = remember(context) { LiveTurnComparisonPreferences(context) }
+    val replyPreparation = remember(context) { LiveReplyPreparationPreference(context) }
+    val prepareReply by replyPreparation.enabled.collectAsState(initial = false)
     val microphone by preferences.liveConversationMicPreferenceFlow.collectAsState(
         initial = LiveConversationMicPreference.AUTO,
     )
@@ -42,6 +44,8 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
     val followUp by preferences.liveConversationFollowUpFlow.collectAsState(initial = false)
     val latency by preferences.liveConversationLatencyFlow.collectAsState(initial = false)
     val turnComparison by comparison.enabled.collectAsState(initial = false)
+    val smartTurnWaiting by comparison.smartTurnWaiting.collectAsState(initial = true)
+    val smartTurnEarlyEnd by comparison.smartTurnEarlyEnd.collectAsState(initial = false)
     val camera by preferences.liveConversationCameraFlow.collectAsState(initial = false)
     val voiceModelId by preferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -120,7 +124,7 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
             if (requireAddress) {
                 SettingsToggleRowItem(
                     headline = "呼びかけのあとも会話を続ける",
-                    supporting = "返答後8秒間は「もう少し短く」などで続けられます。停止は「ラミィ、待って」。",
+                    supporting = "返答後8秒間は同じ方が「もう少し短く」などで続けられます。声の照合は会話中だけ端末内で行います。",
                     leadingIcon = null,
                     checked = followUp,
                     enabled = true,
@@ -140,6 +144,15 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                 },
             )
             SettingsToggleRowItem(
+                headline = "返答の先行準備（試験）",
+                supporting = "カメラを使わない短い質問で、聞き取り中に端末内のGenieX NPUモデルが返答を書き始めます。",
+                leadingIcon = null,
+                checked = prepareReply,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-reply-preparation"),
+                onCheckedChange = { checked -> scope.launch { replyPreparation.setEnabled(checked) } },
+            )
+            SettingsToggleRowItem(
                 headline = "応答時間を表示",
                 supporting = "聞き取り・検索・回答・音声出力の待ち時間を表示します。診断用の音声や文章は保存しません。",
                 leadingIcon = null,
@@ -147,6 +160,24 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                 enabled = true,
                 modifier = Modifier.testTag("live-conversation-latency"),
                 onCheckedChange = { checked -> scope.launch { preferences.setLiveConversationLatency(checked) } },
+            )
+            SettingsToggleRowItem(
+                headline = "話の続きを待つ（試験）",
+                supporting = "話し終わりが曖昧なときに、端末内で声を分析して少し長く聞きます。",
+                leadingIcon = null,
+                checked = smartTurnWaiting,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-smart-turn-waiting"),
+                onCheckedChange = { checked -> scope.launch { comparison.setSmartTurnWaiting(checked) } },
+            )
+            SettingsToggleRowItem(
+                headline = "明確な質問に早く返す（試験）",
+                supporting = "音声だけの会話で、短い質問の終わりが明確なときに聞き取りの待ち時間を短くします。",
+                leadingIcon = null,
+                checked = smartTurnEarlyEnd,
+                enabled = true,
+                modifier = Modifier.testTag("live-conversation-smart-turn-early-end"),
+                onCheckedChange = { checked -> scope.launch { comparison.setSmartTurnEarlyEnd(checked) } },
             )
             SettingsToggleRowItem(
                 headline = "話し終わりの判定を比較（試験）",

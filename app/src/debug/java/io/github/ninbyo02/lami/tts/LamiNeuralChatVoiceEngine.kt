@@ -87,7 +87,7 @@ internal class LamiNeuralChatVoiceEngine(
             deferPcm = request.mode == LamiQwenRequestMode.QUEUED_PREPARED, reportFailure = false))
         val earlyPrefix = streamingEnabled && preferEarlyStart && request.startsBurst
         clip.copy(preparedPlayback = !earlyPrefix &&
-            (request.mode == LamiQwenRequestMode.QUEUED_PREPARED || clip.remaining.isNotEmpty()))
+            (streamingEnabled || request.mode == LamiQwenRequestMode.QUEUED_PREPARED || clip.remaining.isNotEmpty()))
     }, remaining = { it.remaining }, prepareText = { text, _ ->
         checkNotNull(prepareUtterance(text, deferPcm = true, reportFailure = false))
             .copy(preparedPlayback = true)

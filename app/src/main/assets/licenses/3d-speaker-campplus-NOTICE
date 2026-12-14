@@ -1,0 +1,8 @@
+3D-Speaker CAM++ Chinese-English speaker embedding model
+Published by the 3D-Speaker project.
+Distributed under the Apache License, Version 2.0 (included as sherpa-onnx-LICENSE in this directory).
+
+Upstream model: https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced
+Upstream project: https://github.com/modelscope/3D-Speaker
+ONNX distribution: https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+LAMI packages the published ONNX file unchanged.

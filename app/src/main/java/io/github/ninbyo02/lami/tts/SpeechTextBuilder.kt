@@ -58,7 +58,8 @@ class SpeechTextBuilder private constructor() {
             }
 
             val readJapaneseDates = SpeechIsoDateTime.usesJapaneseReading(displayText)
-            val linkLabels = JisX0213SpeechText.normalize(readMarkdownLinkLabelsForSpeech(fencedConverted), forSynthesis = replacePlaceNames)
+            val math = readLatexForJapaneseSpeech(fencedConverted)
+            val linkLabels = JisX0213SpeechText.normalize(readMarkdownLinkLabelsForSpeech(math), forSynthesis = replacePlaceNames)
             val readings = if (replacePlaceNames) LamiContextualPronunciation.render(LamiPostalPronunciation.renderIfPrepared(linkLabels))
                 else linkLabels
             val inlineConverted = SpeechInlineCode.render(readings, final = true, preserveIsoDates = readJapaneseDates,

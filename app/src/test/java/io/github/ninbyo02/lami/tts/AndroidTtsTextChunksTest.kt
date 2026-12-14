@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AndroidTtsTextChunksTest {
+    @Test fun `utterances break at sentences and keep decimals and clause punctuation intact`() {
+        val speech = "値は3.14です。 はい、確認します！？ 次は「完了しました。」"
+        assertEquals(listOf("値は3.14です。", "はい、確認します！？", "次は「完了しました。」"), splitAndroidTtsSentences(speech))
+    }
+
     @Test fun `input at the API limit stays in one request and longer input retains every character`() {
         assertEquals(listOf("あ".repeat(4000)), splitAndroidTtsText("あ".repeat(4000), 4000))
         val input = "あ".repeat(8001)

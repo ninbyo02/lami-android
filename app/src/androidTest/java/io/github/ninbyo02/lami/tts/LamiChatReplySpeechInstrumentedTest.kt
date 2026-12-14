@@ -195,8 +195,9 @@ class LamiChatReplySpeechInstrumentedTest {
     }
 
     @Test
-    fun realQwenCpuStartsBeforeReplyFinishesAndPlaysContinuationOnOneTrack() = runBlocking {
-        compareRealChatReply(QWEN_LAMI_VOICE_MODEL_ID, "chatQwenCpuStream", "chat_qwen_cpu_stream", 240_000)
+    fun realQwenCpuBuffersTheReplyAndDrainsOneTrackWithoutUnderruns() = runBlocking {
+        compareRealChatReply(QWEN_LAMI_VOICE_MODEL_ID, "chatQwenCpuStream", "chat_qwen_cpu_stream", 240_000,
+            waitForCompleteReply = true)
     }
 
     @Test
@@ -206,7 +207,8 @@ class LamiChatReplySpeechInstrumentedTest {
         compareRealChatReply(QWEN_LAMI_GPU_VOICE_MODEL_ID, "chatQwenGpuStream", "chat_qwen_gpu_stream", 240_000)
     }
 
-    private suspend fun compareRealChatReply(modelId: String, enableArgument: String, reportKey: String, timeoutMs: Long) {
+    private suspend fun compareRealChatReply(modelId: String, enableArgument: String, reportKey: String, timeoutMs: Long,
+        waitForCompleteReply: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("Pass -e $enableArgument true with $modelId installed",
             InstrumentationRegistry.getArguments().getString(enableArgument) == "true")
@@ -257,16 +259,23 @@ class LamiChatReplySpeechInstrumentedTest {
                 engine.prepareForReply()
                 val speechRequestedAt = SystemClock.elapsedRealtime()
                 engine.appendReplySpeech(messageId = 1, text = FIRST)
-                val playedAt = playback.await().await()
-                val pcmAt = firstPcmAt.await()
-                assertTrue("The selected voice must generate PCM before playback", pcmAt in speechRequestedAt..playedAt)
-                assertTrue("The reply must still be playing before its continuation arrives", engine.isSpeaking.value)
-                assertFalse("The track drained while the reply was still open", drained.isCompleted)
+                if (!waitForCompleteReply) {
+                    playback.await().await()
+                    assertTrue("The reply must still be playing before its continuation arrives", engine.isSpeaking.value)
+                    assertFalse("The track drained while the reply was still open", drained.isCompleted)
+                }
 
                 engine.appendReplySpeech(messageId = 1, text = CONTINUATION)
                 val finishedAt = SystemClock.elapsedRealtime()
                 engine.finishReplySpeech()
+                val playedAt = playback.await().await()
+                val pcmAt = firstPcmAt.await()
+                assertTrue("The selected voice must generate PCM before playback", pcmAt in speechRequestedAt..playedAt)
                 val underruns = drained.await()
+                if (waitForCompleteReply) {
+                    assertTrue("The entire reply must be available before playback", finishedAt <= pcmAt)
+                    assertEquals("AudioTrack must play the complete reply without starving", 0, underruns)
+                }
                 engine.isSpeaking.first { !it }
                 assertEquals("Both portions must use one AudioTrack", 1, tracks.get())
                 val playedPcm = captured.toList()

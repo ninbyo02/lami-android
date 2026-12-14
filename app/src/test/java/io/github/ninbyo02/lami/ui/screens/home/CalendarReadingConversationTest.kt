@@ -5,9 +5,11 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -127,5 +129,62 @@ class CalendarReadingConversationTest {
         gate.complete(Unit)
         advanceUntilIdle()
         assertTrue(spoken.isEmpty())
+    }
+
+    @Test fun aDeferredReadKeepsItsReplyAndHistoryUntilItIsClaimedOnce() = runTest {
+        val agenda = CalendarAgenda(intent.request, 1, emptyList())
+        val reads = CompletableDeferred<CalendarAgenda>()
+        val history = mutableListOf<CalendarAgenda>()
+        val controller = CalendarReadingConversation(this, GoogleCalendarReader { reads.await() },
+            CalendarMessagePorts(
+                user = { _, _, _ -> },
+                assistant = { _, _ -> error("The live caller owns delivery") },
+                recordReadHistory = { _, _, result -> history += result },
+            ), { true })
+        assertTrue(controller.submit(7, "19日の予定を教えて", intent, deferReply = true))
+        val request = checkNotNull(controller.pending)
+        runCurrent()
+        assertEquals(CalendarReadingStage.READING, controller.pending?.stage)
+        assertNull(controller.takeReadyReply(request.id))
+
+        reads.complete(agenda)
+        runCurrent()
+        assertEquals(CalendarReadingStage.READY, controller.pending?.stage)
+        assertTrue(history.isEmpty())
+        assertNull(controller.takeReadyReply("different-request"))
+        val result = checkNotNull(controller.takeReadyReply(request.id))
+        assertTrue(result.text.contains("予定は見つかりませんでした"))
+        assertTrue(result.speech.contains("予定は見つかりませんでした"))
+        assertNull(controller.takeReadyReply(request.id))
+        advanceUntilIdle()
+        assertEquals(listOf(agenda), history)
+        assertFalse(controller.active)
+    }
+
+    @Test fun cancelDropsAProviderResultAndQueuedReplyWithoutAffectingANewerRequest() = runTest {
+        val first = CompletableDeferred<Unit>()
+        var reads = 0
+        val controller = CalendarReadingConversation(this, GoogleCalendarReader {
+            if (++reads == 1) withContext(NonCancellable) { first.await() }
+            CalendarAgenda(it, 1, emptyList())
+        }, CalendarMessagePorts(user = { _, _, _ -> }, assistant = { _, _ -> error("Unexpected reply") },
+            recordReadHistory = { _, _, _ -> error("A cancelled result must never be saved") }), { true })
+        assertTrue(controller.submit(7, "最初の予定を教えて", intent, deferReply = true))
+        val oldId = checkNotNull(controller.pending).id
+        runCurrent()
+        assertTrue(controller.cancel(oldId))
+        assertTrue(controller.submit(7, "別の予定を教えて", intent, deferReply = true))
+        val newId = checkNotNull(controller.pending).id
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertNull(controller.takeReadyReply(oldId))
+        assertFalse(controller.cancel(oldId))
+        assertEquals(newId, controller.pending?.id)
+        assertEquals(CalendarReadingStage.READY, controller.pending?.stage)
+        assertTrue(controller.cancel(newId))
+        assertNull(controller.takeReadyReply(newId))
+        advanceUntilIdle()
+        assertFalse(controller.active)
     }
 }

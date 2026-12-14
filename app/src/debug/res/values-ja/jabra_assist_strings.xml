@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="jabra_assist_service_name">LAMI Jabra アシスト</string>
+    <string name="jabra_assist_service_description">LAMI が既定のアシスタントに設定され、メディアを再生していないとき、Jabra Evolve2 40 SE の音量を下げるボタンを長押しすると LAMI が起動します。短く押すと音量を調整できます。再生中に長押しすると前のトラックに戻ります。画面の内容は読み取りません。</string>
+</resources>

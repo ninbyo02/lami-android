@@ -6,13 +6,16 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,11 +24,23 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import io.github.ninbyo02.lami.geniex.ComputeTarget
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.geniex.GenieXReply
+import io.github.ninbyo02.lami.geniex.GenieXRoute
+import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.tts.LiveConversationSpeech
+import io.github.ninbyo02.lami.tts.LiveVoiceMouth
+import io.github.ninbyo02.lami.tts.LiveVoiceOutput
+import io.github.ninbyo02.lami.tts.LiveVoicePlayback
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import io.github.ninbyo02.lami.ui.screens.settings.LiveReplyPreparationPreference
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,6 +98,83 @@ class LiveConversationTurnTakingInstrumentedTest {
                 next != null
             }
             return checkNotNull(next)
+        }
+    }
+
+    @Test fun theListeningLoopHandsOffOnlyTheConfirmedPreparedReply() {
+        val recognition = ScriptedRecognition()
+        val preference = LiveReplyPreparationPreference(compose.activity.applicationContext)
+        val before = runBlocking { preference.enabled.first() }
+        val route = GenieXRoute(GenieXModel("test.gguf", "/test.gguf", canRequestNpu = true), ComputeTarget.NPU)
+        val kyoto = "京都の名物は何ですか"
+        val nara = "奈良の名物は何ですか"
+        val camera = LiveConversationCamera()
+        fun turns(text: String) = listOf(GenieXTurn("user", text))
+        var enabled by mutableStateOf(true)
+        var answer by mutableStateOf<String?>(null)
+        val started = mutableListOf<String>()
+        val questions = mutableListOf<String>()
+        val preparedTokens = mutableListOf<String>()
+
+        runBlocking { preference.setEnabled(true) }
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            MaterialTheme {
+                ChatLiveConversationControls(ChatLiveConversationConfig(
+                    enabled, false, LiveConversationMicPreference.AUTO,
+                    camera = camera, answer = answer,
+                    onQuestion = { _, question, request ->
+                        questions.add(question)
+                        answer = "受付済み"
+                        request.preparedReply?.let { reply ->
+                            scope.launch {
+                                reply.consume(route, turns(question), {}, preparedTokens::add)
+                            }
+                        }
+                        true
+                    },
+                    prepareReply = { question ->
+                        started.add(question)
+                        PreparedLiveReply(scope, route, turns(question), SystemClock::elapsedRealtime) { emit ->
+                            emit(question)
+                            GenieXReply(question, null, ComputeTarget.NPU)
+                        }
+                    },
+                ), cameraReady = false, framesAt = { _, _ -> emptyList() }, recognition = recognition)
+            }
+        }
+        fun Capture.startQuestion(question: String) {
+            begin(true)
+            runBlocking { callbacks.audioFeedback.onSpeechActivity(LiveSpeechActivity(speaking = true)) }
+            callbacks.onPartialTranscript(question)
+            runBlocking { callbacks.audioFeedback.onSpeechActivity(LiveSpeechActivity(speaking = false)) }
+        }
+        try {
+            val first = recognition.next()
+            compose.runOnIdle { first.startQuestion(kyoto) }
+            compose.waitUntil(5_000) { started.size == 1 }
+            compose.runOnIdle {
+                assertTrue(questions.isEmpty())
+                assertTrue(preparedTokens.isEmpty())
+                first.finish("$kyoto？")
+            }
+            compose.waitUntil(5_000) { preparedTokens.size == 1 }
+
+            val second = recognition.next()
+            compose.runOnIdle { second.startQuestion(kyoto) }
+            compose.waitUntil(5_000) { started.size == 2 }
+            compose.runOnIdle {
+                runBlocking { second.callbacks.audioFeedback.onSpeechActivity(LiveSpeechActivity(speaking = true)) }
+                second.finish("$nara？")
+            }
+            compose.waitUntil(5_000) { questions.size == 2 }
+            compose.runOnIdle {
+                assertEquals(listOf("$kyoto?", "$nara?"), questions)
+                assertEquals(listOf(kyoto), preparedTokens)
+            }
+        } finally {
+            compose.runOnIdle { enabled = false }
+            runBlocking { preference.setEnabled(before) }
         }
     }
 
@@ -174,6 +266,135 @@ class LiveConversationTurnTakingInstrumentedTest {
             recognition.next()
             compose.runOnIdle { assertEquals(1, stops); assertEquals(1, questions.size) }
         } finally { compose.runOnIdle { enabled = false } }
+    }
+
+    @Test fun anOrdinaryQuestionYieldsPlaybackBeforeSendingOnlyItsFinalText() {
+        val preferences = SettingsPreferences(compose.activity.applicationContext)
+        val addressed = runBlocking { preferences.liveConversationRequireAddressFlow.first() }
+        val recognition = ScriptedRecognition()
+        val camera = LiveConversationCamera()
+        val playback = LiveVoicePlayback()
+        val voice = object : LiveConversationSpeech {
+            override val isSpeaking = MutableStateFlow(true)
+            override val offlineVoiceAvailable = MutableStateFlow<Boolean?>(true)
+            override val playbackState = playback.state
+            override fun speak(text: String) = Unit
+            override fun stop() { playback.clear(); isSpeaking.value = false }
+            override fun shutdown() = stop()
+        }
+        var enabled by mutableStateOf(true)
+        var stops = 0
+        val questions = mutableListOf<String>()
+        val interruptedReadings = mutableListOf<Boolean>()
+        fun Capture.beginWithActivity() {
+            begin(true)
+            runBlocking { callbacks.audioFeedback.onSpeechActivity(LiveSpeechActivity(speaking = true)) }
+        }
+
+        runBlocking { preferences.setLiveConversationRequireAddress(false) }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    val busy by voice.isSpeaking.collectAsState()
+                    ChatLiveConversationControls(ChatLiveConversationConfig(
+                        enabled, busy = busy, microphone = LiveConversationMicPreference.AUTO,
+                        onQuestion = { _, text, request ->
+                            questions += text
+                            interruptedReadings += request.interruptedReading
+                            true
+                        },
+                        backchannelVoice = voice, answer = "京都なら嵐山がおすすめです。", camera = camera,
+                        onInterrupt = { stops++; voice.stop(); true },
+                    ), cameraReady = false, framesAt = { _, _ -> emptyList() }, recognition = recognition)
+                }
+            }
+            val duringCue = recognition.next()
+            compose.runOnIdle {
+                playback.begin(LiveVoiceOutput.CUE)?.present(LiveVoiceMouth.SMALL)
+                duringCue.beginWithActivity()
+                duringCue.callbacks.onPartialTranscript("具体例を一つ教えて")
+            }
+            compose.mainClock.advanceTimeBy(LIVE_INTERIM_QUESTION_STABILITY_MS + 100)
+            compose.runOnIdle {
+                assertEquals(0, stops)
+                playback.begin(LiveVoiceOutput.PCM_REPLY)?.present(LiveVoiceMouth.OPEN)
+                duringCue.finish("うん。")
+            }
+            val duringReply = recognition.next()
+            compose.runOnIdle {
+                assertEquals(0, stops)
+                assertTrue(questions.isEmpty())
+                duringReply.beginWithActivity()
+                duringReply.callbacks.onPartialTranscript("具体例を一つ教えて")
+            }
+            compose.waitUntil(5_000) { stops == 1 }
+            val finalText = "具体例を二つ教えてください。"
+            compose.runOnIdle {
+                assertTrue(questions.isEmpty())
+                assertFalse(voice.isSpeaking.value)
+                duringReply.finish(finalText)
+            }
+            compose.waitUntil(5_000) { questions.isNotEmpty() }
+            compose.runOnIdle {
+                assertEquals(listOf(finalText), questions)
+                assertEquals(listOf(true), interruptedReadings)
+                assertEquals(1, stops)
+            }
+        } finally {
+            compose.runOnIdle { enabled = false }
+            runBlocking { preferences.setLiveConversationRequireAddress(addressed) }
+        }
+    }
+
+    @Test fun aCallAfterABroadcastSegmentStillReachesTheLiveConversation() {
+        val preferences = SettingsPreferences(compose.activity.applicationContext)
+        val previous = runBlocking { preferences.liveConversationRequireAddressFlow.first() }
+        val recognition = ScriptedRecognition()
+        val camera = LiveConversationCamera()
+        var enabled by mutableStateOf(true)
+        var answer by mutableStateOf<String?>(null)
+        val questions = mutableListOf<Pair<String, LiveSpeechAddress>>()
+        runBlocking { preferences.setLiveConversationRequireAddress(true) }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    ChatLiveConversationControls(ChatLiveConversationConfig(
+                        enabled, busy = false, microphone = LiveConversationMicPreference.AUTO,
+                        answer = answer, camera = camera,
+                        onQuestion = { _, text, request ->
+                            questions += text to request.address
+                            answer = "はい、聞こえています。"
+                            true
+                        },
+                    ), cameraReady = false, framesAt = { _, _ -> emptyList() }, recognition = recognition,
+                        retainIntentRuntime = { null })
+                }
+            }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("「ラミィ」と呼びかけて", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            val broadcast = recognition.next()
+            compose.runOnIdle {
+                broadcast.begin(true)
+                broadcast.finish("今夜の番組をお伝えします。")
+            }
+
+            val mixed = recognition.next()
+            compose.runOnIdle {
+                assertTrue(questions.isEmpty())
+                mixed.begin(true)
+                val transcript = ChatLiveSpeechTranscript(preferAddressedSpeech = true)
+                transcript.commit(listOf("続いてニュースです。"))?.let(mixed.callbacks.onPartialTranscript)
+                transcript.update(listOf("ラミィ、聞こえますか"))?.let(mixed.callbacks.onPartialTranscript)
+                assertTrue(questions.isEmpty())
+                mixed.finish(checkNotNull(transcript.finish(listOf("続いてニュースです。ラミィ、聞こえていますか？"))))
+            }
+            compose.waitUntil(5_000) { questions.isNotEmpty() }
+            compose.runOnIdle { assertEquals(listOf("聞こえていますか?" to LiveSpeechAddress.EXPLICIT), questions) }
+        } finally {
+            compose.runOnIdle { enabled = false }
+            runBlocking { preferences.setLiveConversationRequireAddress(previous) }
+        }
     }
 
     @Test fun aBriefAcknowledgmentAndPlaybackEchoKeepTheAnswerUntilAnExplicitStop() {
@@ -394,16 +615,17 @@ class LiveConversationTurnTakingInstrumentedTest {
                 val refinements = listOf("もう少し短く", "じゃあ理由は？", "さっきの説明をもう一度")
                 refinements.forEach(::hear)
                 val conversational = compose.runOnIdle { accepted.drop(beforeRefinements.size) }
-                assertEquals(if (requireAddress && !followUp) 0 else refinements.size, conversational.size)
-                assertTrue(conversational.all { it.address == if (followUp) LiveSpeechAddress.FOLLOW_UP else LiveSpeechAddress.NONE })
+                assertEquals(if (requireAddress) 0 else refinements.size, conversational.size)
+                assertTrue(conversational.all { it.address == LiveSpeechAddress.NONE })
 
                 if (followUp) {
+                    compose.onNodeWithText("声を確認できませんでした。", substring = true).assertExists()
                     hear("カメラをオンにして")
                     compose.runOnIdle { assertFalse(camera.enabled); assertEquals(0, cameraChanges) }
                     hear("ラミィ、カメラをオンにして")
                     compose.runOnIdle { assertTrue(camera.enabled); assertEquals(1, cameraChanges) }
                     hear("もう少し短く")
-                    compose.runOnIdle { assertEquals(beforeRefinements.size + refinements.size, accepted.size) }
+                    compose.runOnIdle { assertEquals(beforeRefinements.size, accepted.size) }
                     hear("ラミィ、朝の支度の工夫を教えて")
                     hear("ラミィ、待って")
                     compose.runOnIdle { assertEquals(1, stops); assertFalse(speaking) }

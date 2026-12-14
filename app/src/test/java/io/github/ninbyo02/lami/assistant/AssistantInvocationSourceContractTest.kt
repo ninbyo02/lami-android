@@ -30,7 +30,10 @@ class AssistantInvocationSourceContractTest {
         val body = capture().substringAfter("val owned = IntegratedAssistantRequests.claim")
         assertTrue(body.indexOf("latestPrepareCapture()") < body.indexOf("captureOnce(context"))
         assertTrue(capture().indexOf("if (busy)") < capture().indexOf("val owned = IntegratedAssistantRequests.claim"))
-        assertTrue(source.contains("attachSheetOpen || expandDialogOpen || hasComposerMedia"))
+        val busy = source.substringAfter("val assistantExternalBusy =").substringBefore("val assistantComposer =")
+        for (state in listOf("attachSheetOpen", "driveLiteVerificationOpen", "expandDialogOpen", "hasComposerMedia")) {
+            assertTrue("$state should block assistant capture", busy.contains(state))
+        }
     }
     @Test fun ordinaryLauncherCannotStartRecognitionAndExplicitAutoSendDecisionIsPreserved() {
         val body = main().substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")

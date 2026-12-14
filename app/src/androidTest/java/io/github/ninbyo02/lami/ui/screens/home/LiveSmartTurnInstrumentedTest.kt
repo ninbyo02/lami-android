@@ -13,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -39,6 +40,16 @@ class LiveSmartTurnInstrumentedTest {
             // Quantized CPU kernels can vary by architecture and runtime version.
             val continuedProbability = model.predict(pcm.array())
             assertTrue("Unexpected probability for continuation: $continuedProbability", continuedProbability in 0.05f..0.25f)
+            val endpoint = LiveConversationEndpointTracker().apply {
+                onSpeechActivity(true, 100L)
+                onTranscript("駅の近くがいい", 800L)
+                onSpeechActivity(false, 1_000L)
+            }
+            assertEquals(0L, endpoint.remainingSmartTurnWaitMs(1_650L, LiveTurnPrediction(probability, 1_100L)))
+            assertEquals(850L, endpoint.remainingSmartTurnWaitMs(1_650L, LiveTurnPrediction(continuedProbability, 1_100L)))
+            endpoint.onTranscript("これはどういう意味ですか？", 1_100)
+            assertEquals(1_500L, endpoint.smartTurnEarlyEndAtMs(LiveTurnPrediction(probability, 1_100L)))
+            assertNull(endpoint.smartTurnEarlyEndAtMs(LiveTurnPrediction(continuedProbability, 1_100L)))
             instrumentation.sendStatus(2, Bundle().apply {
                 putLong("smartTurnOpenMs", openMs)
                 putLong("smartTurnScoreMs", scoreMs)

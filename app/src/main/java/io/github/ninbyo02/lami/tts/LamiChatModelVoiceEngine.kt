@@ -123,7 +123,8 @@ internal class LamiChatModelVoiceEngine(
                 if (speech.isNotBlank()) {
                     playRequest(
                         text, speech, phrases,
-                        bufferCompleteReply = replyMessageId != null && modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID,
+                        bufferCompleteReply = modelId == QWEN_LAMI_VOICE_MODEL_ID ||
+                            (replyMessageId != null && modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID),
                         trackStreamingPresentation = replyMessageId != null &&
                             modelId.usesShortChatPhrases(),
                         onAudioStarted = { report(true) },
@@ -142,14 +143,25 @@ internal class LamiChatModelVoiceEngine(
         speakStream(phrases, replyMessageId = messageId, onPresentationReady = onPresentationReady)
     }
 
-    fun speakLive(text: String, trace: LiveConversationTtsTrace?, sentenceProgress: LivePcmSentencePauses? = null) = onMain {
+    fun speakLive(text: String, trace: LiveConversationTtsTrace?, sentenceProgress: LivePcmSentencePauses? = null) =
+        speakLive(text, trace, sentenceProgress, onLocalPlaybackComplete = {})
+
+    fun speakLive(
+        text: String,
+        trace: LiveConversationTtsTrace?,
+        sentenceProgress: LivePcmSentencePauses?,
+        onLocalPlaybackComplete: suspend () -> Unit,
+    ) = onMain {
         if (closed) {
             trace?.finish("closed")
             return@onMain
         }
         startPlayback(trace = trace, sentenceProgress = sentenceProgress) {
             val speech = speechText(text)
-            if (speech.isNotBlank()) playRequest(text, speech)
+            if (speech.isNotBlank() && playRequest(text, speech)) {
+                currentCoroutineContext().ensureActive()
+                onLocalPlaybackComplete()
+            }
         }
     }
 
@@ -288,13 +300,13 @@ internal class LamiChatModelVoiceEngine(
         text: String,
         speech: String,
         following: ReceiveChannel<String>? = null,
-        bufferCompleteReply: Boolean = false,
+        bufferCompleteReply: Boolean = modelId == QWEN_LAMI_VOICE_MODEL_ID,
         trackStreamingPresentation: Boolean = false,
         onAudioStarted: () -> Unit = {},
-    ) {
+    ): Boolean {
         val priority = SpeechQualityRuntime.prioritize()
         val capture = captureFactory(appContext, modelId)
-        try {
+        return try {
             withContext(capture ?: EmptyCoroutineContext) {
                 playRequestCore(text, speech, following, bufferCompleteReply, trackStreamingPresentation, onAudioStarted)
             }
@@ -312,7 +324,7 @@ internal class LamiChatModelVoiceEngine(
         bufferCompleteReply: Boolean = false,
         trackStreamingPresentation: Boolean = false,
         onAudioStarted: () -> Unit = {},
-    ) {
+    ): Boolean {
         cancelIdleRelease()
         val playbackContext = currentCoroutineContext()
         val trace = playbackContext[LiveConversationTtsTrace]
@@ -364,6 +376,14 @@ internal class LamiChatModelVoiceEngine(
                             }
                             if (resuming && (phrase.isBlank() || ChatReplyPacing.isComma(phrase))) continue
                             resuming = false
+                            if (sentencePauses?.needsSentenceOpening == true && phrase.isNotBlank() &&
+                                !ChatReplyPacing.isComma(phrase)
+                            ) {
+                                // A comma can split the opening into several synthesis phrases.
+                                val end = sentenceEnds?.firstOrNull { it >= index } ?: phrases.lastIndex
+                                val opening = phrases.subList(index, minOf(end + 1, index + 4)).joinToString("")
+                                sentencePauses.prepareSentenceOpening(opening)
+                            }
                             synthesize(phrase)
                             // Supertonic emits this phrase's PCM before returning to the producer.
                             if (endsSentence) sentencePauses?.endSentence()
@@ -396,7 +416,7 @@ internal class LamiChatModelVoiceEngine(
             SpeechQualityCapture.current()?.markComplete()
             traceLocalSpeech("complete", speech)
             trace?.finish("local_complete")
-            return
+            return audioStarted.isCompleted && !audioStarted.isCancelled
         }
         onLocalVoiceAvailable(false)
         closeSession()
@@ -425,6 +445,7 @@ internal class LamiChatModelVoiceEngine(
                 if (!currentCoroutineContext().isActive) engine.stop()
             }
         }
+        return false
     }
 
     private fun traceLocalSpeech(result: String, speech: String) {
@@ -468,7 +489,8 @@ internal class LamiChatModelVoiceEngine(
                     parts += samples.copyOf()
                 }
             }
-            ChatReplyPcm.prepare(parts)
+            check(parts.isNotEmpty()) { "Voice model returned no audio" }
+            if (modelId == QWEN_LAMI_VOICE_MODEL_ID) ChatReplyPcm.recorded(parts) else ChatReplyPcm.prepare(parts)
         }
         val chunks = Channel<FloatArray>(capacity = LIVE_PCM_BUFFER_BLOCKS)
         val feeder = launch(Dispatchers.Default) {

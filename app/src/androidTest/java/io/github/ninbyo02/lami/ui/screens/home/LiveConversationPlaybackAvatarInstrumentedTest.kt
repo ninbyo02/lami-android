@@ -135,7 +135,9 @@ class LiveConversationPlaybackAvatarInstrumentedTest {
             }
             MaterialTheme {
                 LiveConversationListeningAvatar(0, null, phase, playback = playback, output = output,
-                    preparingVoice = speaking && output == null, modifier = Modifier.drawWithContent {
+                    preparingVoice = speaking && output == null,
+                    syncSupertonicMouth = !playingCue && voice.usesSupertonicMouthSync,
+                    modifier = Modifier.drawWithContent {
                         drawContent()
                         drawProbe.drew(snapshot.value, output)
                     })

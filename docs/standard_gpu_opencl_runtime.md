@@ -1,6 +1,22 @@
 # Standard GPU OpenCL runtime
 
-The StandardDebug device build uses the combined OpenCL + NPU runtime pinned in `config/standard_gpu_npu_runtime.json`. Every retained NPU/LiteRT component must match before the OpenCL provider is staged. No native binaries are tracked in Git.
+## QAIRT 2.50.40
+
+Standard Debug と NPU 有効の Standard Release は、公式 QAIRT `2.50.40.260831` の
+QNN ライブラリと、同じ SDK で再ビルドした LiteRT-LM 0.11.0 を使います。
+次のコマンドが出力する `native` ディレクトリを APK ビルドに渡します。
+
+```bash
+bash scripts/rebuild_qairt250_standard_native_stack.sh /path/to/qairt250-build
+./gradlew -Plami.standardQairtNativeDir=/path/to/qairt250-build/sources.XXXXXXXX/native :app:assembleStandardDebug
+```
+
+Gradle は同梱ライブラリのハッシュと QNN の構成を APK で照合します。
+`QAIRT_SDK_ROOT` または `lami.standardQairtSdkDir` で SDK の場所を指定できます。
+
+## Previous QAIRT 2.44 build
+
+The previous StandardDebug device build used the combined OpenCL and NPU runtime pinned in `config/standard_gpu_npu_runtime.json`. These commands describe that source revision.
 
 Stage the already validated 13-library NPU inputs in `app/src/customBuildExperimentDebug/jniLibs/arm64-v8a`, then run:
 
@@ -17,4 +33,4 @@ Gradle validates the complete input set, excludes competing arm64 ClGl/Gpu provi
 
 Runtime changes require updating the manifest only after coherent GPU/NPU qualification. Do not replace individual hashes to make a failing validation pass.
 
-Device qualification and remaining limits: [normal GPU recovery](reviews/2026-09-12-standard-gpu-recovery.md). The verified routing applies only to arm64 processes.
+The device review records the validated arm64 routing. [Normal GPU recovery](reviews/2026-09-12-standard-gpu-recovery.md)

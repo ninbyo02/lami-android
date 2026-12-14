@@ -156,21 +156,28 @@ internal fun Modifier.previewHeaderNudge(): Modifier {
     return this.offset(x = PreviewHeaderNudgeDp + PreviewHeaderRightExtraNudgeDp)
 }
 
-internal enum class AnimationType(val internalKey: String, val displayLabel: String) {
-    READY("Ready", "Ready"),
-    TALKING("Talking", "Speaking"),
-    IDLE("Idle", "Idle"),
-    THINKING("Thinking", "Thinking"),
-    TALK_SHORT("TalkShort", "TalkShort"),
-    TALK_LONG("TalkLong", "TalkLong"),
-    TALK_CALM("TalkCalm", "TalkCalm"),
-    ERROR_LIGHT("ErrorLight", "ErrorLight"),
-    ERROR_HEAVY("ErrorHeavy", "ErrorHeavy"),
-    OFFLINE_LOOP("OfflineLoop", "OfflineLoop");
+internal enum class AnimationType(
+    val internalKey: String,
+    val displayLabel: String,
+    val spriteState: SpriteState,
+    val selectedKey: String = internalKey,
+) {
+    READY("Ready", "Ready", SpriteState.READY),
+    LISTENING("Listening", "Listening", SpriteState.LISTENING),
+    TALKING("Talking", "Speaking", SpriteState.SPEAKING, selectedKey = "TalkDefault"),
+    IDLE("Idle", "Idle", SpriteState.IDLE),
+    THINKING("Thinking", "Thinking", SpriteState.THINKING),
+    TALK_SHORT("TalkShort", "TalkShort", SpriteState.TALK_SHORT),
+    TALK_LONG("TalkLong", "TalkLong", SpriteState.TALK_LONG),
+    TALK_CALM("TalkCalm", "TalkCalm", SpriteState.TALK_CALM),
+    ERROR_LIGHT("ErrorLight", "ErrorLight", SpriteState.ERROR),
+    ERROR_HEAVY("ErrorHeavy", "ErrorHeavy", SpriteState.ERROR),
+    OFFLINE_LOOP("OfflineLoop", "OfflineLoop", SpriteState.OFFLINE);
 
     companion object {
         val options = listOf(
             READY,
+            LISTENING,
             TALKING,
             IDLE,
             THINKING,
@@ -325,6 +332,9 @@ fun SpriteSettingsScreen(navController: NavController) {
     val readyPerStateJson by settingsPreferences
         .spriteAnimationJsonFlow(SpriteState.READY)
         .collectAsState(initial = null)
+    val listeningPerStateJson by remember(settingsPreferences) {
+        settingsPreferences.spriteAnimationJsonFlow(SpriteState.LISTENING)
+    }.collectAsState(initial = null)
     val speakingPerStateJson by settingsPreferences
         .spriteAnimationJsonFlow(SpriteState.SPEAKING)
         .collectAsState(initial = null)
@@ -508,6 +518,7 @@ fun SpriteSettingsScreen(navController: NavController) {
     val hasReadyPerStateJson = readyPerStateJson?.isNotBlank() == true ||
         lastAppliedReadyPerStateJson?.isNotBlank() == true
     var didApplySpeakingPerState by rememberSaveable { mutableStateOf(false) }
+    var didApplyListeningPerState by remember { mutableStateOf(false) }
     var didApplyTalkShortPerState by rememberSaveable { mutableStateOf(false) }
     var didApplyTalkLongPerState by rememberSaveable { mutableStateOf(false) }
     var didApplyTalkCalmPerState by rememberSaveable { mutableStateOf(false) }
@@ -1085,6 +1096,18 @@ fun SpriteSettingsScreen(navController: NavController) {
                     "insertionEnabled=${config.insertion.enabled} insertionIntervalMs=${config.insertion.intervalMs}"
             )
         }
+    }
+
+    LaunchedEffect(listeningPerStateJson) {
+        if (didApplyListeningPerState) return@LaunchedEffect
+        val json = listeningPerStateJson ?: return@LaunchedEffect
+        val config = settingsPreferences.parseAndValidatePerStateAnimationJson(json, SpriteState.LISTENING)
+            .getOrNull() ?: return@LaunchedEffect
+        extraAnimationStates[AnimationType.LISTENING] = AnimationDefaults(
+            base = ReadyAnimationSettings(config.baseFrames, config.baseIntervalMs),
+            insertion = config.insertion.toAnimationSettings(),
+        ).toInputState()
+        didApplyListeningPerState = true
     }
 
     LaunchedEffect(talkCalmPerStateJson) {
@@ -2463,38 +2486,14 @@ fun SpriteSettingsScreen(navController: NavController) {
         validatedInsertion: InsertionAnimationSettings?,
         restoreDirtyFlagsOnFailure: (() -> Unit)? = null,
     ) {
+        val animation = selectedAnimation
         coroutineScope.launch {
             var perStateSaved: SpriteState? = null
             var perStateKey: String? = null
             var readyPerStateJsonSnapshot: String? = null
             runCatching {
-                val targetState = when (selectedAnimation) {
-                    AnimationType.READY -> SpriteState.READY
-                    AnimationType.TALKING -> SpriteState.SPEAKING
-                    AnimationType.TALK_SHORT -> SpriteState.TALK_SHORT
-                    AnimationType.TALK_LONG -> SpriteState.TALK_LONG
-                    AnimationType.TALK_CALM -> SpriteState.TALK_CALM
-                    AnimationType.IDLE -> SpriteState.IDLE
-                    AnimationType.THINKING -> SpriteState.THINKING
-                    AnimationType.OFFLINE_LOOP -> SpriteState.OFFLINE
-                    AnimationType.ERROR_LIGHT,
-                    AnimationType.ERROR_HEAVY -> SpriteState.ERROR
-                }
-                val animationKeyForState = when (targetState) {
-                    SpriteState.READY -> "Ready"
-                    SpriteState.SPEAKING -> "TalkDefault"
-                    SpriteState.TALK_SHORT -> "TalkShort"
-                    SpriteState.TALK_LONG -> "TalkLong"
-                    SpriteState.TALK_CALM -> "TalkCalm"
-                    SpriteState.IDLE -> "Idle"
-                    SpriteState.THINKING -> "Thinking"
-                    SpriteState.OFFLINE -> "OfflineLoop"
-                    SpriteState.ERROR -> when (selectedAnimation) {
-                        AnimationType.ERROR_LIGHT -> "ErrorLight"
-                        AnimationType.ERROR_HEAVY -> "ErrorHeavy"
-                        else -> "ErrorLight"
-                    }
-                }
+                val targetState = animation.spriteState
+                val animationKeyForState = animation.selectedKey
                 val insertionEnabled = validatedInsertion?.enabled == true
                 val defaultInsertionIntervalMs = when (targetState) {
                     SpriteState.READY -> InsertionAnimationSettings.READY_DEFAULT.intervalMs ?: 0
@@ -2502,8 +2501,9 @@ fun SpriteSettingsScreen(navController: NavController) {
                     SpriteState.TALK_SHORT,
                     SpriteState.TALK_LONG,
                     SpriteState.TALK_CALM,
+                    SpriteState.LISTENING,
                     SpriteState.IDLE -> {
-                        val appliedInsertion = resolveInputState(selectedAnimation).appliedInsertion
+                        val appliedInsertion = resolveInputState(animation).appliedInsertion
                         effectiveInsertionIntervalMs(
                             appliedInsertion,
                             appliedInsertion.intervalMs ?: InsertionAnimationSettings.DEFAULT.intervalMs ?: 0,
@@ -2557,8 +2557,8 @@ fun SpriteSettingsScreen(navController: NavController) {
                     )
                     Log.d(
                         "LamiSprite",
-                        "persistPerStateAnimationJson detail: type=${selectedAnimation.name} " +
-                            "internalKey=${selectedAnimation.internalKey} " +
+                        "persistPerStateAnimationJson detail: type=${animation.name} " +
+                            "internalKey=${animation.internalKey} " +
                             "baseFrames=${validatedBase.frames()} baseFramesSize=${validatedBase.frames().size} " +
                             "baseIntervalMs=${validatedBase.intervalMs} " +
                             "insertionEnabled=${validatedInsertion?.enabled ?: false} " +
@@ -2812,21 +2812,10 @@ fun SpriteSettingsScreen(navController: NavController) {
     }
 
     fun copyPerStateJsonFromDataStoreOrFallback() {
+        val animation = selectedAnimation
         coroutineScope.launch {
             runCatching {
-                val targetState = when (selectedAnimation) {
-                    AnimationType.READY -> SpriteState.READY
-                    AnimationType.TALKING -> SpriteState.SPEAKING
-                    AnimationType.TALK_SHORT -> SpriteState.TALK_SHORT
-                    AnimationType.TALK_LONG -> SpriteState.TALK_LONG
-                    AnimationType.TALK_CALM -> SpriteState.TALK_CALM
-                    AnimationType.IDLE -> SpriteState.IDLE
-                    AnimationType.THINKING -> SpriteState.THINKING
-                    AnimationType.OFFLINE_LOOP -> SpriteState.OFFLINE
-                    AnimationType.ERROR_LIGHT,
-                    AnimationType.ERROR_HEAVY -> SpriteState.ERROR
-                }
-                val jsonFromDataStore = settingsPreferences.spriteAnimationJsonFlow(targetState).first()
+                val jsonFromDataStore = settingsPreferences.spriteAnimationJsonFlow(animation.spriteState).first()
                 val shouldFallback = jsonFromDataStore.isNullOrBlank()
                 val jsonToCopy = if (shouldFallback) {
                     val readyBase = ReadyAnimationSettings(
@@ -2856,7 +2845,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                         exclusive = appliedTalkingInsertionExclusive,
                     )
                     buildSettingsJsonAnimationOnly(
-                        animationType = selectedAnimation,
+                        animationType = animation,
                         readyBase = readyBase,
                         talkingBase = talkingBase,
                         readyInsertion = readyInsertion,
@@ -3065,18 +3054,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                     state.frameInput to state.intervalInput
                 }
             }
-            val targetState = when (selectedAnimation) {
-                AnimationType.READY -> SpriteState.READY
-                AnimationType.TALKING -> SpriteState.SPEAKING
-                AnimationType.TALK_SHORT -> SpriteState.TALK_SHORT
-                AnimationType.TALK_LONG -> SpriteState.TALK_LONG
-                AnimationType.TALK_CALM -> SpriteState.TALK_CALM
-                AnimationType.IDLE -> SpriteState.IDLE
-                AnimationType.THINKING -> SpriteState.THINKING
-                AnimationType.OFFLINE_LOOP -> SpriteState.OFFLINE
-                AnimationType.ERROR_LIGHT,
-                AnimationType.ERROR_HEAVY -> SpriteState.ERROR
-            }
+            val targetState = selectedAnimation.spriteState
             val pattern0 = validatedInsertion?.patterns?.getOrNull(0)
             val pattern1 = validatedInsertion?.patterns?.getOrNull(1)
             Log.d(
@@ -3472,61 +3450,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             selectedAnimation = updated
                                             coroutineScope.launch {
                                                 settingsPreferences.setLastSelectedAnimationType(updated.internalKey)
-                                                // 段階移行：state別JSONの保存/復元をデフォルトに統一済み
-                                                // OFFLINE は state=OFFLINE に正規化し "OfflineLoop" を保存
-                                                // ERROR_LIGHT/HEAVY は state=ERROR に正規化し "ErrorLight"/"ErrorHeavy" を保存
-                                                // 旧キー（sprite_last_selected_animation）は段階廃止済み（PR14で書き込み停止、PR15で読み取り停止）
-                                                when (updated) {
-                                                    AnimationType.IDLE -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.IDLE,
-                                                        "Idle",
-                                                    )
-
-                                                    AnimationType.READY -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.READY,
-                                                        "Ready",
-                                                    )
-
-                                                    AnimationType.TALK_SHORT,
-                                                    AnimationType.TALK_LONG,
-                                                    AnimationType.TALK_CALM ->
-                                                        settingsPreferences.setSelectedKey(
-                                                            when (updated) {
-                                                                AnimationType.TALK_SHORT -> SpriteState.TALK_SHORT
-                                                                AnimationType.TALK_LONG -> SpriteState.TALK_LONG
-                                                                else -> SpriteState.TALK_CALM
-                                                            },
-                                                            updated.internalKey,
-                                                        )
-
-                                                    // TalkDefault は enum に無いため TALKING を TalkDefault として保存
-                                                    AnimationType.TALKING -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.SPEAKING,
-                                                        "TalkDefault",
-                                                    )
-
-                                                    AnimationType.THINKING -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.THINKING,
-                                                        "Thinking",
-                                                    )
-
-                                                    AnimationType.OFFLINE_LOOP ->
-                                                        settingsPreferences.setSelectedKey(
-                                                            SpriteState.OFFLINE,
-                                                            "OfflineLoop",
-                                                        )
-
-                                                    AnimationType.ERROR_LIGHT -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.ERROR,
-                                                        "ErrorLight",
-                                                    )
-
-                                                    AnimationType.ERROR_HEAVY -> settingsPreferences.setSelectedKey(
-                                                        SpriteState.ERROR,
-                                                        "ErrorHeavy",
-                                                    )
-                                                }
-                                                // 旧キー sprite_last_selected_animation は段階廃止済み（読み書き停止）
+                                                settingsPreferences.setSelectedKey(updated.spriteState, updated.selectedKey)
                                             }
                                         }
                                     }

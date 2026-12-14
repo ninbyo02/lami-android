@@ -13,6 +13,10 @@ The MIT License text is included below.
 
 The contents of this NOTICE file are for informational purposes only and do not modify the Apache License.
 
+LAMI bundles KaTeX 0.19.1 for local math typesetting. The upstream MIT license
+and the font license are in app/src/main/assets/chat_math/katex/.
+https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1
+
 LAMI includes third-party pronunciation data. The JMnedict-derived
 app/src/main/resources/lami/tts/names/ja-jmnedict.bin.gz is distributed under
 CC BY-SA 4.0. LAMI extracted and indexed spellings, readings and name types

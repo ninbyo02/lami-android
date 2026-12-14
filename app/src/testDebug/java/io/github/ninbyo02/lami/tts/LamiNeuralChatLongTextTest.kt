@@ -110,17 +110,16 @@ class LamiNeuralChatLongTextTest {
             planText = { text, _ -> if (text == "old request") listOf("old-first", "old-tail") else listOf(text) },
             synthesizeSpeech = { text, _ -> floatArrayOf(0.1f).also { clips[it] = text } },
             playPreparedSpeech = { pcm, started, progress ->
-                spoken += checkNotNull(clips.remove(pcm))
-                lateStarted = started
-                lateProgress = progress
-                started()
-                try { awaitCancellation() } finally { withContext(NonCancellable) { cleaned.await() } }
-            },
-            streamSpeechWithProgress = { text, _, started, progress ->
+                val text = checkNotNull(clips.remove(pcm))
                 spoken += text
                 started()
-                progress(TtsStreamingProgress(TtsStreamEvent.PCM_CHUNK, 1, 10))
-                floatArrayOf(0.1f)
+                if (text == "old-first") {
+                    lateStarted = started
+                    lateProgress = progress
+                    try { awaitCancellation() } finally { withContext(NonCancellable) { cleaned.await() } }
+                } else {
+                    progress(TtsStreamingProgress(TtsStreamEvent.PCM_CHUNK, pcm.size, 10))
+                }
             })
         engine.setOnAudioStarted { starts++ }
         engine.setOnStreamingProgress(events::add)
@@ -139,7 +138,8 @@ class LamiNeuralChatLongTextTest {
         runCurrent()
         assertEquals(listOf("old-first", "new request"), spoken)
         assertEquals(2, starts)
-        assertEquals(listOf(TtsStreamEvent.PCM_CHUNK), events.map { it.event })
+        assertEquals(listOf(TtsStreamEvent.GENERATION_STARTED, TtsStreamEvent.GENERATION_COMPLETED,
+            TtsStreamEvent.PCM_CHUNK), events.map { it.event })
         assertFalse(engine.isSpeaking.value)
         engine.shutdown()
     }
@@ -224,7 +224,7 @@ class LamiNeuralChatLongTextTest {
             planText = { text, _ ->
                 withContext(NonCancellable) { ready.await(); planned = true }
                 listOf(text)
-            }, streamSpeech = { _, _, _ -> generated = true; floatArrayOf(0.1f) })
+            }, synthesizeSpeech = { _, _ -> generated = true; floatArrayOf(0.1f) })
         engine.speak(longText)
         runCurrent()
         val stopped = async { engine.stopForVoiceInput() }

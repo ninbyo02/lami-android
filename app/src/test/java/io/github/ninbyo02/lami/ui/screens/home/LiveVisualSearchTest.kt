@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
 import io.github.ninbyo02.lami.skills.web.WebSearchHit
 import io.github.ninbyo02.lami.skills.web.WebSearchPageReader
@@ -172,7 +174,10 @@ class LiveVisualSearchTest {
         val question = "今週末、横浜で子ども向けのイベントをネットで調べて"
         val (subject, conditions) = initialLiveTextSearchSubject(liveTextSearchSubject(question, false)!!)
         val seed = LiveVisualSearchSeed(question, conditions, textSubject = subject)
-        val requested = async { try { state.lookupText(owner, seed, { true }, {}) } finally { state.finish(owner) } }
+        val canPublish = mutableStateOf(false)
+        val requested = async {
+            try { state.lookupText(owner, seed, { true }, { canPublish.value }) {} } finally { state.finish(owner) }
+        }
         suspend fun next(after: Long? = null) = withTimeout(5_000) {
             while (web.pending?.id.let { it == null || it == after }) delay(10)
             checkNotNull(web.pending)
@@ -189,8 +194,98 @@ class LiveVisualSearchTest {
         assertEquals(updated.id, web.pending?.id)
         web.obtained(updated.id, WebSearchSnapshot(updated.request.query, listOf(hit)))
         web.searchViewReleased(updated.id)
+        withTimeout(5_000) { while (state.stage != LiveVisualSearchStage.ANSWERING) delay(10) }
+        assertFalse(requested.isCompleted)
+        val later = requireNotNull(state.beginContinuation())
+        assertTrue(later.accept("日曜だけで探して"))
+        later.close()
+        Snapshot.sendApplyNotifications()
+        val revised = next(updated.id)
+        assertEquals("横浜 子ども向け イベント 日曜 屋内", revised.request.query)
+        web.obtained(revised.id, WebSearchSnapshot(revised.request.query, listOf(hit)))
+        web.searchViewReleased(revised.id)
+        canPublish.value = true
+        Snapshot.sendApplyNotifications()
         val result = withTimeout(5_000) { requested.await() }
-        assertTrue(result.prompt.contains("最新の検索条件：今週末・屋内"))
+        assertTrue(result.prompt.contains("最新の検索条件：日曜・屋内"))
         assertTrue(result.evidence.finalReply("候補が見つかりました。").contains(hit.url))
+    }
+
+    @Test fun aDeferredImageSearchWaitsForTheConversationAndRevisesTheRetrievedAnswerWithoutObservingAgain() = runBlocking {
+        val web = WebSearchConversation(this, WebSearchPageReader { page, _ -> WebSearchSource(page) }, ::testWebSearchSkill)
+        val state = LiveVisualSearch(web)
+        var descriptions = 0
+        val seed = LiveVisualSearchSeed("この写真に似た照明の候補を探して。予算は1万円まで。")
+        state.observeImage(owner, seed, { true }, { descriptions++; observation }, {})
+        assertNull(web.pending)
+
+        val canPublish = mutableStateOf(false)
+        val lookup = async { state.lookupObservedImage(owner) { canPublish.value } }
+        suspend fun next(after: Long? = null) = withTimeout(5_000) {
+            while (web.pending?.id.let { it == null || it == after }) delay(10)
+            checkNotNull(web.pending)
+        }
+        val first = next()
+        assertTrue(first.request.query.contains("1万円以下"))
+        web.obtained(first.id, WebSearchSnapshot(first.request.query, listOf(hit)))
+        web.searchViewReleased(first.id)
+        withTimeout(5_000) { while (state.stage != LiveVisualSearchStage.ANSWERING) delay(10) }
+        assertFalse(lookup.isCompleted)
+
+        val speech = requireNotNull(state.beginContinuation())
+        canPublish.value = true
+        Snapshot.sendApplyNotifications()
+        assertTrue(speech.accept("予算は五千円まで"))
+        speech.close()
+        val revised = next(first.id)
+        assertTrue(revised.request.query.contains("シーリングライト"))
+        assertTrue(revised.request.query.contains("五千円以下"))
+        web.obtained(revised.id, WebSearchSnapshot(revised.request.query, listOf(hit)))
+        web.searchViewReleased(revised.id)
+        val ready = withTimeout(5_000) { lookup.await() }
+
+        val generating = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val finalized = async {
+            state.answerObservedImage(owner, ready) { result, stillCurrent ->
+                if (result.revision == ready.revision) {
+                    generating.complete(Unit)
+                    proceed.await()
+                    assertFalse(stillCurrent())
+                }
+                result
+            }
+        }
+        withTimeout(5_000) { generating.await() }
+        val duringAnswer = requireNotNull(state.beginContinuation())
+        assertTrue(duringAnswer.accept("白いものがいい"))
+        duringAnswer.close()
+        proceed.complete(Unit)
+        val last = next(revised.id)
+        assertTrue(last.request.query.contains("五千円以下 白"))
+        val finalHit = hit.copy(title = "白い照明の候補", url = "https://example.org/white")
+        web.obtained(last.id, WebSearchSnapshot(last.request.query, listOf(finalHit)))
+        web.searchViewReleased(last.id)
+        val answer = withTimeout(5_000) { finalized.await() }
+        assertTrue(answer.question.contains("五千円以下・白"))
+        assertEquals(listOf(finalHit), answer.value.evidence.sources.map { it.hit })
+        assertEquals(1, descriptions)
+        state.finish(owner)
+    }
+
+    @Test fun turningOffTheCameraDiscardsAnImageSearchBeforeAnswerGeneration() = runTest {
+        val web = WebSearchConversation(this, WebSearchPageReader { page, _ -> WebSearchSource(page) }, ::testWebSearchSkill)
+        val state = LiveVisualSearch(web)
+        state.observeImage(owner, LiveVisualSearchSeed(owner.draft), { true }, { observation }, {})
+        val deferred = async { state.lookupObservedImage(owner) { false } }
+        runCurrent()
+        val first = requireNotNull(web.pending)
+        state.clearImage()
+        web.obtained(first.id, WebSearchSnapshot(first.request.query, listOf(hit)))
+        web.searchViewReleased(first.id)
+        advanceUntilIdle()
+        assertTrue(deferred.isCancelled)
+        assertTrue(state.sources.isEmpty())
+        assertNull(state.stage)
     }
 }

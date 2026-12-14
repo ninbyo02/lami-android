@@ -3,6 +3,8 @@ package io.github.ninbyo02.lami.tts
 import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import java.io.File
+import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,10 +27,12 @@ import org.robolectric.shadows.ShadowTextToSpeech
 class AndroidTtsControllerTest {
     private lateinit var controller: AndroidTtsController
     private lateinit var engine: ControlledTextToSpeechShadow
+    private lateinit var playback: LiveVoicePlayback
 
     @Before
     fun setUp() {
-        controller = AndroidTtsController(RuntimeEnvironment.getApplication())
+        playback = LiveVoicePlayback()
+        controller = AndroidTtsController(RuntimeEnvironment.getApplication(), requireOfflineJapanese = false, playback = playback)
         engine = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()) as ControlledTextToSpeechShadow
     }
 
@@ -82,6 +86,41 @@ class AndroidTtsControllerTest {
         assertTrue(controller.isSpeaking.value)
         engine.utteranceProgressListener.onDone(thirdId)
         drainMain()
+        assertFalse(controller.isSpeaking.value)
+    }
+
+    @Test
+    fun `a reply rests between sentences without releasing the speech queue`() {
+        initialize()
+        controller.speak("はい、聞こえます。次の文です。最後の文です。")
+        drainMain()
+        assertEquals(listOf("はい、聞こえます。", "次の文です。"), engine.spokenTextList.toList())
+        val (first, second) = engine.requests
+        val callbacks = engine.utteranceProgressListener
+        val speaking = LiveVoicePlaybackState(LiveVoiceOutput.ANDROID_REPLY, LiveVoiceMouth.SMALL)
+        val ready = LiveVoicePlaybackState(LiveVoiceOutput.ANDROID_REPLY, LiveVoiceMouth.CLOSED, isSentencePause = true)
+
+        callbacks.onStart(first.id)
+        drainMain()
+        assertEquals(speaking, playback.state.value)
+        callbacks.onDone(first.id)
+        callbacks.onStart(second.id)
+        drainMain()
+        assertEquals(listOf("はい、聞こえます。", "次の文です。", "最後の文です。"), engine.spokenTextList.toList())
+        assertEquals(ready, playback.state.value)
+        assertTrue(controller.isSpeaking.value)
+
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofMillis(ANDROID_SENTENCE_POSE_MS))
+        assertEquals(speaking, playback.state.value)
+
+        callbacks.onDone(second.id)
+        callbacks.onStart(engine.requests.last().id)
+        drainMain()
+        assertEquals(ready, playback.state.value)
+        controller.stop()
+        main.idleFor(Duration.ofMillis(ANDROID_SENTENCE_POSE_MS))
+        assertEquals(LiveVoicePlaybackState(), playback.state.value)
         assertFalse(controller.isSpeaking.value)
     }
 
@@ -347,8 +386,10 @@ class AndroidTtsControllerTest {
 @Implements(TextToSpeech::class)
 class ControlledTextToSpeechShadow : ShadowTextToSpeech() {
     data class Request(val id: String, val queueMode: Int)
+    data class FileRequest(val text: String, val file: File, val id: String)
 
     val requests = mutableListOf<Request>()
+    val fileRequests = mutableListOf<FileRequest>()
     var rejectedText: String? = null
 
     @Implementation
@@ -358,5 +399,11 @@ class ControlledTextToSpeechShadow : ShadowTextToSpeech() {
         // The standard shadow automatically completes non-null utterance IDs on the
         // main looper. Retain its recording without synthesizing those callbacks.
         return super.speak(text, queueMode, params, null)
+    }
+
+    @Implementation
+    public override fun synthesizeToFile(text: CharSequence, params: Bundle?, file: File, utteranceId: String): Int {
+        fileRequests += FileRequest(text.toString(), file, utteranceId)
+        return TextToSpeech.SUCCESS
     }
 }

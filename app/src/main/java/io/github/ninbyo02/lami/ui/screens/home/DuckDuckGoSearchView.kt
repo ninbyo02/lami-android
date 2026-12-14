@@ -45,6 +45,15 @@ import org.json.JSONTokener
 
 @Composable
 internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHomeBindings? = null) {
+    WebSearchPanel(state, bindings, state::cancel)
+}
+
+@Composable
+internal fun WebSearchPanel(
+    state: WebSearchConversation,
+    bindings: WebSearchHomeBindings?,
+    onCancel: () -> Unit = state::cancel,
+) {
     val context = LocalContext.current
     val pending = state.pending
     val failure = state.failure
@@ -60,7 +69,7 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
                 },
                 modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             )
-            TextButton(onClick = state::cancel, modifier = Modifier.testTag("web-search-cancel")) { Text("中止") }
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("web-search-cancel")) { Text("中止") }
         }
         if (pending != null) Text("検索語　${pending.request.query}", style = MaterialTheme.typography.bodySmall)
         if (pending != null && pending.stage != WebSearchStage.READING) {
