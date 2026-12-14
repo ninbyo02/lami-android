@@ -70,6 +70,12 @@ class Pcm16Frame private constructor(
 
     fun copySamples(): ShortArray = ownedSamples.copyOf()
 
+    /** For an exclusively owned frame that has not been handed to a caller. */
+    @JvmSynthetic
+    internal fun zeroizeUndelivered() {
+        ownedSamples.fill(0)
+    }
+
     @JvmSynthetic
     internal fun copyForOwnershipTransfer(): OwnedPcm16Frame =
         OwnedPcm16Frame.copyOf(sampleRateHz, ownedSamples)

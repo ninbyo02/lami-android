@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.asr.foundation.audio
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -13,7 +14,7 @@ class BoundedPcmFrameChannelTest {
         assertEquals(FrameOfferResult.ACCEPTED, channel.offerPcm16(reusable))
         reusable.fill(Short.MIN_VALUE)
 
-        val frame = channel.take()
+        val frame = runBlocking { channel.take() }
         assertEquals(16_000, frame?.sampleRateHz)
         assertEquals(ShortArray(320) { it.toShort() }.toList(), frame?.copySamples()?.toList())
     }
@@ -32,7 +33,7 @@ class BoundedPcmFrameChannelTest {
             FrameOfferResult.OVERFLOW,
             channel.offer(Pcm16Frame(16_000, ShortArray(320) { 25 })),
         )
-        val failure = assertThrows(AudioCaptureException::class.java) { channel.take() }
+        val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { channel.take() } }
         assertEquals(AudioCaptureFailure.BUFFER_OVERFLOW, failure.failure)
     }
 
@@ -42,10 +43,10 @@ class BoundedPcmFrameChannelTest {
         channel.offer(Pcm16Frame(16_000, ShortArray(320) { 1 }))
         channel.offer(Pcm16Frame(16_000, ShortArray(320) { 2 }))
 
-        assertEquals(1, channel.take()?.copySamples()?.first()?.toInt())
-        assertEquals(2, channel.take()?.copySamples()?.first()?.toInt())
+        assertEquals(1, runBlocking { channel.take() }?.copySamples()?.first()?.toInt())
+        assertEquals(2, runBlocking { channel.take() }?.copySamples()?.first()?.toInt())
         channel.close()
-        assertEquals(null, channel.take())
+        assertEquals(null, runBlocking { channel.take() })
     }
 
     @Test
@@ -55,7 +56,7 @@ class BoundedPcmFrameChannelTest {
         channel.cancel()
         channel.close()
 
-        assertThrows(java.util.concurrent.CancellationException::class.java) { channel.take() }
+        assertThrows(java.util.concurrent.CancellationException::class.java) { runBlocking { channel.take() } }
         assertEquals(
             FrameOfferResult.CLOSED,
             channel.offer(Pcm16Frame(16_000, ShortArray(320) { 10 })),
@@ -69,7 +70,7 @@ class BoundedPcmFrameChannelTest {
         channel.fail(AudioCaptureFailure.ROUTE_CHANGED)
         channel.fail(AudioCaptureFailure.READ_FAILED)
 
-        val failure = assertThrows(AudioCaptureException::class.java) { channel.take() }
+        val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { channel.take() } }
         assertEquals(AudioCaptureFailure.ROUTE_CHANGED, failure.failure)
     }
 
@@ -87,7 +88,7 @@ class BoundedPcmFrameChannelTest {
         )
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            channel.take()
+            runBlocking { channel.take() }
         }
         assertEquals(AudioCaptureFailure.BUFFER_OVERFLOW, failure.failure)
         assertEquals("audio capture failed: BUFFER_OVERFLOW", failure.message)

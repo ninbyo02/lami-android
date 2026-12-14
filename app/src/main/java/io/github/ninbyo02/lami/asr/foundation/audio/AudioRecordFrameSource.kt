@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.asr.foundation.audio
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
 fun interface MicrophonePermissionGate {
     fun isGranted(): Boolean
 }
@@ -73,6 +76,7 @@ class AudioRecordFrameSource(
     }
 
     override suspend fun read(): Pcm16Frame? {
+        currentCoroutineContext().ensureActive()
         if (!finishing) {
             try { ensureStarted() } catch (cancelled: AudioCaptureCancellationException) {
                 if (!finishing) throw cancelled

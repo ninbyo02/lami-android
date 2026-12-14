@@ -9,6 +9,8 @@ import io.github.ninbyo02.lami.asr.foundation.vad.EndpointingAudioFrameSource
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointPolicy
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class AsrSessionCoordinator(
     private val engine: AsrEngine,
@@ -94,15 +96,19 @@ class AsrSessionCoordinator(
     }
 
     suspend fun consumeNextFrame(): Boolean {
+        val context = currentCoroutineContext()
         beginOperation("consume")
         try {
             checkNotNull(source) { "consume requires an active source" }
             checkNotNull(session) { "consume requires a prepared session" }
             return try {
+                context.ensureActive()
                 val frame = checkNotNull(source).read()
+                context.ensureActive()
                 throwIfCancellationRequested()
                 if (frame == null) {
                     finalizeSession()
+                    context.ensureActive()
                     false
                 } else {
                     try {
@@ -114,7 +120,10 @@ class AsrSessionCoordinator(
                     }
                     val events = try {
                         checkNotNull(session).accept(frame)
-                            .also { throwIfCancellationRequested() }
+                            .also {
+                                context.ensureActive()
+                                throwIfCancellationRequested()
+                            }
                     } catch (failure: Throwable) {
                         handleOperationalFailure("session.accept", failure)
                         return false
@@ -136,13 +145,20 @@ class AsrSessionCoordinator(
                         }
                         if (!mayConsumeMore) break
                     }
+                    context.ensureActive()
                     throwIfCancellationRequested()
                     mayConsumeMore
                 }
-            } catch (failure: Throwable) {
-                if (failure is SanitizedCancellationException) {
-                    throw failure
+            } catch (cancelled: CancellationException) {
+                try {
+                    if (cancelled !is SanitizedCancellationException) {
+                        handleOperationalFailure("consume", cancelled)
+                    }
+                } finally {
+                    context.ensureActive()
                 }
+                throw cancelled
+            } catch (failure: Throwable) {
                 handleOperationalFailure("consume", failure)
                 false
             }

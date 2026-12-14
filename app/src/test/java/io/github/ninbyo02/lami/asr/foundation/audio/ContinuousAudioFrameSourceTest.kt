@@ -3,9 +3,7 @@ package io.github.ninbyo02.lami.asr.foundation.audio
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -23,7 +21,7 @@ class ContinuousAudioFrameSourceTest {
         val continuous = ContinuousAudioFrameSource(physical)
         val firstSegment = continuous.openSegment()
 
-        assertEquals(1, runImmediate { firstSegment.read() }?.copySamples()?.first()?.toInt())
+        assertEquals(1, runBlocking { firstSegment.read() }?.copySamples()?.first()?.toInt())
         firstSegment.stop()
         firstSegment.close()
         input.allowRemainingFrames()
@@ -32,7 +30,7 @@ class ContinuousAudioFrameSourceTest {
         assertEquals(0, input.releaseCount.get())
         val secondSegment = continuous.openSegment()
         val retained = List(3) {
-            runImmediate { secondSegment.read() }?.copySamples()?.first()?.toInt()
+            runBlocking { secondSegment.read() }?.copySamples()?.first()?.toInt()
         }
         secondSegment.close()
         continuous.close()
@@ -106,19 +104,5 @@ class ContinuousAudioFrameSourceTest {
         override fun release() {
             releaseCount.incrementAndGet()
         }
-    }
-
-    private fun <T> runImmediate(block: suspend () -> T): T {
-        var outcome: Result<T>? = null
-        block.startCoroutine(
-            object : Continuation<T> {
-                override val context = EmptyCoroutineContext
-
-                override fun resumeWith(result: Result<T>) {
-                    outcome = result
-                }
-            },
-        )
-        return checkNotNull(outcome) { "suspend block did not complete synchronously" }.getOrThrow()
     }
 }
