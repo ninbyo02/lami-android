@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -294,8 +295,9 @@ class LiveConversationTurnTakingInstrumentedTest {
         try {
             compose.setContent {
                 MaterialTheme {
+                    val busy by voice.isSpeaking.collectAsState()
                     ChatLiveConversationControls(ChatLiveConversationConfig(
-                        enabled, busy = voice.isSpeaking.value, microphone = LiveConversationMicPreference.AUTO,
+                        enabled, busy = busy, microphone = LiveConversationMicPreference.AUTO,
                         onQuestion = { _, text, request ->
                             questions += text
                             interruptedReadings += request.interruptedReading
