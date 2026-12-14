@@ -86,6 +86,10 @@ jobs:
           python3 -m py_compile scripts/voice/export_main_cache.py
           bash -n scripts/voice/build_profile_runtime.sh
 
+      - name: Verify live speculation timing collection
+        working-directory: tools/evaluation
+        run: python3 -m unittest -v test_live_measurement test_geniex_latency test_pcm_preparation_latency
+
       - name: Verify emulator CPU development helpers
         run: python3 -m unittest discover -s scripts/voice -p 'test_*.py' -v
 

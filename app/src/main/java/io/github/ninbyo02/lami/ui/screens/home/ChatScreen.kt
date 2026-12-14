@@ -219,6 +219,7 @@ import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.LiveConversationModelTts
+import io.github.ninbyo02.lami.tts.CommittedLiveOpeningPcm
 import io.github.ninbyo02.lami.tts.LiveReadingResume
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveConversationTtsPlayer
@@ -4742,21 +4743,29 @@ fun Home(
             // Reserve space for the final remainder even when all early sentences are queued.
             val speechInput = progressiveSpeech?.let { Channel<String>(capacity = maxEarlySpeechSentences + 1) }
             var speechStarted = false
+            var preparedOpening: CommittedLiveOpeningPcm? = null
 
             fun queueProgressiveSpeech(text: String) {
                 val controller = progressiveSpeech ?: return
                 val input = checkNotNull(speechInput)
                 if (input.trySend(text).isFailure) {
+                    preparedOpening?.close()
+                    preparedOpening = null
                     controller.speak(text)
                 } else if (!speechStarted) {
                     speechStarted = true
                     timing?.mark("first_sentence_queued")
                     if (text.endsWith('、')) timing?.mark("opening_clause_queued")
-                    controller.speakStream(input, timing, speechGenieXNpu, speechChunks?.sentenceProgress)
+                    val opening = preparedOpening
+                    preparedOpening = null
+                    controller.speakStream(input, timing, speechGenieXNpu, speechChunks?.sentenceProgress,
+                        preparedOpening = opening)
                 }
             }
 
             fun cancelProgressiveSpeech() {
+                preparedOpening?.close()
+                preparedOpening = null
                 speechInput?.cancel()
                 progressiveSpeech?.stop()
             }
@@ -4860,7 +4869,13 @@ fun Home(
                                     inferenceImages.isEmpty() && inferenceAudio == null
                                 ) {
                                     val prepared = voiceQuestion?.preparedReply?.consume(route.route, conversation,
-                                        onReuse = { timing?.replyPreparationReused(it) }, onToken = emit)
+                                        onReuse = {
+                                            timing?.replyPreparationReused(it)
+                                            preparedOpening = voiceQuestion?.preparedReply?.takePreparedOpening { candidate ->
+                                                progressiveSpeech?.takeIf { canContinueProgressiveSpeech() }
+                                                    ?.commitLiveOpening(candidate, timing)
+                                            }
+                                        }, onToken = emit, onRequestSubmitted = submitted)
                                     if (prepared != null) return prepared
                                 }
                                 return RemoteControlChatModelLease.runMaintenance {
@@ -5102,6 +5117,8 @@ fun Home(
                 if (!searchHandedOff) visualSearchOwner?.let(webSearches.live::finish)
                 if (!liveReplyPublished) stopUnfinishedProgressiveSpeech()
                 speechInput?.close()
+                preparedOpening?.close()
+                preparedOpening = null
                 finishLiveConversationTurn(voiceQuestion)
                 LocalChatVideoPreparer.deleteFrames(videoFrames)
                 withContext(Dispatchers.IO + NonCancellable) {
@@ -6351,7 +6368,7 @@ fun Home(
                         ) return@prepare null
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
                             liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey)),
-                            SystemClock::elapsedRealtime)
+                            SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts)
                     },
                     onCancelBackgroundSearch = { token ->
                         if (liveConversation.backgroundSearch?.memoryTurn === token) {
