@@ -12018,6 +12018,19 @@ fun Home(
                         onClear = { chatSearchQuery = "" },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        onClick = {
+                            remoteConversation.cancel()
+                            val sourceChatId = effectiveChatId
+                            coroutineScope.launch {
+                                closeThenNavigate(
+                                    closeDrawer = { closeDrawerForNavigation(drawerState) },
+                                    navigate = { navHostController.navigate(Routes.tasks(sourceChatId)) { launchSingleTop = true } },
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.task_center_title)) }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

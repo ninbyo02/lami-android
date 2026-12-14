@@ -1,18 +1,19 @@
 package io.github.ninbyo02.lami.db.repository
 
-import io.github.ninbyo02.lami.db.dao.ChatDao
+import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.entity.Chat
 import kotlinx.coroutines.flow.Flow
 
-class UserRepository(private val chatDao: ChatDao) {
+class UserRepository(database: ChatDatabase) {
+    private val chatRepository = ChatRepository(database)
 
-    val allUsers: Flow<List<Chat>> = chatDao.getAllChats()
+    val allUsers: Flow<List<Chat>> = chatRepository.allChats
 
     suspend fun insert(chat: Chat) {
-        chatDao.insertChat(chat)
+        chatRepository.newChat(chat)
     }
 
     suspend fun delete(chat: Chat) {
-        chatDao.deleteChat(chat)
+        chatRepository.deleteChat(chat)
     }
 }

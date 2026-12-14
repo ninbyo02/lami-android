@@ -39,7 +39,7 @@ class ChatRepositoryMessageLifecycleTest {
         )
             .allowMainThreadQueries()
             .build()
-        repository = ChatRepository(database.messageDao(), database.chatDao())
+        repository = ChatRepository(database)
     }
 
     @After

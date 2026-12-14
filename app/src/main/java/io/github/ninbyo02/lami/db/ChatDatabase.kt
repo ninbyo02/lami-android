@@ -11,11 +11,23 @@ import io.github.ninbyo02.lami.db.dao.MessageDao
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.task.AgentTask
+import io.github.ninbyo02.lami.task.TaskApproval
+import io.github.ninbyo02.lami.task.TaskAttempt
+import io.github.ninbyo02.lami.task.TaskDao
+import io.github.ninbyo02.lami.task.TaskEvent
+import io.github.ninbyo02.lami.task.TaskStep
 
-@Database(entities = [Chat::class, Message::class], version = 15, exportSchema = true)
+@Database(
+    entities = [Chat::class, Message::class, AgentTask::class, TaskStep::class, TaskAttempt::class,
+        TaskApproval::class, TaskEvent::class],
+    version = 16,
+    exportSchema = true,
+)
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun chatDao(): ChatDao
+    abstract fun taskDao(): TaskDao
 
     companion object {
         @Volatile
@@ -137,6 +149,7 @@ abstract class ChatDatabase : RoomDatabase() {
 
         fun getDatabase(context: Context): ChatDatabase {
             return INSTANCE ?: synchronized(this) {
+                INSTANCE?.let { return@synchronized it }
                 val db = Room.databaseBuilder(
                     context.applicationContext,
                     ChatDatabase::class.java,
@@ -157,6 +170,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
+                        MIGRATION_15_16,
                     )
                     .build()
                 INSTANCE = db

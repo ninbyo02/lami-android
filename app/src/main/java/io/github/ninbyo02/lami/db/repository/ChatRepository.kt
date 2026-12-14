@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.db.repository
 
 import android.database.sqlite.SQLiteException
+import androidx.room.withTransaction
+import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
@@ -11,6 +13,7 @@ import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.task.saveTask
 import io.github.ninbyo02.lami.utils.AutoTitleGenerator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -18,7 +21,14 @@ import kotlinx.coroutines.flow.flow
 
 internal data class ChatHistory(val rows: List<Message>, val recentBodies: Map<Message, String>)
 
-class ChatRepository(private val messageDao: MessageDao, private val chatDao: ChatDao) {
+class ChatRepository private constructor(
+    private val messageDao: MessageDao,
+    private val chatDao: ChatDao,
+    private val database: ChatDatabase?,
+) {
+    constructor(database: ChatDatabase) : this(database.messageDao(), database.chatDao(), database)
+
+    internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null)
 
     val allChats: Flow<List<Chat>> = chatDao.getAllChats()
 
@@ -61,23 +71,34 @@ class ChatRepository(private val messageDao: MessageDao, private val chatDao: Ch
     }
 
     suspend fun deleteChat(chat: Chat) {
-        chatDao.deleteChat(chat)
+        deleteAndDetach { chatDao.deleteChat(chat) }
     }
-
 
     suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int): Boolean {
         if (messageDao.countMessages(chatId) != 0) {
             return false
         }
-        val deletedRows = chatDao.deleteChatIfStillEmptyTempPlaceholder(
-            chatId = chatId,
-            expectedSource = TitleSource.TEMP,
-        )
+        val deletedRows = deleteAndDetach {
+            chatDao.deleteChatIfStillEmptyTempPlaceholder(chatId = chatId, expectedSource = TitleSource.TEMP)
+        }
         return deletedRows == 1
     }
 
-    suspend fun cleanupEmptyTempPlaceholderChats(): Int {
-        return chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+    suspend fun cleanupEmptyTempPlaceholderChats(): Int = deleteAndDetach {
+        chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+    }
+
+    private suspend fun <T> deleteAndDetach(delete: suspend () -> T): T {
+        val db = database ?: return delete()
+        return db.withTransaction {
+            val result = delete()
+            val tasks = db.taskDao()
+            val now = System.currentTimeMillis()
+            for (task in tasks.tasksWithDeletedChat()) {
+                tasks.saveTask(task.copy(chatId = null), now, "task.chat_detached", "CHAT_DELETED")
+            }
+            result
+        }
     }
 
     suspend fun insert(message: Message) {
