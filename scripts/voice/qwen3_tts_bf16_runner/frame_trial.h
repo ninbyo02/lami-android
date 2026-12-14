@@ -90,9 +90,11 @@ struct FrameTrialResult {
     double head_ms{};
 };
 
-const float* finish_frame_code(int group, const std::array<float, kCodes>& logits, double draw,
+const float* commit_frame_code(int group, const std::array<float, kCodes>& logits, int code,
                                const FrameWeights& weights, FrameTrialResult& result, std::ostream* token_trace) {
-    const int code = sample_head(logits, draw);
+    if (group < 0 || group >= kCodebooks || code < 0 || code >= kCodes) {
+        throw std::runtime_error("Invalid selected frame code");
+    }
     result.codes[group] = code;
     const auto* embedding = weights.embeddings[group].data() + code * kWidth;
     for (int column = 0; column < kWidth; ++column) result.embeddings[column] += embedding[column];
@@ -104,8 +106,14 @@ const float* finish_frame_code(int group, const std::array<float, kCodes>& logit
     return embedding;
 }
 
+const float* finish_frame_code(int group, const std::array<float, kCodes>& logits, double draw,
+                               const FrameWeights& weights, FrameTrialResult& result, std::ostream* token_trace) {
+    return commit_frame_code(group, logits, sample_head(logits, draw), weights, result, token_trace);
+}
+
 class VerifierWindow;
 struct SpeculativeFrameResult;
+struct ProbabilisticFrameResult;
 
 class FrameTrial {
 public:
@@ -146,6 +154,12 @@ public:
 
     SpeculativeFrameResult run_speculative(const float* capture, JavaFrameDraws& draws, VerifierWindow& window, bool initial_only,
                                            std::ostream* token_trace = nullptr, std::vector<float>* states = nullptr);
+
+    ProbabilisticFrameResult run_probabilistic(const float* capture, lami::tts::speculative::Draws& draws,
+                                               VerifierWindow& window, std::ostream* token_trace = nullptr,
+                                               std::vector<float>* states = nullptr);
+    FrameTrialResult replay_selected(const float* capture, const std::array<int, kCodebooks>& codes,
+                                    std::ostream* token_trace, std::vector<float>* states);
 
 private:
     void score_head(int group, const float* state, bool parallel) {
