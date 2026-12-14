@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.drive
 
+import io.github.ninbyo02.lami.math.ElectricalDimension
+import io.github.ninbyo02.lami.math.ElectricalUnit
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.MathContext
@@ -22,12 +24,28 @@ internal fun verifyDriveLiteExpression(request: DriveLiteExpressionRequest): Dri
 }
 
 private fun verifyExpression(request: DriveLiteExpressionRequest): DriveLiteResult {
-    val value = evaluate(request.formula)
-    val answer = evaluate(request.answer)
+    val sourceDimension = request.formula.dimension()
+    val answerDimension = request.answer.dimension() ?: ElectricalDimension.SCALAR
+    if (sourceDimension == null && answerDimension != ElectricalDimension.SCALAR) unsupported()
+    val dimension = sourceDimension ?: ElectricalDimension.SCALAR
+    val sameDimension = dimension == answerDimension
+    val unit = request.answer.literalUnit?.takeIf { sameDimension } ?: ElectricalUnit.base(dimension)
+    if (dimension != ElectricalDimension.SCALAR && unit == null) unsupported()
+    val outputScale = unit?.takeIf { it.scalePower != 0 }?.let { Exact.fromRational(scale(-it.scalePower)) }
+    fun inOutputUnits(formula: DriveLiteFormula): ExpressionValue {
+        val value = evaluate(formula)
+        return if (outputScale == null) value else multiply(value, outputScale)
+    }
+    val value = inOutputUnits(request.formula)
+    val answer = inOutputUnits(request.answer)
     val exact = (value as? Exact)?.rational()
     val places = request.answer.literalPlaces
-    val rounding = request.rounding ?: RoundingMode.HALF_UP.takeIf {
-        request.inferApproximation && exact == null && places != null && places > 0
+    val rounding = if (sameDimension) {
+        request.rounding ?: RoundingMode.HALF_UP.takeIf {
+            request.inferApproximation && exact == null && places != null && places > 0
+        }
+    } else {
+        null
     }
     if (rounding != null && places != null) {
         val rounded = if (exact != null) {
@@ -40,10 +58,12 @@ private fun verifyExpression(request: DriveLiteExpressionRequest): DriveLiteResu
             lower
         }
         val matches = (answer as? Exact)?.rational() == Rational.fromDecimal(rounded)
-        return result(matches, rounded.toPlainString(), approximate = true)
+        return result(matches, rounded.toPlainString().withUnit(unit), approximate = true)
     }
 
-    val equal = if (value is Exact && answer is Exact) {
+    val equal = if (!sameDimension) {
+        false
+    } else if (value is Exact && answer is Exact) {
         value == answer
     } else {
         val actual = value.bounds()
@@ -51,14 +71,52 @@ private fun verifyExpression(request: DriveLiteExpressionRequest): DriveLiteResu
         if (actual.lower <= claimed.upper && claimed.lower <= actual.upper) unsupported()
         false
     }
-    if (exact != null) return result(equal, exact.display())
+    if (exact != null) return result(equal, exact.display().withUnit(unit))
     if (equal) return result(true, request.answerText)
 
     val bounds = value.bounds()
     val lower = bounds.lower.round(displayPrecision)
     val upper = bounds.upper.round(displayPrecision)
     if (lower.compareTo(upper) != 0) unsupported()
-    return result(false, lower.stripTrailingZeros().toPlainString(), approximate = true)
+    return result(false, lower.stripTrailingZeros().toPlainString().withUnit(unit), approximate = true)
+}
+
+private fun String.withUnit(unit: ElectricalUnit?): String = if (unit == null) this else "$this " + unit.symbol
+
+private fun scale(power: Int): Rational =
+    Rational.of(BigInteger.TEN.pow(power.coerceAtLeast(0)), BigInteger.TEN.pow((-power).coerceAtLeast(0)))
+
+private fun DriveLiteFormula.dimension(): ElectricalDimension? = when (this) {
+    is DriveLiteFormula.Number -> null
+    is DriveLiteFormula.Quantity -> unit.dimension
+    is DriveLiteFormula.Negate -> operand.dimension()
+    is DriveLiteFormula.SquareRoot -> operand.dimension().also {
+        if (it != null && it != ElectricalDimension.SCALAR) unsupported()
+    }
+    is DriveLiteFormula.Power -> {
+        val baseDimension = base.dimension()
+        val exponentDimension = exponent.dimension()
+        if (listOfNotNull(baseDimension, exponentDimension).any { it != ElectricalDimension.SCALAR }) unsupported()
+        baseDimension ?: exponentDimension
+    }
+    is DriveLiteFormula.Arithmetic -> {
+        val leftDimension = left.dimension()
+        val rightDimension = right.dimension()
+        if (leftDimension == null && rightDimension == null) {
+            null
+        } else {
+            val left = leftDimension ?: ElectricalDimension.SCALAR
+            val right = rightDimension ?: ElectricalDimension.SCALAR
+            when (operator) {
+                DriveLiteOperator.ADD, DriveLiteOperator.SUBTRACT -> {
+                    if (left != right) fail(DriveLiteFailure.INCOMPATIBLE_UNITS)
+                    left
+                }
+                DriveLiteOperator.MULTIPLY -> left + right
+                DriveLiteOperator.DIVIDE -> left - right
+            }
+        }
+    }
 }
 
 private fun result(matches: Boolean, expected: String, approximate: Boolean = false): DriveLiteResult =
@@ -66,6 +124,7 @@ private fun result(matches: Boolean, expected: String, approximate: Boolean = fa
 
 private fun evaluate(formula: DriveLiteFormula): ExpressionValue = when (formula) {
     is DriveLiteFormula.Number -> Exact.fromRational(formula.value)
+    is DriveLiteFormula.Quantity -> Exact.fromRational(formula.number.value * scale(formula.unit.scalePower))
     is DriveLiteFormula.Negate -> -evaluate(formula.operand)
     is DriveLiteFormula.SquareRoot -> squareRoot(evaluate(formula.operand))
     is DriveLiteFormula.Power -> {

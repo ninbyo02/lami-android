@@ -7,6 +7,8 @@ internal data class LiveTurnPauseObservation(
     val legacyDelayMs: Long?,
     val predictionDelayMs: Long?,
     val probability: Float?,
+    val extraWaitMs: Long = 0,
+    val shortenedByMs: Long = 0,
 ) {
     val predictsEnd: Boolean get() = probability?.let { it > 0.5f } == true
 }
@@ -57,35 +59,52 @@ internal class LiveTurnComparisonCapture(
     private val report: (LiveTurnPauseObservation) -> Unit,
 ) {
     val audio = LiveTurnPcmTail()
-    private class Pause(val startedAtMs: Long, var prediction: LiveTurnPrediction? = null)
+    private class Pause(val startedAtMs: Long) {
+        var prediction: LiveTurnPrediction? = null
+        var extraWaitStartedAtMs: Long? = null
+    }
     private var pending: Pause? = null
 
-    fun paused(nowMs: Long, pcm: ByteArray) {
+    fun paused(nowMs: Long, pcm: ByteArray, onPredictionReady: () -> Unit = {}) {
         if (pcm.isEmpty()) return
         val pause = Pause(nowMs)
         pending = pause
         request(pcm) { prediction ->
-            if (pending === pause) pause.prediction = prediction
+            if (pending === pause) {
+                pause.prediction = prediction
+                onPredictionReady()
+            }
         }
     }
 
     fun resumed(nowMs: Long) = finish(nowMs, resumed = true)
 
-    fun legacyEnded(nowMs: Long) = finish(nowMs, resumed = false)
+    fun legacyEnded(nowMs: Long, plannedEndAtMs: Long? = null) =
+        finish(nowMs, resumed = false, plannedEndAtMs = plannedEndAtMs)
+
+    fun predictionForPause(startedAtMs: Long?): LiveTurnPrediction? =
+        pending?.takeIf { it.startedAtMs == startedAtMs }?.prediction
+
+    fun beginExtraWait(nowMs: Long) {
+        pending?.let { if (it.extraWaitStartedAtMs == null) it.extraWaitStartedAtMs = nowMs }
+    }
 
     fun discardPause() {
         pending = null
     }
 
-    private fun finish(nowMs: Long, resumed: Boolean) {
+    private fun finish(nowMs: Long, resumed: Boolean, plannedEndAtMs: Long? = null) {
         val pause = pending ?: return
         pending = null
         val prediction = pause.prediction?.takeIf { it.readyAtMs in pause.startedAtMs..nowMs }
+        val legacyEndedAt = pause.extraWaitStartedAtMs ?: plannedEndAtMs ?: nowMs
         report(LiveTurnPauseObservation(
             resumed = resumed,
-            legacyDelayMs = if (resumed) null else (nowMs - pause.startedAtMs).coerceAtLeast(0),
+            legacyDelayMs = if (resumed) null else (legacyEndedAt - pause.startedAtMs).coerceAtLeast(0),
             predictionDelayMs = prediction?.let { it.readyAtMs - pause.startedAtMs },
             probability = prediction?.probability,
+            extraWaitMs = (nowMs - legacyEndedAt).coerceAtLeast(0),
+            shortenedByMs = (legacyEndedAt - nowMs).coerceAtLeast(0),
         ))
     }
 }
@@ -97,6 +116,9 @@ internal data class LiveTurnComparisonSnapshot(
     val earlyCandidates: Int = 0,
     val lastEndpoint: LiveTurnPauseObservation? = null,
     val unavailable: Boolean = false,
+    val extendedPauses: Int = 0,
+    val resumedAfterExtension: Int = 0,
+    val shortenedPauses: Int = 0,
 ) {
     fun record(pause: LiveTurnPauseObservation) = copy(
         pauses = pauses + 1,
@@ -104,5 +126,8 @@ internal data class LiveTurnComparisonSnapshot(
         continuations = continuations + if (pause.resumed) 1 else 0,
         earlyCandidates = earlyCandidates + if (pause.resumed && pause.predictsEnd) 1 else 0,
         lastEndpoint = if (pause.resumed) lastEndpoint else pause,
+        extendedPauses = extendedPauses + if (pause.extraWaitMs > 0) 1 else 0,
+        resumedAfterExtension = resumedAfterExtension + if (pause.resumed && pause.extraWaitMs > 0) 1 else 0,
+        shortenedPauses = shortenedPauses + if (pause.shortenedByMs > 0) 1 else 0,
     )
 }

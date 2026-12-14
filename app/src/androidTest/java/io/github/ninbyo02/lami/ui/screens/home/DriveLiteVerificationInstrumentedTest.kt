@@ -1,6 +1,5 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
-import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -10,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,6 +28,7 @@ import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -123,10 +124,9 @@ class DriveLiteVerificationInstrumentedTest {
             }
 
             val latexCorrection = compose.activity.getString(R.string.drive_lite_chat_corrected, "(√{81} + 2^3) × 2 = 34")
-            messages.performScrollToNode(hasText(latexCorrection))
-            compose.onNodeWithText(latexCorrection).assertIsDisplayed()
             val latexVerified = compose.activity.getString(R.string.drive_lite_chat_verified, "(√{81} + 2^3) × 2 = 34")
-            compose.onNodeWithText(latexVerified).assertIsDisplayed()
+            messages.performScrollToNode(hasTestTag("chat_latex"))
+            compose.waitUntil(15_000) { hasMathNote(latexCorrection) && hasMathNote(latexVerified) }
             compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mtable") }
             compose.waitUntil(15_000) { hasRenderedMath("h3") }
             compose.waitUntil(15_000) { hasRenderedMath(".math-inline .katex .msupsub") }
@@ -141,9 +141,9 @@ class DriveLiteVerificationInstrumentedTest {
             val cancelled = compose.activity.getString(R.string.drive_lite_chat_corrected, "1 + 2 = 3")
             compose.onNodeWithText(cancelled).assertDoesNotExist()
 
-            messages.performScrollToNode(hasText(latexCorrection))
+            messages.performScrollToNode(hasTestTag("chat_latex"))
             compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mtable") }
-            compose.onNodeWithText(latexVerified).assertIsDisplayed()
+            assertTrue(hasMathNote(latexVerified))
         } finally {
             runBlocking {
                 val messages = database.messageDao()
@@ -154,31 +154,54 @@ class DriveLiteVerificationInstrumentedTest {
     }
 
     @Test
-    fun reusesTheRendererPreparedWhileTheAnswerWasStreaming() {
+    fun verifiesClosedFormulasDuringStreamingAndKeepsThemAsTextArrives() {
         val streaming = mutableStateOf(true)
-        val prefix = "計算します。\n\n$$\n\\frac{6}{2}=3\n$$\n"
+        val pending = "計算します。\n\n$$\n\\frac{6}{2}=3"
+        val completed = pending + "\n$$"
+        val continued = completed + "\n周期は \\(2^3\\) です。"
+        val incorrectUnit = "\n\n次の例です。\n\\[I=\\frac{12V}{6\\Omega}=2V"
+        val reply = mutableStateOf(pending)
         compose.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 MaterialTheme {
                     PlainAssistantMessage(
-                        message = if (streaming.value) prefix else prefix + "\n答えは3です。",
+                        message = reply.value,
                         isStreaming = streaming.value,
+                        verifyNumbers = true,
                     )
                 }
             }
         }
 
-        val streamingUntil = SystemClock.elapsedRealtime() + 1_600
-        compose.waitUntil(5_000) { SystemClock.elapsedRealtime() >= streamingUntil }
-        var finishedAt = 0L
+        assertFalse(hasRenderedMath(".math-block .katex"))
+        compose.runOnUiThread { reply.value = completed }
+        compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mfrac") }
+        assertTrue(latexDocumentMatches("Boolean(window.firstMath = document.querySelector('.math-block .katex'))"))
+        assertFalse(hasRenderedMath(".math-check"))
+
+        val verified = compose.activity.getString(R.string.drive_lite_chat_verified, "6 ÷ 2 = 3")
+        compose.runOnUiThread { reply.value = completed + "\n" }
+        compose.waitUntil(15_000) { hasMathNote(verified) }
+        compose.runOnUiThread { reply.value = continued }
+        compose.waitUntil(15_000) { hasRenderedMath(".math-inline .katex .msupsub") }
+        assertTrue(latexDocumentMatches("window.firstMath === document.querySelector('.math-block .katex')"))
+
+        compose.runOnUiThread { reply.value = continued + incorrectUnit }
+        compose.waitUntil(15_000) { latexDocumentMatches("document.body.textContent.includes('次の例です。')") }
+        val correction = compose.activity.getString(R.string.drive_lite_chat_corrected, "(12V/6Ω) = 2 A")
+        assertFalse(hasMathNote(correction))
+        compose.runOnUiThread { reply.value = continued + incorrectUnit + "\\]" }
+        compose.waitUntil(15_000) {
+            hasMathNote(correction) && latexDocumentMatches("document.querySelectorAll('.math-block .katex .mfrac').length === 2")
+        }
+        assertTrue(hasMathNote(verified))
         compose.runOnUiThread {
-            assertTrue(latexWebViews(compose.activity.window.decorView).none())
-            finishedAt = System.currentTimeMillis()
+            assertTrue(streaming.value)
             streaming.value = false
         }
 
-        compose.waitUntil(15_000) { hasRenderedMath(".math-block .katex .mfrac") }
-        assertTrue(latexDocumentMatches("performance.timeOrigin < $finishedAt"))
+        compose.waitUntil(15_000) { hasMathNote(correction) }
+        assertTrue(latexDocumentMatches("window.firstMath === document.querySelector('.math-block .katex')"))
     }
 
     @Test
@@ -211,6 +234,11 @@ class DriveLiteVerificationInstrumentedTest {
 
     private fun hasRenderedMath(selector: String): Boolean =
         latexDocumentMatches("Boolean(document.querySelector('$selector'))")
+
+    private fun hasMathNote(text: String): Boolean = latexDocumentMatches(
+        "Array.from(document.querySelectorAll('.math-check-block')).some(note => note.textContent === " +
+            JSONObject.quote(text) + ")",
+    )
 
     private fun latexDocumentMatches(predicate: String): Boolean {
         val found = AtomicBoolean()
@@ -253,6 +281,18 @@ class DriveLiteVerificationInstrumentedTest {
             assertTrue(speech, speech.contains("0から2まで"))
             assertTrue(speech, speech.contains("4分の16"))
             assertFalse(speech, speech.contains("$$") || speech.contains("\\int"))
+        }
+    }
+
+    @Test
+    fun electricalMathUsesJapaneseUnitReadingsForLiveSpeechAndReplay() {
+        val reply = """
+            抵抗を求めます。
+            \[R=\frac{3\,\mathrm{V}}{0.5\,\mathrm{A}}=6\,\Omega\]
+        """.trimIndent()
+        val readings = listOf(sanitizeAssistantTextForTts(reply), assistantStreamingSpeechText(reply, final = false))
+        for (speech in readings) {
+            assertTrue(speech, speech.contains("3ボルト わる 0.5アンペア イコール 6オーム"))
         }
     }
 

@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveSearchConditionsTest {
+    @Test fun aTextSearchKeepsAnExplicitOriginInItsReplaceableConditions() {
+        val (subject, conditions) = initialLiveTextSearchSubject("日本製の空気清浄機")
+        assertFalse(subject.contains("日本製"))
+        assertEquals(listOf(LiveSearchCondition(LiveSearchConditionKind.ORIGIN, "日本製")), conditions)
+        assertTrue(initialLiveTextSearchSubject("日本製でない空気清浄機").second.isEmpty())
+    }
+
     @Test fun naturalPriceAndOriginFiltersKeepOnlyTheLatestValueOfEachKind() {
         val initial = liveSearchConditionUpdates("予算は1万円まで、日本製を優先")!!
         assertEquals(listOf("1万円以下", "日本製"), initial.map { it.text })

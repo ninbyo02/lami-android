@@ -17,6 +17,9 @@ internal class LiveConversationTtsTrace(
 
     fun mark(stage: String, requestId: Long? = null) = record(stage, requestId = requestId)
 
+    fun replyPreparationReused(headStartMs: Long) =
+        record("reply_preparation_reused", headStartMs = headStartMs)
+
     fun questionAccepted(speechBoundaryElapsedMs: Long?, microphonePauseAt: Long? = null) =
         record("question_accepted", speechBoundaryElapsedMs = speechBoundaryElapsedMs, microphoneAt = microphonePauseAt)
 
@@ -50,6 +53,7 @@ internal class LiveConversationTtsTrace(
         underruns: Int? = null,
         speechBoundaryElapsedMs: Long? = null,
         microphoneAt: Long? = null,
+        headStartMs: Long? = null,
     ) {
         diagnostics?.mark(stage, elapsedMs, status, underruns)
         if (!BuildConfig.DEBUG) return
@@ -67,6 +71,7 @@ internal class LiveConversationTtsTrace(
                     microphoneAt?.takeIf { it in anchorElapsedMs..elapsedMs }?.let { append(" mic_interrupt_start_ms=$it") }
                 }
                 if (requestId != null) append(" request_id=$requestId")
+                if (headStartMs != null) append(" head_start_ms=$headStartMs")
                 if (status != null) append(" status=$status")
                 if (underruns != null) append(" underruns=$underruns")
             })

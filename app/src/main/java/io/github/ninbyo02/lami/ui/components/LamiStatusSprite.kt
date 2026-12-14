@@ -48,7 +48,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.effectiveInsertionIntervalMs
 import io.github.ninbyo02.lami.ui.screens.settings.SpriteState
 import io.github.ninbyo02.lami.ui.screens.settings.shouldAttemptInsertion
-import io.github.ninbyo02.lami.ui.screens.settings.toInsertionPatterns
+import io.github.ninbyo02.lami.ui.screens.settings.toAnimationSettings
 import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.LamiAnimationStatus
@@ -72,6 +72,7 @@ enum class LamiSpriteStatus {
     ErrorHeavy,
     OfflineLoop,
     Ready,
+    Listening,
 }
 
 data class LamiStatusSpriteLayout(
@@ -321,10 +322,18 @@ private val statusAnimationMap: Map<LamiSpriteStatus, AnimationSpec> = mapOf(
         frameDuration = FrameDurationSpec(minMs = 700L, maxMs = 1_200L, jitterFraction = 0.15f),
         insertions = emptyList(),
     ),
+    LamiSpriteStatus.Listening to ReadyAnimationSettings.LISTENING_DEFAULT.let { settings ->
+        val intervalMs = settings.intervalMs.toLong()
+        AnimationSpec(
+            frames = settings.frameSequence,
+            frameDuration = FrameDurationSpec(minMs = intervalMs, maxMs = intervalMs),
+        )
+    },
 )
 
 private fun LamiSpriteStatus.toSpriteState(): SpriteState = when (this) {
     LamiSpriteStatus.Ready -> SpriteState.READY
+    LamiSpriteStatus.Listening -> SpriteState.LISTENING
     LamiSpriteStatus.Idle -> SpriteState.IDLE
     LamiSpriteStatus.Thinking -> SpriteState.THINKING
     LamiSpriteStatus.Speaking, LamiSpriteStatus.TalkShort -> SpriteState.SPEAKING
@@ -587,8 +596,9 @@ private fun createSyncFrameResolver(
 @Composable
 private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playback) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentFrameState = remember(resolvedStatus, maxFrameIndex, onLightErrorCycleFinished) {
-        mutableStateOf(animSpec.frames.firstOrNull()?.coerceIn(0, maxFrameIndex) ?: 0)
+    val firstFrame = animSpec.frames.firstOrNull()?.coerceIn(0, maxFrameIndex) ?: 0
+    val currentFrameState = remember(resolvedStatus, maxFrameIndex, firstFrame, onLightErrorCycleFinished) {
+        mutableStateOf(firstFrame)
     }
     var currentFrameIndex by currentFrameState
     val resolveSyncSample = remember(
@@ -830,7 +840,6 @@ fun LamiStatusSprite(
     val maxSizeDp = layout.maxSizeDp
     val contentOffsetDp = layout.contentOffsetDp
     val contentOffsetYDp = layout.contentOffsetYDp
-    val animationsEnabled = options.animationsEnabled
     val replacementEnabled = options.replacementEnabled
     val blinkEffectEnabled = options.blinkEffectEnabled
     val debugOverlayEnabled = options.debugOverlayEnabled
@@ -932,23 +941,15 @@ fun LamiStatusSprite(
         when (resolvedStatus) {
             LamiSpriteStatus.Thinking,
             LamiSpriteStatus.Speaking,
+            LamiSpriteStatus.Listening,
             LamiSpriteStatus.ErrorLight,
             LamiSpriteStatus.ErrorHeavy,
             -> perStateAnimJson
                 ?.let { settingsPreferences.parseAndValidatePerStateAnimationJson(it, spriteStateForAnim).getOrNull()?.insertion }
-                ?.let { insertion ->
-                    InsertionAnimationSettings(
-                        enabled = insertion.enabled,
-                        patterns = insertion.patterns.toInsertionPatterns(),
-                        intervalMs = insertion.intervalMs,
-                        everyNLoops = insertion.everyNLoops,
-                        probabilityPercent = insertion.probabilityPercent,
-                        cooldownLoops = insertion.cooldownLoops,
-                        exclusive = insertion.exclusive,
-                    )
-                } ?: when (resolvedStatus) {
+                ?.toAnimationSettings() ?: when (resolvedStatus) {
                     LamiSpriteStatus.Thinking -> InsertionAnimationSettings.THINKING_DEFAULT
                     LamiSpriteStatus.Speaking -> talkingInsertionSettings
+                    LamiSpriteStatus.Listening -> InsertionAnimationSettings.DISABLED
                     else -> settingsPreferences.defaultErrorAnimationSettingsForKey(resolvedStatus.name).second
                 }
             LamiSpriteStatus.Ready,
@@ -961,6 +962,8 @@ fun LamiStatusSprite(
             LamiSpriteStatus.OfflineLoop -> null
         }
     }
+    val animationsEnabled = options.animationsEnabled &&
+        (resolvedStatus != LamiSpriteStatus.Listening || animSpec.frames.size > 1 || insertionSettings?.enabled == true)
     val resolvedAnimationKeyForTrace = remember(perStateAnimJson) {
         resolveAnimationKeyForTrace(perStateAnimJson)
     }

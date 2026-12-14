@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -218,27 +219,13 @@ class MainActivity : ComponentActivity() {
                 if (showStartupSplash || launcherChatRequestId == 0L) return@LaunchedEffect
                 navController.currentBackStackEntryFlow.first()
                 if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
-                // A launcher re-entry returns from Settings to the existing chat,
-                // preserving that chat's draft rather than creating another Home.
-                while (navController.currentDestination?.route !in chatDestinationRoutes) {
-                    if (!navController.popBackStack()) {
-                        navController.navigate(Routes.CHAT_ROOT) { launchSingleTop = true }
-                        break
-                    }
-                }
+                navController.returnToChat()
             }
             LaunchedEffect(showStartupSplash, assistantRequests.latestId) {
                 val request = assistantRequests.pending ?: return@LaunchedEffect
                 if (showStartupSplash) return@LaunchedEffect
-                val current = navController.currentBackStackEntryFlow.first()
-                // Replacing an already visible chat also restarts its lifecycle.
-                // Keep that chat and deliver only after its entry is resumed.
-                if (current.destination.route !in chatDestinationRoutes) {
-                    navController.navigate(Routes.CHAT_ROOT) {
-                        launchSingleTop = true
-                        popUpTo(Routes.CHAT_ROOT) { inclusive = false }
-                    }
-                }
+                navController.currentBackStackEntryFlow.first()
+                navController.returnToChat()
                 val destination = navController.currentBackStackEntry ?: return@LaunchedEffect
                 val settled = combine(destination.lifecycle.currentStateFlow, navController.currentBackStackEntryFlow) { state, top ->
                     when {
@@ -484,6 +471,16 @@ class MainActivity : ComponentActivity() {
 }
 
 private val chatDestinationRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
+
+private fun NavController.returnToChat() {
+    // A chat below Settings already owns the conversation and draft.
+    while (currentDestination?.route !in chatDestinationRoutes) {
+        if (!popBackStack()) {
+            navigate(Routes.CHAT_ROOT) { launchSingleTop = true }
+            return
+        }
+    }
+}
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isChatSwitch(): Boolean =
     initialState.destination.route in chatDestinationRoutes &&

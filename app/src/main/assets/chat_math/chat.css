@@ -65,3 +65,17 @@ td, th {
     display: inline-block;
     min-width: 100%;
 }
+
+.math-check {
+    margin-inline-start: .5em;
+    font-size: .85em;
+}
+
+.math-check-block {
+    display: block;
+    margin: .2em 0 .45em;
+}
+
+.math-check-correction {
+    font-weight: 600;
+}

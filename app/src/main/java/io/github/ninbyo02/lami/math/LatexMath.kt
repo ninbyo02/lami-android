@@ -5,6 +5,7 @@ internal data class LatexMath(
     val end: Int,
     val tex: String,
     val display: Boolean,
+    val hasClosingDelimiter: Boolean = true,
 )
 
 internal data class LatexScan(val formulas: List<LatexMath>, val pendingStart: Int? = null)
@@ -18,6 +19,24 @@ private val equationTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
 
 /** Finds complete math in a prose segment. Fenced code is separated by the chat parser. */
 internal fun findLatexMath(text: String): List<LatexMath> = scanLatexMath(text).formulas
+
+internal fun LatexMath.isClosedInStream(text: String): Boolean =
+    hasClosingDelimiter && !closingDollarMayChange(text, this)
+
+internal fun isStandaloneLatexDisplayDelimiter(line: String): Boolean =
+    line == "$$" || line == "\\[" || line == "\\]" ||
+        displayEnvironment.matches(line) ||
+        line.startsWith("\\end{") && displayEnvironment.matches(line.replaceFirst("\\end", "\\begin"))
+
+/** Retains the lookahead for a dollar delimiter when the displayed reply is trimmed. */
+internal fun String.keepTrailingMathLineBreak(source: String): String {
+    if (!endsWith('$')) return this
+    val lastNonSpace = source.indexOfLast { !it.isWhitespace() }
+    if (source.getOrNull(lastNonSpace) != '$') return this
+    val hasLineBreak = source.indexOf('\n', lastNonSpace + 1) >= 0 ||
+        source.indexOf('\r', lastNonSpace + 1) >= 0
+    return if (hasLineBreak) this + '\n' else this
+}
 
 internal fun scanLatexMath(text: String, holdIncomplete: Boolean = false): LatexScan =
     scanLatexMath(text, holdIncomplete, MAX_FORMULAS)
@@ -91,7 +110,7 @@ private fun delimitedMath(text: String, start: Int, closing: String, display: Bo
                 // A new display opener can follow an omitted closing delimiter.
                 val bodyEnd = text.substring(contentStart, end).trimEnd().length + contentStart
                 val tex = text.substring(contentStart, bodyEnd).trimStart()
-                if (tex.isNotEmpty()) return LatexMath(start, bodyEnd, tex, display = true)
+                if (tex.isNotEmpty()) return LatexMath(start, bodyEnd, tex, display = true, hasClosingDelimiter = false)
             }
             val tex = text.substring(contentStart, end).trim()
             return if (tex.isEmpty()) null else LatexMath(start, end + closing.length, tex, display)

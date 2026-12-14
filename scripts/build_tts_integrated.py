@@ -12,12 +12,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE_DIRECTORY = Path("app/src/customBuildExperimentDebug/jniLibs/arm64-v8a")
+NATIVE_DIRECTORY = Path("artifacts/standard-qairt250/native")
+SDK_MANIFEST = Path("config/standard_qairt250_runtime.json")
 APK = Path("app/build/outputs/apk/standard/debug/app-standard-debug.apk")
 GENIEX_APK = Path("geniex-engine/build/outputs/apk/debug/geniex-engine-debug.apk")
 GENIEX_SDK = Path("geniex-engine/build/verification/geniex-sdk.aar")
@@ -27,23 +27,9 @@ AAR_ARM64 = "jni/arm64-v8a/"
 
 # Use the same hashing/acceptance implementation as the Gradle input/APK gate.
 _spec = importlib.util.spec_from_file_location(
-    "tts_integrated_runtime_gate", Path(__file__).with_name("stage_standard_gpu_opencl.py"))
+    "tts_integrated_runtime_gate", Path(__file__).with_name("stage_standard_qairt250.py"))
 runtime_gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(runtime_gate)
-
-
-def verify_inputs(native_dir, expected):
-    files = {}
-    for name in expected:
-        if Path(name).name != name or not name.endswith(".so"):
-            raise ValueError(f"Unsafe runtime manifest library name: {name}")
-        file = native_dir / name
-        if file.is_file():
-            files[name] = file.read_bytes()
-    errors = runtime_gate.validate(files, expected)
-    if errors:
-        raise ValueError("Combined GPU/NPU runtime verification failed: " + "; ".join(errors))
-    return files
 
 
 def digest_entry(archive, name):
@@ -76,36 +62,17 @@ def verify_geniex_packages(root):
     return len(geniex_libs)
 
 
-def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, geniex=False):
+def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, geniex=False, sdk_dir=None):
     root = Path(root).resolve(strict=True)
-    target = root / NATIVE_DIRECTORY
-    source = Path(native_dir).resolve(strict=True) if native_dir is not None else target
-    expected = json.loads((root / "config/standard_gpu_npu_runtime.json").read_text())["libraries"]
-    if not isinstance(expected, dict) or not expected:
-        raise ValueError("Combined runtime manifest has no pinned libraries")
-    # Read and validate every source byte before making any repository changes.
-    files = verify_inputs(source, expected)
+    source = Path(native_dir or root / NATIVE_DIRECTORY).resolve()
+    sdk = Path(sdk_dir or os.environ.get("QAIRT_SDK_ROOT") or
+               Path.home() / "compose/qairt/workspace/sdk/qairt/2.50.40.260831").resolve()
+    files = runtime_gate.expected_files(sdk, source, root / SDK_MANIFEST)
     summary = {"verified_inputs": str(source), "library_count": len(files), "verify_only": verify_only}
     if geniex and not (root / SHERPA_STREAM).is_file():
         raise ValueError("Build the Supertonic streaming AAR with scripts/build_supertonic_streaming_runtime.py first")
     if verify_only:
         return summary
-
-    if not target.resolve().is_relative_to(root) or target.is_symlink():
-        raise ValueError("Native staging directory must remain inside this repository")
-    if source != target.resolve():
-        target.mkdir(parents=True, exist_ok=True)
-        # Stage verified snapshots, so concurrent changes to the source cannot
-        # replace the bytes checked above. Never remove unrelated repository data.
-        with tempfile.TemporaryDirectory(prefix=".tts-native-stage-", dir=target.parent) as folder:
-            temporary = Path(folder)
-            for name, data in files.items():
-                (temporary / name).write_bytes(data)
-            for name in files:
-                os.replace(temporary / name, target / name)
-    verify_inputs(target, expected)
-    # The native snapshot can be hundreds of MB; Gradle does not need it in RAM.
-    del files
 
     if run is None:
         run = subprocess.run
@@ -116,6 +83,8 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
         tasks.extend([":geniex-engine:assembleDebug", ":geniex-engine:stageGenieXSdkAar"])
     run([str(root / "gradlew"), "--no-daemon",
          "-Plami.allowMissingQairt244Jni=false",
+         f"-Plami.standardQairtSdkDir={sdk}",
+         f"-Plami.standardQairtNativeDir={source}",
          "-Plami.standardGpuOpenClEnabled=true",
          "-Plami.voiceIntegrationTrial=false",
          "-Plami.residentCpDiagnosticPackaging=false",
@@ -128,9 +97,9 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
         raise ValueError(f"Integrated APK was not produced: {apk}")
     # Keep this mandatory even though strict assemble also has a verification
     # dependency. A returned Gradle success alone is not delivery evidence.
-    run([sys.executable, str(root / "scripts/stage_standard_gpu_opencl.py"),
-         "--apk", str(apk)], cwd=root, check=True)
-    summary.update({"staged_inputs": str(target), "apk": str(apk), "final_apk_verified": True})
+    run([sys.executable, str(root / "scripts/stage_standard_qairt250.py"),
+         "--sdk", str(sdk), "--native", str(source), "--apk", str(apk)], cwd=root, check=True)
+    summary.update({"apk": str(apk), "final_apk_verified": True})
     if geniex:
         summary.update({"geniex_apk": str(root / GENIEX_APK),
                         "geniex_sdk_library_count": verify_geniex_packages(root)})
@@ -139,12 +108,14 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--native-dir", type=Path, help="Directory containing the complete pinned arm64 runtime")
+    parser.add_argument("--native-dir", type=Path, help="Native output from rebuild_qairt250_standard_native_stack.sh")
+    parser.add_argument("--sdk", type=Path, help="Path to QAIRT 2.50.40.260831")
     parser.add_argument("--verify-only", action="store_true", help="Check inputs without staging or running Gradle")
     parser.add_argument("--geniex", action="store_true", help="Build and verify the matching GenieX companion APK")
     args = parser.parse_args(argv)
     try:
-        summary = build_integrated(native_dir=args.native_dir, verify_only=args.verify_only, geniex=args.geniex)
+        summary = build_integrated(native_dir=args.native_dir, verify_only=args.verify_only, geniex=args.geniex,
+                                   sdk_dir=args.sdk)
     except (OSError, ValueError, BadZipFile, KeyError, subprocess.CalledProcessError) as failure:
         print(f"Integrated TTS build failed: {failure}", file=sys.stderr)
         return 1

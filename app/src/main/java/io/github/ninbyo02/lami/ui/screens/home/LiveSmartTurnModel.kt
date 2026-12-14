@@ -57,8 +57,10 @@ internal class LiveTurnComparison(
                     } finally {
                         sample.pcm.fill(0)
                     }
-                    val prediction = LiveTurnPrediction(score, SystemClock.elapsedRealtime())
-                    withContext(Dispatchers.Main.immediate) { sample.accept(prediction) }
+                    if (score in 0f..1f) {
+                        val prediction = LiveTurnPrediction(score, SystemClock.elapsedRealtime())
+                        withContext(Dispatchers.Main.immediate) { sample.accept(prediction) }
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -92,7 +94,8 @@ internal class LiveTurnComparison(
         val scoreMilli = observation.probability?.let { (it * 1000).roundToInt() }
         Log.i("LamiLiveTurnComparison",
             "resumed=${if (observation.resumed) 1 else 0} legacy_ms=${observation.legacyDelayMs ?: -1} " +
-                "candidate_ms=${observation.predictionDelayMs ?: -1} probability_milli=${scoreMilli ?: -1}")
+                "candidate_ms=${observation.predictionDelayMs ?: -1} probability_milli=${scoreMilli ?: -1} " +
+                "extra_wait_ms=${observation.extraWaitMs} shortened_by_ms=${observation.shortenedByMs}")
     }
 
     override fun close() {

@@ -49,13 +49,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.calendarReadIntent
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import io.github.ninbyo02.lami.ui.screens.settings.LiveReplyPreparationPreference
 import io.github.ninbyo02.lami.ui.screens.settings.LiveTurnComparisonPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveConversationLatency
+import io.github.ninbyo02.lami.tts.LiveConversationModelTts
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import io.github.ninbyo02.lami.laya.LayaChatTrial
+import java.io.Closeable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -63,6 +67,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+
+internal data class LiveCalendarReadControls(
+    val request: CalendarReadingSession?,
+    val onDeliver: (String) -> Unit,
+    val onCancel: (String) -> Unit,
+)
 
 internal data class ChatLiveConversationConfig(
     val enabled: Boolean,
@@ -90,7 +100,34 @@ internal data class ChatLiveConversationConfig(
     val completedAddressedAnswer: LiveMemoryTurn? = null,
     val onResumeReading: (() -> Unit)? = null,
     val specificationDiscussion: Boolean = false,
+    val backgroundSearchTurn: LiveMemoryTurn? = null,
+    val onCancelBackgroundSearch: (LiveMemoryTurn) -> Unit = {},
+    val prepareReply: ((String) -> PreparedLiveReply?)? = null,
+    val calendarRead: LiveCalendarReadControls? = null,
 )
+
+private fun ChatLiveConversationConfig.isSearchStop(text: String, requireAddress: Boolean): Boolean =
+    backgroundSearchTurn != null && (!requireAddress || liveSpeechHasAddress(text)) &&
+        liveBackgroundSearchStopCommand(text, !busy && !speaking && backchannelVoice?.isSpeaking?.value != true)
+
+private fun ChatLiveConversationConfig.acceptQuestion(
+    frames: List<ChatLiveCameraFrame>,
+    decision: LiveSpeechDecision,
+    timing: LiveSpeechTiming,
+    preparation: LiveReplyPreparation?,
+    interruptedReading: Boolean,
+): Boolean {
+    val prepared = if (prepareReply != null && backgroundSearchTurn == null && camera?.enabled != true && frames.isEmpty()) {
+        preparation?.take(decision.text)
+    } else null
+    var accepted = false
+    try {
+        accepted = onQuestion(frames, decision.text, LiveSpeechRequest(timing, decision.address, prepared, interruptedReading))
+        return accepted
+    } finally {
+        if (!accepted) prepared?.close()
+    }
+}
 
 internal val LocalLiveSpeechRecognition = staticCompositionLocalOf<ChatLiveSpeechRecognition?> { null }
 
@@ -100,9 +137,10 @@ internal fun ChatLiveConversationControls(
     cameraReady: Boolean,
     framesAt: (Long, Long) -> List<ChatLiveCameraFrame>,
     recognition: ChatLiveSpeechRecognition? = null,
-    retainIntentRuntime: (Context) -> AutoCloseable? = LayaChatTrial::retainRouterRuntime,
+    retainIntentRuntime: (Context) -> Closeable? = LayaChatTrial::retainRouterRuntime,
 ) {
     val context = LocalContext.current
+    val prepareReply by remember(context) { LiveReplyPreparationPreference(context) }.enabled.collectAsState(initial = false)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -117,18 +155,30 @@ internal fun ChatLiveConversationControls(
     val showLatency by preferences.liveConversationLatencyFlow.collectAsState(initial = false)
     val comparisonPreferences = remember(context) { LiveTurnComparisonPreferences(context) }
     val turnComparisonEnabled by comparisonPreferences.enabled.collectAsState(initial = false)
+    val smartTurnWaiting by comparisonPreferences.smartTurnWaiting.collectAsState(initial = true)
+    val smartTurnEarlyEnd by comparisonPreferences.smartTurnEarlyEnd.collectAsState(initial = false)
     val latestRequireAddress by rememberUpdatedState(requireAddress)
     val scope = rememberCoroutineScope()
-    val compareNow = turnComparisonEnabled && resumed && config.enabled
-    val comparison = remember(context, scope, compareNow) {
-        if (compareNow) LiveTurnComparison(context.assets, scope) else null
+    val recognitionOverride = recognition ?: LocalLiveSpeechRecognition.current
+    val runSmartTurn = (turnComparisonEnabled || smartTurnWaiting || smartTurnEarlyEnd) &&
+        resumed && config.enabled && recognitionOverride == null
+    val comparison = remember(context, scope, runSmartTurn) {
+        if (runSmartTurn) LiveTurnComparison(context.assets, scope) else null
     }
     DisposableEffect(comparison) { onDispose { comparison?.close() } }
-    val recognizer = recognition ?: LocalLiveSpeechRecognition.current ?: remember(context, comparison) {
+    val recognizer = recognitionOverride ?: remember(context, comparison, smartTurnWaiting, smartTurnEarlyEnd, requireAddress) {
         ChatLiveSpeechRecognition { callbacks ->
             ChatLiveSpeechRecognizer.recognizeWithComparison(context, callbacks.onListening, callbacks.onSpeechStart,
                 callbacks.onSpeechEnd, callbacks.onPartialTranscript, callbacks.audioFeedback,
                 comparison = comparison,
+                vocabulary = if (requireAddress) listOf("ラミィ") else emptyList(),
+                useSmartTurnWaiting = smartTurnWaiting,
+                preferAddressedSpeech = requireAddress,
+                mayEndEarly = {
+                    val current = latestConfig
+                    smartTurnEarlyEnd && current.enabled && current.camera?.enabled != true &&
+                        current.backgroundSearchTurn == null
+                },
                 mayCompare = {
                     val current = latestConfig
                     !current.busy && !current.speaking && current.backchannelVoice?.isSpeaking?.value != true &&
@@ -212,6 +262,9 @@ internal fun ChatLiveConversationControls(
     val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
         if (followUpMode && mayListen) LiveConversationFollowUp(SystemClock::elapsedRealtime, config.completedAddressedAnswer) else null
     }
+    var followUpAddressHint by remember(followUp) { mutableStateOf<LiveFollowUpRecognitionOutcome?>(null) }
+    var followUpStats by remember(config.enabled, followUpMode) { mutableStateOf(LiveFollowUpRecognitionStats()) }
+    var showFollowUpStats by remember(config.enabled, followUpMode) { mutableStateOf(false) }
     SideEffect {
         followUp?.observe(config.completedAddressedAnswer, ready = !config.busy && !config.speaking &&
             voice?.isSpeaking?.value != true && config.turnError == null && config.camera?.spokenNotice == null &&
@@ -226,32 +279,57 @@ internal fun ChatLiveConversationControls(
                 current.enabled && current.visualSearch === visualSearch && current.backchannelVoice === voice &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     !current.speaking && voice?.isSpeaking?.value != true &&
+                    (!current.busy || current.backgroundSearchTurn == null) &&
                     current.camera?.spokenNotice == null && capturePhase == LiveSpeechCapturePhase.WAITING &&
                     (routeStatus?.headset == true || echoCancellationReady)
             }
         }
     }
-    LaunchedEffect(mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart, followUp) {
+    LaunchedEffect(mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart, followUp, visualSearch, prepareReply) {
         if (!mayListen) return@LaunchedEffect
         val recovery = LiveSpeechRecovery()
+        val speaker = followUp?.let { LiveConversationSpeaker(context.assets) }
+        val followUpRecognizer = followUp?.let { LiveFollowUpRecognizer(context.assets) }
+        var replyPreparation: LiveReplyPreparation? = null
         try {
             while (true) {
+                replyPreparation?.close()
+                replyPreparation = if (prepareReply) LiveReplyPreparation(this) { text ->
+                    latestConfig.prepareReply?.invoke(text)
+                } else null
                 var captureCamera = latestConfig.camera
                 var cameraEpoch = captureCamera?.epoch
+                var searchAtSpeechStart = latestConfig.backgroundSearchTurn
+                var calendarAtSpeechStart = latestConfig.calendarRead?.request?.id
                 var utteranceStarted = false
+                var interruptedReading = false
                 capturePhase = LiveSpeechCapturePhase.WAITING
                 captureNotice = null
+                visualSearch?.speechInProgress = false
                 val captured = LiveConversationSpeechCapture(
                     recognition = recognizer,
                     current = {
                         val current = latestConfig
                         val progress = current.visualSearch?.spokenProgress
+                        val playback = current.backchannelVoice?.playbackState
+                        val output = playback?.value?.output
+                        val readingReply = if (playback == null) current.speaking
+                            else output == LiveVoiceOutput.PCM_REPLY || output == LiveVoiceOutput.ANDROID_REPLY
                         LiveSpeechReplyState(current.busy, current.speaking || current.backchannelVoice?.isSpeaking?.value == true ||
                             current.camera?.spokenNotice != null || progress != null,
                             listOfNotNull(current.answer, current.camera?.notice, liveCameraNoticeEchoText(current.camera?.spokenNotice),
-                                progress).joinToString("\n"))
+                                progress).joinToString("\n"), readingReply = readingReply)
                     },
-                    interrupt = { latestConfig.onInterrupt(it).also { stopped -> if (stopped) followUp?.close() } },
+                    interrupt = { speechAt ->
+                        val current = latestConfig
+                        val pcmReply = current.backchannelVoice?.playbackState?.value?.output == LiveVoiceOutput.PCM_REPLY
+                        current.onInterrupt(speechAt).also { stopped ->
+                            if (stopped) {
+                                interruptedReading = pcmReply
+                                followUp?.close()
+                            }
+                        }
+                    },
                     framesAt = { start, end ->
                         if (captureCamera === latestConfig.camera && cameraEpoch == captureCamera?.epoch)
                             latestFramesAt(start, end) else emptyList()
@@ -269,8 +347,11 @@ internal fun ChatLiveConversationControls(
                             utteranceStarted = true
                             captureCamera = latestConfig.camera
                             cameraEpoch = captureCamera?.epoch
+                            searchAtSpeechStart = latestConfig.backgroundSearchTurn
+                            calendarAtSpeechStart = latestConfig.calendarRead?.request?.id
                             latestConfig.visualSearch?.cancelProgress()
                         }
+                        if (phase != LiveSpeechCapturePhase.WAITING) visualSearch?.speechInProgress = true
                         capturePhase = phase; captureNotice = null
                     },
                     echoReady = { echoCancellationReady = it },
@@ -279,15 +360,40 @@ internal fun ChatLiveConversationControls(
                         val current = latestConfig
                         (!latestRequireAddress || liveSpeechHasAddress(text)) &&
                             (current.camera?.acceptsControl(text, SystemClock.elapsedRealtime()) == true ||
-                                current.onResumeReading != null && liveReadingResumeCommand(text))
+                                current.onResumeReading != null && liveReadingResumeCommand(text) ||
+                                current.calendarRead != null && liveCalendarReadStopCommand(text) ||
+                                current.isSearchStop(text, latestRequireAddress))
                     },
                     followUp = followUp,
+                    replyPreparation = replyPreparation,
+                    speakerVerification = speaker,
+                    recognizeSeparated = followUpRecognizer?.let { it::recognize },
                 ).recognize()
                 currentCoroutineContext().ensureActive()
+                captured.followUpRecognition?.let { event ->
+                    followUpStats = followUpStats.record(event)
+                    if (captured.needsAddress) followUpAddressHint = event.outcome
+                }
                 when (val result = captured.speech) {
                     is ChatLiveSpeechResult.Recognized -> {
                         recovery.recovered()
                         val decision = checkNotNull(captured.decision)
+                        if (decision.intent != LiveSpeechIntent.IGNORE && liveSpeechHasAddress(result.text)) followUpAddressHint = null
+                        val configAtDelivery = latestConfig
+                        val calendarRead = configAtDelivery.calendarRead
+                        if (calendarRead != null && decision.intent != LiveSpeechIntent.IGNORE &&
+                            (!latestRequireAddress || liveSpeechHasAddress(result.text)) &&
+                            liveCalendarReadStopCommand(result.text)
+                        ) {
+                            calendarAtSpeechStart?.let(calendarRead.onCancel)
+                            continue
+                        }
+                        val searchToStop = searchAtSpeechStart
+                        if (searchToStop != null && decision.intent != LiveSpeechIntent.IGNORE &&
+                            configAtDelivery.isSearchStop(result.text, latestRequireAddress)) {
+                            configAtDelivery.onCancelBackgroundSearch(searchToStop)
+                            continue
+                        }
                         val resumeReading = latestConfig.onResumeReading
                         if (resumeReading != null && decision.intent == LiveSpeechIntent.REQUEST &&
                             (!latestRequireAddress || liveSpeechHasAddress(result.text)) && liveReadingResumeCommand(result.text)
@@ -322,6 +428,7 @@ internal fun ChatLiveConversationControls(
                             continue
                         }
                         if (decision.intent != LiveSpeechIntent.REQUEST) continue
+                        if (configAtDelivery.backgroundSearchTurn != null && isLiveUserBackchannel(liveSpeechWords(decision.text))) continue
                         followUp?.close()
                         val current = latestConfig
                         val conversational = decision.address == LiveSpeechAddress.FOLLOW_UP
@@ -340,7 +447,8 @@ internal fun ChatLiveConversationControls(
                             val accepted = current.enabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                                 if (calendarIntent != null) {
                                     current.onCalendarQuestion?.invoke(decision.text, calendarIntent, captured.timing) == true
-                                } else current.onQuestion(frames, decision.text, LiveSpeechRequest(captured.timing, decision.address))
+                                } else current.acceptQuestion(frames, decision, captured.timing, replyPreparation, interruptedReading)
+                            replyPreparation?.close()
                             if (!accepted) {
                                 captureNotice = "発話を受け付けられませんでした。もう一度話してください。"
                                 delay(900)
@@ -349,7 +457,9 @@ internal fun ChatLiveConversationControls(
                             lastQuestion = decision.text
                             awaitingTurn = true
                             val acknowledged = try {
-                                awaitLiveConversationTurnAcknowledgment { latestConfig }
+                                awaitLiveConversationTurnAcknowledgment(
+                                    current.backgroundSearchTurn, current.calendarRead?.request?.id,
+                                ) { latestConfig }
                             } finally {
                                 awaitingTurn = false
                             }
@@ -378,7 +488,13 @@ internal fun ChatLiveConversationControls(
                 }
             }
         } finally {
-            withContext(NonCancellable) { backchannels.finishAndJoin() }
+            replyPreparation?.close()
+            visualSearch?.speechInProgress = false
+            withContext(NonCancellable) {
+                if (followUpRecognizer != null) withContext(Dispatchers.Default) { followUpRecognizer.close() }
+                speaker?.close()
+                backchannels.finishAndJoin()
+            }
         }
     }
 
@@ -386,6 +502,23 @@ internal fun ChatLiveConversationControls(
     val playback = voice?.playbackState
     val output = remember(playback) { playback?.map { it.output }?.distinctUntilChanged() }
         ?.collectAsState(initial = null)?.value
+    fun calendarCanSpeak(current: ChatLiveConversationConfig): Boolean =
+        current.enabled && capturePhase == LiveSpeechCapturePhase.WAITING && !awaitingTurn &&
+            !current.busy && !current.speaking && current.backchannelVoice?.isSpeaking?.value != true &&
+            current.backchannelVoice?.playbackState?.value?.output == null &&
+            current.camera?.spokenNotice == null && current.visualSearch?.spokenProgress == null &&
+            current.visualSearch?.speechInProgress != true
+
+    val calendarRequest = config.calendarRead?.request
+    val calendarReadyId = calendarRequest?.takeIf { it.stage == CalendarReadingStage.READY }?.id
+    val calendarAtRest = resumed && output == null && calendarCanSpeak(config)
+    LaunchedEffect(calendarReadyId, calendarAtRest) {
+        if (calendarReadyId != null && calendarAtRest && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            calendarCanSpeak(latestConfig)
+        ) {
+            latestConfig.calendarRead?.takeIf { it.request?.id == calendarReadyId }?.onDeliver?.invoke(calendarReadyId)
+        }
+    }
     val preparingVoice = config.speaking && playback != null && output != LiveVoiceOutput.PCM_REPLY &&
         output != LiveVoiceOutput.ANDROID_REPLY
     val speakingNow = if (playback == null) config.speaking || spokenProgress != null else when (output) {
@@ -400,7 +533,8 @@ internal fun ChatLiveConversationControls(
         spokenProgress != null -> spokenProgress
         speakingNow -> "読み上げ中…"
         preparingVoice -> "音声を準備中…"
-        config.busy || awaitingTurn -> config.operationStatus ?: config.visualSearch?.statusTitle ?: "回答中…"
+        config.busy || awaitingTurn -> config.operationStatus ?:
+            config.visualSearch?.statusTitle?.takeIf { config.backgroundSearchTurn == null } ?: "回答中…"
         config.camera?.enabled != false && !cameraReady -> config.camera?.error ?: "カメラを準備中…（声でオフにできます）"
         routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
         else -> captureNotice ?: capturePhase.label
@@ -448,6 +582,7 @@ internal fun ChatLiveConversationControls(
                     output = output,
                     preparingVoice = preparingVoice,
                     defaultSprite = !customSprite,
+                    syncSupertonicMouth = (voice as? LiveConversationModelTts)?.usesSupertonicMouthSync == true,
                 )
                 Text(
                     it,
@@ -467,14 +602,60 @@ internal fun ChatLiveConversationControls(
                 }
             }, modifier = Modifier.testTag("chat-live-conversation-interrupt")) { Text("返答を止める") }
         }
+        config.backgroundSearchTurn?.takeIf { visualSearch?.web?.busy != true }?.let { search ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (visualSearch?.stage == LiveVisualSearchStage.ANSWERING) "検索結果の案内待ち" else "ウェブ検索中",
+                    style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { config.onCancelBackgroundSearch(search) },
+                    modifier = Modifier.testTag("live-background-search-cancel")) { Text("検索を中止") }
+            }
+        }
+        if (calendarRequest != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("live-calendar-read")) {
+                Text(when (calendarRequest.stage) {
+                    CalendarReadingStage.READING -> "Googleカレンダーの予定を確認中"
+                    CalendarReadingStage.PERMISSION -> "カレンダーの読み取り許可を確認中"
+                    CalendarReadingStage.READY -> "予定の案内待ち"
+                }, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { config.calendarRead.onCancel(calendarRequest.id) },
+                    modifier = Modifier.testTag("live-calendar-read-cancel")) { Text("予定確認を中止") }
+            }
+        }
         if (config.enabled && requireAddress) {
-            Text(if (followUpMode) "「ラミィ」と呼びかけて話します。返答の直後は「もう少し短く」などで続けられます。"
-                else "「ラミィ」と呼びかけてから話してください。", style = MaterialTheme.typography.labelSmall)
+            val addressHint = when (followUpAddressHint) {
+                LiveFollowUpRecognitionOutcome.SPEAKER_MISSED ->
+                    "声を確認できませんでした。「ラミィ」と呼びかけて、もう一度話してください。"
+                LiveFollowUpRecognitionOutcome.TRANSCRIPT_MISSED, LiveFollowUpRecognitionOutcome.RETRY_UNAVAILABLE ->
+                    "言葉を聞き取れませんでした。「ラミィ」と呼びかけて、もう一度話してください。"
+                else -> if (followUpMode) "「ラミィ」と呼びかけて話します。返答の直後は、同じ方が「もう少し短く」などで続けられます。"
+                    else "「ラミィ」と呼びかけてから話してください。"
+            }
+            Text(addressHint, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (followUpMode) {
+                TextButton(onClick = { showFollowUpStats = !showFollowUpStats },
+                    modifier = Modifier.testTag("live-follow-up-recognition-details")) {
+                    Text(if (showFollowUpStats) "聞き取りの内訳を閉じる" else "聞き取りの内訳")
+                }
+                if (showFollowUpStats) {
+                    Column(modifier = Modifier.testTag("live-follow-up-recognition-stats")) {
+                        Text("分離した声の再認識 ${followUpStats.retries}回・聞き取れた回数 ${followUpStats.recovered}回",
+                            style = MaterialTheme.typography.labelSmall)
+                        Text("文字起こしで見送り ${followUpStats.transcriptMisses}件・話者判定で見送り ${followUpStats.speakerMisses}件",
+                            style = MaterialTheme.typography.labelSmall)
+                        if (followUpStats.unavailable > 0) {
+                            Text("再認識を利用できなかった回数 ${followUpStats.unavailable}回", style = MaterialTheme.typography.labelSmall)
+                        }
+                        followUpStats.last?.let { Text("直近の結果　${it.label}", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
         }
         if (config.speaking && routeStatus?.headset != true && !echoCancellationReady) {
             Text("続けて話すときは「返答を止める」を押してください。", style = MaterialTheme.typography.labelSmall)
         } else if (config.enabled && config.visualSearch?.acceptsConditions == true && recognitionError == null) {
-            Text("検索中も「いま何を調べてる？」「予算は1万円まで」と話せます。", style = MaterialTheme.typography.labelSmall,
+            Text(if (config.backgroundSearchTurn != null) "検索中も質問や条件の変更ができます。"
+                else "検索中も「いま何を調べてる？」「予算は1万円まで」と話せます。", style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.testTag("live-search-refinement-hint"))
         } else if (config.enabled && config.busy && recognitionError == null) {
             Text(if (followUpMode) "「ラミィ、待って」で返答を止めます。"
@@ -487,7 +668,10 @@ internal fun ChatLiveConversationControls(
                     maxLines = 3, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("live-search-conditions").semantics { liveRegion = LiveRegionMode.Polite })
             }
-            WebSearchPanel(it.web, LocalWebSearchHomeBindings.current)
+            WebSearchPanel(it.web, LocalWebSearchHomeBindings.current) {
+                val search = config.backgroundSearchTurn
+                if (search != null) config.onCancelBackgroundSearch(search) else it.web.cancel()
+            }
         }
         if (config.enabled && !microphoneGranted && permissionRequested) {
             Row {
@@ -553,7 +737,7 @@ internal fun ChatLiveConversationControls(
             val report = config.latency?.snapshot?.collectAsState()?.value
             LiveConversationLatencyPanel(report)
         }
-        if (comparison != null) {
+        if (turnComparisonEnabled && comparison != null) {
             val stats by comparison.snapshot.collectAsState()
             LiveTurnComparisonPanel(stats)
         }

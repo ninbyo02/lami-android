@@ -19,8 +19,16 @@ import kotlinx.coroutines.delay
 import java.text.Normalizer
 
 /** A fast tool can finish between frames, so a terminal reply/error also acknowledges the turn. */
-internal suspend fun awaitLiveConversationTurnAcknowledgment(current: () -> ChatLiveConversationConfig): Boolean {
-    fun acknowledged() = current().let { it.busy || !it.answer.isNullOrBlank() || !it.turnError.isNullOrBlank() }
+internal suspend fun awaitLiveConversationTurnAcknowledgment(
+    previousBackgroundSearch: LiveMemoryTurn? = null,
+    previousCalendarReadId: String? = null,
+    current: () -> ChatLiveConversationConfig,
+): Boolean {
+    fun acknowledged() = current().let {
+        it.busy || !it.answer.isNullOrBlank() || !it.turnError.isNullOrBlank() ||
+            it.backgroundSearchTurn?.let { turn -> turn !== previousBackgroundSearch } == true ||
+            it.calendarRead?.request?.id?.let { id -> id != previousCalendarReadId } == true
+    }
     repeat(120) {
         if (acknowledged()) return true
         delay(25)

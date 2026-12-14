@@ -5,7 +5,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -19,6 +21,46 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LamiNeuralChatStreamingTest {
+    @Test fun bufferedShortReplyPlaysExactlyOnceAfterSlowSynthesisCompletes() = runTest {
+        val pcm = floatArrayOf(0.1f, 0.2f, 0.3f)
+        val played = mutableListOf<Float>()
+        val starts = mutableListOf<Long>()
+        val events = mutableListOf<TtsStreamEvent>()
+        var syntheses = 0
+        val engine = LamiNeuralChatVoiceEngine(
+            RuntimeEnvironment.getApplication(), File("unused"), streamingEnabled = true,
+            preferEarlyStart = false, scope = backgroundScope,
+            planText = { text, _ -> listOf(text) },
+            streamSpeech = { _, _, _ -> error("Incomplete PCM must stay silent") },
+            synthesizeSpeech = { _, _ ->
+                syntheses++
+                delay(3_000)
+                pcm
+            },
+            playPreparedSpeech = { prepared, started, _ ->
+                started()
+                played.addAll(prepared.toList())
+            },
+        )
+        engine.setOnAudioStarted { starts += testScheduler.currentTime }
+        engine.setOnStreamingProgress { events += it.event }
+
+        engine.speak("こんばんは。")
+        advanceTimeBy(2_999)
+        assertEquals(1, syntheses)
+        assertTrue(engine.isSpeaking.value)
+        assertTrue(played.isEmpty())
+        assertTrue(starts.isEmpty())
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(pcm.toList(), played)
+        assertEquals(listOf(3_000L), starts)
+        assertEquals(listOf(TtsStreamEvent.GENERATION_STARTED, TtsStreamEvent.GENERATION_COMPLETED), events)
+        assertFalse(engine.isSpeaking.value)
+        engine.shutdown()
+    }
+
     @Test fun explicitShortReplyUsesStreamingAndFlushesFinalPrefixBeforeIdle() = runTest {
         val eos = CompletableDeferred<Unit>()
         val heard = mutableListOf<Float>()

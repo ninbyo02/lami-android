@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveConversationFollowUpTest {
+    @Test fun conciseFollowUpsStillNeedACompleteConversationalIntent() {
+        for (request in listOf("もう少し詳しく説明", "もっと詳しく説明してくれ", "もっと詳しくせえ", "もう少し短くまとめてもらえる",
+            "どういう意味ですか？", "要点だけ", "その具体例をあげてください")
+        ) {
+            assertTrue(request, isLiveConversationFollowUp(request.replace('？', '?')))
+        }
+        for (fragment in listOf("もう少し", "もっと", "要点", "どういう", "もう少し右",
+            "もう少し待って", "もっと詳しく説明して、テレビをつけて")
+        ) {
+            assertFalse(fragment, isLiveConversationFollowUp(fragment))
+        }
+    }
+
     @Test fun theWindowStartsAfterTheReplyAndUsesTheBeginningOfTheUtterance() {
         var now = 100L
         val window = LiveConversationFollowUp({ now })

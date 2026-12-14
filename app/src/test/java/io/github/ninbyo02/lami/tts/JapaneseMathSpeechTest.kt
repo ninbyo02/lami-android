@@ -27,6 +27,30 @@ class JapaneseMathSpeechTest {
     }
 
     @Test
+    fun readsElectricalQuantitiesAndKeepsFormulaVariablesDistinct() {
+        assertEquals(
+            "アイ イコール 12ボルト わる 6オーム イコール 2アンペア。",
+            readLatexForJapaneseSpeech("""\[I=\frac{12V}{6\Omega}=2A\]"""),
+        )
+        assertEquals(
+            "アール イコール 3ボルト わる 0.5アンペア イコール 6オーム",
+            readLatexForJapaneseSpeech("""\(R=\frac{3\,\mathrm{V}}{.5\,\text{A}}=6\,\mathrm{\Omega}\)"""),
+        )
+        assertEquals("ブイ イコール アイ かける アール", readLatexForJapaneseSpeech("""\(V=IR\)"""))
+        assertEquals("12ボルト わる 6キロオーム イコール 2ミリアンペア",
+            readLatexForJapaneseSpeech("""\(\frac{12\mathrm{V}}{6\,k\Omega}=2\mathrm{mA}\)"""))
+    }
+
+    @Test
+    fun readsUnicodeScriptsAndGreekVariablesInEquations() {
+        assertEquals(
+            "デルタ ブイの下付き1 イコール エックスの2乗 プラスマイナス シータ",
+            readLatexForJapaneseSpeech("""\(\Delta V₁=x²±θ\)"""),
+        )
+        assertEquals("ブイの下付きオー ユー ティー", readLatexForJapaneseSpeech("""\(V_{out}\)"""))
+    }
+
+    @Test
     fun keepsEnglishProseAndCurrencyAndWaitsForOpenDisplayMath() {
         val english = "The answer is \\(x^2\\)."
         assertEquals(english, readLatexForJapaneseSpeech(english))

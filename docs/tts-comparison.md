@@ -46,16 +46,16 @@ python3 scripts/build_supertonic_streaming_runtime.py \
 
 env -u ANDROID_SDK_ROOT ANDROID_HOME="$HOME/Android/Sdk" \
   python3 scripts/build_tts_integrated.py \
-    --native-dir /path/to/verified/combined-runtime/arm64-v8a
+    --native-dir /path/to/qairt250-build/sources.XXXXXXXX/native
 ```
 
 出力は`app/libs/sherpa-onnx-1.13.6-lami-stream.aar`です。Gradleはこの生成物がある場合に優先し、元のORT・Java classesは維持します。
 対応ABIは既定で`arm64-v8a`と`x86_64`です。元AARだけの場合はSupertonicのストリーミング能力確認で明示エラーになります。
 再作成・既存nativeビルドからのパッケージ化・ハッシュ記録は[Supertonicのnativeビルド手順](tts-supertonic-pcm-streaming.md)を参照してください。
 
-実機の統合版には、[検証済みGPU/NPUランタイム](standard_gpu_opencl_runtime.md)の14ライブラリも必要です。
-上のスクリプトは入力全体を検査してから配置し、通常の`standardDebug`とAndroidTest APKを作り、最終APKも照合します。
-配置済みなら`--native-dir`を省略でき、`--verify-only`では検査だけを行います。
+実機の統合版には、QAIRT 2.50.40 SDKと再ビルドしたLiteRTランタイムが必要です。[GPU/NPUランタイムのビルド手順](standard_gpu_opencl_runtime.md)
+上のスクリプトは入力を照合してから`standardDebug`とAndroidTest APKを作り、完成したAPKを検査します。
+`artifacts/standard-qairt250/native`に入力を用意した場合は`--native-dir`を省略できます。`--verify-only`は入力の照合だけを実行します。
 Java APIもこのランタイムと同じLiteRT-LM 0.11.0を使用します。
 
 `-Plami.allowMissingQairt244Jni=true`は実機NPUを含まない隔離スモーク用です。実機の統合版には使わないでください。

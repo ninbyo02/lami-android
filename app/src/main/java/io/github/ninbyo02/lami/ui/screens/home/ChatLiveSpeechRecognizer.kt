@@ -31,6 +31,8 @@ internal object ChatLiveSpeechRecognizer {
     private val sessionMutex = Mutex()
     private const val RECOGNITION_TIMEOUT_MS = 25_000L
     private const val MINIMUM_LISTENING_MS = 500L
+    private const val FOLLOW_UP_OVERLAP_INPUT_MS = 3_200L
+    private const val FOLLOW_UP_FINAL_WAIT_MS = 1_200L
     private const val MICROPHONE_PERMISSION_MESSAGE = "ライブ会話にはマイクの許可が必要です。"
     private const val RECOGNITION_FAILURE_MESSAGE = "音声認識を開始または完了できませんでした。もう一度お試しください。"
 
@@ -56,6 +58,9 @@ internal object ChatLiveSpeechRecognizer {
         audioFeedback: ChatLiveSpeechAudioFeedback?,
         comparison: LiveTurnComparison?,
         vocabulary: List<String> = emptyList(),
+        useSmartTurnWaiting: Boolean = false,
+        preferAddressedSpeech: Boolean = false,
+        mayEndEarly: () -> Boolean = { false },
         mayCompare: () -> Boolean,
     ): ChatLiveSpeechResult = sessionMutex.withLock { withContext(Dispatchers.Main.immediate) {
         val priority = io.github.ninbyo02.lami.tts.SpeechQualityRuntime.prioritize()
@@ -77,48 +82,100 @@ internal object ChatLiveSpeechRecognizer {
             coroutineScope {
                 val result = CompletableDeferred<ChatLiveSpeechResult>()
                 val inputReady = CompletableDeferred<Unit>()
-                val transcript = ChatLiveSpeechTranscript()
+                val transcript = ChatLiveSpeechTranscript(preferAddressedSpeech)
                 var source: ChatLiveSpeechAudioSource? = null
                 var audioJob: Job? = null
                 var endInputJob: Job? = null
+                var overlapEndJob: Job? = null
+                var overlapFinalJob: Job? = null
                 var microphoneStartedAt: Long? = null
                 var ready = false
                 var speechStarted = false
                 var speechEnded = false
-                val endpoint = LiveConversationEndpointTracker()
+                var speakerBoundary: Pair<String, Int>? = null
+                var segmentConfidence: Pair<String, Float>? = null
+                val endpoint = LiveConversationEndpointTracker(preferAddressedSpeech)
                 val comparisonCapture = comparison?.capture()
-                fun finishInput() {
+                fun finishInput(plannedEndAtMs: Long? = null) {
                     source?.endInput()
                     if (!speechEnded) {
                         speechEnded = true
                         comparisonCapture?.let {
-                            if (mayCompare()) it.legacyEnded(SystemClock.elapsedRealtime()) else it.discardPause()
+                            if (mayCompare()) it.legacyEnded(SystemClock.elapsedRealtime(), plannedEndAtMs)
+                            else it.discardPause()
                         }
                         onSpeechEnd()
+                        if (result.isActive && audioFeedback?.canRetryFollowUp?.invoke() == true) {
+                            overlapFinalJob = launch {
+                                delay(FOLLOW_UP_FINAL_WAIT_MS)
+                                if (audioFeedback.canRetryFollowUp()) {
+                                    result.complete(ChatLiveSpeechResult.NoSpeech)
+                                }
+                            }
+                        }
                     }
                 }
+                fun earlyEndAtMs(): Long? {
+                    if (comparisonCapture == null || !mayEndEarly() || !mayCompare()) return null
+                    val prediction = comparisonCapture.predictionForPause(endpoint.microphonePauseAt)
+                    return endpoint.smartTurnEarlyEndAtMs(prediction)
+                }
                 fun scheduleInputEnd() {
-                    val startedAt = microphoneStartedAt ?: return
-                    if (!speechStarted || speechEnded) return
-                    val now = SystemClock.elapsedRealtime()
-                    val remainingSilence = endpoint.remainingSilenceMs(now) ?: return
                     endInputJob?.cancel()
+                    val startedAt = microphoneStartedAt ?: return
+                    if (!speechStarted || speechEnded || !result.isActive) return
+                    val now = SystemClock.elapsedRealtime()
+                    val remaining = endpoint.remainingInputEndMs(now) ?: return
+                    val minimumEndAt = startedAt + MINIMUM_LISTENING_MS
+                    val usualEndAt = maxOf(now + remaining, minimumEndAt)
+                    val earlyAt = earlyEndAtMs()?.coerceAtLeast(minimumEndAt)
                     endInputJob = launch {
-                        delay(maxOf(remainingSilence,
-                            MINIMUM_LISTENING_MS - (now - startedAt)))
-                        if (result.isActive && !endpoint.speaking) finishInput()
+                        if (earlyAt != null && earlyAt < usualEndAt) {
+                            delay((earlyAt - now).coerceAtLeast(0))
+                            val checkedAt = SystemClock.elapsedRealtime()
+                            if (!result.isActive || speechEnded) return@launch
+                            if (checkedAt in earlyAt..<usualEndAt && earlyEndAtMs()?.let { it <= checkedAt } == true) {
+                                finishInput(plannedEndAtMs = usualEndAt)
+                                return@launch
+                            }
+                        }
+                        delay((usualEndAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                        val cutoff = SystemClock.elapsedRealtime()
+                        if (!result.isActive || speechEnded || endpoint.remainingInputEndMs(cutoff) != 0L) return@launch
+                        if (!endpoint.speaking && useSmartTurnWaiting && comparisonCapture != null && mayCompare()) {
+                            val prediction = comparisonCapture.predictionForPause(endpoint.microphonePauseAt)
+                            val extraWait = endpoint.remainingSmartTurnWaitMs(cutoff, prediction)
+                            if (extraWait > 0) {
+                                comparisonCapture.beginExtraWait(cutoff)
+                                delay(extraWait)
+                            }
+                        }
+                        if (result.isActive && !speechEnded) finishInput()
                     }
                 }
                 fun startSpeech() {
-                    endInputJob?.cancel()
                     if (!speechStarted) {
                         speechStarted = true
                         onSpeechStart()
+                        if (audioFeedback?.canRetryFollowUp?.invoke() == true) {
+                            // Continuous TV speech can prevent a VAD pause even after a short follow-up.
+                            overlapEndJob = launch {
+                                delay(FOLLOW_UP_OVERLAP_INPUT_MS)
+                                if (result.isActive && !speechEnded && audioFeedback.canRetryFollowUp()) finishInput()
+                            }
+                        }
                     }
                 }
                 fun publishTranscript(text: String) {
                     if (!speechStarted) startSpeech()
-                    endpoint.onTranscript(text, SystemClock.elapsedRealtime())
+                    val stableFollowUp = audioFeedback?.canEndFollowUp?.invoke(text) == true
+                    endpoint.onTranscript(text, SystemClock.elapsedRealtime(), stableFollowUp = stableFollowUp)
+                    audioFeedback?.speakerAudio?.let { audio ->
+                        if (stableFollowUp || preferAddressedSpeech && liveSpeechHasAddressedQuestion(text)) {
+                            val words = liveSpeechWords(text)
+                            if (speakerBoundary?.first != words) speakerBoundary = words to audio.position()
+                        } else speakerBoundary = null
+                    }
                     onPartialTranscript(text)
                 }
                 val listener = object : RecognitionListener {
@@ -141,9 +198,16 @@ internal object ChatLiveSpeechRecognizer {
                         if (!result.isActive) return
                         val text = transcript.finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
                         if (text == null) {
+                            if (speechStarted && audioFeedback?.canRetryFollowUp?.invoke() == true) finishInput()
                             result.complete(ChatLiveSpeechResult.NoSpeech)
                         } else {
                             if (!speechStarted) startSpeech()
+                            val confidence = recognitionConfidence(results)
+                                ?: segmentConfidence?.takeIf { (words, _) -> words == liveSpeechWords(text) }?.second
+                            audioFeedback?.onFinalConfidence?.invoke(confidence)
+                            speakerBoundary?.let { (words, position) ->
+                                if (endpoint.speaking && words == liveSpeechWords(text)) audioFeedback?.speakerAudio?.endNear(position)
+                            }
                             finishInput()
                             result.complete(ChatLiveSpeechResult.Recognized(text, endpoint.microphonePauseAt))
                         }
@@ -151,7 +215,12 @@ internal object ChatLiveSpeechRecognizer {
 
                     override fun onSegmentResults(segmentResults: Bundle) {
                         if (!result.isActive) return
-                        transcript.commit(segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+                        val alternatives = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val first = alternatives?.firstOrNull { it.isNotBlank() }
+                        if (first != null) segmentConfidence = recognitionConfidence(segmentResults)?.let {
+                            liveSpeechWords(first) to it
+                        }
+                        transcript.commit(alternatives)
                             ?.let(::publishTranscript)
                         scheduleInputEnd()
                     }
@@ -161,7 +230,12 @@ internal object ChatLiveSpeechRecognizer {
                     }
 
                     override fun onError(error: Int) {
-                        result.complete(errorResult(error))
+                        if (!result.isActive) return
+                        val failure = errorResult(error)
+                        if (failure == ChatLiveSpeechResult.NoSpeech && speechStarted &&
+                            audioFeedback?.canRetryFollowUp?.invoke() == true
+                        ) finishInput()
+                        result.complete(failure)
                     }
 
                     override fun onRmsChanged(rmsdB: Float) = Unit
@@ -171,7 +245,7 @@ internal object ChatLiveSpeechRecognizer {
                         transcript.update(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
                             ?.let { text ->
                                 publishTranscript(text)
-                                if (endpoint.speaking) endInputJob?.cancel() else scheduleInputEnd()
+                                scheduleInputEnd()
                             }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -195,10 +269,12 @@ internal object ChatLiveSpeechRecognizer {
                                                 startSpeech()
                                             } else {
                                                 if (comparisonCapture != null && mayCompare()) {
-                                                    comparisonCapture.paused(observedAt, comparisonCapture.audio.snapshot())
+                                                    comparisonCapture.paused(observedAt, comparisonCapture.audio.snapshot()) {
+                                                        if (earlyEndAtMs() != null) scheduleInputEnd()
+                                                    }
                                                 }
-                                                scheduleInputEnd()
                                             }
+                                            scheduleInputEnd()
                                             audioFeedback?.onSpeechActivity?.invoke(activity)
                                         }
                                     }
@@ -250,6 +326,8 @@ internal object ChatLiveSpeechRecognizer {
                     val incomplete = result.isActive
                     result.cancel()
                     endInputJob?.cancel()
+                    overlapEndJob?.cancel()
+                    overlapFinalJob?.cancel()
                     if (incomplete) runCatching { recognizer.cancel() }
                     runCatching { recognizer.destroy() }
                     source?.close()
@@ -272,6 +350,12 @@ internal object ChatLiveSpeechRecognizer {
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, ChatLiveSpeechAudioSource.SAMPLE_RATE)
         .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+
+    private fun recognitionConfidence(results: Bundle?): Float? {
+        val index = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.indexOfFirst { it.isNotBlank() } ?: return null
+        return results.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.getOrNull(index)?.takeIf { it in 0f..1f }
+    }
 
     internal fun errorResult(error: Int): ChatLiveSpeechResult = when (error) {
         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ChatLiveSpeechResult.NoSpeech

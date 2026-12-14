@@ -4,6 +4,7 @@ internal enum class LiveSpeechCapturePhase(val label: String) {
     WAITING("発話を待っています"),
     HEARING("聞き取り中…"),
     TRANSCRIBING("文字起こし中…"),
+    RECOGNIZING_AGAIN("分離した声を再認識中…"),
 }
 
 /** Presentation follows actual app work, never words in the model's answer. */
@@ -44,6 +45,7 @@ internal fun liveConversationAvatarPhase(
     else -> when (capture) {
         LiveSpeechCapturePhase.WAITING -> LiveConversationAvatarPhase.WAITING
         LiveSpeechCapturePhase.HEARING -> LiveConversationAvatarPhase.HEARING
-        LiveSpeechCapturePhase.TRANSCRIBING -> LiveConversationAvatarPhase.TRANSCRIBING
+        LiveSpeechCapturePhase.TRANSCRIBING,
+        LiveSpeechCapturePhase.RECOGNIZING_AGAIN -> LiveConversationAvatarPhase.TRANSCRIBING
     }
 }

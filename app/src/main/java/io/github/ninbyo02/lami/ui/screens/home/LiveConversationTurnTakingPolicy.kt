@@ -42,6 +42,16 @@ internal class LiveConversationTurnTakingPolicy {
         words in it || it.length >= 8 && it in words
     }
 
+    /** An interim question can yield playback. Only the recognizer's final result can become a request. */
+    fun interimQuestion(text: String, requireAddress: Boolean): String? {
+        val question = liveSpeechConversationQuestion(liveSpeechPrefix(text)) ?: return null
+        val decision = decide(text, final = true, requireAddress = requireAddress)
+        return question.takeIf {
+            decision.intent == LiveSpeechIntent.REQUEST && decision.interrupt &&
+                !decision.explicitStop && decision.address == LiveSpeechAddress.NONE
+        }
+    }
+
     fun decide(
         text: String,
         final: Boolean,
@@ -120,6 +130,33 @@ internal fun liveSpeechWords(value: String): String = Normalizer.normalize(value
 
 internal fun liveSpeechHasAddress(value: String): Boolean = LIVE_SPEECH_ADDRESS.containsMatchIn(liveSpeechPrefix(value))
 
+internal fun liveSpeechHasAddressedQuestion(value: String): Boolean {
+    val text = liveSpeechPrefix(value)
+    val address = LIVE_SPEECH_ADDRESS.find(text) ?: return false
+    return liveSpeechConversationQuestion(text.drop(address.value.length)) != null
+}
+
+private fun liveSpeechConversationQuestion(content: String): String? {
+    val question = content.trimEnd { it.isWhitespace() || it in "。.!?" }
+    if (question.length < 4 || LIVE_INTERIM_QUESTION_BREAK.containsMatchIn(question)) return null
+    val asksForExplanation = LIVE_INTERIM_EXPLANATION_END.containsMatchIn(question)
+    val asksAQuestion = LIVE_INTERIM_QUESTION_END.containsMatchIn(question) ||
+        LIVE_INTERIM_QUESTION_WORD.containsMatchIn(question) && (content.endsWith('?') || question.endsWith("なの"))
+    return question.takeIf { asksForExplanation || asksAQuestion }
+}
+
+internal fun liveBackgroundSearchStopCommand(value: String, onlySearchIsActive: Boolean): Boolean {
+    val command = liveSpeechPrefix(value).replaceFirst(LIVE_SPEECH_ADDRESS, "")
+        .trimEnd { it.isWhitespace() || it in "。.!！" }
+    return LIVE_SEARCH_CANCEL.matches(command) || onlySearchIsActive && LIVE_SPEECH_STOP.matches(command)
+}
+
+internal fun liveCalendarReadStopCommand(value: String): Boolean {
+    val command = liveSpeechPrefix(value).replaceFirst(LIVE_SPEECH_ADDRESS, "")
+        .trimEnd { it.isWhitespace() || it in "。.!！" }.filterNot(Char::isWhitespace)
+    return LIVE_CALENDAR_READ_CANCEL.matches(command)
+}
+
 internal fun liveReadingResumeCommand(value: String): Boolean {
     val command = liveSpeechPrefix(value).replaceFirst(LIVE_SPEECH_ADDRESS, "")
         .trimEnd { it.isWhitespace() || it in "。.!！" }.filterNot(Char::isWhitespace)
@@ -133,8 +170,13 @@ internal val LIVE_SPEECH_ADDRESS = Regex("(?i)^(?:ねえ[\\s、,。]*)?(?:ラミ
 private val LIVE_READING_RESUME = Regex(
     "(?:(?:読み上げの)?(?:続き|つづき)(?:を|から)?(?:読んで|よんで|読み上げて)|読み上げ(?:を)?再開して)(?:ください|下さい)?",
 )
+private val LIVE_SEARCH_CANCEL = Regex("検索(?:を|は)?(?:止めて|やめて|中止して|キャンセルして)(?:ください|下さい)?")
+private val LIVE_CALENDAR_READ_CANCEL = Regex(
+    "(?:予定|スケジュール|(?i:Google)?カレンダー)(?:の)?(?:確認|照会|読み取り)(?:を|は)?" +
+        "(?:やめて|止めて|辞めて|中止して|キャンセルして)(?:ください|下さい)?",
+)
 internal val LIVE_SPEECH_CORRECTION = Regex("^(?:違う|ちがう|そうじゃなく(?:て)?|訂正(?:して)?|ううん|いや(?=[\\s、,。0-9]|$))")
-private val LIVE_SPEECH_STOP = Regex("^(?:(?:ちょっと)?待って(?!る|いる|いた|います)(?:ください|下さい)?|ストップ(?:して)?|(?:説明|話|読み上げ|検索)(?:を|は)?(?:止めて|やめて|中止して)|止めて|やめて|止まって|黙って)[\\s、,。!！]*")
+internal val LIVE_SPEECH_STOP = Regex("^(?:(?:ちょっと)?待って(?!る|いる|いた|います)(?:ください|下さい)?|ストップ(?:して)?|(?:説明|話|読み上げ|検索)(?:を|は)?(?:止めて|やめて|中止して)|止めて|やめて|止まって|黙って)[\\s、,。!！]*")
 private val LIVE_USER_BACKCHANNEL_WORDS = listOf(
     "うん", "うーん", "ううん", "うぅん", "んー", "ん", "はい", "ええ", "へえ", "へぇ", "へー", "ほう", "なるほど",
     "そっか", "そうか", "そうなんだ", "そうですね", "そうだね", "そうそう", "そう", "いや",
@@ -148,3 +190,9 @@ private val LIVE_SHORT_REQUEST = Regex("なぜ|なんで|いつ|どこ|なに|�
 private val LIVE_SPEECH_SEPARATOR = Regex("[\\s、,。]+")
 private val LIVE_SPEECH_FILLER = Regex("^(?:(?:えーと|ええと|えっと|あの|その)[\\s、,。]+)+")
 private val LIVE_ONLY_FILLER = Regex("(?:えーと|ええと|えっと|あの|その|うーん)")
+private val LIVE_INTERIM_QUESTION_BREAK = Regex("[。.!?「」『』（）()\\\"“”]")
+private val LIVE_INTERIM_EXPLANATION_END = Regex(
+    "(?:教えて|説明して|要約して|解説して)(?:くれますか|もらえますか|ください(?:ますか)?|下さい)?$",
+)
+private val LIVE_INTERIM_QUESTION_WORD = Regex("何|なに|なんで|なぜ|どう|どこ|どれ|どちら|誰|だれ|いつ|いくつ|いくら")
+private val LIVE_INTERIM_QUESTION_END = Regex("(?:ですか|ますか|でしょうか|だっけ|どういう意味|どうして|なぜ)$")

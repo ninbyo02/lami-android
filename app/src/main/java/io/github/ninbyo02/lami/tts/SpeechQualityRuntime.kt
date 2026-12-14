@@ -16,10 +16,12 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.Keep
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -99,11 +101,16 @@ internal object SpeechQualityRuntime {
             }.onFailure { state.value = state.value.copy(lastError = "音声モデルの準備を待っています。") }
         }
 
-        fun priority(): AutoCloseable {
-            active.incrementAndGet(); wake.trySend(Unit)
-            return AutoCloseable {
-                if (active.decrementAndGet() == 0) scope.launch { refresh() }
-                wake.trySend(Unit)
+        // Closeable keeps this app-owned lease off D8's AutoCloseable dispatcher.
+        fun priority(): Closeable {
+            active.incrementAndGet()
+            wake.trySend(Unit)
+            val released = AtomicBoolean()
+            return Closeable {
+                if (released.compareAndSet(false, true)) {
+                    if (active.decrementAndGet() == 0) scope.launch { refresh() }
+                    wake.trySend(Unit)
+                }
             }
         }
 
@@ -118,7 +125,7 @@ internal object SpeechQualityRuntime {
     }
 
     fun runtime(context: Context): Runtime = initialize(context)
-    fun prioritize(): AutoCloseable? = instance?.priority()
+    fun prioritize(): Closeable? = instance?.priority()
 
     fun chatPronunciationSnapshot(): SpeechQualitySnapshot? = currentSnapshot.takeIf { instance?.supported == true }
 

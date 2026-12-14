@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.drive
 
+import io.github.ninbyo02.lami.math.findLatexMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,6 +164,69 @@ class DriveLiteChatVerifierTest {
             verify("""\(\sqrt{81}\) は \(9\) です。""").single().result,
         )
         assertTrue(verify("> \\[\n\\sqrt{81}=8\n\\]").isEmpty())
+    }
+
+    @Test
+    fun checksOhmsLawInDisplayMathAndInProse() {
+        val reply = """
+            \[I = \frac{12V}{6\Omega} = 2A\]
+            抵抗は \(R = \frac{3\,\mathrm{V}}{0.5\,\text{A}} = 6\,\mathrm{\Omega}\) です。
+        """.trimIndent()
+        assertEquals(
+            listOf(DriveLiteResult.Verified("2 A"), DriveLiteResult.Verified("6 Ω")),
+            verify(reply).map { it.result },
+        )
+    }
+
+    @Test
+    fun distinguishesWrongMagnitudesAndIncompatibleElectricalUnits() {
+        val claims = mapOf(
+            """\[I=\frac{12V}{6\Omega}=3A\]""" to DriveLiteResult.Corrected("2 A"),
+            """\[I=\frac{12V}{6\Omega}=2V\]""" to DriveLiteResult.Corrected("2 A"),
+            """\[I=\frac{12V}{6\Omega}=2\]""" to DriveLiteResult.Corrected("2 A"),
+            "12 V ÷ 6 kΩ = 2 mA" to DriveLiteResult.Verified("2 mA"),
+            "12 V ÷ 6 kΩ = 2 A" to DriveLiteResult.Corrected("0.002 A"),
+            "0.5 A = 500 mA" to DriveLiteResult.Verified("500 mA"),
+            "2 A × 12 V = 24 W" to DriveLiteResult.Verified("24 W"),
+            "2 A + 3 V = 5 A" to DriveLiteResult.CouldNotVerify(DriveLiteFailure.INCOMPATIBLE_UNITS),
+            """\[I=\frac{12}{6}=2A\]""" to DriveLiteResult.CouldNotVerify(DriveLiteFailure.UNSUPPORTED_EXPRESSION),
+        )
+        for ((reply, expected) in claims) assertEquals(reply, expected, verify(reply).singleOrNull()?.result)
+        assertTrue(verify("""\[I=\frac{V}{R}\]""").isEmpty())
+    }
+
+    @Test
+    fun streamedChecksTrackOnlyClosedVisibleFormulas() {
+        val verifier = DriveLiteChatVerifier.Streaming()
+        fun check(text: String) = verifier.verify(text, findLatexMath(text)).map { it.result }
+        val open = """\[I=\frac{12V}{6\Omega}=2A"""
+        val closed = open + """\]"""
+        val expected = listOf(DriveLiteResult.Verified("2 A"))
+
+        assertTrue(check(open).isEmpty())
+        assertTrue(check(open + "\\").isEmpty())
+        assertEquals(expected, check(closed))
+        assertEquals(expected, check(closed + "\n\n" + """\[R=\frac{3V}{0.5A}=6A"""))
+        assertEquals(listOf(DriveLiteResult.Corrected("2 A")), check(closed.replace("2A", "2V")))
+        assertTrue(check("> $closed").isEmpty())
+        assertTrue(check("12 × 8 = 95").isEmpty())
+    }
+
+    @Test
+    fun streamedDollarChecksWaitForLookaheadAndSkipRecoveredOpenBlocks() {
+        val verifier = DriveLiteChatVerifier.Streaming()
+        fun check(text: String) = verifier.verify(text, findLatexMath(text))
+        val block = "$$\n\\frac{6}{2}=3\n$$"
+        val inline = "\$2+3=5\$"
+
+        assertTrue(check(block).isEmpty())
+        assertEquals(DriveLiteResult.Verified("3"), check(block + "\n").single().result)
+        assertTrue(check(inline).isEmpty())
+        assertTrue(check(inline + "30").isEmpty())
+        assertEquals(DriveLiteResult.Verified("5"), check(inline + "。").single().result)
+
+        val recovered = "$$\n\\frac{6}{2}=3\n\n$$\\frac{9}{3}=3$$\n"
+        assertEquals("""\frac{9}{3}=3""", check(recovered).single().tex)
     }
 
     @Test

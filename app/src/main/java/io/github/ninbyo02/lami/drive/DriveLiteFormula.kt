@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.drive
 
+import io.github.ninbyo02.lami.math.ElectricalUnit
+
 internal val driveLiteOperators = mapOf(
     "+" to DriveLiteOperator.ADD,
     "足す" to DriveLiteOperator.ADD,
@@ -19,6 +21,7 @@ internal val driveLiteOperators = mapOf(
 
 internal sealed interface DriveLiteFormula {
     data class Number(val value: Rational, val decimalPlaces: Int) : DriveLiteFormula
+    data class Quantity(val number: Number, val unit: ElectricalUnit) : DriveLiteFormula
     data class Negate(val operand: DriveLiteFormula) : DriveLiteFormula
     data class SquareRoot(val operand: DriveLiteFormula) : DriveLiteFormula
     data class Power(val base: DriveLiteFormula, val exponent: DriveLiteFormula) : DriveLiteFormula
@@ -31,7 +34,15 @@ internal sealed interface DriveLiteFormula {
     val literalPlaces: Int?
         get() = when (this) {
             is Number -> decimalPlaces
+            is Quantity -> number.decimalPlaces
             is Negate -> operand.literalPlaces
+            else -> null
+        }
+
+    val literalUnit: ElectricalUnit?
+        get() = when (this) {
+            is Quantity -> unit
+            is Negate -> operand.literalUnit
             else -> null
         }
 
@@ -100,6 +111,8 @@ private class DriveLiteFormulaParser(private val text: String) {
 
     private fun power(): DriveLiteFormula {
         val base = atom()
+        // An exponent on a bare unit can apply to the unit alone.
+        if (base is DriveLiteFormula.Quantity) return base
         if (take("^") || take("**")) return DriveLiteFormula.Power(base, signed())
         if (take("の")) {
             val exponent = signed()
@@ -127,7 +140,14 @@ private class DriveLiteFormulaParser(private val text: String) {
             else -> {
                 val match = decimal.matchAt(text, position) ?: throw InvalidFormula
                 position = match.range.last + 1
-                number(match.value.replace(",", ""))
+                val value = number(match.value.replace(",", ""))
+                val unit = ElectricalUnit.matchAt(text, position)
+                if (unit == null) {
+                    value
+                } else {
+                    position = unit.second
+                    DriveLiteFormula.Quantity(value, unit.first)
+                }
             }
         }
         depth--

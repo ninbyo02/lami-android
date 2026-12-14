@@ -187,7 +187,7 @@ def main():
     parser.add_argument("--baseline-source", type=Path, required=True, help="Pinned Sherpa v1 source tree")
     parser.add_argument("--baseline-build", type=Path, help="Arm64 Ninja build (defaults to build-lami-arm64-v8a)")
     parser.add_argument("--baseline-aar", type=Path, required=True, help="Pinned Sherpa v1 Android AAR")
-    parser.add_argument("--qairt-include", type=Path, help="QAIRT 2.44.0.260225 include/QNN directory for HTP")
+    parser.add_argument("--qairt-include", type=Path, help="QAIRT include/QNN directory matching the APK runtime")
     parser.add_argument("--npu-warm", action="store_true", help="Include experimental HTP prewarm (requires QAIRT)")
     parser.add_argument("--gpu-fp32", action="store_true", help="Include the FP32 GPU worker (requires the warm4 runtime)")
     parser.add_argument("--implementation-source", type=Path, help="Separate directory containing the exact pinned baseline translation unit")

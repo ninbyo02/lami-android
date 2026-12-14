@@ -3,17 +3,15 @@
 const message = document.getElementById("lami-message");
 const formulas = new Map();
 const formulaCacheLimit = 256 * 1024;
-const preparedFragments = new Map();
-const preparedMarkupLimit = 128 * 1024;
 let cachedCharacters = 0;
-let preparedCharacters = 0;
-let preparationStarted = false;
+let fontsWarmed = false;
 let page = 0;
 let displayBlocks = [];
 let frame = 0;
 let measuredWidth = 0;
 let reportedHeight = 0;
 let renderedMarkdown = null;
+let renderedBlocks = [];
 let renderedFontSize = 0;
 
 function formulaKey(tex, displayMode) {
@@ -49,20 +47,13 @@ function formulaMarkup(tex, displayMode) {
     }
 }
 
-function typeset(formula) {
-    const displayMode = formula.classList.contains("math-block");
-    const tex = formula.dataset.tex;
-    const key = formulaKey(tex, displayMode);
-    const prepared = preparedFragments.get(key);
-    if (prepared) {
-        formula.replaceChildren(prepared);
-        preparedFragments.delete(key);
-    } else {
-        const html = formulaMarkup(tex, displayMode);
-        if (html === null) return null;
-        formula.innerHTML = html;
-    }
-    return displayMode ? formula.querySelector(".katex") : null;
+function formulaNodeKey(node) {
+    return formulaKey(node.dataset.tex, node.classList.contains("math-block"));
+}
+
+function typeset(node) {
+    const html = formulaMarkup(node.dataset.tex, node.classList.contains("math-block"));
+    if (html !== null) node.innerHTML = html;
 }
 
 function fitDisplayBlocks() {
@@ -107,33 +98,52 @@ function replaceMarkdown(markdown, fragment) {
         template.innerHTML = markdown;
         fragment = template.content;
     }
-    displayBlocks = [];
-    for (const block of fragment.querySelectorAll("[data-tex]")) {
-        const math = typeset(block);
-        if (math) displayBlocks.push({ block, math });
-    }
-    message.replaceChildren(fragment);
-    renderedMarkdown = markdown;
-    measuredWidth = 0;
-}
+    const nextBlocks = Array.from(fragment.children);
+    const nextMarkup = nextBlocks.map(node => node.outerHTML);
+    let prefix = 0;
+    while (prefix < nextMarkup.length && nextMarkup[prefix] === renderedBlocks[prefix]) prefix++;
 
-window.prepareLamiMath = (batch) => {
-    if (!preparationStarted) {
-        preparationStarted = true;
-        // Activate the common math faces while the spare renderer is detached.
-        for (const font of ["16px KaTeX_Main", "italic 16px KaTeX_Math", "16px KaTeX_Size1", "16px KaTeX_Size2"]) {
-            document.fonts.load(font).catch(() => {});
+    // Keep complete paragraphs attached and reuse typeset formulas in a growing paragraph.
+    const reusable = new Map();
+    const oldSuffix = Array.from(message.children).slice(prefix);
+    for (const block of oldSuffix) {
+        for (const formula of block.querySelectorAll("[data-tex]")) {
+            const key = formulaNodeKey(formula);
+            let matches = reusable.get(key);
+            if (!matches) {
+                matches = [];
+                reusable.set(key, matches);
+            }
+            matches.push(formula);
         }
     }
-    for (const [tex, displayMode] of batch) {
-        const key = formulaKey(tex, displayMode);
-        if (preparedFragments.has(key)) continue;
-        const html = formulaMarkup(tex, displayMode);
-        if (html === null || preparedCharacters + html.length > preparedMarkupLimit) continue;
-        const template = document.createElement("template");
-        template.innerHTML = html;
-        preparedFragments.set(key, template.content);
-        preparedCharacters += html.length;
+    const suffix = document.createDocumentFragment();
+    let displayChanged = oldSuffix.some(block => block.querySelector(".math-block"));
+    for (const block of nextBlocks.slice(prefix)) {
+        for (const formula of block.querySelectorAll("[data-tex]")) {
+            if (formula.classList.contains("math-block")) displayChanged = true;
+            const previous = reusable.get(formulaNodeKey(formula))?.shift();
+            if (previous) formula.replaceWith(previous);
+            else typeset(formula);
+        }
+        suffix.append(block);
+    }
+    for (const block of oldSuffix) block.remove();
+    message.append(suffix);
+    if (displayChanged) {
+        displayBlocks = Array.from(message.querySelectorAll(".math-block .katex-display > .katex"),
+            math => ({ block: math.closest(".math-block"), math }));
+        measuredWidth = 0;
+    }
+    renderedBlocks = nextMarkup;
+    renderedMarkdown = markdown;
+}
+
+window.warmLamiMathFonts = () => {
+    if (fontsWarmed) return;
+    fontsWarmed = true;
+    for (const font of ["16px KaTeX_Main", "italic 16px KaTeX_Math", "16px KaTeX_Size1", "16px KaTeX_Size2"]) {
+        document.fonts.load(font).catch(() => {});
     }
 };
 
@@ -152,9 +162,7 @@ window.renderLamiMath = ([revision, markdown, color, link, fontSize], initialFra
     } else {
         resetInteractions();
     }
-    preparedFragments.clear();
-    preparedCharacters = 0;
-    if (preparationStarted && revision === 1 && document.fonts.status === "loaded") measureLayout();
+    if (fontsWarmed && revision === 1 && document.fonts.status === "loaded") measureLayout();
     scheduleLayout();
 };
 
@@ -167,8 +175,6 @@ window.resumeLamiMath = (revision) => {
     page = revision;
     reportedHeight = 0;
     resetInteractions();
-    preparedFragments.clear();
-    preparedCharacters = 0;
     scheduleLayout();
 };
 

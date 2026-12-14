@@ -182,17 +182,21 @@ fun LamiAvatar(
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
     val voicePlayback = LocalLamiAvatarPlayback.current?.collectAsState()
-    val speechPlaying by remember(voicePlayback) {
-        derivedStateOf { voicePlayback?.value?.output != null }
+    val speechStatus by remember(voicePlayback) {
+        derivedStateOf {
+            val playback = voicePlayback?.value
+            when {
+                playback?.output == null -> null
+                playback.isSentencePause -> LamiStatus.READY
+                else -> LamiStatus.TALKING
+            }
+        }
     }
+    val speechPlaying = speechStatus != null
     val waitingForVoice = voicePlayback != null && !speechPlaying && lamiStatus != LamiStatus.ERROR &&
         (lamiState == LamiState.Thinking || lamiState is LamiState.Speaking ||
             lamiStatus == LamiStatus.THINKING || lamiStatus == LamiStatus.TALKING)
-    val avatarStatus = when {
-        speechPlaying -> LamiStatus.TALKING
-        waitingForVoice -> LamiStatus.THINKING
-        else -> lamiStatus
-    }
+    val avatarStatus = speechStatus ?: if (waitingForVoice) LamiStatus.THINKING else lamiStatus
     val showErrorAnimation = avatarStatus == LamiStatus.ERROR
     val avatarState = when {
         waitingForVoice -> LamiState.Thinking

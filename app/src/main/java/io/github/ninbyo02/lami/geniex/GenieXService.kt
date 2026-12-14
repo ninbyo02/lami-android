@@ -79,7 +79,9 @@ class GenieXService : Service() {
                 compute == ComputeTarget.NPU.value -> PrepareRequest(residentOwnerId, modelPath, projectorPath, ComputeTarget.NPU)
                 else -> null
             }
-            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation, waitForStoppedRequest = gpuText) {
+            // A discarded live reply may still be unwinding the NPU stream when the corrected request arrives.
+            val waitForStoppedRequest = gpuText || compute == ComputeTarget.NPU.value
+            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation, waitForStoppedRequest) {
                 runInference(requestId, modelPath, projectorPath, compute, history, residentOwnerId, maxOutputTokens, callback)
             }
         }

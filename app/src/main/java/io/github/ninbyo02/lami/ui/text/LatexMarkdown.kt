@@ -73,7 +73,13 @@ private fun Char.isJapaneseLetter(): Boolean = when (Character.UnicodeScript.of(
     else -> false
 }
 
-internal fun renderLatexMarkdown(text: String, formulas: List<LatexMath>): String {
+internal data class LatexMathNote(val text: String, val correction: Boolean)
+
+internal fun renderLatexMarkdown(
+    text: String,
+    formulas: List<LatexMath>,
+    notes: Map<String, List<LatexMathNote>> = emptyMap(),
+): String {
     var marker = "LAMITEX"
     while (text.contains(marker)) marker += "Q"
     val markdown = buildString {
@@ -101,7 +107,9 @@ internal fun renderLatexMarkdown(text: String, formulas: List<LatexMath>): Strin
                 if (start < match.range.first) {
                     textNode.insertBefore(Text(literal.substring(start, match.range.first)))
                 }
-                textNode.insertBefore(LatexNode(formula, text.substring(formula.start, formula.end)))
+                textNode.insertBefore(
+                    LatexNode(formula, text.substring(formula.start, formula.end), notes[formula.tex].orEmpty()),
+                )
                 start = match.range.last + 1
             }
             if (start < literal.length) textNode.insertBefore(Text(literal.substring(start)))
@@ -111,7 +119,7 @@ internal fun renderLatexMarkdown(text: String, formulas: List<LatexMath>): Strin
     return renderer.render(document)
 }
 
-private class LatexNode(val math: LatexMath, val original: String) : CustomNode()
+private class LatexNode(val math: LatexMath, val original: String, val notes: List<LatexMathNote>) : CustomNode()
 
 private class LatexNodeRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
     override fun getNodeTypes(): Set<Class<out Node>> = setOf(LatexNode::class.java)
@@ -122,5 +130,15 @@ private class LatexNodeRenderer(private val context: HtmlNodeRendererContext) : 
         context.writer.tag("span", mapOf("class" to kind, "data-tex" to formula.math.tex))
         context.writer.text(formula.original)
         context.writer.tag("/span")
+        for (note in formula.notes) {
+            val style = buildString {
+                append("math-check")
+                if (formula.math.display) append(" math-check-block")
+                if (note.correction) append(" math-check-correction")
+            }
+            context.writer.tag("span", mapOf("class" to style))
+            context.writer.text(note.text)
+            context.writer.tag("/span")
+        }
     }
 }

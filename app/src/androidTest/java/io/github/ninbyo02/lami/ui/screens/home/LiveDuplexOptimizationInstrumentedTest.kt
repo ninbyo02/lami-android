@@ -19,6 +19,7 @@ import androidx.test.rule.GrantPermissionRule
 import io.github.ninbyo02.lami.tts.*
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
@@ -162,9 +163,9 @@ class LiveDuplexOptimizationInstrumentedTest {
         var visible by mutableStateOf(true)
         var opened = 0
         var released = 0
-        val retain: (Context) -> AutoCloseable? = {
+        val retain: (Context) -> Closeable = {
             opened++
-            AutoCloseable { released++ }
+            Closeable { released++ }
         }
         compose.setContent {
             MaterialTheme {

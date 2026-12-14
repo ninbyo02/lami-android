@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
 import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.text.PythonCodeSyntaxInspector
@@ -96,7 +97,9 @@ import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
 import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
+import io.github.ninbyo02.lami.math.LatexMath
 import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.math.keepTrailingMathLineBreak
 import io.github.ninbyo02.lami.math.shouldPrepareLatexMath
 import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
@@ -753,6 +756,21 @@ fun PlainAssistantMessage(
             PythonCodeSyntaxInspector.inspectMarkdown(message).warnings.take(3)
         }
     }
+    val generationLimitLabel = assistantGenerationLimitLabel(inferenceStats?.finishReason)
+    val canVerifyNumbers = verifyNumbers && generationLimitLabel == null
+    val checks = if (canVerifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED) {
+        remember(segments, verificationQuestion) {
+            DriveLiteChatVerifier.verify(
+                prose = segments.filterIsInstance<Segment.Text>().map { it.text },
+                precedingQuestion = verificationQuestion.takeIf { segments.size == 1 },
+            )
+        }
+    } else {
+        emptyList()
+    }
+    val (formulaChecks, proseChecks) = remember(checks) {
+        checks.filter { it.tex != null }.groupBy { it.tex.orEmpty() } to checks.filter { it.tex == null }
+    }
 
     Column(
         modifier = Modifier
@@ -764,6 +782,8 @@ fun PlainAssistantMessage(
             segments = segments,
             enableTextSelection = shouldEnableAssistantTextSelection,
             isStreaming = isStreaming,
+            formulaChecks = formulaChecks,
+            verifyStreamingMath = canVerifyNumbers && isStreaming,
         )
         val unstableTail = streamingSplit.unstable
         if (unstableTail.isNotEmpty()) {
@@ -788,16 +808,7 @@ fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
-        val generationLimitLabel = assistantGenerationLimitLabel(inferenceStats?.finishReason)
-        if (verifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED && generationLimitLabel == null) {
-            val checks = remember(segments, verificationQuestion) {
-                DriveLiteChatVerifier.verify(
-                    prose = segments.filterIsInstance<Segment.Text>().map { it.text },
-                    precedingQuestion = verificationQuestion.takeIf { segments.size == 1 },
-                )
-            }
-            if (checks.isNotEmpty()) DriveLiteChatVerification(checks)
-        }
+        if (proseChecks.isNotEmpty()) DriveLiteChatVerification(proseChecks)
         if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -956,8 +967,9 @@ fun buildAssistantDisplayText(
     originalMessage: String,
     @Suppress("UNUSED_PARAMETER")
     tailLimitChars: Int,
+    isStreaming: Boolean = false,
 ): AssistantDisplayText {
-    val sanitized = sanitizeAssistantMessageForDisplay(originalMessage)
+    val sanitized = sanitizeAssistantMessageForDisplay(originalMessage, isStreaming)
     // tail trim/前半省略は使わず、常に整形済み全文を表示する。
     return AssistantDisplayText(
         text = sanitized,
@@ -971,7 +983,7 @@ private val assistantTraceLinePrefixes = listOf(
 )
 private val assistantLineBreaks = charArrayOf('\r', '\n')
 
-fun sanitizeAssistantMessageForDisplay(message: String): String {
+fun sanitizeAssistantMessageForDisplay(message: String, isStreaming: Boolean = false): String {
     if (message.isBlank()) return message
     var visibleEnd = message.length
     var lineStart = 0
@@ -985,11 +997,13 @@ fun sanitizeAssistantMessageForDisplay(message: String): String {
         }
         lineStart = lineEnd + if (message.getOrNull(lineEnd) == '\r' && message.getOrNull(lineEnd + 1) == '\n') 2 else 1
     }
-    return normalizeAssistantCounterNumbers(message.substring(0, visibleEnd)
+    val visible = message.substring(0, visibleEnd)
+    val sanitized = normalizeAssistantCounterNumbers(visible
         .replace("\r\n", "\n")
         .replace('\r', '\n')
         .replace('␠', ' ')
         .trim())
+    return if (isStreaming) sanitized.keepTrailingMathLineBreak(visible) else sanitized
 }
 
 fun splitStreamingText(text: String): StreamingSplit {
@@ -1016,7 +1030,11 @@ fun splitStreamingText(text: String): StreamingSplit {
     }
 
     val stablePart = lines.take(unstableStartLine).joinToString("\n")
-    return StreamingSplit(stable = stablePart, unstable = unstablePart)
+    if (!unclosedFence && findLatexMath(text).any { it.end > stablePart.length }) {
+        return StreamingSplit(stable = text, unstable = "")
+    }
+    val stableWithBoundary = if (stablePart.endsWith('$')) stablePart + '\n' else stablePart
+    return StreamingSplit(stable = stableWithBoundary, unstable = unstablePart)
 }
 
 
@@ -1166,6 +1184,8 @@ private fun MessageSegments(
     segments: List<Segment>,
     enableTextSelection: Boolean = false,
     isStreaming: Boolean = false,
+    formulaChecks: Map<String, List<DriveLiteChatCheck>> = emptyMap(),
+    verifyStreamingMath: Boolean = false,
 ) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val markdownTextStyle = bodyMedium.copy(
@@ -1173,9 +1193,10 @@ private fun MessageSegments(
         platformStyle = PlatformTextStyle(includeFontPadding = false)
     )
     val inlineCodeBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+    val resources = LocalContext.current.resources
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        segments.forEach { segment ->
+        segments.forEachIndexed { index, segment ->
             when (segment) {
                 is Segment.Text -> {
                     if (segment.text == UNEXECUTED_EDIT_WARNING) {
@@ -1199,21 +1220,37 @@ private fun MessageSegments(
                                 }
                             )
                         }
-                        val formulas = remember(markdown, isStreaming) {
-                            if (isStreaming) emptyList() else findLatexMath(markdown)
-                        }
-                        var preparingMath by remember(isStreaming) { mutableStateOf(false) }
-                        val prepareMath = isStreaming && (preparingMath || remember(markdown) {
-                            shouldPrepareLatexMath(markdown)
-                        })
-                        if (prepareMath) {
-                            LaunchedEffect(Unit) { preparingMath = true }
-                            PrepareLatexRenderer(markdown)
-                        }
+                        val formulas = remember(markdown) { findLatexMath(markdown) }
                         if (formulas.isEmpty()) {
+                            if (isStreaming && remember(markdown) { shouldPrepareLatexMath(markdown) }) {
+                                PrepareLatexRenderer()
+                            }
                             textComposable()
                         } else {
-                            LatexMarkdownText(markdown, formulas, markdownTextStyle, textComposable)
+                            val checks = remember(formulas, formulaChecks) {
+                                formulas.map { it.tex }.distinct().mapNotNull { tex ->
+                                    formulaChecks[tex]?.let { tex to it }
+                                }.toMap()
+                            }
+                            val notes = checks.mapValues { (_, checksForFormula) ->
+                                checksForFormula.map { it.verificationNote(resources) }
+                            }
+                            val verifier = if (verifyStreamingMath) remember { DriveLiteChatVerifier.Streaming() } else null
+                            val endsAtSegmentBoundary = index < segments.lastIndex
+                            val streamingNotes = remember(verifier, resources, endsAtSegmentBoundary) {
+                                verifier?.let { checker ->
+                                    { text: String, streamedFormulas: List<LatexMath> ->
+                                        val textWithBoundary = if (endsAtSegmentBoundary && text.endsWith('$')) text + '\n' else text
+                                        checker.verify(textWithBoundary, streamedFormulas)
+                                            .groupBy { it.tex.orEmpty() }
+                                            .mapValues { (_, verified) -> verified.map { it.verificationNote(resources) } }
+                                    }
+                                }
+                            }
+                            LatexMarkdownText(markdown, formulas, markdownTextStyle, isStreaming, notes, streamingNotes) { fallbackNotes ->
+                                textComposable()
+                                if (fallbackNotes.isNotEmpty()) DriveLiteVerificationNotes(fallbackNotes)
+                            }
                         }
                     }
                 }

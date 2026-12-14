@@ -43,7 +43,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.math.LatexMath
-import io.github.ninbyo02.lami.math.findLatexMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -58,10 +57,9 @@ import kotlin.math.ceil
 private val latexProvider = lazy { runCatching { WebView.getWebViewClassLoader() } }
 
 @Composable
-internal fun PrepareLatexRenderer(text: String) {
+internal fun PrepareLatexRenderer() {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val latestText by rememberUpdatedState(text)
     LaunchedEffect(context, owner) {
         if (preparedLatexViews[owner]?.view == null) {
             // Load the provider off the UI thread while the streamed text remains visible.
@@ -71,14 +69,7 @@ internal fun PrepareLatexRenderer(text: String) {
         if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
         val slot = latexViewSlot(owner)
         val view = slot.view ?: LatexWebView(context).also { slot.view = it }
-        snapshotFlow { latestText }.conflate().collect { streamedText ->
-            val formulas = withContext(Dispatchers.Default) { findLatexMath(streamedText) }
-            context.mainExecutor.execute {
-                if (slot.view === view) view.prepareFormulas(formulas)
-            }
-            // Coalesce changes during streaming and leave time for text rendering between batches.
-            delay(150)
-        }
+        view.warmFonts()
     }
 }
 
@@ -136,7 +127,10 @@ internal fun LatexMarkdownText(
     text: String,
     formulas: List<LatexMath>,
     style: TextStyle,
-    fallback: @Composable () -> Unit,
+    isStreaming: Boolean,
+    notes: Map<String, List<LatexMathNote>>,
+    streamingNotes: ((String, List<LatexMath>) -> Map<String, List<LatexMathNote>>)? = null,
+    fallback: @Composable (List<LatexMathNote>) -> Unit,
 ) {
     val owner = LocalLifecycleOwner.current
     var providerReady by remember { mutableStateOf(latexProvider.isInitialized()) }
@@ -146,25 +140,48 @@ internal fun LatexMarkdownText(
             providerReady = true
         }
     }
-    val source = remember(text, formulas) { LatexSource(text, formulas) }
-    var markdown by remember(source) { mutableStateOf(latexMarkdownCache.get(source)) }
-    LaunchedEffect(source) {
-        if (markdown == null) {
-            markdown = withContext(Dispatchers.Default) {
-                latexMarkdownCache.get(source) ?: renderLatexMarkdown(source.text, source.formulas).also {
-                    latexMarkdownCache.put(source, it)
+    val source = remember(text, formulas, notes) { LatexSource(text, formulas, notes) }
+    val latestSource by rememberUpdatedState(source)
+    val latestStreamingNotes by rememberUpdatedState(streamingNotes)
+    var rendered by remember {
+        mutableStateOf(
+            if (isStreaming) null else latexMarkdownCache.get(source)?.let { RenderedLatex(it, source, source.notes) },
+        )
+    }
+    LaunchedEffect(isStreaming, source.takeUnless { isStreaming }) {
+        if (isStreaming) {
+            // Keep the current page visible while batching bursts of new tokens.
+            snapshotFlow { latestSource to latestStreamingNotes }.conflate().collect { (next, notesForStream) ->
+                rendered = withContext(Dispatchers.Default) {
+                    val pageNotes = notesForStream?.invoke(next.text, next.formulas) ?: next.notes
+                    RenderedLatex(renderLatexMarkdown(next.text, next.formulas, pageNotes), next, pageNotes)
                 }
+                delay(100)
+            }
+        } else {
+            rendered = withContext(Dispatchers.Default) {
+                val html = latexMarkdownCache.get(source) ?: renderLatexMarkdown(source.text, source.formulas, source.notes).also { html ->
+                    latexMarkdownCache.put(source, html)
+                }
+                RenderedLatex(html, source, source.notes)
             }
         }
     }
     val palette = MaterialTheme.colorScheme
     val fontSize = (style.fontSize.value.takeIf(Float::isFinite) ?: 14f) * LocalDensity.current.fontScale
-    val content = markdown?.let { LatexPage(it, palette.onSurface.toArgb(), palette.primary.toArgb(), fontSize) }
-    var height by remember(source, content) { mutableIntStateOf(0) }
-    var failed by remember(text) { mutableStateOf(false) }
+    val content = rendered?.let { LatexPage(it.markdown, palette.onSurface.toArgb(), palette.primary.toArgb(), fontSize) }
+    var height by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
     var mounted by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        if (height == 0 || failed) fallback()
+        if (height == 0 || failed) {
+            val fallbackNotes = if (failed) {
+                rendered?.takeIf { it.source == source }?.notes?.values?.flatten() ?: notes.values.flatten()
+            } else {
+                emptyList()
+            }
+            fallback(fallbackNotes)
+        }
         if (!failed && providerReady && (mounted || content != null || preparedLatexViews[owner]?.view != null)) {
             SideEffect { mounted = true }
             val viewport = if (height == 0) Modifier.matchParentSize() else Modifier.fillMaxWidth().height(height.dp)
@@ -190,7 +207,17 @@ internal fun LatexMarkdownText(
     }
 }
 
-private data class LatexSource(val text: String, val formulas: List<LatexMath>)
+private data class LatexSource(
+    val text: String,
+    val formulas: List<LatexMath>,
+    val notes: Map<String, List<LatexMathNote>>,
+)
+
+private data class RenderedLatex(
+    val markdown: String,
+    val source: LatexSource,
+    val notes: Map<String, List<LatexMathNote>>,
+)
 
 private val latexMarkdownCache = object : LruCache<LatexSource, String>(512 * 1024) {
     override fun sizeOf(key: LatexSource, value: String): Int =
@@ -219,9 +246,7 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
     private val initialDocument = AtomicReference(firstPage)
     private var hasMeasuredPage = false
     private var parked = false
-    private val preparedFormulas = mutableSetOf<Pair<String, Boolean>>()
-    private var pendingPreparation: JSONArray? = null
-    private var preparationStarted = false
+    private var warmFontsWhenReady = false
 
     init {
         tag = "chat_latex_webview"
@@ -270,17 +295,13 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
         loadUrl(MATH_URL)
     }
 
-    fun prepareFormulas(formulas: List<LatexMath>) {
-        if (unavailable || (content != null && !parked)) return
-        val batch = pendingPreparation ?: JSONArray()
-        for (formula in formulas) {
-            if (preparedFormulas.size >= 32) break
-            if (preparedFormulas.add(formula.tex to formula.display)) {
-                batch.put(JSONArray().put(formula.tex).put(formula.display))
-            }
+    fun warmFonts() {
+        if (unavailable) return
+        if (shellReady) {
+            evaluateJavascript("window.warmLamiMathFonts()", null)
+        } else {
+            warmFontsWhenReady = true
         }
-        if (!preparationStarted || batch.length() > 0) pendingPreparation = batch
-        if (shellReady) preparePendingFormulas()
     }
 
     fun show(next: LatexPage?) {
@@ -300,7 +321,6 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
         hasMeasuredPage = false
         content = next
         page++
-        if (next != null) pendingPreparation = null
         if (shellReady && next != null) render(next)
     }
 
@@ -320,7 +340,6 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
         onFailure = null
         parked = true
         page++
-        preparedFormulas.clear()
         scrollTo(0, 0)
         return true
     }
@@ -340,13 +359,6 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
             .put(content.link.cssColor())
             .put(content.fontSize.toDouble())
         evaluateJavascript("window.renderLamiMath($payload)", null)
-    }
-
-    private fun preparePendingFormulas() {
-        val batch = pendingPreparation ?: return
-        pendingPreparation = null
-        preparationStarted = true
-        evaluateJavascript("window.prepareLamiMath($batch)", null)
     }
 
     private fun fail() {
@@ -382,8 +394,12 @@ private class LatexWebView(context: Context, firstPage: LatexPage? = null) : Web
             context.mainExecutor.execute {
                 if (!unavailable) {
                     shellReady = true
+                    if (warmFontsWhenReady) {
+                        warmFontsWhenReady = false
+                        warmFonts()
+                    }
                     val next = content
-                    if (next == null) preparePendingFormulas() else if (page != rendered) render(next)
+                    if (next != null && page != rendered) render(next)
                 }
             }
         }

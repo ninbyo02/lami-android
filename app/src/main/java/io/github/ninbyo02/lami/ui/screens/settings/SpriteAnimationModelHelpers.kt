@@ -50,7 +50,10 @@ internal fun buildExtraAnimationDefaults(
         settingsPreferences.defaultErrorAnimationSettingsForKey("ErrorHeavy")
     val (offlineBaseDefaults, offlineInsertionDefaults) =
         settingsPreferences.defaultAnimationSettingsForState(SpriteState.OFFLINE)
+    val (listeningBaseDefaults, listeningInsertionDefaults) =
+        settingsPreferences.defaultAnimationSettingsForState(SpriteState.LISTENING)
     return mapOf(
+        AnimationType.LISTENING to AnimationDefaults(listeningBaseDefaults, listeningInsertionDefaults),
         AnimationType.IDLE to AnimationDefaults(
             base = ReadyAnimationSettings(listOf(8, 8, 8, 8), intervalMs = 180),
             insertion = InsertionAnimationSettings(
@@ -146,6 +149,17 @@ internal fun List<InsertionPatternConfig>.toInsertionPatterns(): List<InsertionP
             intervalMs = pattern.intervalMs,
         )
     }
+
+internal fun InsertionConfig.toAnimationSettings(): InsertionAnimationSettings =
+    InsertionAnimationSettings(
+        enabled = enabled,
+        patterns = patterns.toInsertionPatterns(),
+        intervalMs = intervalMs,
+        everyNLoops = everyNLoops,
+        probabilityPercent = probabilityPercent,
+        cooldownLoops = cooldownLoops,
+        exclusive = exclusive,
+    )
 
 internal fun AnimationDefaults.toInputState(): AnimationInputState =
     insertion.patterns.toInsertionPatternInputs().let { inputs ->

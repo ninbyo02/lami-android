@@ -118,6 +118,21 @@ class ChatBubbleStreamingTest {
     }
 
     @Test
+    fun streamingReplyKeepsTheDollarDelimiterAndItsLineBreakThroughLocalSanitization() {
+        val reply = "計算します。\n\n$$\n\\frac{6}{2}=3\n$$\n"
+        val streamed = LocalInferenceOutputPolicy.evaluateLocalCandidate(
+            userPrompt = "式で計算してください。",
+            response = reply,
+            isStreaming = true,
+        )
+        assertEquals(reply, streamed.acceptedText)
+        assertEquals(reply, normalizeStreamingPartialForRender(reply))
+        val rendered = buildAssistantDisplayText(streamed.acceptedText, tailLimitChars = 4, isStreaming = true)
+        assertEquals(reply, sanitizeAssistantMessageForDisplay(rendered.text, isStreaming = true))
+        assertEquals(reply.trimEnd(), sanitizeAssistantMessageForDisplay(rendered.text))
+    }
+
+    @Test
     fun sanitizeAssistantMessageForDisplay_reusesLargeUnchangedHtmlReply() {
         val embeddedImage = "A".repeat(600_000)
         val reply = "HTMLを保存しました。\n\n```html\n<img src=\"data:image/png;base64,$embeddedImage\">\n```"

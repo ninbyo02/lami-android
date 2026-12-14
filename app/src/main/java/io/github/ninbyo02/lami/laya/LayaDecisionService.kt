@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
 import io.github.ninbyo02.lami.BuildConfig
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -57,19 +58,19 @@ internal object LayaChatTrial {
 
     /** Hold a weather-only binding while the owning chat is foregrounded. */
     @MainThread
-    fun retainWeatherRuntime(context: Context): AutoCloseable? {
+    fun retainWeatherRuntime(context: Context): Closeable? {
         if (!canRetainWeatherRuntime(context) || !hasPackagedNativeLibraries(context)) return null
         return retainRuntime(context, RETAIN_WEATHER_RUNTIME)
     }
 
     /** Keep one binding for the foreground live conversation; never opens a graph by itself. */
     @MainThread
-    fun retainRouterRuntime(context: Context): AutoCloseable? {
+    fun retainRouterRuntime(context: Context): Closeable? {
         if (mode(context) == LayaTrialMode.OFF || !hasPackagedNativeLibraries(context)) return null
         return retainRuntime(context, RETAIN_ROUTER_RUNTIME)
     }
 
-    private fun retainRuntime(context: Context, action: String): AutoCloseable? {
+    private fun retainRuntime(context: Context, action: String): Closeable? {
         val app = context.applicationContext
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
@@ -78,7 +79,7 @@ internal object LayaChatTrial {
         val intent = Intent(app, LayaDecisionService::class.java).setAction(action)
         if (!runCatching { app.bindService(intent, connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)) return null
         val released = AtomicBoolean()
-        return AutoCloseable {
+        return Closeable {
             if (released.compareAndSet(false, true)) app.unbindService(connection)
         }
     }

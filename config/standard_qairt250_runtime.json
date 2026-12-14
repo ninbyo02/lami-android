@@ -1,0 +1,23 @@
+{
+  "sdk_build": "v2.50.40.260831140417",
+  "sdk": {
+    "lib/aarch64-android/libQnnDsp.so": "294144177935432e17639c87fa7c2381fae779983653be6792e79f800cbf4b2b",
+    "lib/aarch64-android/libQnnDspV66Stub.so": "4ce2db0b0e4c7d26826ae14ded7b4323429d0dc555b4e0ba915e7240a76fc447",
+    "lib/aarch64-android/libQnnGpu.so": "6a9d22341af1f6299aa3adb859bf155b5ddebb8b5850d3bae21a90bc86322819",
+    "lib/aarch64-android/libQnnHtp.so": "d299323d79868adbb18997c8e99ae18f961005589ab137f56a51d27e67d6bf0f",
+    "lib/aarch64-android/libQnnHtpPrepare.so": "c59eb2c24dbc797d86963f02180baab0ad09bc7e2177db895010f2fd5930db75",
+    "lib/aarch64-android/libQnnHtpV68Stub.so": "d895c52e20ad69ac0ee0519db218da9550bdfb740cd1cd7ce8574a4b4b16875f",
+    "lib/aarch64-android/libQnnHtpV69Stub.so": "2f7f36a2661ec9da99b7ff04b637053ee63698a1de952df8412083ea4225d7b7",
+    "lib/aarch64-android/libQnnHtpV73Stub.so": "17abdbf8e9ad8c234198be505291d9ed1b258e20992018677e4d487805f90324",
+    "lib/aarch64-android/libQnnHtpV75Stub.so": "14d9ffbdc9d76b64b7e21f3d5f522ca2a30b28ebe69b9526d5577738ffcc1d4e",
+    "lib/aarch64-android/libQnnHtpV79Stub.so": "166a3bb724c448e9425aa8f98f16b25aa1465eae6334553e408da7256d76fc99",
+    "lib/aarch64-android/libQnnSystem.so": "b30bd9880dc48f6c5349185a7d45b326f8a064b10072e60094354fa23d9a2027",
+    "lib/android/qtld-release.aar": "80333f5e49b5753f918e7553ef8f9390cdd8acbb0468f47764019f85d29ba6d4",
+    "lib/hexagon-v66/unsigned/libQnnDspV66Skel.so": "9fee270443a28937f5e7e49c8d28d5491d7ad629eaa2b0f353ae651f8fd37484",
+    "lib/hexagon-v68/unsigned/libQnnHtpV68Skel.so": "2bd09233827d525db4087391d0c8d31576f1c858db96bb87397c576fd1952d08",
+    "lib/hexagon-v69/unsigned/libQnnHtpV69Skel.so": "12cc7c2bb011d3debf489206551931fa7b3a6cce6dca97cc6662b9cade9a2c59",
+    "lib/hexagon-v73/unsigned/libQnnHtpV73Skel.so": "70c15cf3bc293cbb6ae19c4efe0dfae63140701557deafbeecb64d4018041673",
+    "lib/hexagon-v75/unsigned/libQnnHtpV75Skel.so": "9c2d4a39f6bc77efe1e116bfd2166d965ef5e9dea2e0d1a6dca57863004333ab",
+    "lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so": "53ad8cde08c1ca2c95bdde7f6f10ab8855f5423edb16e1e7fd6e724ffc27c32b"
+  }
+}

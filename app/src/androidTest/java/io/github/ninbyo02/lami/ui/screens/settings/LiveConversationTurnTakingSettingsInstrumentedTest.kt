@@ -34,6 +34,32 @@ import java.io.File
 class LiveConversationTurnTakingSettingsInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun theReplyPreparationSwitchPersists() {
+        val context = compose.activity.applicationContext
+        val preferences = SettingsPreferences(context)
+        val preparation = LiveReplyPreparationPreference(context)
+        val before = runBlocking { preparation.enabled.first() }
+        try {
+            runBlocking { preparation.setEnabled(false) }
+            compose.setContent {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { LiveConversationSettingsSection(preferences) }
+                }
+            }
+            val tag = "live-conversation-reply-preparation"
+            val row = compose.onNodeWithTag(tag)
+            val toggle = compose.onNode(hasAnyAncestor(hasTestTag(tag)) and isToggleable(), useUnmergedTree = true)
+            row.performScrollTo().assertIsDisplayed()
+            toggle.assertIsOff()
+            row.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            val reopened = LiveReplyPreparationPreference(context)
+            compose.waitUntil(5_000) { runBlocking { reopened.enabled.first() } }
+            toggle.assertIsOn()
+        } finally {
+            runBlocking { preparation.setEnabled(before) }
+        }
+    }
+
     @Test fun theComparisonSwitchPersists() {
         val context = compose.activity.applicationContext
         val preferences = SettingsPreferences(context)
@@ -63,6 +89,86 @@ class LiveConversationTurnTakingSettingsInstrumentedTest {
             toggle.assertIsOn()
         } finally {
             runBlocking { comparison.setEnabled(before) }
+        }
+    }
+
+    @Test fun theSmartTurnWaitingSwitchPersistsIndependentlyOfComparison() {
+        val context = compose.activity.applicationContext
+        val preferences = SettingsPreferences(context)
+        val timing = LiveTurnComparisonPreferences(context)
+        val waitingBefore = runBlocking { timing.smartTurnWaiting.first() }
+        val comparisonBefore = runBlocking { timing.enabled.first() }
+        compose.activity.runOnUiThread {
+            compose.activity.setShowWhenLocked(true)
+            compose.activity.setTurnScreenOn(true)
+        }
+        try {
+            runBlocking {
+                timing.setSmartTurnWaiting(true)
+                timing.setEnabled(false)
+            }
+            compose.setContent {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { LiveConversationSettingsSection(preferences) }
+                }
+            }
+            val tag = "live-conversation-smart-turn-waiting"
+            val row = compose.onNodeWithTag(tag)
+            val toggle = compose.onNode(hasAnyAncestor(hasTestTag(tag)) and isToggleable(), useUnmergedTree = true)
+            val reopened = LiveTurnComparisonPreferences(context)
+            row.performScrollTo().assertIsDisplayed()
+            toggle.assertIsOn()
+            row.performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) { !runBlocking { reopened.smartTurnWaiting.first() } }
+            toggle.assertIsOff()
+            assertEquals(false, runBlocking { reopened.enabled.first() })
+        } finally {
+            runBlocking {
+                timing.setSmartTurnWaiting(waitingBefore)
+                timing.setEnabled(comparisonBefore)
+            }
+        }
+    }
+
+    @Test fun earlySmartTurnCanBeEnabledIndependentlyOfWaitingAndComparison() {
+        val context = compose.activity.applicationContext
+        val preferences = SettingsPreferences(context)
+        val timing = LiveTurnComparisonPreferences(context)
+        val earlyBefore = runBlocking { timing.smartTurnEarlyEnd.first() }
+        val waitingBefore = runBlocking { timing.smartTurnWaiting.first() }
+        val comparisonBefore = runBlocking { timing.enabled.first() }
+        compose.activity.runOnUiThread {
+            compose.activity.setShowWhenLocked(true)
+            compose.activity.setTurnScreenOn(true)
+        }
+        try {
+            runBlocking {
+                timing.setSmartTurnEarlyEnd(false)
+                timing.setSmartTurnWaiting(false)
+                timing.setEnabled(false)
+            }
+            compose.setContent {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { LiveConversationSettingsSection(preferences) }
+                }
+            }
+            val tag = "live-conversation-smart-turn-early-end"
+            val row = compose.onNodeWithTag(tag)
+            val toggle = compose.onNode(hasAnyAncestor(hasTestTag(tag)) and isToggleable(), useUnmergedTree = true)
+            val reopened = LiveTurnComparisonPreferences(context)
+            row.performScrollTo().assertIsDisplayed()
+            toggle.assertIsOff()
+            row.performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) { runBlocking { reopened.smartTurnEarlyEnd.first() } }
+            toggle.assertIsOn()
+            assertEquals(false, runBlocking { reopened.enabled.first() })
+            assertEquals(false, runBlocking { reopened.smartTurnWaiting.first() })
+        } finally {
+            runBlocking {
+                timing.setSmartTurnEarlyEnd(earlyBefore)
+                timing.setSmartTurnWaiting(waitingBefore)
+                timing.setEnabled(comparisonBefore)
+            }
         }
     }
 

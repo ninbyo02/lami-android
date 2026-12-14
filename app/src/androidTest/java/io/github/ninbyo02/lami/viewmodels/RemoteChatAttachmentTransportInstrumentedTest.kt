@@ -356,13 +356,6 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         assertTrue(instructions.contains("[NO_SPEECH]"))
     }
 
-    private fun testBaseUrl(url: String) = object : BaseUrlProvider {
-        private val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-        override suspend fun getActiveOrFirst(): BaseUrl? = entry
-        override suspend fun getAll(): List<BaseUrl> = listOfNotNull(entry)
-        override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-    }
-
     private fun writePng(destination: File) {
         val bitmap = Bitmap.createBitmap(24, 16, Bitmap.Config.ARGB_8888)
         try {
@@ -404,9 +397,12 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         assertEquals(16, wav.getShort(34).toInt())
     }
 
-    private data class ChatRequest(val path: String, val headers: Map<String, String>, val body: JSONObject)
+    internal data class ChatRequest(val path: String, val headers: Map<String, String>, val body: JSONObject)
 
-    private class LoopbackBackend(private val soundtrackTranscript: String?) : Closeable {
+    internal class LoopbackBackend(
+        private val soundtrackTranscript: String? = null,
+        private val streamingReply: (JSONObject) -> String = { REPLY },
+    ) : Closeable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val executor = Executors.newSingleThreadExecutor()
         val origin = "http://127.0.0.1:${socket.localPort}"
@@ -444,10 +440,11 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             val chatBody = if (isChat) JSONObject(requestBody) else null
             if (chatBody != null) chatRequests.add(ChatRequest(path, headers, chatBody))
             val isCompatibleStream = !isOllama && chatBody?.optBoolean("stream") == true
+            val streamText = chatBody?.takeIf { isOllama || isCompatibleStream }?.let { JSONObject.quote(streamingReply(it)) }
             val body = when {
-                isOllama -> """{"model":"$MODEL","response":"$REPLY","done":false}""" + "\n" +
+                isOllama -> """{"model":"$MODEL","response":$streamText,"done":false}""" + "\n" +
                     """{"model":"$MODEL","response":"","done":true}""" + "\n"
-                isCompatibleStream -> """data: {"model":"$MODEL","choices":[{"delta":{"content":"$REPLY"},"finish_reason":null}]}""" +
+                isCompatibleStream -> """data: {"model":"$MODEL","choices":[{"delta":{"content":$streamText},"finish_reason":null}]}""" +
                     "\n\ndata: [DONE]\n\n"
                 isChat -> {
                     val content = JSONObject.quote(soundtrackTranscript.orEmpty())
@@ -485,12 +482,19 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         }
     }
 
-    private companion object {
-        const val MODEL = "remote-attachment-model"
-        const val PROMPT = "添付ファイルを確認してください。"
-        const val REPLY = "添付を受信しました。"
-        const val TRANSCRIPT = "明日は午後2時に集合です。"
-        const val JPEG_DATA_URL = "data:image/jpeg;base64,"
-        const val VIDEO_WITH_AUDIO = "chat-video-audio-test.mp4"
+    companion object {
+        internal fun testBaseUrl(url: String): BaseUrlProvider = object : BaseUrlProvider {
+            private val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
+            override suspend fun getActiveOrFirst(): BaseUrl? = entry
+            override suspend fun getAll(): List<BaseUrl> = listOfNotNull(entry)
+            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+        }
+
+        private const val MODEL = "remote-attachment-model"
+        private const val PROMPT = "添付ファイルを確認してください。"
+        private const val REPLY = "添付を受信しました。"
+        private const val TRANSCRIPT = "明日は午後2時に集合です。"
+        private const val JPEG_DATA_URL = "data:image/jpeg;base64,"
+        private const val VIDEO_WITH_AUDIO = "chat-video-audio-test.mp4"
     }
 }

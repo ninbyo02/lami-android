@@ -11,10 +11,10 @@ internal class TtsPlaybackQueue(
     private val submit: (text: String, flush: Boolean, utteranceId: String) -> Boolean,
     private val onBusyChanged: (Boolean) -> Unit,
     private val maxInFlight: Int = 2,
+    private val prepare: (text: String, flush: Boolean) -> List<String> = { text, _ -> listOf(text) },
 ) {
-    private data class Request(val text: String, val id: String)
-
-    private val pending = ArrayDeque<Request>()
+    private val pending = ArrayDeque<String>()
+    private var prepared = emptyList<String>().iterator()
     private val inFlight = mutableSetOf<String>()
     private var ready = false
     private var generation = 0L
@@ -27,11 +27,11 @@ internal class TtsPlaybackQueue(
         require(maxInFlight > 0)
     }
 
-    val isBusy: Boolean get() = pending.isNotEmpty() || inFlight.isNotEmpty()
+    val isBusy: Boolean get() = pending.isNotEmpty() || prepared.hasNext() || inFlight.isNotEmpty()
 
     fun enqueue(text: String, replace: Boolean = false) {
         if (replace) clear()
-        pending.addLast(Request(text, "lami-tts-$generation-${++sequence}"))
+        pending.addLast(text)
         drain()
         publishBusy()
     }
@@ -59,6 +59,7 @@ internal class TtsPlaybackQueue(
     private fun clear() {
         generation += 1
         pending.clear()
+        prepared = emptyList<String>().iterator()
         inFlight.clear()
         flushNext = true
     }
@@ -67,14 +68,20 @@ internal class TtsPlaybackQueue(
         if (draining) return
         draining = true
         try {
-            while (ready && pending.isNotEmpty() && inFlight.size < maxInFlight) {
-                val request = pending.removeFirst()
+            while (ready && inFlight.size < maxInFlight) {
+                if (!prepared.hasNext()) {
+                    val source = pending.pollFirst() ?: break
+                    prepared = prepare(source, flushNext).iterator()
+                    continue
+                }
+                val text = prepared.next()
+                val id = "lami-tts-$generation-${++sequence}"
                 val flush = flushNext
-                inFlight.add(request.id)
+                inFlight.add(id)
                 // Set before submitting in case a synchronous callback reenters.
                 flushNext = false
-                if (!submit(request.text, flush, request.id)) {
-                    inFlight.remove(request.id)
+                if (!submit(text, flush, id)) {
+                    inFlight.remove(id)
                     // A rejected flush must still replace old platform speech on retry.
                     if (flush) flushNext = true
                 }

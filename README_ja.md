@@ -192,6 +192,8 @@ main `6e9fcb7`に対する12月6日の[Android CI](https://github.com/ninbyo02/l
 
 Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続を実装しています。モデル・メディア・ツール対応はProviderに依存します。任意のPC Codexブリッジは、選択した対応サービス／モデルを使い、専用のPC接続先と認証が必要です。
 
+**設定 → サーバー設定**の一覧で、登録済みサービスの「モデル解放」からロード済みのモデルを選んで解放できます。YASAKANIは登録済みのCodexブリッジを使い、Codexが作業中の場合は完了後に解放します。vLLMはサーバーがスリープAPIを提供している場合に、同じ画面からスリープと復帰を操作できます。LAMI（Termux）は解放API対応版のLAMI Gatewayが必要です。OpenAI互換はllama.cppのルーターモードのモデル管理APIに対応しています。
+
 ### ローカルLiteRT-LM / MediaPipeバックエンド
 
 モデル取り込み・選択、Engine／Conversation接続、非同期応答、エンジン保持と解放、メディア入力経路、推論統計を実装しています。将来用のフックやプローブだけではありませんが、モデル・端末の互換性は実験段階です。

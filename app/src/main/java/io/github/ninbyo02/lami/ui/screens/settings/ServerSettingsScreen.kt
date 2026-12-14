@@ -172,7 +172,15 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                             onClick = { operate { profiles.selectEndpoint(endpoint.id) } },
                                         )
                                     },
-                                    trailingContent = { Text("詳細") },
+                                    trailingContent = {
+                                        if (provider.supportsManualRelease()) {
+                                            TextButton(enabled = !busy, onClick = {
+                                                releaseTarget = ServiceEditorTarget(group.host, endpoint)
+                                            }) { Text("モデル解放") }
+                                        } else {
+                                            Text("詳細")
+                                        }
+                                    },
                                 )
                             }
                             if (group.host.codexUrl.isNotBlank()) {
@@ -282,9 +290,6 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                     notice = "接続できました（モデル ${models.size} 件）"
                 }
             },
-            onRelease = saved?.let { endpoint ->
-                { releaseTarget = ServiceEditorTarget(editor.host, endpoint) }
-            },
             onDelete = saved?.let { endpoint ->
                 {
                     deleteTarget = DeleteTarget(endpoint.label ?: RemoteProvider.fromStorage(endpoint.provider).displayName) {
@@ -374,7 +379,6 @@ private fun ServiceEditor(
     onDismiss: () -> Unit,
     onSave: (BaseUrl) -> Unit,
     onCheck: (RemoteProvider, String, String) -> Unit,
-    onRelease: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
     val saved = target.endpoint
@@ -393,9 +397,6 @@ private fun ServiceEditor(
     var key by remember(target) { mutableStateOf(saved?.apiKey.orEmpty()) }
     var mode by remember(target) { mutableStateOf(saved?.unloadMode?.let(LemonadeAutoUnloadMode::fromStorage)) }
     val preview = runCatching { serverServiceUrl(target.host.address, scheme, port, path) }.getOrNull()
-    val savedProvider = RemoteProvider.fromStorage(saved?.provider)
-    val canRelease = savedProvider == provider && provider.supportsManualRelease() &&
-        preview != null && preview == address?.toString()?.trimEnd('/') && key.trim() == saved?.apiKey.orEmpty()
     ServerEditorLayout(
         title = if (saved == null) "サービスを追加" else "サービスの詳細",
         busy = busy,
@@ -447,8 +448,6 @@ private fun ServiceEditor(
             if (provider == RemoteProvider.LM_STUDIO) {
                 Text("自動解放はAPIから自動ロードされたモデルに適用されます。", style = MaterialTheme.typography.bodySmall)
             }
-        } else if (provider == RemoteProvider.VLLM) {
-            Text("VRAMの解放と復帰はvLLMサーバーで管理します。", style = MaterialTheme.typography.bodySmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy && preview != null, onClick = { onCheck(provider, requireNotNull(preview), key.trim()) }) {
@@ -456,9 +455,6 @@ private fun ServiceEditor(
             }
             TextButton(enabled = !busy, onClick = { port = provider.defaultPort?.toString().orEmpty(); path = provider.defaultApiPath }) {
                 Text("ポートとパスを標準に戻す")
-            }
-            if (canRelease && onRelease != null) {
-                TextButton(enabled = !busy, onClick = onRelease) { Text("モデルを解放") }
             }
             onDelete?.let { TextButton(onClick = it, enabled = !busy) { Text("登録を削除") } }
         }
@@ -554,13 +550,25 @@ private fun ModelReleaseDialog(target: ServiceEditorTarget, hasActiveRemoteReque
     val scope = rememberCoroutineScope()
     var models by remember(target) { mutableStateOf<List<ReleasableModel>>(emptyList()) }
     var selected by remember(target) { mutableStateOf<String?>(null) }
+    var sleeping by remember(target) { mutableStateOf(false) }
     var busy by remember(target) { mutableStateOf(true) }
     var status by remember(target) { mutableStateOf("モデルの状態を確認中…") }
+
+    suspend fun refreshModels() {
+        val state = controller.readState()
+        models = state.models
+        sleeping = state.sleeping
+        selected = models.singleOrNull()?.takeUnless { it.busy }?.id
+    }
+
     LaunchedEffect(controller) {
         try {
-            models = controller.models()
-            selected = models.singleOrNull()?.takeUnless { it.busy }?.id
-            status = if (models.isEmpty()) "解放できるモデルはありません" else ""
+            refreshModels()
+            status = when {
+                sleeping -> "vLLMはスリープ中です"
+                models.isEmpty() -> "ロード済みのモデルはありません"
+                else -> ""
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -578,6 +586,12 @@ private fun ModelReleaseDialog(target: ServiceEditorTarget, hasActiveRemoteReque
                 if (provider == RemoteProvider.LM_STUDIO) {
                     Text("他のアプリの生成も完了してから解放してください。", style = MaterialTheme.typography.bodySmall)
                 }
+                if (provider == RemoteProvider.YASAKANI) {
+                    Text("Codexの作業中は、完了後に解放します。", style = MaterialTheme.typography.bodySmall)
+                }
+                if (provider == RemoteProvider.VLLM) {
+                    Text("スリープするとサーバー全体のモデルがVRAMから退避します。", style = MaterialTheme.typography.bodySmall)
+                }
                 models.forEach { model ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected == model.id, { selected = model.id }, enabled = !busy && !model.busy)
@@ -588,33 +602,52 @@ private fun ModelReleaseDialog(target: ServiceEditorTarget, hasActiveRemoteReque
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && selected != null, onClick = {
-                val model = selected ?: return@TextButton
-                if (provider == RemoteProvider.LM_STUDIO && hasActiveRemoteRequest()) {
+            TextButton(enabled = !busy && (sleeping || selected != null), onClick = {
+                val waking = sleeping
+                val model = selected
+                if (!waking && model == null) return@TextButton
+                if (!waking && provider != RemoteProvider.YASAKANI &&
+                    (endpoint.isActive || provider == RemoteProvider.LM_STUDIO) && hasActiveRemoteRequest()
+                ) {
                     status = "LAMIの生成が終わってから解放してください。"
                     return@TextButton
                 }
                 busy = true
-                status = "解放要求を送信中…"
+                status = if (waking) "復帰の完了を待っています…" else "解放要求を送信中…"
                 scope.launch {
                     try {
-                        val complete = controller.release(model) { status = "解放の完了を待っています…" }
-                        if (complete) {
-                            models = models.filterNot { it.id == model }
-                            status = "解放済み"
+                        if (waking) {
+                            val complete = controller.wakeVllm()
+                            refreshModels()
+                            status = if (complete) "復帰済み" else "サーバーで復帰の完了を待っています"
                         } else {
-                            status = "サーバーで解放の完了を待っています"
+                            val complete = controller.release(requireNotNull(model)) {
+                                status = "解放の完了を待っています…"
+                            }
+                            if (complete) {
+                                models = models.filterNot { it.id == model }
+                                sleeping = provider == RemoteProvider.VLLM
+                                status = if (sleeping) "vLLMはスリープ中です" else "解放済み"
+                            } else {
+                                status = "サーバーで解放の完了を待っています"
+                            }
+                            selected = null
                         }
-                        selected = null
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        status = error.message ?: "モデルを解放できませんでした"
+                        status = error.message ?: if (waking) "モデルを復帰できませんでした" else "モデルを解放できませんでした"
                     } finally {
                         busy = false
                     }
                 }
-            }) { Text("解放する") }
+            }) {
+                Text(when {
+                    sleeping -> "復帰する"
+                    provider == RemoteProvider.VLLM -> "スリープする"
+                    else -> "解放する"
+                })
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
     )

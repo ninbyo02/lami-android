@@ -1,12 +1,21 @@
 package io.github.ninbyo02.lami.drive
 
+import io.github.ninbyo02.lami.math.ElectricalUnit
+import io.github.ninbyo02.lami.math.LatexMath
 import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.math.isClosedInStream
 import io.github.ninbyo02.lami.math.latexRows
 import java.math.RoundingMode
 
-internal data class DriveLiteChatCheck(val request: DriveLiteRequest, val result: DriveLiteResult)
+internal data class DriveLiteChatCheck(
+    val request: DriveLiteRequest,
+    val result: DriveLiteResult,
+    val tex: String? = null,
+)
 
 internal object DriveLiteChatVerifier {
+    private data class Claim(val request: DriveLiteRequest, val tex: String? = null)
+
     private const val MAX_REPLY_LENGTH = 32_768
     private const val MAX_CHECKS = 8
     private const val INTEGER = """(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"""
@@ -72,6 +81,7 @@ internal object DriveLiteChatVerifier {
     private val emphasis = Regex("""(?<![0-9A-Za-z*])\*\*(?![\s*])(.+?)(?<!\s)\*\*(?![0-9A-Za-z*])""")
     private val inlineCode = Regex("""(?<!\x60)\x60([^\x60]+)\x60(?!\x60)""")
     private val latexFraction = Regex("""\\frac\{([+-]?[0-9]+)\}\{([+-]?[0-9]+)\}""")
+    private val latexDisplayFraction = Regex("""\\frac\{([^{}]+)\}\{([^{}]+)\}""")
     private val latexBox = Regex("""\\boxed\{([^{}]+)\}""")
     private val latexUnit = Regex("""\\(?:text|mathrm)\{\s*($unit)\s*\}""")
     private val latexDelimiterSize = Regex("""\\(?:left|right)\s*(?=[(){}])""")
@@ -101,7 +111,7 @@ internal object DriveLiteChatVerifier {
             .flatMap(::readProse)
             .distinct()
             .take(MAX_CHECKS)
-            .map(::check)
+            .map { (request, tex) -> check(request, tex) }
             .toList()
         if (explicit.isNotEmpty() || precedingQuestion == null) return explicit
 
@@ -112,19 +122,58 @@ internal object DriveLiteChatVerifier {
         return readQuestionAndAnswer(question, answerText(conciseReply))?.let { listOf(check(it)) }.orEmpty()
     }
 
-    private fun readProse(text: String): Sequence<DriveLiteRequest> = sequence {
+    /** Used by one streamed Markdown segment. The caller supplies only visible, non-code text. */
+    internal class Streaming {
+        private var previousChecks = emptyMap<String, List<DriveLiteChatCheck>>()
+
+        fun verify(text: String, formulas: List<LatexMath>): List<DriveLiteChatCheck> {
+            val nextChecks = mutableMapOf<String, List<DriveLiteChatCheck>>()
+            val results = if (text.length <= MAX_REPLY_LENGTH) {
+                formulas.asSequence()
+                    .filter { it.isClosedInStream(text) && isProseMath(text, it) }
+                    .distinctBy(LatexMath::tex)
+                    .flatMap { math ->
+                        val checks = previousChecks[math.tex] ?: readMath(math)
+                            .distinct()
+                            .take(MAX_CHECKS)
+                            .map { (request, tex) -> check(request, tex) }
+                            .toList()
+                        nextChecks[math.tex] = checks
+                        checks.asSequence()
+                    }
+                    .take(MAX_CHECKS)
+                    .toList()
+            } else {
+                emptyList()
+            }
+            previousChecks = nextChecks
+            return results
+        }
+    }
+
+    private fun readProse(text: String): Sequence<Claim> = sequence {
         var start = 0
         for (math in findLatexMath(text).filter { it.display }) {
-            yieldAll(readTextRows(text.substring(start, math.start)))
-            val lineStart = text.lastIndexOf('\n', math.start - 1) + 1
-            if (isProseLine(text.substring(lineStart, math.start))) {
-                val rows = latexRows(math.tex).asSequence().map { answerText(it.replace(whitespace, " ")) }
-                yieldAll(readRows(rows, mathBlock = true))
-            }
+            yieldAll(readTextWithInlineMath(text.substring(start, math.start)))
+            if (isProseMath(text, math)) yieldAll(readMath(math))
             start = math.end
         }
-        yieldAll(readTextRows(text.substring(start)))
+        yieldAll(readTextWithInlineMath(text.substring(start)))
     }
+
+    private fun readTextWithInlineMath(text: String): Sequence<Claim> = sequence {
+        val inline = findLatexMath(text).asSequence().filterNot { it.display }.flatMap { math ->
+            if (isProseMath(text, math)) readMath(math) else emptySequence()
+        }.toList()
+        yieldAll(inline)
+        val requests = inline.mapTo(mutableSetOf(), Claim::request)
+        yieldAll(readTextRows(text).filterNot(requests::contains).map { Claim(it) })
+    }
+
+    private fun readMath(math: LatexMath): Sequence<Claim> = readRows(
+        latexRows(math.tex).asSequence().map { answerText(it.replace(whitespace, " ")) },
+        mathBlock = true,
+    ).map { Claim(it, math.tex) }
 
     private fun readTextRows(text: String): Sequence<DriveLiteRequest> = readRows(
         text.lineSequence().flatMap { line ->
@@ -140,6 +189,11 @@ internal object DriveLiteChatVerifier {
 
     private fun isProseLine(line: String): Boolean =
         !line.startsWith("    ") && !line.startsWith('\t') && !line.trimStart().startsWith('>')
+
+    private fun isProseMath(text: String, math: LatexMath): Boolean {
+        val lineStart = text.lastIndexOf('\n', math.start - 1) + 1
+        return isProseLine(text.substring(lineStart, math.start))
+    }
 
     private fun readRows(rows: Sequence<String>, mathBlock: Boolean = false): Sequence<DriveLiteRequest> = sequence {
         var continuedFrom: String? = null
@@ -240,7 +294,7 @@ internal object DriveLiteChatVerifier {
         val expression = unwrapMath(source.trim())
         if (isoDate.matches(expression)) return null
         val formula = DriveLiteFormula.parse(expression) ?: return null
-        if (formula.literalPlaces != null && !allowLiteral) return null
+        if (formula.literalPlaces != null && formula.literalUnit == null && !allowLiteral) return null
 
         val approximate = approximatePrefix.find(answer) != null || connector in listOf("≈", "≒", "≃")
         val visibleAnswer = unwrapMath(answer.replaceFirst(approximatePrefix, "").trim())
@@ -283,7 +337,8 @@ internal object DriveLiteChatVerifier {
         return DriveLiteRequest.Threshold(value.numeric(), japaneseComparisons.getValue(operator), limit.numeric(), claimed)
     }
 
-    private fun check(request: DriveLiteRequest) = DriveLiteChatCheck(request, DriveLiteVerifier.verify(request))
+    private fun check(request: DriveLiteRequest, tex: String? = null) =
+        DriveLiteChatCheck(request, DriveLiteVerifier.verify(request), tex)
 
     private fun answerText(text: String, allowListMarker: Boolean = false): String {
         val plain = expressionText(text)
@@ -305,7 +360,7 @@ internal object DriveLiteChatVerifier {
                 )
             }
         }
-        return stripMathDelimiters(normalized
+        return stripMathDelimiters(ElectricalUnit.normalizeTex(normalized
             .replace(emphasis) { it.groupValues[1] }
             .replace(inlineCode) { it.groupValues[1] }
             .replace(latexBox) { it.groupValues[1] }
@@ -317,7 +372,7 @@ internal object DriveLiteChatVerifier {
             .replace("\\times", "×").replace("\\cdot", "×").replace("\\div", "÷")
             .replace("\\approx", "≈").replace("\\simeq", "≃")
             .replace("\\leq", "≤").replace("\\geq", "≥")
-            .trim())
+            .trim()))
     }
 
     private fun stripMathDelimiters(text: String): String {
@@ -340,7 +395,7 @@ internal object DriveLiteChatVerifier {
 
     private fun String.normalizeLiteralFractions() = replace(latexFraction) { it.groupValues[1] + "/" + it.groupValues[2] }
 
-    private fun String.displayFormula() = replace(latexFraction) {
+    private fun String.displayFormula() = replace(latexDisplayFraction) {
         "(${it.groupValues[1]}/${it.groupValues[2]})"
     }.replace("\\sqrt", "√")
 

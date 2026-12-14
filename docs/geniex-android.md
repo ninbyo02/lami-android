@@ -4,11 +4,11 @@ GenieXは、LAMIのローカルテキスト会話でLFM3-1.7Bを生成するバ�
 
 ## ビルド
 
-Android SDK 36、JDK 21、Python 3.11以降を用意します。先にSupertonicのストリーミング用AARを作成し、既存の統合GPU/NPUランタイムのarm64用ファイルを用意します。 [Supertonic AARの作成手順](tts-supertonic-pcm-streaming.md#nativeライブラリの再作成) · [統合GPU/NPUランタイム](standard_gpu_opencl_runtime.md)
+Android SDK 36、JDK 21、Python 3.11以降を用意します。先にSupertonicのストリーミング用AARとQAIRT 2.50.40用のLiteRTランタイムをビルドします。 [Supertonic AARの作成手順](tts-supertonic-pcm-streaming.md#nativeライブラリの再作成) · [統合GPU/NPUランタイム](standard_gpu_opencl_runtime.md)
 
 ```bash
 python3 scripts/build_tts_integrated.py --geniex \
-  --native-dir /path/to/verified/combined-runtime/arm64-v8a
+  --native-dir /path/to/qairt250-build/sources.XXXXXXXX/native
 ```
 
 出力は次の2本です。標準のDebugビルドでは、両方のAPKを同じローカルDebug証明書で署名します。コンパニオンとの接続には同じ署名が必要です。
@@ -18,7 +18,7 @@ python3 scripts/build_tts_integrated.py --geniex \
 | LAMI統合版 | `app/build/outputs/apk/standard/debug/app-standard-debug.apk` |
 | GenieXコンパニオン | `geniex-engine/build/outputs/apk/debug/geniex-engine-debug.apk` |
 
-ビルドスクリプトは、LAMI APKの既存GPU/NPUライブラリ14本とTTSランタイムを検査します。コンパニオンAPKではGenieX Android SDK 0.10.0のarm64ライブラリ52本をSDKのAARと照合します。GenieXはコンパニオンの`:geniex`プロセスで実行されるため、LAMI本体と別々のQAIRTライブラリを読み込めます。
+ビルドスクリプトは、LAMI APKのQAIRT 2.50.40、LiteRT、TTSランタイムを検査します。コンパニオンAPKではGenieX Android SDK 0.10.0のarm64ライブラリをSDKのAARと照合します。GenieXのコンパニオンは`:geniex`プロセスでQAIRTを読み込みます。
 
 ## インストールとモデル取り込み
 

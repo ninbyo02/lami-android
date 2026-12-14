@@ -65,9 +65,13 @@ class LiveConversationMemoryInstrumentedTest {
         fun finish(title: String) = result.complete(WebSearchSnapshot(request.query,
             listOf(WebSearchHit(title, "https://example.org/product", title))))
     }
-    private inner class Fixture(private val audioOnly: Boolean = false) {
+    private inner class Fixture(
+        private val audioOnly: Boolean = false,
+        private val deferImageLookup: Boolean = false,
+    ) {
         val recognition = Recognition()
-        val memory = LiveConversationMemory(SystemClock::elapsedRealtime)
+        var memoryTimeOffsetMs = 0L
+        val memory = LiveConversationMemory { SystemClock.elapsedRealtime() + memoryTimeOffsetMs }
         val camera = if (audioOnly) LiveConversationCamera() else null
         val scopeKey = LiveMemoryScope(7, 13, "mock-model")
         val original = listOf(ChatLiveCameraFrame(byteArrayOf(1), 100))
@@ -76,6 +80,8 @@ class LiveConversationMemoryInstrumentedTest {
         var descriptions = 0
         var enabled by mutableStateOf(true)
         var busy by mutableStateOf(false)
+        var speaking by mutableStateOf(false)
+        var backgroundTurn by mutableStateOf<LiveMemoryTurn?>(null)
         var answer by mutableStateOf<String?>(null)
         var summary by mutableStateOf<String?>(null)
         lateinit var search: LiveVisualSearch
@@ -83,29 +89,52 @@ class LiveConversationMemoryInstrumentedTest {
         var token: LiveMemoryTurn? = null
         var job: Job? = null
         var serial = 0
+        var sourceFrames = emptyList<ChatLiveCameraFrame>()
+        var answerFrames = emptyList<ChatLiveCameraFrame>()
         fun start(text: String, frames: List<ChatLiveCameraFrame>): Boolean {
             val plan = memory.prepare(scopeKey, text, frames, allowImages = !audioOnly)
             delivered += plan
             answer = null; summary = memory.summary()
-            if (plan.clarification != null) { answer = plan.clarification; return true }
+            val directReply = plan.topicReviewReply ?: plan.clarification
+            if (directReply != null) { answer = directReply; return true }
             if (plan.search == null) {
-                answer = "説明の続きです。"; memory.complete(plan.turn, answer!!); summary = memory.summary()
+                answer = "説明の続きです。"
+                if (backgroundTurn != null) speaking = true
+                memory.complete(plan.turn, answer!!)
+                summary = memory.summary()
                 return true
             }
             token = plan.turn; busy = true
+            sourceFrames = plan.frames
             val owner = WebSearchOwner(7, text, "memory-test:${++serial}")
             job = scope.launch {
                 try {
-                    val reply = search.answer(owner, text, { enabled && token === plan.turn },
-                        { descriptions++; """{"category":"照明器具","features":["丸型"],"visible_text":[]}""" }, plan.search) { result, _ ->
+                    val current = { enabled && token === plan.turn }
+                    val describe: suspend (String) -> String = {
+                        descriptions++
+                        """{"category":"照明器具","features":["丸型"],"visible_text":[]}"""
+                    }
+                    val generate: suspend (LiveVisualSearchResult, () -> Boolean) -> String = { result, _ ->
+                        answerFrames = plan.frames
                         result.evidence.sources.single().hit.title
                     }
+                    val reply = if (deferImageLookup) {
+                        search.observeImage(owner, plan.search, current, describe, {})
+                        memory.rememberSearch(plan.turn, checkNotNull(search.snapshot()), plan.frames)
+                        check(memory.deferSearch(plan.turn))
+                        backgroundTurn = plan.turn
+                        busy = false
+                        val result = search.lookupObservedImage(owner) { !speaking && !search.speechInProgress }
+                        check(memory.resumeSearch(plan.turn))
+                        backgroundTurn = null
+                        search.answerObservedImage(owner, result, generate)
+                    } else search.answer(owner, text, current, describe, plan.search, generate = generate)
                     search.snapshot()?.let { memory.rememberSearch(plan.turn, it, plan.frames) }
                     memory.complete(plan.turn, reply.value)
                     answer = reply.value
                 } finally {
                     search.finish(owner)
-                    if (token === plan.turn) { token = null; busy = false; summary = memory.summary() }
+                    if (token === plan.turn) { token = null; busy = false; backgroundTurn = null; summary = memory.summary() }
                 }
             }
             return true
@@ -120,9 +149,10 @@ class LiveConversationMemoryInstrumentedTest {
                     val bindings = remember { WebSearchHomeBindings({ request -> Query(request).also { queries += it }.result.await() }, reader) }
                     CompositionLocalProvider(LocalWebSearchHomeBindings provides bindings) {
                         ChatLiveConversationControls(ChatLiveConversationConfig(enabled, busy, LiveConversationMicPreference.AUTO,
-                            onQuestion = { frames, text, _ -> start(text, frames) }, answer = answer, visualSearch = search,
+                            onQuestion = { frames, text, _ -> start(text, frames) }, answer = answer, visualSearch = search, speaking = speaking,
+                            backgroundSearchTurn = backgroundTurn,
                             continuation = { search.beginContinuation {
-                                search.snapshot()?.let { memory.rememberSearch(token, it, delivered.last().frames) }
+                                search.snapshot()?.let { memory.rememberSearch(token, it, sourceFrames) }
                                 summary = memory.summary()
                             } }, memorySummary = summary,
                             onClearMemory = { memory.clear(); summary = null; search.clear() },
@@ -228,6 +258,62 @@ class LiveConversationMemoryInstrumentedTest {
             compose.onNodeWithTag("live-conversation-memory-clear").performClick()
             compose.onNodeWithTag("live-conversation-memory").assertDoesNotExist()
             assertEquals("", f.say("最初の条件を教えて").turn!!.context)
+        } finally { f.close() }
+    }
+
+    @Test fun audioOnlyConversationCanReadLongRunningTopicNotesAndThenClearThem() {
+        val f = Fixture(audioOnly = true); f.show()
+        try {
+            f.say("旅行の日程は土曜日に決めました")
+            f.say("帰りの時間はまだ未定です")
+            f.say("旅行の件、日曜日に変更")
+            f.say("同窓会の日程は金曜日に決めました")
+            repeat(8) { f.say("別の話題その${it + 1}を教えて") }
+            compose.runOnIdle { f.memoryTimeOffsetMs = 21 * 60_000L }
+
+            val review = f.say("旅行の件、どこまで決めた？")
+            assertNull(review.turn)
+            assertNull(review.search)
+            assertTrue(review.frames.isEmpty())
+            compose.onNodeWithText("日程は日曜日です。帰りの時間は未定です。").assertIsDisplayed()
+            compose.runOnIdle { assertTrue(f.queries.isEmpty()) }
+
+            compose.onNodeWithTag("live-conversation-memory-clear").performClick()
+            f.say("旅行の件、どこまで決めた？")
+            compose.onNodeWithText("この会話のメモには「旅行」の決定事項や保留事項がありません。").assertIsDisplayed()
+        } finally { f.close() }
+    }
+
+    @Test fun cameraConversationAnswersAnAsideBeforeAnnouncingTheOriginalImagesLatestResults() {
+        val f = Fixture(deferImageLookup = true); f.show()
+        try {
+            compose.runOnIdle { f.start("予算は1万円まで、この写真に似た照明の候補を探して", f.original) }
+            val initial = f.query(0)
+            compose.onNodeWithTag("live-search-refinement-hint").assertTextContains("検索中も質問や条件の変更ができます。")
+            val change = f.recognition.next()
+            compose.runOnIdle { change.say("ラミィ、予算は五千円まで") }
+            val latest = f.query(1)
+            assertTrue(latest.request.query.contains("照明器具 丸型"))
+            assertTrue(latest.request.query.contains("五千円以下"))
+
+            val aside = f.say("LEDと蛍光灯の違いは？")
+            assertArrayEquals(byteArrayOf(9), aside.frames.single().jpeg)
+            compose.runOnIdle {
+                assertNotNull(f.backgroundTurn)
+                assertEquals("説明の続きです。", f.answer)
+                initial.finish("古い検索結果")
+                latest.finish("元の照明の候補")
+            }
+            compose.waitUntil(8_000) { f.search.stage == LiveVisualSearchStage.ANSWERING && !f.search.web.busy }
+            compose.onNodeWithText("検索結果の案内待ち").assertIsDisplayed()
+            compose.onNodeWithText("説明の続きです。").assertIsDisplayed()
+            compose.runOnIdle { f.speaking = false }
+            compose.waitUntil(8_000) { f.answer == "元の照明の候補" }
+            compose.runOnIdle {
+                assertEquals(1, f.descriptions)
+                assertArrayEquals(byteArrayOf(1), f.answerFrames.single().jpeg)
+                assertNull(f.backgroundTurn)
+            }
         } finally { f.close() }
     }
 }

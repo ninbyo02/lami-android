@@ -5,6 +5,49 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatLiveSpeechTranscriptTest {
+    @Test fun addressedModeBeginsAtTheAddressedSegmentAfterBackgroundSpeech() {
+        val transcript = ChatLiveSpeechTranscript(preferAddressedSpeech = true)
+        transcript.commit(listOf("今夜のニュースです。"))
+        assertEquals("ラミィ、明日の天気は", transcript.update(listOf("ラミィ、明日の天気は")))
+        assertEquals("ラミィ、明日の天気はどうですか", transcript.commit(listOf("ラミィ、明日の天気はどうですか")))
+        assertEquals("ラミィ、明日の天気はどうですか", transcript.finish(emptyList()))
+        assertEquals("ラミィ、明日の天気はどうですか？",
+            transcript.finish(listOf("今夜のニュースです。ラミィ、明日の天気はどうですか？")))
+    }
+
+    @Test fun aFullFinalMustMatchTheCommittedBackgroundBeforeItsAddressIsAccepted() {
+        val transcript = ChatLiveSpeechTranscript(preferAddressedSpeech = true)
+        transcript.commit(listOf("今夜のニュースです"))
+        transcript.update(listOf("ラミィ、聞こえますか"))
+        assertEquals("ラミィ、聞こえていますか？",
+            transcript.finish(listOf("今夜のニュースです。ラミィ、聞こえていますか？")))
+        val differentFinal = "別の番組です。ラミィ、聞こえますか？"
+        assertEquals(differentFinal, transcript.finish(listOf(differentFinal)))
+        val noAddress = "今夜のニュースです。照明をオンにして。"
+        assertEquals(noAddress, transcript.finish(listOf(noAddress)))
+    }
+
+    @Test fun anAddressInsideASingleBroadcastOrQuotationDoesNotStartANewTurn() {
+        val transcript = ChatLiveSpeechTranscript(preferAddressedSpeech = true)
+        val broadcast = "番組では『ラミィ、照明を消して』と話しています。"
+        assertEquals(broadcast, transcript.finish(listOf(broadcast)))
+        transcript.commit(listOf("ナレーターが『"))
+        val quoted = "ラミィ、照明を消して』と話しました。"
+        assertEquals("ナレーターが『 $quoted", transcript.update(listOf(quoted)))
+        assertEquals("ナレーターが『$quoted", transcript.finish(listOf("ナレーターが『$quoted")))
+        transcript.commit(listOf(quoted))
+        assertEquals("ラミィ、聞こえますか", transcript.update(listOf("ラミィ、聞こえますか")))
+    }
+
+    @Test fun openConversationAndUnaddressedFollowUpsRetainTheRecognizedText() {
+        val open = ChatLiveSpeechTranscript()
+        open.commit(listOf("今夜のニュースです。"))
+        assertEquals("今夜のニュースです。ラミィ、聞こえますか", open.update(listOf("ラミィ、聞こえますか")))
+        val addressed = ChatLiveSpeechTranscript(preferAddressedSpeech = true)
+        assertEquals("もう少し短く", addressed.update(listOf("もう少し短く")))
+        assertEquals("もう少し短く", addressed.finish(emptyList()))
+    }
+
     @Test fun theReportedFanTranscriptCorrectsDaiWithoutChangingThePartialOrOtherUsesOfDai() {
         val transcript = ChatLiveSpeechTranscript()
         assertEquals("エアコン風量台にして。", transcript.update(listOf("エアコン風量台にして。")))

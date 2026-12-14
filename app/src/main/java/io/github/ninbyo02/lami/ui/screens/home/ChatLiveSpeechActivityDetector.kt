@@ -8,7 +8,7 @@ import kotlin.math.abs
 internal data class LiveSpeechActivity(val speaking: Boolean, val heldVowel: Boolean = false)
 
 /** Assemble 20 ms PCM16 frames even when AudioRecord splits a sample or a frame across reads. */
-internal class ChatLiveSpeechActivityDetector : AutoCloseable {
+internal class ChatLiveSpeechActivityDetector(private val speakerAudio: LiveSpeakerAudio? = null) : AutoCloseable {
     private val vad = EnergyVadEngine(startConfirmationFrames = 2, endConfirmationFrames = 5)
     private val tail = LiveHeldVowelDetector()
     private val samples = ShortArray(320)
@@ -26,7 +26,9 @@ internal class ChatLiveSpeechActivityDetector : AutoCloseable {
                 samples[sampleCount++] = (low or (bytes[index].toInt() shl 8)).toShort()
                 lowByte = null
                 if (sampleCount == samples.size) {
-                    activity = when (vad.accept(Pcm16Frame(16_000, samples))) {
+                    val event = vad.accept(Pcm16Frame(16_000, samples))
+                    speakerAudio?.accept(samples, event)
+                    activity = when (event) {
                         VadEvent.SpeechStarted -> {
                             tail.reset()
                             tail.accept(samples)
