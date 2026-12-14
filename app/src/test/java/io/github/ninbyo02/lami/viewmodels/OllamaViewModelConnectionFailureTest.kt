@@ -1,7 +1,9 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import android.net.Uri
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.repository.BaseUrlProvider
@@ -87,6 +89,97 @@ class OllamaViewModelConnectionFailureTest {
         model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
     }
 
+    private fun selectedServer(address: String) = BaseUrlProvider {
+        listOfNotNull(address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) })
+    }
+
+    @Test
+    fun `invalid selected server blocks text and attachments before contacting a saved alternative`() = runTest(dispatcher) {
+        val requests = CopyOnWriteArrayList<String>()
+        val record: (JSONObject, java.io.BufferedWriter) -> Unit = { _, _ -> requests += "chat" }
+        val candidate = LocalStreamingChatServer(nativeChat = record, chat = record, management = { _, _, _ ->
+            requests += "management"
+            200 to JSONObject()
+        })
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        val vm = OllamaViewModel(
+            ChatRepository(FakeMessageDao(), FakeChatDao()),
+            ModelPreferenceRepository(FakeModelPreferenceDao()),
+            SettingsPreferences(RuntimeEnvironment.getApplication()),
+            "fixture-model",
+            MutableStateFlow(candidate.url),
+            shouldAutoLoadModels = false,
+        )
+        try {
+            RetrofitClient.initialize({
+                listOf(BaseUrl(1, "invalid URL", true), BaseUrl(2, candidate.url))
+            })
+            var prepared = false
+            vm.sendPrompt(
+                prompt = "Synthetic draft",
+                model = "fixture-model",
+                attachmentUris = listOf(Uri.parse("content://fixture/synthetic-image")),
+                onRequestPrepared = { prepared = true },
+            )
+            assertEquals(UiState.Error(SERVER_SELECTION_REQUIRED_MESSAGE), vm.uiState.value)
+            assertFalse(prepared)
+            assertTrue(requests.isEmpty())
+        } finally {
+            closeModel(vm)
+            candidate.close()
+            RetrofitClient.initialize(selectedServer(previousUrl))
+        }
+    }
+
+    @Test
+    fun `changing the selection after preparation starts keeps the request on its approved server`() = runTest(dispatcher) {
+        val requests = CopyOnWriteArrayList<JSONObject>()
+        val otherRequests = CopyOnWriteArrayList<JSONObject>()
+        val original = LocalStreamingChatServer(nativeChat = { request, output ->
+            requests += request
+            output.write("{\"message\":{\"role\":\"assistant\",\"content\":\"Fixture reply\"},\"done\":true}\n")
+            output.flush()
+        })
+        val other = LocalStreamingChatServer(nativeChat = { request, _ -> otherRequests += request })
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousCodex = settings.codexExecutionSettingsFlow.first()
+        val selectedUrl = MutableStateFlow(original.url)
+        val vm = OllamaViewModel(
+            ChatRepository(FakeMessageDao(), FakeChatDao()),
+            ModelPreferenceRepository(FakeModelPreferenceDao()),
+            settings, "fixture-model", selectedUrl, shouldAutoLoadModels = false,
+        )
+        try {
+            settings.saveRemoteProvider(RemoteProvider.OLLAMA)
+            settings.saveCodexEnabled(false)
+            RetrofitClient.initialize(selectedServer(original.url))
+            vm.sendPrompt(
+                prompt = "Synthetic draft",
+                model = "fixture-model",
+                onRequestPrepared = {
+                    RetrofitClient.refreshBaseUrl(selectedServer(other.url))
+                    selectedUrl.value = other.url
+                },
+            )
+            assertEquals("Fixture reply", (vm.uiState.value as? UiState.Success)?.outputText)
+            assertEquals("Synthetic draft", requests.single().getJSONArray("messages").getJSONObject(0).getString("content"))
+            assertTrue(otherRequests.isEmpty())
+
+            vm.sendPrompt("Stale composer draft", "fixture-model", expectedBaseUrl = original.url)
+            assertEquals(UiState.Error(SERVER_SELECTION_REQUIRED_MESSAGE), vm.uiState.value)
+            assertTrue(otherRequests.isEmpty())
+        } finally {
+            closeModel(vm)
+            original.close()
+            other.close()
+            settings.saveRemoteProvider(previousProvider)
+            settings.saveCodexEnabled(previousCodex.enabled)
+            RetrofitClient.initialize(selectedServer(previousUrl))
+        }
+    }
+
     @Test fun `live audio discusses specifications on the selected server even with Codex enabled`() = runTest(dispatcher) {
         val requests = CopyOnWriteArrayList<JSONObject>()
         val codexRequests = CopyOnWriteArrayList<JSONObject>()
@@ -100,11 +193,6 @@ class OllamaViewModelConnectionFailureTest {
             output.write("data: {\"choices\":[{\"delta\":{\"content\":\"依頼を受け付けました。\"}}]}\n\n")
             output.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"); output.flush()
         }
-        fun urls(address: String) = object : BaseUrlProvider {
-            override suspend fun getActiveOrFirst() = BaseUrl(url = address, isActive = true)
-            override suspend fun getAll() = listOf(getActiveOrFirst())
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-        }
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val beforeProvider = settings.remoteProviderFlow.first()
         val beforeCodex = settings.codexExecutionSettingsFlow.first()
@@ -117,7 +205,7 @@ class OllamaViewModelConnectionFailureTest {
             settings.saveRemoteProvider(RemoteProvider.OPENAI_COMPATIBLE)
             settings.saveCodexConnectionSettings(StrataConnectionSettings(bridge.url, "bridge-fixture"))
             settings.saveCodexEnabled(true)
-            RetrofitClient.initialize(urls(server.url))
+            RetrofitClient.initialize(selectedServer(server.url))
             val old = Message(chatId = 1, message = "以前の画像を説明して", isSendbyMe = true,
                 attachmentUriString = "file:///old-camera-image.jpg")
             val vm = OllamaViewModel(
@@ -162,7 +250,7 @@ class OllamaViewModelConnectionFailureTest {
             closeModel(model); server.close(); bridge.close(); settings.saveRemoteProvider(beforeProvider)
             settings.saveCodexConnectionSettings(beforeCodex.connection); settings.saveCodexEnabled(beforeCodex.enabled)
             settings.saveInferenceTarget(beforeTarget)
-            RetrofitClient.initialize(urls(beforeUrl))
+            RetrofitClient.initialize(selectedServer(beforeUrl))
         }
     }
 
@@ -180,11 +268,6 @@ class OllamaViewModelConnectionFailureTest {
             output.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
             output.flush()
         }
-        fun urls(address: String) = object : BaseUrlProvider {
-            override suspend fun getActiveOrFirst() = address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-            override suspend fun getAll() = listOfNotNull(getActiveOrFirst())
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-        }
         val previousUrl = RetrofitClient.currentBaseUrl()
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previousProvider = settings.remoteProviderFlow.first()
@@ -194,7 +277,7 @@ class OllamaViewModelConnectionFailureTest {
         try {
             settings.saveCodexConnectionSettings(StrataConnectionSettings(server.url, "fixture-codex"))
             settings.saveCodexEnabled(true)
-            RetrofitClient.initialize(urls(server.url))
+            RetrofitClient.initialize(selectedServer(server.url))
             val model = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "selected-qwen-model", MutableStateFlow(server.url), false)
             vm = model
@@ -219,7 +302,7 @@ class OllamaViewModelConnectionFailureTest {
             settings.saveCodexConnectionSettings(previousCodex.connection)
             settings.saveCodexEnabled(previousCodex.enabled)
             settings.saveRemoteProvider(previousProvider)
-            RetrofitClient.initialize(urls(previousUrl))
+            RetrofitClient.initialize(selectedServer(previousUrl))
         }
     }
 
@@ -238,11 +321,6 @@ class OllamaViewModelConnectionFailureTest {
             output.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
             output.flush()
         }
-        fun urls(address: String) = object : BaseUrlProvider {
-            override suspend fun getActiveOrFirst() = BaseUrl(url = address, isActive = true)
-            override suspend fun getAll() = listOf(getActiveOrFirst())
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-        }
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previousUrl = RetrofitClient.currentBaseUrl()
         val previousProvider = settings.remoteProviderFlow.first()
@@ -252,7 +330,7 @@ class OllamaViewModelConnectionFailureTest {
             settings.saveRemoteProvider(RemoteProvider.OLLAMA)
             settings.saveCodexConnectionSettings(StrataConnectionSettings(bridge.url, "bridge-fixture"))
             settings.saveCodexEnabled(true)
-            RetrofitClient.initialize(urls(source.url))
+            RetrofitClient.initialize(selectedServer(source.url))
             val model = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "gpt-oss:20b", MutableStateFlow(source.url), false)
             vm = model
@@ -291,7 +369,7 @@ class OllamaViewModelConnectionFailureTest {
             settings.saveCodexConnectionSettings(previousCodex.connection)
             settings.saveCodexEnabled(previousCodex.enabled)
             settings.saveRemoteProvider(previousProvider)
-            RetrofitClient.initialize(urls(previousUrl))
+            RetrofitClient.initialize(selectedServer(previousUrl))
         }
     }
 
@@ -445,11 +523,6 @@ class OllamaViewModelConnectionFailureTest {
             out.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
         }
         val url = server.url
-        fun provider(address: String) = object : BaseUrlProvider {
-            override suspend fun getActiveOrFirst() = address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-            override suspend fun getAll() = listOfNotNull(getActiveOrFirst())
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-        }
         val previousUrl = RetrofitClient.currentBaseUrl()
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previousProvider = settings.remoteProviderFlow.first()
@@ -458,7 +531,7 @@ class OllamaViewModelConnectionFailureTest {
         try {
             settings.saveRemoteProvider(RemoteProvider.STRATA)
             settings.saveStrataConnectionSettings(StrataConnectionSettings(url, "fixture-key"))
-            RetrofitClient.initialize(provider(url))
+            RetrofitClient.initialize(selectedServer(url))
             val vm = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "fixture-model", MutableStateFlow(url), false)
             model = vm
@@ -501,7 +574,7 @@ class OllamaViewModelConnectionFailureTest {
             server.close()
             settings.saveRemoteProvider(previousProvider)
             settings.saveStrataConnectionSettings(previousStrata)
-            RetrofitClient.initialize(provider(previousUrl))
+            RetrofitClient.initialize(selectedServer(previousUrl))
         }
     }
 }

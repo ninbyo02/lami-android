@@ -14,6 +14,7 @@ import io.github.ninbyo02.lami.api.OllamaRequest
 import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.api.OllamaOptions
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
@@ -570,6 +571,7 @@ class OllamaViewModel(
     }
 
     fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null, chatId: Int? = null) {
+        val expectedBaseUrl = baseUrl.value
         viewModelScope.launch {
             sendPrompt(
                 prompt = prompt,
@@ -577,6 +579,7 @@ class OllamaViewModel(
                 attachmentUris = listOfNotNull(attachmentUri),
                 chatId = chatId,
                 context = context,
+                expectedBaseUrl = expectedBaseUrl,
                 onAttachmentPrepared = onAttachmentPrepared?.let { callback ->
                     { prepared -> callback(prepared?.firstOrNull()) }
                 },
@@ -600,13 +603,13 @@ class OllamaViewModel(
         includeHistory: Boolean = true,
         systemInstructions: String? = null,
         isLiveConversation: Boolean = false,
+        expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
         activeRemoteRequestJob = job
         val requestGeneration = beginRemoteRequestGeneration()
-        val activeBaseUrl = RetrofitClient.currentBaseUrl()
         onPromptSubmitted()
         cancelScheduledLemonadeUnload()
         _uiState.value = UiState.Loading
@@ -615,7 +618,13 @@ class OllamaViewModel(
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
         try {
-            val profile = settingsPreferences.remoteProfileFor(activeBaseUrl)
+            val activeBaseUrl = RetrofitClient.approvedBaseUrl(expectedBaseUrl)
+            val profile = activeBaseUrl?.let { settingsPreferences.remoteProfileFor(it) }
+            if (activeBaseUrl == null || profile == null || RetrofitClient.approvedBaseUrl(activeBaseUrl) == null) {
+                onResponseReceived(SERVER_SELECTION_REQUIRED_MESSAGE.length)
+                updateErrorState(SERVER_SELECTION_REQUIRED_MESSAGE)
+                return
+            }
             val activeRemoteProvider = profile.provider
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
@@ -639,6 +648,8 @@ class OllamaViewModel(
                 val apiKey = profile.connection.apiKeyFor(activeBaseUrl).orEmpty()
                 RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
             }
+            val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
+            val modelKey = ModelDetailsKey(modelSource, model.trim())
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
                 val appContext = checkNotNull(context) { "添付ファイルを読み込めませんでした。" }.applicationContext
                 withContext(Dispatchers.IO) {
@@ -676,8 +687,8 @@ class OllamaViewModel(
                 else -> effectivePrompt
             }
             val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
-                resolveEffectiveContextWindowForRequest(model)
-            } else getCachedEffectiveContextWindow(model)
+                resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
+            } else modelDetailsCache[modelKey]?.contextWindow
             val priorMessages = if (includeHistory) {
                 chatId?.let {
                     chatRepository.getRecentModelMessages(
@@ -704,7 +715,7 @@ class OllamaViewModel(
             val encodedVideo = prepared?.base64Video
             val transcribeVideoAudio = activeRemoteProvider == RemoteProvider.LEMONADE &&
                 prepared?.includesExtractedVideoAudio == true && encodedAudio != null &&
-                availableModelsSource == ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider) &&
+                availableModelsSource == modelSource &&
                 _availableModels.value.any { it.name == model && it.transcribesVideoAudioSeparately }
             val preparedAttachmentUris = prepared?.savedUriStrings?.takeIf { it.isNotEmpty() }
             currentCoroutineContext().ensureActive()
@@ -724,8 +735,8 @@ class OllamaViewModel(
             val progress = LiveInferenceProgress(generationStartedAtMs)
             val requestProgress = RemoteInferenceProgress(chatId, progress)
             _remoteInferenceProgress.value = requestProgress
-            val contextWindowFetchState = resolveContextWindowFetchState(model)
-            prefetchEffectiveContextWindow(model)
+            val contextWindowFetchState = resolveContextWindowFetchState(modelKey)
+            prefetchEffectiveContextWindow(modelKey, profile.connection)
             val streamingResult = withContext(Dispatchers.IO) {
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
@@ -1215,7 +1226,7 @@ class OllamaViewModel(
             connection.connectTimeout = 10_000
             connection.readTimeout = if (provider.usesConnectionApiKey()) 300_000 else 120_000
             connection.doOutput = true
-            if (fixedLength || provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "application/json")
             config.defaultApiKey?.takeIf(String::isNotBlank)?.let {
                 connection.setRequestProperty("Authorization", "Bearer $it")
@@ -1977,12 +1988,10 @@ class OllamaViewModel(
         }
     }
 
-    private fun resolveContextWindowFetchState(modelName: String?): ContextWindowFetchState {
-        val normalizedModel = modelName?.trim().orEmpty()
-        if (normalizedModel.isBlank()) {
+    private fun resolveContextWindowFetchState(cacheKey: ModelDetailsKey): ContextWindowFetchState {
+        if (cacheKey.modelName.isBlank()) {
             return ContextWindowFetchState.UNAVAILABLE
         }
-        val cacheKey = buildContextWindowCacheKey(normalizedModel)
         val cachedWindow = modelDetailsCache[cacheKey]?.contextWindow
         if (cachedWindow != null && cachedWindow > 0) {
             return ContextWindowFetchState.AVAILABLE
@@ -1995,17 +2004,15 @@ class OllamaViewModel(
         }
     }
 
-    private fun getCachedEffectiveContextWindow(modelName: String): Int? {
-        return modelDetailsCache[buildContextWindowCacheKey(modelName)]?.contextWindow
-    }
-
-    private suspend fun resolveEffectiveContextWindowForRequest(modelName: String): Int? {
-        val cacheKey = buildContextWindowCacheKey(modelName.trim())
+    private suspend fun resolveEffectiveContextWindowForRequest(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings,
+    ): Int? {
         if (modelDetailsCache.containsKey(cacheKey)) return modelDetailsCache[cacheKey]?.contextWindow
         effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
         val details = withContext(Dispatchers.IO) {
             try {
-                fetchRemoteModelDetails(cacheKey)
+                fetchRemoteModelDetails(cacheKey, connectionSettings)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -2021,13 +2028,14 @@ class OllamaViewModel(
         return details?.contextWindow
     }
 
-    private fun prefetchEffectiveContextWindow(modelName: String?) {
-        val normalizedModel = modelName?.trim().orEmpty()
-        if (normalizedModel.isBlank()) {
-            return
-        }
-        val cacheKey = buildContextWindowCacheKey(normalizedModel)
-        if (cacheKey.source.baseUrl.isBlank()) return
+    private fun prefetchEffectiveContextWindow(modelName: String) =
+        prefetchEffectiveContextWindow(buildContextWindowCacheKey(modelName))
+
+    private fun prefetchEffectiveContextWindow(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings? = null,
+    ) {
+        if (cacheKey.modelName.isBlank() || cacheKey.source.baseUrl.isBlank()) return
         if (modelDetailsCache.containsKey(cacheKey)) {
             val details = modelDetailsCache[cacheKey]
             applyOllamaModelCapabilities(cacheKey, details?.capabilities)
@@ -2044,9 +2052,9 @@ class OllamaViewModel(
         effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
         viewModelScope.launch {
             val details = withContext(Dispatchers.IO) {
-                runCatching { fetchRemoteModelDetails(cacheKey) }
+                runCatching { fetchRemoteModelDetails(cacheKey, connectionSettings) }
                     .onFailure { error ->
-                        Log.d("OllamaViewModel", "Failed to resolve effective context window for $normalizedModel: ${error.message}")
+                        Log.d("OllamaViewModel", "Failed to resolve effective context window for ${cacheKey.modelName}: ${error.message}")
                     }
                     .getOrNull()
             }
@@ -2099,21 +2107,23 @@ class OllamaViewModel(
         }
     }
 
-    private suspend fun fetchRemoteModelDetails(cacheKey: ModelDetailsKey): RemoteModelDetails? {
+    private suspend fun fetchRemoteModelDetails(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings?,
+    ): RemoteModelDetails? {
         if (!cacheKey.source.provider.supportsOllamaModelDetails()) return null
         val url = URL("${cacheKey.source.baseUrl}/api/show")
-        val profile = settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider)
-        val apiKey = profile.connection.apiKeyFor(cacheKey.source.baseUrl)
+        val settings = connectionSettings
+            ?: settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider).connection
+        val apiKey = settings.apiKeyFor(cacheKey.source.baseUrl)
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 5000
             readTimeout = 10000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
-            apiKey?.let {
-                instanceFollowRedirects = false
-                setRequestProperty("Authorization", "Bearer $it")
-            }
+            instanceFollowRedirects = false
+            apiKey?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
         try {
             val requestBody = JSONObject().put("model", cacheKey.modelName).toString()

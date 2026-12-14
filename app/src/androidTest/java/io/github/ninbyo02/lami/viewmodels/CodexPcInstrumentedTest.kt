@@ -77,11 +77,11 @@ class CodexPcInstrumentedTest {
             settings.saveRemoteProvider(RemoteProvider.CODEX)
             migrateLegacyCodexConnection(db, settings)
             assertEquals(RemoteProvider.STRATA, settings.remoteProviderFlow.first())
-            assertEquals(strata, db.baseUrlDao().getActive()!!.url)
+            assertEquals(null, db.baseUrlDao().getActive())
             assertEquals("chosen-qwen", db.modelPreferenceDao().getByBaseUrl(strata)!!.modelName)
             assertEquals("chosen-gemma", db.modelPreferenceDao().getByBaseUrl(lemonade)!!.modelName)
             assertEquals(2, db.baseUrlDao().getAll().size)
-            assertTrue(settings.codexExecutionSettingsFlow.first().enabled)
+            assertTrue(!settings.codexExecutionSettingsFlow.first().enabled)
             assertEquals("codex-fixture", settings.codexExecutionSettingsFlow.first().connection.apiKey)
             settings.saveCodexEnabled(false)
             migrateLegacyCodexConnection(db, settings)
@@ -92,7 +92,7 @@ class CodexPcInstrumentedTest {
     private data class LiveConfig(val connection: StrataConnectionSettings, val provider: RemoteProvider, val sourceUrl: String, val model: String)
 
     @Test
-    fun legacyConnectionCanReturnToASavedOllamaModel() = runBlocking {
+    fun legacyConnectionKeepsTheSavedOllamaModelAvailableForSelection() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
         val settings = SettingsPreferences(app)
         val ollama = "http://pc.test:11434"
@@ -106,9 +106,9 @@ class CodexPcInstrumentedTest {
             settings.saveRemoteProvider(RemoteProvider.CODEX)
             migrateLegacyCodexConnection(db, settings)
             assertEquals(RemoteProvider.OLLAMA, settings.remoteProviderFlow.first())
-            assertEquals(ollama, db.baseUrlDao().getActive()!!.url)
+            assertEquals(null, db.baseUrlDao().getActive())
             assertEquals("gpt-oss:20b", db.modelPreferenceDao().getByBaseUrl(ollama)!!.modelName)
-            assertTrue(settings.codexExecutionSettingsFlow.first().enabled)
+            assertTrue(!settings.codexExecutionSettingsFlow.first().enabled)
         } finally { db.close() }
     }
 

@@ -31,7 +31,7 @@ class SettingsServerEmptyStateTest {
             baseUrlRepository = baseUrlRepository,
             modelPreferenceRepository = modelPreferenceRepository,
         ) { _, _ ->
-            BaseUrlInitializationState(baseUrl = "", usedFallback = false)
+            BaseUrlInitializationState(baseUrl = "")
         }
 
         assertEquals(emptyList<BaseUrl>(), baseUrlRepository.getAll())
@@ -59,7 +59,7 @@ class SettingsServerEmptyStateTest {
         val result = saveServers(inputs, repo, models) { persisted, _ ->
             assertEquals(inputs, persisted.getAll())
             assertEquals("http://previous.local:11434", repo.activeBaseUrl.value)
-            BaseUrlInitializationState(baseUrl = "http://new.local:11434/", usedFallback = false)
+            BaseUrlInitializationState(baseUrl = "http://new.local:11434/")
         }
         assertEquals(result.baseUrl.trimEnd('/'), repo.activeBaseUrl.value)
     }

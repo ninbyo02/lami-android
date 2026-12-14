@@ -50,15 +50,22 @@ class RemoteChatAttachmentTransportInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun nativeOllamaSendsJpegAndNormalizedWav() = runBlocking {
-        captureRequest(RemoteProvider.OLLAMA, includeAudio = true) { request ->
-            assertEquals("/api/generate", request.path)
-            assertEquals(PROMPT, request.body.getString("prompt"))
-            assertTrue(request.body.getBoolean("stream"))
-            val media = request.body.getJSONArray("images")
-            assertEquals(2, media.length())
-            assertJpeg(media.getString(0))
-            assertWav(media.getString(1))
+    fun nativeOllamaKeepsTheImageAndPromptOnTheOriginalServerAfterSelectionChanges() = runBlocking {
+        LoopbackBackend(null).use { other ->
+            captureRequest(
+                RemoteProvider.OLLAMA,
+                includeAudio = false,
+                onPrepared = { RetrofitClient.refreshBaseUrl(testBaseUrl(other.origin)) },
+            ) { request ->
+                assertEquals("/api/chat", request.path)
+                assertTrue(request.body.getBoolean("stream"))
+                val user = request.body.getJSONArray("messages").getJSONObject(0)
+                assertEquals(PROMPT, user.getString("content"))
+                val media = user.getJSONArray("images")
+                assertEquals(1, media.length())
+                assertJpeg(media.getString(0))
+            }
+            assertTrue(other.chatRequests.isEmpty())
         }
     }
 
@@ -241,6 +248,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         videoAsset: String? = null,
         transcribesVideoAudioSeparately: Boolean = false,
         soundtrackTranscript: String? = null,
+        onPrepared: suspend () -> Unit = {},
         assertRequest: (ChatRequest) -> Unit,
     ) = LoopbackBackend(soundtrackTranscript).use { server ->
         val settings = SettingsPreferences(context)
@@ -302,6 +310,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                         onRequestPrepared = { uriStrings ->
                             savedAttachments += requireNotNull(uriStrings).map { File(URI(it)) }
                             callbacks += "attachments saved"
+                            onPrepared()
                         },
                         onInferenceStarting = { callbacks += "inference started" },
                     )
@@ -356,11 +365,9 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         assertTrue(instructions.contains("[NO_SPEECH]"))
     }
 
-    private fun testBaseUrl(url: String) = object : BaseUrlProvider {
-        private val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-        override suspend fun getActiveOrFirst(): BaseUrl? = entry
-        override suspend fun getAll(): List<BaseUrl> = listOfNotNull(entry)
-        override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+    private fun testBaseUrl(url: String) = BaseUrlProvider {
+        val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
+        listOfNotNull(entry)
     }
 
     private fun writePng(destination: File) {
@@ -439,14 +446,14 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             val length = headers["content-length"]?.toInt() ?: 0
             require(length in 0..524_288)
             val requestBody = ByteArray(length).also(input::readFully).toString(Charsets.UTF_8)
-            val isOllama = path == "/api/generate"
+            val isOllama = path == "/api/chat"
             val isChat = isOllama || path.endsWith("/chat/completions")
             val chatBody = if (isChat) JSONObject(requestBody) else null
             if (chatBody != null) chatRequests.add(ChatRequest(path, headers, chatBody))
             val isCompatibleStream = !isOllama && chatBody?.optBoolean("stream") == true
             val body = when {
-                isOllama -> """{"model":"$MODEL","response":"$REPLY","done":false}""" + "\n" +
-                    """{"model":"$MODEL","response":"","done":true}""" + "\n"
+                isOllama -> """{"model":"$MODEL","message":{"role":"assistant","content":"$REPLY"},"done":false}""" +
+                    "\n" + """{"model":"$MODEL","done":true}""" + "\n"
                 isCompatibleStream -> """data: {"model":"$MODEL","choices":[{"delta":{"content":"$REPLY"},"finish_reason":null}]}""" +
                     "\n\ndata: [DONE]\n\n"
                 isChat -> {

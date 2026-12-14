@@ -2,27 +2,25 @@ package io.github.ninbyo02.lami.db.repository
 
 import io.github.ninbyo02.lami.db.dao.BaseUrlDao
 import io.github.ninbyo02.lami.db.entity.BaseUrl
+import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-interface BaseUrlProvider {
-    suspend fun getActiveOrFirst(): BaseUrl?
-
+fun interface BaseUrlProvider {
     suspend fun getAll(): List<BaseUrl>
-
-    suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean = true)
 }
+
+internal fun List<BaseUrl>.selectedServerBaseUrl(): String? =
+    singleOrNull { it.isActive }?.let { normalizeServerBaseUrl(it.url) }
 
 class BaseUrlRepository(private val baseUrlDao: BaseUrlDao) : BaseUrlProvider {
     val activeBaseUrl: StateFlow<String> = activeBaseUrlFlow
 
     override suspend fun getAll(): List<BaseUrl> = baseUrlDao.getAll()
 
-    override suspend fun getActiveOrFirst(): BaseUrl? = baseUrlDao.getActive() ?: baseUrlDao.getAll().firstOrNull()
-
-    override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) {
+    suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean = true) {
         baseUrlDao.replaceBaseUrls(baseUrls)
         if (refreshActive) {
             refreshActiveBaseUrl()
@@ -35,8 +33,7 @@ class BaseUrlRepository(private val baseUrlDao: BaseUrlDao) : BaseUrlProvider {
     }
 
     suspend fun refreshActiveBaseUrl() {
-        val activeUrl = getActiveOrFirst()?.url.orEmpty()
-        updateActiveBaseUrl(activeUrl)
+        updateActiveBaseUrl(getAll().selectedServerBaseUrl().orEmpty())
     }
 
     fun updateActiveBaseUrl(baseUrl: String) {

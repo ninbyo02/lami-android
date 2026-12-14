@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.util
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.MalformedURLException
 import java.net.URL
 import java.text.Normalizer
@@ -11,6 +12,24 @@ const val PUBLIC_CLEARTEXT_ERROR_MESSAGE =
 
 fun normalizeUrlInput(input: String): String {
     return Normalizer.normalize(input.trim(), Normalizer.Form.NFKC)
+}
+
+/** Canonical base URL for the server selected in Settings, including legacy host-only entries. */
+internal fun normalizeServerBaseUrl(rawUrl: String): String? {
+    val input = normalizeUrlInput(rawUrl).trimEnd('/')
+    if (input.isBlank() || '\\' in input) return null
+
+    val hasScheme = "://" in input
+    if (!hasScheme && (input.startsWith("http:", ignoreCase = true) ||
+            input.startsWith("https:", ignoreCase = true))
+    ) return null
+    val withScheme = if (hasScheme) input else "http://$input"
+    if (!validateUrlFormat(withScheme).isValid) return null
+    val url = withScheme.toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
+        return null
+    }
+    return url.toString().trimEnd('/') + "/"
 }
 
 data class UrlValidationResult(

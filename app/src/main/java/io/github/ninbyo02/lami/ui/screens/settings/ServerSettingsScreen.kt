@@ -56,10 +56,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.ServerHost
+import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
+import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import io.github.ninbyo02.lami.viewmodels.ReleasableModel
@@ -83,7 +87,9 @@ private data class DeleteTarget(val name: String, val action: suspend () -> Unit
 @Composable
 internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteRequest: () -> Boolean) {
     val context = LocalContext.current
-    val profiles = remember(context) { ServerProfiles(AppDatabase.getDatabase(context)) }
+    val database = remember(context) { AppDatabase.getDatabase(context) }
+    val profiles = remember(database) { ServerProfiles(database) }
+    val activeUrl by remember(database) { BaseUrlRepository(database.baseUrlDao()).activeBaseUrl }.collectAsState()
     val preferences = remember(context) { SettingsPreferences(context) }
     val groups by profiles.groups.collectAsState(initial = emptyList())
     val activeProfile by remember(preferences) { preferences.remoteConnectionProfileFlow }.collectAsState(initial = null)
@@ -92,6 +98,7 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
     var addingPc by remember { mutableStateOf(false) }
     var hostEditor by remember { mutableStateOf<ServerHost?>(null) }
     var endpointEditor by remember { mutableStateOf<ServiceEditorTarget?>(null) }
+    var pendingSelection by remember { mutableStateOf<BaseUrl?>(null) }
     var releaseTarget by remember { mutableStateOf<ServiceEditorTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
     var scanningSetup by remember { mutableStateOf(false) }
@@ -133,7 +140,12 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                     }
                 }
                 if (groups.isEmpty()) item { Text("PCを追加して、利用するサービスを選択してください。") }
-                if (groups.any { group -> group.connections.any { it.isActive } }) {
+                if (groups.isNotEmpty() && activeUrl.isBlank()) {
+                    item {
+                        Text(RetrofitClient.getLastInitializationState()?.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE)
+                    }
+                }
+                if (activeUrl.isNotBlank()) {
                     item {
                         CodexExecutionControl(
                             settings = activeProfile?.codex ?: CodexExecutionSettings(),
@@ -158,6 +170,8 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                 serverServiceChoices.indexOf(RemoteProvider.fromStorage(it.provider))
                             }.thenBy { it.id }).forEach { endpoint ->
                                 val provider = RemoteProvider.fromStorage(endpoint.provider)
+                                val endpointUrl = normalizeServerBaseUrl(endpoint.url)
+                                val selected = endpoint.isActive && endpointUrl?.trimEnd('/') == activeUrl
                                 ListItem(
                                     modifier = Modifier.clickable(enabled = !busy) {
                                         notice = ""
@@ -167,9 +181,9 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                     supportingContent = { Text(endpoint.url, style = MaterialTheme.typography.bodySmall) },
                                     leadingContent = {
                                         RadioButton(
-                                            selected = endpoint.isActive,
-                                            enabled = !busy,
-                                            onClick = { operate { profiles.selectEndpoint(endpoint.id) } },
+                                            selected = selected,
+                                            enabled = !busy && endpointUrl != null && !selected,
+                                            onClick = { notice = ""; pendingSelection = endpoint },
                                         )
                                     },
                                     trailingContent = { Text("詳細") },
@@ -191,6 +205,21 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                 }
             }
         }
+    }
+
+    pendingSelection?.let { endpoint ->
+        AlertDialog(
+            onDismissRequest = { pendingSelection = null },
+            title = { Text("送信先を確認") },
+            text = { Text("使用する推論サービス\n${normalizeServerBaseUrl(endpoint.url) ?: endpoint.url}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSelection = null
+                    operate { profiles.selectEndpoint(endpoint) }
+                }) { Text("この接続先を使う") }
+            },
+            dismissButton = { TextButton(onClick = { pendingSelection = null }) { Text("キャンセル") } },
+        )
     }
 
     if (scanningSetup) {
