@@ -90,6 +90,22 @@ llama.cppのResponses実装が名前空間付きツールを無視したり、�
 
 タイムアウトや反復による停止でも保存済みの編集はPCに残ります。同じチャットから続行できます。上限だけに頼らず、会話要約後に最初からファイルを読み直さず、依頼された変更を1つずつ進めるようCodexへ指示します。
 
+## 同じ LAN の PC を SSH で登録する
+
+SSH を使う場合は、Codex ブリッジを起動した PC で次を実行します。推論サービスはブリッジの設定に登録します。同じ PC のループバックで待ち受ける HTTP API を転送できます。
+
+```bash
+python3 -m venv ~/.local/share/lami-ssh-venv
+~/.local/share/lami-ssh-venv/bin/pip install -r tools/codex_bridge/requirements-ssh.txt
+~/.local/share/lami-ssh-venv/bin/python tools/codex_bridge/ssh_gateway.py serve --pair
+```
+
+PC に出た QR を LAMI の「サーバー設定 → QRでPCを追加」で読み取り、登録するサービスを選びます。QR には PC のホスト公開鍵と、5分間に1回使える登録コードが入ります。LAMI が生成するスマホ用の秘密鍵は端末内に保存されます。ブリッジと推論サービスの接続キーは、ホスト公開鍵を照合した SSH 接続で受け取ります。
+
+同じ LAN なら、PC のファイアウォールで SSH 用の TCP 2223 番へ到達できれば使えます。Codex ブリッジと推論 API は1本の SSH 接続で転送されます。PC のアドレスやポートを指定する場合は、サブコマンドの前に `--host` や `--port` を付けてください。通常の HTTPS 設定は従来のセットアップ手順で使えます。
+
+ゲートウェイを起動したまま QR を再表示するには、同じ設定で `serve --pair` の箇所を `pair` に変えて実行します。登録済みの端末鍵は `clients` で一覧でき、`revoke <fingerprint>` で次回の SSH 認証から無効にできます。アプリは Wi-Fi の経路が変わった後、次の要求時に端末鍵で再接続します。切断時に実行中だった生成の再開は、PC 側の会話の状態に従います。
+
 ## 推論サービスの詳細設定
 
 接続キーなどは `~/.config/lami-codex-bridge/config.json` に所有者だけが読める権限で保存します。`sources` には各サービスのPC側接続先 `base_url` と、LAMI側で選択できる接続先の許可リスト `client_base_urls` を登録します。既定ではStrataの18080番、Lemonadeの13305番、Ollamaの11434番を登録します。実際の構成に合わせて変更してください。

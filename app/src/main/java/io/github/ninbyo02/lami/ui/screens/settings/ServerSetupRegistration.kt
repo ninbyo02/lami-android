@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import io.github.ninbyo02.lami.api.ssh.SshEndpoint
+import io.github.ninbyo02.lami.api.ssh.SshPairing
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
@@ -10,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
@@ -26,6 +30,20 @@ internal data class ServerSetupService(
     val provider: RemoteProvider,
     val connection: StrataConnectionSettings,
 )
+
+internal suspend fun registerSshSetup(pairing: SshPairing): ServerSetupRegistration =
+    runInterruptible(Dispatchers.IO) {
+        val services = SshTunnels.register(pairing)
+        ServerSetupRegistration(
+            name = pairing.name,
+            address = pairing.pc.host,
+            bridge = services.bridge.connection(),
+            services = services.inference.map { ServerSetupService(it.provider, it.connection()) },
+        )
+    }
+
+private fun SshEndpoint.connection(): StrataConnectionSettings =
+    StrataConnectionSettings(url.toString().trimEnd('/'), apiKey, exactApiPath = true)
 
 internal fun parseServerSetupQr(text: String): ServerSetupRegistration? = try {
     readServerSetupQr(JSONObject(text))

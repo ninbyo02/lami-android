@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -58,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
+import io.github.ninbyo02.lami.api.ssh.parseSshPairing
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.ServerHost
@@ -157,12 +161,18 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                 }
                 if (notice.isNotBlank()) item { Text(notice) }
                 items(groups, key = { it.host.id }) { group ->
+                    val viaSsh = isSshServerHost(group.host.address)
+                    val addressLabel by produceState(if (viaSsh) "SSH" else group.host.address, group.host.address) {
+                        if (viaSsh) value = withContext(Dispatchers.IO) {
+                            runCatching { SshTunnels.addressLabel(group.host.address) }.getOrNull() ?: "SSH"
+                        }
+                    }
                     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(group.host.name, style = MaterialTheme.typography.titleMedium)
-                                    if (group.host.name != group.host.address) Text(group.host.address)
+                                    if (group.host.name != addressLabel) Text(addressLabel)
                                 }
                                 TextButton(enabled = !busy, onClick = { notice = ""; hostEditor = group.host }) { Text("PCの編集") }
                             }
@@ -225,10 +235,14 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
     if (scanningSetup) {
         ServerSetupScannerDialog(
             onRead = { text ->
-                val registration = parseServerSetupQr(text)
                 scanningSetup = false
-                if (registration == null) notice = "LAMIのPC登録用QRを確認してください。別の端末の接続キー付きURLにはHTTPSが必要です。"
-                else setupRegistration = registration
+                val ssh = parseSshPairing(text)
+                if (ssh != null) {
+                    operate { setupRegistration = registerSshSetup(ssh) }
+                } else {
+                    setupRegistration = parseServerSetupQr(text)
+                    if (setupRegistration == null) notice = "LAMIのPC登録用QRを確認してください。"
+                }
             },
             onDismiss = { scanningSetup = false },
         )

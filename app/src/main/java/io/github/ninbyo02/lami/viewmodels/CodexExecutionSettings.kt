@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,8 @@ internal fun prepareCodexRequest(
     check(settings.isConfigured) { "設定画面でCodexのPC接続先と接続キーを登録してください。" }
     val validated = validateUrlFormat(settings.connection.baseUrl, authenticated = true)
     require(validated.isValid) { requireNotNull(validated.errorMessage) }
-    request.put("lami_codex", JSONObject().put("provider", provider.codexSourceName).put("base_url", source.baseUrl))
+    val sourceUrl = SshTunnels.codexSourceUrl(settings.connection.baseUrl, provider, source.baseUrl)
+    request.put("lami_codex", JSONObject().put("provider", provider.codexSourceName).put("base_url", sourceUrl))
     if (!conversationId.isNullOrBlank()) request.put("user", conversationId)
     return RemoteProvider.CODEX.toOpenAiCompatibleConfig(settings.connection.baseUrl, settings.connection).also {
         check(!it.defaultApiKey.isNullOrBlank()) { "CodexのPC接続キーが接続先と一致しません。" }
@@ -62,7 +64,9 @@ internal suspend fun registeredCodexPcSources(
         val allowedUrls = health.optJSONObject("client_base_urls")
         sources.filterTo(mutableSetOf()) { (provider, url) ->
             val allowed = allowedUrls?.optJSONArray(provider.codexSourceName) ?: return@filterTo false
-            val requested = parseConnectionUrl(url)?.toString()?.trimEnd('/') ?: return@filterTo false
+            val sourceUrl = runCatching { SshTunnels.codexSourceUrl(connection.baseUrl, provider, url) }
+                .getOrNull() ?: return@filterTo false
+            val requested = parseConnectionUrl(sourceUrl)?.toString()?.trimEnd('/') ?: return@filterTo false
             (0 until allowed.length()).any { index ->
                 parseConnectionUrl(allowed.optString(index))?.toString()?.trimEnd('/') == requested
             }

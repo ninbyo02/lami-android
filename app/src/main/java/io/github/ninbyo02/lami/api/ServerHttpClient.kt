@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.api
 
+import io.github.ninbyo02.lami.api.ssh.SshSocketFactory
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
 import io.github.ninbyo02.lami.util.PUBLIC_CLEARTEXT_ERROR_MESSAGE
 import io.github.ninbyo02.lami.util.isLocalServerAddress
 import io.github.ninbyo02.lami.util.isLoopbackServerHost
@@ -10,17 +12,47 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** Model and bridge requests share the same policy for DNS, proxying and redirects. */
-internal class ServerHttpClient(client: OkHttpClient) : Call.Factory {
+internal class ServerHttpClient(private val client: OkHttpClient) : Call.Factory {
     private val https = buildClient(client, cleartext = false)
     private val http = buildClient(client, cleartext = true)
 
-    override fun newCall(request: Request): Call =
-        (if (request.url.isHttps) https else http).newCall(request)
+    private val ssh by lazy {
+        client.newBuilder()
+            .socketFactory(SshSocketFactory)
+            .proxy(Proxy.NO_PROXY)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    if (!isSshServerHost(hostname)) throw UnknownHostException(hostname)
+                    return listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
+                }
+            })
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                if (!isSshServerHost(request.url.host) || request.url.isHttps) {
+                    throw IOException(PUBLIC_CLEARTEXT_ERROR_MESSAGE)
+                }
+                serverUrlPolicyError(request.url, request.hasCredentials())?.let { throw IOException(it) }
+                // The URL identifies the paired PC. HTTP sees the loopback side of the forward.
+                chain.proceed(request.newBuilder().header("Host", "127.0.0.1:${request.url.port}").build())
+            }
+            .build()
+    }
+
+    override fun newCall(request: Request): Call = when {
+        isSshServerHost(request.url.host) -> ssh
+        request.url.isHttps -> https
+        else -> http
+    }.newCall(request)
 
     private fun buildClient(client: OkHttpClient, cleartext: Boolean): OkHttpClient {
         val builder = client.newBuilder()

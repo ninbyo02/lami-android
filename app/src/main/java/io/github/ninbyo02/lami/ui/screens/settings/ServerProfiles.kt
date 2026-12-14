@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.ui.screens.settings
 
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.dao.ServerConnection
 import io.github.ninbyo02.lami.db.entity.BaseUrl
@@ -17,6 +19,8 @@ import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl
 import java.util.UUID
@@ -188,6 +192,9 @@ internal class ServerProfiles(private val db: AppDatabase) {
         val address = normalizeServerAddress(host.address)
         db.withTransaction {
             val current = hosts.hosts().single { it.id == host.id }
+            require(!isSshServerHost(current.address) || address == current.address) {
+                "SSH接続先を更新するにはPCのQRを読み直してください"
+            }
             require(hosts.hosts().none { it.id != host.id && it.address == address }) { "このアドレスは登録済みです" }
             val codexUrl = parseConnectionUrl(host.codexUrl)
             val movedBridge = codexUrl?.takeIf { address != current.address && it.host == current.address }
@@ -283,7 +290,14 @@ internal class ServerProfiles(private val db: AppDatabase) {
     }
 
     suspend fun deleteHost(hostId: String) {
-        hosts.deleteHost(hostId)
+        val address = db.withTransaction {
+            val saved = hosts.hosts().firstOrNull { it.id == hostId }
+            hosts.deleteHost(hostId)
+            saved?.address
+        }
+        if (address != null && isSshServerHost(address)) {
+            withContext(Dispatchers.IO) { SshTunnels.remove(address) }
+        }
         refreshConnection()
     }
 

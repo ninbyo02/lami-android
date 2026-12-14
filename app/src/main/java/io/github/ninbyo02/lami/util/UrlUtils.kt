@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.util
 
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.text.Normalizer
@@ -54,6 +55,7 @@ fun validateUrlFormat(urlString: String, authenticated: Boolean = false): UrlVal
 
 internal fun serverUrlPolicyError(url: HttpUrl, authenticated: Boolean): String? = when {
     url.username.isNotEmpty() || url.password.isNotEmpty() -> PORT_ERROR_MESSAGE
+    isSshServerHost(url.host) -> if (url.isHttps) PORT_ERROR_MESSAGE else null
     url.isHttps -> null
     authenticated && !isLoopbackServerHost(url.host) -> AUTHENTICATED_HTTPS_REQUIRED
     !isLocalOrPrivateHost(url.host) -> PUBLIC_CLEARTEXT_ERROR_MESSAGE

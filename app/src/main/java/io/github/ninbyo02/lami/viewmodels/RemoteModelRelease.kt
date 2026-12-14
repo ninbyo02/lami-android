@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -190,8 +191,9 @@ internal class RemoteModelRelease(
     private fun yasakani(action: String, model: String? = null): JSONObject {
         check(bridge.baseUrl.isNotBlank() && bridge.apiKey.isNotBlank()) { "このPCのCodexブリッジを設定してください" }
         val endpoint = RemoteProvider.CODEX.toOpenAiCompatibleConfig(bridge.baseUrl, bridge)
+        val sourceUrl = SshTunnels.codexSourceUrl(bridge.baseUrl, provider, api.baseUrl)
         val payload = JSONObject().put("action", action).put("lami_codex", JSONObject()
-            .put("provider", provider.codexSourceName).put("base_url", api.baseUrl))
+            .put("provider", provider.codexSourceName).put("base_url", sourceUrl))
         model?.let { payload.put("model", it) }
         return request(
             requireNotNull(parseConnectionUrl(endpoint.baseUrl)).child("model-release"), endpoint.defaultApiKey, payload,

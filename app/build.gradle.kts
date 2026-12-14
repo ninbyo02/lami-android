@@ -2077,6 +2077,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation("com.google.zxing:core:3.5.4")
+    implementation("com.github.mwiede:jsch:2.28.9")
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     implementation("com.google.mediapipe:tasks-vision:1.2.2")
