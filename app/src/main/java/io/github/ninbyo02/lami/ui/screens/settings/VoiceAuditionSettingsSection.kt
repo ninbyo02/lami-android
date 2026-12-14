@@ -92,9 +92,10 @@ internal fun VoiceAuditionSettingsSection(
     visible: Boolean,
     appliedModelId: String?,
     onApplyModel: (String) -> Unit,
+    enabled: Boolean = true,
 ) {
     val state by controller.state.collectAsState()
-    val readingPreview = rememberReadingPreview(visible)
+    val readingPreview = rememberReadingPreview(visible && enabled)
     val previewState by readingPreview.state.collectAsState()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var previewText by rememberSaveable { mutableStateOf("こんにちは。ラミィがお手伝いします。") }
@@ -103,13 +104,13 @@ internal fun VoiceAuditionSettingsSection(
         ?: appliedModel
         ?: state.options.firstOrNull { it.unavailableReason == null }
         ?: state.options.firstOrNull()
-    val editable = !state.refreshing && !state.busy && !state.stopping && !previewState.busy
+    val editable = enabled && !state.refreshing && !state.busy && !state.stopping && !previewState.busy
     val canApply = editable && appliedModelId != null && selected != null && selected.id != appliedModelId &&
         (selected.unavailableReason == null || selected.id == ANDROID_VOICE_MODEL_ID)
     SideEffect {
-        if (!visible) controller.setVisible(false)
+        if (!visible || !enabled) controller.setVisible(false)
         controller.selectModel(selected?.id)
-        if (visible) controller.setVisible(true)
+        if (visible && enabled) controller.setVisible(true)
     }
     DisposableEffect(controller) {
         onDispose { controller.setVisible(false) }
@@ -120,7 +121,7 @@ internal fun VoiceAuditionSettingsSection(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (visible) SpeechQualitySettingsSection(appliedModelId, editable && state.preparingOptionId == null, readingPreview)
+            if (visible && enabled) SpeechQualitySettingsSection(appliedModelId, editable && state.preparingOptionId == null, readingPreview)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
