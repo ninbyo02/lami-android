@@ -19,11 +19,11 @@ class NpuFailureLifecycleSourceContractTest {
             .substringBefore("updateNpuDeveloperText(s1Result, s1Fallback?.kind)")
         val completeIndex = failureBlock.indexOf("finalizeStreamingAssistantMessageSerialized(")
         val failureIndex = failureBlock.indexOf("finalizeStreamingAssistantFailureSerialized(")
-        val returnIndex = failureBlock.indexOf("return@launch")
+        val returnIndex = failureBlock.indexOf("return@npuSend")
 
         assertTrue("safe greeting fallback must use completed lifecycle", completeIndex >= 0)
         assertTrue("other NPU failures must use failed lifecycle", failureIndex >= 0)
-        assertTrue("terminal NPU lifecycle must return from the launch", returnIndex >= 0)
+        assertTrue("terminal NPU lifecycle must return from the NPU send", returnIndex >= 0)
         assertTrue("completion must precede terminal return", completeIndex < returnIndex)
         assertTrue("failure finalization must precede terminal return", failureIndex < returnIndex)
         assertTrue(
