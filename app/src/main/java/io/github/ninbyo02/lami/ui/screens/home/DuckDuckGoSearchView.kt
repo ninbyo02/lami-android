@@ -53,6 +53,7 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = when (pending?.stage) {
+                    WebSearchStage.AWAITING_APPROVAL -> "この検索語を DuckDuckGo に送信しますか？"
                     WebSearchStage.SEARCHING -> "DuckDuckGoで検索中…"
                     WebSearchStage.CONFIRMING -> "DuckDuckGoの画面で確認操作をお願いします。"
                     WebSearchStage.READING -> "検索したページの本文を確認中…"
@@ -63,7 +64,10 @@ internal fun WebSearchPanel(state: WebSearchConversation, bindings: WebSearchHom
             TextButton(onClick = state::cancel, modifier = Modifier.testTag("web-search-cancel")) { Text("中止") }
         }
         if (pending != null) Text("検索語　${pending.request.query}", style = MaterialTheme.typography.bodySmall)
-        if (pending != null && pending.stage != WebSearchStage.READING) {
+        if (pending?.stage == WebSearchStage.AWAITING_APPROVAL) {
+            TextButton(onClick = { state.approve(pending.id) }, modifier = Modifier.testTag("web-search-approve")) { Text("送信して検索") }
+        }
+        if (pending?.canBrowse == true) {
             if (bindings == null) {
                 DuckDuckGoSearchView(
                     turn = pending,

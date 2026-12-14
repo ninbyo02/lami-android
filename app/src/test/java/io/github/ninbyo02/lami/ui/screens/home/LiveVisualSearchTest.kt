@@ -8,6 +8,7 @@ import io.github.ninbyo02.lami.skills.web.WebSearchSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -24,11 +25,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveVisualSearchTest {
-    private val owner = WebSearchOwner(45, "インターネットで検索できないですか？", "live:1:model-a")
+    private val owner = WebSearchOwner(45, "この照明をインターネットで検索して", "live:1:model-a")
     private val observation = """{"category":"シーリングライト","features":["丸型","乳白色カバー"],"visible_text":[]}"""
     private val hit = WebSearchHit("メーカー公式の照明", "https://example.org/light", "丸型照明 ABC-123")
 
-    @Test fun theReportedCameraQuestionRunsObservationSearchAndGroundedCandidatePromptInOrder() = runTest {
+    @Test fun anExplicitCameraRequestRunsObservationSearchAndGroundedCandidatePromptInOrder() = runTest {
         val events = mutableListOf<String>()
         val web = WebSearchConversation(this, WebSearchPageReader { page, _ ->
             events += "read"
@@ -192,5 +193,25 @@ class LiveVisualSearchTest {
         val result = withTimeout(5_000) { requested.await() }
         assertTrue(result.prompt.contains("最新の検索条件：今週末・屋内"))
         assertTrue(result.evidence.finalReply("候補が見つかりました。").contains(hit.url))
+    }
+
+    @Test fun audioOnlySearchRequiresApprovalBeforeSendingTermsFromAnEarlierTurn() = runBlocking {
+        val web = WebSearchConversation(this, WebSearchPageReader { _, _ -> error("No page request") }, ::testWebSearchSkill)
+        val state = LiveVisualSearch(web)
+        val followUp = owner.copy(draft = "それの開館時間をネットで調べて")
+        val seed = LiveVisualSearchSeed(followUp.draft, textSubject = "それの開館時間", previousTopic = "中央図書館")
+        val lookup = async { state.lookupText(followUp, seed, { true }, {}) }
+        try {
+            val pending = withTimeout(5_000) {
+                while (web.pending == null) delay(10)
+                requireNotNull(web.pending)
+            }
+            assertEquals("中央図書館 開館時間", pending.request.query)
+            assertEquals(WebSearchStage.AWAITING_APPROVAL, pending.stage)
+            assertFalse(pending.canBrowse)
+        } finally {
+            lookup.cancelAndJoin()
+            state.finish(followUp)
+        }
     }
 }

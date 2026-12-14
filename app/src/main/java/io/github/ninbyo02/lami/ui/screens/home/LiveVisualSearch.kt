@@ -10,6 +10,7 @@ import io.github.ninbyo02.lami.skills.web.WebSearchSource
 import io.github.ninbyo02.lami.skills.web.cleanWebSearchText
 import io.github.ninbyo02.lami.skills.web.inferWebSearchRequest
 import io.github.ninbyo02.lami.skills.web.webSearchQueryProblem
+import io.github.ninbyo02.lami.skills.web.webSearchRoutingText
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -134,7 +135,7 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
                     }
                     true
                 } else {
-                    val updates = liveSearchConditionUpdates(text)
+                    val updates = if (webSearchRoutingText(text) != null) liveSearchConditionUpdates(text) else null
                     if (updates == null) false else {
                         val next = mergeLiveSearchConditions(current.conditions, updates)
                         val removed = (current.removedConditions - updates.map { it.kind }.toSet()) +
@@ -281,7 +282,7 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
             val result = retrieve(current, { conditions ->
                 val filters = conditions.joinToString(" ") { it.text }
                 val baseWords = cleanWebSearchText(base.query, 239 - filters.length)
-                WebSearchRequest(listOf(baseWords, filters).filter(String::isNotBlank).joinToString(" "))
+                base.copy(query = listOf(baseWords, filters).filter(String::isNotBlank).joinToString(" "))
             }, { it })
             if (readyToPublish(current, result.revision)) return result
         }
