@@ -22,6 +22,11 @@ APK = Path("app/build/outputs/apk/standard/debug/app-standard-debug.apk")
 GENIEX_APK = Path("geniex-engine/build/outputs/apk/debug/geniex-engine-debug.apk")
 GENIEX_SDK = Path("geniex-engine/build/verification/geniex-sdk.aar")
 SHERPA_STREAM = Path("app/libs/sherpa-onnx-1.13.6-lami-stream.aar")
+SHERPA_STREAM_INPUTS = (
+    Path("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar"),
+    Path("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream.aar"),
+    SHERPA_STREAM,
+)
 APK_ARM64 = "lib/arm64-v8a/"
 AAR_ARM64 = "jni/arm64-v8a/"
 
@@ -37,8 +42,8 @@ def digest_entry(archive, name):
         return hashlib.file_digest(entry, "sha256").digest()
 
 
-def verify_geniex_packages(root):
-    with (ZipFile(root / APK) as lami, ZipFile(root / SHERPA_STREAM) as sherpa,
+def verify_geniex_packages(root, sherpa_aar):
+    with (ZipFile(root / APK) as lami, ZipFile(sherpa_aar) as sherpa,
           ZipFile(root / GENIEX_APK) as companion, ZipFile(root / GENIEX_SDK) as sdk):
         lami_entries = set(lami.namelist())
         companion_entries = set(companion.namelist())
@@ -69,8 +74,11 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
                Path.home() / "compose/qairt/workspace/sdk/qairt/2.50.40.260831").resolve()
     files = runtime_gate.expected_files(sdk, source, root / SDK_MANIFEST)
     summary = {"verified_inputs": str(source), "library_count": len(files), "verify_only": verify_only}
-    if geniex and not (root / SHERPA_STREAM).is_file():
-        raise ValueError("Build the Supertonic streaming AAR with scripts/build_supertonic_streaming_runtime.py first")
+    sherpa_aar = None
+    if geniex:
+        sherpa_aar = next((root / path for path in SHERPA_STREAM_INPUTS if (root / path).is_file()), None)
+        if sherpa_aar is None:
+            raise ValueError("Build the Supertonic streaming AAR with scripts/build_supertonic_streaming_runtime.py first")
     if verify_only:
         return summary
 
@@ -78,20 +86,20 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
         run = subprocess.run
     # No forwarded Gradle arguments: these explicit values also override user or
     # environment project properties that could select a non-NPU smoke/trial APK.
-    tasks = [":app:assembleStandardDebug", ":app:assembleStandardDebugAndroidTest"]
-    if geniex:
-        tasks.extend([":geniex-engine:assembleDebug", ":geniex-engine:stageGenieXSdkAar"])
-    run([str(root / "gradlew"), "--no-daemon",
+    command = [str(root / "gradlew"), "--no-daemon",
          "-Plami.allowMissingQairt244Jni=false",
          f"-Plami.standardQairtSdkDir={sdk}",
          f"-Plami.standardQairtNativeDir={source}",
-         "-Plami.standardGpuOpenClEnabled=true",
          "-Plami.voiceIntegrationTrial=false",
          "-Plami.residentCpDiagnosticPackaging=false",
          "-Plami.standardNpuRuntimeEnabled=false",
          "-Plami.gpuIdlePrewarmDiagnostic=false",
-         "-Plami.imageBenchmark=false", *tasks],
-        cwd=root, check=True)
+         "-Plami.imageBenchmark=false"]
+    tasks = [":app:assembleStandardDebug", ":app:assembleStandardDebugAndroidTest"]
+    if sherpa_aar is not None:
+        command.append(f"-Plami.voiceAuditionSherpaAar={sherpa_aar}")
+        tasks.extend([":geniex-engine:assembleDebug", ":geniex-engine:stageGenieXSdkAar"])
+    run(command + tasks, cwd=root, check=True)
     apk = root / APK
     if not apk.is_file():
         raise ValueError(f"Integrated APK was not produced: {apk}")
@@ -100,9 +108,9 @@ def build_integrated(root=ROOT, native_dir=None, verify_only=False, run=None, ge
     run([sys.executable, str(root / "scripts/stage_standard_qairt250.py"),
          "--sdk", str(sdk), "--native", str(source), "--apk", str(apk)], cwd=root, check=True)
     summary.update({"apk": str(apk), "final_apk_verified": True})
-    if geniex:
+    if sherpa_aar is not None:
         summary.update({"geniex_apk": str(root / GENIEX_APK),
-                        "geniex_sdk_library_count": verify_geniex_packages(root)})
+                        "geniex_sdk_library_count": verify_geniex_packages(root, sherpa_aar)})
     return summary
 
 

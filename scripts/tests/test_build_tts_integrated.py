@@ -114,7 +114,6 @@ class IntegratedBuildTests(unittest.TestCase):
         command = self.calls[0]
         self.assertEqual([":app:assembleStandardDebug", ":app:assembleStandardDebugAndroidTest"], command[-2:])
         self.assertIn("-Plami.allowMissingQairt244Jni=false", command)
-        self.assertIn("-Plami.standardGpuOpenClEnabled=true", command)
         self.assertIn("-Plami.voiceIntegrationTrial=false", command)
         self.assertEqual([sys.executable, str(self.root / "scripts/stage_standard_qairt250.py"),
                           "--sdk", str(self.sdk), "--native", str(self.source), "--apk", str(self.root / builder.APK)], self.calls[1])
@@ -169,15 +168,28 @@ class IntegratedBuildTests(unittest.TestCase):
             "liblami_kokoro_scratch.so": b"kokoro",
         })
         write(builder.GENIEX_APK, builder.APK_ARM64, sdk)
-        self.assertEqual(len(sdk), builder.verify_geniex_packages(self.root))
+        sherpa_aar = self.root / builder.SHERPA_STREAM
+        self.assertEqual(len(sdk), builder.verify_geniex_packages(self.root, sherpa_aar))
 
         write(builder.GENIEX_APK, builder.APK_ARM64, sdk | {"libQnnHtp.so": b"wrong QAIRT"})
         with self.assertRaisesRegex(ValueError, "missing or modified libQnnHtp.so"):
-            builder.verify_geniex_packages(self.root)
+            builder.verify_geniex_packages(self.root, sherpa_aar)
 
         write(builder.APK, builder.APK_ARM64, {"libgeniex.so": b"wrong package"}, mode="a")
         with self.assertRaisesRegex(ValueError, "must be packaged in the companion APK"):
-            builder.verify_geniex_packages(self.root)
+            builder.verify_geniex_packages(self.root, sherpa_aar)
+
+    def test_geniex_verifies_the_same_streaming_runtime_passed_to_gradle(self):
+        gpu_aar = self.root / builder.SHERPA_STREAM_INPUTS[0]
+        for path in (gpu_aar, self.root / builder.SHERPA_STREAM):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        with mock.patch.object(builder, "verify_geniex_packages", return_value=4) as verify:
+            builder.build_integrated(self.root, self.source, run=self.runner, geniex=True, sdk_dir=self.sdk)
+
+        self.assertIn(f"-Plami.voiceAuditionSherpaAar={gpu_aar}", self.calls[0])
+        verify.assert_called_once_with(self.root, gpu_aar)
 
     def test_cli_has_no_gradle_argument_passthrough(self):
         with mock.patch.object(builder, "build_integrated") as build, \

@@ -322,10 +322,10 @@ QAIRT JNIをローカルに配置していないクリーンな取得状態か�
 
 この指定はローカルJNI入力の欠落を許可するもので、常にNPUを無効にするスイッチではありません。QAIRT JNI未配置の場合は、ホストCIと同じNPUなしのスモーク検証用構成です。
 
-Standardのユニットテストを実行:
+同じクリーンな取得状態からStandardのユニットテストを実行します。
 
 ```bash
-./gradlew :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
+./gradlew -Plami.allowMissingQairt244Jni=true :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
 ```
 
 通常のStandard Release成果物をビルド:

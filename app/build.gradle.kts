@@ -585,6 +585,12 @@ androidComponents {
                 "**/libQnn*.so", "**/libqnn_delegate_jni.so", "**/libLiteRt*.so",
                 "**/libGemmaModelConstraintProvider.so", "**/liblitertlm_jni.so", "**/liblami_qairt244_npu_jni.so",
             ))
+            if (variant.buildType == "debug") {
+                // The integrated build checks the packaged Sherpa libraries against their AAR.
+                variant.packaging.jniLibs.keepDebugSymbols.addAll(listOf(
+                    "**/libonnxruntime.so", "**/libsherpa-onnx-jni.so",
+                ))
+            }
         }
         if (
             variant.buildType == "release" &&

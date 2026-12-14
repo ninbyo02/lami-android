@@ -312,10 +312,10 @@ Build the Standard Debug smoke APK from a clean checkout without the locally sta
 
 This flag permits the missing local JNI input; it is not a universal NPU-disable switch. With no staged QAIRT JNI, this is the same non-NPU smoke shape used in hosted CI.
 
-Run the Standard unit-test variants:
+Run the Standard unit-test variants from the same clean checkout:
 
 ```bash
-./gradlew :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
+./gradlew -Plami.allowMissingQairt244Jni=true :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
 ```
 
 Build normal Standard Release outputs:

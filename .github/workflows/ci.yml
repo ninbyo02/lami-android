@@ -93,7 +93,7 @@ jobs:
         run: python3 -m unittest scripts.tests.test_cp_capture_guards -v
 
       - name: Verify combined GPU runtime pin checks
-        run: python3 -m unittest discover -s scripts/tests -p test_standard_gpu_opencl.py -v
+        run: python3 -m unittest scripts.tests.test_standard_gpu_opencl scripts.tests.test_build_tts_integrated -v
 
       - name: Verify GPU stage run identity
         run: python3 -m unittest discover -s scripts/tests -p test_gpu_token_stage_identity.py -v
@@ -107,7 +107,7 @@ jobs:
           -v
 
       - name: Run standard debug unit tests
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
+        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:testStandardDebugUnitTest --stacktrace -PbuildPr=${{ github.event_name == 'pull_request' && github.event.number || '' }}
 
       - name: Test manifest process verification
         run: python3 -m unittest scripts.tests.test_manifest_processes -v
@@ -127,7 +127,7 @@ jobs:
       - name: Document standard debug native coverage
         run: |
           echo "The hosted-runner standardDebug APK is a non-NPU smoke artifact." >> "$GITHUB_STEP_SUMMARY"
-          echo "QAIRT 2.44 JNI promotion remains covered by the pinned local native-build and device-evidence workflow." >> "$GITHUB_STEP_SUMMARY"
+          echo "QAIRT 2.50.40 packaging is verified by the pinned local native build." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify installable debug process declarations
         run: python3 scripts/verify_manifest_processes.py app/build/outputs/apk/standard/debug/app-standard-debug.apk
