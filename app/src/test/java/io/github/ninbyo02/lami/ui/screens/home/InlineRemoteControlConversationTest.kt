@@ -731,6 +731,36 @@ class InlineRemoteControlConversationTest {
         } finally { fixture.close() }
     }
 
+    @Test fun combinedAcRequestsUseOneExactSendInChatAndLiveRoutes() = runBlocking {
+        val fixture = Fixture()
+        fixture.configureAc(compatibleIr = true)
+        val stopped = ToshibaAcState(false, ToshibaAcMode.COOL, 26.0, ToshibaAcFan.MEDIUM)
+        fixture.acState = ToshibaAcSavedState(stopped, stopped)
+        try {
+            val text = "エアコン暖房27°cにして。"
+            val chat = fixture.policy.route(text, fixture.catalog(), nowMs = 1_000)
+            assertTrue(fixture.controller.submit(chat, text, 7))
+            fixture.idle()
+            val heated = stopped.copy(power = true, mode = ToshibaAcMode.HEAT, temperatureC = 27.0)
+            assertEquals(listOf(heated), fixture.cloudStates)
+
+            val followUp = "エアコンの温度を28度にして、それから風量を微風にして。"
+            val live = fixture.policy.routeLiveRemoteControl(followUp, fixture.catalog(), nowMs = 2_000)
+            assertTrue(fixture.controller.submit(live, followUp, 7))
+            fixture.idle()
+            val adjusted = heated.copy(temperatureC = 28.0, fan = ToshibaAcFan.LOW)
+            assertEquals(listOf(heated, adjusted), fixture.cloudStates)
+            assertEquals(ToshibaAcSavedState(adjusted, adjusted), fixture.acState)
+            assertTrue(fixture.sent.isEmpty())
+            assertEquals(0, fixture.factories.get())
+            val replies = fixture.rows.filterNot { it.isSendbyMe }
+            assertEquals(listOf(InlineRemoteControlRemoReceipt.CLOUD_ACCEPTED, InlineRemoteControlRemoReceipt.CLOUD_ACCEPTED),
+                replies.map { it.remoteControlCardMetadata()?.remoReceipt })
+            assertTrue(replies.first().message.contains("暖房・27.0℃・風量3段階目"))
+            assertTrue(replies.last().message.contains("暖房・28.0℃・風量2段階目"))
+        } finally { fixture.close() }
+    }
+
     @Test fun liveFanAliasesAndRelativeChangesSendOneStateAndKeepModeAndTemperature() = runBlocking {
         for (linked in listOf(false, true)) {
             val fixture = Fixture()
@@ -1205,6 +1235,7 @@ class InlineRemoteControlConversationTest {
         @Volatile var transmitSnapshot = InfraredTransmitSnapshot()
         @Volatile var failAcHistory = false
         @Volatile var cloudAcDeviceId: String? = null
+        @Volatile var compatibleAcIr = false
         var acState = ToshibaAcSavedState(ToshibaAcState())
         @Volatile var devices = if (twoLights) listOf(light("living", "居間照明"), light("bedroom", "寝室照明")) else listOf(light("light", "照明"))
         private val responses = listOf("{\"tool\":\"list_devices\",\"arguments\":{}}",
@@ -1253,6 +1284,7 @@ class InlineRemoteControlConversationTest {
                     revision = "linked",
                     prepareState = { state -> { cloudStates += state } },
                     prepareFixedButton = { button -> { cloudButtons += button } },
+                    compatibleStateIr = compatibleAcIr,
                 ) else null
             }), coordinator)
         private fun recordSend(signal: RemoSignal) {
@@ -1263,7 +1295,7 @@ class InlineRemoteControlConversationTest {
             IrRemoteAction("$id-off", "消灯", RemoSignal("us", 38, listOf(if (id == "bedroom") 600 else 500, 500, 500, 500)), IrPlaybackMode.ORIGINAL)))
     }
 
-    private fun Fixture.configureAc(linked: Boolean = true) {
+    private fun Fixture.configureAc(linked: Boolean = true, compatibleIr: Boolean = false) {
         transmitSnapshot = remoSnapshot
         val ac = devices.single().copy(
             name = "エアコン（東芝 RAS-G251M）", category = "エアコン",
@@ -1271,6 +1303,7 @@ class InlineRemoteControlConversationTest {
         )
         devices = listOf(ac)
         cloudAcDeviceId = ac.id.takeIf { linked }
+        compatibleAcIr = compatibleIr
     }
 
     private fun verifiedTv(id: String = "tv", name: String = "テレビ") = IrRemoteDevice(

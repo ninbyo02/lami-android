@@ -946,38 +946,51 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle(); assertEquals(1, reads.get()); assertEquals(1, fixture.spokenResults.size)
     }
 
-    @Test fun compatibleAcStopUsesTheRetainedCloudLinkWithoutRawOrInference() {
+    @Test fun compatibleAcUsesTheRetainedPresetForStopAndCombinedSettings() {
         val device = IrRemoteDevice("hybrid-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
         val running = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.5, ToshibaAcFan.QUIET)
         val saved = AtomicReference(ToshibaAcSavedState(running, running))
         val sends = CopyOnWriteArrayList<ToshibaAcState>()
+        val classified = CopyOnWriteArrayList<String>()
         val snapshot = InfraredTransmitSnapshot(InfraredTransmitSource.NATURE_REMO, "http://127.0.0.1:9/messages")
         val coordinator = RemoteControlCoordinator()
-        val cloud = RemoteControlCloudAc("retained-link", prepareState = { state ->
-            check(!state.power)
-            ({ sends.add(state); Unit })
-        }, prepareFixedButton = { error("Unexpected fixed button") }, compatibleStateIr = true)
+        val cloud = RemoteControlCloudAc("retained-link", prepareState = { state -> { sends += state } },
+            prepareFixedButton = { error("Unexpected fixed button") }, compatibleStateIr = true)
         fixture.configureLayaTest(apiFactory = { active -> RemoteControlApi(RemoteControlPorts(
             loadDevices = { listOf(device) }, capabilities = { PhoneIrCapabilities(false, emptyList()) },
-            transmit = { error("Stop must not use phone IR") },
+            transmit = { error("The preset must not use phone IR") },
             loadAcState = { saved.get() }, saveAcState = { _, state -> saved.set(state) },
-            loadAcAuxState = { error("Stop must not read auxiliary state") },
-            saveAcAuxState = { _, _ -> error("Stop must not write auxiliary state") },
+            loadAcAuxState = { error("Unexpected auxiliary state read") },
+            saveAcAuxState = { _, _ -> error("Unexpected auxiliary state write") },
             isRequestValid = active, transmitSnapshot = { snapshot },
-            transmitRouted = { _, _ -> error("Stop must not post a raw signal") }, cloudAc = { cloud },
+            transmitRouted = { _, _ -> error("The preset must not post a raw signal") }, cloudAc = { cloud },
         ), coordinator) }, trial = LayaHomeTrialBindings(LayaTrialMode.LIGHTING,
-            classify = { error("Typed stop must not call Laya") }, transmitSnapshot = { snapshot }),
-            newModel = { error("Typed stop must not load a model") })
+            classify = { text ->
+                classified += text
+                LayaDecision.DEVICE_ACTION
+            }, transmitSnapshot = { snapshot }),
+            newModel = { error("A typed AC command must not load a model") })
         show(); send("エアコンを停止して"); awaitPhase(InlineRemoteControlPhase.COMPLETED)
         val stopped = running.copy(power = false)
         assertEquals(listOf(stopped), sends)
         assertEquals(ToshibaAcSavedState(stopped, stopped), saved.get())
         assertEquals(InlineRemoteControlRemoReceipt.CLOUD_ACCEPTED, fixture.cards().single().remoteControlCardMetadata()?.remoReceipt)
+
+        send("エアコン暖房27°cにして、それから風量を弱にして。")
+        compose.waitUntil(5_000) { fixture.cards().size == 2 }
+        awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val heated = running.copy(temperatureC = 27.0, fan = ToshibaAcFan.MEDIUM)
+        assertEquals(listOf(stopped, heated), sends)
+        assertEquals(ToshibaAcSavedState(heated, heated), saved.get())
+        val reply = fixture.cards().last()
+        assertEquals(InlineRemoteControlRemoReceipt.CLOUD_ACCEPTED, reply.remoteControlCardMetadata()?.remoReceipt)
+        assertTrue(reply.message.contains("暖房・27.0℃・風量3段階目"))
+        assertEquals(listOf("エアコンを停止して", "エアコン暖房27°cにして、それから風量を弱にして"), classified)
         assertTrue(fixture.normalMessages.isEmpty())
         assertEquals(0, fixture.models.get()); assertEquals(0, fixture.modelCalls.get())
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        compose.waitForIdle(); assertEquals(1, sends.size)
+        compose.waitForIdle(); assertEquals(2, sends.size)
     }
 
     @Test fun percentAdjustmentCanStopAfterTheAnchorAndOneDimWithoutSendingTheRest() {

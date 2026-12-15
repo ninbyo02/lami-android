@@ -64,8 +64,15 @@ private fun relativeTemperature(command: String, defaultStepHalfDegrees: Int): N
 }
 
 private fun setting(command: String, minimumTemperatureC: Double): NaturalAcCommand? {
-    val end = SETTING_END.find(command)
-    val fields = if (end == null) command else command.substring(0, end.range.first)
+    val afterPowerOn = START.matchAt(command, 0)?.let { match ->
+        val remaining = command.substring(match.range.last + 1).removePrefix("から")
+        val separator = FIELD_SEPARATOR.matchAt(remaining, 0)
+        if (separator != null) remaining.substring(separator.range.last + 1)
+        else remaining.takeIf { match.value.endsWith("て") }
+    }
+    val body = afterPowerOn ?: command
+    val end = SETTING_END.find(body)
+    val fields = if (end == null) body else body.substring(0, end.range.first)
     if (end == null && 'は' in fields) return null
     var mode: ToshibaAcMode? = null
     var temperature: Double? = null
@@ -96,7 +103,7 @@ private fun setting(command: String, minimumTemperatureC: Double): NaturalAcComm
     }
     if (invalidFan) return NaturalAcCommand(reply = "風量は自動、または1〜5段階で指定してください。")
     if (temperature == null && fan == null) return mode?.let { NaturalAcCommand(mode = it) }
-    val start = mode != null || START_SETTING_END.matches(end?.value.orEmpty())
+    val start = afterPowerOn != null || mode != null || START_SETTING_END.matches(end?.value.orEmpty())
     return NaturalAcCommand(mode, DirectRemoteAcSettings(temperatureC = temperature, fan = fan, start = start))
 }
 
@@ -189,7 +196,12 @@ private val FAN = run {
     val distinctFromModes = alternatives(FANS.keys - MODES.keys)
     Regex("($FAN_PREFIX|(?=$distinctFromModes|$INTEGER(?:段階|段|レベル)))($allNames|$INTEGER)(?:段階目|段階|段|レベル)?")
 }
-private val FIELD_SEPARATOR = Regex("(?:$SETTING_CHANGE)?(?:[、,・](?:それと)?|で|と|および)")
+private const val FIELD_PUNCTUATION = "[、,。・]"
+private const val FIELD_CONJUNCTION = "(?:それから|それと|そして|および|かつ|あと(?:は)?)$FIELD_PUNCTUATION?"
+private val FIELD_SEPARATOR = Regex(
+    "(?:(?:$SETTING_CHANGE(?:から)?|[にへで])?$FIELD_PUNCTUATION|$SETTING_CHANGE(?:から)?|で|と)" +
+        "(?:$FIELD_CONJUNCTION)?|$FIELD_CONJUNCTION",
+)
 private val SETTING_END = Regex("(?:$SETTING_CHANGE|$START_SETTING|運転して|で|に|へ)$")
 private val START_SETTING_END = Regex("$START_SETTING|運転して")
 private val RELATIVE_FAN = Regex("(?:$SMALL_CHANGE)?$FAN_PREFIX(?:$SMALL_CHANGE)?(?:($INTEGER)(?:段階|段|レベル|つ)(?:だけ)?)?($UP_FAN_WORDS|$DOWN_FAN_WORDS)")
