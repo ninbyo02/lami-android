@@ -13,16 +13,36 @@ import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.PendingChatAttachmentDeletion
 import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.task.AgentTask
+import io.github.ninbyo02.lami.task.TaskApproval
+import io.github.ninbyo02.lami.task.TaskAttempt
+import io.github.ninbyo02.lami.task.TaskDao
+import io.github.ninbyo02.lami.task.TaskEvent
+import io.github.ninbyo02.lami.task.TaskStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-@Database(entities = [Chat::class, Message::class, PendingChatAttachmentDeletion::class], version = 16, exportSchema = true)
+@Database(
+    entities = [
+        Chat::class,
+        Message::class,
+        PendingChatAttachmentDeletion::class,
+        AgentTask::class,
+        TaskStep::class,
+        TaskAttempt::class,
+        TaskApproval::class,
+        TaskEvent::class,
+    ],
+    version = 17,
+    exportSchema = true,
+)
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun chatDao(): ChatDao
     abstract fun attachmentDeletionDao(): ChatAttachmentDeletionDao
+    abstract fun taskDao(): TaskDao
 
     companion object {
         @Volatile
@@ -248,6 +268,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_13_14,
                         MIGRATION_14_15,
                         MIGRATION_15_16,
+                        MIGRATION_16_17,
                     )
                     .build()
                 INSTANCE = db

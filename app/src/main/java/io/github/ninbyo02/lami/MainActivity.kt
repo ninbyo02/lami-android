@@ -72,6 +72,8 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
+import io.github.ninbyo02.lami.task.TaskRuntime
+import io.github.ninbyo02.lami.task.readTaskRuntimeStatus
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
@@ -87,6 +89,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.LocalBaseModelScreen
 import io.github.ninbyo02.lami.ui.screens.settings.LocalGenericFallbackModelScreen
 import io.github.ninbyo02.lami.ui.screens.settings.SpriteSettingsScreen
 import io.github.ninbyo02.lami.ui.screens.spriteeditor.SpriteEditorScreen
+import io.github.ninbyo02.lami.ui.screens.task.TaskCenterRoute
 import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
 import io.github.ninbyo02.lami.ui.common.ProjectSnackbar
 import io.github.ninbyo02.lami.ui.common.TopAppBarHeight
@@ -107,6 +110,8 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: OllamaViewModel
+    private lateinit var taskRuntime: TaskRuntime
+    private val taskVisibilityOwner = Any()
     private var launcherChatRequestId by mutableStateOf(0L)
     internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
     private val heldEngineLifecycleBridge by lazy {
@@ -160,12 +165,12 @@ class MainActivity : ComponentActivity() {
         }
         // Initialize Database & Repository
         val database = ChatDatabase.Companion.getDatabase(applicationContext)
-        val repository =
-            ChatRepository(chatDao = database.chatDao(), messageDao = database.messageDao())
+        val repository = ChatRepository(database)
         val baseUrlDataBase = AppDatabase.getDatabase(this) // 'this' is the Application context
         val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
         val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())
         val settingsPreferences = SettingsPreferences(applicationContext)
+        taskRuntime = TaskRuntime.get(applicationContext, database) { settingsPreferences.readTaskRuntimeStatus() }
         val serverProfiles = ServerProfiles(baseUrlDataBase)
 
         val initializationState = runBlocking {
@@ -325,6 +330,22 @@ class MainActivity : ComponentActivity() {
                                             Home(navController, viewModel, chatId)
                                         }
                                         composable(
+                                            route = Routes.TASKS_WITH_CHAT_ROUTE,
+                                            arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) {
+                                                type = NavType.IntType
+                                                defaultValue = 0
+                                            }),
+                                        ) { entry ->
+                                            TaskCenterRoute(
+                                                runtime = taskRuntime,
+                                                chatId = entry.arguments?.getInt(Routes.CHAT_ID_ARG_ROUTE)?.takeIf { it > 0 },
+                                                onBack = { navController.popBackStack() },
+                                                onOpenChat = { id ->
+                                                    navController.navigate(Routes.chat(id)) { launchSingleTop = true }
+                                                },
+                                            )
+                                        }
+                                        composable(
                                             route = "${Routes.SETTINGS}?localModelFocus={localModelFocus}",
                                             arguments = listOf(navArgument("localModelFocus") {
                                                 type = NavType.StringType
@@ -444,10 +465,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        taskRuntime.onVisible(taskVisibilityOwner)
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
     }
 
     override fun onStop() {
+        taskRuntime.onHidden(taskVisibilityOwner)
         setShowWhenLocked(false)
         setTurnScreenOn(false)
         if (!isChangingConfigurations) {
@@ -455,6 +478,11 @@ class MainActivity : ComponentActivity() {
         }
         heldEngineLifecycleBridge.onStop(scope = lifecycleScope)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (::taskRuntime.isInitialized) taskRuntime.onHidden(taskVisibilityOwner)
+        super.onDestroy()
     }
 
     override fun onTrimMemory(level: Int) {

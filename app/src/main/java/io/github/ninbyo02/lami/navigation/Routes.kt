@@ -11,6 +11,8 @@ object Routes {
     const val SETTINGS = "setting"
     const val ABOUT = "about"
     const val NOTICE = "notice"
+    const val TASKS_ROOT = "tasks"
+    const val TASKS_WITH_CHAT_ROUTE = "$TASKS_ROOT?$CHAT_ID_ARG_ROUTE={$CHAT_ID_ARG_ROUTE}"
     const val SPRITE_SETTINGS = "settings/sprite_settings"
     const val SPRITE_EDITOR = "settings/sprite_editor"
     const val LOCAL_BASE_MODEL = "settings/local_base_model"
@@ -18,6 +20,8 @@ object Routes {
     const val SERVER_SETTINGS = "settings/servers"
 
     fun chat(chatId: Int): String = "$CHAT/$chatId"
+
+    fun tasks(chatId: Int?): String = chatId?.let { "$TASKS_ROOT?$CHAT_ID_ARG_ROUTE=$it" } ?: TASKS_ROOT
 
     fun chatNew(): String = CHAT_ROOT
 
