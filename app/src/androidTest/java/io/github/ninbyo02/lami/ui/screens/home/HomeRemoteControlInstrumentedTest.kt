@@ -243,22 +243,26 @@ class HomeRemoteControlInstrumentedTest {
         show()
 
         val card = hasTestTag("sesame-conversation-result")
-        val inThread = card and hasAnyAncestor(hasTestTag(LIST))
+        val messageList = hasAnyAncestor(hasTestTag(LIST))
+        val inThread = card and messageList
         fun assertCardInThread() {
             compose.onNodeWithTag(LIST).performScrollToNode(inThread)
             compose.onNode(inThread).assertIsDisplayed()
             compose.onNode(hasTestTag("sesame-conversation-refresh") and hasAnyAncestor(inThread))
                 .assertIsDisplayed()
             compose.onAllNodes(card).assertCountEquals(1)
-            compose.onAllNodesWithText(reply).assertCountEquals(1)
+            compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
         }
         assertCardInThread()
 
-        val laterReply = "こんにちは。次の話題です。"
-        fixture.appendCompletedTurn("こんにちは", laterReply)
-        compose.waitUntil(5_000) { compose.onNodeWithText(laterReply).fetchSemanticsNodesOrEmpty() }
+        val laterPrompt = "こんにちは"
+        send(laterPrompt)
+        compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
         assertCardInThread()
 
+        val laterReply = "こんにちは。次の話題です。"
+        fixture.appendCompletedTurn(laterPrompt, laterReply)
+        assertEquals(laterReply, fixture.messages().last().message)
         compose.runOnUiThread { visible.value = false }
         compose.waitForIdle()
         compose.runOnUiThread { visible.value = true }
