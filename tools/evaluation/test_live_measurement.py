@@ -257,8 +257,10 @@ class DeviceCollectionTest(unittest.TestCase):
             args = SimpleNamespace(command="record", seconds=10, interval=2, adb="unused", serial="unused",
                 output=pathlib.Path(temp)/"run", scenario="interrupt", llm_route="local_npu",
                 voice="supertonic_npu", audio_route="speaker", camera="off")
-            with mock.patch.object(collector, "Device", return_value=device), mock.patch.object(collector.subprocess, "Popen", return_value=process):
+            with mock.patch.object(collector, "Device", return_value=device), mock.patch.object(collector.subprocess, "Popen", return_value=process) as popen:
                 self.assertEqual(2, collector.capture(args))
+                self.assertIn("LamiLiveTiming:D", popen.call_args.args[0])
+                self.assertIn("*:S", popen.call_args.args[0])
             self.assertTrue(process.stopped)
             data=json.loads((args.output/"measurement.json").read_text())
             self.assertEqual("device_read_failed", data["capture_status"])

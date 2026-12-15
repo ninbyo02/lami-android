@@ -11,12 +11,14 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -36,6 +38,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /** Plays a configured local voice through the same PCM path as the audition screen. */
 internal class LamiChatModelVoiceEngine(
@@ -51,6 +54,7 @@ internal class LamiChatModelVoiceEngine(
     private val captureFactory: (Context, String) -> SpeechQualityCapture? = SpeechQualityRuntime::begin,
     private val startupPreload: LamiLight5GpuStartupPreload? = null,
     private val animateSentencePauses: Boolean = false,
+    private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : LamiReplyStreamVoiceEngine, LamiPreparedVoiceEngine {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(context.mainLooper)
@@ -70,6 +74,8 @@ internal class LamiChatModelVoiceEngine(
     private var fallbackEngine: LamiVoiceEngine? = null
     private var prewarmJob: Job? = null
     private var shortClipPreparation: Job? = null
+    private var openingPreparation: LiveOpeningPcmPreparation? = null
+    private var openingPreparationJob: Job? = null
     private val retainsIdleSession = !keepResident && idleRetentionMillis > 0L
     private var idleReleaseJob: Job? = null
     private var releaseOnIdle = false
@@ -96,6 +102,7 @@ internal class LamiChatModelVoiceEngine(
         genieXNpu: LiveConversationGenieXNpu? = null,
         replyMessageId: Int? = null,
         sentenceProgress: LivePcmSentencePauses? = null,
+        preparedOpening: CommittedLiveOpeningPcm? = null,
         onPresentationReady: () -> Unit = {},
     ) = onMain {
         val reported = AtomicBoolean()
@@ -109,12 +116,17 @@ internal class LamiChatModelVoiceEngine(
             onPresentationReady()
         }
         if (closed) {
+            preparedOpening?.close()
             phrases.cancel()
             trace?.finish("closed")
             report(false)
             return@onMain
         }
-        startPlayback(trace = trace ?: LiveConversationTtsTrace(), genieXNpu = genieXNpu, sentenceProgress = sentenceProgress, onCompletion = {
+        val committed = preparedOpening?.takeIf { it.belongsTo(this) }
+        if (committed == null) preparedOpening?.close()
+        startPlayback(trace = trace ?: LiveConversationTtsTrace(), genieXNpu = genieXNpu, sentenceProgress = sentenceProgress,
+            preparedOpening = committed, onCompletion = {
+            committed?.close()
             phrases.cancel()
             report(false)
         }) {
@@ -216,6 +228,81 @@ internal class LamiChatModelVoiceEngine(
         }
     }
 
+
+    /**
+     * No cold load and no queue wait. The deadline rejects the candidate; a
+     * synchronous JNI call is drained before the resident lock can be reused.
+     */
+    fun prepareLiveOpening(text: String): LiveOpeningPcmPreparation? {
+        if (Looper.myLooper() != mainHandler.looper || closed || !modelId.isSupertonicLight5Voice() ||
+            queue.isBusy || playbackJobs.isNotEmpty() || prewarmJob?.isActive == true ||
+            shortClipPreparation?.isActive == true || openingPreparationJob?.isActive == true ||
+            text.codePointCount(0, text.length) !in 1..128) return null
+        val active = session ?: return null
+        val source = active as? LiveOpeningPcmSource ?: return null
+        val model = residentModel ?: return null
+        if (!source.canPrepareLiveOpening) return null
+        openingPreparation?.close()
+        val trace = LiveConversationTtsTrace()
+        val candidate = LiveOpeningPcmPreparation(this, trace.id, SystemClock::elapsedRealtime,
+            onStage = { trace.pcmPreparation(it, trace.id) })
+        openingPreparation = candidate
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var ready = false
+            if (!playbackLock.tryLock()) {
+                candidate.close()
+                return@launch
+            }
+            try {
+                if (closed || session !== active || queue.isBusy || playbackJobs.isNotEmpty() ||
+                    !source.canPrepareLiveOpening) return@launch
+                // A read-only snapshot gives preparation the ordinary pronunciation rules.
+                // It cannot record samples or train on an unaccepted reply.
+                val pronunciation = SpeechQualityCapture(SpeechQualityRuntime.currentSnapshot, collect = false)
+                withTimeout(LIVE_OPENING_PCM_ACCEPTANCE_BUDGET_MS) {
+                    withContext(preparationDispatcher + trace + pronunciation) {
+                        val spoken = speechText(text)
+                        val phrase = model.splitText(spoken).firstOrNull {
+                            it.isNotBlank() && !ChatReplyPacing.isComma(it)
+                        } ?: return@withContext
+                        if (phrase.codePointCount(0, phrase.length) !in 1..SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS)
+                            return@withContext
+                        val signature = source.prepareLiveOpening(phrase) { samples ->
+                            currentCoroutineContext().ensureActive()
+                            candidate.append(samples)
+                        } ?: return@withContext
+                        currentCoroutineContext().ensureActive()
+                        ready = candidate.complete(active, phrase, signature)
+                    }
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                ready = false
+                // Do not repeat work whose observed cost exceeds the admission budget.
+                source.disableLiveOpeningPreparation()
+            } catch (cancelled: CancellationException) {
+                // LiveOpeningPcmSource guarantees native callback cleanup before return.
+                throw cancelled
+            } catch (failed: Exception) {
+                withContext(NonCancellable) { closeSession() }
+            } catch (failed: LinkageError) {
+                withContext(NonCancellable) { closeSession() }
+            } finally {
+                if (!ready) candidate.close()
+                playbackLock.unlock()
+            }
+        }
+        openingPreparationJob = job
+        candidate.attachCancellation { job.cancel() }
+        job.invokeOnCompletion {
+            onMain { if (openingPreparationJob === job) openingPreparationJob = null }
+        }
+        job.start()
+        return candidate
+    }
+
+    fun commitLiveOpening(candidate: LiveOpeningPcmPreparation, trace: LiveConversationTtsTrace?): CommittedLiveOpeningPcm? =
+        candidate.commit(this)?.also { trace?.pcmPreparation("tts_pcm_preparation_committed", it.id) }
+
     private fun enqueue(text: String, replace: Boolean) = onMain {
         if (!closed) {
             if (replace) {
@@ -237,16 +324,20 @@ internal class LamiChatModelVoiceEngine(
         trace: LiveConversationTtsTrace? = null,
         genieXNpu: LiveConversationGenieXNpu? = null,
         sentenceProgress: LivePcmSentencePauses? = null,
+        preparedOpening: CommittedLiveOpeningPcm? = null,
         onFinished: () -> Unit = {},
         onCompletion: () -> Unit = {},
         play: suspend () -> Unit,
     ): Boolean {
+        openingPreparation?.close()
+        openingPreparation = null
         shortClipPreparation?.cancel()
         session?.requestSpeechPriority()
         trace?.mark("tts_queued")
         val sentencePauses = if (animateSentencePauses && modelId.usesShortChatPhrases())
             sentenceProgress ?: LivePcmSentencePauses() else null
-        val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext) + (sentencePauses ?: EmptyCoroutineContext)
+        val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext) +
+            (sentencePauses ?: EmptyCoroutineContext) + (preparedOpening ?: EmptyCoroutineContext)
         val request = scope.launch(context, start = CoroutineStart.LAZY) {
             try {
                 playbackLock.withLock {
@@ -634,6 +725,9 @@ internal class LamiChatModelVoiceEngine(
     }
 
     private fun stopPlayback() {
+        openingPreparation?.close()
+        openingPreparation = null
+        openingPreparationJob?.cancel()
         shortClipPreparation?.cancel()
         interruptPlayback()
         if (keepResident || retainsIdleSession) prewarmJob?.cancel()
@@ -692,6 +786,7 @@ internal class LamiChatModelVoiceEngine(
         if (closed) return@onMain
         closed = true
         val preparingClip = shortClipPreparation
+        val preparingOpening = openingPreparationJob
         stop()
         val warming = prewarmJob
         warming?.cancel()
@@ -700,6 +795,7 @@ internal class LamiChatModelVoiceEngine(
             try {
                 warming?.join()
                 preparingClip?.join()
+                preparingOpening?.join()
                 pending.joinAll()
                 playbackLock.withLock { closeSession() }
                 fallbackEngine?.shutdownAndAwait()

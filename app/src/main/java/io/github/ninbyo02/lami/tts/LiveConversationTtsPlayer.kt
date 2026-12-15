@@ -260,6 +260,14 @@ internal class LiveConversationModelTts(
 
     val usesQwenRealtimePhrases: Boolean get() = modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 
+    val allowsPreparedOpeningClause: Boolean get() = earlyPlaybackEnabled &&
+        modelId in setOf(LamiSupertonicNpuBundle.MODEL_ID, LamiSupertonicGpuBundle.MODEL_ID)
+
+    fun prepareLiveOpening(text: String): LiveOpeningPcmPreparation? = engine.prepareLiveOpening(text)
+
+    fun commitLiveOpening(candidate: LiveOpeningPcmPreparation, trace: LiveConversationTtsTrace?): CommittedLiveOpeningPcm? =
+        engine.commitLiveOpening(candidate, trace)
+
     fun maxEarlySpeechSentences(genieXNpu: LiveConversationGenieXNpu?): Int = when {
         modelId == LamiSupertonicGpuBundle.MODEL_ID && earlyPlaybackEnabled -> 2
         usesQwenRealtimePhrases -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
@@ -278,11 +286,12 @@ internal class LiveConversationModelTts(
         trace: LiveConversationTtsTrace? = null,
         genieXNpu: LiveConversationGenieXNpu? = null,
         sentenceProgress: LivePcmSentencePauses? = null,
+        preparedOpening: CommittedLiveOpeningPcm? = null,
     ) {
         discardReading()
         val progress = sentenceProgress?.takeIf { modelId.usesShortChatPhrases() }
         readingAttempt = progress?.let { ReadingAttempt(it) }
-        engine.speakStream(phrases, trace, genieXNpu, sentenceProgress = progress)
+        engine.speakStream(phrases, trace, genieXNpu, sentenceProgress = progress, preparedOpening = preparedOpening)
     }
 
     fun commitStreamReading(progress: LivePcmSentencePauses, answer: String, parts: List<String>) {

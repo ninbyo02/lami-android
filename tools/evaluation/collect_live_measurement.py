@@ -188,7 +188,7 @@ def capture_ready(args, device, metadata, initial_sample):
     counters = {"ignored_lines": 0, "dropped_records": 0, "invalid_probe_rows": 0}
     flags = {"instrument_ok": False}
     log = subprocess.Popen(device.prefix + ["logcat", "--uid=" + str(metadata["uid"]), "-v", "raw", "-T", "1",
-        "LamiLiveTiming:I", "LamiLiveCompute:I", "LayaRouterTiming:I", "*:S"],
+        "LamiLiveTiming:D", "LamiLiveCompute:I", "LayaRouterTiming:I", "*:S"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
     processes = [log]
     threads = [threading.Thread(target=pump, args=(log.stdout, messages, "log", counters, flags), daemon=True)]
