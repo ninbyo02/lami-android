@@ -18,4 +18,11 @@ class RoutesTest {
     fun chat_with_id_route_pattern_is_defined() {
         assertEquals("chat/{chatId}", Routes.CHAT_WITH_ID_ROUTE)
     }
+
+    @Test
+    fun task_center_route_carries_optional_source_chat() {
+        assertEquals("tasks", Routes.tasks(null))
+        assertEquals("tasks?chatId=123", Routes.tasks(123))
+        assertEquals("tasks?chatId={chatId}", Routes.TASKS_WITH_CHAT_ROUTE)
+    }
 }

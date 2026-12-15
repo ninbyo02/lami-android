@@ -46,7 +46,7 @@ class ChatRepositoryMessageLifecycleTest {
         )
             .allowMainThreadQueries()
             .build()
-        repository = ChatRepository(database.messageDao(), database.chatDao())
+        repository = ChatRepository(database)
         runBlocking {
             repository.newChat(Chat(chatId = 1, title = "Test chat"))
             repository.newChat(Chat(chatId = 2, title = "Other chat"))

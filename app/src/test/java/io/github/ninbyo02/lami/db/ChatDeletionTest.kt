@@ -83,7 +83,7 @@ class ChatDeletionTest {
             assertTrue(Files.isSymbolicLink(link.toPath()))
             assertTrue(database.attachmentDeletionDao().pending().isEmpty())
 
-            UserRepository(database.chatDao()).delete(kept)
+            UserRepository(database).delete(kept)
             assertEquals(emptyList<Message>(), repository.getMessagesSnapshot(kept.chatId))
             assertTrue(cleanup.drainPending())
             assertFalse(shared.exists())
@@ -218,7 +218,7 @@ class ChatDeletionTest {
 
     private fun openMigrated(context: Context, path: File) =
         Room.databaseBuilder(context, ChatDatabase::class.java, path.absolutePath)
-            .addMigrations(ChatDatabase.MIGRATION_15_16).build()
+            .addMigrations(ChatDatabase.MIGRATION_15_16, MIGRATION_16_17).build()
 
     private fun openInMemory() =
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), ChatDatabase::class.java).build()
