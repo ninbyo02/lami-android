@@ -4,7 +4,6 @@ import android.database.sqlite.SQLiteException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
-import androidx.test.core.app.ApplicationProvider
 import io.github.ninbyo02.lami.sesame.SesameAction
 import io.github.ninbyo02.lami.sesame.SesameChatRequest
 import io.github.ninbyo02.lami.sesame.SesameLockState
@@ -20,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,7 +99,7 @@ class SesameChatConversationTest {
         var discarded = 0
         var historyFailures = 0
         val handler = SesameChatConversation(
-            context = ApplicationProvider.getApplicationContext(),
+            context = RuntimeEnvironment.getApplication(),
             scope = scope,
             lifecycle = lifecycle,
             createModel = { error("Direct key requests do not use a model") },
