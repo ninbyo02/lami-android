@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +38,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -76,6 +79,7 @@ internal fun TaskDrawerHost(
     val visible = state.isTaskDrawerVisible
     val onOpenDrawer by rememberUpdatedState(onOpen)
     val contentDirection = LocalLayoutDirection.current
+    val backGestureInset = WindowInsets.systemGestures.getRight(LocalDensity.current, LayoutDirection.Ltr)
     BackHandler(enabled = visible) { scope.launch { state.close() } }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -91,19 +95,24 @@ internal fun TaskDrawerHost(
             },
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
-                val swipe = if (swipeEnabled && !visible) Modifier.taskDrawerSwipe { onOpenDrawer() } else Modifier
+                val swipe = if (swipeEnabled && !visible) {
+                    Modifier.taskDrawerSwipe(backGestureInset) { onOpenDrawer() }
+                } else {
+                    Modifier
+                }
                 Box(Modifier.fillMaxSize().then(swipe), content = content)
             }
         }
     }
 }
 
-private fun Modifier.taskDrawerSwipe(open: () -> Unit): Modifier = pointerInput(Unit) {
-    val openDistance = 64.dp.toPx()
+private fun Modifier.taskDrawerSwipe(backGestureInset: Int, open: () -> Unit): Modifier = pointerInput(backGestureInset) {
+    val openDistance = 40.dp.toPx()
+    val rightEdgeInset = maxOf(24.dp.toPx(), backGestureInset.toFloat())
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val width = size.width
-        if (down.position.x !in (width * 0.20f)..(width * 0.75f)) return@awaitEachGesture
+        if (down.position.x !in (width * 0.20f)..(width - rightEdgeInset)) return@awaitEachGesture
         var dragging = false
         while (true) {
             // The Main pass lets message controls handle gestures before the surrounding drawers.

@@ -16,12 +16,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -48,7 +48,8 @@ class TaskDrawerInstrumentedTest {
     fun centerSwipeOpensRightDrawerAndItsTaskListScrolls() {
         val project = TaskProject("project", "端末の確認")
         val tasks = (1..12).map { snapshot("queued-$it", TaskState.QUEUED, project, 20L - it) } +
-            snapshot("running", TaskState.RUNNING, project, 2) +
+            snapshot("running-1", TaskState.RUNNING, project, 3) +
+            snapshot("running-2", TaskState.RUNNING, project, 2) +
             snapshot("approval", TaskState.WAITING_APPROVAL, project, 1)
         var openedTask: String? = null
         render(tasks) { openedTask = it }
@@ -62,11 +63,36 @@ class TaskDrawerInstrumentedTest {
         compose.onNodeWithTag(HISTORY).assertDoesNotExist()
 
         val approval = compose.onNodeWithTag("task_summary_approval").fetchSemanticsNode().boundsInRoot
-        val running = compose.onNodeWithTag("task_summary_running").fetchSemanticsNode().boundsInRoot
+        val running = compose.onNodeWithTag("task_summary_running-1")
+            .assertIsDisplayed()
+            .assert(hasText("実行中"))
+            .fetchSemanticsNode().boundsInRoot
         assertTrue(approval.top < running.top)
-        compose.onNodeWithTag("task_drawer_list").performScrollToNode(hasTestTag("task_summary_queued-12"))
-        compose.onNodeWithTag("task_summary_queued-12").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("task_summary_running-2").assertIsDisplayed().assert(hasText("実行中"))
+        compose.onNodeWithTag("task_summary_queued-1").assertIsDisplayed().assert(hasText("開始待ち"))
+        compose.onNodeWithTag("task_summary_queued-2").assertIsDisplayed().assert(hasText("開始待ち"))
+        repeat(3) {
+            compose.onNodeWithTag("task_drawer_list").performTouchInput { swipeUp(durationMillis = 350) }
+        }
+        compose.onNodeWithTag("task_summary_queued-11").assertIsDisplayed().assert(hasText("開始待ち"))
+        compose.onNodeWithTag("task_summary_queued-12").assertIsDisplayed().assert(hasText("開始待ち")).performClick()
         compose.runOnIdle { assertEquals("queued-12", openedTask) }
+    }
+
+    @Test
+    fun shorterSwipeAndSwipeStartingFartherRightBothOpenTasks() {
+        render(emptyList()) {}
+        val travel = 52 * compose.activity.resources.displayMetrics.density
+        compose.onNodeWithTag(CHAT).performTouchInput {
+            val start = Offset(width * 0.46f, height * 0.55f)
+            swipe(start, start + Offset(travel, 0f))
+        }
+        compose.onNodeWithTag("task_drawer").assertIsDisplayed()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("task_drawer").assertDoesNotExist()
+
+        swipeChatRight(from = 0.76f, to = 0.96f)
+        compose.onNodeWithTag("task_drawer").assertIsDisplayed()
     }
 
     @Test
@@ -131,9 +157,9 @@ class TaskDrawerInstrumentedTest {
         }
     }
 
-    private fun swipeChatRight(from: Float) {
+    private fun swipeChatRight(from: Float, to: Float = 0.85f) {
         compose.onNodeWithTag(CHAT).performTouchInput {
-            swipe(start = Offset(width * from, height * 0.55f), end = Offset(width * 0.85f, height * 0.55f))
+            swipe(start = Offset(width * from, height * 0.55f), end = Offset(width * to, height * 0.55f))
         }
     }
 
