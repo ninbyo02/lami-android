@@ -41,6 +41,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -236,29 +237,45 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     @Test
-    fun sesameReplyCardStaysInTheMessageListAfterAnotherTurnAndReopening() {
-        val receipt = SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration")
-        val reply = "「玄関」の解錠状態を確認しました。"
-        fixture.appendCompletedTurn("玄関を開けて", reply, receipt)
+    fun sesameSuccessClosesTheCardAndAnUnconfirmedResultKeepsItInTheThread() {
+        val confirmed = "「玄関」の解錠状態を確認しました。"
+        val alreadySatisfied = "「玄関」の鍵はすでに解錠されています。"
+        val unconfirmed = "「玄関」の解錠結果は確認できていません。"
+        fixture.appendCompletedTurn("玄関を開けて", confirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", alreadySatisfied,
+            SesameResultCardMetadata(SesameOperationOutcome.ALREADY_SATISFIED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", unconfirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.UNKNOWN, "test-registration"))
         show()
 
         val card = hasTestTag("sesame-conversation-result")
         val messageList = hasAnyAncestor(hasTestTag(LIST))
         val inThread = card and messageList
-        fun assertCardInThread() {
-            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
-            compose.onNode(inThread).assertIsDisplayed()
-            compose.onNode(hasTestTag("sesame-conversation-refresh") and hasAnyAncestor(inThread))
-                .assertIsDisplayed()
-            compose.onAllNodes(card).assertCountEquals(1)
+        val refresh = hasTestTag("sesame-conversation-refresh")
+        fun assertSummaryInThread(reply: String) {
+            val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
+            compose.onNodeWithTag(LIST).performScrollToNode(summary)
+            compose.onNode(summary).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(summary)).assertIsDisplayed()
+            compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
             compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
         }
-        assertCardInThread()
+        fun assertResultsInThread() {
+            assertSummaryInThread(confirmed)
+            assertSummaryInThread(alreadySatisfied)
+            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+            compose.onNode(inThread).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onNode(hasText(unconfirmed) and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onAllNodes(card).assertCountEquals(1)
+        }
+        assertResultsInThread()
 
         val laterPrompt = "こんにちは"
         send(laterPrompt)
         compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
-        assertCardInThread()
+        assertResultsInThread()
 
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
@@ -267,7 +284,7 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle()
         compose.runOnUiThread { visible.value = true }
         compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
-        assertCardInThread()
+        assertResultsInThread()
     }
 
     @After fun cleanUp() {
