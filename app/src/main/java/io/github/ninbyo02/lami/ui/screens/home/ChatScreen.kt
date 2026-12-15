@@ -102,6 +102,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.automirrored.outlined.ViewList
@@ -215,6 +216,10 @@ import io.github.ninbyo02.lami.db.entity.isInferenceStatsMissing
 import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.geniex.ComputeTarget
 import io.github.ninbyo02.lami.navigation.Routes
+import io.github.ninbyo02.lami.task.TaskRuntime
+import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerHost
+import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerRoute
+import io.github.ninbyo02.lami.ui.screens.task.isTaskDrawerVisible
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
 import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
@@ -2002,6 +2007,7 @@ internal fun Home(
     var measuredComposerTopY by remember { mutableStateOf(0f) }
     var overlayRootTopY by remember { mutableStateOf(0f) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val taskDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var chatSearchQuery by rememberSaveable { mutableStateOf("") }
     val sortedChats = remember(chats) { chats.sortedByDescending { it.chatId } }
     val filteredChats = remember(sortedChats, chatSearchQuery) {
@@ -6745,6 +6751,24 @@ internal fun Home(
         }
     }
 
+    fun openTaskDrawer() {
+        viewModel.onUserInteraction()
+        coroutineScope.launch { taskDrawerState.open() }
+    }
+
+    fun navigateToTasks(taskId: String?) {
+        remoteConversation.cancel()
+        val sourceChatId = effectiveChatId
+        coroutineScope.launch {
+            closeThenNavigate(
+                closeDrawer = { taskDrawerState.close() },
+                navigate = {
+                    navHostController.navigate(Routes.tasks(sourceChatId, taskId)) { launchSingleTop = true }
+                },
+            )
+        }
+    }
+
     // Keep the header captures out of the drawer content lambda to fit the DEX invoke limit.
     val chatTopBar: @Composable () -> Unit = {
         val topAppBarContainerColor = MaterialTheme.colorScheme.surface
@@ -6861,6 +6885,11 @@ internal fun Home(
                     contentDescription = "チャット一覧",
                     modifier = Modifier.size(26.dp)
                 )
+            }
+            if (taskRuntime != null) {
+                IconButton(onClick = ::openTaskDrawer, modifier = Modifier.testTag("open_task_drawer")) {
+                    Icon(Icons.Outlined.Assignment, contentDescription = stringResource(R.string.task_center_title))
+                }
             }
             IconButton(onClick = {
                 viewModel.onUserInteraction()
@@ -12192,6 +12221,7 @@ internal fun Home(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = !taskDrawerState.isTaskDrawerVisible,
         drawerContent = {
             // drawerBg は必ず @Composable スコープ（Home() 内）で評価すること
             val drawerBg = MaterialTheme.colorScheme.surface
@@ -12238,19 +12268,6 @@ internal fun Home(
                         onClear = { chatSearchQuery = "" },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(
-                        onClick = {
-                            remoteConversation.cancel()
-                            val sourceChatId = effectiveChatId
-                            coroutineScope.launch {
-                                closeThenNavigate(
-                                    closeDrawer = { closeDrawerForNavigation(drawerState) },
-                                    navigate = { navHostController.navigate(Routes.tasks(sourceChatId)) { launchSingleTop = true } },
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.task_center_title)) }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -12366,8 +12383,21 @@ internal fun Home(
             }
         }
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize()
+        TaskDrawerHost(
+            state = taskDrawerState,
+            available = taskRuntime != null,
+            swipeEnabled = drawerState.currentValue == DrawerValue.Closed && drawerState.targetValue == DrawerValue.Closed,
+            onOpen = ::openTaskDrawer,
+            drawerContent = {
+                taskRuntime?.let { runtime ->
+                    TaskDrawerRoute(
+                        runtime = runtime,
+                        onClose = { coroutineScope.launch { taskDrawerState.close() } },
+                        onManage = { navigateToTasks(null) },
+                        onOpenTask = ::navigateToTasks,
+                    )
+                }
+            },
         ) {
     Scaffold(
         // 上部の自動 Insets を無効化し、TopAppBar 側でのみ安全領域を制御する

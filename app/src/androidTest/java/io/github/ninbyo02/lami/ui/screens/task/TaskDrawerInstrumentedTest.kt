@@ -1,0 +1,169 @@
+package io.github.ninbyo02.lami.ui.screens.task
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.ninbyo02.lami.task.AgentTask
+import io.github.ninbyo02.lami.task.TaskControl
+import io.github.ninbyo02.lami.task.TaskProject
+import io.github.ninbyo02.lami.task.TaskSnapshot
+import io.github.ninbyo02.lami.task.TaskState
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TaskDrawerInstrumentedTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun centerSwipeOpensRightDrawerAndItsTaskListScrolls() {
+        val project = TaskProject("project", "端末の確認")
+        val tasks = (1..12).map { snapshot("queued-$it", TaskState.QUEUED, project, 20L - it) } +
+            snapshot("running", TaskState.RUNNING, project, 2) +
+            snapshot("approval", TaskState.WAITING_APPROVAL, project, 1)
+        var openedTask: String? = null
+        render(tasks) { openedTask = it }
+
+        compose.onNodeWithTag(CHAT).performTouchInput { swipeUp() }
+        compose.onNodeWithTag("task_drawer").assertDoesNotExist()
+        swipeChatRight(from = 0.35f)
+        val drawer = compose.onNodeWithTag("task_drawer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val chat = compose.onNodeWithTag(CHAT).fetchSemanticsNode().boundsInRoot
+        assertTrue(drawer.left > chat.left && drawer.center.x > chat.center.x)
+        compose.onNodeWithTag(HISTORY).assertDoesNotExist()
+
+        val approval = compose.onNodeWithTag("task_summary_approval").fetchSemanticsNode().boundsInRoot
+        val running = compose.onNodeWithTag("task_summary_running").fetchSemanticsNode().boundsInRoot
+        assertTrue(approval.top < running.top)
+        compose.onNodeWithTag("task_drawer_list").performScrollToNode(hasTestTag("task_summary_queued-12"))
+        compose.onNodeWithTag("task_summary_queued-12").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("queued-12", openedTask) }
+    }
+
+    @Test
+    fun leftEdgeKeepsOpeningHistoryAndTaskButtonAndBackWork() {
+        render(emptyList()) {}
+
+        swipeChatRight(from = 0.10f)
+        compose.onNodeWithTag(HISTORY).assertIsDisplayed().performClick()
+
+        compose.onNodeWithTag(TASK_BUTTON).performClick()
+        compose.onNodeWithTag("task_drawer").assertIsDisplayed()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("task_drawer").assertDoesNotExist()
+    }
+
+    private fun render(tasks: List<TaskSnapshot>, onOpenTask: (String) -> Unit) {
+        compose.setContent {
+            MaterialTheme {
+                val history = rememberDrawerState(DrawerValue.Closed)
+                val drawer = rememberDrawerState(DrawerValue.Closed)
+                val scope = rememberCoroutineScope()
+                val open: () -> Unit = { scope.launch { drawer.open() } }
+                ModalNavigationDrawer(
+                    drawerState = history,
+                    gesturesEnabled = !drawer.isTaskDrawerVisible,
+                    drawerContent = {
+                        ModalDrawerSheet {
+                            if (history.isOpen) {
+                                TextButton(
+                                    onClick = { scope.launch { history.close() } },
+                                    modifier = Modifier.testTag(HISTORY),
+                                ) { Text("Close history") }
+                            }
+                        }
+                    },
+                ) {
+                    TaskDrawerHost(
+                        state = drawer,
+                        available = true,
+                        swipeEnabled = !history.isOpen && history.targetValue == DrawerValue.Closed,
+                        onOpen = open,
+                        drawerContent = {
+                            TaskDrawerPanel(
+                                tasks = tasks,
+                                loadFailed = false,
+                                onClose = { scope.launch { drawer.close() } },
+                                onManage = {},
+                                onOpenTask = onOpenTask,
+                            )
+                        },
+                    ) {
+                        LazyColumn(Modifier.fillMaxSize().testTag(CHAT)) {
+                            items(30) { Text("Chat message $it", Modifier.padding(24.dp)) }
+                        }
+                        TextButton(
+                            onClick = open,
+                            modifier = Modifier.align(Alignment.TopEnd).testTag(TASK_BUTTON),
+                        ) { Text("Tasks") }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun swipeChatRight(from: Float) {
+        compose.onNodeWithTag(CHAT).performTouchInput {
+            swipe(start = Offset(width * from, height * 0.55f), end = Offset(width * 0.85f, height * 0.55f))
+        }
+    }
+
+    private fun snapshot(id: String, state: TaskState, project: TaskProject, updated: Long) = TaskSnapshot(
+        task = AgentTask(
+            id = id,
+            title = id,
+            originKey = id,
+            planDigest = id,
+            chatId = null,
+            profileId = "local",
+            policyRevision = 1,
+            planRevision = 1,
+            state = state,
+            blockedReason = null,
+            control = TaskControl.RUN,
+            version = 1,
+            runVersion = 1,
+            finalMessageId = null,
+            createdAtEpochMs = 0,
+            updatedAtEpochMs = updated,
+            projectId = project.id,
+        ),
+        steps = emptyList(),
+        project = project,
+    )
+
+    private companion object {
+        const val CHAT = "drawer_test_chat"
+        const val HISTORY = "drawer_test_history"
+        const val TASK_BUTTON = "drawer_test_button"
+    }
+}

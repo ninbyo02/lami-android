@@ -1,0 +1,262 @@
+package io.github.ninbyo02.lami.ui.screens.task
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Card
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.ninbyo02.lami.R
+import io.github.ninbyo02.lami.task.TaskProject
+import io.github.ninbyo02.lami.task.TaskRuntime
+import io.github.ninbyo02.lami.task.TaskSnapshot
+import io.github.ninbyo02.lami.task.TaskState
+import io.github.ninbyo02.lami.task.canResume
+import io.github.ninbyo02.lami.task.canRetry
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+internal val DrawerState.isTaskDrawerVisible: Boolean
+    get() = isOpen || targetValue == DrawerValue.Open
+
+@Composable
+internal fun TaskDrawerHost(
+    state: DrawerState,
+    available: Boolean,
+    swipeEnabled: Boolean,
+    onOpen: () -> Unit,
+    drawerContent: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (!available) {
+        Box(Modifier.fillMaxSize(), content = content)
+        return
+    }
+    val scope = rememberCoroutineScope()
+    val visible = state.isTaskDrawerVisible
+    val onOpenDrawer by rememberUpdatedState(onOpen)
+    val contentDirection = LocalLayoutDirection.current
+    BackHandler(enabled = visible) { scope.launch { state.close() } }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        ModalNavigationDrawer(
+            drawerState = state,
+            gesturesEnabled = visible,
+            drawerContent = {
+                CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
+                    ModalDrawerSheet(Modifier.widthIn(max = 360.dp).fillMaxWidth(0.9f)) {
+                        if (visible) drawerContent()
+                    }
+                }
+            },
+        ) {
+            CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
+                val swipe = if (swipeEnabled && !visible) Modifier.taskDrawerSwipe { onOpenDrawer() } else Modifier
+                Box(Modifier.fillMaxSize().then(swipe), content = content)
+            }
+        }
+    }
+}
+
+private fun Modifier.taskDrawerSwipe(open: () -> Unit): Modifier = pointerInput(Unit) {
+    val openDistance = 64.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val width = size.width
+        if (down.position.x !in (width * 0.20f)..(width * 0.75f)) return@awaitEachGesture
+        var dragging = false
+        while (true) {
+            // The Main pass lets message controls handle gestures before the surrounding drawers.
+            val event = awaitPointerEvent()
+            val pointer = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+            if (pointer.isConsumed || event.changes.count { it.pressed } > 1) return@awaitEachGesture
+            val delta = pointer.position - down.position
+            if (!pointer.pressed) {
+                if (dragging) {
+                    pointer.consume()
+                    if (delta.x >= openDistance) open()
+                }
+                return@awaitEachGesture
+            }
+            if (!dragging) {
+                val slop = viewConfiguration.touchSlop
+                if (abs(delta.x) <= slop && abs(delta.y) <= slop) continue
+                if (delta.x <= slop || delta.x <= abs(delta.y)) return@awaitEachGesture
+                dragging = true
+            }
+            pointer.consume()
+        }
+    }
+}
+
+@Composable
+internal fun TaskDrawerRoute(
+    runtime: TaskRuntime,
+    onClose: () -> Unit,
+    onManage: () -> Unit,
+    onOpenTask: (String) -> Unit,
+) {
+    val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
+    val tasks by model.tasks.collectAsStateWithLifecycle()
+    val interaction by model.interaction.collectAsStateWithLifecycle()
+    TaskDrawerPanel(tasks, interaction.loadFailed, onClose, onManage, onOpenTask)
+}
+
+@Composable
+internal fun TaskDrawerPanel(
+    tasks: List<TaskSnapshot>?,
+    loadFailed: Boolean,
+    onClose: () -> Unit,
+    onManage: () -> Unit,
+    onOpenTask: (String) -> Unit,
+) {
+    val groups = remember(tasks) { groupDrawerTasks(tasks.orEmpty(), System.currentTimeMillis()) }
+    Column(Modifier.fillMaxSize().testTag("task_drawer")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.task_center_title),
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            TextButton(onClick = onManage) { Text(stringResource(R.string.task_drawer_manage)) }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.task_drawer_close))
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f).testTag("task_drawer_list"),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val message = when {
+                loadFailed -> R.string.task_drawer_load_failed
+                tasks == null -> R.string.task_drawer_loading
+                groups.isEmpty() -> R.string.task_drawer_empty
+                else -> null
+            }
+            message?.let { item { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) } }
+            groups.forEach { (project, snapshots) ->
+                item(key = "project:${project?.id.orEmpty()}") {
+                    Text(
+                        project?.title ?: stringResource(R.string.task_drawer_inbox),
+                        modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                items(snapshots, key = { "summary:${it.task.id}" }) { snapshot ->
+                    TaskSummaryCard(snapshot) { onOpenTask(snapshot.task.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskSummaryCard(snapshot: TaskSnapshot, onClick: () -> Unit) {
+    val task = snapshot.task
+    val currentStep = snapshot.currentStep?.step
+    val statusColor = when (task.state) {
+        TaskState.WAITING_APPROVAL -> MaterialTheme.colorScheme.primary
+        TaskState.FAILED -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val nextAction = when {
+        task.state == TaskState.WAITING_APPROVAL -> R.string.task_drawer_review
+        task.canResume() -> R.string.task_drawer_resume
+        task.canRetry(currentStep) -> R.string.task_drawer_retry
+        task.state == TaskState.FAILED || task.state == TaskState.BLOCKED -> R.string.task_drawer_check_details
+        else -> null
+    }
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("task_summary_${task.id}")) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(task.statusLabel(), color = statusColor, style = MaterialTheme.typography.labelMedium)
+            val phase = currentStep?.let(::stepTitle)
+            val worker = stringResource(R.string.task_drawer_local_worker)
+            Text(
+                phase?.let { stringResource(R.string.task_drawer_phase_worker, it, worker) } ?: worker,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                stringResource(R.string.task_drawer_updated, formatTime(task.updatedAtEpochMs)),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            nextAction?.let {
+                Text(stringResource(it), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+private const val RECENT_TASK_AGE_MS = 24 * 60 * 60 * 1000L
+private const val RECENT_TASK_LIMIT = 3
+
+internal fun groupDrawerTasks(tasks: List<TaskSnapshot>, now: Long): Map<TaskProject?, List<TaskSnapshot>> {
+    val ordered = tasks.sortedWith(
+        compareBy<TaskSnapshot> { it.task.state.drawerOrder }.thenByDescending { it.task.updatedAtEpochMs }.thenBy { it.task.id },
+    )
+    val active = ordered.filter { it.task.state != TaskState.COMPLETED && it.task.state != TaskState.CANCELLED }
+    val recent = ordered.filter {
+        it.task.state == TaskState.COMPLETED && it.task.updatedAtEpochMs >= now - RECENT_TASK_AGE_MS
+    }.take(RECENT_TASK_LIMIT)
+    return (active + recent).groupBy { it.project }
+}
+
+private val TaskState.drawerOrder: Int
+    get() = when (this) {
+        TaskState.WAITING_APPROVAL -> 0
+        TaskState.FAILED -> 1
+        TaskState.RUNNING -> 2
+        TaskState.BLOCKED -> 3
+        TaskState.QUEUED -> 4
+        TaskState.COMPLETED -> 5
+        TaskState.CANCELLED -> 6
+    }

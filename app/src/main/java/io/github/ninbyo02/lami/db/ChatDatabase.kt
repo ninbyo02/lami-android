@@ -18,6 +18,7 @@ import io.github.ninbyo02.lami.task.TaskApproval
 import io.github.ninbyo02.lami.task.TaskAttempt
 import io.github.ninbyo02.lami.task.TaskDao
 import io.github.ninbyo02.lami.task.TaskEvent
+import io.github.ninbyo02.lami.task.TaskProject
 import io.github.ninbyo02.lami.task.TaskStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,13 +30,14 @@ import kotlinx.coroutines.launch
         Chat::class,
         Message::class,
         PendingChatAttachmentDeletion::class,
+        TaskProject::class,
         AgentTask::class,
         TaskStep::class,
         TaskAttempt::class,
         TaskApproval::class,
         TaskEvent::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -262,6 +264,14 @@ abstract class ChatDatabase : RoomDatabase() {
             db.execSQL("CREATE INDEX index_chat_table_chatId ON chat_table (chatId)")
         }
 
+        internal val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE task_project (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
+                db.execSQL("ALTER TABLE agent_task ADD COLUMN projectId TEXT REFERENCES task_project(id) ON DELETE SET NULL")
+                db.execSQL("CREATE INDEX index_agent_task_projectId ON agent_task (projectId)")
+            }
+        }
+
         fun getDatabase(context: Context): ChatDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE?.let { return@synchronized it }
@@ -289,6 +299,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_15_16,
                         MIGRATION_16_17,
                         MIGRATION_17_18,
+                        MIGRATION_18_19,
                     )
                     .build()
                 INSTANCE = db

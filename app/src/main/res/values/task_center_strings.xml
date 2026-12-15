@@ -8,4 +8,18 @@
     <string name="task_center_delete_chat_result">元のチャットに保存した結果も削除する</string>
     <string name="task_center_delete_dismiss">キャンセル</string>
     <string name="task_center_delete_confirm">削除</string>
+    <string name="task_drawer_manage">Manage tasks</string>
+    <string name="task_drawer_close">Close tasks</string>
+    <string name="task_drawer_inbox">Unassigned</string>
+    <string name="task_drawer_loading">Loading tasks…</string>
+    <string name="task_drawer_load_failed">Could not load tasks.</string>
+    <string name="task_drawer_empty">No ongoing tasks.</string>
+    <string name="task_drawer_local_worker">LAMI on this device</string>
+    <string name="task_drawer_phase_worker">%1$s · %2$s</string>
+    <string name="task_drawer_updated">Updated %1$s</string>
+    <string name="task_drawer_review">Review approval</string>
+    <string name="task_drawer_resume">Resume</string>
+    <string name="task_drawer_retry">Retry</string>
+    <string name="task_drawer_check_details">Check details</string>
+    <string name="task_project_optional">Project (optional)</string>
 </resources>

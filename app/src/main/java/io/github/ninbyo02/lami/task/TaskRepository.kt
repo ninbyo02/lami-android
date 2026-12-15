@@ -30,14 +30,22 @@ internal class TaskRepository(
 
     fun observeTask(taskId: String) = dao.observeTask(taskId)
 
-    suspend fun create(originKey: String, chatId: Int?, plan: TaskPlan): Creation = database.withTransaction {
+    suspend fun create(
+        originKey: String,
+        chatId: Int?,
+        plan: TaskPlan,
+        projectTitle: String? = null,
+    ): Creation = database.withTransaction {
         require(originKey.isNotBlank() && originKey.length <= 128)
         require(!dao.wasTaskDeleted(deletedOriginId(originKey))) { "TASK_DELETED" }
         val rules = policy()
+        val project = projectTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { title ->
+            TaskProject(hashFields("task-project-v1", title), title)
+        }
         val descriptors = plan.descriptors(rules)
         val fingerprint = plan.fingerprint(chatId, rules, descriptors)
         dao.byOrigin(originKey)?.let {
-            require(it.planDigest == fingerprint) { "ORIGIN_CONTENT_CONFLICT" }
+            require(it.planDigest == fingerprint && it.projectId == project?.id) { "ORIGIN_CONTENT_CONFLICT" }
             require(it.profileId == rules.profileId) { "PROFILE_CHANGED" }
             return@withTransaction Creation(it.id, created = false)
         }
@@ -47,7 +55,7 @@ internal class TaskRepository(
             chatId = chatId?.takeIf { database.chatDao().getChatById(it) != null }, title = plan.title,
             profileId = rules.profileId, policyRevision = rules.revision, planRevision = 1,
             state = TaskState.QUEUED, blockedReason = null, control = TaskControl.RUN, version = 1, runVersion = 1,
-            finalMessageId = null, createdAtEpochMs = now, updatedAtEpochMs = now,
+            finalMessageId = null, createdAtEpochMs = now, updatedAtEpochMs = now, projectId = project?.id,
         )
         val steps = descriptors.mapIndexed { ordinal, descriptor ->
             val step = TaskStep(newTaskId(), task.id, ordinal, descriptor, newTaskId(), subjectHash = "")
@@ -55,6 +63,7 @@ internal class TaskRepository(
         }
         val currentRules = policy()
         require(steps.all { currentRules.accepts(task, it) }) { "PLAN_POLICY_CHANGED" }
+        project?.let { dao.insertProject(it) }
         dao.insertTask(task)
         dao.insertSteps(steps)
         plan.calendarRequest?.let { request ->
