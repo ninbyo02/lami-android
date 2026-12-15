@@ -47,6 +47,13 @@ abstract class StageBundledAgentSkills : DefaultTask() {
     }
 }
 
+abstract class StageOzaki2Htp : DefaultTask() {
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+}
+
 /** Native-library elements from runtime AARs are not matched by manifest merger keys. */
 abstract class StripStandardReleaseFastRpcManifest : DefaultTask() {
     @get:InputFile
@@ -1169,6 +1176,8 @@ val standardQairtManifest = rootProject.file("config/standard_qairt250_runtime.j
 val standardQairtStager = rootProject.file("scripts/stage_standard_qairt250.py")
 val standardQairtSdkPaths = ((groovy.json.JsonSlurper().parse(standardQairtManifest) as Map<*, *>)["sdk"] as Map<*, *>)
     .keys.map { it as String } + "include/QNN/QnnSdkBuildId.h"
+val ozaki2HtpContext = providers.gradleProperty("lami.ozaki2HtpContext").map(rootProject::file).orNull
+    ?: rootProject.file("artifacts/ozaki2/sm8750_htp_context.bin").takeIf(File::isFile)
 
 androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchExperiment" to "standard")) { variant ->
     val enabled = when (variant.buildType) {
@@ -1196,6 +1205,40 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchEx
         dependsOn(stageRuntime)
     }
 
+    if (ozaki2HtpContext != null) {
+        val source = layout.projectDirectory.file("src/main/cpp/lami_ozaki2_htp.cpp")
+        val generated = layout.buildDirectory.dir("generated/ozaki2Htp/${variant.name}")
+        val stageOzaki2 = tasks.register<StageOzaki2Htp>("stage${capitalized}Ozaki2Htp") {
+            inputs.file(source)
+            inputs.file(ozaki2HtpContext)
+            inputs.dir(standardQairtSdk.map { it.resolve("include/QNN") })
+            inputs.property("ndkVersion", genieXAndroidNdkVersion)
+            libraries.set(generated.map { it.dir("jniLibs") })
+            assets.set(generated.map { it.dir("assets") })
+            doLast {
+                val digest = MessageDigest.getInstance("SHA-256").digest(ozaki2HtpContext.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                require(digest == "3b846ab615630032549b8885da28672aef397d0f986583e86006920fded3431e") {
+                    "Ozaki2 requires the verified SM8750 tile_q8out16 HTP context from lami-ozaki2."
+                }
+                val library = libraries.get().file("arm64-v8a/liblami_ozaki2_htp_jni.so").asFile
+                library.parentFile.mkdirs()
+                val compiler = genieXAndroidNdk.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty()
+                    .flatMap { listOf(it.resolve("bin/clang++"), it.resolve("bin/clang++.exe")) }
+                    .firstOrNull(File::isFile) ?: error("Android NDK C++ compiler required for Ozaki2 HTP")
+                exec {
+                    commandLine(compiler.absolutePath, "--target=aarch64-linux-android34", "-shared", "-fPIC", "-std=c++17",
+                        "-O2", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-static-libstdc++", "-Wl,-z,max-page-size=16384",
+                        "-I${standardQairtSdk.get().resolve("include/QNN")}", source.asFile.absolutePath,
+                        "-llog", "-ldl", "-o", library.absolutePath)
+                }
+                ozaki2HtpContext.copyTo(assets.get().file("ozaki2/sm8750_htp_context.bin").asFile, overwrite = true)
+            }
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(stageOzaki2, StageOzaki2Htp::libraries)
+        variant.sources.assets?.addGeneratedSourceDirectory(stageOzaki2, StageOzaki2Htp::assets)
+    }
+
     val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
     val loader = variant.artifacts.getBuiltArtifactsLoader()
     val verifyRuntime = tasks.register("verify${capitalized}Qairt250Apk") {
@@ -1208,6 +1251,10 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchEx
                 exec {
                     commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
                         "--native", standardQairtNativeInputs.get(), "--apk", apk.outputFile)
+                }
+                if (ozaki2HtpContext != null) ZipFile(apk.outputFile).use { zip ->
+                    require(zip.getEntry("assets/ozaki2/sm8750_htp_context.bin")?.size == 45_056L &&
+                        zip.getEntry("lib/arm64-v8a/liblami_ozaki2_htp_jni.so") != null) { "Ozaki2 HTP files are missing from the APK" }
                 }
             }
         }

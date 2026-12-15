@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
@@ -1194,6 +1195,8 @@ fun Home(
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
     var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
+    var threePhaseYReview by remember(effectiveChatId) { mutableStateOf<ThreePhaseYReviewRequest?>(null) }
+    var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
@@ -6911,6 +6914,7 @@ fun Home(
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
                                             cancelAssistantCapture()
+                                            if (threePhaseYReview != null) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
@@ -11716,7 +11720,7 @@ fun Home(
                                         }
                                     }
                                     val latestWeatherDraft by rememberUpdatedState(userPrompt)
-                                    val resumeWeatherSend by rememberUpdatedState(sendComposer)
+                                    val latestSendComposer by rememberUpdatedState(sendComposer)
                                     LaunchedEffect(pendingLayaWeatherTurn, effectiveChatId, selectedInferenceTarget, hasComposerMedia) {
                                         val pending = pendingLayaWeatherTurn ?: return@LaunchedEffect
                                         if (pending.chatId != effectiveChatId || selectedInferenceTarget != InferenceTarget.LOCAL || hasComposerMedia) {
@@ -11727,7 +11731,7 @@ fun Home(
                                         pendingLayaWeatherTurn = null
                                         if (latestWeatherDraft == pending.draft) {
                                             layaWeatherDecision = decision
-                                            resumeWeatherSend(null)
+                                            latestSendComposer(null)
                                         }
                                     }
                                     LaunchedEffect(weatherQuestionToResume) {
@@ -11781,10 +11785,20 @@ fun Home(
                                             contentDescription = if (webSearchMode) "DuckDuckGo検索を解除" else "DuckDuckGoで検索",
                                             tint = if (webSearchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    val threePhaseYSolveRequested = remember(userPrompt, selectedImageUriStrings.size) {
+                                        isThreePhaseYSolveRequest(userPrompt, selectedImageUriStrings.size)
+                                    }
+                                    val canReviewThreePhaseY = threePhaseYSolveRequested && threePhaseYReview == null &&
+                                        !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
+                                        !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
+                                        !isComposerStopActive && !deviceMotion.active &&
+                                        !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
+                                        !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
                                         enabled = webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
+                                                canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
@@ -11799,7 +11813,18 @@ fun Home(
                                             isInferenceRunning = isInferenceRunningUi,
                                         ).enabled || (!hasComposerMedia &&
                                             remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog))))))),
-                                        onClick = { sendComposer(null) },
+                                        onClick = {
+                                            if (canReviewThreePhaseY) {
+                                                cancelAssistantCapture()
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                val question = userPrompt
+                                                val images = selectedImageUriStrings
+                                                threePhaseYReview = ThreePhaseYReviewRequest(question, images.singleOrNull()) {
+                                                    if (userPrompt == question && selectedImageUriStrings == images) latestSendComposer(null)
+                                                }
+                                            } else sendComposer(null)
+                                        },
                                         modifier = Modifier
                                             .testTag("chat-composer-send")
                                             .size(ComposerButtonSize)
@@ -14402,7 +14427,43 @@ fun Home(
     attachmentSheetContent()
 
     if (driveLiteVerificationOpen) {
-        DriveLiteVerificationDialog(onDismiss = { driveLiteVerificationOpen = false })
+        DriveLiteVerificationDialog(
+            onDismiss = { driveLiteVerificationOpen = false },
+            onThreePhaseY = {
+                driveLiteVerificationOpen = false
+                val question = userPrompt.takeIf { isThreePhaseYSolveRequest(it, selectedImageUriStrings.size) }.orEmpty()
+                threePhaseYReview = ThreePhaseYReviewRequest(question, selectedImageUriStrings.singleOrNull())
+            },
+            onThreePhaseYBatch = {
+                driveLiteVerificationOpen = false
+                threePhaseYBatchOpen = true
+            },
+        )
+    }
+    if (threePhaseYBatchOpen) ThreePhaseYBatchDialog(onDismiss = { threePhaseYBatchOpen = false })
+    threePhaseYReview?.let { review ->
+        ThreePhaseYReviewDialog(
+            request = review,
+            onDismiss = { threePhaseYReview = null },
+            onSave = effectiveChatId?.let { chatId ->
+                { image, solution ->
+                    saveThreePhaseYTurn(context, viewModel, chatId, review.prompt, image, solution)
+                    if (chatId == currentRemoteChatId && threePhaseYReview === review) {
+                        if (userPrompt == review.prompt) {
+                            prompt = ""
+                            userPrompt = ""
+                            placeholder = "Enter your prompt..."
+                            toggle = false
+                        }
+                        if (image != null && selectedImageUriStrings.singleOrNull() == image) {
+                            selectedImageUriStrings = emptyList()
+                            ChatCameraCapture.delete(context, Uri.parse(image))
+                        }
+                        threePhaseYReview = null
+                    }
+                }
+            },
+        )
     }
 
     if (groupPhotoOpen) {
