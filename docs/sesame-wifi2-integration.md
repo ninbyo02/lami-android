@@ -58,7 +58,7 @@ named 玄関:
 
 Conversation operations use a compact temporary native dialog. On success,
 already-satisfied state, cancellation, failure, or unknown readback, the dialog closes
-and the result is recorded in the originating chat. A non-modal result card keeps
+and the result is recorded as a reply card in the originating thread. The reply keeps
 **状態を再確認** available; this button issues only a fresh status GET. Unknown results
 never trigger automatic command resubmission. Observation timestamps distinguish an
 observed state from a current guarantee. The settings editor remains open for editing.

@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
 import io.github.ninbyo02.lami.sesame.SesameConversationResultCard
+import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
@@ -5956,11 +5957,15 @@ internal fun Home(
         modelKey = listOf(selectedInferenceTarget.name, activeRemoteProvider.storageValue, baseUrl,
             selectedModel.orEmpty(), composerLocalModelPath.orEmpty(), genieXRoute?.compute?.name.orEmpty()).joinToString("|"),
         createModel = { latestRemoteModelFactory() },
-        saveReply = { input, reply -> viewModel.insertCompletedTurn(input.chatId, input.text, reply).toInt() },
+        saveReply = { input, reply, metadata ->
+            viewModel.insertCompletedTurn(input.chatId, input.text, reply, replySourceSummary = metadata?.encode()).toInt()
+        },
         speakComposerReply = { resultChatId, messageId, speech ->
             runCatching { speakRemoteResult(resultChatId, messageId, speech) }
         },
-        speakLiveCardReply = { speech ->
+        presentLiveCardReply = { reply, speech ->
+            liveConversation.answer = reply
+            liveConversation.turnError = null
             runCatching { latestConversationAudio.tts?.speak(speech) }
         },
         beforeRequest = {
@@ -5971,20 +5976,12 @@ internal fun Home(
         voiceSpeaking = {
             latestConversationAudio.tts?.isSpeaking?.value == true
         },
-        saveFailure = {
-            coroutineScope.launch { snackbarHostState.showSnackbar("鍵の結果を履歴に保存できませんでした。画面の結果を確認してください。") }
+        saveFailure = { reply ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("鍵の結果を履歴に保存できませんでした。\n" + reply)
+            }
         },
     )
-    val sesameResultContent: @Composable () -> Unit = {
-        sesameChat.lastResult?.takeIf { it.chatId == effectiveChatId }?.let { card ->
-            SesameConversationResultCard(
-                result = card.result,
-                onRefresh = sesameChat::refreshResult,
-                onOpenSettings = sesameChat::openSettings,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-    }
     if (inlineRemoteState.lightingAutoCalibration && inlineRemoteState.active) LightingCalibrationDisplay()
     if (inlineRemoteState.card?.currentLocation == true && inlineRemoteState.active) CurrentLocationDisplay()
     val layaTrial = remember(remoteConversation, remoteHomeBindings?.layaTrial) {
@@ -6534,6 +6531,19 @@ internal fun Home(
         liveConversation.sessionId?.let { sessionId ->
             val liveTurn = liveConversation.turn
             val calendarRequest = liveCalendarReading.pending
+            val sesameResult = sesameChat.liveResult?.takeIf { it.reply == liveConversation.answer }
+            val chatId = effectiveChatId
+            val sesameResultContent: (@Composable () -> Unit)? = if (sesameResult != null && chatId != null) {
+                {
+                    SesameConversationResultCard(
+                        message = sesameResult.reply,
+                        metadata = sesameResult.metadata,
+                        onRefresh = { sesameChat.refreshResult(chatId, sesameResult.metadata) },
+                        onOpenSettings = { sesameChat.openSettings(chatId) },
+                        actionsEnabled = !sesameChat.busy && liveConversation.turn == null,
+                    )
+                }
+            } else null
             ChatLiveCameraDialog(
                 onDismiss = ::endLiveConversation,
                 onFramesSelected = {},
@@ -6550,10 +6560,11 @@ internal fun Home(
                         submitSesameLiveQuestion(sessionId, transcript, speech)
                     },
                     sesameResultContent = sesameResultContent,
-                    answer = liveConversation.answer ?: (if (liveTurn?.server == true) remoteStreamingResponseText else localStreamingResponseText)?.takeIf {
-                        liveTurn != null && liveTurn.conversationSessionId == sessionId &&
-                            liveTurn.chatId == effectiveChatId && !localStopRequested
-                    },
+                    answer = if (sesameResultContent != null) null else liveConversation.answer
+                        ?: (if (liveTurn?.server == true) remoteStreamingResponseText else localStreamingResponseText)?.takeIf {
+                            liveTurn != null && liveTurn.conversationSessionId == sessionId &&
+                                liveTurn.chatId == effectiveChatId && !localStopRequested
+                        },
                     speaking = conversationAudio.speaking,
                     turnError = liveConversation.turnError ?: liveCalendarReading.failure ?:
                         LIVE_CONVERSATION_CLEANUP_FAILED.takeIf { localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED },
@@ -6956,7 +6967,6 @@ internal fun Home(
                     }
                 }
         ) {
-            sesameResultContent()
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 Box {
                     BoxWithConstraints(
@@ -12884,6 +12894,9 @@ internal fun Home(
                                                     }
                                                 }
                                             }
+                                            val sesameCard = remember(message.localSourceSummary) {
+                                                message.sesameResultCardMetadata()
+                                            }
                                             val persistedMessageInferenceStats = message.toInferenceStats()
                                             val messageInferenceStats =
                                                 persistedMessageInferenceStats
@@ -12897,7 +12910,7 @@ internal fun Home(
                                                     shouldShowTransientAssistantRow &&
                                                     index == messagesForList.lastIndex
                                             val isStreamingMessageRow =
-                                                isInferenceRunningUi &&
+                                                sesameCard == null && isInferenceRunningUi &&
                                                     (
                                                         isPersistedStreamingAssistantRow ||
                                                             isProvisionalStreamingAssistantRow
@@ -12914,7 +12927,7 @@ internal fun Home(
                                                 } else assistantDisplayMessage,
                                                 isStreaming = isStreamingMessageRow,
                                                 lifecycleStatus = message.status,
-                                                verifyNumbers = assistantGenerationLimitLabel(message.finishReason) == null,
+                                                verifyNumbers = sesameCard == null && assistantGenerationLimitLabel(message.finishReason) == null,
                                                 verificationQuestion = messagesForList.getOrNull(index - 1)
                                                     ?.takeIf { it.isSendbyMe }
                                                     ?.message,
@@ -13008,6 +13021,18 @@ internal fun Home(
                                                         } else {
                                                             RemoteLiveInferenceIndicator(viewModel.remoteInferenceProgress, effectiveChatId)
                                                         }
+                                                    }
+                                                } else null,
+                                                messageContent = if (sesameCard != null) {
+                                                    {
+                                                        SesameConversationResultCard(
+                                                            message = message.message,
+                                                            metadata = sesameCard,
+                                                            onRefresh = { sesameChat.refreshResult(message.chatId, sesameCard) },
+                                                            onOpenSettings = { sesameChat.openSettings(message.chatId) },
+                                                            actionsEnabled = !isInferenceRunningUi && !inlineRemoteState.busy &&
+                                                                !isRemoteControlModelBusy && !sesameChat.busy,
+                                                        )
                                                     }
                                                 } else null,
                                             )

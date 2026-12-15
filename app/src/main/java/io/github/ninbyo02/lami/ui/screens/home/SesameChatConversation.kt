@@ -53,9 +53,14 @@ internal data class SesameChatDialogRequest(
     val ownedPending = AtomicReference<SesamePendingAction?>(null)
 }
 
-internal data class SesameChatResultCard(val chatId: Int, val result: SesameOperationResult)
+internal data class SesameLiveResultCard(val reply: String, val metadata: SesameResultCardMetadata)
 
-private class PendingSesameReply(val input: SesameChatInput, val reply: String, val speech: String) {
+private class PendingSesameReply(
+    val input: SesameChatInput,
+    val reply: String,
+    val speech: String,
+    val metadata: SesameResultCardMetadata?,
+) {
     var saved = false
     var messageId: Int? = null
 }
@@ -66,12 +71,12 @@ internal class SesameChatConversation(
     private val scope: CoroutineScope,
     private val lifecycle: Lifecycle,
     private val createModel: () -> RemoteControlChatModel,
-    private val saveReply: suspend (SesameChatInput, String) -> Int,
+    private val saveReply: suspend (SesameChatInput, String, SesameResultCardMetadata?) -> Int,
     private val speakComposerReply: (Int, Int?, String) -> Unit,
-    private val speakLiveCardReply: (String) -> Unit,
+    private val presentLiveCardReply: (String, String) -> Unit,
     private val beforeRequest: () -> Unit,
     private val voiceSpeaking: () -> Boolean,
-    private val saveFailure: () -> Unit,
+    private val saveFailure: (String) -> Unit,
 ) {
     var active by mutableStateOf<SesameChatDialogRequest?>(null)
         private set
@@ -79,7 +84,7 @@ internal class SesameChatConversation(
         private set
     var clarificationPending by mutableStateOf(false)
         private set
-    var lastResult by mutableStateOf<SesameChatResultCard?>(null)
+    var liveResult by mutableStateOf<SesameLiveResultCard?>(null)
         private set
     var registration by mutableStateOf<SesameRegistration?>(null)
         private set
@@ -114,7 +119,6 @@ internal class SesameChatConversation(
 
     fun updateOwner(chatId: Int?, sessionId: Long?, model: String) {
         if (currentChatId == chatId && currentSessionId == sessionId && currentModel == model) return
-        val changedChat = currentChatId != chatId
         // Invalidate delivery before cancelling old work; its result still belongs to the old chat.
         currentChatId = chatId
         currentSessionId = sessionId
@@ -126,7 +130,7 @@ internal class SesameChatConversation(
         discardPendingReply()
         speechJob?.cancel()
         speechHoldSession = null
-        if (changedChat) lastResult = null
+        liveResult = null
     }
 
     suspend fun readRegistration() {
@@ -162,6 +166,7 @@ internal class SesameChatConversation(
             !receipts.accept(SesameUserTurn(input.chatId, input.sessionId, input.turnId), input.text,
                 foreground(), input.voice)) return true
         val requestId = UUID.randomUUID().toString()
+        liveResult = null
         beforeRequest()
         input.onAccepted()
         if (!classify) {
@@ -251,8 +256,7 @@ internal class SesameChatConversation(
         if (!receipts.complete(request.id, result.operationId)) return
         active = null
         registration = result.registration ?: registration
-        lastResult = SesameChatResultCard(request.input.chatId, result)
-        deliver(request.input, result.formatChatMessage(), result.spokenMessage())
+        deliver(request.input, result.formatChatMessage(), result.spokenMessage(), result.cardMetadata())
     }
 
     fun closed(request: SesameChatDialogRequest) {
@@ -280,16 +284,21 @@ internal class SesameChatConversation(
         deliver(input, reply, reply)
     }
 
-    private fun deliver(input: SesameChatInput, reply: String, speech: String) {
+    private fun deliver(
+        input: SesameChatInput,
+        reply: String,
+        speech: String,
+        metadata: SesameResultCardMetadata? = null,
+    ) {
         // A system confirmation window can pause the Activity without leaving this conversation.
-        val pending = PendingSesameReply(input, reply, speech).takeIf {
+        val pending = PendingSesameReply(input, reply, speech, metadata).takeIf {
             sameConversation(input) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         }
         if (pending != null) pendingReply = pending else input.onDiscard()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // History belongs to the original chat even if the user has since left it.
             val messageId = try {
-                withContext(NonCancellable) { saveReply(input, reply) }
+                withContext(NonCancellable) { saveReply(input, reply, metadata) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -313,6 +322,7 @@ internal class SesameChatConversation(
         }
 
         val sessionId = input.sessionId
+        liveResult = pending.metadata?.takeIf { sessionId != null }?.let { SesameLiveResultCard(pending.reply, it) }
         if (input.voice || sessionId != null) receipts.noteSpeech(pending.speech)
         speechHoldSession = sessionId
         input.onReply(pending.reply, pending.speech)
@@ -327,7 +337,7 @@ internal class SesameChatConversation(
                 if (speechHoldSession == sessionId) speechHoldSession = null
             }
         }
-        if (pending.messageId == null) saveFailure()
+        if (pending.messageId == null) saveFailure(pending.reply)
     }
 
     private fun discardPendingReply() {
@@ -336,20 +346,18 @@ internal class SesameChatConversation(
         pending.input.onDiscard()
     }
 
-    fun refreshResult() {
-        val card = lastResult ?: return
-        val id = currentChatId ?: return
-        if (busy || !foreground() || card.chatId != id) return
+    fun refreshResult(chatId: Int, metadata: SesameResultCardMetadata) {
+        if (busy || !foreground() || currentChatId != chatId) return
         val registered = registration
-        if (registered == null || registered.revision != card.result.registration?.revision) {
-            openSettings()
+        if (registered == null || registered.revision != metadata.registrationRevision) {
+            openSettings(chatId)
             return
         }
         submitButton(SesameChatEntry(SesameChatRequest.STATUS, registered.name), registered.name + "の状態を再確認")
     }
 
-    fun openSettings() {
-        if (busy || !foreground()) return
+    fun openSettings(chatId: Int) {
+        if (busy || !foreground() || currentChatId != chatId) return
         submitButton(SesameChatEntry(SesameChatRequest.OPEN, null), "セサミの設定を開いて")
     }
 
@@ -357,10 +365,11 @@ internal class SesameChatConversation(
         val chatId = currentChatId ?: return
         val token = UUID.randomUUID().toString()
         val sessionId = currentSessionId
-        val input = SesameChatInput(chatId, sessionId, token, text, onReply = { _, spoken ->
-            if (sessionId != null) speakLiveCardReply(spoken)
+        val input = SesameChatInput(chatId, sessionId, token, text, onReply = { reply, spoken ->
+            if (sessionId != null) presentLiveCardReply(reply, spoken)
         })
         if (!receipts.accept(SesameUserTurn(chatId, currentSessionId, token), text, foreground(), false)) return
+        liveResult = null
         beforeRequest()
         active = SesameChatDialogRequest(token, input, entry, registration)
     }
@@ -405,12 +414,12 @@ internal fun rememberSesameChatConversation(
     sessionId: Long?,
     modelKey: String,
     createModel: () -> RemoteControlChatModel,
-    saveReply: suspend (SesameChatInput, String) -> Int,
+    saveReply: suspend (SesameChatInput, String, SesameResultCardMetadata?) -> Int,
     speakComposerReply: (Int, Int?, String) -> Unit,
-    speakLiveCardReply: (String) -> Unit,
+    presentLiveCardReply: (String, String) -> Unit,
     beforeRequest: () -> Unit,
     voiceSpeaking: () -> Boolean,
-    saveFailure: () -> Unit,
+    saveFailure: (String) -> Unit,
 ): SesameChatConversation {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -418,7 +427,7 @@ internal fun rememberSesameChatConversation(
     val latestModel by rememberUpdatedState(createModel)
     val latestSave by rememberUpdatedState(saveReply)
     val latestComposerSpeech by rememberUpdatedState(speakComposerReply)
-    val latestLiveCardSpeech by rememberUpdatedState(speakLiveCardReply)
+    val latestLiveCardReply by rememberUpdatedState(presentLiveCardReply)
     val latestBefore by rememberUpdatedState(beforeRequest)
     val latestSpeaking by rememberUpdatedState(voiceSpeaking)
     val latestFailure by rememberUpdatedState(saveFailure)
@@ -426,12 +435,12 @@ internal fun rememberSesameChatConversation(
         SesameChatConversation(
             context, scope, lifecycle,
             createModel = { latestModel() },
-            saveReply = { input, reply -> latestSave(input, reply) },
+            saveReply = { input, reply, metadata -> latestSave(input, reply, metadata) },
             speakComposerReply = { chat, message, speech -> latestComposerSpeech(chat, message, speech) },
-            speakLiveCardReply = { latestLiveCardSpeech(it) },
+            presentLiveCardReply = { reply, speech -> latestLiveCardReply(reply, speech) },
             beforeRequest = { latestBefore() },
             voiceSpeaking = { latestSpeaking() },
-            saveFailure = { latestFailure() },
+            saveFailure = { latestFailure(it) },
         )
     }
     SideEffect { handler.updateOwner(chatId, sessionId, modelKey) }

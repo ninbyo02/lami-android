@@ -106,10 +106,16 @@ class ChatRepository private constructor(
         messageDao.insertMessage(message)
     }
 
-    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null): Long {
+    suspend fun insertCompletedTurn(
+        chatId: Int,
+        prompt: String,
+        reply: String,
+        imageUri: String? = null,
+        replySourceSummary: String? = null,
+    ): Long {
         val insertedId = messageDao.insertCompletedTurn(
             Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
-            Message(chatId = chatId, message = reply, isSendbyMe = false),
+            Message(chatId = chatId, message = reply, isSendbyMe = false, localSourceSummary = replySourceSummary),
         )
         try {
             autoTitleFromHistory(chatId)

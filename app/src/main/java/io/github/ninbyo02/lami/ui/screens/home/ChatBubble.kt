@@ -725,6 +725,7 @@ fun PlainAssistantMessage(
     verifyNumbers: Boolean = false,
     verificationQuestion: String? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
+    messageContent: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -778,13 +779,17 @@ fun PlainAssistantMessage(
             .padding(contentPadding)
             .testTag("assistantPlainMessage")
     ) {
-        MessageSegments(
-            segments = segments,
-            enableTextSelection = shouldEnableAssistantTextSelection,
-            isStreaming = isStreaming,
-            formulaChecks = formulaChecks,
-            verifyStreamingMath = canVerifyNumbers && isStreaming,
-        )
+        if (messageContent != null) {
+            messageContent()
+        } else {
+            MessageSegments(
+                segments = segments,
+                enableTextSelection = shouldEnableAssistantTextSelection,
+                isStreaming = isStreaming,
+                formulaChecks = formulaChecks,
+                verifyStreamingMath = canVerifyNumbers && isStreaming,
+            )
+        }
         val unstableTail = streamingSplit.unstable
         if (unstableTail.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))

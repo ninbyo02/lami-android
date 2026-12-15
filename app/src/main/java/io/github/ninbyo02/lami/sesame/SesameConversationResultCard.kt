@@ -15,15 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
-/** A non-modal result: keeping it visible never prevents the next conversation turn. */
 @Composable
 internal fun SesameConversationResultCard(
-    result: SesameOperationResult,
+    message: String,
+    metadata: SesameResultCardMetadata,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    actionsEnabled: Boolean = true,
 ) {
-    val outcome = result.displayOutcome
+    val outcome = metadata.outcome
     val needsAttention = outcome == SesameOperationOutcome.UNKNOWN ||
         outcome == SesameOperationOutcome.FAILED
     Card(
@@ -48,18 +49,20 @@ internal fun SesameConversationResultCard(
                 style = MaterialTheme.typography.labelLarge,
             )
             Text(
-                result.formatChatMessage(),
-                style = MaterialTheme.typography.bodySmall,
+                message,
+                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("sesame-conversation-result-message"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
                     onClick = onRefresh,
+                    enabled = actionsEnabled,
                     modifier = Modifier.testTag("sesame-conversation-refresh"),
                 ) { Text("状態を再確認") }
-                if (needsAttention || result.registration == null) {
+                if (needsAttention || metadata.registrationRevision == null) {
                     TextButton(
                         onClick = onOpenSettings,
+                        enabled = actionsEnabled,
                         modifier = Modifier.testTag("sesame-conversation-settings"),
                     ) { Text("設定を確認") }
                 }

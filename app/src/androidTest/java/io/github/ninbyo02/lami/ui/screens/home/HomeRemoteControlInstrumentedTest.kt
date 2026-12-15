@@ -79,6 +79,8 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
+import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettingsStore
@@ -231,6 +233,37 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle()
         compose.onNodeWithTag(SEND).assertIsEnabled()
         assertTrue(visitedRoutes.all { it == Routes.CHAT_ROOT })
+    }
+
+    @Test
+    fun sesameReplyCardStaysInTheMessageListAfterAnotherTurnAndReopening() {
+        val receipt = SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration")
+        val reply = "「玄関」の解錠状態を確認しました。"
+        fixture.appendCompletedTurn("玄関を開けて", reply, receipt)
+        show()
+
+        val card = hasTestTag("sesame-conversation-result")
+        val inThread = card and hasAnyAncestor(hasTestTag(LIST))
+        fun assertCardInThread() {
+            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+            compose.onNode(inThread).assertIsDisplayed()
+            compose.onNode(hasTestTag("sesame-conversation-refresh") and hasAnyAncestor(inThread))
+                .assertIsDisplayed()
+            compose.onAllNodes(card).assertCountEquals(1)
+            compose.onAllNodesWithText(reply).assertCountEquals(1)
+        }
+        assertCardInThread()
+
+        val laterReply = "こんにちは。次の話題です。"
+        fixture.appendCompletedTurn("こんにちは", laterReply)
+        compose.waitUntil(5_000) { compose.onNodeWithText(laterReply).fetchSemanticsNodesOrEmpty() }
+        assertCardInThread()
+
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { visible.value = true }
+        compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
+        assertCardInThread()
     }
 
     @After fun cleanUp() {
@@ -2661,6 +2694,9 @@ class HomeRemoteControlInstrumentedTest {
             chats.chatDao().updateChatTitle(id, title, TitleSource.AUTO, TitleSource.TEMP)
         }
         fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
+        fun appendCompletedTurn(prompt: String, reply: String, card: SesameResultCardMetadata? = null) = runBlocking {
+            viewModel.insertCompletedTurn(chatId, prompt, reply, replySourceSummary = card?.encode())
+        }
         fun cards() = messages().filter { it.isRemoteControlCard() }
         fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }
         fun useProductionNormalNpu(model: File) {
