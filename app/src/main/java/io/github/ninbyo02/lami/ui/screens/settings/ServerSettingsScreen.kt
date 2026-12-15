@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -56,10 +57,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
+import io.github.ninbyo02.lami.api.ssh.parseSshPairing
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.ServerHost
+import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
+import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import io.github.ninbyo02.lami.viewmodels.ReleasableModel
@@ -83,7 +91,9 @@ private data class DeleteTarget(val name: String, val action: suspend () -> Unit
 @Composable
 internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteRequest: () -> Boolean) {
     val context = LocalContext.current
-    val profiles = remember(context) { ServerProfiles(AppDatabase.getDatabase(context)) }
+    val database = remember(context) { AppDatabase.getDatabase(context) }
+    val profiles = remember(database) { ServerProfiles(database) }
+    val activeUrl by remember(database) { BaseUrlRepository(database.baseUrlDao()).activeBaseUrl }.collectAsState()
     val preferences = remember(context) { SettingsPreferences(context) }
     val groups by profiles.groups.collectAsState(initial = emptyList())
     val activeProfile by remember(preferences) { preferences.remoteConnectionProfileFlow }.collectAsState(initial = null)
@@ -92,6 +102,7 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
     var addingPc by remember { mutableStateOf(false) }
     var hostEditor by remember { mutableStateOf<ServerHost?>(null) }
     var endpointEditor by remember { mutableStateOf<ServiceEditorTarget?>(null) }
+    var pendingSelection by remember { mutableStateOf<BaseUrl?>(null) }
     var releaseTarget by remember { mutableStateOf<ServiceEditorTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
     var scanningSetup by remember { mutableStateOf(false) }
@@ -133,7 +144,12 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                     }
                 }
                 if (groups.isEmpty()) item { Text("PCを追加して、利用するサービスを選択してください。") }
-                if (groups.any { group -> group.connections.any { it.isActive } }) {
+                if (groups.isNotEmpty() && activeUrl.isBlank()) {
+                    item {
+                        Text(RetrofitClient.getLastInitializationState()?.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE)
+                    }
+                }
+                if (activeUrl.isNotBlank()) {
                     item {
                         CodexExecutionControl(
                             settings = activeProfile?.codex ?: CodexExecutionSettings(),
@@ -145,12 +161,18 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                 }
                 if (notice.isNotBlank()) item { Text(notice) }
                 items(groups, key = { it.host.id }) { group ->
+                    val viaSsh = isSshServerHost(group.host.address)
+                    val addressLabel by produceState(if (viaSsh) "SSH" else group.host.address, group.host.address) {
+                        if (viaSsh) value = withContext(Dispatchers.IO) {
+                            runCatching { SshTunnels.addressLabel(group.host.address) }.getOrNull() ?: "SSH"
+                        }
+                    }
                     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(group.host.name, style = MaterialTheme.typography.titleMedium)
-                                    if (group.host.name != group.host.address) Text(group.host.address)
+                                    if (group.host.name != addressLabel) Text(addressLabel)
                                 }
                                 TextButton(enabled = !busy, onClick = { notice = ""; hostEditor = group.host }) { Text("PCの編集") }
                             }
@@ -158,6 +180,8 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                 serverServiceChoices.indexOf(RemoteProvider.fromStorage(it.provider))
                             }.thenBy { it.id }).forEach { endpoint ->
                                 val provider = RemoteProvider.fromStorage(endpoint.provider)
+                                val endpointUrl = normalizeServerBaseUrl(endpoint.url)
+                                val selected = endpoint.isActive && endpointUrl?.trimEnd('/') == activeUrl
                                 ListItem(
                                     modifier = Modifier.clickable(enabled = !busy) {
                                         notice = ""
@@ -167,9 +191,9 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                     supportingContent = { Text(endpoint.url, style = MaterialTheme.typography.bodySmall) },
                                     leadingContent = {
                                         RadioButton(
-                                            selected = endpoint.isActive,
-                                            enabled = !busy,
-                                            onClick = { operate { profiles.selectEndpoint(endpoint.id) } },
+                                            selected = selected,
+                                            enabled = !busy && endpointUrl != null && !selected,
+                                            onClick = { notice = ""; pendingSelection = endpoint },
                                         )
                                     },
                                     trailingContent = {
@@ -201,13 +225,32 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
         }
     }
 
+    pendingSelection?.let { endpoint ->
+        AlertDialog(
+            onDismissRequest = { pendingSelection = null },
+            title = { Text("送信先を確認") },
+            text = { Text("使用する推論サービス\n${normalizeServerBaseUrl(endpoint.url) ?: endpoint.url}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSelection = null
+                    operate { profiles.selectEndpoint(endpoint) }
+                }) { Text("この接続先を使う") }
+            },
+            dismissButton = { TextButton(onClick = { pendingSelection = null }) { Text("キャンセル") } },
+        )
+    }
+
     if (scanningSetup) {
         ServerSetupScannerDialog(
             onRead = { text ->
-                val registration = parseServerSetupQr(text)
                 scanningSetup = false
-                if (registration == null) notice = "LAMIのPC登録用QRを読み取ってください。"
-                else setupRegistration = registration
+                val ssh = parseSshPairing(text)
+                if (ssh != null) {
+                    operate { setupRegistration = registerSshSetup(ssh) }
+                } else {
+                    setupRegistration = parseServerSetupQr(text)
+                    if (setupRegistration == null) notice = "LAMIのPC登録用QRを確認してください。"
+                }
             },
             onDismiss = { scanningSetup = false },
         )
@@ -245,9 +288,9 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
         HostEditor(
             host = saved, notice = notice, busy = busy,
             onDismiss = { addingPc = false; hostEditor = null },
-            onSave = { name, address, presets, mode, codexUrl, codexKey ->
+            onSave = { name, address, presets, scheme, mode, codexUrl, codexKey ->
                 operate {
-                    if (saved == null) profiles.addHost(name, address, presets)
+                    if (saved == null) profiles.addHost(name, address, presets, scheme)
                     else {
                         profiles.saveHost(saved.copy(
                             name = name, address = address, unloadMode = mode.storageValue,
@@ -261,7 +304,9 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
             },
             onCheckCodex = { url, key ->
                 operate {
-                    notice = if (validateUrlFormat(url).isValid && validateCodexPcConnection(StrataConnectionSettings(url, key))) {
+                    val error = validateUrlFormat(url, authenticated = key.isNotBlank()).errorMessage
+                    notice = if (error != null) error
+                    else if (validateCodexPcConnection(StrataConnectionSettings(url, key))) {
                         "Codexブリッジに接続できました"
                     } else {
                         "Codexブリッジの起動状態、URL、PC接続キーを確認してください"
@@ -325,29 +370,33 @@ private fun HostEditor(
     notice: String,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, Set<RemoteProvider>, LemonadeAutoUnloadMode, String, String) -> Unit,
+    onSave: (String, String, Set<RemoteProvider>, String, LemonadeAutoUnloadMode, String, String) -> Unit,
     onCheckCodex: (String, String) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     var name by remember(host) { mutableStateOf(host?.name.orEmpty()) }
     var address by remember(host) { mutableStateOf(host?.address.orEmpty()) }
     var presets by remember(host) { mutableStateOf(emptySet<RemoteProvider>()) }
+    var scheme by remember(host) { mutableStateOf("https") }
     var mode by remember(host) { mutableStateOf(LemonadeAutoUnloadMode.fromStorage(host?.unloadMode)) }
     var codexUrl by remember(host) { mutableStateOf(host?.codexUrl.orEmpty()) }
     var codexKey by remember(host) { mutableStateOf(host?.codexKey.orEmpty()) }
     val defaultCodexUrl = runCatching { defaultCodexBridgeUrl(address) }.getOrDefault("")
     val bridgeUrl = codexUrl.trim().ifBlank { defaultCodexUrl.takeIf { codexKey.isNotBlank() }.orEmpty() }
+    val bridgeError = bridgeUrl.takeIf(String::isNotBlank)
+        ?.let { validateUrlFormat(it, authenticated = codexKey.isNotBlank()).errorMessage }
     ServerEditorLayout(
         title = if (host == null) "PCを追加" else "PCの編集",
         busy = busy,
-        canSave = address.isNotBlank(),
+        canSave = address.isNotBlank() && bridgeError == null,
         onDismiss = onDismiss,
-        onSave = { onSave(name, address, presets, mode, bridgeUrl, codexKey) },
+        onSave = { onSave(name, address, presets, scheme, mode, bridgeUrl, codexKey) },
     ) {
         ServerTextField(name, { name = it }, "PCの名前（任意）")
         ServerTextField(address, { address = it }, "IPアドレスまたはホスト名")
         if (host == null) {
             Text("追加するサービス", style = MaterialTheme.typography.titleSmall)
+            ServerChoice(scheme, listOf("https", "http"), ::serverSchemeLabel) { scheme = it }
             ServerPresetGrid(serverInferencePresets, presets, multiple = true) { preset ->
                 presets = if (preset in presets) presets - preset else presets + preset
             }
@@ -360,8 +409,9 @@ private fun HostEditor(
                 style = MaterialTheme.typography.bodySmall)
             ServerTextField(codexUrl, { codexUrl = it }, "CodexブリッジURL", placeholder = defaultCodexUrl)
             ServerTextField(codexKey, { codexKey = it }, "PC接続キー", secret = true)
+            bridgeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(enabled = !busy && bridgeUrl.isNotBlank() && codexKey.isNotBlank(),
+                TextButton(enabled = !busy && bridgeError == null && bridgeUrl.isNotBlank() && codexKey.isNotBlank(),
                     onClick = { onCheckCodex(bridgeUrl, codexKey.trim()) }) { Text("Codexの接続を確認") }
                 onDelete?.let { TextButton(onClick = it, enabled = !busy) { Text("PCの登録を削除") } }
             }
@@ -384,27 +434,31 @@ private fun ServiceEditor(
     val saved = target.endpoint
     val originalProvider = RemoteProvider.fromStorage(saved?.provider)
     val address = saved?.let {
-        val effective = if (originalProvider.usesOpenAiCompatibleApi() && !it.exactApiPath) {
-            originalProvider.toOpenAiCompatibleConfig(it.url).baseUrl
-        } else it.url
-        parseConnectionUrl(effective)
+        val storedUrl = parseConnectionUrl(it.url) ?: return@let null
+        if (originalProvider.usesOpenAiCompatibleApi() && !it.exactApiPath) {
+            parseConnectionUrl(originalProvider.toOpenAiCompatibleConfig(storedUrl.toString()).baseUrl)
+        } else storedUrl
     }
     var provider by remember(target) { mutableStateOf(originalProvider) }
     var name by remember(target) { mutableStateOf(saved?.label.orEmpty()) }
-    var scheme by remember(target) { mutableStateOf(address?.scheme ?: defaultServerScheme(target.host.address)) }
+    var scheme by remember(target) { mutableStateOf(address?.scheme ?: "https") }
     var port by remember(target) { mutableStateOf(address?.port?.toString() ?: provider.defaultPort?.toString().orEmpty()) }
     var path by remember(target) { mutableStateOf(address?.encodedPath?.trimEnd('/')?.ifEmpty { "/" } ?: provider.defaultApiPath) }
     var key by remember(target) { mutableStateOf(saved?.apiKey.orEmpty()) }
     var mode by remember(target) { mutableStateOf(saved?.unloadMode?.let(LemonadeAutoUnloadMode::fromStorage)) }
-    val preview = runCatching { serverServiceUrl(target.host.address, scheme, port, path) }.getOrNull()
+    val preview = runCatching { serverServiceUrl(target.host.address, scheme, port, path) }
+    val url = preview.getOrNull()
+    val connectionError = if (url == null) preview.exceptionOrNull()?.message else
+        validateUrlFormat(url, authenticated = key.isNotBlank()).errorMessage
+    val canConnect = url != null && connectionError == null
     ServerEditorLayout(
         title = if (saved == null) "サービスを追加" else "サービスの詳細",
         busy = busy,
-        canSave = preview != null,
+        canSave = canConnect,
         onDismiss = onDismiss,
         onSave = {
             onSave((saved ?: BaseUrl(url = "")).copy(
-                hostId = target.host.id, provider = provider.storageValue, url = requireNotNull(preview),
+                hostId = target.host.id, provider = provider.storageValue, url = requireNotNull(url),
                 label = name, apiKey = key, exactApiPath = true,
                 unloadMode = mode?.storageValue?.takeIf { provider.supportsAutoRelease() },
             ))
@@ -423,7 +477,7 @@ private fun ServiceEditor(
             val inlinePath = maxWidth >= 320.dp * LocalDensity.current.fontScale
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ServerChoice(scheme, listOf("http", "https"), String::uppercase) { scheme = it }
+                    ServerChoice(scheme, listOf("https", "http"), ::serverSchemeLabel) { scheme = it }
                     ServerTextField(port, { port = it }, "ポート", modifier = Modifier.weight(1f), numeric = true,
                         placeholder = provider.defaultPort?.toString().orEmpty())
                     if (inlinePath) ServerTextField(path, { path = it }, "APIパス", modifier = Modifier.weight(1.6f))
@@ -432,7 +486,8 @@ private fun ServiceEditor(
             }
         }
         ServerTextField(key, { key = it }, "接続キー（任意）", secret = true)
-        Text(preview ?: "ポートまたはAPIパスを確認してください", style = MaterialTheme.typography.bodySmall)
+        url?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        connectionError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (provider.supportsAutoRelease()) {
             val configured = LemonadeAutoUnloadMode.fromStorage(target.host.unloadMode)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -450,7 +505,7 @@ private fun ServiceEditor(
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(enabled = !busy && preview != null, onClick = { onCheck(provider, requireNotNull(preview), key.trim()) }) {
+            TextButton(enabled = !busy && canConnect, onClick = { onCheck(provider, requireNotNull(url), key.trim()) }) {
                 Text("接続を確認")
             }
             TextButton(enabled = !busy, onClick = { port = provider.defaultPort?.toString().orEmpty(); path = provider.defaultApiPath }) {
@@ -655,6 +710,8 @@ private fun ModelReleaseDialog(target: ServiceEditorTarget, hasActiveRemoteReque
 
 private fun unloadModeLabel(mode: LemonadeAutoUnloadMode): String =
     if (mode == LemonadeAutoUnloadMode.OFF) "サーバーの設定に従う" else mode.displayName
+
+private fun serverSchemeLabel(scheme: String): String = if (scheme == "http") "HTTP（ローカル）" else "HTTPS"
 
 @Composable
 private fun <T> ServerChoice(value: T, choices: List<T>, label: (T) -> String, onChange: (T) -> Unit) {

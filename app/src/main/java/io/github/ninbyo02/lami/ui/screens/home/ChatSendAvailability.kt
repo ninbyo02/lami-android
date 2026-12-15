@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
@@ -65,7 +66,7 @@ internal fun resolveEmptyChatUiState(
         InferenceTarget.SERVER -> when {
             !validateUrlFormat(serverUrl.orEmpty()).isValid -> EmptyChatUiState(
                 title = "接続先の設定が必要です",
-                supportingText = "使用するAIサーバーを設定してください",
+                supportingText = SERVER_SELECTION_REQUIRED_MESSAGE,
                 action = EmptyChatAction.SET_UP_SERVER,
                 useOfflineLoop = true,
             )
@@ -161,7 +162,7 @@ internal fun chatSendBlockedSnackbarMessage(reason: ChatSendBlockedReason?): Str
     ChatSendBlockedReason.LOCAL_MODEL_MISSING -> "ローカルモデルを選択してください"
     ChatSendBlockedReason.LOCAL_HISTORY_LOADING -> "会話の読み込みが終わるまでお待ちください"
     ChatSendBlockedReason.LOCAL_IMAGE_CLEANUP_PENDING -> "画像推論の終了処理が完了するまでお待ちください"
-    ChatSendBlockedReason.SERVER_MISSING -> "サーバーを追加してください"
+    ChatSendBlockedReason.SERVER_MISSING -> SERVER_SELECTION_REQUIRED_MESSAGE
     ChatSendBlockedReason.SERVER_URL_INVALID -> "サーバーURLを設定してください"
     ChatSendBlockedReason.SERVER_MODEL_MISSING -> "モデルを選択してください"
     ChatSendBlockedReason.EMPTY_INPUT,

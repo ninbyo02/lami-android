@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.db.dao.BaseUrlDao
 import io.github.ninbyo02.lami.db.dao.ModelPreferenceDao
 import io.github.ninbyo02.lami.db.dao.ServerProfileDao
@@ -88,7 +89,10 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "app_database"
                 ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .build().also { INSTANCE = it }
+                    .build().also {
+                        SshTunnels.initialize(context)
+                        INSTANCE = it
+                    }
             }
         }
     }

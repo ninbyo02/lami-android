@@ -41,7 +41,7 @@ class RemoteToolSupportTest {
                 }
                 val native = endpoint == "/api/chat"
                 assertEquals("POST $endpoint HTTP/1.1", request.line)
-                assertEquals("Bearer lemonade".takeIf { provider == RemoteProvider.LEMONADE }, request.headers["authorization"])
+                assertNull(request.headers["authorization"])
                 assertEquals("test-model", request.body.getString("model"))
                 assertFalse(request.body.getBoolean("stream"))
                 assertFalse(request.body.has("server_tools"))
@@ -188,7 +188,7 @@ class RemoteToolSupportTest {
     fun `endpoint rejects embedded credentials and resolves an Ollama API prefix`() {
         assertNull(remoteToolProbeUrl(RemoteProvider.LEMONADE, "http://user:pass@example.test:13305"))
         assertNull(remoteToolProbeUrl(RemoteProvider.LEMONADE, "http://example.test:13305?token=unused"))
-        assertEquals("http://example.test:11434/subpath/api/chat", remoteToolProbeUrl(
+        assertEquals("https://example.test:11434/subpath/api/chat", remoteToolProbeUrl(
             RemoteProvider.OLLAMA, "example.test:11434/subpath/api/",
         ).toString())
         assertEquals("http://localhost:13511/api/chat", remoteToolProbeUrl(

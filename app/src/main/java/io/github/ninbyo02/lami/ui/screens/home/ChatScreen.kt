@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
+
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
@@ -5588,8 +5590,11 @@ fun Home(
                             RemoteControlPlannerFailureCategory.BACKEND_UNAVAILABLE, "SERVER", "server_model_unavailable",
                         )
                         val active = server ?: run {
-                            val profile = settingsPreferences.remoteProfileFor(requestBaseUrl, activeRemoteProvider)
-                            RemoteControlChatHttpModel(requestBaseUrl, profile.provider, modelName, strata = profile.connection)
+                            val approved = RetrofitClient.approvedBaseUrl(requestBaseUrl) ?: throw RemoteControlPlannerException(
+                                RemoteControlPlannerFailureCategory.BACKEND_UNAVAILABLE, "SERVER", "server_selection_required",
+                            )
+                            val profile = settingsPreferences.remoteProfileFor(approved, activeRemoteProvider)
+                            RemoteControlChatHttpModel(approved, profile.provider, modelName, strata = profile.connection)
                                 .also { server = it }
                         }
                         active.generate(plan)
@@ -7308,11 +7313,14 @@ fun Home(
                                                 InferenceTarget.SERVER -> {
                                                     val currentChatId = effectiveChatId
                                                     if (currentChatId != null) {
+                                                        val requestBaseUrl = baseUrl
+                                                        val requestModel = selectedModel
                                                         val requestDraft = voiceQuestion?.transcript ?: userPrompt
                                                         val requestAttachmentUris = if (voiceQuestion == null) selectedImageUris else emptyList()
                                                         val requestAudioUri = if (voiceQuestion == null) selectedAudioUriString?.let(Uri::parse) else null
                                                         val requestAudioName = selectedAudioName
                                                         val requestVideo = if (voiceQuestion == null) remoteVideo.draft else null
+                                                        val includeRequestVideoAudio = remoteVideo.includesRemoteVideoAudio
                                                         val requestPrompt = if (requestVideo != null) {
                                                             effectiveRemoteVideoPrompt(requestDraft)
                                                         } else NpuImageInputPolicy.effectivePrompt(
@@ -7357,15 +7365,16 @@ fun Home(
                                                                     conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId" +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
                                                                     replyContext = preparedWebSearch,
-                                                                    model = selectedModel,
+                                                                    model = requestModel,
                                                                     attachmentUris = liveAttachments,
                                                                     context = context.applicationContext,
                                                                     audioUri = requestAudioUri,
                                                                     videoAttachmentUri = requestVideo?.uri,
-                                                                    includeVideoAudio = remoteVideo.includesRemoteVideoAudio,
+                                                                    includeVideoAudio = includeRequestVideoAudio,
                                                                     includeHistory = voiceQuestion == null,
                                                                     systemInstructions = if (voiceQuestion != null) LIVE_CONVERSATION_INSTRUCTIONS else null,
                                                                     isLiveConversation = voiceQuestion?.conversationSessionId != null || liveConversation.sessionId != null,
+                                                                    expectedBaseUrl = requestBaseUrl,
                                                                     onRequestPrepared = { savedAttachmentUriStrings ->
                                                                         viewModel.insertMessage(
                                                                             Message(

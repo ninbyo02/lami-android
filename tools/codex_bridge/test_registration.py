@@ -10,7 +10,10 @@ import unittest
 from unittest.mock import patch
 
 import install
-from registration import discover_sources, registration_payload
+from registration import (
+    DetectedService, discover_sources, read_backend_json, registration_bridge_url, registration_payload,
+    registration_services,
+)
 from sources import resolve_source
 
 
@@ -76,14 +79,37 @@ class RegistrationTest(unittest.TestCase):
                   patch("install.os.umask"),
                   patch("install.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as systemctl,
                   patch("registration.probe_models", side_effect=lambda url, _provider, _key: ":11434" in url),
-                  patch.object(sys, "argv", ["install.py"]), contextlib.redirect_stdout(io.StringIO()) as printed):
+                  patch.object(sys, "argv", ["install.py", "--bridge-url", f"https://{host}:443/v1"]),
+                  contextlib.redirect_stdout(io.StringIO()) as printed):
                 install.main()
-            self.assertIn(f"http://{host}:18681/v1", printed.getvalue())
+            self.assertIn(f"http://{host}:18681", printed.getvalue())
+            self.assertEqual(f"https://{host}:443/v1", json.loads((config_dir / "config.json").read_text())["registration_bridge_url"])
             self.assertNotIn(token, printed.getvalue())
             qr = config_dir / "setup-qr.png"
             self.assertTrue(qr.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertEqual(0o600, stat.S_IMODE(qr.stat().st_mode))
             systemctl.assert_any_call(["systemctl", "--user", "restart", "lami-codex-bridge.service"], check=True)
+
+    def test_registration_uses_matching_tls_aliases_and_skips_plaintext_credentials(self):
+        bridge_url = registration_bridge_url("https://pc.example/v1/")
+        local = [
+            DetectedService("strata", "http://127.0.0.1:8080/v1", "fixture-key", True),
+            DetectedService("lemonade", "http://127.0.0.1:13305/api/v1", "", True),
+        ]
+        sources = {
+            "strata": {"client_base_urls": ["http://pc.example:8080/v1", "https://pc.example:8443/v1"]},
+            "lemonade": {"client_base_urls": ["http://pc.example:13305/api/v1", "https://other.example/api/v1"]},
+        }
+        selected = registration_services(bridge_url, local, sources)
+        self.assertEqual([("strata", "https://pc.example:8443/v1")], [(item.provider, item.url) for item in selected])
+        self.assertEqual("https://pc.example/v1", bridge_url)
+        with self.assertRaises(ValueError):
+            registration_bridge_url("http://pc.example/v1")
+
+    def test_discovery_does_not_send_keys_to_plain_http_outside_loopback(self):
+        with patch("registration.http.client.HTTPConnection") as connection:
+            self.assertIsNone(read_backend_json("http://pc.local:8080/v1", "/v1/models", "fixture-key"))
+        connection.assert_not_called()
 
 
 if __name__ == "__main__":

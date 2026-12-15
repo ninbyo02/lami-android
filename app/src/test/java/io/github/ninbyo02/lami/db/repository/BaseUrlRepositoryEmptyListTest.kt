@@ -15,7 +15,7 @@ class BaseUrlRepositoryEmptyListTest {
         repository.refreshActiveBaseUrl()
 
         assertEquals("", repository.activeBaseUrl.value)
-        assertNull(repository.getActiveOrFirst())
+        assertNull(repository.getAll().selectedServerBaseUrl())
     }
 
     @Test
@@ -40,6 +40,17 @@ class BaseUrlRepositoryEmptyListTest {
 
         assertEquals(listOf(saved.copy(id = 1)), repository.getAll())
         assertEquals("http://server.local:11434", repository.activeBaseUrl.value)
+    }
+
+    @Test
+    fun `replacing saved servers without a selection leaves them inactive`() = runTest {
+        val saved = BaseUrl(id = 1, url = "http://server.local:11434/")
+        val repository = BaseUrlRepository(FakeBaseUrlDao(emptyList()))
+
+        repository.replaceAll(listOf(saved))
+
+        assertEquals(listOf(saved), repository.getAll())
+        assertEquals("", repository.activeBaseUrl.value)
     }
 }
 

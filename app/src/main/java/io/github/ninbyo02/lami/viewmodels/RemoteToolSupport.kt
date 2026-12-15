@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.api.ServerHttpClient
+
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -35,25 +37,18 @@ internal data class RemoteToolProbeResult(
 private const val PROBE_FUNCTION = "lami_probe_lookup"
 private const val MAX_RESPONSE_BYTES = 64 * 1024L
 private val jsonMediaType = "application/json".toMediaType()
-private val toolProbeClient = OkHttpClient.Builder()
+private val toolProbeClient = ServerHttpClient(OkHttpClient.Builder()
     .callTimeout(120, TimeUnit.SECONDS)
     .readTimeout(120, TimeUnit.SECONDS)
-    .followRedirects(false)
-    .followSslRedirects(false)
     // This probe only exchanges synthetic data. Recover stale pooled connections
     // without restarting the validated tool-call round trip.
     .retryOnConnectionFailure(true)
-    .build()
+    .build())
 
 internal fun remoteToolProbeUrl(
     provider: RemoteProvider, baseUrl: String, connection: StrataConnectionSettings = StrataConnectionSettings(),
 ): HttpUrl? {
-    val input = baseUrl.trim().trimEnd('/')
-    if (input.isEmpty()) return null
-    val origin = (if ("://" in input) input else "http://$input").toHttpUrlOrNull() ?: return null
-    if (origin.username.isNotEmpty() || origin.password.isNotEmpty() || origin.query != null || origin.fragment != null) {
-        return null
-    }
+    val origin = parseConnectionUrl(baseUrl) ?: return null
     return if (!provider.usesOpenAiCompatibleApi()) {
         val path = origin.encodedPath.trimEnd('/')
         val apiPath = if (path.endsWith("/api")) "$path/chat" else "$path/api/chat"

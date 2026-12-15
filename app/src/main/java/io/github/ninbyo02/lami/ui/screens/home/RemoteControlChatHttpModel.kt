@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.api.ServerHttpClient
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import java.io.IOException
@@ -26,11 +27,7 @@ internal class RemoteControlChatHttpModel(
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build(),
     private val strata: StrataConnectionSettings = StrataConnectionSettings(),
 ) : RemoteControlChatModel {
-    private val client = if (provider.usesConnectionApiKey() || strata.apiKeyFor(baseUrl) != null) {
-        client.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    } else {
-        client
-    }
+    private val client = ServerHttpClient(client)
 
     override suspend fun generate(prompt: String): String = suspendCancellableCoroutine { continuation ->
         if (modelName.isBlank()) { continuation.resumeWithException(IOException("モデルを選択してください。")); return@suspendCancellableCoroutine }

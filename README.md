@@ -103,6 +103,10 @@ Import the Light5 base bundle and optional GPU/NPU data from **Settings → 音�
 
 LAMI can use Codex CLI on a Linux PC to edit files and run commands with a local model. The PC setup detects running inference servers such as Lemonade, Ollama, Strata, and YASAKANI. Scan its QR code in LAMI, then select and verify the backends you want to register together. [LAMI Codex setup guide (Japanese)](tools/codex_bridge/README.md#はじめてのセットアップ)
 
+### SSH on the same LAN
+
+HTTPS is the default. For an SSH connection at home, start the PC gateway with `serve --pair` and scan the displayed QR in **設定 → サーバー設定 → QRでPCを追加** (Settings → Server settings → Add PC by QR). Choose the services to register together. The same SSH connection carries traffic for the Codex bridge and the registered inference services. [PC setup and Android reconnection checks](tools/codex_bridge/README.md#同じ-lan-の-pc-を-ssh-で登録する)
+
 ## Current Focus
 
 - LiteRT local inference experiments
@@ -210,7 +214,7 @@ The current chat microphone uses Android's on-device Japanese recognizer. Androi
 
 - Android 14 or later (`minSdk 34`)
 - Compiled and targeted against Android 16 (`compileSdk 36`, `targetSdk 36`)
-- Public server endpoints must use HTTPS. Plain HTTP is accepted only for explicitly configured loopback, private LAN, link-local, or Tailscale-range endpoints.
+- Model servers and the Codex bridge default to HTTPS when the URL omits a scheme. HTTP with a connection key is limited to on-device loopback. Explicit HTTP without a key is available for direct connections to loopback, private LAN, link-local, and Tailscale-range addresses.
 - CPU, GPU, and NPU availability still depends on the device, model, and runtime combination.
 
 ## Supported / Tested Devices

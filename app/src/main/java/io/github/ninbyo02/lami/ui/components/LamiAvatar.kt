@@ -217,9 +217,7 @@ fun LamiAvatar(
     var lastUpdated by rememberSaveable { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val formatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
-    val initializationState = RetrofitClient.getLastInitializationState()
-    val fallbackActive = initializationState?.usedFallback == true
-    val fallbackMessage = initializationState?.errorMessage
+    val initializationMessage = RetrofitClient.getLastInitializationState()?.errorMessage
     val debugEnabled = BuildConfig.DEBUG
     val outlineColor = MaterialTheme.colorScheme.outline
     val resolvedBackgroundColor = resolveLamiSpriteBackgroundColor(
@@ -266,7 +264,7 @@ fun LamiAvatar(
     val connectionLastUpdated = connectionMeasurement?.let { formatter.format(Date(it.checkedAtEpochMs)) } ?: lastUpdated
     val latencyQualityLevel = remember(latencyMs) { latencyMsToQualityLevel(latencyMs) }
     val latencyText = remember(latencyMs) { formatLatencyText(latencyMs) }
-    LaunchedEffect(baseUrl, selectedModel, lastError, fallbackActive, fallbackMessage) {
+    LaunchedEffect(baseUrl, selectedModel, lastError, initializationMessage) {
         lastUpdated = formatter.format(Date())
     }
     LaunchedEffect(openControlRequestKey) {

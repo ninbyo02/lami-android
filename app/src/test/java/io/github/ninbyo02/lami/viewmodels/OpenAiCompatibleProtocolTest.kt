@@ -5,6 +5,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.json.JSONObject
 import org.junit.Test
@@ -56,50 +57,58 @@ class OpenAiCompatibleProtocolTest {
 
     @Test
     fun `Strata credentials stay scoped and client owned search never enables server MCP`() {
-        val settings = StrataConnectionSettings("http://strata.local:18080/gateway", "test-key")
-        val endpoint = "http://STRATA.local:18080/gateway/v1/"
+        val settings = StrataConnectionSettings("https://strata.local:18080/gateway", "test-key")
+        val endpoint = "https://STRATA.local:18080/gateway/v1/"
         val config = RemoteProvider.STRATA.toOpenAiCompatibleConfig(endpoint, settings)
 
-        assertEquals("http://strata.local:18080/gateway/v1/", config.baseUrl)
+        assertEquals("https://strata.local:18080/gateway/v1/", config.baseUrl)
         assertEquals("test-key", config.defaultApiKey)
         assertFalse(buildOpenAiCompatibleChatRequest("strata", "検索").has("strata_mcp"))
 
         for (otherEndpoint in listOf(
-            "https://strata.local:18080/gateway",
-            "http://other.local:18080/gateway",
-            "http://strata.local:8080/gateway",
-            "http://strata.local:18080/other",
-            "http://strata.local:18080/gateway?redirect=1",
+            "http://strata.local:18080/gateway",
+            "https://other.local:18080/gateway",
+            "https://strata.local:8080/gateway",
+            "https://strata.local:18080/other",
         )) {
             val other = RemoteProvider.STRATA.toOpenAiCompatibleConfig(otherEndpoint, settings)
-            assertNull(other.defaultApiKey)
+            assertNull(otherEndpoint, other.defaultApiKey)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RemoteProvider.STRATA.toOpenAiCompatibleConfig("https://strata.local:18080/gateway?redirect=1", settings)
         }
 
         val otherProvider = RemoteProvider.LM_STUDIO.toOpenAiCompatibleConfig(endpoint, settings)
         assertNull(otherProvider.defaultApiKey)
-        assertEquals("lemonade", RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(endpoint, settings).defaultApiKey)
+        assertNull(RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(endpoint, settings).defaultApiKey)
         assertEquals(RemoteProvider.STRATA, RemoteProvider.fromStorage("strata"))
     }
 
     @Test
     fun `OpenAI compatible credentials only accompany their normalized endpoint`() {
-        val settings = StrataConnectionSettings("http://yasakani.local:8765/gateway", "yasakani-fixture")
+        val settings = StrataConnectionSettings("https://yasakani.local:8765/gateway", "yasakani-fixture")
         val provider = RemoteProvider.OPENAI_COMPATIBLE
-        val config = provider.toOpenAiCompatibleConfig("http://YASAKANI.local:8765/gateway/v1/", settings)
+        val config = provider.toOpenAiCompatibleConfig("https://YASAKANI.local:8765/gateway/v1/", settings)
 
-        assertEquals("http://yasakani.local:8765/gateway/v1/", config.baseUrl)
+        assertEquals("https://yasakani.local:8765/gateway/v1/", config.baseUrl)
         assertEquals("yasakani-fixture", config.defaultApiKey)
         assertNull(provider.toOpenAiCompatibleConfig(settings.baseUrl).defaultApiKey)
         for (otherEndpoint in listOf(
-            "https://yasakani.local:8765/gateway",
-            "http://other.local:8765/gateway",
-            "http://yasakani.local:8766/gateway",
-            "http://yasakani.local:8765/other",
-            "http://yasakani.local:8765/gateway?redirect=1",
-            "http://yasakani.local:8765/gateway#fragment",
-            "http://name:password@yasakani.local:8765/gateway",
+            "http://yasakani.local:8765/gateway",
+            "https://other.local:8765/gateway",
+            "https://yasakani.local:8766/gateway",
+            "https://yasakani.local:8765/other",
         )) {
             assertNull(otherEndpoint, provider.toOpenAiCompatibleConfig(otherEndpoint, settings).defaultApiKey)
+        }
+        for (invalidEndpoint in listOf(
+            "https://yasakani.local:8765/gateway?redirect=1",
+            "https://yasakani.local:8765/gateway#fragment",
+            "https://name:password@yasakani.local:8765/gateway",
+        )) {
+            assertThrows(invalidEndpoint, IllegalArgumentException::class.java) {
+                provider.toOpenAiCompatibleConfig(invalidEndpoint, settings)
+            }
         }
     }
 
@@ -427,13 +436,13 @@ class OpenAiCompatibleProtocolTest {
 
     @Test
     fun `resolves Lemonade provider as OpenAI compatible preset`() {
-        val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://192.168.52.99:13305")
+        val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://127.0.0.1:13305")
 
-        assertEquals("http://192.168.52.99:13305/api/v1/", config.baseUrl)
-        assertEquals("lemonade", config.defaultApiKey)
+        assertEquals("http://127.0.0.1:13305/api/v1/", config.baseUrl)
+        assertNull(config.defaultApiKey)
         assertEquals(
-            "http://192.168.52.99:13305/v1/",
-            RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://192.168.52.99:13305/v1/").baseUrl,
+            "http://127.0.0.1:13305/v1/",
+            RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://127.0.0.1:13305/v1/").baseUrl,
         )
     }
 
@@ -444,7 +453,7 @@ class OpenAiCompatibleProtocolTest {
 
         assertEquals(RemoteProvider.LM_STUDIO, provider)
         assertTrue(provider.usesOpenAiCompatibleApi())
-        assertEquals("http://localhost:1234/v1/", config.baseUrl)
+        assertEquals("https://localhost:1234/v1/", config.baseUrl)
         assertEquals(config.baseUrl, provider.toOpenAiCompatibleConfig("localhost:1234/api/v1").baseUrl)
         assertNull(config.defaultApiKey)
     }
