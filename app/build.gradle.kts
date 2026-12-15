@@ -1539,10 +1539,14 @@ tasks.matching { it.name == "mergeStandardDebugJniLibFolders" || it.name == "mer
 val voiceAuditionRuntimeScript = rootProject.layout.projectDirectory.file("scripts/prepare_voice_audition_runtime.py")
 val localStreamingSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream.aar").asFile
+val localAutoLanguageSherpa = rootProject.layout.projectDirectory
+    .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu6.aar").asFile
 val localGpuStreamingSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar").asFile
 val voiceAuditionSherpaOverride = providers.gradleProperty("lami.voiceAuditionSherpaAar").map { rootProject.file(it) }
-    .orElse(providers.provider { localGpuStreamingSherpa.takeIf { it.isFile } ?: localStreamingSherpa.takeIf { it.isFile } })
+    .orElse(providers.provider {
+        listOf(localAutoLanguageSherpa, localGpuStreamingSherpa, localStreamingSherpa).firstOrNull { it.isFile }
+    })
 val voiceAuditionSherpaAar = layout.buildDirectory.file("generated/voice-audition/sherpa-onnx-1.13.6.aar")
 val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
     inputs.file(voiceAuditionRuntimeScript)

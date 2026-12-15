@@ -16,7 +16,7 @@ class LiveCameraNoticePlaybackTest {
         var plays = 0
         var stops = 0
         override fun speak(text: String) { error("Camera notices must not enter the reply queue") }
-        override suspend fun prepareBackchannel(text: String): FloatArray? {
+        override suspend fun prepareAnnouncement(text: String): FloatArray? {
             prepared += text
             return prepare()
         }
@@ -175,10 +175,13 @@ class LiveCameraNoticePlaybackTest {
 
     @Test fun failureSpeaksOnlyForAnUnfinishedVoiceRequest() = runBlocking {
         val camera = LiveConversationCamera(); val voice = Voice()
+        voice.play = { assertEquals("使えません。", camera.spokenNotice) }
         camera.request(true, announce = true); camera.fail("起動できません。", camera.epoch)
         playLiveCameraNotice(camera, camera.notice!!, camera.epoch, voice)
         camera.fail("起動できません。", camera.epoch)
         playLiveCameraNotice(camera, camera.notice!!, camera.epoch, voice)
         assertEquals(listOf("使えません。"), voice.prepared)
+        assertEquals(1, voice.plays)
+        assertNull(camera.spokenNotice)
     }
 }

@@ -197,7 +197,7 @@ class LiveSearchRefinementTest {
             override fun speak(text: String) = error("Progress has its own clip")
             override fun stop() = Unit
             override fun shutdown() = Unit
-            override suspend fun prepareSearchProgress(text: String): FloatArray {
+            override suspend fun prepareAnnouncement(text: String): FloatArray {
                 assertEquals("候補を探しています。", text)
                 return floatArrayOf(0.1f)
             }

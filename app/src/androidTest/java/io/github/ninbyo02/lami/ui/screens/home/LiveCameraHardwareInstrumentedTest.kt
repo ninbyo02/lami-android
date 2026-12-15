@@ -16,6 +16,8 @@ import androidx.test.rule.GrantPermissionRule
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -26,6 +28,15 @@ import org.junit.Test
 class LiveCameraHardwareInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+
+    @Test fun recognizerClosingItsPipeEndsMicrophoneCaptureCleanly() = runBlocking {
+        assumeTrue("Pass -e cameraHardware true on a connected phone",
+            InstrumentationRegistry.getArguments().getString("cameraHardware") == "true")
+        compose.activity.runOnUiThread { compose.activity.setShowWhenLocked(true); compose.activity.setTurnScreenOn(true) }
+        ChatLiveSpeechAudioSource.open().use { input ->
+            withTimeout(5_000L) { input.stream(onStarted = { input.descriptor.close() }) }
+        }
+    }
 
     @Test fun manualSwitchesKeepRealCameraAndRecognitionUsableWithoutStatusSpeech() {
         assumeTrue("Pass -e cameraHardware true on a connected phone",
@@ -49,7 +60,7 @@ class LiveCameraHardwareInstrumentedTest {
             override val isSpeaking = MutableStateFlow(false)
             override val offlineVoiceAvailable = MutableStateFlow<Boolean?>(true)
             override fun speak(text: String) { notices.incrementAndGet() }
-            override suspend fun prepareBackchannel(text: String): FloatArray? {
+            override suspend fun prepareAnnouncement(text: String): FloatArray? {
                 if (text in listOf("オンです。", "オフです。", "オンにしますか？", "使えません。")) notices.incrementAndGet()
                 return null
             }

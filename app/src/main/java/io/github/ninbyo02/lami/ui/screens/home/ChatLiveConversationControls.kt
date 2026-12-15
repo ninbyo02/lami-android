@@ -54,7 +54,6 @@ import io.github.ninbyo02.lami.ui.screens.settings.LiveTurnComparisonPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveConversationLatency
-import io.github.ninbyo02.lami.tts.LiveConversationModelTts
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import io.github.ninbyo02.lami.laya.LayaChatTrial
@@ -471,13 +470,15 @@ internal fun ChatLiveConversationControls(
                     }
                     ChatLiveSpeechResult.NoSpeech -> { recovery.recovered(); delay(400) }
                     ChatLiveSpeechResult.Unavailable -> {
+                        echoCancellationReady = false
                         recognitionError = "端末内の日本語音声認識を利用できません。端末の音声認識設定を確認してください。"
                         return@LaunchedEffect
                     }
                     is ChatLiveSpeechResult.Failed -> {
+                        echoCancellationReady = false
                         val retryDelay = recovery.nextDelay(result)
                         if (retryDelay != null) {
-                            echoCancellationReady = false
+                            capturePhase = LiveSpeechCapturePhase.WAITING
                             captureNotice = "聞き取りを再開しています…"
                             delay(retryDelay)
                             continue
@@ -582,7 +583,6 @@ internal fun ChatLiveConversationControls(
                     output = output,
                     preparingVoice = preparingVoice,
                     defaultSprite = !customSprite,
-                    syncSupertonicMouth = (voice as? LiveConversationModelTts)?.usesSupertonicMouthSync == true,
                 )
                 Text(
                     it,

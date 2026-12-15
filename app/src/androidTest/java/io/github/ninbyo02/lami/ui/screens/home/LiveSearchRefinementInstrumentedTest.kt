@@ -93,7 +93,7 @@ class LiveSearchRefinementInstrumentedTest {
             override fun speak(text: String) = error("A progress reply must use its own track")
             override fun stop() = Unit
             override fun shutdown() = Unit
-            override suspend fun prepareSearchProgress(text: String): FloatArray {
+            override suspend fun prepareAnnouncement(text: String): FloatArray {
                 progressLines += text
                 pcmGate?.await()
                 return floatArrayOf(0.1f)

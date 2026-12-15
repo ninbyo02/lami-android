@@ -1,0 +1,38 @@
+--- a/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
++++ b/sherpa-onnx/csrc/offline-tts-supertonic-impl.cc
+@@ -37,7 +37,7 @@
+ extern "C" JNIEXPORT jint JNICALL
+ Java_io_github_ninbyo02_lami_tts_LamiSupertonicStreamingRuntime_version(
+     JNIEnv *, jobject) {
+-  return 5;
++  return 6;
+ }
+ #endif
+
+@@ -73,10 +73,10 @@
+   }
+ };
+
+-constexpr std::array<std::string_view, 31> kSupertonicAvailableLangs = {
++constexpr std::array<std::string_view, 32> kSupertonicAvailableLangs = {
+     "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et",
+     "fi", "fr", "hi", "hr", "hu", "id", "it", "lt", "lv", "nl", "pl",
+-    "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi",
++    "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi", "na",
+ };
+
+ void GetLatentMaskFlat(const std::vector<int64_t> &wav_lengths,
+@@ -340,7 +340,12 @@
+     SHERPA_ONNX_LOGE("Max length must be > 0. Given: %zu", max_len);
+     return {};
+   }
+-  auto text_chunks = ChunkText(text_single, max_len);
++  // Preserve the caller's spacing in an auto-language chunk. ChunkText
++  // rejoins sentences without spaces at CJK boundaries.
++  auto text_chunks =
++      (lang == "na" && Utf8ToUtf32(text_single).size() <= max_len)
++          ? std::vector<std::string>{text_single}
++          : ChunkText(text_single, max_len);
+   const int32_t first_frames = config.GetExtraInt("lami_vocoder_chunk_frames", 0);
+   const VocoderOptions vocoder{
+       first_frames, config.GetExtraInt("lami_vocoder_tail_frames", first_frames),

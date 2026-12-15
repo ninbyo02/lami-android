@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import android.media.AudioTrack
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
@@ -7,7 +8,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -17,6 +24,88 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class LamiSupertonicTimingInstrumentedTest {
+    @Test
+    fun selectedSarahAndLight5SynthesizeTheSameJapaneseText() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Pass -e supertonicSarah true with the Sarah and Light5 profiles installed",
+            InstrumentationRegistry.getArguments().getString("supertonicSarah") == "true")
+        check(LamiSupertonicStreamingRuntime.autoLanguageAvailable) { "The Sarah comparison requires the auto-language runtime" }
+        val context = instrumentation.targetContext
+        val available = supertonicAuditionModels(context, generationStepsOverride = 5)
+        val sarah = available.single { it.id == SUPERTONIC_SARAH_MODEL_ID }
+        val light5 = available.single { it.id == "supertonic3-light5" }
+        val sarahCpu = supertonicAuditionModels(context, gpuAccelerationEnabled = false)
+            .single { it.id == SUPERTONIC_SARAH_MODEL_ID }
+        assertEquals("Supertonic 3 Sarah（F1）", sarah.label)
+        val text = "こんにちは。今日はゆっくりお話ししましょう。"
+        val mixed = "Oh, hello there! 今日はゆっくり話しましょう。"
+        val report = JSONObject()
+        val hasGpu = LamiSupertonicGpuBundle.supportedDevice()
+        withTimeout(90_000L) {
+            for ((name, model) in listOf("light5" to light5, "sarah_cpu" to sarahCpu, "sarah" to sarah)) {
+                check(model.unavailableReason == null) { "${model.label}: ${model.unavailableReason}" }
+                val voice = model.open()
+                try {
+                    val started = SystemClock.elapsedRealtime()
+                    voice.prewarm()
+                    val preparationMs = SystemClock.elapsedRealtime() - started
+                    var preparingAudioMs: Long? = null
+                    if (name == "sarah") {
+                        assertEquals(listOf(text), model.splitText(text))
+                        assertEquals(listOf(mixed), model.splitText(mixed))
+                        if (hasGpu) {
+                            val gpu = voice as LamiGpuExperimentSession
+                            if (gpu.gpuPreparationState == 0) preparingAudioMs = measurePlayback(voice, text)
+                            while (gpu.gpuPreparationState == 0) {
+                                delay(50)
+                                gpu.refreshGpuPreparation()
+                            }
+                            assertEquals("Sarah GPU preparation", 1, gpu.gpuPreparationState)
+                        }
+                    }
+                    val first = measure(voice, text)
+                    val result = first.report(if (hasGpu && name != "light5") 6 else 4)
+                        .put("preparation_ms", preparationMs)
+                    if (name == "sarah") {
+                        result.put("audio_start_while_preparing_ms", preparingAudioMs ?: JSONObject.NULL)
+                        result.put("audio_start_ready_ms", measurePlayback(voice, text))
+                        result.put("repeat", measure(voice, text).report(if (hasGpu) 6 else 4))
+                        result.put("mixed_language", measure(voice, mixed).report(if (hasGpu) 6 else 4))
+                    }
+                    report.put(name, result)
+                } finally {
+                    withContext(NonCancellable) { voice.close() }
+                }
+            }
+        }
+        instrumentation.sendStatus(0, Bundle().apply { putString("supertonic_sarah", report.toString()) })
+        val candidate = report.getJSONObject("sarah")
+        check(report.getJSONObject("light5").getString("pcm16_sha256") != candidate.getString("pcm16_sha256"))
+        assertEquals("Sarah GPU and CPU duration", report.getJSONObject("sarah_cpu").getInt("samples"),
+            candidate.getInt("samples"))
+        // Published F1 with the same input, auto language and the reference speed divisor.
+        assertEquals(3.284664, candidate.getInt("samples") / 24_000.0, 0.001)
+        assertEquals(3.882661, candidate.getJSONObject("mixed_language").getInt("samples") / 24_000.0, 0.001)
+    }
+
+    private suspend fun measurePlayback(voice: LamiResidentPcmSession, text: String): Long = coroutineScope {
+        val start = SystemClock.elapsedRealtime()
+        val began = CompletableDeferred<Long>()
+        val chunks = Channel<FloatArray>(2)
+        launch(Dispatchers.Default) {
+            try {
+                voice.stream(text) { chunks.send(it) }
+            } finally {
+                chunks.close()
+            }
+        }
+        withContext(Dispatchers.IO) {
+            playVoicePcm(chunks, began, output = null,
+                onTrackReady = { check(it.setVolume(0f) == AudioTrack.SUCCESS) }, onTrackDrained = {})
+        }
+        began.await() - start
+    }
+
     @Test
     @Suppress("DEPRECATION")
     fun comparesWarmThreadCounts() = runBlocking {

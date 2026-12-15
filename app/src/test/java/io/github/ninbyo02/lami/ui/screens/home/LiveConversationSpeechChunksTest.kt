@@ -105,6 +105,62 @@ class LiveConversationSpeechChunksTest {
     }
 
     @Test
+    fun continuouslyQueuesConfirmedSentencesAndReadsTheFinalTailOnce() {
+        val chunks = LiveConversationSpeechChunks(streamConfirmedSentences = true)
+        val spoken = mutableListOf<String>()
+        val sentences = listOf("雨が降っています。", "傘を持って出ましょう。", "足元にも気をつけてください。")
+        val prefix = sentences.joinToString("")
+        val tail = "帰りも降りそうです"
+        chunks.onPartial(prefix + "帰りも", spoken::add)
+        chunks.onPartial(prefix + "帰りも降り", spoken::add)
+        assertEquals(sentences, spoken)
+        chunks.finish(prefix + tail, spoken::add)
+        chunks.finish(prefix + tail, spoken::add)
+        assertEquals(sentences + tail, spoken)
+    }
+
+    @Test
+    fun continuationUsesAConfirmedCommaWhenPlaybackIsRunningLow() {
+        val chunks = LiveConversationSpeechChunks(allowOpeningClause = true, streamConfirmedSentences = true)
+        val spoken = mutableListOf<String>()
+        val first = "雨の日にも気持ちよく過ごせます。"
+        val clause = "帰りに雨が降りそうなら、"
+        val rest = "折りたたみ傘を持っていきましょう。"
+        val progress = chunks.sentenceProgress
+        chunks.onPartial(first, spoken::add)
+        progress.recordFirstAudioTime(codePoints = 20, elapsedMs = 400)
+        progress.queue(FloatArray(24_000) { 0.1f })
+        progress.isPausedAt(2_400)
+        chunks.onPartial(first + clause + "折りたたみ", spoken::add)
+        assertEquals(listOf(first), spoken)
+        progress.isPausedAt(12_000)
+        chunks.onPartial(first + clause, spoken::add)
+        assertEquals(listOf(first), spoken)
+        chunks.onPartial(first + clause + "折りたたみ傘", spoken::add)
+        assertEquals(listOf(first, clause), spoken)
+        chunks.finish(first + clause + rest, spoken::add)
+        assertEquals(listOf(first, clause, rest), spoken)
+    }
+
+    @Test
+    fun rollingSpeechLeavesAQuotedContinuationForFinalSanitization() {
+        val chunks = LiveConversationSpeechChunks(allowOpeningClause = true, streamConfirmedSentences = true)
+        val spoken = mutableListOf<String>()
+        val first = "ご説明します。"
+        chunks.onPartial(first, spoken::add)
+        chunks.sentenceProgress.apply {
+            recordFirstAudioTime(codePoints = 20, elapsedMs = 400)
+            queue(FloatArray(24_000) { 0.1f })
+            isPausedAt(12_000)
+        }
+        val quoted = "「帰りに雨が降りそうなら、傘を持っていきましょう。」と伝えました。"
+        chunks.onPartial(first + quoted, spoken::add)
+        assertEquals(listOf(first), spoken)
+        chunks.finish(first + quoted, spoken::add)
+        assertEquals(listOf(first, sanitizeAssistantTextForTts(quoted)), spoken)
+    }
+
+    @Test
     fun optionalSecondSentenceDoesNotSkipMarkup() {
         val chunks = LiveConversationSpeechChunks(maxEarlySentences = 2)
         val spoken = mutableListOf<String>()

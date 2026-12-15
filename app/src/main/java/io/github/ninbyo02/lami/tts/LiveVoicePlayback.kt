@@ -65,16 +65,22 @@ internal class LiveVoicePlayback {
 }
 
 /** Shows the existing quiet interval after a sentence, using frame offsets in the emitted PCM. */
-internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : AbstractCoroutineContextElement(Key) {
+internal class LivePcmSentencePauses(
+    val resumeAfterSentence: Int? = null,
+    val trackSynthesisPace: Boolean = false,
+) : AbstractCoroutineContextElement(Key) {
     private class Pause(val firstQuietFrame: Long, val sentence: Int) {
         @Volatile var nextVoiceFrame: Long = Long.MAX_VALUE
     }
     private data class ExpressionStart(val frame: Long, val cue: LiveReplyExpressionCue?)
+    private data class SynthesisTiming(val codePoints: Int, val firstAudioMs: Long)
 
     private val pauses = ConcurrentLinkedQueue<Pause>()
     private val expressionStarts = ConcurrentLinkedQueue<ExpressionStart>()
     // Only the PCM producer updates offsets and pending markers. Playback consumes the published markers.
-    private var sentFrames = 0L
+    @Volatile private var sentFrames = 0L
+    @Volatile private var playedFrames = 0L
+    @Volatile private var synthesisTiming: SynthesisTiming? = null
     private var lastVoiceFrame = 0L
     private var pending: Pause? = null
     private var sentence = resumeAfterSentence ?: 0
@@ -141,8 +147,27 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
         finished = true
     }
 
+    fun recordFirstAudioTime(codePoints: Int, elapsedMs: Long) {
+        if (trackSynthesisPace && codePoints >= MIN_CONTINUATION_CODE_POINTS && elapsedMs > 0) {
+            synthesisTiming = SynthesisTiming(codePoints, elapsedMs)
+        }
+    }
+
+    fun nextClauseLimit(): Int? {
+        val timing = synthesisTiming ?: return null
+        val played = playedFrames.takeIf { it > 0 } ?: return null
+        val bufferedMs = (sentFrames - played).coerceAtLeast(0) * 1_000 / LamiPcmContract.SAMPLE_RATE
+        // Keep a short margin for playback progress and synthesis scheduling.
+        val room = (bufferedMs - 80).coerceAtLeast(0) * timing.codePoints / timing.firstAudioMs
+        // With enough queued audio, give the decoder time to finish the whole sentence.
+        return if (room >= MAX_CONTINUATION_CODE_POINTS) null else room.coerceAtLeast(MIN_CONTINUATION_CODE_POINTS.toLong()).toInt()
+    }
+
     fun isPausedAt(playedFrame: Long): Boolean {
-        if (playedFrame > 0L) presentedFrames = true
+        if (playedFrame > 0L) {
+            presentedFrames = true
+            if (trackSynthesisPace) playedFrames = playedFrame
+        }
         while (true) {
             val pause = pauses.peek() ?: return false
             if (playedFrame >= pause.firstQuietFrame - 1) completedSentences = pause.sentence
@@ -161,7 +186,10 @@ internal class LivePcmSentencePauses(val resumeAfterSentence: Int? = null) : Abs
         return presentedExpression
     }
 
-    companion object Key : CoroutineContext.Key<LivePcmSentencePauses>
+    companion object Key : CoroutineContext.Key<LivePcmSentencePauses> {
+        const val MIN_CONTINUATION_CODE_POINTS = 6
+        const val MAX_CONTINUATION_CODE_POINTS = 32
+    }
 }
 
 /** Summarize the frames accepted by AudioTrack. The queue holds levels and offsets only. */

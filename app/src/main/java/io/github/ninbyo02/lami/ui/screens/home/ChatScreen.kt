@@ -4668,6 +4668,7 @@ fun Home(
             progressiveSpeech?.newGenieXNpuActivity()
         } else null
         val maxEarlySpeechSentences = progressiveSpeech?.maxEarlySpeechSentences(speechGenieXNpu) ?: 1
+        val streamConfirmedSentences = progressiveSpeech?.streamsConfirmedSentences == true
         val residentVision = liveConversationVision.takeIf {
             voiceQuestion?.conversationSessionId != null && route is LocalMediaSendRoute.GenieX && route.route == genieXRoute
         }
@@ -4737,17 +4738,20 @@ fun Home(
                     maxEarlySpeechSentences,
                     allowOpeningClause = it.allowsOpeningClause(speechGenieXNpu),
                     realtimeQwenPhrases = it.usesQwenRealtimePhrases,
+                    streamConfirmedSentences = streamConfirmedSentences,
                 )
             }
-            // Reserve space for the final remainder even when all early sentences are queued.
-            val speechInput = progressiveSpeech?.let { Channel<String>(capacity = maxEarlySpeechSentences + 1) }
+            // The rolling input holds only the text of this reply. PCM still uses the bounded playback buffer.
+            val speechInput = progressiveSpeech?.let {
+                Channel<String>(capacity = if (streamConfirmedSentences) Channel.UNLIMITED else maxEarlySpeechSentences + 1)
+            }
             var speechStarted = false
 
             fun queueProgressiveSpeech(text: String) {
                 val controller = progressiveSpeech ?: return
                 val input = checkNotNull(speechInput)
                 if (input.trySend(text).isFailure) {
-                    controller.speak(text)
+                    if (!streamConfirmedSentences) controller.speak(text)
                 } else if (!speechStarted) {
                     speechStarted = true
                     timing?.mark("first_sentence_queued")
@@ -4866,6 +4870,7 @@ fun Home(
                                 return RemoteControlChatModelLease.runMaintenance {
                                     localInferenceEngineHolder.clear(reason = "geniex-model-selected")
                                     if (residentVision != null) residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
+                                    else if (live) genieXClient.generateLiveReplyTraced(route.route, conversation, submitted, emit)
                                     else genieXClient.generateReplyTraced(route.route, conversation, submitted, emit)
                                 }
                             }

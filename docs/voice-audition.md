@@ -601,6 +601,10 @@ Android 15 x86_64 のエミュレーターで Qwen3-TTS の CPU 版を読み上�
 
 ライブ会話の画面には、生成中の回答が順次表示されます。読み上げ開始を早めるには、対応音声を選んでから「設定 → ライブ会話 → 先行読み上げ（試験）」をオンにします。初期値はオフです。Qwen3-TTS GPU 最適化版では先頭区間を先に合成し、後続区間の波形を順次再生に渡します。Supertonic 3 Light5（NPU）と GenieX の NPU 推論を組み合わせる場合は、先頭を最大2区間まで先に合成します。短い日本語の冒頭は、読点とその次の文字が届いた時点で合成を始められます。GenieX の推論中は、16コードポイント以下の区間を CPU で合成します。合成と再生の速度差によって途中に間が空くことがあります。
 
+Supertonic 3 Light5（GPU安定版）を選んだ端末内のライブ会話では、この設定をオンにすると確定した文が順次読み上げへ渡ります。再生が始まったあとは、PCMの再生残量と直近の合成時間から、短い日本語の節を読点まで先に渡せるか判断します。引用やリンクなどを含む箇所は返答の確定時に処理します。
+
+NX733JでGPUを準備し、同じ4文を700 ms間隔で渡し、最後の文から5秒後に返答を確定する条件を比較しました。先行2文と連続読み上げをABBA順に各2回、無音のAudioTrackで実行しました。推定最大のPCM供給待ちは先行2文で738〜754 ms、連続読み上げで0 msでした。全4回の合成PCMは全サンプルが一致しました。`LamiSupertonicGpuPlaybackInstrumentedTest#liveConversationUsesGpuStartupBuffer` に `-e light5GpuLive true -e light5GpuContinuation true` を指定すると再計測できます。
+
 先行読み上げを有効にしたライブ会話では、最初の PCM を合成している間に Android の再生トラックを準備します。Supertonic 3 Light5（NPU）と GenieX の NPU 画像モデルを選んだ場合は、会話画面を開いた時点で画像モデルとプロジェクターも準備します。同じ会話の画像質問に準備済みのモデルを使い、後続の質問では状態をリセットして再利用します。会話画面を離れたときや、モデルを40秒間使わなかったときは解放します。
 
 - LAMI かわいい声（Qwen3-TTS）は日本語の基準音声です。端末の CPU 上で ExecuTorch を使って実行します。
@@ -625,6 +629,10 @@ python3 scripts/provision_voice_audition_models.py \
 ```
 
 モデルは個別に配置できます。`--dry-run` でローカルファイルを確認できます。Supertonic や ONNX Runtime 版の Kokoro の追加候補を並べる場合は `--supertonic-variant` または `--kokoro-variant` で別の名前を指定し、試聴画面の「更新」を押します。
+
+「Supertonic 3 Sarah（F1）」を追加するには、sherpa-onnxのSupertonic 3標準バンドルを `--supertonic-model-dir` に渡し、`--supertonic-variant sarah-f1` を指定します。このバンドルの `voice.bin` の先頭が公開F1スタイルに対応します。 [sherpa-onnxの標準バンドル](https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/tree/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4) · [公開F1スタイル](https://huggingface.co/Supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F1.json)
+
+SarahはPocketPalの既定に合わせて5ステップと話速係数1.05を使います。GPU v6ランタイムでは言語を自動（`na`）にします。NX733JにFP32 GPUバンドルを配置すると、Sarahもそのモデルを使って合成します。試聴画面ではSarahを選んだ時点で準備を始めます。長文はGPUで扱える長さに区切り、GPUの準備が間に合わない場合やモデルが未配置の場合はCPUで合成します。 [PocketPalのSupertonic設定](https://github.com/a-ghorbani/pocketpal-ai/blob/v1.25.1/src/services/tts/engines/supertonic/index.ts#L327-L354) · [話速の実装](https://github.com/a-ghorbani/react-native-speech/blob/v2.11.4/src/engines/supertonic/SupertonicInference.ts#L385-L400) · [GPU v6のビルドと配置](supertonic-light5-gpu-app.md#ビルドと配置)
 
 新しいモデル系列を接続する場合は、`VoiceAuditionModel` でモデルの選択肢と文分割を定義し、`LamiResidentPcmSession` でモデルの準備、24 kHz モノラル PCM の供給、停止と解放を実装します。試聴、通常チャット、ライブ会話は同じ PCM の経路を使います。モデルごとの前処理、推論、対応機種の判定は各モデルの実装に持たせます。
 

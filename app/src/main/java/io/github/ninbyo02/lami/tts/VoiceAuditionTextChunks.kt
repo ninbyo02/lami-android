@@ -14,6 +14,7 @@ internal object VoiceAuditionTextChunks {
         text: String,
         places: List<LamiPostalPronunciation.Place> = emptyList(),
         contextual: List<LamiContextualPronunciation.Reading> = emptyList(),
+        maxPieceCodePoints: Int = MAX_PIECE_CODE_POINTS,
         boundaryAllowed: (String, Int) -> Boolean,
     ): List<String> {
         val pieces = mutableListOf<String>()
@@ -39,7 +40,7 @@ internal object VoiceAuditionTextChunks {
             val points = text.codePointCount(i, next)
             val span = spanStarts[i]
             val cost = if (span == null) points else text.codePointCount(span.start, span.end) + span.extraLength
-            if (current.isNotEmpty() && currentCodePoints + cost > MAX_PIECE_CODE_POINTS &&
+            if (current.isNotEmpty() && currentCodePoints + cost > maxPieceCodePoints &&
                 (span != null || points > 1 && boundaryAllowed(text, i))) {
                 current.toString().trim().takeIf(String::isNotEmpty)?.let(pieces::add)
                 current.clear()
@@ -53,8 +54,8 @@ internal object VoiceAuditionTextChunks {
             val sentence = char in "。！？!?\n" || char == '.' && !decimal &&
                 (next == text.length || text[next].isWhitespace())
             val softBoundary = char in "、，,;；" || char.isWhitespace()
-            val target = if (pieces.isEmpty()) 24 else 80
-            val hardBoundary = currentCodePoints >= MAX_PIECE_CODE_POINTS
+            val target = if (pieces.isEmpty()) minOf(24, maxPieceCodePoints) else maxPieceCodePoints
+            val hardBoundary = currentCodePoints >= maxPieceCodePoints
             if ((sentence || softBoundary && currentCodePoints >= target || hardBoundary) &&
                 spans.none { it.splits(next) } && boundaryAllowed(text, next)) {
                 // A nearby boundary keeps ordinary Latin words intact. A single

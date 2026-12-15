@@ -17,6 +17,7 @@ PATCH = Path(__file__).resolve().parents[2] / "patches/sherpa-onnx-1.13.6-lami-s
 NPU_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-npu3.patch")
 WARM_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-npu-warm4.patch")
 GPU_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-gpu5.patch")
+AUTO_LANGUAGE_PATCH = PATCH.with_name("sherpa-onnx-1.13.6-lami-stream-gpu6.patch")
 BRIDGE_SOURCE = PATCH.parents[1] / "app/src/main/cpp/lami_supertonic_htp.cpp"
 GPU_BRIDGE_SOURCE = BRIDGE_SOURCE.with_name("lami_supertonic_gpu.cpp")
 SOURCE = Path("sherpa-onnx/csrc/offline-tts-supertonic-impl.cc")
@@ -77,7 +78,10 @@ def ninja_commands(source, build):
     return compiler, linker
 
 
-def build_library(source, build, scratch, qairt_include=None, npu_warm=False, gpu_fp32=False, implementation_source=None):
+def build_library(
+    source, build, scratch, qairt_include=None, npu_warm=False, gpu_fp32=False,
+    implementation_source=None, auto_language=False,
+):
     overlay = scratch / "source"
     for relative, expected in BASELINE_SOURCE_SHA.items():
         implementation = (implementation_source or source) / relative
@@ -108,6 +112,9 @@ def build_library(source, build, scratch, qairt_include=None, npu_warm=False, gp
         compiler[1:1] = warm_flags
     if gpu_fp32:
         subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1", "-i", GPU_PATCH],
+                       cwd=overlay, check=True)
+    if auto_language:
+        subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1", "-i", AUTO_LANGUAGE_PATCH],
                        cwd=overlay, check=True)
     subprocess.run(compiler, cwd=build, check=True)
 
@@ -190,6 +197,7 @@ def main():
     parser.add_argument("--qairt-include", type=Path, help="QAIRT include/QNN directory matching the APK runtime")
     parser.add_argument("--npu-warm", action="store_true", help="Include experimental HTP prewarm (requires QAIRT)")
     parser.add_argument("--gpu-fp32", action="store_true", help="Include the FP32 GPU worker (requires the warm4 runtime)")
+    parser.add_argument("--auto-language", action="store_true", help="Enable the Supertonic 3 automatic language tag (requires --gpu-fp32)")
     parser.add_argument("--implementation-source", type=Path, help="Separate directory containing the exact pinned baseline translation unit")
     parser.add_argument("--baseline-inputs", type=Path, help="Explicit JSON pins for a different cached JNI/core build; ORT and implementation pins remain mandatory")
     parser.add_argument("--output", type=Path, required=True, help="Path for the new Android AAR")
@@ -205,6 +213,8 @@ def main():
         parser.error("--npu-warm requires --qairt-include")
     if args.gpu_fp32 and not args.npu_warm:
         parser.error("--gpu-fp32 requires --npu-warm")
+    if args.auto_language and not args.gpu_fp32:
+        parser.error("--auto-language requires --gpu-fp32")
     if qairt_include and not (qairt_include / "QnnInterface.h").is_file():
         parser.error("--qairt-include must point to the QAIRT include/QNN directory")
     pins = json.loads(args.baseline_inputs.read_text()) if args.baseline_inputs else {}
@@ -222,7 +232,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="supertonic-profile-", dir=output.parent) as directory:
         scratch = Path(directory)
         library, toolchain = build_library(source, build, scratch, qairt_include, args.npu_warm,
-                                          args.gpu_fp32, args.implementation_source)
+                                          args.gpu_fp32, args.implementation_source, args.auto_language)
         alignments = verify_library(library, build / JNI, toolchain)
         library_sha = sha256(library)
         if not qairt_include and library_sha != PROFILE_JNI_SHA:
@@ -238,7 +248,7 @@ def main():
             "candidate_aar_sha256": sha256(packaged),
             "only_replaced_payload": AAR_JNI,
             "load_segment_alignments": alignments,
-            "runtime_version": 5 if args.gpu_fp32 else 4 if args.npu_warm else 3 if qairt_include else 2,
+            "runtime_version": 6 if args.auto_language else 5 if args.gpu_fp32 else 4 if args.npu_warm else 3 if qairt_include else 2,
             "gpu_bridge_sha256": sha256(GPU_BRIDGE_SOURCE) if args.gpu_fp32 else None,
             "gpu_api_header_sha256": sha256(GPU_BRIDGE_SOURCE.with_name("lami_litert_gpu.h")) if args.gpu_fp32 else None,
             "output": str(output),

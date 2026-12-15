@@ -81,6 +81,8 @@ internal class ChatLiveSpeechAudioSource private constructor(
                     try {
                         offset += Os.write(writer.fileDescriptor, buffer, offset, count - offset)
                     } catch (error: ErrnoException) {
+                        // The recognizer can stop reading before it posts its final result or error.
+                        if (error.errno == OsConstants.EPIPE) return@withContext
                         if (error.errno != OsConstants.EAGAIN && error.errno != OsConstants.EINTR) throw error
                         delay(10)
                     }

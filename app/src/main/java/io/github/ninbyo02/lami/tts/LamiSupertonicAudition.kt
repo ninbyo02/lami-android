@@ -15,6 +15,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
 import java.io.File
+import java.text.Normalizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -44,6 +45,12 @@ private const val VOCODER = "vocoder.int8.onnx"
 private const val CONFIG = "tts.json"
 private const val INDEXER = "unicode_indexer.bin"
 private const val STYLE = "voice.bin"
+private const val SARAH_VARIANT = "sarah-f1"
+internal const val SUPERTONIC_SARAH_MODEL_ID = "supertonic3-$SARAH_VARIANT"
+// The 64-token GPU input includes nine language-tag characters and optional punctuation.
+private const val SARAH_GPU_TEXT_LIMIT = 54
+// PocketPal uses the reference duration divisor: its 1.0 speed plus 0.05.
+private val sarahProsody = SupertonicPhraseProsody(speed = 1.05f, gain = 1f)
 private val supertonicFiles = listOf(DURATION, TEXT_ENCODER, ESTIMATOR, VOCODER, CONFIG, INDEXER, STYLE)
 private val supertonicVariantId = Regex("[a-z0-9][a-z0-9_-]{0,47}")
 
@@ -62,6 +69,13 @@ internal fun liveSupertonicNpuPreparation(): LamiSupertonicNpuPreparation = when
 
 internal fun liveSupertonicCpuOpeningEnabled(): Boolean =
     BuildConfig.DEBUG && Log.isLoggable("LamiSupertonicCpuOpen", Log.DEBUG)
+
+internal fun splitSupertonicSarahText(text: String): List<String> {
+    val normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFKD)
+    if (normalized.isBlank()) return emptyList()
+    if (normalized.codePointCount(0, normalized.length) <= SARAH_GPU_TEXT_LIMIT) return listOf(normalized)
+    return VoiceAuditionTextChunks.split(normalized, maxPieceCodePoints = SARAH_GPU_TEXT_LIMIT) { _, _ -> true }
+}
 
 internal fun resolveSupertonicChatModel(context: Context, modelId: String): VoiceAuditionModel? {
     val models = supertonicAuditionModels(context, normalChatPlayback = true)
@@ -106,10 +120,18 @@ internal fun supertonicAuditionModels(
     val variants = root.listFiles().orEmpty()
         .filter { it.isDirectory && supertonicVariantId.matches(it.name) && it.name !in defaultIds }
         .sortedBy(File::getName)
-        .map { SupertonicAuditionProfile(it.name, "Supertonic 3 (${it.name})", 5) }
+        .map {
+            val label = if (it.name == SARAH_VARIANT) "Supertonic 3 Sarah（F1）" else "Supertonic 3 (${it.name})"
+            SupertonicAuditionProfile(it.name, label, 5)
+        }
     val npuNativeDirectory = File(context.applicationInfo.nativeLibraryDir)
     val hasNpuRuntime = Build.SOC_MODEL.equals(LamiSupertonicNpuBundle.SOC, ignoreCase = true) &&
         LamiSupertonicStreamingRuntime.npuAvailable && LamiSupertonicNpuBundle.hasRuntimeLibraries(npuNativeDirectory)
+    val installedGpuBundle by lazy {
+        if (!LamiSupertonicGpuBundle.supportedDevice()) null
+        else runCatching { LamiSupertonicGpuBundle.read(filesDir.resolve(LamiSupertonicGpuBundle.RELATIVE_DIRECTORY)) }
+            .onFailure { Log.w("LamiSupertonic", "supertonic_gpu_unavailable reason=${it.message}") }.getOrNull()
+    }
     return (defaults + variants).flatMap { profile ->
         val managed = root.resolve(profile.folder)
         val legacy = filesDir.resolve("supertonic3-${profile.folder}")
@@ -117,6 +139,9 @@ internal fun supertonicAuditionModels(
         if (profile.steps != 5 && !directory.isDirectory) return@flatMap emptyList()
 
         val unavailable = supertonicAvailability(directory, profile.steps)
+        val sarah = profile.folder == SARAH_VARIANT
+        // Both speakers use the same denoiser and vocoder. The audition directory supplies the style.
+        val sarahGpuBundle = if (sarah && unavailable == null) installedGpuBundle else null
         val playback = if (unavailable == null && LamiSupertonicStreamingRuntime.available) {
             "逐次再生"
         } else {
@@ -124,36 +149,41 @@ internal fun supertonicAuditionModels(
         }
         val tailFrames = when {
             vocoderTailFrames != null -> vocoderTailFrames.takeIf { it > 0 }
-            vocoderFrames == null && profile.folder == "light5" &&
+            vocoderFrames == null && (profile.folder == "light5" || sarahGpuBundle != null) &&
                 Build.SOC_MODEL.equals("SM8750", ignoreCase = true) && LamiSupertonicStreamingRuntime.diagnosticsAvailable ->
                 SUPERTONIC_TAIL_FRAMES
             else -> null
         }
         fun open(npuBundle: LamiSupertonicNpuBundle? = null, gpuBundle: LamiSupertonicGpuBundle? = null) = LamiSupertonicAuditionSession(
-            directory, profile.steps, threads, vocoderFrames, tailFrames, profileStages, npuBundle, npuPreparation,
+            directory, profile.steps, numThreads ?: if (sarahGpuBundle != null) 6 else threads,
+            vocoderFrames, tailFrames, profileStages, npuBundle, npuPreparation,
             normalChatPlayback, preparedPhraseCacheEnabled,
             expressiveProsody = profile.folder == "light5",
             speechProsodyOverride = speechProsodyOverride,
             generationStepsOverride = if (profile.folder == "light5") generationStepsOverride else null,
-            useUniDic = useUniDic,
+            useUniDic = useUniDic && !sarah,
             generationSeedOverride = if (profile.folder == "light5") generationSeedOverride else null,
             gpuBundle = gpuBundle,
             applicationContext = context.applicationContext,
             gpuAccelerationEnabled = gpuAccelerationEnabled,
+            sarah = sarah,
         )
-        val cpu = VoiceAuditionModel(
+        val model = VoiceAuditionModel(
             id = "supertonic3-${profile.folder}",
             label = profile.label,
-            detail = "CPU · ${if (profile.folder == "light5") "5〜7" else profile.steps.toString()}ステップ · $playback",
+            detail = if (sarah) {
+                val backend = if (sarahGpuBundle != null) "GPU · FP32" else "CPU"
+                val language = if (LamiSupertonicStreamingRuntime.autoLanguageAvailable) "言語自動 · " else ""
+                "$backend · 5ステップ · $language$playback"
+            } else "CPU · ${if (profile.folder == "light5") "5〜7" else profile.steps.toString()}ステップ · $playback",
             unavailableReason = unavailable,
-            open = { open() },
-            splitText = LamiSupertonicJapaneseText::split,
+            open = { open(gpuBundle = sarahGpuBundle) },
+            splitText = if (sarah) ::splitSupertonicSarahText else LamiSupertonicJapaneseText::split,
         )
-        val choices = mutableListOf(cpu)
-        if (cpu.id == LamiSupertonicNpuBundle.CPU_MODEL_ID && LamiSupertonicGpuBundle.supportedDevice()) {
-            val gpuBundle = runCatching { LamiSupertonicGpuBundle.read(filesDir.resolve(LamiSupertonicGpuBundle.RELATIVE_DIRECTORY)) }
-                .onFailure { Log.w("LamiSupertonic", "supertonic_gpu_unavailable reason=${it.message}") }.getOrNull()
-            choices += cpu.copy(
+        val choices = mutableListOf(model)
+        if (model.id == LamiSupertonicNpuBundle.CPU_MODEL_ID && LamiSupertonicGpuBundle.supportedDevice()) {
+            val gpuBundle = installedGpuBundle
+            choices += model.copy(
                 id = LamiSupertonicGpuBundle.MODEL_ID,
                 label = "Supertonic 3 Light5（GPU安定版）",
                 detail = "NX733J · FP32 · 逐次再生 · CPUフォールバック",
@@ -161,7 +191,7 @@ internal fun supertonicAuditionModels(
                 open = { open(gpuBundle = gpuBundle) },
             )
         }
-        if (cpu.id != LamiSupertonicNpuBundle.CPU_MODEL_ID || !hasNpuRuntime) return@flatMap choices
+        if (model.id != LamiSupertonicNpuBundle.CPU_MODEL_ID || !hasNpuRuntime) return@flatMap choices
 
         val npuDirectory = filesDir.resolve(LamiSupertonicNpuBundle.RELATIVE_DIRECTORY)
         val npuBundle = if (npuDirectory.exists()) {
@@ -172,7 +202,7 @@ internal fun supertonicAuditionModels(
                 null
             }
         } else null
-        choices += cpu.copy(
+        choices += model.copy(
             id = LamiSupertonicNpuBundle.MODEL_ID,
             label = "Supertonic 3 Light5（NPU）",
             detail = "ノイズ除去に NPU を使用 · CPU フォールバック · $playback",
@@ -223,10 +253,14 @@ private class LamiSupertonicAuditionSession(
     private val gpuBundle: LamiSupertonicGpuBundle?,
     private val applicationContext: Context,
     private val gpuAccelerationEnabled: Boolean,
+    private val sarah: Boolean,
 ) : LamiResidentPcmSession, LamiGpuExperimentSession {
-    private fun baselineProsodyForText(text: String): SupertonicPhraseProsody =
-        if (expressiveProsody && speechProsodyOverride != null) speechProsodyOverride
-        else LamiSupertonicProsody.forText(text, expressiveProsody)
+    private val language = if (sarah && LamiSupertonicStreamingRuntime.autoLanguageAvailable) "na" else "ja"
+    private fun baselineProsodyForText(text: String): SupertonicPhraseProsody = when {
+        sarah -> sarahProsody
+        expressiveProsody && speechProsodyOverride != null -> speechProsodyOverride
+        else -> LamiSupertonicProsody.forText(text, expressiveProsody)
+    }
     private fun prosodyForText(text: String): SupertonicPhraseProsody {
         val baseline = baselineProsodyForText(text)
         return learned(text)?.let { baseline.copy(speed = it.speed ?: baseline.speed, denoiseSteps = it.steps) } ?: baseline
@@ -239,16 +273,18 @@ private class LamiSupertonicAuditionSession(
         return SpeechQualityProfile(baseNativeText(text), originalSteps,
             forceCpu || npuBundle == null && gpuBundle == null ||
                 (if (gpuBundle != null) originalSteps !in 5..7 else originalSteps != 5) ||
-                LamiSupertonicJapaneseText.prefersCpuDiction(text),
+                (!sarah && LamiSupertonicJapaneseText.prefersCpuDiction(text)),
             original.speed, generationSeedOverride ?: 42)
     }
     private fun learned(text: String): SpeechQualityDecision? {
+        if (sarah) return null
         val capture = SpeechQualityCapture.current() ?: return null
         if (capture.snapshot.rules.isEmpty()) return null
         return capture.decision(text, baseNativeText(text))
     }
     private fun nativeText(text: String): String = learned(text)?.nativeText ?: baseNativeText(text)
     private fun baseNativeText(text: String): String {
+        if (sarah) return text
         val spoken = if (!useUniDic) text else try {
             LamiSupertonicJapaneseText.nativeInput(text)
         } catch (failure: Exception) {
@@ -325,7 +361,7 @@ private class LamiSupertonicAuditionSession(
         prewarmYieldRequested.set(false)
         val request = generation.get()
         withContext(worker) {
-            LamiPostalPronunciation.prepare(applicationContext.cacheDir)
+            if (!sarah) LamiPostalPronunciation.prepare(applicationContext.cacheDir)
             mutex.withLock {
                 val active = requireEngine()
                 updateGpuState(active)
@@ -490,7 +526,8 @@ private class LamiSupertonicAuditionSession(
         prepareGpu: Int = 0,
     ): GenerationConfig {
         val actualSteps = generationStepsOverride ?: denoiseSteps ?: steps
-        val extra = mutableMapOf("lang" to "ja", "seed" to (generationSeedOverride ?: seed ?: 42).toString(), "silence_duration" to "0")
+        val extra = mutableMapOf("lang" to language, "seed" to (generationSeedOverride ?: seed ?: 42).toString(), "silence_duration" to "0")
+        if (sarah) extra["max_len"] = "200"
         if (profileStages) extra["lami_supertonic_profile"] = "1"
         verifiedGpuBundle?.takeIf { prepareGpu != 0 || useGpu && gpuState == 1 && actualSteps in 5..7 }?.let { bundle ->
             extra["lami_supertonic_gpu_dir"] = bundle.directory.absolutePath
@@ -518,7 +555,7 @@ private class LamiSupertonicAuditionSession(
         val request = generation.get()
         val prosody = prosodyForText(text)
         return withContext(worker) {
-            LamiPostalPronunciation.prepare(applicationContext.cacheDir)
+            if (!sarah) LamiPostalPronunciation.prepare(applicationContext.cacheDir)
             mutex.withLock {
                 val active = requireEngine()
                 updateGpuState(active)
@@ -546,6 +583,7 @@ private class LamiSupertonicAuditionSession(
 
     override suspend fun streamReply(phrases: Flow<String>, emit: suspend (FloatArray) -> Unit) {
         val genieXNpu = currentCoroutineContext()[LiveConversationGenieXNpu]
+        val sentenceProgress = currentCoroutineContext()[LivePcmSentencePauses]?.takeIf { it.trackSynthesisPace }
         var phraseIndex = 0
         var cpuForReply: Boolean? = null
         var pendingBreaks = 0
@@ -620,7 +658,15 @@ private class LamiSupertonicAuditionSession(
                 val observation = SpeechQualityCapture.current()?.takeIf { it.collecting }
                 val samples = observation?.let { SpeechQualityStreamSamples() }
                 val leading = if (normalChatPlayback && gpuBundle != null) LamiSupertonicLeadingPcm() else null
-                val forward: suspend (FloatArray) -> Unit = { block -> samples?.add(block); emit(block) }
+                var synthesisStartedAt = sentenceProgress?.let { SystemClock.elapsedRealtime() }
+                val forward: suspend (FloatArray) -> Unit = { block ->
+                    synthesisStartedAt?.let {
+                        sentenceProgress?.recordFirstAudioTime(phrase.codePointCount(0, phrase.length), SystemClock.elapsedRealtime() - it)
+                        synthesisStartedAt = null
+                    }
+                    samples?.add(block)
+                    emit(block)
+                }
                 var actualCpu = npuBundle == null
                 streamPhrase(phrase, { block ->
                     if (leading == null) forward(block) else leading.append(block)?.let { forward(it) }
@@ -664,7 +710,7 @@ private class LamiSupertonicAuditionSession(
         streamSupertonicNativePcm(
             nativeDispatcher = worker,
             generate = { accept ->
-                LamiPostalPronunciation.prepare(applicationContext.cacheDir)
+                if (!sarah) LamiPostalPronunciation.prepare(applicationContext.cacheDir)
                 val trace = currentCoroutineContext()[LiveConversationTtsTrace]
                 val queuedAt = SystemClock.elapsedRealtime()
                 trace?.mark("supertonic_mutex_wait_start")
@@ -683,7 +729,8 @@ private class LamiSupertonicAuditionSession(
                         }
                     }
                     val qualityCpu = (generationStepsOverride ?: prosody.denoiseSteps ?: steps) != 5
-                    val dictionCpu = LamiSupertonicJapaneseText.prefersCpuDiction(text) || learned(text)?.cpu == true
+                    val dictionCpu = !sarah &&
+                        (LamiSupertonicJapaneseText.prefersCpuDiction(text) || learned(text)?.cpu == true)
                     val useCpu = verifiedNpuBundle != null && (forceCpu || qualityCpu || dictionCpu ||
                         textLength in 1..SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS &&
                             genieXNpu?.selectCpuForShortPhrase(phraseIndex) == true)

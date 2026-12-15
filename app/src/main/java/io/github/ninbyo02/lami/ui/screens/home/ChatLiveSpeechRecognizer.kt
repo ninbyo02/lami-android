@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -29,7 +30,9 @@ internal object ChatLiveSpeechRecognizer {
     // Lifecycle/route changes can cancel one Compose effect while its replacement
     // starts. Wait for the old microphone and recognizer to finish releasing first.
     private val sessionMutex = Mutex()
+    private const val TAG = "LiveSpeechRecognizer"
     private const val RECOGNITION_TIMEOUT_MS = 25_000L
+    private const val RATE_LIMIT_RETRY_MS = 3_000L
     private const val MINIMUM_LISTENING_MS = 500L
     private const val FOLLOW_UP_OVERLAP_INPUT_MS = 3_200L
     private const val FOLLOW_UP_FINAL_WAIT_MS = 1_200L
@@ -75,8 +78,10 @@ internal object ChatLiveSpeechRecognizer {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             } catch (_: UnsupportedOperationException) {
                 return@withContext ChatLiveSpeechResult.Unavailable
+            } catch (_: SecurityException) {
+                return@withContext ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE)
             } catch (_: RuntimeException) {
-                return@withContext ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
+                return@withContext ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
             }
 
             coroutineScope {
@@ -232,6 +237,7 @@ internal object ChatLiveSpeechRecognizer {
                     override fun onError(error: Int) {
                         if (!result.isActive) return
                         val failure = errorResult(error)
+                        if (failure != ChatLiveSpeechResult.NoSpeech) Log.d(TAG, "Recognition ended with error $error")
                         if (failure == ChatLiveSpeechResult.NoSpeech && speechStarted &&
                             audioFeedback?.canRetryFollowUp?.invoke() == true
                         ) finishInput()
@@ -297,6 +303,11 @@ internal object ChatLiveSpeechRecognizer {
                             throw cancelled
                         } catch (_: SecurityException) {
                             result.complete(ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE))
+                        } catch (failure: IOException) {
+                            if (result.isActive) {
+                                Log.w(TAG, "Microphone input interrupted", failure)
+                                result.complete(errorResult(SpeechRecognizer.ERROR_AUDIO))
+                            }
                         } catch (_: Exception) {
                             if (result.isActive) result.complete(ChatLiveSpeechResult.Failed("マイクから音声を取得できませんでした。"))
                         }
@@ -307,7 +318,7 @@ internal object ChatLiveSpeechRecognizer {
                         intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(vocabulary))
                     }
                     recognizer.startListening(intent)
-                    withTimeoutOrNull(RECOGNITION_TIMEOUT_MS) { result.await() } ?: if (ready && !speechStarted) {
+                    withTimeoutOrNull(RECOGNITION_TIMEOUT_MS) { result.await() } ?: if (microphoneStartedAt != null && !speechStarted) {
                         ChatLiveSpeechResult.NoSpeech
                     } else {
                         ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
@@ -319,7 +330,7 @@ internal object ChatLiveSpeechRecognizer {
                 } catch (_: IllegalStateException) {
                     ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
                 } catch (_: IOException) {
-                    ChatLiveSpeechResult.Failed("マイクから音声を取得できませんでした。")
+                    errorResult(SpeechRecognizer.ERROR_AUDIO)
                 } catch (_: Exception) {
                     ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
                 } finally {
@@ -366,6 +377,11 @@ internal object ChatLiveSpeechRecognizer {
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT,
         SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER ->
             ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE, retryable = true)
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> ChatLiveSpeechResult.Failed(
+            "音声認識が混み合っています。少し待ってからもう一度お試しください。",
+            retryable = true,
+            minimumRetryDelayMs = RATE_LIMIT_RETRY_MS,
+        )
         else -> ChatLiveSpeechResult.Failed(RECOGNITION_FAILURE_MESSAGE)
     }
 }

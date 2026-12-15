@@ -90,6 +90,8 @@ android build :app:assembleStandardDebug -- :app:assembleStandardDebugAndroidTes
   -Plami.voiceAuditionSherpaAar="$LIGHT5_APP/sherpa-gpu5-rebuilt.aar"
 ```
 
+Sarahの言語自動（`na`）に対応するGPU v6は、上のネイティブビルドに `--auto-language` を加えて作成する。出力を `artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu6.aar` に置くとローカルビルドで選ばれる。
+
 GPU用モデルの変換・配置:
 
 ```bash

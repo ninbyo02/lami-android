@@ -62,7 +62,6 @@ internal fun LiveConversationListeningAvatar(
     output: LiveVoiceOutput? = null,
     preparingVoice: Boolean = false,
     defaultSprite: Boolean = true,
-    syncSupertonicMouth: Boolean = false,
 ) {
     val animate = animationsEnabled && phase != LiveConversationAvatarPhase.PAUSED
     val nod = remember { Animatable(0f) }
@@ -103,23 +102,13 @@ internal fun LiveConversationListeningAvatar(
         derivedStateOf { playbackState?.value?.isSentencePause == true }
     }
     val replyExpression = replyCue?.expression
-    val syncSpeakingMouth = syncSupertonicMouth && defaultSprite && speaking &&
-        output == LiveVoiceOutput.PCM_REPLY
-    val usePlaybackFrame = showSpeechPose && defaultSprite && output != LiveVoiceOutput.ANDROID_REPLY &&
-        (syncSpeakingMouth || !sentencePause && (!speaking || !animate))
-    val speechFrame = if (usePlaybackFrame) remember(playbackState, animate, syncSpeakingMouth) {
-        {
-            val state = playbackState.value
-            val mouth = when {
-                !animate -> LiveVoiceMouth.CLOSED
-                syncSpeakingMouth && (state.output != LiveVoiceOutput.PCM_REPLY || state.isSentencePause) ->
-                    LiveVoiceMouth.CLOSED
-                else -> state.mouth
-            }
-            mouth.spriteFrameIndex
+    val usePlaybackFrame = showSpeechPose && !speaking && defaultSprite && !sentencePause && output != LiveVoiceOutput.ANDROID_REPLY
+    val speechFrame = if (usePlaybackFrame) {
+        remember(playbackState, animate) {
+            { (if (animate) playbackState.value.mouth else LiveVoiceMouth.CLOSED).spriteFrameIndex }
         }
     } else null
-    val still = showSpeechPose && !syncSpeakingMouth &&
+    val still = showSpeechPose &&
         (sentencePause || output == null || !speaking && !defaultSprite && playbackState.value.mouth == LiveVoiceMouth.CLOSED)
     val sprite = when {
         still && (phase.acceptsBackchannel || output != null) -> LamiSpriteStatus.Ready

@@ -6,6 +6,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.ui.screens.home.LiveConversationSpeechChunks
 import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,6 +26,7 @@ class LamiSupertonicGpuPlaybackInstrumentedTest {
     @Test fun liveConversationUsesGpuStartupBuffer() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("Pass -e light5GpuLive true", InstrumentationRegistry.getArguments().getString("light5GpuLive") == "true")
+        val compareContinuation = InstrumentationRegistry.getArguments().getString("light5GpuContinuation") == "true"
         check(Log.isLoggable("LamiLiveTiming", Log.DEBUG))
         val context = instrumentation.targetContext
         val visible = QwenBenchmarkForeground.launch(context)
@@ -67,29 +69,54 @@ class LamiSupertonicGpuPlaybackInstrumentedTest {
             File(folder, "metadata.json").writeText(metadata.toString(2))
             status("light5_resident_ready", metadata.put("folder", folder.absolutePath))
             val rows = JSONArray()
-            for (serial in 1..2) {
+            val cases = listOf("live_cold_start", "live_warm_gpu") + if (compareContinuation) {
+                listOf("two_early_sentences", "continuous_sentences", "continuous_sentences", "two_early_sentences")
+            } else emptyList()
+            for ((index, case) in cases.withIndex()) {
+                val serial = index + 1
                 capture = Capture(serial)
+                val compare = serial > 2
+                val speech = LiveConversationSpeechChunks(maxEarlySentences = 2,
+                    allowOpeningClause = compare, streamConfirmedSentences = case == "continuous_sentences")
+                var queuedBeforeFinal = 0
                 withContext(Dispatchers.Main.immediate) {
                     coroutineScope {
                         val phrases = Channel<String>(Channel.UNLIMITED)
                         val feeder = launch {
-                            phrases.send("はい。")
-                            delay(1_200)
-                            phrases.send("窓の外を眺めてゆっくり深呼吸しましょう。")
+                            if (compare) {
+                                val reply = StringBuilder()
+                                val offer: (String) -> Unit = { phrases.trySend(it).getOrThrow() }
+                                for (sentence in listOf("まず、お茶をいれましょう。", "窓の外を眺めて深呼吸しましょう。",
+                                    "温かいうちにゆっくりいただきます。", "最後に軽く肩を伸ばしてください。")) {
+                                    if (reply.isNotEmpty()) delay(700)
+                                    speech.onPartial(reply.append(sentence).toString(), offer)
+                                }
+                                queuedBeforeFinal = speech.deliveredParts.size
+                                delay(5_000)
+                                speech.finish(reply.toString(), offer)
+                                assertEquals(reply.toString(), speech.deliveredParts.joinToString(""))
+                            } else {
+                                phrases.send("はい。")
+                                delay(1_200)
+                                phrases.send("窓の外を眺めてゆっくり深呼吸しましょう。")
+                            }
                             phrases.close()
                         }
-                        voice.speakStream(phrases, capture.trace)
+                        voice.speakStream(phrases, capture.trace, sentenceProgress = speech.sentenceProgress.takeIf { compare })
                         withTimeout(60_000) { capture.released.await(); voice.isSpeaking.first { !it } }
                         feeder.join()
                     }
                 }
-                if (serial == 2) assertTrue("The warm live reply must request the GPU",
+                if (serial >= 2) assertTrue("The warm live reply must request the GPU",
                     capture.events.any { "stage=supertonic_gpu_phrase " in it })
-                if (serial == 2) assertEquals("Prepared GPU uses its fast startup reserve", 1_000, minimumMs)
+                if (serial >= 2) assertEquals("Prepared GPU uses its fast startup reserve", 1_000, minimumMs)
                 else assertTrue("The cold-start CPU backup may need the larger reserve", minimumMs in setOf(1_000, 2_400))
-                assertEquals("Live conversation must not run out of PCM", 0, capture.beforeEos)
+                if (!compare) assertEquals("Live conversation must not run out of PCM", 0, capture.beforeEos)
+                else assertEquals(if (case == "continuous_sentences") 4 else 2, queuedBeforeFinal)
                 assertTrue(capture.drained >= capture.began)
-                val row = JSONObject().put("mode", "gpu").put("serial", serial).put("case", if (serial == 1) "live_cold_start" else "live_warm_gpu")
+                val row = JSONObject().put("mode", "gpu").put("serial", serial).put("case", case)
+                    .put("queued_before_final", if (compare) queuedBeforeFinal else JSONObject.NULL)
+                    .put("pcm_arrivals", JSONArray().apply { capture.arrivals.forEach { (at, n) -> put(JSONArray().put(at - capture.began).put(n)) } })
                     .put("requested_gpu", capture.events.any { "stage=supertonic_gpu_phrase " in it })
                     .put("startup_buffer_ms", minimumMs).put("interruption", JSONObject.NULL)
                     .put("enqueue_to_pcm_ms", capture.firstPcm.await() - capture.began)
@@ -107,7 +134,7 @@ class LamiSupertonicGpuPlaybackInstrumentedTest {
                 }
                 rows.put(row); File(folder, "report.json").writeText(rows.toString(2)); status("light5_resident_turn", row)
             }
-            status("light5_resident_complete", JSONObject().put("folder", folder.absolutePath).put("cases", 2))
+            status("light5_resident_complete", JSONObject().put("folder", folder.absolutePath).put("cases", cases.size))
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) { live?.shutdown() }
             if (awake.isHeld) awake.release()

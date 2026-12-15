@@ -315,6 +315,12 @@ class LiveConversationAvatarInstrumentedTest {
             val resumed = spriteInk()
             assertTrue(framePixels.values.any { matches(resumed, it) })
 
+            runBlocking { preferences.setCharacterAnimationEnabled(false) }
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(5_000) { matches(spriteInk(), framePixels.getValue(2)) }
+            compose.runOnIdle { track.present(LiveVoiceMouth.CLOSED) }
+            assertTrue(matches(spriteInk(), framePixels.getValue(2)))
+
             compose.onNodeWithTag("chat-live-conversation-interrupt").performClick()
             compose.mainClock.advanceTimeByFrame()
             assertPhase(LiveConversationAvatarPhase.WAITING)
@@ -328,72 +334,6 @@ class LiveConversationAvatarInstrumentedTest {
                 preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, savedSpeaking.orEmpty())
                 if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(true)
             }
-        }
-    }
-
-    @Test fun supertonicSpeakingUsesThreeMouthFramesAndClosesDuringSilence() {
-        val savedSheet = runBlocking { preferences.spriteCurrentSheetOverrideEnabled.first() }
-        if (savedSheet) runBlocking { preferences.saveSpriteCurrentSheetOverrideEnabled(false) }
-        val playback = LiveVoicePlayback()
-        val frameNumbers = listOf(1, 2, 7)
-        var animate by mutableStateOf(true)
-        try {
-            compose.setContent {
-                val state by playback.state.collectAsState()
-                val phase = if (state.output == LiveVoiceOutput.PCM_REPLY) LiveConversationAvatarPhase.SPEAKING
-                    else LiveConversationAvatarPhase.WAITING
-                MaterialTheme {
-                    Column(Modifier.padding(top = 36.dp)) {
-                        LiveConversationListeningAvatar(0, null, phase, animationsEnabled = animate,
-                            playback = playback.state, output = state.output, syncSupertonicMouth = true)
-                        Row {
-                            for (frame in frameNumbers) {
-                                Box(Modifier.size(48.dp).testTag("supertonic-mouth-$frame")) {
-                                    LamiStatusSprite(LamiSpriteStatus.Speaking,
-                                        options = LamiStatusSpriteOptions(animationsEnabled = false, debugOverlayEnabled = false),
-                                        frameOverrides = LamiStatusSpriteFrameOverrides(frameIndexProvider = { frame - 1 }))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            val reference = frameNumbers.associateWith { avatarPixels("supertonic-mouth-$it") }
-            fun assertSpeakingFrame(frame: Int) {
-                assertPhase(LiveConversationAvatarPhase.SPEAKING)
-                val actual = avatarPixels()
-                val differences = reference.mapValues { (_, expected) ->
-                    assertEquals(expected.size, actual.size)
-                    actual.indices.count { (Color.red(actual[it]) < 128) != (Color.red(expected[it]) < 128) }
-                }
-                val expectedDifference = differences.getValue(frame)
-                assertTrue("Expected frame $frame. Pixel differences: $differences",
-                    expectedDifference <= 128 && differences.all { (number, distance) ->
-                        number == frame || distance > expectedDifference
-                    })
-            }
-
-            val track = compose.runOnIdle { requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY)) }
-            assertPhase(LiveConversationAvatarPhase.WAITING)
-            compose.runOnIdle { track.present(LiveVoiceMouth.SMALL) }
-            assertSpeakingFrame(2)
-            compose.runOnIdle { track.present(LiveVoiceMouth.OPEN) }
-            assertSpeakingFrame(7)
-            compose.runOnIdle { track.present(LiveVoiceMouth.CLOSED) }
-            assertSpeakingFrame(1)
-            compose.runOnIdle { track.present(LiveVoiceMouth.SMALL) }
-            assertSpeakingFrame(2)
-            compose.runOnIdle { track.present(LiveVoiceMouth.CLOSED, isSentencePause = true) }
-            assertSpeakingFrame(1)
-            compose.runOnIdle { track.present(LiveVoiceMouth.OPEN) }
-            assertSpeakingFrame(7)
-            compose.runOnIdle { animate = false }
-            assertSpeakingFrame(1)
-            compose.runOnIdle { playback.clear(); track.present(LiveVoiceMouth.OPEN) }
-            assertPhase(LiveConversationAvatarPhase.WAITING)
-            assertEquals(LiveVoiceMouth.CLOSED, playback.state.value.mouth)
-        } finally {
-            if (savedSheet) runBlocking { preferences.saveSpriteCurrentSheetOverrideEnabled(true) }
         }
     }
 

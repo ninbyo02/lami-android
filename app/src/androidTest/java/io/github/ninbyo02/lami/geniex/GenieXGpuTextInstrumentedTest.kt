@@ -151,6 +151,52 @@ class GenieXGpuTextInstrumentedTest {
         }
     }
 
+    @Test fun liveAudioOnlyReconnectsBeforeOutputAndAcceptsLaterTurns() = runBlocking<Unit> {
+        assumeTrue("Pass -e genieXLiveRecovery true", InstrumentationRegistry.getArguments().getString("genieXLiveRecovery") == "true")
+        val context = instrumentation.targetContext
+        check(Log.isLoggable("LamiLiveTiming", Log.DEBUG))
+        val model = context.filesDir.resolve("local_models/geniex/${GenieXModelPair.BOLT.modelSha256}.gguf")
+        val usable = withContext(Dispatchers.IO) { GgufModelPolicy.requireUsableModel(model, ComputeTarget.NPU) }
+        val route = GenieXRoute(GenieXModel("Bolt", model.path, usable), ComputeTarget.NPU)
+        val client = GenieXClient(context.applicationContext)
+        val serviceProcess = "${context.packageName}:geniex"
+
+        QwenBenchmarkForeground.withSharedForeground(context) {
+            withTimeout(120_000) {
+                val submitted = mutableListOf<Long>()
+                val firstRequest = CompletableDeferred<Long>()
+                var firstAttemptTokens = 0
+                val pending = async {
+                    client.generateLiveReplyTraced(route, echo("R821"), { request ->
+                        submitted += request
+                        firstRequest.complete(request)
+                    }) { if (submitted.size == 1) firstAttemptTokens++ }
+                }
+                awaitStage(firstRequest.await(), "geniex_session_open_start")
+                killInferenceProcess(serviceProcess)
+                val reply = pending.await()
+                check(firstAttemptTokens == 0 && submitted.size == 2 && reply.compute == ComputeTarget.NPU && "R821" in reply.text)
+
+                val emitted = CompletableDeferred<Unit>()
+                var partialAttempts = 0
+                val interrupted = async {
+                    try {
+                        client.generateLiveReplyTraced(route, longTurn, { partialAttempts++ }) { emitted.complete(Unit) }
+                        null
+                    } catch (failure: IOException) {
+                        failure
+                    }
+                }
+                emitted.await()
+                killInferenceProcess(serviceProcess)
+                check(interrupted.await() is IOException && partialAttempts == 1)
+
+                val next = client.generateLiveReplyTraced(route, echo("R822"), {}, {})
+                check(next.compute == ComputeTarget.NPU && "R822" in next.text)
+            }
+        }
+    }
+
     private suspend fun awaitStage(id: Long, stage: String) = awaitTrace("$id $stage") { "$stage request_id=$id " in it }
 
     private suspend fun awaitTrace(label: String, predicate: (String) -> Boolean) {

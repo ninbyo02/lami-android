@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import android.content.Context
 import android.media.AudioTrack
 import android.os.Bundle
 import android.os.SystemClock
@@ -188,28 +189,53 @@ class LiveAudioOnlyModelInstrumentedTest {
                         .put("muted", true).put("success", true).toString())
                 })
             }
-            for (status in listOf("オンです。", "オフです。", "オンにしますか？", "使えません。")) {
-                val clip = withContext(Dispatchers.IO) { liveBackchannelPcm(active.synthesize(status)) }
-                assertNotNull("A camera status must fit the whole-clip cue path", clip)
-                instrumentation.sendStatus(0, Bundle().apply {
-                    putString("live_camera_notice_pcm", JSONObject().put("case", when (status) {
-                        "オンです。" -> "on"; "オフです。" -> "off"; "オンにしますか？" -> "ask"; else -> "unavailable"
-                    }).put("samples", clip!!.size).put("success", true).toString())
-                })
+            withContext(NonCancellable + Dispatchers.IO) {
+                session = null
+                active.close()
             }
-            for (phase in LiveVisualSearchStage.entries) {
-                val clip = withContext(Dispatchers.IO) {
-                    liveBackchannelPcm(active.synthesize(phase.progressAnswer), LIVE_SEARCH_PROGRESS_CLIP_MS)
-                }
-                assertNotNull("The progress reply for $phase must fit its whole-clip path", clip)
-                instrumentation.sendStatus(0, Bundle().apply {
-                    putString("live_search_progress_pcm", JSONObject().put("stage", phase.name)
-                        .put("samples", clip!!.size).put("success", true).toString())
-                })
-            }
+            verifyAnnouncements(context, voice.id)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { session?.close() }
             foreground.close()
         }
+    }
+
+    private suspend fun verifyAnnouncements(context: Context, modelId: String) = withContext(Dispatchers.Main.immediate) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val voice = LiveConversationModelTts(context, modelId, allowDefaultOutput = true, preferredOutput = { null })
+        try {
+            val cameraNotices = mapOf("on" to "オンです。", "off" to "オフです。", "ask" to "オンにしますか？",
+                "unavailable" to "使えません。")
+            for ((kind, status) in cameraNotices) {
+                val clip = checkNotNull(voice.prepareAnnouncement(status)) { "Camera announcement '$status' was dropped" }
+                val playedFrames = if (kind == "unavailable") playMutedCameraNotice(clip) else null
+                instrumentation.sendStatus(0, Bundle().apply {
+                    putString("live_camera_notice_pcm", JSONObject().put("case", kind).put("samples", clip.size)
+                        .put("duration_ms", clip.size * 1_000.0 / LamiPcmContract.SAMPLE_RATE)
+                        .put("muted_playback_frames", playedFrames).put("success", true).toString())
+                })
+            }
+            for (phase in LiveVisualSearchStage.entries) {
+                val clip = checkNotNull(voice.prepareAnnouncement(phase.progressAnswer)) { "Search announcement for $phase was dropped" }
+                instrumentation.sendStatus(0, Bundle().apply {
+                    putString("live_search_progress_pcm", JSONObject().put("stage", phase.name)
+                        .put("samples", clip.size).put("success", true).toString())
+                })
+            }
+        } finally {
+            voice.shutdown()
+        }
+    }
+
+    private suspend fun playMutedCameraNotice(clip: FloatArray): Long = withContext(Dispatchers.IO) {
+        val chunks = Channel<FloatArray>(1)
+        chunks.trySend(clip).getOrThrow()
+        chunks.close()
+        var playedFrames = 0L
+        playVoicePcm(chunks, CompletableDeferred(), null,
+            onTrackReady = { check(it.setVolume(0f) == AudioTrack.SUCCESS) },
+            onTrackDrained = { playedFrames = it.playbackHeadPosition.toUInt().toLong() }, communicationUsage = true)
+        assertTrue("Played $playedFrames of ${clip.size} camera announcement frames", playedFrames >= clip.size)
+        playedFrames
     }
 }
