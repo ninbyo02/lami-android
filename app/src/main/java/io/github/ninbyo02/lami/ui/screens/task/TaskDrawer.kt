@@ -61,7 +61,10 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +77,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -225,13 +229,27 @@ internal fun TaskDrawerHost(
             ) {
                 if (visible) {
                     val title = stringResource(R.string.task_center_title)
-                    ModalDrawerSheet(Modifier.fillMaxSize().semantics {
-                        paneTitle = title
-                        dismiss {
-                            close()
-                            true
+                    val defaultShape = DrawerDefaults.shape
+                    // The sheet stays on the physical right edge in every layout direction.
+                    val drawerShape = remember(defaultShape) {
+                        object : Shape {
+                            override fun createOutline(
+                                size: Size,
+                                layoutDirection: LayoutDirection,
+                                density: Density,
+                            ): Outline = defaultShape.createOutline(size, LayoutDirection.Rtl, density)
                         }
-                    }) { drawerContent() }
+                    }
+                    ModalDrawerSheet(
+                        modifier = Modifier.fillMaxSize().semantics {
+                            paneTitle = title
+                            dismiss {
+                                close()
+                                true
+                            }
+                        },
+                        drawerShape = drawerShape,
+                    ) { drawerContent() }
                 }
             }
         }
