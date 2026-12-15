@@ -254,7 +254,7 @@ private class LamiSupertonicAuditionSession(
     private val applicationContext: Context,
     private val gpuAccelerationEnabled: Boolean,
     private val sarah: Boolean,
-) : LamiResidentPcmSession, LamiGpuExperimentSession {
+) : LamiResidentPcmSession, LamiGpuExperimentSession, LiveOpeningPcmSource {
     private val language = if (sarah && LamiSupertonicStreamingRuntime.autoLanguageAvailable) "na" else "ja"
     private fun baselineProsodyForText(text: String): SupertonicPhraseProsody = when {
         sarah -> sarahProsody
@@ -316,6 +316,9 @@ private class LamiSupertonicAuditionSession(
     @Volatile private var chatCpuWarmed = false
     private val prewarmYieldRequested = AtomicBoolean()
     private val cpuPhrases = ChatReplyPhraseCache()
+    @Volatile private var lastCpuShortSynthesisMs: Long? = null
+    @Volatile private var lastGpuShortSynthesisMs: Long? = null
+    @Volatile private var openingPreparationDisabled = false
     private val memoryScope = CoroutineScope(SupervisorJob() + worker)
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
@@ -397,6 +400,10 @@ private class LamiSupertonicAuditionSession(
                             )
                             checkCurrent(request)
                             check(warm.sampleRate == SUPERTONIC_SAMPLE_RATE && warm.samples.isNotEmpty())
+                            if (text.codePointCount(0, text.length) <= SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS &&
+                                (generationStepsOverride ?: prosody.denoiseSteps ?: steps) == 5) {
+                                lastCpuShortSynthesisMs = SystemClock.elapsedRealtime() - synthesisStarted
+                            }
                             if (preparedPhraseCacheEnabled) {
                                 val resampler = SupertonicAuditionResampler()
                                 val parts = listOf(resampler.append(warm.samples), resampler.finish()).map(prosody::applyGain)
@@ -621,10 +628,13 @@ private class LamiSupertonicAuditionSession(
                 val cacheKey = if (observation != null && observation.snapshot.rules.isNotEmpty())
                     observation.cacheKey(phrase, baseNativeText(phrase)) else phrase
                 val cached = if (cacheCpu) cpuPhrases.get(cacheKey) else null
+                var actualCpu = cached != null || cpuForReply == true || npuBundle == null || qualityCpu ||
+                    LamiSupertonicJapaneseText.prefersCpuDiction(phrase) || learned(phrase)?.cpu == true
                 val started = SystemClock.elapsedRealtime()
                 val prepared = cached?.pcm ?: run {
                     val parts = mutableListOf<FloatArray>()
-                    streamPhrase(phrase, { parts += it.copyOf() }, genieXNpu, phraseIndex, forceCpu = cpuForReply == true)
+                    streamPhrase(phrase, { parts += it.copyOf() }, genieXNpu, phraseIndex, forceCpu = cpuForReply == true,
+                        onBackend = { actualCpu = it })
                     ChatReplyPacing.prepare(phrase, parts).also {
                         checkCurrent(request)
                         if (cacheCpu) cpuPhrases.put(cacheKey, it, SystemClock.elapsedRealtime() - started)
@@ -650,8 +660,7 @@ private class LamiSupertonicAuditionSession(
                 if (phraseIndex == 2) presentation?.followingPhraseReady?.complete(Unit)
                 for (block in prepared.blocks()) emit(block)
                 observation?.offer(phrase, baseNativeText(phrase), generationStepsOverride ?: prosodyForText(phrase).denoiseSteps ?: steps,
-                    cpuForReply == true || npuBundle == null || qualityCpu ||
-                        LamiSupertonicJapaneseText.prefersCpuDiction(phrase) || learned(phrase)?.cpu == true, prepared,
+                    actualCpu, prepared,
                     comparisonProfile(phrase, cpuForReply == true))
                 previousQuietFrames = prepared.trailingQuietFrames()
             } else {
@@ -688,14 +697,81 @@ private class LamiSupertonicAuditionSession(
         currentCoroutineContext()[ChatReplyAudioPresentation]?.followingPhraseReady?.complete(Unit)
     }
 
+
+    private data class LiveOpeningSignature(
+        val generation: Long,
+        val nativeText: String,
+        val prosody: SupertonicPhraseProsody,
+        val steps: Int,
+        val seed: Int,
+        val pronunciationFingerprint: String,
+        val gpu: Boolean,
+    )
+
+    override val canPrepareLiveOpening: Boolean get() {
+        if (closed.get() || engine == null || steps != 5 || openingPreparationDisabled ||
+            !LamiSupertonicStreamingRuntime.available || useUniDic && !LamiUniDicPronunciation.isPrepared) return false
+        val previous = if (gpuBundle == null) lastCpuShortSynthesisMs
+            else lastGpuShortSynthesisMs.takeIf { gpuState == 1 }
+        // Only a backend which has already synthesized a short phrase within the
+        // budget may speculate. No model load, GPU preparation or HTP work starts here.
+        return previous != null && previous in 0..250L
+    }
+
+    private fun liveOpeningSignature(text: String): LiveOpeningSignature? {
+        if (closed.get() || text.codePointCount(0, text.length) !in 1..SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS ||
+            useUniDic && !LamiUniDicPronunciation.isPrepared) return null
+        val prosody = prosodyForText(text)
+        val actualSteps = generationStepsOverride ?: prosody.denoiseSteps ?: steps
+        if (actualSteps != 5) return null
+        val native = nativeText(text)
+        if (native.codePointCount(0, native.length) !in 1..32) return null
+        if (gpuBundle != null && (gpuState != 1 || LamiSupertonicJapaneseText.prefersCpuDiction(text) ||
+            learned(text)?.cpu == true)) return null
+        return LiveOpeningSignature(generation.get(), native, prosody, actualSteps,
+            generationSeedOverride ?: learned(text)?.seed ?: 42,
+            liveOpeningPronunciationFingerprint(SpeechQualityCapture.current()?.snapshot), gpuBundle != null)
+    }
+
+    override suspend fun prepareLiveOpening(text: String, emit: suspend (FloatArray) -> Unit): Any? {
+        if (!canPrepareLiveOpening) return null
+        val signature = liveOpeningSignature(text) ?: return null
+        if (normalChatPlayback && gpuBundle == null && preparedPhraseCacheEnabled) {
+            val cacheKey = SpeechQualityCapture.current()?.cacheKey(text, baseNativeText(text)) ?: text
+            if (cpuPhrases.get(cacheKey) != null) return null
+        }
+        val began = SystemClock.elapsedRealtime()
+        return try {
+            // A speculative LLM holds HTP. Use the already warm CPU fallback, or the
+            // already warm GPU voice, with exactly the selected voice/prosody rules.
+            streamPhrase(text, emit, forceCpu = gpuBundle == null, requireWarmGpu = gpuBundle != null)
+            currentCoroutineContext().ensureActive()
+            signature.takeIf { SystemClock.elapsedRealtime() - began < LIVE_OPENING_PCM_ACCEPTANCE_BUDGET_MS &&
+                it == liveOpeningSignature(text) }
+        } finally {
+            // This is an acceptance deadline, not a promise that synchronous JNI
+            // can be interrupted. streamSupertonicNativePcm drains it before return.
+            if (SystemClock.elapsedRealtime() - began >= LIVE_OPENING_PCM_ACCEPTANCE_BUDGET_MS)
+                disableLiveOpeningPreparation()
+        }
+    }
+
+    override fun disableLiveOpeningPreparation() { openingPreparationDisabled = true }
+
     private suspend fun streamPhrase(
         text: String,
         emit: suspend (FloatArray) -> Unit,
         genieXNpu: LiveConversationGenieXNpu? = null,
         phraseIndex: Int = 0,
         forceCpu: Boolean = false,
+        requireWarmGpu: Boolean = false,
         onBackend: ((Boolean) -> Unit)? = null,
     ) {
+        val prepared = currentCoroutineContext()[CommittedLiveOpeningPcm]
+        if (prepared != null && prepared.replay(this, text, liveOpeningSignature(text), emit)) {
+            onBackend?.invoke(gpuBundle == null)
+            return
+        }
         if (!LamiSupertonicStreamingRuntime.available) {
             emit(synthesize(text))
             return
@@ -707,6 +783,9 @@ private class LamiSupertonicAuditionSession(
         val resampler = SupertonicAuditionResampler()
         var nativeSamples = 0L
         var hasSignal = false
+        var usedCpu = false
+        var usedGpu = false
+        val synthesisStarted = SystemClock.elapsedRealtime()
         streamSupertonicNativePcm(
             nativeDispatcher = worker,
             generate = { accept ->
@@ -720,6 +799,7 @@ private class LamiSupertonicAuditionSession(
                     val active = requireEngine()
                     val gpuReady = updateGpuState(active)
                     checkCurrent(request)
+                    if (requireWarmGpu && !gpuReady) throw CancellationException("Warm GPU voice is no longer available")
                     val spoken = nativeText(text)
                     val frames = vocoderFrames ?: if (spoken.codePointCount(0, spoken.length) >= 40) 16 else 8
                     val callback = LamiNativePcmCallback { chunk ->
@@ -736,7 +816,9 @@ private class LamiSupertonicAuditionSession(
                             genieXNpu?.selectCpuForShortPhrase(phraseIndex) == true)
                     val gpuSteps = generationStepsOverride ?: prosody.denoiseSteps ?: steps
                     val requestedGpu = gpuReady && gpuSteps in 5..7 && !dictionCpu && !forceCpu
-                    onBackend?.invoke(!requestedGpu && (verifiedNpuBundle == null || useCpu))
+                    usedGpu = requestedGpu
+                    usedCpu = !requestedGpu && (verifiedNpuBundle == null || useCpu)
+                    onBackend?.invoke(usedCpu)
                     if (useCpu) {
                         val stage = if (forceCpu) "supertonic_cpu_geniex_reply" else if (qualityCpu) "supertonic_cpu_quality_phrase"
                             else if (dictionCpu) "supertonic_cpu_diction_phrase"
@@ -777,6 +859,12 @@ private class LamiSupertonicAuditionSession(
         val tail = prosody.applyGain(resampler.finish())
         check(hasSignal || tail.any { kotlin.math.abs(it) > 0.00001f }) { "Supertonic 3 が無音を返しました。" }
         if (tail.isNotEmpty()) emit(tail)
+        if (textLength in 1..SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS &&
+            (generationStepsOverride ?: prosody.denoiseSteps ?: steps) == 5) {
+            val elapsed = SystemClock.elapsedRealtime() - synthesisStarted
+            if (usedGpu) lastGpuShortSynthesisMs = elapsed
+            else if (usedCpu) lastCpuShortSynthesisMs = elapsed
+        }
     }
 
     private suspend fun checkCurrent(request: Long) {

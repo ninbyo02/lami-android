@@ -1,5 +1,8 @@
 #include "../qwen3_tts_bf16_linear.h"
 #include "bf16_dot_runtime.h"
+#if !defined(LAMI_QWEN_BF16_JNI) && !defined(LAMI_QWEN_BF16_HOST_CAPI)
+#include "speculative_sampling.h"
+#endif
 
 #include <executorch/extension/module/module.h>
 #include <executorch/extension/tensor/tensor_ptr.h>
@@ -258,6 +261,7 @@ double median(std::vector<double> values) {
 #include "thread_frame_trial.h"
 #include "dual_frame_trial.h"
 #include "speculative_frame.h"
+#include "probabilistic_frame.h"
 
 }  // namespace
 
@@ -327,7 +331,8 @@ int main(int argc, char** argv) {
     const bool dual_trial = argc == 10 && std::string(argv[1]) == "--dual-frame-trial";
     const bool speculative_trial = argc == 9 && std::string(argv[1]) == "--speculative-frame-trial";
     const bool initial_only = argc == 9 && std::string(argv[1]) == "--batch-initial-frame-trial";
-    const bool verifier_trial = speculative_trial || initial_only;
+    const bool probabilistic_trial = (argc == 9 || argc == 10) && std::string(argv[1]) == "--probabilistic-frame-trial";
+    const bool verifier_trial = speculative_trial || initial_only || probabilistic_trial;
     if (!thread_trial && linear_kernel != lami::tts::bf16_runtime::Kernel::Exact) {
         std::cerr << "Approximate kernels require --thread-frame-trial; existing parity trials remain exact\n";
         return 2;
@@ -340,7 +345,8 @@ int main(int argc, char** argv) {
                   << "       " << argv[0] << " --body-frame-trial BF16.pte captured-inputs.f32 BUNDLE THREADS TOKEN_TRACE [ALTERNATE.pte]\n"
                   << "       " << argv[0] << " --dual-frame-trial BF16.pte CAPTURE_A CAPTURE_B BUNDLE THREADS TRACE_A TRACE_B DUAL.pte\n"
                   << "       " << argv[0] << " --speculative-frame-trial BF16.pte captured-inputs.f32 BUNDLE THREADS TOKEN_TRACE WIDTH VERIFIER.pte\n"
-                  << "       " << argv[0] << " --batch-initial-frame-trial BF16.pte captured-inputs.f32 BUNDLE THREADS TOKEN_TRACE 2 VERIFIER.pte\n";
+                  << "       " << argv[0] << " --batch-initial-frame-trial BF16.pte captured-inputs.f32 BUNDLE THREADS TOKEN_TRACE 2 VERIFIER.pte\n"
+                  << "       " << argv[0] << " --probabilistic-frame-trial BF16.pte captured-inputs.f32 BUNDLE THREADS REPORT.jsonl WIDTH VERIFIER.pte [SEED]\n";
         return 2;
     }
     try {
@@ -388,6 +394,21 @@ int main(int argc, char** argv) {
         if (frame_trial) return run_frame_trial(argv[2], argv[4], argv[6], captured, *benchmark_pool);
         if (body_trial) return run_body_frame_trial(argv[2], argv[4], argv[6], argc == 8 ? argv[7] : nullptr,
                                                    captured, *benchmark_pool);
+        if (probabilistic_trial) {
+            if (std::strlen(argv[7]) != 1 || argv[7][0] < '2' || argv[7][0] > '4') {
+                throw std::runtime_error("Probability trial requires a verifier width from 2 to 4");
+            }
+            uint64_t seed = 42;
+            if (argc == 10) {
+                const std::string value(argv[9]);
+                if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
+                    throw std::runtime_error("Probability trial seed must be an unsigned integer");
+                }
+                seed = std::stoull(value);
+            }
+            return run_probabilistic_frame_trial(argv[2], argv[8], argv[7][0] - '0', argv[4], argv[6],
+                                                 captured, *benchmark_pool, seed);
+        }
         if (verifier_trial) {
             return run_speculative_frame_trial(argv[2], argv[8], std::stoi(argv[7]), argv[4], argv[6], captured,
                                                *benchmark_pool, initial_only);

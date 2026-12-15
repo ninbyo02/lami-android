@@ -5,22 +5,29 @@ import math
 import re
 from collections import Counter, defaultdict
 
+from geniex_latency import GENIEX_STAGES, summarize_geniex
+
 LONG = (0, 2**63 - 1)
 OPTIONAL_TIME = (-1, 2**63 - 1)
+PCM_PREPARATION_STAGES = set("tts_pcm_preparation_started tts_pcm_preparation_first_pcm "
+                             "tts_pcm_preparation_ready tts_pcm_preparation_committed "
+                             "tts_pcm_preparation_reused tts_pcm_preparation_discarded".split())
 STAGES = set("question_accepted answer_first_token inference_first_token inference_finished answer_ready "
              "tts_queued tts_prepare_start tts_prepare_end tts_synthesis_start tts_first_pcm audio_track_play "
              "audio_presented audio_track_drained audio_track_interrupted audio_track_released tts_finished "
              "cancelled inference_failed no_audio supertonic_mutex_wait_start supertonic_mutex_wait_end "
              "tts_android_fallback geniex_request media_request_started captured_media_saved "
-             "chat_rows_ready geniex_call".split())
+             "chat_rows_ready geniex_call reply_preparation_reused".split()) | PCM_PREPARATION_STAGES
 STATUSES = set("local_complete fallback_complete no_speech failed closed cancelled voice_unavailable "
                "local_interrupted drained interrupted not_started".split())
 SCHEMAS = {
     "timing": ({"trace_id": LONG, "stage": STAGES, "elapsed_ms": LONG, "realtime_ms": LONG,
                 "speech_boundary_ms": OPTIONAL_TIME, "mic_pause_ms": LONG, "mic_interrupt_start_ms": LONG,
-                "request_id": LONG, "status": STATUSES,
+                "request_id": LONG, "status": STATUSES, "head_start_ms": LONG, "preparation_id": LONG,
                 "underruns": (0, 1_000_000)},
                {"trace_id", "stage", "elapsed_ms", "realtime_ms"}),
+    "geniex": ({"stage": GENIEX_STAGES, "request_id": LONG, "realtime_ms": LONG},
+               {"stage", "request_id", "realtime_ms"}),
     "compute": ({"trace_id": LONG, "requested_backend": {"npu", "cpu"}, "mutex_wait_ms": LONG,
                  "call_start_ms": LONG, "call_ms": LONG},
                 {"requested_backend", "mutex_wait_ms", "call_start_ms", "call_ms"}),
@@ -95,6 +102,10 @@ def validate_record(record):
     if kind == "timing" and "mic_interrupt_start_ms" in result and (
             result["stage"] != "cancelled" or result["mic_interrupt_start_ms"] > result["realtime_ms"]):
         raise ValueError("invalid microphone interruption onset")
+    if kind == "timing" and "head_start_ms" in result and result["stage"] != "reply_preparation_reused":
+        raise ValueError("invalid reply preparation head start")
+    if kind == "timing" and ((result["stage"] in PCM_PREPARATION_STAGES) != ("preparation_id" in result)):
+        raise ValueError("PCM preparation stages require their numeric owner")
     return result
 
 
@@ -102,16 +113,25 @@ def parse_numeric_line(line):
     """Reject entire lines with text, unknown fields or duplicate keys; never retain raw logs."""
     if len(line) > 4096:
         return None
-    values = {}
-    for token in line.strip().split():
+    tokens = line.strip().split()
+    geniex = bool(tokens and tokens[0] in GENIEX_STAGES)
+    values = {"stage": tokens.pop(0)} if geniex else {}
+    for token in tokens:
         key, sep, value = token.partition("=")
         if not sep or key in values:
             return None
         values[key] = value
-    kind = ("timing" if "stage" in values else "compute" if "requested_backend" in values else
-            "router" if "service_ms" in values else "client" if "outcome" in values else None)
+    kind = ("geniex" if geniex else "timing" if "stage" in values else
+            "compute" if "requested_backend" in values else "router" if "service_ms" in values else
+            "client" if "outcome" in values else None)
     if kind is None or "type" in values:
         return None
+    if geniex:
+        # GenieX logs an absolute elapsedRealtime under elapsed_ms; other live
+        # timing rows use elapsed_ms relative to their trace. Normalize only here.
+        if "elapsed_ms" not in values or "realtime_ms" in values:
+            return None
+        values["realtime_ms"] = values.pop("elapsed_ms")
     try:
         return validate_record(dict(values, type=kind))
     except ValueError:
@@ -179,6 +199,9 @@ def summarize(records):
             "mic_interrupt_to_stop_request_ms": cancelled - mic_interrupt if valid_mic_interrupt else None,
             "mic_interrupt_to_track_release_ms": track_release - mic_interrupt if valid_mic_interrupt else None,
             "voice_queue_ms": span("tts_queued", "tts_prepare_start"),
+            "accepted_to_first_text_ms": span("question_accepted", "answer_first_token"),
+            "first_text_to_tts_queued_ms": span("answer_first_token", "tts_queued"),
+            "reply_preparation_head_start_ms": first.get("reply_preparation_reused", {}).get("head_start_ms"),
             "first_voice_mutex_wait_ms": span("supertonic_mutex_wait_start", "supertonic_mutex_wait_end"),
             "npu_requests": sum(r["requested_backend"] == "npu" for r in compute) if compute else None,
             "cpu_requests": sum(r["requested_backend"] == "cpu" for r in compute) if compute else None,
@@ -211,7 +234,10 @@ def summarize(records):
         "metrics": {name: stats(t[name] for t in turns) for name in ["speech_end_to_output_ms", "mic_pause_to_boundary_ms",
                     "mic_pause_to_output_ms", "accepted_to_output_ms", "stop_request_to_track_release_ms",
                     "mic_interrupt_to_stop_request_ms", "mic_interrupt_to_track_release_ms", "voice_queue_ms",
-                    "first_voice_mutex_wait_ms", "underruns"]},
+                    "first_voice_mutex_wait_ms", "accepted_to_first_text_ms",
+                    "first_text_to_tts_queued_ms", "reply_preparation_head_start_ms", "underruns"]},
+        "geniex": summarize_geniex(records, stats),
+        "pcm_preparations": summarize_pcm_preparations(records),
         "requested_backends": dict(Counter(r["requested_backend"] for r in computes)),
         "laya": {"requests": len(routers), "cache_counts": dict(Counter(r["cache"] for r in routers)),
                  "expired_or_cancelled": sum(not r["current"] for r in routers),
@@ -256,3 +282,57 @@ def parse_battery(text):
 def parse_pss(text):
     found = re.search(r"TOTAL PSS:\s*(\d+)", text) or re.search(r"^\s*TOTAL\s+(\d+)\s", text, re.M)
     return int(found[1]) if found else None
+
+
+def summarize_pcm_preparations(records):
+    """Join only by preparation_id; the preparation trace has no accepted question."""
+    grouped = defaultdict(list)
+    accepted = defaultdict(set)
+    for event in records:
+        if event["type"] != "timing":
+            continue
+        if event["stage"] == "question_accepted":
+            accepted[event["trace_id"]].add(event["realtime_ms"])
+        elif event["stage"] in PCM_PREPARATION_STAGES:
+            grouped[event["preparation_id"]].append(event)
+    rows = []
+    metric_names = ("start_to_first_pcm_ms", "start_to_ready_ms", "ready_to_reuse_ms")
+    for preparation_id, events in sorted(grouped.items()):
+        stamps = defaultdict(set)
+        for event in events:
+            stamps[event["stage"].removeprefix("tts_pcm_preparation_")].add(event["realtime_ms"])
+        def stamp(stage):
+            times = stamps.get(stage, set())
+            return next(iter(times)) if len(times) == 1 else None
+        def span(start, end):
+            a, b = stamp(start), stamp(end)
+            return b - a if a is not None and b is not None and b >= a else None
+        linked = sorted({event["trace_id"] for event in events if event["stage"] in {
+            "tts_pcm_preparation_committed", "tts_pcm_preparation_reused"} and event["trace_id"] in accepted})
+        ambiguous = sorted(stage for stage, times in stamps.items() if len(times) > 1)
+        state = ("conflicting" if "reused" in stamps and "discarded" in stamps else
+                 "reused" if stamp("reused") is not None else
+                 "discarded" if stamp("discarded") is not None else
+                 "committed" if stamp("committed") is not None else
+                 "ready" if stamp("ready") is not None else "incomplete")
+        first_pcm = stamp("first_pcm")
+        rows.append({
+            "preparation_id": preparation_id, "trace_ids": linked, "state": state,
+            "started_observed": stamp("started") is not None, "ambiguous_stages": ambiguous,
+            "ambiguous_acceptance_trace_ids": [ident for ident in linked if len(accepted[ident]) != 1],
+            "start_to_first_pcm_ms": span("started", "first_pcm"),
+            "start_to_ready_ms": span("started", "ready"), "ready_to_reuse_ms": span("ready", "reused"),
+            "first_pcm_relative_to_acceptance": [
+                {"trace_id": ident, "offset_ms": first_pcm - next(iter(accepted[ident]))}
+                for ident in linked if first_pcm is not None and len(accepted[ident]) == 1],
+        })
+    return {
+        "candidates": rows, "candidate_count": len(rows),
+        "state_counts": dict(Counter(row["state"] for row in rows)),
+        "metrics": {name: stats(row[name] for row in rows) for name in metric_names},
+        "limits": [
+            "PCM readiness/reuse is not acoustic output onset or proof of a response-time improvement.",
+            "Candidates without a captured start or final adoption remain visible; these counts alone are not a reuse rate.",
+            "Negative PCM offsets mean preparation preceded question acceptance; missing/conflicting anchors stay unknown.",
+        ],
+    }

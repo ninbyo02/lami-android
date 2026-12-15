@@ -352,6 +352,7 @@ internal class GenieXClient(private val context: Context) {
         start: (IGenieXService, Long, IGenieXCallback) -> Unit,
     ) = callbackFlow {
         val requestId = SystemClock.elapsedRealtimeNanos()
+        if (onRequestSubmitted != null) logGenieXTiming(requestId, "geniex_request_created")
         val producer = this
         val terminal = AtomicBoolean()
         val lock = Any()

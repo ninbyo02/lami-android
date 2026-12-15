@@ -4,6 +4,9 @@ import io.github.ninbyo02.lami.geniex.GenieXClient
 import io.github.ninbyo02.lami.geniex.GenieXReply
 import io.github.ninbyo02.lami.geniex.GenieXRoute
 import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.tts.CommittedLiveOpeningPcm
+import io.github.ninbyo02.lami.tts.LiveConversationModelTts
+import io.github.ninbyo02.lami.tts.LiveOpeningPcmPreparation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -39,16 +42,21 @@ internal fun prepareLiveGenieXReply(
     question: String,
     memory: String,
     nowMs: () -> Long,
+    voice: LiveConversationModelTts? = null,
 ): PreparedLiveReply? {
     if (liveTextSearchSubject(question, cameraEnabled = false) != null || localPromptWithDeviceTime(question) != question) return null
     val prompt = withLiveConversationMemory(memory, liveAudioOnlyPrompt(question))
     val userTurn = listOf(GenieXTurn("user", prompt))
     val turns = if (liveConversationPromptGuidanceEnabled()) liveConversationGenieXTurns(userTurn) else userTurn
-    return PreparedLiveReply(scope, route, turns, nowMs) { onToken ->
+    val requestIds = PreparedLiveRequestIds()
+    return PreparedLiveReply(scope, route, turns, nowMs,
+        prepareOpening = voice?.let { selected -> { text -> selected.prepareLiveOpening(text) } },
+        allowOpeningClause = voice?.allowsPreparedOpeningClause == true,
+        requestIds = requestIds) { onToken ->
         var reply: GenieXReply? = null
         RemoteControlChatModelLease.tryRunMaintenance {
-            reply = if (resident != null) resident.generateReplyTraced(route, turns, {}, onToken)
-            else client.generateReplyTraced(route, turns, {}, onToken)
+            reply = if (resident != null) resident.generateReplyTraced(route, turns, requestIds::record, onToken)
+            else client.generateReplyTraced(route, turns, requestIds::record, onToken)
         }
         reply
     }
@@ -109,6 +117,9 @@ internal class PreparedLiveReply(
     private val route: GenieXRoute,
     private val turns: List<GenieXTurn>,
     private val nowMs: () -> Long,
+    private val prepareOpening: ((String) -> LiveOpeningPcmPreparation?)? = null,
+    allowOpeningClause: Boolean = false,
+    private val requestIds: PreparedLiveRequestIds = PreparedLiveRequestIds(),
     generate: suspend (onToken: (String) -> Unit) -> GenieXReply?,
 ) : AutoCloseable {
     private val startedAt = nowMs()
@@ -116,9 +127,16 @@ internal class PreparedLiveReply(
     private val result = CompletableDeferred<GenieXReply?>()
     private var claimed = false
     private var closed = false
+    private val openingChunks = LiveConversationSpeechChunks(allowOpeningClause = allowOpeningClause)
+    private val openingText = StringBuilder()
+    private var openingAttempted = false
+    private var openingPcm: LiveOpeningPcmPreparation? = null
     private val generation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         try {
-            result.complete(generate { tokens.trySend(it) })
+            result.complete(generate {
+                tokens.trySend(it)
+                observeOpening(it)
+            })
         } catch (cancelled: CancellationException) {
             result.complete(null)
             throw cancelled
@@ -138,6 +156,7 @@ internal class PreparedLiveReply(
         turns: List<GenieXTurn>,
         onReuse: (Long) -> Unit,
         onToken: (String) -> Unit,
+        onRequestSubmitted: (Long) -> Unit = {},
     ): GenieXReply? {
         if (closed || claimed) return null
         if (route != this.route || !matchingTurns(turns)) {
@@ -151,6 +170,7 @@ internal class PreparedLiveReply(
         try {
             // A draft that already failed can fall back without ever publishing its partial text.
             if (result.isCompleted && result.await() == null) return null
+            requestIds.publishTo(onRequestSubmitted)
             for (token in tokens) {
                 if (!emitted) onReuse(headStartMs)
                 emitted = true
@@ -169,6 +189,30 @@ internal class PreparedLiveReply(
         }
     }
 
+
+    private fun observeOpening(token: String) {
+        if (closed || claimed || openingAttempted || prepareOpening == null) return
+        val remaining = 256 - openingText.length
+        openingText.append(token.take(remaining))
+        openingChunks.onPartial(openingText.toString()) { text ->
+            openingAttempted = true
+            openingText.clear()
+            openingPcm = prepareOpening.invoke(text)
+        }
+        if (token.length >= remaining && !openingAttempted) {
+            openingAttempted = true
+            openingText.clear()
+        }
+    }
+
+    /** Only the already accepted consume callback can detach a ready audio candidate. */
+    fun takePreparedOpening(commit: (LiveOpeningPcmPreparation) -> CommittedLiveOpeningPcm?): CommittedLiveOpeningPcm? {
+        if (!claimed || closed) return null
+        val candidate = openingPcm ?: return null
+        openingPcm = null
+        return try { commit(candidate) } finally { candidate.close() }
+    }
+
     private fun matchingTurns(finalTurns: List<GenieXTurn>): Boolean {
         if (finalTurns.size != turns.size || finalTurns.isEmpty()) return false
         val last = turns.last()
@@ -182,7 +226,36 @@ internal class PreparedLiveReply(
         closed = true
         expiry.cancel()
         generation.cancel()
+        openingPcm?.close()
+        openingPcm = null
+        openingText.clear()
+        requestIds.close()
         tokens.cancel()
         result.complete(null)
+    }
+}
+
+/** Retains only bounded numeric IDs; publication begins after the model input is accepted. */
+internal class PreparedLiveRequestIds : AutoCloseable {
+    private val ids = mutableListOf<Long>()
+    private var publish: ((Long) -> Unit)? = null
+    private var closed = false
+
+    @Synchronized fun record(id: Long) {
+        if (closed || id < 0 || id in ids || ids.size == 8) return
+        ids += id
+        publish?.invoke(id)
+    }
+
+    @Synchronized fun publishTo(consumer: (Long) -> Unit) {
+        if (closed || publish != null) return
+        publish = consumer
+        ids.forEach(consumer)
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        publish = null
+        ids.clear()
     }
 }

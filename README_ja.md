@@ -111,6 +111,8 @@ Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメ�
 
 NemotronのGGUF・mmproj、日本語音声認識、LAMI Supertonic 3 Light5とLayaの配布準備状況は、[モデルのセットアップ](docs/model-setup.md)を参照してください。`takaX15`向けのHugging Face配布資料は[distribution/huggingface](distribution/huggingface/README.md)にあります。
 
+Light5の基本セットとGPU・NPU用追加データは、**設定 → 音声・補助モデルの取り込み**からフォルダまたはZIPを選んで取り込めます。保存後は音声モデル試聴で確認し、チャットの読み上げに適用します。対応端末・ランタイムの条件はセットアップ案内を参照してください。Layaの取り込みはDebug版のみです。
+
 ## CodexでPC作業
 
 LAMIで選んだローカルモデルで、Linux PC上のCodexにファイル編集やコマンド実行を依頼できます。PCのセットアップでLemonade・Ollama・Strata・YASAKANIなどを検出し、LAMIの **「設定 → サーバー設定 → QRでPCを追加」** から複数のバックエンドを一括登録できます。 [LAMI Codexの導入手順](tools/codex_bridge/README.md#はじめてのセットアップ)

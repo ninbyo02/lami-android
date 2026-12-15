@@ -347,3 +347,48 @@ are used. The original open entry point always disables persistence. Closing
 a cached handle prints one `quant_cache_summary` JSON event to stderr with its
 actual hit/miss/conversion and timing counters; this distinguishes genuine
 cache hits from fallback preparation in host feedback validation.
+
+
+## Probability-ratio speculative verification (host prototype)
+
+The standalone runner also has an opt-in probability-preserving sampling trial.
+It uses the existing width-2/3/4 verifier exports; no extra model training is required:
+
+```sh
+python3 -m unittest discover -s scripts/voice -p test_qwen_speculative_sampling.py -v
+lami_qwen_bf16_runner --probabilistic-frame-trial \
+  BF16.pte captured-inputs.f32 BUNDLE 4 report.jsonl 2 BF16-width2.pte 42
+```
+
+The final seed is optional (default 42). The report path must not already exist.
+This command requires the exact BF16-storage/FP32-arithmetic kernel; approximate
+projection modes are rejected. It is excluded from production JNI and the host C API.
+
+The prior `--speculative-frame-trial` keeps its same-draw token-match contract.
+The new trial applies temperature 0.9 and top-k 50 to both target and draft logits,
+accepts a proposal using an independent draw with probability `min(1, p/q)),
+and samples from normalized `max(p-q, 0)` after the first rejection. It commits
+only verifier rows with accepted input prefixes. If all drafts are accepted it
+samples the bonus code from the target's last verified row. A short remainder
+runs sequentially; no bonus extends beyond the 15 residual codebooks.
+EOS and the repeated-code penalty belong to Talker, which this trial does not run.
+
+A traced warm pass replays the candidate's selected codes through the original
+single-position graph and requires bit-exact logits, hidden states, K/V deltas,
+and summed embeddings. It also compares the new filtered CDF against the actual
+existing `sample_head` with nine draws per code. Same-seed output tokens or PCM
+are not expected to match because the new protocol consumes different random
+draws. The JSONL report is not the old Kotlin token-trace format.
+
+Four subsequent untraced passes per mode compare sequential, same-draw-match,
+and probability-ratio generation in round-robin order. Frame median/p95 pool all
+frames from all four passes; first-frame median and corpus-sum median each use
+four values. The initial correctness pass warms the models and is excluded from
+timing. These are captured Code Predictor conditions, not a Talker-feedback
+utterance, first PCM, or end-to-end playback measurement.
+
+The standalone sampler tests cover exact branch-mass reconstruction, filtered
+support, temperature and signed-zero ties, invalid inputs, and 400,000 fixed-seed
+empirical single-token/conditional-trajectory samples including first rejection,
+bonus, and EOS. See [the dated host results](../../../docs/qwen-code-predictor-probabilistic-speculation-20261214.md)
+for the measured scope and the decision to keep this outside production defaults.
