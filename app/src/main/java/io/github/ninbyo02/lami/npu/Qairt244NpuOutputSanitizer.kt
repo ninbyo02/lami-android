@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.npu
 
+import io.github.ninbyo02.lami.math.isStandaloneLatexDisplayDelimiter
+
 internal object Qairt244NpuOutputSanitizer {
     private val templateTokenPatterns = listOf(
         Regex("<start_of_turn>\\s*(?:user|model)?", RegexOption.IGNORE_CASE),
@@ -118,7 +120,7 @@ internal object Qairt244NpuOutputSanitizer {
                 continue
             }
             val normalizedAssistantText = assistantText.replace(Regex("\\s+"), " ")
-            if (!seenAssistantLines.add(normalizedAssistantText)) {
+            if (!seenAssistantLines.add(normalizedAssistantText) && !isStandaloneLatexDisplayDelimiter(assistantText)) {
                 removedTemplateTokenCount += 1
                 continue
             }

@@ -79,7 +79,9 @@ class GenieXService : Service() {
                 compute == ComputeTarget.NPU.value -> PrepareRequest(residentOwnerId, modelPath, projectorPath, ComputeTarget.NPU)
                 else -> null
             }
-            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation, waitForStoppedRequest = gpuText) {
+            // A discarded live reply may still be unwinding the NPU stream when the corrected request arrives.
+            val waitForStoppedRequest = gpuText || compute == ComputeTarget.NPU.value
+            startRequest(requestId, compute, callback, residentOwnerId, matchingPreparation, waitForStoppedRequest) {
                 runInference(requestId, modelPath, projectorPath, compute, history, residentOwnerId, maxOutputTokens, callback)
             }
         }
@@ -504,6 +506,8 @@ class GenieXService : Service() {
                         turns.map { ChatMessage(role = it.role, content = it.text) }.toTypedArray(), null, false,
                     ).getOrThrow()
                     logGenieXTiming(requestId, "geniex_prompt_ready")
+                    // SDK tokenization, prefill and the first decode are inside this interval.
+                    logGenieXTiming(requestId, "geniex_stream_start")
                     consumeGenieXStream(
                         stream = engine.generateStreamFlow(template.formattedText, config = generationConfig(maxTokens, template.chatTemplateGrammar)),
                         maxTokens = maxTokens,
@@ -519,12 +523,14 @@ class GenieXService : Service() {
                     }
                     val messages = turns.map { it.toVlmMessage() }.toTypedArray()
                     val template = engine.applyChatTemplate(messages)
+                    logGenieXTiming(requestId, "geniex_prompt_ready")
                     logGenieXTiming(requestId, "geniex_media_mapping_start")
                     val config = engine.injectMediaPathsToConfig(messages, generationConfig(maxTokens, template.chatTemplateGrammar))
                     check(config.imagePaths.orEmpty().toList() == imagePaths && config.audioCount == audioCount) {
                         "GenieX が添付ファイルを読み込めませんでした"
                     }
                     logGenieXTiming(requestId, "geniex_media_ready")
+                    logGenieXTiming(requestId, "geniex_stream_start")
                     consumeGenieXStream(
                         stream = engine.generateStreamFlow(template.formattedText, config = config),
                         maxTokens = maxTokens,

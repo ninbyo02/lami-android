@@ -1,0 +1,25 @@
+{
+  "model": "iic/speech_campplus_sv_zh_en_16k-common_advanced",
+  "license": "Apache-2.0",
+  "source": "https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced",
+  "files": [
+    {
+      "name": "campplus.onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "bytes": 28281165,
+      "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"
+    },
+    {
+      "name": "voxlock_enroll.onnx",
+      "url": "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models-v2/voxlock_enroll.onnx",
+      "bytes": 21024406,
+      "sha256": "850ed19ec52ff80421e4746b0028647f36ffba4997ab776b5180c49bd948f41e"
+    },
+    {
+      "name": "voxlock_chunk_int8.onnx",
+      "url": "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models-v2/voxlock_chunk_int8.onnx",
+      "bytes": 56561266,
+      "sha256": "2d1716a0df324188ec43e134ec72ba22d8ae13a7f2ce3a976a81113db844a65a"
+    }
+  ]
+}

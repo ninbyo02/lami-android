@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.text
 
+import io.github.ninbyo02.lami.math.findLatexMath
+
 sealed class Segment {
     data class Text(val text: String) : Segment()
     data class Code(
@@ -121,6 +123,19 @@ private fun parseImplicitCodeSegments(input: String): List<Segment> {
         return listOf(Segment.Code(lang = "html", code = input))
     }
     val lines = input.split("\n")
+    val displayMath = findLatexMath(input).filter { math ->
+        val startOfLine = input.lastIndexOf('\n', math.start - 1) + 1
+        math.display && !input.startsWith("    ", startOfLine) && input.getOrNull(startOfLine) != '\t'
+    }
+    var lineStart = 0
+    var mathIndex = 0
+    val codeLikeLines = lines.map { line ->
+        val lineEnd = lineStart + line.length
+        while (displayMath.getOrNull(mathIndex)?.end?.let { it <= lineStart } == true) mathIndex++
+        val inMath = displayMath.getOrNull(mathIndex)?.start?.let { it < lineEnd } == true
+        lineStart = lineEnd + 1
+        !inMath && isImplicitCodeLikeLine(line)
+    }
     val segments = mutableListOf<Segment>()
     val textBuffer = StringBuilder()
     val codeBuffer = StringBuilder()
@@ -145,7 +160,7 @@ private fun parseImplicitCodeSegments(input: String): List<Segment> {
     }
 
     lines.forEachIndexed { index, line ->
-        val isCodeLike = isImplicitCodeLikeLine(line)
+        val isCodeLike = codeLikeLines[index]
         if (inCodeBlock) {
             if (isCodeLike || line.isBlank()) {
                 appendLine(codeBuffer, line)
@@ -157,7 +172,10 @@ private fun parseImplicitCodeSegments(input: String): List<Segment> {
             return@forEachIndexed
         }
 
-        val shouldStartCodeBlock = isCodeLike && hasNearbyImplicitCodeLine(lines, index)
+        val shouldStartCodeBlock = isCodeLike && (
+            codeLikeLines.getOrNull(index + 1) == true ||
+                lines.getOrNull(index + 1)?.isBlank() == true && codeLikeLines.getOrNull(index + 2) == true
+            )
         if (shouldStartCodeBlock) {
             if (textBuffer.isNotEmpty()) {
                 segments.add(Segment.Text(textBuffer.toString()))
@@ -178,12 +196,6 @@ private fun parseImplicitCodeSegments(input: String): List<Segment> {
         segments.add(Segment.Text(textBuffer.toString()))
     }
     return if (segments.isEmpty()) listOf(Segment.Text(input)) else segments
-}
-
-private fun hasNearbyImplicitCodeLine(lines: List<String>, index: Int): Boolean {
-    if (index + 1 < lines.size && isImplicitCodeLikeLine(lines[index + 1])) return true
-    if (index + 2 < lines.size && lines[index + 1].isBlank() && isImplicitCodeLikeLine(lines[index + 2])) return true
-    return false
 }
 
 private fun isImplicitCodeLikeLine(line: String): Boolean {

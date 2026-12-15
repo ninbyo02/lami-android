@@ -918,7 +918,8 @@ class OllamaViewModel(
                     }
                     val chunkText = chunk.text
                     val shouldAppendChunk = when (activeMarkdownStreamingMode) {
-                        MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank()
+                        MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
+                            (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
                         MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> !chunkText.isNullOrEmpty()
                     }
                     if (shouldAppendChunk && chunkText != null) {

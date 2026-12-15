@@ -4,6 +4,7 @@
 #include <HTP/QnnHtpCommon.h>
 #include <HTP/QnnHtpDevice.h>
 #include <QnnInterface.h>
+#include <QnnSdkBuildId.h>
 #include <System/QnnSystemInterface.h>
 #include <android/log.h>
 #include <dlfcn.h>
@@ -26,15 +27,15 @@
 #include <string_view>
 #include <vector>
 
-static_assert(QNN_API_VERSION_MAJOR == 2 && QNN_API_VERSION_MINOR == 33 &&
-                  QNN_SYSTEM_API_VERSION_MAJOR == 1 &&
-                  QNN_SYSTEM_API_VERSION_MINOR == 8,
-              "Use the QAIRT 2.44.0.260225 headers from the APK runtime");
+static_assert(QNN_API_VERSION_MAJOR == 2 && QNN_SYSTEM_API_VERSION_MAJOR == 1 &&
+                  ((QNN_API_VERSION_MINOR == 39 && QNN_SYSTEM_API_VERSION_MINOR == 14) ||
+                   (QNN_API_VERSION_MINOR == 33 && QNN_SYSTEM_API_VERSION_MINOR == 8)),
+              "Use the QAIRT 2.50.40 or legacy 2.44 headers matching the APK runtime");
 
 namespace lami_supertonic {
 namespace {
 constexpr char kTag[] = "LamiSupertonicNpu";
-constexpr std::string_view kBuildPrefix = "v2.44.0.260225";
+constexpr std::string_view kContextBuildPrefix = "v2.44.0.260225";
 constexpr int32_t kLatentChannels = 144;
 constexpr int32_t kTextChannels = 256;
 constexpr int32_t kStyleLength = 50;
@@ -47,9 +48,9 @@ double Milliseconds(Clock::duration elapsed) {
   return std::chrono::duration<double, std::milli>(elapsed).count();
 }
 
-bool IsPinnedBuild(const char *build) {
+bool IsPinnedContextBuild(const char *build) {
   return build &&
-         std::string_view(build).substr(0, kBuildPrefix.size()) == kBuildPrefix;
+         std::string_view(build).substr(0, kContextBuildPrefix.size()) == kContextBuildPrefix;
 }
 
 struct Result {
@@ -407,7 +408,7 @@ class Session {
     }
     const char *build = nullptr;
     status = api_.backendGetBuildId(&build);
-    if (status != QNN_SUCCESS || !IsPinnedBuild(build)) {
+    if (status != QNN_SUCCESS || !build || std::string_view(build) != QNN_SDK_BUILD_ID) {
       return {"backend_build", status};
     }
 
@@ -435,7 +436,7 @@ class Session {
   template <typename Metadata>
   bool ReadMetadata(const Metadata &metadata, Shape shape) {
     if (metadata.backendId != QNN_BACKEND_ID_HTP ||
-        !IsPinnedBuild(metadata.buildId) || metadata.numGraphs != 1 ||
+        !IsPinnedContextBuild(metadata.buildId) || metadata.numGraphs != 1 ||
         !metadata.graphs) {
       return false;
     }

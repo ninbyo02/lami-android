@@ -4,6 +4,63 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveVoicePlaybackTest {
+    @Test fun onlyDirectReplyOpeningsChooseAnExpression() {
+        assertEquals(LiveReplyExpression.BRIGHT, liveReplyExpressionCue("それは、よかったですね。")?.expression)
+        assertEquals(LiveReplyExpression.BRIGHT, liveReplyExpressionCue("おめでとうございます！")?.expression)
+        assertEquals(LiveReplyExpression.GENTLE, liveReplyExpressionCue("どうか無理はしないでくださいね。")?.expression)
+        assertEquals(LiveReplyExpression.GENTLE, liveReplyExpressionCue("大変でしたね。")?.expression)
+        assertNull(liveReplyExpressionCue("「よかったですね」と言いました。"))
+        assertNull(liveReplyExpressionCue("よかったですね？"))
+        assertNull(liveReplyExpressionCue("よかったかどうかは分かりません。"))
+        assertNull(liveReplyExpressionCue("操作を受け付けました。"))
+    }
+
+    @Test fun preparedExpressionsChangeAtThePlayedVoiceFramesAndClearForAnOrdinarySentence() {
+        val pauses = LivePcmSentencePauses()
+        val timeline = LivePcmMouthTimeline(sentencePauses = pauses)
+        val speech = FloatArray(480) { 0.25f }
+        val first = FloatArray(90) + speech + FloatArray(240)
+        val second = FloatArray(120) + speech + FloatArray(240)
+        val third = FloatArray(160) + speech
+        pauses.prepareSentenceOpening("よかったですね。")
+        pauses.queue(first)
+        pauses.endSentence()
+        pauses.prepareSentenceOpening("無理しないでくださいね。")
+        pauses.queue(second)
+        pauses.endSentence()
+        pauses.prepareSentenceOpening("今日は休んでください。")
+        pauses.queue(third)
+        val merged = first + second + third
+        timeline.queue(merged, 0, merged.size)
+
+        timeline.presented(90, now = 10)
+        assertNull(timeline.replyExpression)
+        timeline.presented(91, now = 11)
+        val bright = timeline.replyExpression
+        assertEquals(LiveReplyExpression.BRIGHT, bright?.expression)
+        timeline.presented(first.size.toLong() + 120, now = 40)
+        assertTrue(timeline.isSentencePause)
+        assertSame(bright, timeline.replyExpression)
+        timeline.presented(first.size.toLong() + 121, now = 41)
+        assertEquals(LiveReplyExpression.GENTLE, timeline.replyExpression?.expression)
+        timeline.presented(first.size.toLong() + second.size + 161, now = 80)
+        assertNull(timeline.replyExpression)
+    }
+
+    @Test fun staleReplyAndCueTracksCannotSetTheCurrentExpression() {
+        val playback = LiveVoicePlayback()
+        val warm = requireNotNull(liveReplyExpressionCue("無理しないでくださいね。"))
+        val old = requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY))
+        old.present(LiveVoiceMouth.SMALL, false, warm)
+        assertSame(warm, playback.state.value.replyExpression)
+        playback.clear()
+        val cue = requireNotNull(playback.begin(LiveVoiceOutput.CUE))
+        old.present(LiveVoiceMouth.SMALL, false, warm)
+        cue.present(LiveVoiceMouth.OPEN, false, warm)
+        assertNull(playback.state.value.replyExpression)
+        assertEquals(LiveVoiceOutput.CUE, playback.state.value.output)
+    }
+
     @Test fun onlyPresentedVoiceOpensTheMouthAndSilenceClosesIt() {
         val timeline = LivePcmMouthTimeline()
         // Writes can accept a slice of a larger array; leading data outside the slice is irrelevant.
@@ -17,6 +74,7 @@ class LiveVoicePlaybackTest {
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(961, 141))
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(1_680, 170))
         assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(2_880, 220))
+        assertFalse(timeline.isSentencePause)
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(3_841, 260))
     }
 
@@ -48,10 +106,13 @@ class LiveVoicePlaybackTest {
 
         assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(0, 100))
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(960, 140)) // A short clause pause keeps the existing hold.
+        assertFalse(timeline.isSentencePause)
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(1_440, 160))
         assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(1_441, 161))
+        assertTrue(timeline.isSentencePause)
         assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(1_680, 170))
         assertEquals(LiveVoiceMouth.OPEN, timeline.presented(1_681, 171))
+        assertFalse(timeline.isSentencePause)
     }
 
     @Test fun missingOrAlreadyPlayedSilenceDoesNotKeepTheMouthClosedOverSpeech() {
@@ -124,6 +185,10 @@ class LiveVoicePlaybackTest {
         assertEquals(LiveVoicePlaybackState(LiveVoiceOutput.PCM_REPLY, LiveVoiceMouth.OPEN), playback.state.value)
         reply.present(LiveVoiceMouth.CLOSED)
         assertEquals(LiveVoicePlaybackState(LiveVoiceOutput.PCM_REPLY, LiveVoiceMouth.CLOSED), playback.state.value)
+        reply.present(LiveVoiceMouth.CLOSED, isSentencePause = true)
+        assertEquals(LiveVoicePlaybackState(LiveVoiceOutput.PCM_REPLY, LiveVoiceMouth.CLOSED, isSentencePause = true), playback.state.value)
+        reply.present(LiveVoiceMouth.SMALL)
+        assertFalse(playback.state.value.isSentencePause)
         playback.clear()
         reply.present(LiveVoiceMouth.OPEN)
         reply.close()

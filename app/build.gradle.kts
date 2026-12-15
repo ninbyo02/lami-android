@@ -135,6 +135,18 @@ val genieXAndroidNdkVersion = "28.2.13676358"
 val standardNpuRuntimeEnabled = providers.gradleProperty("lami.standardNpuRuntimeEnabled")
     .map { it.toBooleanStrict() }
     .orElse(false)
+val standardQairtSdk = providers.gradleProperty("lami.standardQairtSdkDir")
+    .orElse(providers.environmentVariable("QAIRT_SDK_ROOT"))
+    .orElse("${System.getProperty("user.home")}/compose/qairt/workspace/sdk/qairt/2.50.40.260831")
+    .map(rootProject::file)
+val standardQairtNativeInputs = providers.gradleProperty("lami.standardQairtNativeDir")
+    .map(rootProject::file)
+    .orElse(rootProject.file("artifacts/standard-qairt250/native"))
+val standardDebugQairtEnabled = !providers.gradleProperty("lami.allowMissingQairt244Jni")
+    .map { it.toBooleanStrict() }.orElse(false).get() ||
+    standardQairtNativeInputs.get().resolve("SHA256SUMS").isFile
+val standardQairtDebugJni = layout.buildDirectory.dir("generated/standardQairt250DebugJniLibs")
+val standardQairtReleaseJni = layout.buildDirectory.dir("generated/standardQairt250ReleaseJniLibs")
 
 val gpuIdlePrewarmDiagnostic = providers.gradleProperty("lami.gpuIdlePrewarmDiagnostic")
     .map { it.toBooleanStrict() }.orElse(false)
@@ -476,11 +488,11 @@ android {
     }
     sourceSets {
         maybeCreate("standardDebug").apply {
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/qairt244StandardDebugJniLibs"))
+            if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
         }
         maybeCreate("standardRelease").apply {
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/qairt244StandardReleaseJniLibs"))
             if (standardNpuRuntimeEnabled.get()) {
+                jniLibs.srcDir(standardQairtReleaseJni)
                 java.srcDir("src/standardNpuRuntime/java")
                 manifest.srcFile("src/standardNpuRuntime/AndroidManifest.xml")
             }
@@ -563,6 +575,23 @@ androidComponents {
 
         // GenieX opens its plugins and the Hexagon skel from nativeLibraryDir.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        val bundledStandardQairt = flavor == "standard" && when (variant.buildType) {
+            "debug" -> standardDebugQairtEnabled
+            "release" -> standardNpuRuntimeEnabled.get()
+            else -> false
+        }
+        if (bundledStandardQairt) {
+            variant.packaging.jniLibs.keepDebugSymbols.addAll(listOf(
+                "**/libQnn*.so", "**/libqnn_delegate_jni.so", "**/libLiteRt*.so",
+                "**/libGemmaModelConstraintProvider.so", "**/liblitertlm_jni.so", "**/liblami_qairt244_npu_jni.so",
+            ))
+            if (variant.buildType == "debug") {
+                // The integrated build checks the packaged Sherpa libraries against their AAR.
+                variant.packaging.jniLibs.keepDebugSymbols.addAll(listOf(
+                    "**/libonnxruntime.so", "**/libsherpa-onnx-jni.so",
+                ))
+            }
+        }
         if (
             variant.buildType == "release" &&
             flavor == "standard" &&
@@ -647,9 +676,15 @@ configurations.matching { configuration ->
     resolutionStrategy.force("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
 }
 
+configurations.matching { configuration ->
+    configuration.name.startsWith("standardDebug") || configuration.name.startsWith("standardRelease")
+}.configureEach {
+    exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
+    exclude(group = "com.qualcomm.qti", module = "qnn-litert-delegate")
+}
+
 // customBuildExperiment stages an explicit QAIRT runtime under its source set.
-// Keep the global QNN dependency for normal variants, but remove its native
-// runtime from this isolated experiment so the staged QAIRT version is exact.
+// The isolated experiment supplies its own native runtime.
 configurations.matching { configuration ->
     configuration.name.startsWith("customBuildExperiment")
 }.configureEach {
@@ -782,71 +817,10 @@ val trueEngineNpuProbeDebugNativePayloadOutputDir =
 val qairt244AppJniSmokeSource = layout.projectDirectory.file("src/customBuildExperimentDebug/cpp/lami_qairt244_smoke.cpp")
 val qairt244AppJniSmokeOutputDir = layout.projectDirectory.dir("src/customBuildExperimentDebug/jniLibs/arm64-v8a")
 val qairt244StandardDebugNativeSourceDir = layout.projectDirectory.dir("src/customBuildExperimentDebug/jniLibs/arm64-v8a")
-val qairt244StandardDebugGeneratedJniOutputDir =
-    layout.buildDirectory.dir("generated/qairt244StandardDebugJniLibs/arm64-v8a")
-val qairt244StandardReleaseGeneratedJniOutputDir =
-    layout.buildDirectory.dir("generated/qairt244StandardReleaseJniLibs/arm64-v8a")
-val qairt244StandardDebugMergedNativeLibDir =
-    layout.buildDirectory.dir("intermediates/merged_native_libs/standardDebug/mergeStandardDebugNativeLibs/out/lib/arm64-v8a")
-val qairt244StandardDebugStrippedNativeLibDir =
-    layout.buildDirectory.dir("intermediates/stripped_native_libs/standardDebug/stripStandardDebugDebugSymbols/out/lib/arm64-v8a")
 val qairt244NativeRunEditablePromptSymbol =
     "Java_io_github_ninbyo02_lami_ui_screens_home_Qairt244ShortMultitokenSmoke_nativeRunEditablePrompt"
 val qairt244NativeRunEditablePromptSymbolRegex =
     Regex("\\bGLOBAL\\b.*\\bDEFAULT\\b.*\\b" + Regex.escape(qairt244NativeRunEditablePromptSymbol) + "\\b")
-
-val allowMissingQairt244Jni =
-    providers.gradleProperty("lami.allowMissingQairt244Jni")
-        .map { it.toBooleanStrict() }
-        .orElse(false)
-
-fun prepareQairt244StandardDebugBuildOutputForCopy(
-    outputFile: File,
-    allowedOutputRoots: List<File>,
-    taskName: String,
-) {
-    val canonicalOutput = outputFile.canonicalFile
-    val allowed = allowedOutputRoots.any { root ->
-        val canonicalRoot = root.canonicalFile
-        canonicalOutput == canonicalRoot || canonicalOutput.toPath().startsWith(canonicalRoot.toPath())
-    }
-    require(allowed) {
-        "$taskName refused to modify non-build output file: ${canonicalOutput.absolutePath}"
-    }
-    val parent = canonicalOutput.parentFile
-    parent?.mkdirs()
-    if (parent != null && parent.exists() && !parent.canWrite()) {
-        parent.setWritable(true, true)
-    }
-    if (canonicalOutput.exists()) {
-        if (!canonicalOutput.canWrite()) {
-            canonicalOutput.setWritable(true, true)
-        }
-        if (!canonicalOutput.delete()) {
-            throw GradleException(
-                "$taskName failed to delete stale native lib before overlay: ${canonicalOutput.absolutePath}",
-            )
-        }
-        logger.lifecycle("$taskName removed stale native lib before overlay: ${canonicalOutput.absolutePath}")
-    }
-}
-
-fun prepareQairt244StandardDebugBuildOutputsForCopy(
-    sourceDir: File,
-    outputDir: File,
-    allowedOutputRoots: List<File>,
-    taskName: String,
-) {
-    sourceDir
-        .listFiles { file -> file.isFile && file.extension == "so" }
-        ?.forEach { sourceFile ->
-            prepareQairt244StandardDebugBuildOutputForCopy(
-                outputFile = File(outputDir, sourceFile.name),
-                allowedOutputRoots = allowedOutputRoots,
-                taskName = taskName,
-            )
-        }
-}
 
 fun findAndroidNdkClang(): File? {
     val explicitNdk = listOfNotNull(
@@ -1191,227 +1165,54 @@ tasks.register("stageTrueEngineNpuProbeDebugNativeLibs") {
     }
 }
 
-tasks.register("overlayQairt244StandardDebugNativeLibs") {
-    group = "build"
-    description = "Overlays the existing qairt244 SM8750 custom native stack into standardDebug for the hidden experiment."
-    inputs.files(
-        fileTree(qairt244StandardDebugGeneratedJniOutputDir) {
-            include("*.so")
-        },
-    )
-    dependsOn("stageQairt244StandardDebugNativeLibs")
-    dependsOn("mergeStandardDebugNativeLibs")
+val standardQairtManifest = rootProject.file("config/standard_qairt250_runtime.json")
+val standardQairtStager = rootProject.file("scripts/stage_standard_qairt250.py")
+val standardQairtSdkPaths = ((groovy.json.JsonSlurper().parse(standardQairtManifest) as Map<*, *>)["sdk"] as Map<*, *>)
+    .keys.map { it as String } + "include/QNN/QnnSdkBuildId.h"
 
-    doLast {
-        val sourceDir = qairt244StandardDebugGeneratedJniOutputDir.get().asFile
-        val outputDir = qairt244StandardDebugMergedNativeLibDir.get().asFile
-        prepareQairt244StandardDebugBuildOutputsForCopy(
-            sourceDir = sourceDir,
-            outputDir = outputDir,
-            allowedOutputRoots = listOf(qairt244StandardDebugMergedNativeLibDir.get().asFile),
-            taskName = name,
-        )
-        outputDir.mkdirs()
-        copy {
-            from(sourceDir) {
-                include("*.so")
-            }
-            into(outputDir)
+androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchExperiment" to "standard")) { variant ->
+    val enabled = when (variant.buildType) {
+        "debug" -> standardDebugQairtEnabled
+        "release" -> standardNpuRuntimeEnabled.get()
+        else -> false
+    }
+    if (!enabled) return@onVariants
+
+    val capitalized = variant.name.replaceFirstChar(Char::uppercaseChar)
+    val output = if (variant.buildType == "debug") standardQairtDebugJni else standardQairtReleaseJni
+    val stageRuntime = tasks.register<Exec>("stage${capitalized}Qairt250NativeLibs") {
+        group = "build"
+        inputs.file(standardQairtStager)
+        inputs.file(standardQairtManifest)
+        inputs.files(standardQairtSdk.map { sdk -> standardQairtSdkPaths.map(sdk::resolve) })
+        inputs.dir(standardQairtNativeInputs)
+        outputs.dir(output)
+        doFirst {
+            commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
+                "--native", standardQairtNativeInputs.get(), "--output", output.get().asFile)
         }
     }
-}
+    tasks.matching { it.name == "merge${capitalized}JniLibFolders" }.configureEach {
+        dependsOn(stageRuntime)
+    }
 
-tasks.register("stageQairt244StandardDebugNativeLibs") {
-    group = "build"
-    description = "Stages qairt244 SM8750 native libraries as standardDebug jniLibs inputs for the hidden experiment."
-    inputs.files(
-        fileTree(qairt244StandardDebugNativeSourceDir) {
-            include("*.so")
-            exclude("liblami_qairt244_smoke.so")
-        },
-    )
-    outputs.dir(qairt244StandardDebugGeneratedJniOutputDir)
-    inputs.property("allowMissingQairt244Jni", allowMissingQairt244Jni)
-
-    doLast {
-        val outputDir = qairt244StandardDebugGeneratedJniOutputDir.get().asFile
-        prepareQairt244StandardDebugBuildOutputsForCopy(
-            sourceDir = qairt244StandardDebugNativeSourceDir.asFile,
-            outputDir = outputDir,
-            allowedOutputRoots = listOf(qairt244StandardDebugGeneratedJniOutputDir.get().asFile),
-            taskName = name,
-        )
-        outputDir.mkdirs()
-        copy {
-            from(qairt244StandardDebugNativeSourceDir) {
-                include("*.so")
-                exclude("liblami_qairt244_smoke.so")
+    val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
+    val loader = variant.artifacts.getBuiltArtifactsLoader()
+    val verifyRuntime = tasks.register("verify${capitalized}Qairt250Apk") {
+        group = "verification"
+        inputs.dir(apkDirectory)
+        doLast {
+            val apks = requireNotNull(loader.load(apkDirectory.get())).elements
+            require(apks.isNotEmpty()) { "No APK was built for ${variant.name}" }
+            apks.forEach { apk ->
+                exec {
+                    commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
+                        "--native", standardQairtNativeInputs.get(), "--apk", apk.outputFile)
                 }
-            into(outputDir)
-        }
-        val litertLmJni = File(outputDir, "liblami_qairt244_npu_jni.so")
-        if (!litertLmJni.isFile && allowMissingQairt244Jni.get()) {
-            logger.warn(
-                "standardDebug is being assembled as an explicit non-NPU smoke artifact because " +
-                    "liblami_qairt244_npu_jni.so is not staged. Do not use this APK as NPU promotion evidence.",
-            )
-            return@doLast
-        }
-        require(litertLmJni.isFile) {
-            "standardDebug NPU route requires staged separated liblami_qairt244_npu_jni.so with qairt244 custom JNI symbols. Missing: ${litertLmJni.absolutePath}"
-        }
-        val symbolOutput = ByteArrayOutputStream()
-        val symbolError = ByteArrayOutputStream()
-        val symbolResult = exec {
-            commandLine("readelf", "-Ws", litertLmJni.absolutePath)
-            standardOutput = symbolOutput
-            errorOutput = symbolError
-            isIgnoreExitValue = true
-        }
-        val symbols = symbolOutput.toString()
-        require(
-            symbolResult.exitValue == 0 &&
-                qairt244NativeRunEditablePromptSymbolRegex.containsMatchIn(symbols),
-        ) {
-            "standardDebug NPU route requires qairt244 separated liblami_qairt244_npu_jni.so. " +
-                "The staged liblami_qairt244_npu_jni.so does not export the GLOBAL JNI nativeRunEditablePrompt symbol; " +
-                "rebuild/stage the patched LiteRT-LM artifact documented in docs/qairt244_native_artifact_reproducibility.md. " +
-                "file=${litertLmJni.absolutePath} readelf_error=${symbolError.toString().take(400)}"
-        }
-        val kotlinConversationJni = File(outputDir, "liblitertlm_jni.so")
-        require(kotlinConversationJni.isFile) {
-            "standardDebug NPU Conversation route requires patched stock-name liblitertlm_jni.so: ${kotlinConversationJni.absolutePath}"
-        }
-        val kotlinConversationStrings = ByteArrayOutputStream()
-        val kotlinConversationStringsResult = exec {
-            commandLine("strings", kotlinConversationJni.absolutePath)
-            standardOutput = kotlinConversationStrings
-            isIgnoreExitValue = true
-        }
-        require(
-            kotlinConversationStringsResult.exitValue == 0 &&
-                kotlinConversationStrings.toString().contains("qairt244_kotlin_npu_conversation_sampler_v1"),
-        ) {
-            "standardDebug NPU Conversation route requires the Kotlin NPU sampler-aligned JNI artifact: ${kotlinConversationJni.absolutePath}"
-        }
-    }
-}
-
-tasks.register("stageQairt244StandardReleaseNativeLibs") {
-    group = "build"
-    description = "Stages local SM8750 NPU runtime inputs for an explicitly enabled Standard Release candidate."
-    inputs.files(
-        fileTree(qairt244StandardDebugNativeSourceDir) {
-            include("*.so")
-            exclude("liblami_qairt244_smoke.so")
-        },
-    )
-    inputs.property("standardNpuRuntimeEnabled", standardNpuRuntimeEnabled)
-    outputs.dir(qairt244StandardReleaseGeneratedJniOutputDir)
-
-    doLast {
-        val sourceDir = qairt244StandardDebugNativeSourceDir.asFile
-        val outputDir = qairt244StandardReleaseGeneratedJniOutputDir.get().asFile
-        prepareQairt244StandardDebugBuildOutputsForCopy(
-            sourceDir = sourceDir,
-            outputDir = outputDir,
-            allowedOutputRoots = listOf(qairt244StandardReleaseGeneratedJniOutputDir.get().asFile),
-            taskName = name,
-        )
-        outputDir.mkdirs()
-        if (!standardNpuRuntimeEnabled.get()) {
-            logger.lifecycle("Standard Release NPU runtime disabled; generated vendor runtime directory is clean.")
-            return@doLast
-        }
-        copy {
-            from(sourceDir) {
-                include("*.so")
-                exclude("liblami_qairt244_smoke.so")
-                }
-            into(outputDir)
-        }
-        val npuJni = File(outputDir, "liblami_qairt244_npu_jni.so")
-        require(npuJni.isFile) {
-            "Enabled Standard Release NPU runtime requires local liblami_qairt244_npu_jni.so: ${npuJni.absolutePath}"
-        }
-        val symbolOutput = ByteArrayOutputStream()
-        val symbolResult = exec {
-            commandLine("readelf", "-Ws", npuJni.absolutePath)
-            standardOutput = symbolOutput
-            isIgnoreExitValue = true
-        }
-        require(
-            symbolResult.exitValue == 0 &&
-                qairt244NativeRunEditablePromptSymbolRegex.containsMatchIn(symbolOutput.toString()),
-        ) {
-            "Enabled Standard Release NPU runtime requires the pinned patched JNI artifact: ${npuJni.absolutePath}"
-        }
-        val kotlinConversationJni = File(outputDir, "liblitertlm_jni.so")
-        require(kotlinConversationJni.isFile) {
-            "Enabled Standard Release NPU Conversation runtime requires patched liblitertlm_jni.so: ${kotlinConversationJni.absolutePath}"
-        }
-        val kotlinConversationStrings = ByteArrayOutputStream()
-        val kotlinConversationStringsResult = exec {
-            commandLine("strings", kotlinConversationJni.absolutePath)
-            standardOutput = kotlinConversationStrings
-            isIgnoreExitValue = true
-        }
-        require(
-            kotlinConversationStringsResult.exitValue == 0 &&
-                kotlinConversationStrings.toString().contains("qairt244_kotlin_npu_conversation_sampler_v1"),
-        ) {
-            "Enabled Standard Release NPU Conversation runtime requires sampler-aligned liblitertlm_jni.so"
-        }
-    }
-}
-
-tasks.matching { it.name == "mergeStandardReleaseJniLibFolders" }.configureEach {
-    dependsOn("stageQairt244StandardReleaseNativeLibs")
-    // The same output directory serves enabled and disabled validation builds.
-    // AGP does not reliably snapshot the generated source directory contents,
-    // so force a fresh merge to prevent a previous NPU candidate from leaking
-    // custom LiteRT/QNN libraries into the normal distributable Release.
-    outputs.upToDateWhen { false }
-}
-
-tasks.register("overlayQairt244StandardDebugStrippedNativeLibs") {
-    group = "build"
-    description = "Keeps qairt244 SM8750 staged native libraries in standardDebug after AGP strip."
-    inputs.files(
-        fileTree(qairt244StandardDebugGeneratedJniOutputDir) {
-            include("*.so")
-        },
-    )
-    outputs.dir(qairt244StandardDebugStrippedNativeLibDir)
-    dependsOn("stageQairt244StandardDebugNativeLibs")
-    dependsOn("stripStandardDebugDebugSymbols")
-
-    doLast {
-        val sourceDir = qairt244StandardDebugGeneratedJniOutputDir.get().asFile
-        val outputDir = qairt244StandardDebugStrippedNativeLibDir.get().asFile
-        prepareQairt244StandardDebugBuildOutputsForCopy(
-            sourceDir = sourceDir,
-            outputDir = outputDir,
-            allowedOutputRoots = listOf(qairt244StandardDebugStrippedNativeLibDir.get().asFile),
-            taskName = name,
-        )
-        outputDir.mkdirs()
-        copy {
-            from(sourceDir) {
-                include("*.so")
             }
-            into(outputDir)
         }
     }
-}
-
-tasks.matching { it.name == "packageStandardDebug" }.configureEach {
-    dependsOn("overlayQairt244StandardDebugNativeLibs")
-    dependsOn("overlayQairt244StandardDebugStrippedNativeLibs")
-}
-
-tasks.matching { it.name == "mergeStandardDebugJniLibFolders" }.configureEach {
-    dependsOn("stageQairt244StandardDebugNativeLibs")
+    tasks.matching { it.name == "assemble$capitalized" }.configureEach { dependsOn(verifyRuntime) }
 }
 
 tasks.matching { it.name == "mergeDebugJniLibFolders" }.configureEach {
@@ -1810,6 +1611,24 @@ val prepareSmartTurnAssets by tasks.registering(Exec::class) {
 }
 android.sourceSets.getByName("main").assets.srcDir(smartTurnAssets)
 tasks.named("preBuild").configure { dependsOn(prepareSmartTurnAssets) }
+val liveSpeakerAssets = layout.buildDirectory.dir("generated/liveSpeakerAssets")
+val prepareLiveSpeakerAssets by tasks.registering(Exec::class) {
+    val manifest = layout.projectDirectory.file("src/main/assets/live_speaker/manifest.json")
+    inputs.files(manifest, speechQualityAssetScript)
+    outputs.dir(liveSpeakerAssets)
+    doFirst {
+        val args = mutableListOf(
+            "python3", speechQualityAssetScript.asFile.absolutePath,
+            "--manifest", manifest.asFile.absolutePath,
+            "--cache", rootProject.layout.projectDirectory.dir("artifacts/live-speaker-model").asFile.absolutePath,
+            "--output", liveSpeakerAssets.get().dir("live_speaker").asFile.absolutePath,
+        )
+        if (speechQualityOfflineBuild) args += "--offline"
+        commandLine(args)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(liveSpeakerAssets)
+tasks.named("preBuild").configure { dependsOn(prepareLiveSpeakerAssets) }
 android.sourceSets.getByName("main").jniLibs.srcDir(voiceAuditionJniRoot)
 val buildVoiceAuditionJni by tasks.registering {
     val kokoroSource = layout.projectDirectory.file("src/main/cpp/lami_kokoro_scratch_ort.cpp")
@@ -1819,15 +1638,16 @@ val buildVoiceAuditionJni by tasks.registering {
     val speechPhonemeSource = layout.projectDirectory.file("src/main/cpp/lami_speech_phonemes.cpp")
     val smartTurnSource = layout.projectDirectory.file("src/main/cpp/lami_smart_turn.cpp")
     val smartTurnFeatures = layout.projectDirectory.file("src/main/cpp/lami_smart_turn_features.h")
+    val liveSpeakerIsolationSource = layout.projectDirectory.file("src/main/cpp/lami_live_speaker_isolation.cpp")
     inputs.files(kokoroSource, matrixSource, qwenLiteRtSource, qwenStatefulLiteRtSource, speechPhonemeSource,
-        smartTurnSource, smartTurnFeatures)
+        smartTurnSource, smartTurnFeatures, liveSpeakerIsolationSource)
     inputs.dir(layout.projectDirectory.dir("src/main/cpp/ort27"))
     inputs.property("ndkVersion", genieXAndroidNdkVersion)
     val targets = mapOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64")
     outputs.files(voiceAuditionJniRoot.map { directory ->
         targets.keys.flatMap { abi ->
             listOf("lami_kokoro_scratch", "lami_voice_matrix", "lami_qwen_litert_decoder", "lami_qwen_litert_stateful_decoder",
-                "lami_speech_phonemes", "lami_smart_turn")
+                "lami_speech_phonemes", "lami_smart_turn", "lami_live_speaker_isolation")
                 .map { directory.file("$abi/lib$it.so") }
         }
     })
@@ -1845,6 +1665,12 @@ val buildVoiceAuditionJni by tasks.registering {
                     "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
                     "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl", "-landroid",
                     smartTurnSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_smart_turn.so").absolutePath)
+            }
+            exec {
+                commandLine(compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
+                    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-Wl,--exclude-libs,ALL",
+                    "-static-libstdc++", "-Wl,-z,max-page-size=16384", "-ldl", "-landroid",
+                    liveSpeakerIsolationSource.asFile.absolutePath, "-o", outputDir.resolve("liblami_live_speaker_isolation.so").absolutePath)
             }
             exec {
                 commandLine(compiler.absolutePath, "--target=$target-linux-android34", "-shared", "-fPIC", "-std=c++17", "-O2",
@@ -2088,6 +1914,10 @@ dependencies {
 
     //Markdown
     implementation("com.github.jeziellago:compose-markdown:$markdown")
+    val commonmarkVersion = "0.13.0"
+    implementation("com.atlassian.commonmark:commonmark:$commonmarkVersion")
+    implementation("com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
+    implementation("com.atlassian.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion")
 
     //implemented
     //noinspection UseTomlInstead
@@ -2124,6 +1954,12 @@ dependencies {
     add("trueEngineNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidTrueEngineNpuProbeDebugVersion")
     releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
     implementation("com.qualcomm.qti:qnn-runtime:2.34.0")
+    if (standardDebugQairtEnabled) {
+        add("standardDebugImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
+    }
+    if (standardNpuRuntimeEnabled.get()) {
+        add("standardReleaseImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
+    }
     implementation("com.qualcomm.qti:qnn-litert-delegate:2.34.0")
     implementation("com.google.mediapipe:tasks-genai:0.10.33")
     implementation("com.google.mediapipe:tasks-audio:1.2.2")

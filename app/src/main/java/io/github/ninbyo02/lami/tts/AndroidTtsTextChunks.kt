@@ -1,5 +1,21 @@
 package io.github.ninbyo02.lami.tts
 
+import java.text.BreakIterator
+import java.util.Locale
+
+/** Android TTS can report playback completion for each of these sentences. */
+internal fun splitAndroidTtsSentences(text: String): List<String> = buildList {
+    val boundaries = BreakIterator.getSentenceInstance(Locale.JAPANESE)
+    boundaries.setText(text)
+    var start = boundaries.first()
+    var end = boundaries.next()
+    while (end != BreakIterator.DONE) {
+        text.substring(start, end).trim().takeIf(String::isNotEmpty)?.let(::add)
+        start = end
+        end = boundaries.next()
+    }
+}
+
 /** Bounds the UTF-16 input length required by Android TTS without losing text or splitting a code point. */
 internal fun splitAndroidTtsText(text: String, maximumLength: Int): List<String> {
     require(maximumLength >= 2) { "Android TTS chunks must fit a surrogate pair" }

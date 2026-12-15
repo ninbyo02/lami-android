@@ -3,15 +3,18 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.tts.SpeechInlineCode
 import io.github.ninbyo02.lami.tts.SpeechUnits
 import io.github.ninbyo02.lami.tts.readCelsiusForJapaneseVoice
+import io.github.ninbyo02.lami.tts.readLatexForJapaneseSpeech
 import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 
 private val fenceListMarker = Regex("^(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+")
+private val pendingListMarker = Regex("""(?:[-+*]|[0-9]{1,9}[.)]?)""")
 
 /** Complete semantic spans before measuring the cumulative speech cursor. */
 internal fun assistantStreamingSpeechText(text: String, final: Boolean): String {
     val prose = assistantStreamingProse(text, final)
-    val links = readMarkdownLinkLabelsForSpeech(prose, holdPendingLink = !final)
+    val math = readLatexForJapaneseSpeech(prose, final)
+    val links = readMarkdownLinkLabelsForSpeech(math, holdPendingLink = !final)
     val inline = SpeechInlineCode.render(links, final, keepIsoDelimiters = true, keepShortDelimiters = true)
     return SpeechUnits.render(readCelsiusForJapaneseVoice(SpeechUnits.completePrefix(inline, final)))
 }
@@ -59,8 +62,10 @@ internal fun assistantStreamingProse(
                 append(describe(body.substring(length)))
                 if (newline >= 0) append('\n')
             }
-        } else if (!complete && (body.isEmpty() || marker != null && length == body.length)) {
-            // A later token can complete an opening fence on this same line.
+        } else if (!complete && (body.isEmpty() || marker != null && length == body.length ||
+                pendingListMarker.matches(body))
+        ) {
+            // A later token can complete a fence or list marker on this line.
         } else {
             append(line)
             if (newline >= 0) append('\n')

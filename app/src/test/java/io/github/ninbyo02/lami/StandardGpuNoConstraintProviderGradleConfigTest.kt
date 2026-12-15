@@ -7,23 +7,20 @@ import org.junit.Test
 
 class StandardGpuNoConstraintProviderGradleConfigTest {
     @Test
-    fun `standard debug stages the separated qairt244 NPU stack`() {
+    fun `standard QAIRT builds stage native libraries and verify the assembled APK`() {
         val gradle = appBuildGradleText()
-        val sourceSetsBlock = gradle.substringAfter("sourceSets {")
-            .substringBefore("androidComponents {")
-        val standardJniMergeBlock = gradle.substringAfter("tasks.matching {")
-            .substringBefore("tasks.register(\"verifyQairt244CustomBuildExperimentDebugNativeLibs\")")
-        val standardPackageBlock = gradle.substringAfter("tasks.register(\"overlayQairt244StandardDebugNativeLibs\")")
-            .substringBefore("tasks.register(\"dumpStandardDebugApkNativeLibs\")")
+        val standardRuntimeBlock = gradle.substringAfter("val standardQairtManifest")
+            .substringBefore("it.name == \"mergeDebugJniLibFolders\"")
 
-        assertTrue(sourceSetsBlock.contains("maybeCreate(\"standardDebug\")"))
-        assertTrue(sourceSetsBlock.contains("generated/qairt244StandardDebugJniLibs"))
-        assertTrue(standardJniMergeBlock.contains("mergeStandardDebugJniLibFolders\" }.configureEach"))
-        assertTrue(standardJniMergeBlock.contains("dependsOn(\"stageQairt244StandardDebugNativeLibs\")"))
-        assertTrue(standardPackageBlock.contains("stripStandardDebugDebugSymbols"))
-        assertTrue(standardPackageBlock.contains("overlayQairt244StandardDebugNativeLibs"))
-        assertTrue(standardPackageBlock.contains("packageStandardDebug\" }.configureEach"))
-        assertTrue(standardPackageBlock.contains("overlayQairt244StandardDebugStrippedNativeLibs"))
+        assertTrue(standardRuntimeBlock.contains(".withFlavor(\"dispatchExperiment\" to \"standard\")"))
+        assertTrue(standardRuntimeBlock.contains("if (!enabled) return@onVariants"))
+        assertTrue(standardRuntimeBlock.contains("\"stage\${capitalized}Qairt250NativeLibs\""))
+        assertTrue(standardRuntimeBlock.contains("\"merge\${capitalized}JniLibFolders\""))
+        assertTrue(standardRuntimeBlock.contains("dependsOn(stageRuntime)"))
+        assertTrue(standardRuntimeBlock.contains("\"verify\${capitalized}Qairt250Apk\""))
+        assertTrue(standardRuntimeBlock.contains("variant.artifacts.get(SingleArtifact.APK)"))
+        assertTrue(standardRuntimeBlock.contains("\"--apk\", apk.outputFile"))
+        assertTrue(standardRuntimeBlock.contains("\"assemble\$capitalized\" }.configureEach { dependsOn(verifyRuntime) }"))
     }
 
     @Test

@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveConversationTurnTakingPolicyTest {
+    @Test fun calendarCancellationTargetsTheReadAndRecognizesAddressedSpeech() {
+        for (text in listOf("予定の確認をやめて。", "ラミィ、予定の確認をやめてください", "Google カレンダーの読み取りを中止して")) {
+            assertTrue(text, liveCalendarReadStopCommand(text))
+        }
+        for (text in listOf("予定をキャンセルして", "予定の確認をやめないで", "「予定の確認をやめて」と言った",
+            "予定の確認をやめて、検索して", "検索をやめて")) {
+            assertFalse(text, liveCalendarReadStopCommand(text))
+        }
+    }
+
+    @Test fun earlyQuestionsRequireAClearPromptAndIgnoreQuotationOrAssistantEcho() {
+        val policy = LiveConversationTurnTakingPolicy()
+        policy.observe(true, true, true, "練習として『その理由は何ですか』と聞いてみましょう。")
+        for (text in listOf("具体例を一つ教えて", "それはどういう意味", "どこにありますか", "もう少し短く説明して")) {
+            assertEquals(text, policy.interimQuestion(text, requireAddress = false))
+        }
+        for (text in listOf("うん", "なるほど", "具体例を一つ", "その理由は何ですか", "うん、その理由は何ですか",
+            "『具体例を一つ教えて』", "具体例を一つ教えてと言われた", "エアコンをつけて")) {
+            assertNull(text, policy.interimQuestion(text, requireAddress = false))
+        }
+        assertNull(policy.interimQuestion("具体例を一つ教えて", requireAddress = true))
+    }
+
     @Test fun continuationIsAnExplicitReadingCommand() {
         for (text in listOf("ラミィ、続き読んで。", "ねえ、ラミィ、つづきから よんで", "読み上げを再開してください")) {
             assertTrue(text, liveReadingResumeCommand(text))
@@ -118,6 +141,7 @@ class LiveConversationTurnTakingPolicyTest {
     @Test fun theFollowUpWindowAdmitsOnlyFinalConversationalRequests() {
         val policy = LiveConversationTurnTakingPolicy()
         val refinements = listOf("もう少し短く。", "もっと分かりやすく教えてください", "じゃあ理由は？",
+            "もうすこし、くわしく説明して", "ようてんだけ教えて", "さっきの説明をもういちど",
             "さっきの説明をもう一度", "最初の条件で予定をまとめて", "それはどういう意味ですか？")
         for (text in refinements) {
             assertEquals(text, LiveSpeechIntent.IGNORE, policy.decide(text, false, true, true, true).intent)

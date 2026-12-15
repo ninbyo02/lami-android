@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.tts.readCelsiusForJapaneseVoice
+import io.github.ninbyo02.lami.tts.readLatexForJapaneseSpeech
 import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.ChatReplyPacing
 import io.github.ninbyo02.lami.tts.hasSpeechLettersOrDigits
@@ -31,7 +32,8 @@ internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean =
         })
         else -> source
     }
-    val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(prose)))
+    val math = readLatexForJapaneseSpeech(prose)
+    val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(math)))
         .let { SpeechTextBuilder.prepareHeadingsForSpeech(it) }
         .replace("\r\n", "\n")
         .replace("\r", "\n")

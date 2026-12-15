@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.ninbyo02.lami.skills.calendar.CalendarAgenda
 import io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.GoogleCalendarReader
 import io.github.ninbyo02.lami.skills.calendar.calendarAgendaMessage
@@ -13,14 +14,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class CalendarReadingStage { READING, PERMISSION }
+internal enum class CalendarReadingStage { READING, PERMISSION, READY }
 internal data class CalendarReadingSession(
     val id: String,
     val chatId: Int,
     val intent: CalendarReadIntent,
     val prompt: String,
     val stage: CalendarReadingStage = CalendarReadingStage.READING,
+    val deferReply: Boolean = false,
 )
+
+internal data class CalendarReadingReply(val text: String, val speech: String)
 
 /** Calendar answers come from the provider, without giving calendar contents to a language model. */
 internal class CalendarReadingConversation(
@@ -36,10 +40,14 @@ internal class CalendarReadingConversation(
     val active: Boolean get() = pending != null || failure != null
     private var job: Job? = null
     private var closed = false
+    private var latestId: String? = null
+    private data class ReadyReply(val reply: CalendarReadingReply, val agenda: CalendarAgenda?)
+    private var readyReply: ReadyReply? = null
 
-    fun submit(chatId: Int, prompt: String, intent: CalendarReadIntent): Boolean {
+    fun submit(chatId: Int, prompt: String, intent: CalendarReadIntent, deferReply: Boolean = false): Boolean {
         if (closed || active) return false
-        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt)
+        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt, deferReply = deferReply)
+        latestId = owner.id
         pending = owner
         job = scope.launch {
             try {
@@ -76,18 +84,17 @@ internal class CalendarReadingConversation(
             val text = if (!hasPermission()) permissionHelp else "カレンダーの予定を読み取れませんでした。端末のカレンダー同期状態を確認して、もう一度送信してください。予定がないことは確認できていません。"
             Triple(text, text, null)
         }
-        if (!owns(owner)) return
-        if (agenda != null) {
-            try { messages.recordReadHistory?.invoke(owner.chatId, owner.prompt, agenda) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (owns(owner)) failure = "予定の照会結果を履歴に保存できませんでした。"
-            }
-        }
-        answer(owner, text, speech)
+        answer(owner, text, speech, agenda)
     }
 
-    private suspend fun answer(owner: CalendarReadingSession, text: String, speech: String = text) {
+    private suspend fun answer(owner: CalendarReadingSession, text: String, speech: String = text, agenda: CalendarAgenda? = null) {
+        if (!owns(owner)) return
+        if (owner.deferReply) {
+            readyReply = ReadyReply(CalendarReadingReply(text, speech), agenda)
+            pending = owner.copy(stage = CalendarReadingStage.READY)
+            return
+        }
+        if (agenda != null) recordHistory(owner, agenda)
         if (!owns(owner)) return
         try { messages.assistantWithSpeech(owner.chatId, text, speech) }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -95,10 +102,41 @@ internal class CalendarReadingConversation(
         finish(owner)
     }
 
+    /** The conversation claims a ready reply on Main before starting any output. */
+    fun takeReadyReply(id: String): CalendarReadingReply? {
+        val owner = pending?.takeIf { it.id == id && it.stage == CalendarReadingStage.READY } ?: return null
+        val result = readyReply ?: return null
+        readyReply = null
+        finish(owner)
+        result.agenda?.let { agenda -> scope.launch { recordHistory(owner, agenda) } }
+        return result.reply
+    }
+
+    private suspend fun recordHistory(owner: CalendarReadingSession, agenda: CalendarAgenda) {
+        try { messages.recordReadHistory?.invoke(owner.chatId, owner.prompt, agenda) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (latestId == owner.id) failure = "予定の照会結果を履歴に保存できませんでした。"
+        }
+    }
+
     private fun owns(owner: CalendarReadingSession): Boolean = !closed && pending?.id == owner.id
     private fun finish(owner: CalendarReadingSession) { if (owns(owner)) pending = null }
 
-    fun dismiss() { job?.cancel(); pending = null; failure = null }
+    fun cancel(id: String): Boolean {
+        if (pending?.id != id) return false
+        dismiss()
+        return true
+    }
+
+    fun dismiss() {
+        pending = null
+        readyReply = null
+        latestId = null
+        failure = null
+        job?.cancel()
+        job = null
+    }
     fun close() { closed = true; dismiss() }
 
     companion object {

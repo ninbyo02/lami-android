@@ -41,7 +41,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
             .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(minimum, 4_096)).build()
-        val activity = feedback?.let { ChatLiveSpeechActivityDetector() }
+        val activity = feedback?.let { ChatLiveSpeechActivityDetector(it.speakerAudio) }
         var echoCanceler: AcousticEchoCanceler? = null
         var noiseSuppressor: NoiseSuppressor? = null
         try {

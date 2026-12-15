@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -123,6 +124,105 @@ class VoiceAuditionControllerTest {
         controller.close()
         runCurrent()
         assertEquals(2, model.closes)
+    }
+
+    @Test
+    fun importWaitsForNativeCloseAndBlocksLifecyclePrewarmAndPlayback() = runTest {
+        val closed = CompletableDeferred<Unit>()
+        val finishImport = CompletableDeferred<Unit>()
+        val model = TestModel("voice", warmMs = 60, beforeClose = { closed.await() })
+        val controller = controller(model)
+        controller.setForeground(true)
+        controller.selectModel(model.id)
+        controller.setVisible(true)
+        var entered = false
+        var result: String? = null
+        val importing = launch {
+            result = controller.withModelImport {
+                entered = true
+                assertEquals(1, model.closes)
+                finishImport.await()
+                "imported"
+            }
+        }
+        runCurrent()
+        assertFalse(entered)
+        assertNull(controller.state.value.readyOptionId)
+
+        closed.complete(Unit)
+        runCurrent()
+        assertTrue(entered)
+        controller.setVisible(false)
+        controller.setVisible(true)
+        controller.setForeground(false)
+        controller.setForeground(true)
+        controller.refresh()
+        controller.play(model.id, "こんにちは。")
+        runCurrent()
+        assertEquals(1, model.opens)
+        assertFalse(controller.state.value.busy)
+
+        finishImport.complete(Unit)
+        importing.join()
+        assertEquals("imported", result)
+        advanceTimeBy(61)
+        assertEquals(2, model.opens)
+        assertEquals(model.id, controller.state.value.readyOptionId)
+        controller.close()
+        runCurrent()
+        assertEquals(2, model.closes)
+    }
+
+    @Test
+    fun cancellingImportStillWaitsForCloseBeforeRestoringAudition() = runTest {
+        val closed = CompletableDeferred<Unit>()
+        val model = TestModel("voice", beforeClose = { closed.await() })
+        val controller = controller(model)
+        controller.setForeground(true)
+        controller.selectModel(model.id)
+        controller.setVisible(true)
+        var entered = false
+        val importing = launch { controller.withModelImport { entered = true } }
+        runCurrent()
+        importing.cancel()
+        controller.refresh()
+        controller.play(model.id, "こんにちは。")
+        runCurrent()
+        assertFalse(importing.isCompleted)
+        assertEquals(1, model.opens)
+
+        closed.complete(Unit)
+        importing.join()
+        runCurrent()
+        assertFalse(entered)
+        assertTrue(importing.isCancelled)
+        assertEquals(1, model.closes)
+        assertEquals(2, model.opens)
+        assertEquals(model.id, controller.state.value.readyOptionId)
+        controller.close()
+        runCurrent()
+    }
+
+    @Test
+    fun failedImportRestoresSelectedVoiceAndPropagatesFailure() = runTest {
+        val model = TestModel("voice")
+        val controller = controller(model)
+        controller.setForeground(true)
+        controller.selectModel(model.id)
+        controller.setVisible(true)
+        val failure = IllegalArgumentException("invalid bundle")
+
+        val result = runCatching {
+            controller.withModelImport { throw failure }
+        }
+
+        assertEquals(failure, result.exceptionOrNull())
+        runCurrent()
+        assertEquals(1, model.closes)
+        assertEquals(2, model.opens)
+        assertEquals(model.id, controller.state.value.readyOptionId)
+        controller.close()
+        runCurrent()
     }
 
     private fun TestScope.controller(vararg models: TestModel): VoiceAuditionController {

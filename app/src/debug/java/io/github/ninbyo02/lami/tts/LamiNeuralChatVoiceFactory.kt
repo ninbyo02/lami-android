@@ -62,6 +62,7 @@ object LamiNeuralChatVoiceFactory {
             context.getSharedPreferences("lami_cute_debug_trial", Context.MODE_PRIVATE)
                 .getBoolean("streaming_enabled", false)
         },
+        preferEarlyStart = false,
     )
 
     @JvmStatic

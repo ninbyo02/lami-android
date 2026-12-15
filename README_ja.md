@@ -105,6 +105,8 @@ Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメ�
 
 NemotronのGGUF・mmproj、日本語音声認識、LAMI Supertonic 3 Light5とLayaの配布準備状況は、[モデルのセットアップ](docs/model-setup.md)を参照してください。`takaX15`向けのHugging Face配布資料は[distribution/huggingface](distribution/huggingface/README.md)にあります。
 
+Light5の基本セットとGPU・NPU用追加データは、**設定 → 音声・補助モデルの取り込み**からフォルダまたはZIPを選んで取り込めます。保存後は音声モデル試聴で確認し、チャットの読み上げに適用します。対応端末・ランタイムの条件はセットアップ案内を参照してください。Layaの取り込みはDebug版のみです。
+
 ## CodexでPC作業
 
 LAMIで選んだローカルモデルで、Linux PC上のCodexにファイル編集やコマンド実行を依頼できます。PCのセットアップでLemonade・Ollama・Strata・YASAKANIなどを検出し、LAMIの **「設定 → サーバー設定 → QRでPCを追加」** から複数のバックエンドを一括登録できます。 [LAMI Codexの導入手順](tools/codex_bridge/README.md#はじめてのセットアップ)
@@ -199,6 +201,8 @@ main `6e9fcb7`に対する12月6日の[Android CI](https://github.com/ninbyo02/l
 ### リモートバックエンド
 
 Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続を実装しています。モデル・メディア・ツール対応はProviderに依存します。任意のPC Codexブリッジは、選択した対応サービス／モデルを使い、専用のPC接続先と認証が必要です。
+
+**設定 → サーバー設定**の一覧で、登録済みサービスの「モデル解放」からロード済みのモデルを選んで解放できます。YASAKANIは登録済みのCodexブリッジを使い、Codexが作業中の場合は完了後に解放します。vLLMはサーバーがスリープAPIを提供している場合に、同じ画面からスリープと復帰を操作できます。LAMI（Termux）は解放API対応版のLAMI Gatewayが必要です。OpenAI互換はllama.cppのルーターモードのモデル管理APIに対応しています。
 
 ### ローカルLiteRT-LM / MediaPipeバックエンド
 
@@ -328,10 +332,10 @@ QAIRT JNIをローカルに配置していないクリーンな取得状態か�
 
 この指定はローカルJNI入力の欠落を許可するもので、常にNPUを無効にするスイッチではありません。QAIRT JNI未配置の場合は、ホストCIと同じNPUなしのスモーク検証用構成です。
 
-Standardのユニットテストを実行:
+同じクリーンな取得状態からStandardのユニットテストを実行します。
 
 ```bash
-./gradlew :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
+./gradlew -Plami.allowMissingQairt244Jni=true :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
 ```
 
 通常のStandard Release成果物をビルド:

@@ -40,7 +40,7 @@ internal class LamiSupertonicNpuBundle private constructor(
         const val CPU_MODEL_ID = "supertonic3-light5"
         const val RELATIVE_DIRECTORY = "local_models/tts_acceleration/supertonic3/light5-npu"
         const val SOC = "SM8750"
-        private const val QAIRT = "2.44.0.260225"
+        private const val CONTEXT_QAIRT = "2.44.0.260225"
         private const val ESTIMATOR_SHA256 = "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
         private val requiredLibraries = listOf(
             "libQnnHtp.so", "libQnnSystem.so", "libQnnHtpV79Stub.so", "libQnnHtpV79Skel.so",
@@ -69,7 +69,7 @@ internal class LamiSupertonicNpuBundle private constructor(
             }
             val data = JSONObject(manifest.readText())
             require(data.getInt("version") == 1 && data.getString("backend") == "qnn-htp" &&
-                data.getString("soc") == SOC && data.getString("qairtVersion") == QAIRT &&
+                data.getString("soc") == SOC && data.getString("qairtVersion") == CONTEXT_QAIRT &&
                 data.getString("vectorEstimatorSha256") == ESTIMATOR_SHA256) { "incompatible_context_manifest" }
             val entries = data.getJSONArray("buckets")
             require(entries.length() == buckets.size) { "invalid_context_count" }

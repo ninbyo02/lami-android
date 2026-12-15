@@ -25,10 +25,11 @@ private fun normalizeSearchCondition(text: String): String = Normalizer.normaliz
     .replace(Regex("(?<=[0-9]),(?=[0-9]{3}(?:[^0-9]|$))"), "")
     .trim().trimEnd('。', '.', '!', '！').trim()
 
-private val CONDITION_END = "(?:にして(?:ください|下さい)?|で(?:探して(?:ください|下さい)?|お願い(?:します)?)?|(?:を)?優先(?:して(?:ください|下さい)?)?|(?:の)?もの(?:を)?(?:優先|探して)?|(?:の)?物(?:を)?(?:優先|探して)?|がいい(?:です)?|に絞って|だけで?|のみ)?"
+private val CONDITION_END = "(?:にして(?:ください|下さい)?|で(?:探して(?:ください|下さい)?|お願い(?:します)?)?|(?:を)?優先(?:して(?:ください|下さい)?)?|(?:の)?もの(?:を)?(?:優先|探して)?|(?:の)?物(?:を)?(?:優先|探して)?|がいい(?:です)?|に絞って|だけ(?:で(?:(?:探して|検索して)(?:ください|下さい)?)?)?|のみ)?"
 private val MONEY = "[0-9一二三四五六七八九十百千万]+(?:\\.[0-9]+)?(?:万|千)?(?:[0-9]+千)?円"
+private const val ORIGIN_WORD = "(?:日本製|国産|中国製|台湾製|韓国製|米国製|ドイツ製)"
 private val BUDGET = Regex("^(?:(?:予算|価格|値段)(?:は|を)?(?:上限)?\\s*)?($MONEY)(まで|以下|以内|程度|くらい|ぐらい)?$CONDITION_END$")
-private val ORIGIN = Regex("^(?:製造国(?:は|を)?)?(日本製|国産|中国製|台湾製|韓国製|米国製|ドイツ製)$CONDITION_END$")
+private val ORIGIN = Regex("^(?:製造国(?:は|を)?)?($ORIGIN_WORD)$CONDITION_END$")
 private val BRAND = Regex("^(?:メーカー|ブランド)(?:は|を)?[\\s:：]*(.{1,24}?)$CONDITION_END$")
 private val COLOR = Regex("^(?:色(?:は|を)?)?(白|白色|白い|黒|黒色|黒い|赤|赤色|青|青色|グレー|ベージュ|シルバー|木目)(?:もの|物)?$CONDITION_END$")
 private val SIZE = Regex("^(?:サイズ(?:は|を)?)?(小型|小さめ|コンパクト|大型|大きめ|薄型)$CONDITION_END$")
@@ -87,7 +88,7 @@ internal fun initialLiveSearchConditions(question: String): List<LiveSearchCondi
     val budget = Regex("(?:予算(?:は|を)?\\s*)?($MONEY)(?:まで|以下|以内)").find(text)
         ?.takeIf { it.groupValues[1].length <= 22 }
         ?.let { LiveSearchCondition(LiveSearchConditionKind.BUDGET, "${it.groupValues[1]}以下") }
-    val origin = Regex("日本製|国産|中国製|台湾製|韓国製|米国製|ドイツ製").findAll(text)
+    val origin = Regex(ORIGIN_WORD).findAll(text)
         .filterNot { Regex("^(?:ではなく|以外|を除|は除|は避|には?こだわ|でなく|じゃなく|は不要)").containsMatchIn(text.drop(it.range.last + 1)) }
         .lastOrNull()
         ?.let { LiveSearchCondition(LiveSearchConditionKind.ORIGIN, it.value) }
@@ -103,6 +104,7 @@ internal fun initialLiveTextSearchSubject(subject: String): Pair<String, List<Li
         Regex("(?:予算(?:は|を)?\\s*)?$MONEY(?:まで|以下|以内)|無料(?=の|で|だけ)").find(text),
         Regex("$DATE_WORD(?=の|に|[、, ]|$)").find(text),
         Regex("(?:屋内|室内|屋外)(?=の|で|だけ|$)").find(text),
+        Regex("$ORIGIN_WORD(?=の|で(?:[、,\\s]|$)|だけ|[、, ]|$)").find(text),
     ).mapNotNull { match -> parseSearchCondition(match.value)?.let { match to it } }
     for ((match, _) in matches.sortedByDescending { it.first.range.first }) {
         text = text.replaceRange(match.range, " ")

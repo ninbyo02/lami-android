@@ -168,7 +168,7 @@ class ChatHeaderPlaybackInstrumentedTest {
         }
     }
 
-    @Test fun pcmPlaybackUsesTheSavedSpeakingAnimationAndReturnsToThinking() = runBlocking {
+    @Test fun pcmPlaybackUsesTheSavedSpeakingAnimationAndRestsAtSentenceBoundaries() = runBlocking {
         val preferences = SettingsPreferences(compose.activity.applicationContext)
         val savedAnimation = preferences.characterAnimationEnabledFlow.first()
         val savedSheet = preferences.spriteCurrentSheetOverrideEnabled.first()
@@ -244,6 +244,13 @@ class ChatHeaderPlaybackInstrumentedTest {
                     useUnmergedTree = true).assertExists()
             }
             assertEquals(setOf(2, 3, 4), speechFrames)
+
+            compose.runOnIdle { track.present(LiveVoiceMouth.CLOSED, isSentencePause = true) }
+            waitForSpriteDebug("resolvedStatus=Ready spriteState=READY", advanceClock = true)
+            compose.runOnIdle { track.present(LiveVoiceMouth.OPEN) }
+            waitForSpriteDebug("resolvedStatus=Speaking spriteState=SPEAKING", advanceClock = true)
+            waitForSpriteDebug("baseFrames=[2, 3] baseIntervalMs=120", advanceClock = true)
+
             compose.runOnIdle { playback.clear(); track.present(LiveVoiceMouth.OPEN); track.close() }
             waitForSpriteDebug("resolvedStatus=Thinking spriteState=THINKING", advanceClock = true)
             waitForSpriteDebug("baseFrames=[7, 7, 7, 7, 7, 7, 7, 7] baseIntervalMs=120", advanceClock = true)
@@ -300,7 +307,7 @@ class ChatHeaderPlaybackInstrumentedTest {
             awaitVoice()
             val presentedAt = SystemClock.elapsedRealtime()
             withTimeout(20_000) {
-                val pause = LiveVoicePlaybackState(LiveVoiceOutput.PCM_REPLY, LiveVoiceMouth.CLOSED)
+                val pause = LiveVoicePlaybackState(LiveVoiceOutput.PCM_REPLY, LiveVoiceMouth.CLOSED, isSentencePause = true)
                 while (progress.completedSentences != 1 || voice.playbackState.value != pause) delay(10)
             }
             awaitVoice()

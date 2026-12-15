@@ -123,6 +123,7 @@ internal class VoiceAuditionController(
     private var foreground = false
     private var visible = false
     private var closed = false
+    private var modelImportActive = false
 
     fun setForeground(active: Boolean) {
         if (closed || foreground == active) return
@@ -148,7 +149,7 @@ internal class VoiceAuditionController(
     }
 
     fun refresh() {
-        if (closed || !foreground || state.value.busy) return
+        if (closed || modelImportActive || !foreground || state.value.busy) return
         refreshJob?.cancel()
         invalidateSession()
         mutableState.update { it.copy(refreshing = true) }
@@ -174,7 +175,7 @@ internal class VoiceAuditionController(
     }
 
     fun play(optionId: String, text: String) {
-        if (closed || !foreground || !visible || state.value.refreshing || state.value.busy || text.isBlank()) return
+        if (closed || modelImportActive || !foreground || !visible || state.value.refreshing || state.value.busy || text.isBlank()) return
         val model = availableModel(optionId) ?: return
         val tapped = clock()
         val readyAtTap = state.value.readyOptionId == optionId
@@ -235,7 +236,7 @@ internal class VoiceAuditionController(
         models.firstOrNull { it.id == optionId && it.unavailableReason == null }
 
     private fun prepareSelection() {
-        if (!foreground || !visible || preparation?.isActive == true || state.value.refreshing || state.value.busy) return
+        if (closed || modelImportActive || !foreground || !visible || preparation?.isActive == true || state.value.refreshing || state.value.busy) return
         val model = availableModel(selectedModelId) ?: return
         if (state.value.readyOptionId == model.id) return
         val owner = generation
@@ -287,6 +288,31 @@ internal class VoiceAuditionController(
         mutableState.update { it.copy(stopping = true) }
         playingSession?.cancel()
         playback?.cancel()
+    }
+
+    /** Keep model discovery and native sessions stopped for the complete import transaction. */
+    suspend fun <T> withModelImport(block: suspend () -> T): T {
+        check(!closed) { "音声設定は既に閉じられています" }
+        check(!modelImportActive) { "モデルの取り込みが進行中です" }
+        modelImportActive = true
+        val pending = listOfNotNull(refreshJob, preparation, playback)
+        refreshJob?.cancel()
+        mutableState.update { it.copy(refreshing = false) }
+        invalidateSession()
+        try {
+            // Native prewarm/close can finish after cancellation. Do not let a cancelled
+            // import re-enable discovery until every previous owner has released its files.
+            withContext(NonCancellable) {
+                pending.forEach { it.join() }
+                sessionLock.withLock { releaseResident() }
+            }
+            currentCoroutineContext().ensureActive()
+            check(!closed) { "音声設定は既に閉じられています" }
+            return block()
+        } finally {
+            modelImportActive = false
+            refresh()
+        }
     }
 
     private fun invalidateSession() {
@@ -468,7 +494,8 @@ internal suspend fun playVoicePcm(
         val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }?.framePosition
         if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
         mouthTimeline?.let {
-            liveMouth.present(it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime()))
+            val mouth = it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime())
+            liveMouth.present(mouth, isSentencePause = it.isSentencePause, replyExpression = it.replyExpression)
         }
         if (presentation == null || presented) return
         val target = presentationFrame ?: return

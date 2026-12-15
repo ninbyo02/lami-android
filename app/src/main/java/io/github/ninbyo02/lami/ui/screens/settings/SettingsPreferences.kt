@@ -173,6 +173,10 @@ data class ReadyAnimationSettings(
             frameSequence = listOf(0, 0, 0, 0),
             intervalMs = 180,
         )
+        val LISTENING_DEFAULT = ReadyAnimationSettings(
+            frameSequence = listOf(7, 7, 7),
+            intervalMs = 120,
+        )
         val TALKING_DEFAULT = ReadyAnimationSettings(
             frameSequence = listOf(0, 6, 0, 6),
             intervalMs = 120,
@@ -240,6 +244,15 @@ data class InsertionAnimationSettings(
             cooldownLoops = 5,
             exclusive = false,
         )
+        val LISTENING_DEFAULT = InsertionAnimationSettings(
+            enabled = true,
+            patterns = listOf(InsertionPattern(frameSequence = listOf(5), weight = 1, intervalMs = 120)),
+            intervalMs = null,
+            everyNLoops = 3,
+            probabilityPercent = 40,
+            cooldownLoops = 0,
+            exclusive = false,
+        )
         val TALKING_DEFAULT = InsertionAnimationSettings(
             enabled = true,
             patterns = listOf(
@@ -266,8 +279,7 @@ data class InsertionAnimationSettings(
             cooldownLoops = 5,
             exclusive = true,
         )
-        // OFFLINE は挿入アニメ無効（パターン空）
-        val OFFLINE_DEFAULT = InsertionAnimationSettings(
+        val DISABLED = InsertionAnimationSettings(
             enabled = false,
             patterns = emptyList(),
             intervalMs = null,
@@ -276,6 +288,7 @@ data class InsertionAnimationSettings(
             cooldownLoops = 0,
             exclusive = false,
         )
+        val OFFLINE_DEFAULT = DISABLED
         // ERROR のデフォルト: per-state JSON の ErrorLight に合わせる
         val ERROR_DEFAULT = InsertionAnimationSettings(
             enabled = true,
@@ -341,6 +354,7 @@ data class InsertionPatternConfig(
 // state別選択キー保存用の最小enum（既存定義が無い前提）
 enum class SpriteState {
     READY,
+    LISTENING,
     IDLE,
     SPEAKING,
     TALK_SHORT,
@@ -462,6 +476,7 @@ class SettingsPreferences(private val context: Context) {
     private val spriteAnimationsMigratedV1Key = booleanPreferencesKey("sprite_animations_migrated_v1")
     // state別に最後に選択したアニメキーを保存する（段階移行用）
     private val selectedKeyReadyKey = stringPreferencesKey("sprite_selected_key_ready")
+    private val selectedKeyListeningKey = stringPreferencesKey("sprite_selected_key_listening")
     private val selectedKeyIdleKey = stringPreferencesKey("sprite_selected_key_idle")
     private val selectedKeySpeakingKey = stringPreferencesKey("sprite_selected_key_speaking")
     private val selectedKeyTalkShortKey = stringPreferencesKey("sprite_selected_key_talk_short")
@@ -535,6 +550,7 @@ class SettingsPreferences(private val context: Context) {
     // PR17: state別JSONが正（読み取り/保存の本命）
     // JSON形式（state別最小）: { "animationKey": "...", "base": {...}, "insertion": {...} }
     private val spriteAnimationJsonReadyKey = stringPreferencesKey("sprite_animation_json_ready")
+    private val spriteAnimationJsonListeningKey = stringPreferencesKey("sprite_animation_json_listening")
     private val spriteAnimationJsonSpeakingKey = stringPreferencesKey("sprite_animation_json_speaking")
     private val spriteAnimationJsonIdleKey = stringPreferencesKey("sprite_animation_json_idle")
     private val spriteAnimationJsonTalkShortKey = stringPreferencesKey("sprite_animation_json_talk_short")
@@ -630,7 +646,7 @@ class SettingsPreferences(private val context: Context) {
             repairOfflineErrorPerStateJsonIfNeeded()
         }
         .map { preferences ->
-            preferences[spriteAnimationJsonPreferencesKey(state)]
+            spriteAnimationJsonForCurrentSheet(preferences, state)
         }
 
     // 復元優先順位:
@@ -638,9 +654,38 @@ class SettingsPreferences(private val context: Context) {
     // 2) 旧全体JSON（sprite_animations_json）※読み取り専用 fallback
     // 3) それ以前のlegacy（legacyToAllAnimationsJsonOrNull が担当）
     fun resolvedSpriteAnimationJsonFlow(state: SpriteState): Flow<String?> = context.dataStore.data.map { preferences ->
-        val perState = preferences[spriteAnimationJsonPreferencesKey(state)]
+        val perState = spriteAnimationJsonForCurrentSheet(preferences, state)
         val legacy = preferences[spriteAnimationsJsonKey]
         perState?.takeIf { it.isNotBlank() } ?: legacy?.takeIf { it.isNotBlank() }
+    }
+
+    private val bundledListeningDefaultJson by lazy {
+        buildPerStateAnimationJsonOrNull(
+            animationKey = ALL_ANIMATIONS_LISTENING_KEY,
+            baseSettings = ReadyAnimationSettings.LISTENING_DEFAULT,
+            insertionSettings = InsertionAnimationSettings.LISTENING_DEFAULT,
+        )
+    }
+
+    private val customSheetListeningDefaultJson by lazy {
+        buildPerStateAnimationJsonOrNull(
+            animationKey = ALL_ANIMATIONS_LISTENING_KEY,
+            baseSettings = ReadyAnimationSettings(frameSequence = listOf(0), intervalMs = 1_000),
+            insertionSettings = InsertionAnimationSettings.DISABLED,
+        )
+    }
+
+    private fun spriteAnimationJsonForCurrentSheet(preferences: Preferences, state: SpriteState): String? {
+        val saved = preferences[spriteAnimationJsonPreferencesKey(state)]
+        if (state != SpriteState.LISTENING || (!saved.isNullOrBlank() && readMetaUserModifiedOrNull(saved) != false)) {
+            return saved
+        }
+        // Resolve unmodified Listening settings against the current sheet and bundled defaults.
+        return if (preferences[spriteCurrentSheetOverrideEnabledKey] == true) {
+            customSheetListeningDefaultJson
+        } else {
+            bundledListeningDefaultJson
+        }
     }
 
     internal fun resolvedErrorSpriteAnimationFlow(
@@ -1653,8 +1698,13 @@ class SettingsPreferences(private val context: Context) {
                 insertionSettings = insertionDefaults,
             )
             if (perStateJson != null) {
-                saveSpriteAnimationJson(state, perStateJson)
-                saved = true
+                val key = spriteAnimationJsonPreferencesKey(state)
+                context.dataStore.edit { updated ->
+                    if (updated[key].isNullOrBlank()) {
+                        updated[key] = perStateJson
+                        saved = true
+                    }
+                }
             }
         }
         val corrected = correctOfflineBaseIntervalIfNeeded(preferences)
@@ -2194,6 +2244,7 @@ class SettingsPreferences(private val context: Context) {
     fun defaultKeyForState(state: SpriteState): String =
         when (state) {
             SpriteState.READY -> "Ready"
+            SpriteState.LISTENING -> ALL_ANIMATIONS_LISTENING_KEY
             SpriteState.IDLE -> "Idle"
             SpriteState.SPEAKING -> "TalkDefault"
             SpriteState.TALK_SHORT -> "TalkShort"
@@ -2273,6 +2324,7 @@ class SettingsPreferences(private val context: Context) {
             }
             val (baseDefaults, insertionDefaults) = when (normalizedKey) {
                 ALL_ANIMATIONS_READY_KEY -> ReadyAnimationSettings.READY_DEFAULT to InsertionAnimationSettings.READY_DEFAULT
+                ALL_ANIMATIONS_LISTENING_KEY -> defaultsForState(SpriteState.LISTENING)
                 ALL_ANIMATIONS_TALKING_KEY -> ReadyAnimationSettings.TALKING_DEFAULT to InsertionAnimationSettings.TALKING_DEFAULT
                 ALL_ANIMATIONS_THINKING_KEY -> ReadyAnimationSettings.THINKING_DEFAULT to InsertionAnimationSettings.THINKING_DEFAULT
                 else -> ReadyAnimationSettings.DEFAULT to InsertionAnimationSettings.DEFAULT
@@ -2465,6 +2517,7 @@ class SettingsPreferences(private val context: Context) {
     private fun defaultsForState(state: SpriteState): Pair<ReadyAnimationSettings, InsertionAnimationSettings> =
         when (state) {
             SpriteState.READY -> ReadyAnimationSettings.READY_DEFAULT to InsertionAnimationSettings.READY_DEFAULT
+            SpriteState.LISTENING -> ReadyAnimationSettings.LISTENING_DEFAULT to InsertionAnimationSettings.LISTENING_DEFAULT
             SpriteState.IDLE -> ReadyAnimationSettings.IDLE_DEFAULT to InsertionAnimationSettings.IDLE_DEFAULT
             SpriteState.SPEAKING -> ReadyAnimationSettings.TALKING_DEFAULT to InsertionAnimationSettings.TALKING_DEFAULT
             SpriteState.TALK_SHORT -> talkShortBaseDefaults to talkShortInsertionDefaults
@@ -2516,6 +2569,7 @@ class SettingsPreferences(private val context: Context) {
     private fun legacyAnimationKeysForState(state: SpriteState): List<String> =
         when (state) {
             SpriteState.READY -> listOf(ALL_ANIMATIONS_READY_KEY, ALL_ANIMATIONS_READY_LEGACY_KEY)
+            SpriteState.LISTENING -> listOf(ALL_ANIMATIONS_LISTENING_KEY)
             SpriteState.SPEAKING -> listOf(ALL_ANIMATIONS_TALKING_KEY, "Speaking")
             SpriteState.TALK_SHORT -> listOf("TalkShort")
             SpriteState.TALK_LONG -> listOf("TalkLong")
@@ -3026,6 +3080,7 @@ class SettingsPreferences(private val context: Context) {
     // state別キーのマッピングはここで一元化する
     private fun selectedKeyPreferencesKey(state: SpriteState) = when (state) {
         SpriteState.READY -> selectedKeyReadyKey
+        SpriteState.LISTENING -> selectedKeyListeningKey
         SpriteState.IDLE -> selectedKeyIdleKey
         SpriteState.SPEAKING -> selectedKeySpeakingKey
         SpriteState.TALK_SHORT -> selectedKeyTalkShortKey
@@ -3038,6 +3093,7 @@ class SettingsPreferences(private val context: Context) {
 
     private fun spriteAnimationJsonPreferencesKey(state: SpriteState) = when (state) {
         SpriteState.READY -> spriteAnimationJsonReadyKey
+        SpriteState.LISTENING -> spriteAnimationJsonListeningKey
         SpriteState.IDLE -> spriteAnimationJsonIdleKey
         SpriteState.SPEAKING -> spriteAnimationJsonSpeakingKey
         SpriteState.TALK_SHORT -> spriteAnimationJsonTalkShortKey
@@ -3074,6 +3130,7 @@ class SettingsPreferences(private val context: Context) {
         const val ALL_ANIMATIONS_READY_KEY = "Ready"
         const val ALL_ANIMATIONS_TALKING_KEY = "Talking"
         const val ALL_ANIMATIONS_THINKING_KEY = "Thinking"
+        private const val ALL_ANIMATIONS_LISTENING_KEY = "Listening"
         const val ALL_ANIMATIONS_READY_LEGACY_KEY = "ReadyBlink"
         const val JSON_VERSION_KEY = "version"
         const val JSON_ANIMATIONS_KEY = "animations"
@@ -3118,13 +3175,36 @@ fun InsertionAnimationSettings.shouldAttemptInsertion(
     return true
 }
 
-internal class LiveTurnComparisonPreferences(context: Context) {
+internal class LiveReplyPreparationPreference(context: Context) {
     private val store = context.applicationContext.dataStore
-    private val key = booleanPreferencesKey("live_turn_comparison")
+    private val key = booleanPreferencesKey("live_reply_preparation")
 
     val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
 
     suspend fun setEnabled(value: Boolean) {
         store.edit { it[key] = value }
+    }
+}
+
+internal class LiveTurnComparisonPreferences(context: Context) {
+    private val store = context.applicationContext.dataStore
+    private val key = booleanPreferencesKey("live_turn_comparison")
+    private val waitingKey = booleanPreferencesKey("live_smart_turn_waiting")
+    private val earlyEndKey = booleanPreferencesKey("live_smart_turn_early_end")
+
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+    val smartTurnWaiting: Flow<Boolean> = store.data.map { it[waitingKey] ?: true }.distinctUntilChanged()
+    val smartTurnEarlyEnd: Flow<Boolean> = store.data.map { it[earlyEndKey] ?: false }.distinctUntilChanged()
+
+    suspend fun setEnabled(value: Boolean) {
+        store.edit { it[key] = value }
+    }
+
+    suspend fun setSmartTurnWaiting(value: Boolean) {
+        store.edit { it[waitingKey] = value }
+    }
+
+    suspend fun setSmartTurnEarlyEnd(value: Boolean) {
+        store.edit { it[earlyEndKey] = value }
     }
 }

@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val DEFAULT_TTS_SPEECH_RATE = 0.92f
 private const val DEFAULT_TTS_PITCH = 1.18f
+internal const val ANDROID_SENTENCE_POSE_MS = 80L
 private const val TTS_REFERENCE_PHRASE = "こんにちは。ラミィです。今日はどんなお手伝いをしましょうか。"
 private const val TTS_REFERENCE_PHRASE_2 = "はい、了解しました。少しお待ちくださいね。内容を確認します。"
 private const val TTS_REFERENCE_PHRASE_3 = "それでは設定内容を順番に説明しますね。まず最初に、必要な項目を確認しましょう。"
@@ -28,7 +29,7 @@ class AndroidTtsController internal constructor(
 ) : LamiVoiceEngine {
     constructor(context: Context, requireOfflineJapanese: Boolean = false) : this(context, requireOfflineJapanese, null)
 
-    private data class MouthUtterance(val id: String, val track: LiveVoicePlayback.Track)
+    private data class SubmittedUtterance(val submittedAtMs: Long, val endsSentence: Boolean)
 
     companion object {
         const val DEFAULT_SPEECH_RATE: Float = DEFAULT_TTS_SPEECH_RATE
@@ -54,17 +55,23 @@ class AndroidTtsController internal constructor(
     @Volatile
     private var lastPlaybackEndedAtMs: Long = 0L
     private var playbackStateRevision = 0L
-    private val submittedAtMs = mutableMapOf<String, Long>()
+    private val submittedUtterances = mutableMapOf<String, SubmittedUtterance>()
     private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
-    private var mouthUtterance: MouthUtterance? = null
+    private var mouthTrack: LiveVoicePlayback.Track? = null
+    private var mouthUtteranceId: String? = null
+    private var readyUntilMs = 0L
     private val _isSpeaking = MutableStateFlow(false)
     override val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
     private val playbackQueue = TtsPlaybackQueue(
         submit = ::submitToEngine,
         onBusyChanged = { busy ->
-            if (!busy) markPlaybackEnded()
+            if (!busy) {
+                closeMouth()
+                markPlaybackEnded()
+            }
             notifyPlaybackState(busy)
         },
+        prepare = ::prepareSpeech,
     )
 
     init {
@@ -108,12 +115,8 @@ class AndroidTtsController internal constructor(
                 val startedAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
                     if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
-                    playback?.begin(LiveVoiceOutput.ANDROID_REPLY)?.let { track ->
-                        closeMouth()
-                        mouthUtterance = MouthUtterance(utteranceId, track)
-                        track.present(LiveVoiceMouth.SMALL)
-                    }
-                    val latency = startedAt - (submittedAtMs[utteranceId] ?: return@post)
+                    openMouth(utteranceId)
+                    val latency = startedAt - (submittedUtterances[utteranceId]?.submittedAtMs ?: return@post)
                     val message = "playback_started utterance_id=$utteranceId submit_to_start_ms=$latency"
                     Log.i(LOG_TAG, message)
                     trace(message)
@@ -126,13 +129,13 @@ class AndroidTtsController internal constructor(
                 if (audio == null || audio.isEmpty() || utteranceId == null || !awaitingFirstAudio.remove(utteranceId)) return
                 val readyAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
-                    val submittedAt = submittedAtMs[utteranceId] ?: return@post
+                    val submittedAt = submittedUtterances[utteranceId]?.submittedAtMs ?: return@post
                     trace("first_audio_ready utterance_id=$utteranceId submit_to_audio_ms=${readyAt - submittedAt}")
                 }
             }
 
             override fun onDone(utteranceId: String?) {
-                mainHandler.post { finishUtterance(utteranceId, "playback_done") }
+                mainHandler.post { finishUtterance(utteranceId, "playback_done", completed = true) }
             }
 
             @Deprecated("Deprecated by Android; kept for compatibility with older TTS callbacks.")
@@ -222,41 +225,59 @@ class AndroidTtsController internal constructor(
         val replace = queueMode == TextToSpeech.QUEUE_FLUSH
         if (replace) {
             closeMouth()
-            submittedAtMs.clear()
+            submittedUtterances.clear()
             awaitingFirstAudio.clear()
             if (waitingForPlaceReadings) runCatching { tts?.stop() }
         }
         playbackQueue.enqueue(text, replace = replace)
     }
 
-    private fun finishUtterance(utteranceId: String?, event: String) {
+    private fun finishUtterance(utteranceId: String?, event: String, completed: Boolean = false) {
         if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return
-        if (mouthUtterance?.id == utteranceId) closeMouth()
-        submittedAtMs.remove(utteranceId)
+        val submitted = submittedUtterances.remove(utteranceId)
         awaitingFirstAudio.remove(utteranceId)
         // Refill before logging/callback delivery so synthesis can overlap playback.
         playbackQueue.onFinished(utteranceId)
+        if (mouthUtteranceId == utteranceId) {
+            if (completed && submitted?.endsSentence == true && playbackQueue.isBusy) {
+                mouthUtteranceId = null
+                readyUntilMs = SystemClock.uptimeMillis() + ANDROID_SENTENCE_POSE_MS
+                mouthTrack?.present(LiveVoiceMouth.CLOSED, isSentencePause = true)
+            } else {
+                closeMouth()
+            }
+        }
         Log.i(LOG_TAG, "$event utterance_id=$utteranceId")
         trace("$event utterance_id=$utteranceId")
+    }
+
+    private fun prepareSpeech(text: String, flush: Boolean): List<String> {
+        val speech = runCatching {
+            TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text, replacePlaceNames = true))
+        }.onFailure { Log.e(LOG_TAG, "speech_preparation_failed", it) }.getOrDefault("")
+        if (speech.isEmpty()) {
+            if (flush) runCatching { tts?.stop() }
+            return emptyList()
+        }
+        return if (playback != null) splitAndroidTtsSentences(speech) else listOf(speech)
     }
 
     private fun submitToEngine(text: String, flush: Boolean, utteranceId: String): Boolean =
         runCatching {
             val engine = checkNotNull(tts) { "TTS engine unavailable" }
-            val speech = TtsSummaryBuilder.build(text, SpeechTextBuilder.build(text, replacePlaceNames = true)).trim()
-            if (speech.isEmpty()) return false
             engine.setSpeechRate(currentSpeechRate)
             engine.setPitch(currentPitch)
-            submittedAtMs[utteranceId] = SystemClock.elapsedRealtime()
+            val endsSentence = ChatReplyPacing.endsSentence(text.trimEnd { it.isWhitespace() || it in "\"'”’" })
+            submittedUtterances[utteranceId] = SubmittedUtterance(SystemClock.elapsedRealtime(), endsSentence)
             awaitingFirstAudio.add(utteranceId)
             val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val result = engine.speak(speech, queueMode, null, utteranceId)
+            val result = engine.speak(text, queueMode, null, utteranceId)
             check(result == TextToSpeech.SUCCESS) { "TTS speak rejected with status=$result" }
             Log.i(LOG_TAG, "speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
             trace("speak_accepted utterance_id=$utteranceId queue_mode=$queueMode")
             true
         }.onFailure { exception ->
-            submittedAtMs.remove(utteranceId)
+            submittedUtterances.remove(utteranceId)
             awaitingFirstAudio.remove(utteranceId)
             // A rejected replacement may not have flushed the engine's old audio.
             if (flush) runCatching { tts?.stop() }
@@ -265,15 +286,31 @@ class AndroidTtsController internal constructor(
 
     override fun stop() = onMain { stopInternal() }
 
+    private fun openMouth(utteranceId: String) {
+        val track = mouthTrack ?: playback?.begin(LiveVoiceOutput.ANDROID_REPLY) ?: return
+        mouthTrack = track
+        mouthUtteranceId = utteranceId
+        if (SystemClock.uptimeMillis() >= readyUntilMs) {
+            track.present(LiveVoiceMouth.SMALL)
+        } else {
+            // Consecutive Android callbacks can arrive before Compose draws a frame.
+            mainHandler.postAtTime({
+                if (mouthUtteranceId == utteranceId) track.present(LiveVoiceMouth.SMALL)
+            }, readyUntilMs)
+        }
+    }
+
     private fun closeMouth() {
-        mouthUtterance?.track?.close()
-        mouthUtterance = null
+        mouthTrack?.close()
+        mouthTrack = null
+        mouthUtteranceId = null
+        readyUntilMs = 0L
     }
 
     private fun stopInternal() {
         closeMouth()
         playbackQueue.stop()
-        submittedAtMs.clear()
+        submittedUtterances.clear()
         awaitingFirstAudio.clear()
         runCatching { tts?.stop() }
         markPlaybackEnded()

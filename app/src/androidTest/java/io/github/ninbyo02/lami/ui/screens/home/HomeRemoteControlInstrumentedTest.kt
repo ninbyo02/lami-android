@@ -1,8 +1,12 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.skills.web.WebSearchHit
 import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
 import io.github.ninbyo02.lami.skills.web.WebSearchPageReader
+import io.github.ninbyo02.lami.skills.web.WebSearchSource
+import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.LoopbackBackend
+import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.Companion.testBaseUrl
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 
 import android.app.AlarmManager
@@ -182,7 +186,9 @@ class HomeRemoteControlInstrumentedTest {
             testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel" ||
             testName.methodName == "weeklyCalendarQuestionsReadGoogleEventsBeforeTheSelectedServerModel" ||
             testName.methodName == "liveMicrophoneChecksReplyAndSaveHistoryWithoutAModel" ||
+            testName.methodName == "liveTopicReviewRepliesLocallyAndSavesAnOrdinaryChatTurn" ||
             testName.methodName == "audioOnlyLiveConversationRefinesAnInferredWebQueryBeforeTheModelIsCalled" ||
+            testName.methodName == "liveConversationAnswersAnotherQuestionBeforeDeliveringTheUpdatedSearch" ||
             testName.methodName == "liveCalendarQuestionsReadSyncedEventsWithoutSendingThemToTheServerModel" ||
             testName.methodName == "liveLightingTimeoutShowsTheResolvedRemoteInConversationAndHistory" ||
             testName.methodName == "calendarReadToolPreservesTheRequestedWeekAndLeavesSearchMode") {
@@ -2073,6 +2079,12 @@ class HomeRemoteControlInstrumentedTest {
             assertTrue(input.trySend("屋内だけで").isSuccess)
             compose.waitUntil(8_000) { queries.size == 2 }
             assertEquals(listOf("横浜 子ども向け イベント 今週末", "横浜 子ども向け イベント 今週末 屋内"), queries.toList())
+            assertTrue(input.trySend("京都の図書館をネットで調べて").isSuccess)
+            compose.waitUntil(8_000) { queries.size == 3 }
+            assertEquals("京都 図書館", queries.last())
+            assertTrue(input.trySend("横浜のイベントの話に戻って、日曜だけで探して").isSuccess)
+            compose.waitUntil(8_000) { queries.size == 4 }
+            assertEquals("横浜 子ども向け イベント 日曜 屋内", queries.last())
             compose.onNodeWithTag("chat-live-conversation-end").performClick()
             compose.onNodeWithTag("live-conversation-end-confirm").performClick()
             compose.onNodeWithTag("chat-live-conversation-panel").assertDoesNotExist()
@@ -2083,8 +2095,124 @@ class HomeRemoteControlInstrumentedTest {
         }
     }
 
-    private fun showLiveTranscripts(input: Channel<String>, webSearchBindings: WebSearchHomeBindings? = null) {
-        fixture.configureServerSearch()
+    @Test fun liveTopicReviewRepliesLocallyAndSavesAnOrdinaryChatTurn() {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val previousBaseUrl = RetrofitClient.currentBaseUrl()
+        val decisions = listOf(
+            "旅行の日程は土曜日に決めました",
+            "帰りの時間はまだ未定です",
+            "旅行の件、日曜日に変更",
+            "別の話をしましょう",
+        )
+        val question = "旅行の件、どこまで決めた？"
+        val answer = "日程は日曜日です。帰りの時間は未定です。"
+        LoopbackBackend(streamingReply = { "分かりました。" }).use { backend ->
+            try {
+                runBlocking { RetrofitClient.initialize(testBaseUrl(backend.origin)) }
+                showLiveTranscripts(input, serverOrigin = backend.origin)
+                val initialSize = fixture.messages().size
+                for ((index, text) in decisions.withIndex()) {
+                    assertTrue(input.trySend(text).isSuccess)
+                    compose.waitUntil(8_000) {
+                        fixture.messages().size == initialSize + (index + 1) * 2 &&
+                            fixture.messages().last().status == MessageStatus.COMPLETED
+                    }
+                }
+                assertEquals(decisions.size, backend.chatRequests.size)
+                assertTrue(input.trySend(question).isSuccess)
+                compose.waitUntil(8_000) { fixture.messages().lastOrNull()?.message == answer }
+                compose.onNodeWithTag("chat-live-conversation-answer").assertTextContains(answer)
+                assertEquals(listOf(question.replace('？', '?'), answer), fixture.messages().takeLast(2).map { it.message })
+                assertEquals(decisions.size, backend.chatRequests.size)
+                assertTrue(fixture.cards().isEmpty())
+                assertTrue(fixture.signals.isEmpty())
+
+                compose.onNodeWithTag("chat-live-conversation-end").performClick()
+                compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+            } finally {
+                input.cancel()
+                runBlocking { RetrofitClient.initialize(testBaseUrl(previousBaseUrl)) }
+            }
+        }
+    }
+
+    @Test fun liveConversationAnswersAnotherQuestionBeforeDeliveringTheUpdatedSearch() {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val requests = CopyOnWriteArrayList<Pair<String, CompletableDeferred<WebSearchHit>>>()
+        val foregroundReply = CompletableDeferred<Unit>()
+        val searchReply = CompletableDeferred<Unit>()
+        val answerTag = "chat-live-conversation-answer"
+        val foregroundAnswer = "飲み物とタオルを持っていくと便利です。"
+        val searchAnswer = "横浜の日曜のイベントを見つけました。"
+        val previousBaseUrl = RetrofitClient.currentBaseUrl()
+        LoopbackBackend(streamingReply = { body ->
+            if (body.toString().contains("日曜の候補")) {
+                runBlocking { searchReply.await() }
+                searchAnswer
+            } else {
+                runBlocking { foregroundReply.await() }
+                foregroundAnswer
+            }
+        }).use { backend ->
+            try {
+                runBlocking { RetrofitClient.initialize(testBaseUrl(backend.origin)) }
+                showLiveTranscripts(input, WebSearchHomeBindings(
+                    search = { request ->
+                        val result = CompletableDeferred<WebSearchHit>()
+                        requests.add(request.query to result)
+                        WebSearchSnapshot(request.query, listOf(result.await()))
+                    },
+                    pageReader = WebSearchPageReader { hit, _ -> WebSearchSource(hit) },
+                ), backend.origin)
+                assertTrue(input.trySend("今週末、横浜で子ども向けのイベントをネットで調べて").isSuccess)
+                compose.waitUntil(8_000) { requests.size == 1 }
+                assertTrue(input.trySend("外出するときの持ち物を教えて").isSuccess)
+                compose.waitUntil(8_000) { backend.chatRequests.size == 1 }
+                assertTrue(backend.chatRequests.single().body.toString().contains("持ち物"))
+
+                requests[0].second.complete(WebSearchHit("土曜の候補", "https://example.org/saturday", "土曜日に開催"))
+                compose.waitUntil(8_000) { compose.onAllNodes(hasText("検索結果の案内待ち")).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(1, backend.chatRequests.size)
+                assertTrue(input.trySend("日曜だけで探して").isSuccess)
+                compose.waitUntil(8_000) { requests.size == 2 }
+                assertEquals("横浜 子ども向け イベント 日曜", requests[1].first)
+                requests[1].second.complete(WebSearchHit("日曜の候補", "https://example.org/sunday", "日曜日に開催"))
+                compose.waitUntil(8_000) { compose.onAllNodes(hasText("検索結果の案内待ち")).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(1, backend.chatRequests.size)
+
+                foregroundReply.complete(Unit)
+                compose.waitUntil(8_000) { backend.chatRequests.size == 2 }
+                assertTrue(fixture.messages().any { !it.isSendbyMe && it.message == foregroundAnswer })
+                val searchPrompt = backend.chatRequests.last().body.toString()
+                assertTrue(searchPrompt.contains("日曜の候補"))
+                assertFalse(searchPrompt.contains("土曜の候補"))
+                searchReply.complete(Unit)
+                compose.waitUntil(8_000) {
+                    compose.onAllNodes(hasTestTag(answerTag) and hasText(searchAnswer, substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
+
+                assertTrue(input.trySend("京都の図書館をネットで調べて").isSuccess)
+                compose.waitUntil(8_000) { requests.size == 3 }
+                assertTrue(input.trySend("検索をやめて").isSuccess)
+                compose.waitUntil(8_000) { compose.onAllNodesWithTag("web-search-panel").fetchSemanticsNodes().isEmpty() }
+                requests[2].second.complete(WebSearchHit("京都の資料", "https://example.org/library", "開館時間"))
+                assertTrue(input.trySend("もしもし").isSuccess)
+                compose.waitUntil(8_000) {
+                    compose.onAllNodes(hasTestTag(answerTag) and hasText("はい、聞こえています。")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(2, backend.chatRequests.size)
+                assertTrue(fixture.signals.isEmpty())
+            } finally {
+                foregroundReply.complete(Unit)
+                searchReply.complete(Unit)
+                input.cancel()
+                runBlocking { RetrofitClient.initialize(testBaseUrl(previousBaseUrl)) }
+            }
+        }
+    }
+
+    private fun showLiveTranscripts(input: Channel<String>, webSearchBindings: WebSearchHomeBindings? = null, serverOrigin: String? = null) {
+        fixture.configureServerSearch(serverOrigin)
         val settings = SettingsPreferences(requireNotNull(fixture.homeContext))
         runBlocking {
             settings.setLiveConversationCamera(false)
@@ -2372,6 +2500,7 @@ class HomeRemoteControlInstrumentedTest {
         val createdChats = AtomicInteger()
         private val app = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         val viewModels = ViewModelStore()
+        private val serverUrl = MutableStateFlow("http://127.0.0.1:1")
         var chatId: Int = 0
             private set
         lateinit var originalMessages: List<Message>
@@ -2436,7 +2565,7 @@ class HomeRemoteControlInstrumentedTest {
             }
             viewModel = OllamaViewModel(ChatRepository(chats.messageDao(), chatDao),
                 ModelPreferenceRepository(app.modelPreferenceDao()), settings, null,
-                MutableStateFlow("http://127.0.0.1:1"), shouldAutoLoadModels = false,
+                serverUrl, shouldAutoLoadModels = false,
                 availableModelsFetcher = { _, _ -> emptyList() })
             viewModels.put("home-fixture", viewModel)
         }
@@ -2460,8 +2589,9 @@ class HomeRemoteControlInstrumentedTest {
         fun configureChatTimers(timers: ChatTimers) { bindings = bindings.copy(chatTimers = timers) }
         fun configureGpsLocation(reader: suspend () -> CurrentLocationReply) { bindings = bindings.copy(gpsLocation = reader) }
 
-        fun configureServerSearch() {
+        fun configureServerSearch(origin: String? = null) {
             check(homeContext is IsolatedHomeContext)
+            if (origin != null) serverUrl.value = origin
             runBlocking {
                 settings.saveRemoteProvider(RemoteProvider.STRATA)
                 settings.saveInferenceTarget(InferenceTarget.SERVER)

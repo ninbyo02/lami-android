@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 internal data class LiveConversationNote(val topic: String, val value: String) {
     val text: String get() = "${topic}は$value"
+    val pending: Boolean get() = NOTE_PENDING.matches(value)
 }
 
 /** Extracts explicit statements from the user's words. Model replies never supply these values. */
@@ -10,6 +11,14 @@ internal fun liveConversationNoteUpdates(
     saved: Collection<LiveConversationNote>,
     previous: LiveConversationNote?,
     allowShortChange: Boolean,
+): List<LiveConversationNote> = liveConversationNoteUpdates(words, saved, previous, allowShortChange, allowDateChange = false)
+
+internal fun liveConversationNoteUpdates(
+    words: String,
+    saved: Collection<LiveConversationNote>,
+    previous: LiveConversationNote?,
+    allowShortChange: Boolean,
+    allowDateChange: Boolean,
 ): List<LiveConversationNote> {
     if (words.length > 240 || words.any { it in "<>\"「」『』`" }) return emptyList()
     val statements = words.split(NOTE_SENTENCE_END).filter { it.isNotBlank() }
@@ -33,9 +42,18 @@ internal fun liveConversationNoteUpdates(
         val bound = time.groupValues[2].ifEmpty { oldTime.groupValues[2] }
         return listOf(target.copy(value = time.groupValues[1] + bound))
     }
+    if (allowDateChange && NOTE_DATE_VALUE.matches(value)) {
+        val target = saved.filter { NOTE_DATE_VALUE.matches(it.value) }.singleOrNull() ?: return emptyList()
+        return listOf(target.copy(value = value))
+    }
     // A bare non-time correction needs a named field in the immediately preceding completed turn.
     return if (corrected && previous != null && NOTE_PLAIN_VALUE.matches(value)) listOf(previous.copy(value = value))
     else emptyList()
+}
+
+internal fun LiveConversationNote.spokenSummary(): String = when {
+    pending -> "${topic}は${if ("保留" in value) "保留" else "未定"}です。"
+    else -> "${text}です。"
 }
 
 private fun namedNote(statement: String): LiveConversationNote? {
@@ -64,6 +82,7 @@ private const val NOTE_DATE = "(?:今日|明日|明後日|今週末|来週末|�
 private const val NOTE_QUANTITY = "(?:$NOTE_NUMBER(?:万|億)?円|$NOTE_NUMBER(?:時間|分|日間|週間|人|名|個|件|%))"
 private const val NOTE_BOUND = "(?:まで|以内|以下|以上|から|以降|より前)"
 private val NOTE_CLOCK_VALUE = Regex("($NOTE_CLOCK)($NOTE_BOUND)?")
+private val NOTE_DATE_VALUE = Regex(NOTE_DATE)
 private val NOTE_TYPED_VALUE = Regex("(?:$NOTE_CLOCK|$NOTE_DATE|$NOTE_QUANTITY)$NOTE_BOUND?")
 private val NOTE_NAMED = Regex("([\\p{L}\\p{N}・ ]{1,26}?)(は|を)([^?。!、]{1,54})")
 private val NOTE_PLAIN_VALUE = Regex("[\\p{sc=Han}\\p{sc=Katakana}\\p{N}A-Za-z・ー ]{1,40}")

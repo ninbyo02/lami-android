@@ -201,6 +201,10 @@ fun Settings(
     )
     val scope = rememberCoroutineScope()
     val voiceAuditionController = rememberVoiceAuditionController()
+    val publicModelImportController = rememberPublicModelImportController { operation ->
+        voiceAuditionController.withModelImport(operation)
+    }
+    val publicModelImportState by publicModelImportController.state.collectAsState()
     val snackbarHostState = LocalAppSnackbarHostState.current
     val settingsPreferences = remember { SettingsPreferences(context) }
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
@@ -1060,11 +1064,15 @@ fun Settings(
             item(key = "live-conversation-settings") {
                 LiveConversationSettingsSection(settingsPreferences)
             }
+            item(key = "public-model-import") {
+                PublicModelImportSettingsSection(publicModelImportController)
+            }
             item(key = "voice-model-status") {
                 VoiceAuditionSettingsSection(
                     controller = voiceAuditionController,
                     visible = voiceAuditionVisible,
                     appliedModelId = ttsVoiceModelId,
+                    enabled = !publicModelImportState.importing,
                     onApplyModel = { id ->
                         scope.launch {
                             try {

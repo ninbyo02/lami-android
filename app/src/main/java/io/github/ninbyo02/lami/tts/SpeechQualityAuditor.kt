@@ -2,12 +2,10 @@ package io.github.ninbyo02.lami.tts
 
 import android.content.Context
 import android.os.SystemClock
-import io.github.ninbyo02.lami.BuildConfig
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.asr.platform.sherpa.BUNDLED_REAZON_ASSETS
+import io.github.ninbyo02.lami.asr.platform.sherpa.reazonSpeechConfig
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -24,7 +22,10 @@ internal class SpeechQualityRecognizer(private val context: Context, private val
 
     fun recognize(samples: FloatArray): String {
         check(keepGoing())
-        val active = engine ?: OfflineRecognizer(config = configuration(prepareModels())).also { engine = it }
+        val active = engine ?: prepareModels().let { directory ->
+            OfflineRecognizer(config = reazonSpeechConfig { directory.resolve(it).path })
+                .also { engine = it }
+        }
         val stream = active.createStream()
         try {
             stream.acceptWaveform(SpeechQualityAudio.forRecognition(samples), 16_000)
@@ -34,22 +35,8 @@ internal class SpeechQualityRecognizer(private val context: Context, private val
         } finally { stream.release() }
     }
 
-    private fun configuration(directory: File) = OfflineRecognizerConfig(
-        featConfig = FeatureConfig(sampleRate = 16_000, featureDim = 80),
-        modelConfig = OfflineModelConfig(
-            transducer = OfflineTransducerModelConfig(
-                encoder = directory.resolve("encoder-epoch-99-avg-1.int8.onnx").path,
-                decoder = directory.resolve("decoder-epoch-99-avg-1.onnx").path,
-                joiner = directory.resolve("joiner-epoch-99-avg-1.int8.onnx").path,
-            ),
-            tokens = directory.resolve("tokens.txt").path,
-            numThreads = 1, provider = "cpu", modelingUnit = "cjkchar",
-        ),
-        decodingMethod = "greedy_search",
-    )
-
     private fun prepareModels(): File {
-        val root = "speech_quality/asr"
+        val root = BUNDLED_REAZON_ASSETS
         val manifestText = context.assets.open("$root/manifest.json").bufferedReader().use { it.readText() }
         val manifest = JSONObject(manifestText)
         val signature = speechQualityHash(manifestText)

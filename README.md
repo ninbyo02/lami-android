@@ -97,6 +97,8 @@ Sprite Settings provides per-state frame sequences, timing, insertion animations
 
 See [model downloads and setup](docs/model-setup.md) for the pinned Nemotron GGUF/mmproj downloads, Japanese ASR, and the preparation status of the LAMI Supertonic 3 Light5 and Laya distributions. Hugging Face release materials for `takaX15` are in [distribution/huggingface](distribution/huggingface/README.md).
 
+Import the Light5 base bundle and optional GPU/NPU data from **Settings → 音声・補助モデルの取り込み** using a folder or ZIP. Preview the imported voice before applying it to chat. The setup guide lists the device and runtime requirements. Laya model import is available only in Debug builds.
+
 ## PC tasks with Codex
 
 LAMI can use Codex CLI on a Linux PC to edit files and run commands with a local model. The PC setup detects running inference servers such as Lemonade, Ollama, Strata, and YASAKANI. Scan its QR code in LAMI, then select and verify the backends you want to register together. [LAMI Codex setup guide (Japanese)](tools/codex_bridge/README.md#はじめてのセットアップ)
@@ -316,10 +318,10 @@ Build the Standard Debug smoke APK from a clean checkout without the locally sta
 
 This flag permits the missing local JNI input; it is not a universal NPU-disable switch. With no staged QAIRT JNI, this is the same non-NPU smoke shape used in hosted CI.
 
-Run the Standard unit-test variants:
+Run the Standard unit-test variants from the same clean checkout:
 
 ```bash
-./gradlew :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
+./gradlew -Plami.allowMissingQairt244Jni=true :app:testStandardDebugUnitTest :app:testStandardReleaseUnitTest
 ```
 
 Build normal Standard Release outputs:

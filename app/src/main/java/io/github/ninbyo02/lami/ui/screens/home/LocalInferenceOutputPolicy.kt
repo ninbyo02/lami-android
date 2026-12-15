@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.math.keepTrailingMathLineBreak
+import io.github.ninbyo02.lami.npu.Qairt244NpuOutputSanitizer
 import java.util.Locale
 
 internal const val NPU_STANDARD_ROUTE_S1_EMPTY_AFTER_SANITIZE_FALLBACK_TEXT =
@@ -249,6 +251,7 @@ internal object LocalInferenceOutputPolicy {
     fun evaluateLocalCandidate(
         userPrompt: String,
         response: String?,
+        isStreaming: Boolean = false,
     ): LocalInferenceOutputDecision {
         val finalResponse = LocalInferenceResponseSanitizer.sanitize(
             rawOutput = response.orEmpty(),
@@ -259,9 +262,14 @@ internal object LocalInferenceOutputPolicy {
             response = finalResponse,
         )
         return if (rejectionReason == null) {
+            val acceptedText = if (isStreaming && finalResponse.endsWith('$')) {
+                finalResponse.keepTrailingMathLineBreak(Qairt244NpuOutputSanitizer.decodeEscapedNewlines(response.orEmpty()))
+            } else {
+                finalResponse
+            }
             LocalInferenceOutputDecision(
                 disposition = LocalInferenceOutputDisposition.ACCEPT,
-                acceptedText = finalResponse,
+                acceptedText = acceptedText,
             )
         } else {
             LocalInferenceOutputDecision(

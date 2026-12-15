@@ -56,7 +56,7 @@ private fun WebSearchContext.forLiveImage(): WebSearchContext = WebSearchContext
 internal class LiveVisualSearch(val web: WebSearchConversation) {
     private class Task(val owner: WebSearchOwner, val question: String, val isCurrent: () -> Boolean,
         val onStage: (LiveVisualSearchStage) -> Unit) {
-        var revision = 0L
+        var revision by mutableStateOf(0L)
         var accepting = true
         var readyRevision: Long? = null
         var conditions = initialLiveSearchConditions(question)
@@ -68,7 +68,7 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
         val speaking = mutableSetOf<CompletableDeferred<Unit>>()
         var retrieval: Deferred<WebSearchContext>? = null
     }
-    private var task: Task? = null
+    private var task by mutableStateOf<Task?>(null)
     private var progressJob: Job? = null
     var progressRequest by mutableStateOf<LiveSearchProgressRequest?>(null)
         private set
@@ -82,6 +82,7 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
         private set
     var refinementCount by mutableStateOf(0L)
         private set
+    var speechInProgress by mutableStateOf(false)
     val acceptsConditions: Boolean get() = task?.let { it.accepting && it.isCurrent() } == true
     val statusTitle: String? get() = when (stage) {
         LiveVisualSearchStage.OBSERVING -> "画像の特徴を確認中…"
@@ -198,7 +199,9 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
         }
     }
 
-    private suspend fun readyToPublish(current: Task, revision: Long): Boolean {
+    private suspend fun readyToPublish(
+        current: Task, revision: Long, seal: Boolean = true, canPublish: () -> Boolean = { true },
+    ): Boolean {
         checkCurrent(current)
         current.readyRevision = revision
         if (current.revision == revision) cancelProgress()
@@ -210,10 +213,14 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
                 continue
             }
             if (current.revision != revision) return false
+            if (!canPublish()) {
+                snapshotFlow { task !== current || !current.isCurrent() || current.revision != revision || canPublish() }.first { it }
+                continue
+            }
             val output = progressJob?.takeIf { spokenProgress != null }
             cancelProgress()
             if (output == null) {
-                current.accepting = false
+                if (seal) current.accepting = false
                 return true
             }
             output.join()
@@ -271,19 +278,23 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
         owner: WebSearchOwner,
         seed: LiveVisualSearchSeed,
         isCurrent: () -> Boolean,
+        canPublish: () -> Boolean = { true },
         onStage: (LiveVisualSearchStage) -> Unit,
     ): LiveVisualSearchResult {
         val current = begin(owner, seed.question, isCurrent, seed, onStage)
         val base = inferWebSearchRequest(checkNotNull(current.textSubject), current.previousTopic)
         checkCurrent(current)
         webSearchQueryProblem(base)?.let { throw WebSearchFailedException(it) }
+        // Later turns can refer to the compact subject without repeating the conversation that resolved it.
+        current.textSubject = base.query
+        current.previousTopic = null
         while (true) {
             val result = retrieve(current, { conditions ->
                 val filters = conditions.joinToString(" ") { it.text }
                 val baseWords = cleanWebSearchText(base.query, 239 - filters.length)
                 WebSearchRequest(listOf(baseWords, filters).filter(String::isNotBlank).joinToString(" "))
             }, { it })
-            if (readyToPublish(current, result.revision)) return result
+            if (readyToPublish(current, result.revision, canPublish = canPublish)) return result
         }
     }
 
@@ -297,6 +308,41 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
         return retrieve(current, observe(current, describe))
     }
 
+    /** Read the image in the foreground, leaving the same search open for spoken refinements. */
+    suspend fun observeImage(
+        owner: WebSearchOwner,
+        seed: LiveVisualSearchSeed,
+        isCurrent: () -> Boolean,
+        describe: suspend (String) -> String,
+        onStage: (LiveVisualSearchStage) -> Unit,
+    ) {
+        val current = begin(owner, seed.question, isCurrent, seed, onStage)
+        if (current.observation == null) observe(current, describe)
+    }
+
+    /** Wait for the next conversational turn. Keep accepting revisions through answer generation. */
+    suspend fun lookupObservedImage(owner: WebSearchOwner, canPublish: () -> Boolean): LiveVisualSearchResult {
+        val current = observedTask(owner)
+        val observation = checkNotNull(current.observation)
+        while (true) {
+            val result = retrieve(current, observation)
+            if (readyToPublish(current, result.revision, seal = false, canPublish = canPublish)) return result
+        }
+    }
+
+    suspend fun <T> answerObservedImage(
+        owner: WebSearchOwner,
+        lookup: LiveVisualSearchResult,
+        generate: suspend (LiveVisualSearchResult, () -> Boolean) -> T,
+    ): LiveVisualSearchAnswer<T> {
+        val current = observedTask(owner)
+        return generateAnswer(current, checkNotNull(current.observation), lookup, generate)
+    }
+
+    private fun observedTask(owner: WebSearchOwner): Task =
+        task?.takeIf { it.owner == owner && it.accepting && it.isCurrent() && it.observation != null }
+            ?: throw CancellationException("画像検索の対象が変わりました。")
+
     /** An amended answer is discarded before publication; the same observed image is searched again. */
     suspend fun <T> answer(
         owner: WebSearchOwner,
@@ -309,8 +355,20 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
     ): LiveVisualSearchAnswer<T> {
         val current = begin(owner, question, isCurrent, seed, onStage)
         val observation = current.observation ?: observe(current, describe)
+        return generateAnswer(current, observation, null, generate)
+    }
+
+    private suspend fun <T> generateAnswer(
+        current: Task,
+        observation: LiveVisualSearchObservation,
+        initial: LiveVisualSearchResult?,
+        generate: suspend (LiveVisualSearchResult, () -> Boolean) -> T,
+    ): LiveVisualSearchAnswer<T> {
+        var prefetched = initial
         while (true) {
-            val result = retrieve(current, observation)
+            checkCurrent(current)
+            val result = prefetched?.takeIf { it.revision == current.revision } ?: retrieve(current, observation)
+            prefetched = null
             val value = try {
                 generate(result) { task === current && current.isCurrent() && current.revision == result.revision }
             } catch (failure: Exception) {

@@ -73,6 +73,44 @@ class LiveTurnComparisonCaptureTest {
         assertNull(probe.observed.firstOrNull())
     }
 
+    @Test fun extendedPausesKeepTheOrdinaryCutoffVisibleAndCountActualResumptions() {
+        val probe = Probe()
+        probe.capture.paused(1_000, byteArrayOf(1, 2))
+        val prediction = LiveTurnPrediction(0.1f, 1_050)
+        probe.predictions.last()(prediction)
+        assertNull(probe.capture.predictionForPause(999))
+        assertEquals(prediction, probe.capture.predictionForPause(1_000))
+        probe.capture.beginExtraWait(1_650)
+        probe.capture.beginExtraWait(1_700)
+        probe.capture.legacyEnded(2_500)
+        assertNull(probe.capture.predictionForPause(1_000))
+        assertEquals(LiveTurnPauseObservation(false, 650, 50, 0.1f, extraWaitMs = 850), probe.observed.single())
+
+        probe.capture.paused(3_000, byteArrayOf(1, 2))
+        probe.predictions.last()(LiveTurnPrediction(0.22f, 3_050))
+        probe.capture.beginExtraWait(3_650)
+        probe.capture.resumed(4_100)
+        val stats = probe.observed.fold(LiveTurnComparisonSnapshot(), LiveTurnComparisonSnapshot::record)
+        assertEquals(2, stats.extendedPauses)
+        assertEquals(1, stats.resumedAfterExtension)
+        assertEquals(450L, probe.observed.last().extraWaitMs)
+    }
+
+    @Test fun anEarlyEndReportsTheUsualDeadlineAndOnlyTheCurrentPredictionCanRescheduleIt() {
+        val probe = Probe()
+        var rescheduled = 0
+        probe.capture.paused(1_000, byteArrayOf(1, 2)) { rescheduled++ }
+        probe.capture.resumed(1_120)
+        probe.capture.paused(2_000, byteArrayOf(3, 4)) { rescheduled++ }
+        probe.predictions.first()(LiveTurnPrediction(0.98f, 2_050))
+        assertEquals(0, rescheduled)
+        probe.predictions.last()(LiveTurnPrediction(0.98f, 2_100))
+        assertEquals(1, rescheduled)
+        probe.capture.legacyEnded(2_410, plannedEndAtMs = 2_650)
+        assertEquals(LiveTurnPauseObservation(false, 650, 100, 0.98f, shortenedByMs = 240), probe.observed.last())
+        assertEquals(1, probe.observed.fold(LiveTurnComparisonSnapshot(), LiveTurnComparisonSnapshot::record).shortenedPauses)
+    }
+
     private class Probe {
         val predictions = mutableListOf<(LiveTurnPrediction) -> Unit>()
         val observed = mutableListOf<LiveTurnPauseObservation>()

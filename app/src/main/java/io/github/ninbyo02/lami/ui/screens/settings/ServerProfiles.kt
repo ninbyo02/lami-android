@@ -168,7 +168,8 @@ internal class ServerProfiles(private val db: AppDatabase) {
             for (endpoint in candidates) {
                 val connection = StrataConnectionSettings(endpoint.url, endpoint.apiKey.orEmpty(), endpoint.exactApiPath)
                 val verified = try {
-                    RemoteModelRelease(RemoteProvider.YASAKANI, endpoint.url, connection, bridge).models().isNotEmpty()
+                    RemoteModelRelease(RemoteProvider.YASAKANI, endpoint.url, connection, bridge)
+                        .registeredYasakaniModel().isNotBlank()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
