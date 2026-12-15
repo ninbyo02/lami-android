@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
         TaskApproval::class,
         TaskEvent::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -164,83 +164,102 @@ abstract class ChatDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) = migrateAttachmentCleanup(db, preserveCodexManifest = false)
+        }
+
+        internal val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("""
-                    CREATE TABLE pending_chat_attachment_deletion (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        attachmentUriString TEXT,
-                        attachmentUriStringsJson TEXT
-                    )
-                """.trimIndent())
-                db.execSQL("""
-                    INSERT INTO pending_chat_attachment_deletion (attachmentUriString, attachmentUriStringsJson)
-                    SELECT attachmentUriString, attachmentUriStringsJson FROM chat_table
-                    WHERE chatId NOT IN (SELECT chatId FROM user_table)
-                      AND (attachmentUriString IS NOT NULL OR attachmentUriStringsJson IS NOT NULL)
-                """.trimIndent())
-                db.execSQL("""
-                    CREATE TABLE chat_table_v16 (
-                        messageID INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        chatId INTEGER NOT NULL,
-                        message TEXT NOT NULL,
-                        isSendbyMe INTEGER NOT NULL,
-                        attachmentUriString TEXT,
-                        attachmentUriStringsJson TEXT,
-                        completionTokens INTEGER,
-                        generationTimeMs INTEGER,
-                        generationDurationNs INTEGER,
-                        evalDurationNs INTEGER,
-                        loadDurationNs INTEGER,
-                        promptEvalDurationNs INTEGER,
-                        modelName TEXT,
-                        inputTokens INTEGER,
-                        totalTokens INTEGER,
-                        tokensPerSecond REAL,
-                        charsPerSecond REAL,
-                        tokenCountMode TEXT,
-                        inferenceNotes TEXT,
-                        inferenceTimeSec REAL,
-                        decodeDurationMs INTEGER,
-                        totalDurationMs INTEGER,
-                        finishReason TEXT,
-                        localSourceSummary TEXT,
-                        timeToFirstTokenMs INTEGER,
-                        imageInputCount INTEGER,
-                        createdAtEpochMs INTEGER NOT NULL,
-                        status TEXT NOT NULL DEFAULT 'COMPLETED',
-                        errorCode TEXT,
-                        updatedAtEpochMs INTEGER NOT NULL DEFAULT 0,
-                        localWeatherMemory TEXT,
-                        FOREIGN KEY(chatId) REFERENCES user_table(chatId) ON DELETE CASCADE
-                    )
-                """.trimIndent())
-                // Earlier upgrades added columns in a different order from a fresh database.
-                val columns = """
-                    messageID, chatId, message, isSendbyMe, attachmentUriString, attachmentUriStringsJson,
-                    completionTokens, generationTimeMs, generationDurationNs, evalDurationNs, loadDurationNs,
-                    promptEvalDurationNs, modelName, inputTokens, totalTokens, tokensPerSecond, charsPerSecond,
-                    tokenCountMode, inferenceNotes, inferenceTimeSec, decodeDurationMs, totalDurationMs,
-                    finishReason, localSourceSummary, timeToFirstTokenMs, imageInputCount, createdAtEpochMs,
-                    status, errorCode, updatedAtEpochMs, localWeatherMemory
-                """.trimIndent()
-                db.execSQL("""
-                    INSERT INTO chat_table_v16 ($columns)
-                    SELECT $columns FROM chat_table WHERE chatId IN (SELECT chatId FROM user_table)
-                """.trimIndent())
-                db.execSQL("""
-                    INSERT INTO sqlite_sequence(name, seq)
-                    SELECT 'chat_table_v16', 0
-                    WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'chat_table_v16')
-                """.trimIndent())
-                db.execSQL("""
-                    UPDATE sqlite_sequence
-                    SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_table'), 0))
-                    WHERE name = 'chat_table_v16'
-                """.trimIndent())
-                db.execSQL("DROP TABLE chat_table")
-                db.execSQL("ALTER TABLE chat_table_v16 RENAME TO chat_table")
-                db.execSQL("CREATE INDEX index_chat_table_chatId ON chat_table (chatId)")
+                val hasDeletionQueue = db.query(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_chat_attachment_deletion'"
+                ).use { it.moveToFirst() }
+                val hasCodexManifest = db.query("PRAGMA table_info(chat_table)").use { columns ->
+                    val name = columns.getColumnIndexOrThrow("name")
+                    generateSequence { if (columns.moveToNext()) columns.getString(name) else null }
+                        .any { it == "codexHtmlManifest" }
+                }
+                // The alternate v16 added the manifest column before the attachment cleanup migration.
+                // Its v16 -> v17 step adds task tables, but leaves the chat table on that older shape.
+                if (!hasDeletionQueue) migrateAttachmentCleanup(db, preserveCodexManifest = hasCodexManifest)
+                if (!hasCodexManifest) db.execSQL("ALTER TABLE chat_table ADD COLUMN codexHtmlManifest TEXT")
             }
+        }
+
+        private fun migrateAttachmentCleanup(db: SupportSQLiteDatabase, preserveCodexManifest: Boolean) {
+            db.execSQL("""
+                CREATE TABLE pending_chat_attachment_deletion (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    attachmentUriString TEXT,
+                    attachmentUriStringsJson TEXT
+                )
+            """.trimIndent())
+            db.execSQL("""
+                INSERT INTO pending_chat_attachment_deletion (attachmentUriString, attachmentUriStringsJson)
+                SELECT attachmentUriString, attachmentUriStringsJson FROM chat_table
+                WHERE chatId NOT IN (SELECT chatId FROM user_table)
+                  AND (attachmentUriString IS NOT NULL OR attachmentUriStringsJson IS NOT NULL)
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE chat_table_v16 (
+                    messageID INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    chatId INTEGER NOT NULL,
+                    message TEXT NOT NULL,
+                    isSendbyMe INTEGER NOT NULL,
+                    attachmentUriString TEXT,
+                    attachmentUriStringsJson TEXT,
+                    completionTokens INTEGER,
+                    generationTimeMs INTEGER,
+                    generationDurationNs INTEGER,
+                    evalDurationNs INTEGER,
+                    loadDurationNs INTEGER,
+                    promptEvalDurationNs INTEGER,
+                    modelName TEXT,
+                    inputTokens INTEGER,
+                    totalTokens INTEGER,
+                    tokensPerSecond REAL,
+                    charsPerSecond REAL,
+                    tokenCountMode TEXT,
+                    inferenceNotes TEXT,
+                    inferenceTimeSec REAL,
+                    decodeDurationMs INTEGER,
+                    totalDurationMs INTEGER,
+                    finishReason TEXT,
+                    localSourceSummary TEXT,
+                    timeToFirstTokenMs INTEGER,
+                    imageInputCount INTEGER,
+                    createdAtEpochMs INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'COMPLETED',
+                    errorCode TEXT,
+                    updatedAtEpochMs INTEGER NOT NULL DEFAULT 0,
+                    localWeatherMemory TEXT,${if (preserveCodexManifest) " codexHtmlManifest TEXT," else ""}
+                    FOREIGN KEY(chatId) REFERENCES user_table(chatId) ON DELETE CASCADE
+                )
+            """.trimIndent())
+            // Earlier upgrades added columns in a different order from a fresh database.
+            val columns = """
+                messageID, chatId, message, isSendbyMe, attachmentUriString, attachmentUriStringsJson,
+                completionTokens, generationTimeMs, generationDurationNs, evalDurationNs, loadDurationNs,
+                promptEvalDurationNs, modelName, inputTokens, totalTokens, tokensPerSecond, charsPerSecond,
+                tokenCountMode, inferenceNotes, inferenceTimeSec, decodeDurationMs, totalDurationMs,
+                finishReason, localSourceSummary, timeToFirstTokenMs, imageInputCount, createdAtEpochMs,
+                status, errorCode, updatedAtEpochMs, localWeatherMemory${if (preserveCodexManifest) ", codexHtmlManifest" else ""}
+            """.trimIndent()
+            db.execSQL("""
+                INSERT INTO chat_table_v16 ($columns)
+                SELECT $columns FROM chat_table WHERE chatId IN (SELECT chatId FROM user_table)
+            """.trimIndent())
+            db.execSQL("""
+                INSERT INTO sqlite_sequence(name, seq)
+                SELECT 'chat_table_v16', 0
+                WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'chat_table_v16')
+            """.trimIndent())
+            db.execSQL("""
+                UPDATE sqlite_sequence
+                SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_table'), 0))
+                WHERE name = 'chat_table_v16'
+            """.trimIndent())
+            db.execSQL("DROP TABLE chat_table")
+            db.execSQL("ALTER TABLE chat_table_v16 RENAME TO chat_table")
+            db.execSQL("CREATE INDEX index_chat_table_chatId ON chat_table (chatId)")
         }
 
         fun getDatabase(context: Context): ChatDatabase {
@@ -269,6 +288,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_14_15,
                         MIGRATION_15_16,
                         MIGRATION_16_17,
+                        MIGRATION_17_18,
                     )
                     .build()
                 INSTANCE = db

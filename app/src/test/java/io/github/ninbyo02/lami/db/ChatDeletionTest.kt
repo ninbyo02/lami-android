@@ -218,7 +218,7 @@ class ChatDeletionTest {
 
     private fun openMigrated(context: Context, path: File) =
         Room.databaseBuilder(context, ChatDatabase::class.java, path.absolutePath)
-            .addMigrations(ChatDatabase.MIGRATION_15_16, MIGRATION_16_17).build()
+            .addMigrations(ChatDatabase.MIGRATION_15_16, MIGRATION_16_17, ChatDatabase.MIGRATION_17_18).build()
 
     private fun openInMemory() =
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), ChatDatabase::class.java).build()

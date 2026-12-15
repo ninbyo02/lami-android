@@ -50,6 +50,7 @@ data class Message(
     @ColumnInfo(defaultValue = "0")
     val updatedAtEpochMs: Long = createdAtEpochMs,
     val localWeatherMemory: String? = null,
+    val codexHtmlManifest: String? = null,
 )
 
 internal const val CALENDAR_HISTORY_SOURCE_PREFIX = "lami_calendar_history_v1:"

@@ -54,6 +54,7 @@ class ChatDatabaseMigration13To14Test {
                 ChatDatabase.MIGRATION_14_15,
                 ChatDatabase.MIGRATION_15_16,
                 MIGRATION_16_17,
+                ChatDatabase.MIGRATION_17_18,
             )
             .allowMainThreadQueries()
             .build()
