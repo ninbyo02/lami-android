@@ -110,7 +110,8 @@ internal class TaskDrawerState(
     internal val openFraction: Float get() = if (closedOffset > 0f) exposedWidth / closedOffset else 0f
 
     val isVisible by derivedStateOf(structuralEqualityPolicy()) {
-        drag.targetValue == DrawerValue.Open || exposedWidth > 0f
+        // Keep the close gesture attached if the finger moves the sheet all the way offscreen.
+        drag.settledValue == DrawerValue.Open || drag.targetValue == DrawerValue.Open || exposedWidth > 0f
     }
 
     internal var isDraggingOpen by mutableStateOf(false)

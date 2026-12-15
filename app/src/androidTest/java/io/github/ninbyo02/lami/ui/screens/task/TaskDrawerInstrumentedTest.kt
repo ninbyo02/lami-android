@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -153,6 +154,29 @@ class TaskDrawerInstrumentedTest {
         assertTrue(panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left > firstLeft)
         chat.performTouchInput { up() }
         panel.assertDoesNotExist()
+    }
+
+    @Test
+    fun fullyClosingDragCanReverseBeforeRelease() {
+        render(emptyList()) {}
+        val chat = compose.onNodeWithTag(CHAT)
+        val panel = compose.onNodeWithTag("task_drawer")
+        compose.onNodeWithTag(TASK_BUTTON).performClick()
+        val openLeft = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+        chat.performTouchInput {
+            down(Offset(openLeft * 0.65f, height * 0.55f))
+            advanceEventTime(200)
+            moveTo(Offset(width - 1f, height * 0.55f))
+        }
+        panel.assertIsNotDisplayed()
+
+        chat.performTouchInput {
+            advanceEventTime(200)
+            moveTo(Offset(width * 0.25f, height * 0.55f))
+        }
+        panel.assertIsDisplayed()
+        chat.performTouchInput { up() }
+        panel.assertIsDisplayed()
     }
 
     @Test
