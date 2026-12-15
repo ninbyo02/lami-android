@@ -4,6 +4,7 @@ import io.github.ninbyo02.lami.tts.SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS
 import io.github.ninbyo02.lami.tts.LivePcmSentencePauses
 import io.github.ninbyo02.lami.tts.QWEN_STREAMING_EARLY_SENTENCE_LIMIT
 import io.github.ninbyo02.lami.tts.QwenRealtimePhrasePolicy
+import io.github.ninbyo02.lami.tts.completePlainMathPrefix
 
 /** Queues confirmed speech from a partial reply and emits the remainder once it completes. */
 internal class LiveConversationSpeechChunks(
@@ -31,7 +32,7 @@ internal class LiveConversationSpeechChunks(
         val pending = text.substring(consumedPrefix.length)
         if (realtimeQwenPhrases && MARKUP.containsMatchIn(pending)) return
         val chunks = if (realtimeQwenPhrases) {
-            val ready = QwenRealtimePhrasePolicy.split(pending, final = false)
+            val ready = QwenRealtimePhrasePolicy.split(completePlainMathPrefix(pending), final = false)
             StreamingTtsTextChunks(ready, consumedPrefix.length + ready.sumOf(String::length))
         } else splitStreamingTtsText(
             text,
@@ -101,7 +102,7 @@ internal class LiveConversationSpeechChunks(
                 "${LivePcmSentencePauses.MAX_CONTINUATION_CODE_POINTS}}、(?=[$JAPANESE_LETTERS])",
         )
         val MARKUP = Regex(
-            """[`*_~\x24\[\]<>{}#|\\()（）【】「」『』"“”]|(?i:[a-z][a-z0-9+.-]*://|www\.|mailto:)|(?m)^\s*(?:[-+•]|[0-9]+\.)\s""",
+            """[`*_~\x24\[\]<>{}#|\\()（）【】「」『』"“”∝∵∴]|(?i:[a-z][a-z0-9+.-]*://|www\.|mailto:)|(?m)^\s*(?:[-+•]|[0-9]+\.)\s""",
         )
     }
 }

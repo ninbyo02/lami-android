@@ -8,18 +8,19 @@ private val japaneseProse = Regex("""[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]"
 private val latinProse = Regex("""[A-Za-z]{2,}""")
 private const val FORMULA_FALLBACK = "数式は画面をご確認ください"
 
-/** Converts complete formulas before the speech cursor can split their TeX syntax. */
+/** Converts complete formulas before the speech cursor can split their operands. */
 internal fun readLatexForJapaneseSpeech(text: String, final: Boolean = true): String {
     val scan = scanLatexMath(text, holdIncomplete = !final)
     val end = scan.pendingStart ?: text.length
-    if (scan.formulas.isEmpty()) return text.substring(0, end)
+    val followedByMath = scan.pendingStart != null
+    if (scan.formulas.isEmpty()) return readPlainMath(text.substring(0, end), final, followedByMath)
     return buildString {
         var cursor = 0
         var hasJapanese = false
         var hasLatinProse = false
         for (formula in scan.formulas) {
             val prose = text.substring(cursor, formula.start)
-            append(prose)
+            append(readPlainMath(prose, final = true, followedByMath = true))
             hasJapanese = hasJapanese || japaneseProse.containsMatchIn(prose)
             hasLatinProse = hasLatinProse || latinProse.containsMatchIn(prose)
             if (hasJapanese || !hasLatinProse) {
@@ -32,17 +33,71 @@ internal fun readLatexForJapaneseSpeech(text: String, final: Boolean = true): St
             }
             cursor = formula.end
         }
-        append(text, cursor, end)
+        append(readPlainMath(text.substring(cursor, end), final, followedByMath))
     }
 }
 
-private fun speakMathRow(tex: String): String = try {
+private const val BECAUSE = "なぜならば"
+private const val THEREFORE = "したがって"
+private const val SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"
+private const val SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉₊₋"
+private const val MATH_COMMAS = ",，、"
+private const val REASON_PUNCTUATION = "$MATH_COMMAS:："
+private const val PLAIN_VARIABLE = "[A-Za-z\\p{sc=Greek}ℓ][$SUPERSCRIPTS$SUBSCRIPTS]*"
+private const val VARIABLE_CONTINUATION = "[A-Za-z\\p{sc=Greek}ℓ0-9_^$SUPERSCRIPTS$SUBSCRIPTS]"
+private const val BINARY_OPERATOR = "[∝+−×÷*/⋅·=<>-]"
+private val plainProportion = Regex(
+    """(?<!$VARIABLE_CONTINUATION|\.)$PLAIN_VARIABLE\h*∝\h*$PLAIN_VARIABLE(?!$VARIABLE_CONTINUATION|\h*$BINARY_OPERATOR)""",
+)
+private val previousOperand = Regex("""[A-Za-z\p{sc=Greek}ℓ0-9)\]]\h*$BINARY_OPERATOR\h*\z""")
+private val pendingPlainMath = Regex(
+    """(?:[∵∴](?:\h*[$REASON_PUNCTUATION])?|(?<!$VARIABLE_CONTINUATION|\.)$PLAIN_VARIABLE(?:\h*∝\h*(?:$PLAIN_VARIABLE)?)?)\h*\z""",
+)
+private val plainReason = Regex("""[∵∴]\h*(?:[$REASON_PUNCTUATION]\h*)?""")
+private val inlineMathMarker = Regex("""[∝∵∴]|\\(?:propto|because|therefore)\b""")
+
+/** A trailing variable can become the left side of a proportionality as tokens arrive. */
+internal fun completePlainMathPrefix(text: String): String {
+    val pending = pendingPlainMath.find(text) ?: return text
+    return text.substring(0, pending.range.first)
+}
+
+private fun readPlainMath(text: String, final: Boolean, followedByMath: Boolean): String {
+    val ready = if (final || followedByMath) text else completePlainMathPrefix(text)
+    if (ready.none { it in "∝∵∴" }) return ready
+    val standalone = ready.trim().singleOrNull()
+    if (!followedByMath && ready.length == text.length && standalone != null && standalone in "∵∴") {
+        return ready.replace(standalone.toString(), reasonReading(standalone))
+    }
+    return SpeechUnits.mapProse(ready) { prose ->
+        val math = plainProportion.replace(prose) { match ->
+            // A plain span only covers single variables. Leave a compound operand intact.
+            if (previousOperand.containsMatchIn(prose.substring(0, match.range.first))) match.value
+            else readMathRow(match.value) ?: match.value
+        }
+        plainReason.replace(math) { match ->
+            val reading = reasonReading(match.value.first())
+            val next = math.getOrNull(match.range.last + 1)
+            if (next != null && next in "。！？.!?") reading
+            else "$reading、"
+        }
+    }
+}
+
+private fun reasonReading(symbol: Char): String = if (symbol == '∵') BECAUSE else THEREFORE
+
+internal fun readInlineMathForJapaneseSpeech(code: String): String? =
+    if (inlineMathMarker.containsMatchIn(code)) readMathRow(code) else null
+
+private fun speakMathRow(tex: String): String = readMathRow(tex) ?: FORMULA_FALLBACK
+
+private fun readMathRow(tex: String): String? = try {
     val source = ElectricalUnit.normalizeTex(
         tex.replace(sizingCommands, "").replace(spaces, " ").replace(romanDifferential, "d"),
     )
     JapaneseMathReader(source, depth = 0).read()
 } catch (_: UnreadableFormula) {
-    FORMULA_FALLBACK
+    null
 }
 
 private val sizingCommands = Regex(
@@ -63,17 +118,56 @@ private val commands = mapOf(
     "lt" to "より小さい", "gt" to "より大きい",
     "to" to "に近づく", "rightarrow" to "から",
 )
-private val namedValues = mapOf(
-    "pi" to "パイ", "theta" to "シータ", "alpha" to "アルファ",
-    "beta" to "ベータ", "gamma" to "ガンマ", "delta" to "デルタ",
-    "lambda" to "ラムダ", "mu" to "ミュー", "omega" to "オメガ", "sigma" to "シグマ",
-    "infty" to "無限大",
+
+private data class GreekLetter(val texName: String, val glyphs: String, val reading: String)
+
+private val greekLetters = listOf(
+    GreekLetter("alpha", "αΑ", "アルファ"),
+    GreekLetter("beta", "βΒϐ", "ベータ"),
+    GreekLetter("gamma", "γΓ", "ガンマ"),
+    GreekLetter("delta", "δΔ", "デルタ"),
+    GreekLetter("epsilon", "εΕϵ", "エプシロン"),
+    GreekLetter("zeta", "ζΖ", "ゼータ"),
+    GreekLetter("eta", "ηΗ", "イータ"),
+    GreekLetter("theta", "θΘϑϴ", "シータ"),
+    GreekLetter("iota", "ιΙ", "イオタ"),
+    GreekLetter("kappa", "κΚϰ", "カッパ"),
+    GreekLetter("lambda", "λΛ", "ラムダ"),
+    GreekLetter("mu", "μΜµ", "ミュー"),
+    GreekLetter("nu", "νΝ", "ニュー"),
+    GreekLetter("xi", "ξΞ", "クサイ"),
+    GreekLetter("omicron", "οΟ", "オミクロン"),
+    GreekLetter("pi", "πΠϖ", "パイ"),
+    GreekLetter("rho", "ρΡϱ", "ロー"),
+    GreekLetter("sigma", "σΣς", "シグマ"),
+    GreekLetter("tau", "τΤ", "タウ"),
+    GreekLetter("upsilon", "υΥϒ", "ウプシロン"),
+    GreekLetter("phi", "φΦϕ", "ファイ"),
+    GreekLetter("chi", "χΧ", "カイ"),
+    GreekLetter("psi", "ψΨ", "プサイ"),
+    GreekLetter("omega", "ωΩ", "オメガ"),
 )
-private val unicodeValues = mapOf(
-    'π' to "パイ", 'θ' to "シータ", 'α' to "アルファ", 'β' to "ベータ", 'γ' to "ガンマ",
-    'δ' to "デルタ", 'λ' to "ラムダ", 'µ' to "ミュー",
-    'Ω' to "オメガ", 'ω' to "オメガ", 'σ' to "シグマ", '∞' to "無限大",
-)
+private val namedValues = buildMap {
+    for (letter in greekLetters) {
+        put(letter.texName, letter.reading)
+        put(letter.texName.replaceFirstChar(Char::uppercaseChar), letter.reading)
+    }
+    val variantNames = listOf(
+        "epsilon", "theta", "kappa", "pi", "rho", "sigma", "phi",
+        "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi", "Psi", "Omega",
+    )
+    for (name in variantNames) put("var$name", getValue(name))
+    put("thetasym", getValue("theta"))
+    put("ell", "エル")
+    put("infty", "無限大")
+}
+private val unicodeValues = buildMap {
+    for (letter in greekLetters) {
+        for (glyph in letter.glyphs) put(glyph, letter.reading)
+    }
+    put('ℓ', "エル")
+    put('∞', "無限大")
+}
 private val functions = mapOf(
     "sin" to "サイン", "cos" to "コサイン", "tan" to "タンジェント",
     "log" to "ログ", "ln" to "自然対数", "exp" to "指数関数",
@@ -82,11 +176,9 @@ private val operators = mapOf(
     '+' to "たす", '-' to "ひく", '−' to "ひく", '=' to "イコール",
     '×' to "かける", '⋅' to "かける", '·' to "かける", '*' to "かける",
     '/' to "わる", '÷' to "わる", '≈' to "およそ", '≃' to "ほぼ等しい",
-    '<' to "より小さい", '>' to "より大きい", '≤' to "以下", '≥' to "以上", ',' to "、",
+    '<' to "より小さい", '>' to "より大きい", '≤' to "以下", '≥' to "以上",
     '≠' to "等しくない", '±' to "プラスマイナス", '∓' to "マイナスプラス",
 )
-private const val SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻"
-private const val SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉₊₋"
 private val textSubscript = Regex("[A-Za-z]{2,}")
 
 private object UnreadableFormula : RuntimeException(null, null, false, false)
@@ -97,6 +189,9 @@ private class JapaneseMathReader(private val source: String, private val depth: 
     private val output = StringBuilder()
     private var offset = 0
     private var previous = Atom.NONE
+    private var hasUngroupedOperation = false
+    private var clauseStart = 0
+    private var proportionAt: Int? = null
 
     fun read(): String {
         if (depth > 24) throw UnreadableFormula
@@ -116,12 +211,22 @@ private class JapaneseMathReader(private val source: String, private val depth: 
                 character == '\'' || character == '′' -> attach("ダッシュ")
                 character == '√' -> squareRoot(allowBareNumber = true)
                 character == '∫' -> integral()
-                character == 'Δ' -> emit("デルタ", Atom.PREFIX)
-                character == '-' || character == '−' -> {
-                    emit(if (previous == Atom.NONE) "マイナス" else "ひく")
+                character == '∝' -> proportionality()
+                character == '∵' || character == '∴' -> reason(reasonReading(character))
+                character in MATH_COMMAS -> {
+                    finishProportionality()
+                    if (output.lastOrNull() != '、') emitOperator("、")
+                    clauseStart = output.length
                 }
-                character in operators -> emit(operators.getValue(character))
-                character in unicodeValues -> emit(unicodeValues.getValue(character), Atom.VALUE)
+                character == 'Δ' -> emit(unicodeValues.getValue(character), Atom.PREFIX)
+                character == '-' || character == '−' -> {
+                    emitOperator(if (previous == Atom.NONE) "マイナス" else "ひく")
+                }
+                character in operators -> emitOperator(operators.getValue(character))
+                character in unicodeValues -> emit(
+                    unicodeValues.getValue(character),
+                    if (character == 'π' || character == '∞') Atom.VALUE else Atom.LETTER,
+                )
                 character in '0'..'9' || character == '.' -> {
                     val match = number.matchAt(source, offset - 1) ?: throw UnreadableFormula
                     offset = match.range.last + 1
@@ -141,6 +246,7 @@ private class JapaneseMathReader(private val source: String, private val depth: 
                 }
             }
         }
+        finishProportionality()
         return output.toString()
     }
 
@@ -150,14 +256,50 @@ private class JapaneseMathReader(private val source: String, private val depth: 
             "frac", "dfrac", "tfrac" -> fraction()
             "sqrt" -> squareRoot()
             "int" -> integral()
-            "Delta" -> emit("デルタ", Atom.PREFIX)
+            "propto" -> proportionality()
+            "because" -> reason(BECAUSE)
+            "therefore" -> reason(THEREFORE)
+            "Delta", "varDelta" -> emit(namedValues.getValue(name), Atom.PREFIX)
             "boxed", "overline", "mathrm", "mathit", "mathbf" -> emit(nested(argument()), Atom.VALUE)
             "text", "textrm", "operatorname" -> emit(argument())
-            in commands -> emit(commands.getValue(name))
-            in namedValues -> emit(namedValues.getValue(name), Atom.VALUE)
+            in commands -> emitOperator(commands.getValue(name))
+            in namedValues -> emit(
+                namedValues.getValue(name),
+                if (name == "pi" || name == "infty") Atom.VALUE else Atom.LETTER,
+            )
             in functions -> emit(functions.getValue(name))
             else -> throw UnreadableFormula
         }
+    }
+
+    private fun proportionality() {
+        if (proportionAt != null) throw UnreadableFormula
+        if (output.length == clauseStart) {
+            skipSpace()
+            if (offset < source.length) throw UnreadableFormula
+            emit("比例記号")
+            return
+        }
+        proportionAt = output.length
+        previous = Atom.NONE
+        hasUngroupedOperation = true
+    }
+
+    private fun finishProportionality() {
+        val sign = proportionAt ?: return
+        if (output.length == sign) throw UnreadableFormula
+        output.insert(sign, 'は').append("に比例する")
+        proportionAt = null
+    }
+
+    private fun reason(reading: String) {
+        finishProportionality()
+        if (output.isNotEmpty() && output.last() !in "。、") output.append('。')
+        output.append(reading)
+        skipSpace()
+        if (offset < source.length) output.append('、')
+        previous = Atom.NONE
+        clauseStart = output.length
     }
 
     private fun fraction() {
@@ -320,18 +462,29 @@ private class JapaneseMathReader(private val source: String, private val depth: 
     }
 
     private fun groupedReading(text: String): String {
-        val value = nested(text)
-        return if (text.trim().any { it in "+-=×÷/" }) "かっこ $value かっことじ" else value
+        val reader = JapaneseMathReader(text, depth + 1)
+        val value = reader.read()
+        return if (reader.hasUngroupedOperation || text.any { it in "+-=×÷/" }) {
+            "かっこ $value かっことじ"
+        } else {
+            value
+        }
     }
 
     private fun parentheses(text: String): String = "かっこ " + nested(text) + " かっことじ"
     private fun nested(text: String): String = JapaneseMathReader(text, depth + 1).read()
 
+    private fun emitOperator(reading: String) {
+        hasUngroupedOperation = true
+        emit(reading)
+    }
+
     private fun emit(value: String, kind: Atom = Atom.NONE) {
-        if (output.isNotEmpty()) output.append(' ')
+        if (output.isNotEmpty() && proportionAt != output.length && output.last() != '、') output.append(' ')
         if (kind != Atom.NONE && previous != Atom.NONE && previous != Atom.PREFIX &&
             !(kind == Atom.ARGUMENT && previous == Atom.LETTER)
         ) {
+            hasUngroupedOperation = true
             output.append("かける ")
         }
         output.append(value)

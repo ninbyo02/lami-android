@@ -124,6 +124,37 @@ class AssistantSpeechIntegrityTest {
         verify(source, replay)
     }
 
+    @Test fun rhoSoundsTheSameInReplayAndAcrossStreamingChunks() {
+        val source = "抵抗率を使います。\n\n$$\n" + """R=\rho\frac{ℓ}{A}""" + "\n$$\n\n以上です。"
+        val expected = "抵抗率を使います。\n\nアール イコール ロー かける エー分のエル。\n\n以上です。"
+        assertEquals(expected, sanitizeAssistantTextForTts(source, preserveLayout = true))
+        verify(source, expected)
+    }
+
+    @Test fun reasonAndProportionReadingsStayStableAcrossStreamingChunks() {
+        val context = "抵抗率と断面積が一定であれば、導線の長さと抵抗の関係は次のとおりです。"
+        val expected = "$context\nなぜならば、式を整理できるからです。\nしたがって、アールはエルに比例する。"
+        for (relation in listOf("R ∝ ℓ", "`R ∝ ℓ`", """\(R \propto \ell\)""")) {
+            val source = "$context\n∵ 式を整理できるからです。\n∴ $relation。"
+            assertEquals(expected, sanitizeAssistantTextForTts(source, preserveLayout = true))
+            verify(source, expected)
+        }
+        val prefix = "導線の抵抗を計算すると、" + "長さとの関係について考えてみます".repeat(3) + "ので、"
+        verify("${prefix}R ∝ ℓ。", "${prefix}アールはエルに比例する。")
+    }
+
+    @Test fun liveEarlySpeechWaitsForBothProportionalOperands() {
+        val chunks = LiveConversationSpeechChunks(realtimeQwenPhrases = true, streamConfirmedSentences = true)
+        // The opening plus R exceeds the early chunk budget by one character.
+        val opening = "あ".repeat(32)
+        val spoken = mutableListOf<String>()
+        chunks.onPartial(opening + "R", spoken::add)
+        chunks.onPartial(opening + "R ∝ ℓ", spoken::add)
+        assertTrue(spoken.isEmpty())
+        chunks.finish(opening + "R ∝ ℓ。", spoken::add)
+        assertEquals(listOf(opening + "アールはエルに比例する。"), spoken)
+    }
+
     @Test fun pendingListMarkerDoesNotExposeThenRetractANumericAnswer() {
         val prefix = "積分結果は2\n"
         assertEquals(prefix, assistantStreamingProse(prefix + "*", final = false))

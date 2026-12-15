@@ -17,8 +17,10 @@ internal object SpeechInlineCode {
                 break
             }
             val code = text.substring(span.content, span.close).trim()
+            val math = readInlineMathForJapaneseSpeech(code)
             // Keep ISO tokens on the existing context-sensitive date-reading path.
-            if (keepShortDelimiters && code.length <= 20 && '\n' !in code &&
+            if (math != null) append(math)
+            else if (keepShortDelimiters && code.length <= 20 && '\n' !in code &&
                 text.codePointCount(span.start, span.end) <= 32) append(text, span.start, span.end)
             else if (preserveIsoDates && SpeechIsoDateTime.matchesToken(code)) {
                 if (keepIsoDelimiters) append(text, span.start, span.end) else append(code)
