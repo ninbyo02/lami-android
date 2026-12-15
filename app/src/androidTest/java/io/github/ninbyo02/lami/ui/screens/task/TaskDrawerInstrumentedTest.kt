@@ -11,15 +11,21 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -27,6 +33,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.task.AgentTask
 import io.github.ninbyo02.lami.task.TaskControl
 import io.github.ninbyo02.lami.task.TaskProject
@@ -96,6 +103,30 @@ class TaskDrawerInstrumentedTest {
     }
 
     @Test
+    fun swipeInwardFromTheRightOpensTheDrawerAndCanScrollThroughPreviewCards() {
+        render(emptyList(), previewControl = true) {}
+        compose.onNodeWithTag(CHAT).performTouchInput {
+            swipe(start = Offset(width * 0.94f, height * 0.55f), end = Offset(width * 0.46f, height * 0.55f))
+        }
+        compose.onNodeWithTag("task_drawer").assertIsDisplayed()
+        compose.onNodeWithTag(HISTORY).assertDoesNotExist()
+
+        val toggle = compose.onNodeWithTag("task_drawer_preview_toggle")
+        toggle.performClick()
+        compose.onNodeWithTag("task_drawer_preview_1").assertIsDisplayed()
+        compose.onNodeWithTag("task_drawer_preview_2").assertIsDisplayed()
+        compose.onAllNodesWithText(compose.activity.getString(R.string.task_drawer_preview_running)).assertCountEquals(2)
+        compose.onNodeWithTag("task_drawer_preview_3").assertIsDisplayed()
+        repeat(3) {
+            compose.onNodeWithTag("task_drawer_list").performTouchInput { swipeUp(durationMillis = 350) }
+        }
+        compose.onNodeWithTag("task_drawer_preview_13").assertIsDisplayed()
+        compose.onNodeWithTag("task_drawer_preview_14").assertIsDisplayed()
+        toggle.performClick()
+        compose.onNodeWithTag("task_drawer_preview_14").assertDoesNotExist()
+    }
+
+    @Test
     fun leftEdgeKeepsOpeningHistoryAndTaskButtonAndBackWork() {
         render(emptyList()) {}
 
@@ -108,13 +139,18 @@ class TaskDrawerInstrumentedTest {
         compose.onNodeWithTag("task_drawer").assertDoesNotExist()
     }
 
-    private fun render(tasks: List<TaskSnapshot>, onOpenTask: (String) -> Unit) {
+    private fun render(
+        tasks: List<TaskSnapshot>,
+        previewControl: Boolean = false,
+        onOpenTask: (String) -> Unit,
+    ) {
         compose.setContent {
             MaterialTheme {
                 val history = rememberDrawerState(DrawerValue.Closed)
                 val drawer = rememberDrawerState(DrawerValue.Closed)
                 val scope = rememberCoroutineScope()
                 val open: () -> Unit = { scope.launch { drawer.open() } }
+                var previewVisible by remember { mutableStateOf(false) }
                 ModalNavigationDrawer(
                     drawerState = history,
                     gesturesEnabled = !drawer.isTaskDrawerVisible,
@@ -141,6 +177,12 @@ class TaskDrawerInstrumentedTest {
                                 onClose = { scope.launch { drawer.close() } },
                                 onManage = {},
                                 onOpenTask = onOpenTask,
+                                previewVisible = previewVisible,
+                                onPreviewVisibilityChange = if (previewControl) {
+                                    { visible -> previewVisible = visible }
+                                } else {
+                                    null
+                                },
                             )
                         },
                     ) {

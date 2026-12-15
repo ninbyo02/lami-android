@@ -21,5 +21,11 @@
     <string name="task_drawer_resume">Resume</string>
     <string name="task_drawer_retry">Retry</string>
     <string name="task_drawer_check_details">Check details</string>
+    <string name="task_drawer_preview_show">Show preview cards</string>
+    <string name="task_drawer_preview_hide">Hide preview cards</string>
+    <string name="task_drawer_preview_title">Preview cards</string>
+    <string name="task_drawer_preview_card">Preview task %1$02d</string>
+    <string name="task_drawer_preview_running">Running</string>
+    <string name="task_drawer_preview_queued">Queued</string>
     <string name="task_project_optional">Project (optional)</string>
 </resources>
