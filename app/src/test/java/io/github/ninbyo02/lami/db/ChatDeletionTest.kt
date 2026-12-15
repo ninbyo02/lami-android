@@ -83,7 +83,7 @@ class ChatDeletionTest {
             assertTrue(Files.isSymbolicLink(link.toPath()))
             assertTrue(database.attachmentDeletionDao().pending().isEmpty())
 
-            UserRepository(database.chatDao()).delete(kept)
+            UserRepository(database).delete(kept)
             assertEquals(emptyList<Message>(), repository.getMessagesSnapshot(kept.chatId))
             assertTrue(cleanup.drainPending())
             assertFalse(shared.exists())
