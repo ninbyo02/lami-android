@@ -35,7 +35,7 @@ internal class SesameApiClient(
             if (body.contentLength() > MAX_STATUS_BYTES) throw invalidStatus()
             val source = body.source()
             if (source.request(MAX_STATUS_BYTES + 1)) throw invalidStatus()
-            parseSesameSnapshot(source.readUtf8(), nowMs())
+            parseSesameSnapshot(source.readUtf8(), nowMs(), response.headers.getDate("Date")?.time)
         }
     }
 
@@ -143,7 +143,7 @@ internal fun createSesameHttpClient(): OkHttpClient = OkHttpClient.Builder()
  * The official timestamp example is Unix seconds despite being labelled milliseconds.
  * Accept either integral seconds or milliseconds; never substitute the fetch time.
  */
-internal fun parseSesameSnapshot(json: String, receivedAtMs: Long): SesameSnapshot {
+internal fun parseSesameSnapshot(json: String, receivedAtMs: Long, serverDateMs: Long? = null): SesameSnapshot {
     try {
         var lockState = SesameLockState.UNKNOWN
         var batteryPercent: Int? = null
@@ -196,7 +196,7 @@ internal fun parseSesameSnapshot(json: String, receivedAtMs: Long): SesameSnapsh
             reader.endObject()
             if (reader.peek() != JsonToken.END_DOCUMENT) throw invalidStatus()
         }
-        return SesameSnapshot(lockState, batteryPercent, batteryVoltage, observedAtMs, receivedAtMs, wifiConnected)
+        return SesameSnapshot(lockState, batteryPercent, batteryVoltage, observedAtMs, receivedAtMs, wifiConnected, serverDateMs)
     } catch (safe: SesameApiException) {
         throw safe
     } catch (_: Exception) {

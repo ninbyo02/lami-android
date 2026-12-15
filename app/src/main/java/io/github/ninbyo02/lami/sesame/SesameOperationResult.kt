@@ -126,7 +126,7 @@ internal data class SesameOperationResult(
         timeZone: TimeZone,
     ): String {
         val observation = snapshot ?: return ""
-        val observedAt = observation.observedAtMs?.takeIf { it >= 0 && it <= completedAtMs }
+        val observedAt = observation.observationTime(completedAtMs)
             ?: return "状態の観測時刻は確認できていません。"
         val observedTime = SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.JAPAN).apply {
             this.timeZone = timeZone
@@ -134,7 +134,7 @@ internal data class SesameOperationResult(
         if (reported == SesameOperationOutcome.CONFIRMED ||
             reported == SesameOperationOutcome.ALREADY_SATISFIED
         ) {
-            return "観測時刻：" + observedTime + "（端末の時刻）。"
+            return "クラウドの観測時刻：" + observedTime + "。"
         }
         return "最後に取得した観測：" + observedTime + "、" + observation.lockState.label() +
             "状態（現在の状態は未確認）。"
@@ -152,9 +152,7 @@ internal data class SesameOperationResult(
             outcome == SesameOperationOutcome.ALREADY_SATISFIED
         ) {
             val observed = snapshot ?: return SesameOperationOutcome.UNKNOWN
-            val current = observed.isFresh(completedAtMs) &&
-                observed.observedAtMs?.let { it <= completedAtMs } == true &&
-                observed.receivedAtMs <= completedAtMs && observed.wifiConnected != false
+            val current = observed.isCurrent(completedAtMs) && observed.wifiConnected != false
             val known = observed.lockState in setOf(SesameLockState.LOCKED, SesameLockState.UNLOCKED)
             val matches = action == null || observed.lockState == when (action) {
                 SesameAction.LOCK -> SesameLockState.LOCKED

@@ -22,16 +22,40 @@ internal data class SesameSnapshot(
     val observedAtMs: Long?,
     val receivedAtMs: Long,
     val wifiConnected: Boolean? = null,
+    val serverDateMs: Long? = null,
 ) {
+    val serverClockOffsetMs: Long?
+        get() = serverDateMs
+            ?.takeIf { it >= 0 && receivedAtMs >= 0 }
+            ?.minus(receivedAtMs)
+            ?.takeIf { it in -MAX_CLOCK_SKEW_MS..MAX_CLOCK_SKEW_MS }
+
+    /** The HTTPS Date header corroborates a recent observation when the handset clock is slow. */
+    fun observationTime(nowMs: Long): Long? {
+        if (receivedAtMs !in 0L..nowMs) return null
+        val observed = observedAtMs?.takeIf { it >= 0 } ?: return null
+        val date = serverDateMs?.takeIf { serverClockOffsetMs != null }
+        return observed.takeIf {
+            if (date == null) it <= nowMs
+            else it - date < 1_000L && it - nowMs <= MAX_CLOCK_SKEW_MS
+        }
+    }
+
+    fun isCurrent(nowMs: Long): Boolean = isFresh(nowMs) && observationTime(nowMs) != null
+
     /** A fetched cloud shadow is fresh only when its device timestamp is also recent. */
     fun isFresh(nowMs: Long, maxAgeMs: Long = 60_000): Boolean {
         if (nowMs < 0 || maxAgeMs < 0) return false
         fun isRecent(value: Long): Boolean {
             if (value < 0) return false
-            return if (value > nowMs) value - nowMs <= 5_000
+            return if (value > nowMs) value - nowMs <= MAX_CLOCK_SKEW_MS
                 else nowMs - value <= maxAgeMs
         }
         return observedAtMs?.let(::isRecent) == true && isRecent(receivedAtMs)
+    }
+
+    private companion object {
+        const val MAX_CLOCK_SKEW_MS = 5_000L
     }
 }
 

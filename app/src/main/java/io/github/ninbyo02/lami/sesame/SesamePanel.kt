@@ -462,7 +462,7 @@ private fun SesameStatusCard(
     nowMs: Long,
     uncertain: Boolean,
 ) {
-    val fresh = snapshot != null && snapshot.isFresh(nowMs) && snapshot.wifiConnected != false && !uncertain
+    val fresh = snapshot != null && snapshot.isCurrent(nowMs) && snapshot.wifiConnected != false && !uncertain
     Card(Modifier.fillMaxWidth().testTag("sesame-status-card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(registration.name, style = MaterialTheme.typography.titleMedium)

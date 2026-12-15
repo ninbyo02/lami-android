@@ -38,7 +38,10 @@ class SesameApiClientTest {
 
     @Test
     fun `status reads use only the fixed official endpoint and do not need a secret`() = runTest {
-        val factory = FakeSesameCalls(body = """{"CHSesame2Status":"locked","timestamp":1700000000}""")
+        val factory = FakeSesameCalls(
+            body = """{"CHSesame2Status":"locked","timestamp":1700000000}""",
+            date = "Tue, 14 Nov 2023 22:13:22 GMT",
+        )
         val status = api(factory, StandardTestDispatcher(testScheduler)).getStatus(config())
         val request = factory.calls.single().request()
         assertEquals("GET", request.method)
@@ -51,6 +54,7 @@ class SesameApiClientTest {
         assertEquals(SesameLockState.LOCKED, status.lockState)
         assertEquals(now, status.observedAtMs)
         assertEquals(now, status.receivedAtMs)
+        assertEquals(now + 2_000L, status.serverDateMs)
     }
 
     @Test
@@ -250,11 +254,12 @@ private class FakeSesameCalls(
     private val body: String = "{}",
     private val failure: IOException? = null,
     private val autoRespond: Boolean = true,
+    private val date: String? = null,
 ) : Call.Factory {
     val calls = mutableListOf<FakeSesameCall>()
 
     override fun newCall(request: Request): Call =
-        FakeSesameCall(request, code, body, failure, autoRespond).also(calls::add)
+        FakeSesameCall(request, code, body, failure, autoRespond, date).also(calls::add)
 }
 
 private class FakeSesameCall(
@@ -263,6 +268,7 @@ private class FakeSesameCall(
     private val body: String,
     private val failure: IOException?,
     private val autoRespond: Boolean,
+    private val date: String?,
 ) : Call {
     private var executed = false
     private var cancelled = false
@@ -283,7 +289,9 @@ private class FakeSesameCall(
         callback!!.onResponse(
             this,
             Response.Builder().request(originalRequest).protocol(Protocol.HTTP_1_1)
-                .code(code).message("Fake response").body(responseBody).build(),
+                .code(code).message("Fake response").body(responseBody)
+                .apply { date?.let { header("Date", it) } }
+                .build(),
         )
     }
 
@@ -291,7 +299,7 @@ private class FakeSesameCall(
     override fun isExecuted() = executed
     override fun isCanceled() = cancelled
     override fun timeout() = Timeout()
-    override fun clone(): Call = FakeSesameCall(originalRequest, code, body, failure, autoRespond)
+    override fun clone(): Call = FakeSesameCall(originalRequest, code, body, failure, autoRespond, date)
 }
 
 private class CloseTrackingBody : ResponseBody() {

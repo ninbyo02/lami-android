@@ -452,7 +452,7 @@ internal class SesameController(
                     },
                 )
             }
-            val verified = verifyAfterCommand(currentConfig, pending, sentAtMs) {
+            val verified = verifyAfterCommand(currentConfig, pending, sentAtMs, before) {
                 lastSnapshot = it
                 pending.receipt.snapshot.set(it)
             }
@@ -518,11 +518,10 @@ internal class SesameController(
         config: SesameConfig,
         pending: SesamePendingAction,
         sentAtMs: Long,
+        before: SesameSnapshot,
         onObservation: (SesameSnapshot) -> Unit,
     ): Boolean = withTimeoutOrNull(VERIFICATION_WINDOW_MS) {
-        // The cloud timestamp has second precision. Do not manufacture an observation timestamp
-        // from the HTTP receipt time, and do not treat a pre-command cached state as confirmation.
-        val earliestObservationMs = sentAtMs - sentAtMs % 1_000L
+        val preflightObservationMs = before.observationTime(sentAtMs)
         repeat(VERIFICATION_READS) { attempt ->
             currentCoroutineContext().ensureActive()
             if (!pendingIsAttached(pending)) return@withTimeoutOrNull false
@@ -538,10 +537,18 @@ internal class SesameController(
             if (snapshot != null && pendingIsAttached(pending)) {
                 onObservation(snapshot)
                 updateState { it.copy(snapshot = snapshot) }
+                // Compare dispatch in the cloud's clock and allow its one-second timestamp precision.
+                val clockOffsetMs = before.serverClockOffsetMs ?: snapshot.serverClockOffsetMs ?: 0L
+                val cloudDispatchMs = sentAtMs + clockOffsetMs
+                val earliestObservationMs = cloudDispatchMs - cloudDispatchMs % 1_000L
+                val observedAtMs = snapshot.observedAtMs ?: return@repeat
+                val changedObservation = preflightObservationMs == null ||
+                    observedAtMs > preflightObservationMs ||
+                    (observedAtMs == preflightObservationMs && snapshot.lockState != before.lockState)
                 if (snapshot.wifiConnected != false && isCurrent(snapshot) &&
-                    isDesired(snapshot, pending.action) &&
+                    isDesired(snapshot, pending.action) && changedObservation &&
                     snapshot.receivedAtMs >= sentAtMs &&
-                    (snapshot.observedAtMs ?: -1L) >= earliestObservationMs
+                    observedAtMs >= earliestObservationMs
                 ) return@withTimeoutOrNull true
             }
         }
@@ -683,12 +690,7 @@ internal class SesameController(
         }
     }
 
-    private fun isCurrent(snapshot: SesameSnapshot): Boolean {
-        val now = wallClockMs()
-        return snapshot.isFresh(now) &&
-            snapshot.observedAtMs?.let { it <= now } == true &&
-            snapshot.receivedAtMs <= now
-    }
+    private fun isCurrent(snapshot: SesameSnapshot): Boolean = snapshot.isCurrent(wallClockMs())
 
     private fun isDesired(snapshot: SesameSnapshot, action: SesameAction): Boolean =
         snapshot.lockState == when (action) {

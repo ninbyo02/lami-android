@@ -518,6 +518,49 @@ class SesameControllerTest {
     }
 
     @Test
+    fun aClockDifferenceWithTheCloudDoesNotHideTheConfirmedPosition() = runTest {
+        for (cloudOffsetMs in listOf(2_000L, -2_000L)) {
+            val f = Fixture()
+            val localSecond = f.clock.wallMs - f.clock.wallMs % 1_000L
+            val cloudSecond = localSecond + cloudOffsetMs
+            f.api.status = { _, call ->
+                f.snapshot(
+                    state = if (call == 1) SesameLockState.LOCKED else SesameLockState.UNLOCKED,
+                    observedAtMs = if (call == 1) cloudSecond - 8_000L else cloudSecond,
+                ).copy(serverDateMs = cloudSecond)
+            }
+            val pending = f.prepare(SesameAction.UNLOCK)
+            val result = requireNotNull(f.controller.confirm(pending.id) { true })
+
+            assertEquals(SesameOperationOutcome.CONFIRMED, result.displayOutcome)
+            assertTrue(result.formatChatMessage().contains("クラウドの観測時刻"))
+            assertTrue(result.spokenMessage().contains("解錠状態を確認しました。"))
+            assertEquals(1, f.api.commands.size)
+            assertEquals(2, f.api.reads)
+            f.assertFinished()
+        }
+    }
+
+    @Test
+    fun aCloudObservationBeforeDispatchStaysUnconfirmedWhenTheHandsetClockIsBehind() = runTest {
+        val f = Fixture()
+        val cloudSecond = f.clock.wallMs - f.clock.wallMs % 1_000L + 2_000L
+        f.api.status = { _, call ->
+            f.snapshot(
+                state = if (call == 1) SesameLockState.LOCKED else SesameLockState.UNLOCKED,
+                observedAtMs = if (call == 1) cloudSecond - 8_000L else cloudSecond - 1_000L,
+            ).copy(serverDateMs = cloudSecond)
+        }
+        val pending = f.prepare(SesameAction.UNLOCK)
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
+
+        assertEquals(SesameOperationOutcome.UNKNOWN, result.displayOutcome)
+        assertEquals(1, f.api.commands.size)
+        assertEquals(4, f.api.reads)
+        f.assertFinished()
+    }
+
+    @Test
     fun lostCommandResponseIsNotRetriedAndOnlyTheObservedStateIsConfirmed() = runTest {
         val f = Fixture()
         f.api.onCommand = { _, _ -> throw IOException("timeout with secret " + SECRET_KEY) }

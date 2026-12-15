@@ -104,8 +104,9 @@ WiFi connection status, the timestamp supplied by the cloud, and LAMI's receive 
 
 - Lock state is separate from whether the door is open or closed. No door sensor is
   inferred from the lock position.
-- A fresh HTTP response does not make an old cloud observation current. Missing,
-  stale, or future observation timestamps cannot establish operation completion.
+- A fresh HTTP response does not make an old cloud observation current. A nearby
+  HTTPS `Date` header can corroborate the cloud observation when the handset clock
+  differs by up to five seconds. Without it, the handset clock is the reference.
 - An observation is fresh for at most 60 seconds. The display clock changes freshness
   without polling the network. Reopening the panel clears the cached observation, so an
   earlier unknown result cannot turn into an apparently confirmed state on reopen.
@@ -116,9 +117,9 @@ WiFi connection status, the timestamp supplied by the cloud, and LAMI's receive 
   the requested position can avoid an unnecessary POST.
 - HTTP 2xx for a command means request acknowledgement. LAMI checks status separately,
   up to three GET attempts within six seconds.
-- Completion requires the requested position, current timestamps, an observation at
-  or after the command's second, and a receive time after dispatch. This confirms the
-  observed position, not which actor caused it.
+- Completion requires the requested position, a new current observation at or after
+  the command's second on the applicable clock, and a receive time after dispatch.
+  The result describes the observed position.
 - Timeout, transport failure, cancellation after dispatch, or unconfirmed readback
   remains an unknown result. LAMI never automatically resends the command.
 
