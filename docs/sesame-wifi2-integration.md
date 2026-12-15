@@ -3,14 +3,17 @@
 ## Scope
 
 LAMI connects to the official CANDY HOUSE SESAME OS3 Web API from the Android app.
-The first version supports one registered lock, manual status updates, explicit lock,
-and explicit unlock after Android device authentication. It does not require a running
-language model or a separate home server.
+The integration supports one registered lock, status updates, conversational lock,
+and unlock after Android device authentication. Explicit requests use an on-device
+parser without a language model. Unfamiliar relevant phrasing can use the selected
+local or server chat model for a bounded clarification, not direct physical execution.
+No separate home server is required.
 
 This implementation was prepared against `main` at
 `7d55ce0d44f0d94f9b4fc389b84ae1313c23dc83` on 2026-12-14.
-The user's bridge was identified as WiFi Module 2. The lock body model and real
-account connectivity still require confirmation in the official app.
+The user's bridge was identified as WiFi Module 2. The initial integration was
+installed and the user reported successful operation. The conversational extension
+below was prepared on 2026-12-15; its automated checks do not operate the real lock.
 
 ## Setup and use
 
@@ -38,32 +41,61 @@ registration and register it again without a secret key.
 the official account or send any lock command. If the stored configuration cannot be
 read, the editor offers **保存した設定を解除してやり直す** with a separate confirmation.
 
-## Chat entry points
+## Conversation entry points
 
-The normal text composer recognizes a small, explicit set of requests and opens the
-same native panel before model execution. For example:
+Normal text, ordinary microphone transcription, and the final raw transcript from
+live conversation use the same request handler. For example, with a registration
+named 玄関:
 
 | Request | Behavior |
 | --- | --- |
-| セサミ | Open the panel; no network request |
-| セサミの設定 | Open the panel |
-| 玄関の鍵の状態を教えて | Fetch status and show the panel |
-| セサミの電池残量を教えて | Fetch status and show the panel |
-| 玄関の鍵を閉めて | Open lock confirmation |
-| 玄関の鍵を開けて | Open unlock confirmation; authenticate before sending |
+| セサミの設定 | Open the full settings panel; the user closes it when finished |
+| ラミィ、玄関の鍵を開けてもらっていい？ | Authenticate with Android and unlock |
+| 玄関の鍵、閉めておいて | Confirm and lock |
+| もう鍵をかけちゃって | Use the one registered lock, confirm and lock |
+| さっきの鍵、ちゃんとかかった？ | Fetch and report the lock state |
+| 出かけるから玄関お願い | Ask which operation the user intends |
 
-The actual configured display name is shown before a command can be sent. This
-version has only one registration. A request explicitly naming 玄関 is only prepared
-when the registration name is exactly 玄関. Otherwise, the panel explains the mismatch
-and requires the user to choose an operation manually for the displayed lock.
-Quoted requests, negatives, future schedules, and compound commands do not enter this
-direct path. Arbitrary model output cannot invoke SESAME. Text requests containing
-images/attachments and web-search mode continue through their existing routes.
-Normal microphone transcription uses the text-composer path; dedicated live
-conversation tool dispatch and hands-free unlock are not implemented.
+Conversation operations use a compact temporary native dialog. On success,
+already-satisfied state, cancellation, failure, or unknown readback, the dialog closes
+and the result is recorded in the originating chat. A non-modal result card keeps
+**状態を再確認** available; this button issues only a fresh status GET. Unknown results
+never trigger automatic command resubmission. Observation timestamps distinguish an
+observed state from a current guarantee. The settings editor remains open for editing.
 
-The chat history records only that the panel opened. State and operation results are
-displayed in the native panel, not persisted as authoritative status messages.
+By default, an explicit conversational lock request still opens a short confirmation.
+**Settings → セサミの鍵 → 会話からの施錠の確認を省略** enables direct locking for clear
+requests to that registration. This option is bound to the device and configuration
+revision, is disabled for read-only registrations, and does not affect unlocking.
+Sending an unlock command always requires Android strong biometric or device credential authentication;
+conversation unlock does not add a redundant app confirmation before that OS prompt.
+A fresh affirmative reply to a question that already names one target and one lock
+action counts as the conversational confirmation, while action choices and corrections
+still require explicit confirmation.
+
+Ambiguous requests receive an app-written question. Its context is tied to the chat,
+live session, target, configuration revision, and a 60-second monotonic deadline.
+It is consumed once and cleared on cancellation, topic change, backgrounding, or
+owner change. If local grammar cannot resolve relevant phrasing, the selected chat
+model receives only the current user text and public display name. Classification
+has a 15-second limit. Model candidates must pass a strict schema, literal-evidence,
+and target check; a model-proposed lock or unlock always asks a new question first.
+Credentials and prior chat history are excluded from this classification prompt.
+
+Live conversation pauses microphone capture while confirming, authenticating,
+operating, and speaking the result, then returns to the same conversation. Existing
+wake-name, speaker/follow-up, and echo policies remain active during clarification.
+When wake-name detection is required, a short answer must include the wake name or
+pass the existing verified follow-up path. A pending question alone never bypasses
+these checks. Session, turn, request, and operation IDs prevent old
+or duplicated ASR and results from being executed or delivered twice. Navigation does
+not redirect a completed result or its speech into another chat.
+
+Quoted, negative, advisory, future, conditional, and compound requests do not enter
+the physical action path. Text containing attachments and web-search mode keep their
+existing routes. Live speech must have a final raw ASR transcript: WAV-only model
+input, history-corrected text, model answers, and camera descriptions cannot issue a
+lock command. The original native settings panel remains available for manual use.
 
 ## State and completion semantics
 
@@ -134,6 +166,11 @@ References:
 
 ## Validation
 
+Conversation extension checks cover phrasing, clarification scope and expiry, model
+candidate validation, result formatting, controller cleanup, confirmation preferences,
+and delivery/capture guards. Build-specific counts and APK evidence are recorded
+with the corresponding validation run.
+
 The SESAME tests use public cryptographic vectors, fake HTTP calls, fake clocks,
 in-memory stores, and a Robolectric file-store fixture with an injected AES-GCM cipher.
 They do not use a real API key, contact CANDY HOUSE, or operate a lock.
@@ -148,7 +185,33 @@ Targeted host test command:
   :app:testStandardDebugUnitTest --tests 'io.github.ninbyo02.lami.sesame.*'
 ```
 
-### Host validation results
+### Conversation extension host validation (2026-12-15)
+
+The integrated Standard Debug build completed with the full QAIRT 2.50, Laya, and
+Supertonic GPU6 runtime configuration. The app APK, Android test APK, and matching
+GenieX companion APK were built; no device instrumentation or physical lock command
+was used for this extension's automated validation.
+
+| Check | Result |
+| --- | --- |
+| SESAME host tests, including preferences and result ownership | 136 passed |
+| Delivery, live capture, turn-taking, inference, and TTS host tests | 83 passed |
+| Combined selected host tests | 219 passed; 0 failures, errors, or skipped tests |
+| App and Android test APK builds | Successful |
+| Strict QAIRT and Laya APK gates | Passed |
+| Native libraries compared with the previously installed build | All 139 preserved; no additions, removals, or changes |
+| Existing assets and service entries | All 117 preserved |
+| App package and signing certificate | Match the installed main application |
+| Updated APK installation and on-device conversation flow | Pending device reconnection |
+
+The preserved update APK is
+`app/build/sesame-conversation/lami-sesame-conversation.apk`, with SHA-256
+`7176b62e65243507c97a45b82255b8220aeb92bdc9468295650ddc0c04d870dd`.
+The corresponding `apk-verification.json` and `build-record.json` retain the selected
+test suites, payload comparison, and stable-source check. Host tests use simulated
+responses and do not establish real lock, biometric UI, or microphone behavior.
+
+### Initial integration host validation results (2026-12-14)
 
 The complete Standard Debug unit suite, lint, app APK, and GenieX engine APK builds
 completed successfully with Java 21, two Gradle workers, and an 8 GiB Gradle heap.
@@ -178,6 +241,6 @@ unit tests. A supervised device check remains a separate step.
 
 Multiple locks, BLE/local offline operation, automatic arrival/departure actions,
 scheduled or autonomous unlocking, background status polling, widgets, official
-SESAME MCP integration, and live-conversation tool execution are outside this first
+SESAME MCP integration, and physical commands from WAV-only input are outside this
 implementation. Remote operation depends on the official cloud API and the user's
 network/bridge setup.

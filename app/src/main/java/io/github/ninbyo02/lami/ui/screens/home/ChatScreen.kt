@@ -2,10 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
-import io.github.ninbyo02.lami.sesame.SesameChatEntry
-import io.github.ninbyo02.lami.sesame.sesameChatEntry
-import io.github.ninbyo02.lami.sesame.SesameFeatureDialog
-import io.github.ninbyo02.lami.sesame.sesameChatRequest
+import io.github.ninbyo02.lami.sesame.SesameConversationResultCard
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
@@ -5942,9 +5939,42 @@ internal fun Home(
         )
     }
     val inlineRemoteState by remoteConversation.state.collectAsState()
-    var sesamePanelRequest by remember(effectiveChatId) { mutableStateOf<SesameChatEntry?>(null) }
-    sesamePanelRequest?.let { request ->
-        SesameFeatureDialog(request = request.request, requestedTargetName = request.targetName, onClose = { sesamePanelRequest = null })
+    var sesameComposerVoiceTurn by remember(effectiveChatId) { mutableStateOf<Pair<String, String>?>(null) }
+    val sesameChat = rememberSesameChatConversation(
+        chatId = effectiveChatId,
+        sessionId = liveConversation.sessionId,
+        modelKey = listOf(selectedInferenceTarget.name, activeRemoteProvider.storageValue, baseUrl,
+            selectedModel.orEmpty(), composerLocalModelPath.orEmpty(), genieXRoute?.compute?.name.orEmpty()).joinToString("|"),
+        createModel = { latestRemoteModelFactory() },
+        saveReply = { input, reply, speech ->
+            viewModel.insertMessage(Message(chatId = input.chatId, message = input.text, isSendbyMe = true))
+            val row = Message(chatId = input.chatId, message = reply, isSendbyMe = false)
+            val messageId = viewModel.insertAssistantMessageAndReturnId(row).toInt()
+            if (input.sessionId == null && input.isCurrent() && liveConversation.sessionId == null) {
+                runCatching { speakRemoteResult(row.copy(messageID = messageId), speech) }
+            }
+        },
+        beforeRequest = {
+            cancelAssistantCapture()
+            stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+            latestConversationAudio.tts?.discardReading()
+        },
+        voiceSpeaking = {
+            latestConversationAudio.tts?.isSpeaking?.value == true
+        },
+        saveFailure = {
+            coroutineScope.launch { snackbarHostState.showSnackbar("鍵の結果を履歴に保存できませんでした。画面の結果を確認してください。") }
+        },
+    )
+    val sesameResultContent: @Composable () -> Unit = {
+        sesameChat.lastResult?.takeIf { it.chatId == effectiveChatId }?.let { card ->
+            SesameConversationResultCard(
+                result = card.result,
+                onRefresh = sesameChat::refreshResult,
+                onOpenSettings = sesameChat::openSettings,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
     }
     if (inlineRemoteState.lightingAutoCalibration && inlineRemoteState.active) LightingCalibrationDisplay()
     if (inlineRemoteState.card?.currentLocation == true && inlineRemoteState.active) CurrentLocationDisplay()
@@ -6150,7 +6180,7 @@ internal fun Home(
         effectiveChatId != null, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
     val canStartLocalCameraQuestion = canUseLocalLiveConversation && localSendOwner.request == null &&
         !isComposerStopActive && !isLocalRunningRaw && !isServerRunningRaw &&
-        !localImageRunState.busy && !liveConversation.remoteControl.active &&
+        !localImageRunState.busy && !liveConversation.remoteControl.active && !sesameChat.busy &&
         !inlineRemoteState.busy && !remoteControlChatOpen && !isRemoteControlModelBusy &&
         !isRemoteControlNormalDraining && !preferredBackendManualRecreateInProgress &&
         localInferenceJob?.isCompleted != false && remoteRequestJob?.isCompleted != false &&
@@ -6424,6 +6454,75 @@ internal fun Home(
         return timing
     }
 
+    fun submitSesameLiveQuestion(sessionId: Long, transcript: String, speech: LiveSpeechRequest): Boolean {
+        val chatId = effectiveChatId ?: return false
+        if (sessionId != liveConversation.sessionId || !canStartLocalCameraQuestion ||
+            liveConversation.turn != null || liveConversation.pendingQuestion != null ||
+            liveConversation.backgroundSearch != null || liveConversation.specificationDiscussion ||
+            webSearchMode || hasComposerMedia || !sesameChat.acceptsText(transcript) ||
+            !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) return false
+        var ownedQuestion: LocalLiveVoiceQuestion? = null
+        val speechTurn = if (speech.timing.boundaryAt != null || speech.timing.microphonePauseAt != null)
+            "live:" + sessionId + ":" + speech.timing.boundaryAt + ":" + speech.timing.microphonePauseAt
+        else "live:" + sessionId + ":" + java.util.UUID.randomUUID().toString()
+        return sesameChat.submit(SesameChatInput(
+            chatId = chatId,
+            sessionId = sessionId,
+            turnId = speechTurn,
+            text = transcript,
+            voice = true,
+            isCurrent = { currentRemoteChatId == chatId && liveConversation.sessionId == sessionId },
+            onAccepted = {
+                speech.preparedReply?.close()
+                cancelLiveCalendarRead()
+                liveConversation.remoteControl.clearResult()
+                webSearches.live.clear()
+                liveConversation.answer = null
+                liveConversation.turnError = null
+                liveConversation.interruptedQuestion = null
+                localStopRequested = false
+                // Raw final ASR is the entire request; no camera frame or remembered utterance is routed.
+                val memory = liveConversation.memory.prepare(
+                    LiveMemoryScope(chatId, sessionId, liveConversationModelKey),
+                    transcript, emptyList(), allowImages = false,
+                )
+                liveConversation.memory.markRemote(memory.turn)
+                val question = LocalLiveVoiceQuestion(
+                    chatId = chatId, frames = emptyList(), transcript = transcript,
+                    conversationSessionId = sessionId,
+                    timing = beginLiveConversationTiming(speech.timing)?.also { it.beginPhase(LiveLatencyPhase.ACTION) },
+                    memoryTurn = memory.turn,
+                    server = selectedInferenceTarget == InferenceTarget.SERVER,
+                    speechAddress = speech.address,
+                )
+                ownedQuestion = question
+                liveConversation.turn = question
+                liveConversation.lastQuestion = transcript
+            },
+            onReply = { reply, spoken ->
+                ownedQuestion?.let { question ->
+                    publishLiveConversationAnswer(question, reply, speakReply = { _, _ ->
+                        val voice = latestConversationAudio.tts
+                        if (voice == null) question.timing?.noAudio() else {
+                            question.timing?.mark("final_reply_queued")
+                            runCatching { voice.speak(spoken, question.timing) }.onFailure { question.timing?.noAudio() }
+                        }
+                    })
+                    finishLiveConversationTurn(question)
+                }
+            },
+            onDiscard = {
+                ownedQuestion?.let { question ->
+                    if (liveConversation.turn === question) {
+                        liveConversation.turnError = "鍵の依頼を取り消しました。結果は元のチャットで確認できます。"
+                        finishLiveConversationTurn(question)
+                    }
+                }
+            },
+        ))
+    }
+
     // The live dialog owns its captures so the drawer content stays below the JVM parameter limit.
     val liveConversationDialog: @Composable () -> Unit = {
         liveConversation.sessionId?.let { sessionId ->
@@ -6439,6 +6538,12 @@ internal fun Home(
                         liveConversation.pendingQuestion?.conversationSessionId == sessionId ||
                         calendarRequest?.stage == CalendarReadingStage.PERMISSION,
                     microphone = conversationAudio.microphone,
+                    captureSuspended = sesameChat.captureSuspended(sessionId),
+                    sesameClarificationPending = sesameChat.clarificationPending,
+                    onSesameQuestion = if (liveConversation.specificationDiscussion) null else { transcript, speech ->
+                        submitSesameLiveQuestion(sessionId, transcript, speech)
+                    },
+                    sesameResultContent = sesameResultContent,
                     answer = liveConversation.answer ?: (if (liveTurn?.server == true) remoteStreamingResponseText else localStreamingResponseText)?.takeIf {
                         liveTurn != null && liveTurn.conversationSessionId == sessionId &&
                             liveTurn.chatId == effectiveChatId && !localStopRequested
@@ -6822,6 +6927,7 @@ internal fun Home(
                     }
                 }
         ) {
+            sesameResultContent()
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 Box {
                     BoxWithConstraints(
@@ -7035,7 +7141,8 @@ internal fun Home(
                                         send@{ voiceQuestion ->
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             cancelAssistantCapture()
-                                            if (threePhaseYReview != null || sesamePanelRequest != null) return@send
+                                            if (threePhaseYReview != null) return@send
+                                            if (sesameChat.busy) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
@@ -7200,26 +7307,28 @@ internal fun Home(
                                                 }
                                             }
                                             if (RemoteControlChatModelLease.normalDraining.value) return@send
-                                            val sesameRequest = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia)
-                                                sesameChatEntry(userPrompt) else null
-                                            if (sesameRequest != null) {
+                                            if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) {
                                                 val id = effectiveChatId ?: return@send
                                                 val requestText = userPrompt
-                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
-                                                sesamePanelRequest = sesameRequest
-                                                remoteFocusManager.clearFocus()
-                                                remoteKeyboard?.hide()
-                                                prompt = ""
-                                                userPrompt = ""
-                                                placeholder = "Enter your prompt..."
-                                                toggle = false
-                                                coroutineScope.launch {
-                                                    viewModel.insertMessage(Message(chatId = id, message = requestText, isSendbyMe = true))
-                                                    viewModel.insertAssistantMessageAndReturnId(Message(chatId = id,
-                                                        message = "セサミの鍵カードを開きました。状態と操作結果を画面で確認できます。",
-                                                        isSendbyMe = false))
-                                                }
-                                                return@send
+                                                val voiceTurn = sesameComposerVoiceTurn?.takeIf { it.second == requestText }
+                                                val accepted = sesameChat.submit(SesameChatInput(
+                                                    chatId = id,
+                                                    sessionId = null,
+                                                    turnId = voiceTurn?.first ?: java.util.UUID.randomUUID().toString(),
+                                                    text = requestText,
+                                                    voice = voiceTurn != null,
+                                                    isCurrent = { currentRemoteChatId == id && liveConversation.sessionId == null },
+                                                    onAccepted = {
+                                                        sesameComposerVoiceTurn = null
+                                                        remoteFocusManager.clearFocus()
+                                                        remoteKeyboard?.hide()
+                                                        prompt = ""
+                                                        userPrompt = ""
+                                                        placeholder = "Enter your prompt..."
+                                                        toggle = false
+                                                    },
+                                                ))
+                                                if (accepted) return@send
                                             }
                                             val motionQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) deviceMotionRequest(userPrompt) else null
                                             if (motionQuestion != null) {
@@ -11711,7 +11820,7 @@ internal fun Home(
                                         if (webSearches.composer.ready?.owner == webSearchOwner && webSearches.composer.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantExternalBusy = sesamePanelRequest != null || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
+                                    val assistantExternalBusy = sesameChat.busy || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
@@ -11749,6 +11858,7 @@ internal fun Home(
                                                     captureOwner.acceptsTranscript(assistantComposer) && text.isNotBlank()
                                                 ) {
                                                     userPrompt = text
+                                                    sesameComposerVoiceTurn = ("assistant:" + id) to text
                                                     pendingAssistantSubmission = if (autoSubmit)
                                                         AssistantComposerSubmission(id, text, captureOwner) else null
                                                 }
@@ -11765,7 +11875,7 @@ internal fun Home(
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
-                                                (!webSearchMode && !hasComposerMedia && sesameChatRequest(userPrompt) != null) ||
+                                                (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                 resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
@@ -11870,7 +11980,7 @@ internal fun Home(
                                     val canReviewThreePhaseY = threePhaseYSolveRequested && threePhaseYReview == null &&
                                         !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
                                         !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
-                                        !isComposerStopActive && !deviceMotion.active &&
+                                        !isComposerStopActive && !sesameChat.busy && !deviceMotion.active &&
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
@@ -11880,7 +11990,7 @@ internal fun Home(
                                                 canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
-                                                (!webSearchMode && !hasComposerMedia && sesameChatRequest(userPrompt) != null) ||
+                                                (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
                                                 localImageCleanupPending = localImageRunState.busy && localInferenceJob == null,
@@ -14593,6 +14703,8 @@ internal fun Home(
     }
 
     liveConversationDialog()
+    // Emit after the live dialog so confirmation/authentication is the foreground modal.
+    SesameConversationDialogs(sesameChat)
 
     if (remoteControlChatOpen) {
         RemoteControlChatSheet(

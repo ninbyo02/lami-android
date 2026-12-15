@@ -50,6 +50,14 @@ class SesameChatIntentTest {
         ).forEach { assertNull(it, sesameChatRequest(it)) }
     }
 
+    @Test fun conversationalExamplesRemainCompatibleWithTheLegacyEntryPoints() {
+        assertEquals(SesameChatRequest.UNLOCK, sesameChatRequest("ラミィ、玄関の鍵を開けてもらっていい？"))
+        assertEquals(SesameChatRequest.LOCK, sesameChatRequest("玄関の鍵、閉めておいて"))
+        assertEquals(SesameChatRequest.LOCK, sesameChatRequest("もう鍵をかけちゃって"))
+        assertEquals(SesameChatRequest.STATUS, sesameChatRequest("さっきの鍵、ちゃんとかかった？"))
+        assertNull(sesameChatEntry("出かけるから玄関お願い"))
+    }
+
     @Test fun normalizesWidthAndSpacingWithoutTreatingHistoryAsCommands() {
         assertEquals(SesameChatRequest.OPEN, sesameChatRequest("ＳＥＳＡＭＥ"))
         assertEquals(SesameChatRequest.LOCK, sesameChatRequest(" 玄関の鍵 を 閉めて "))

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -82,6 +84,11 @@ internal fun SesamePanel(
     var elapsedMs by remember(controller) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val busy = !loaded || state.busy || localWorking
     val registration = state.registration
+    val context = LocalContext.current
+    val conversationPreferences = remember(context.applicationContext) { SesameConversationPreferences(context) }
+    var skipConversationLockConfirmation by remember(registration?.deviceId, registration?.revision) {
+        mutableStateOf(registration?.let(conversationPreferences::skipsLockConfirmation) == true)
+    }
 
     fun clearSecrets() {
         apiKey = ""
@@ -306,6 +313,27 @@ internal fun SesamePanel(
                             "状態確認のみの登録です。設定で秘密鍵を追加すると施錠・解錠を利用できます。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("会話からの施錠の確認を省略", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "対象と操作が明確な依頼で有効です。解錠は毎回、端末で本人確認します。",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = skipConversationLockConfirmation,
+                            onCheckedChange = { enabled ->
+                                conversationPreferences.setSkipLockConfirmation(registration, enabled)
+                                skipConversationLockConfirmation = enabled
+                            },
+                            enabled = !busy && state.pending == null && registration.canOperate,
+                            modifier = Modifier.testTag("sesame-skip-conversation-lock-confirmation"),
                         )
                     }
                     TextButton(

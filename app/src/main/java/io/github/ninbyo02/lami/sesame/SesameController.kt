@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.sesame
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,7 +32,17 @@ internal data class SesamePendingAction(
     val registration: SesameRegistration,
     val action: SesameAction,
     val expiresAtMonotonicMs: Long,
-)
+) {
+    // This receipt belongs to the object returned by prepare(), not to the current global UI.
+    // Keeping it outside the constructor excludes it from equality, copy(), and toString().
+    internal val receipt = SesamePendingReceipt()
+}
+
+internal class SesamePendingReceipt {
+    val commandAttempted = AtomicBoolean(false)
+    val snapshot = AtomicReference<SesameSnapshot?>(null)
+    val completion = AtomicReference<SesameOperationResult?>(null)
+}
 
 internal data class SesameUiState(
     val registration: SesameRegistration? = null,
@@ -178,29 +190,42 @@ internal class SesameController(
         }
     }
 
-    suspend fun refresh() {
-        if (!operationMutex.tryLock()) return
+    suspend fun refresh(): SesameOperationResult? {
+        if (!operationMutex.tryLock()) return null
+        val operationId = UUID.randomUUID().toString()
+        var registration = mutableState.value.registration
+        var lastSnapshot = mutableState.value.snapshot
         revokeCurrentPending("状態を更新するため、操作の確認を取り消しました。")
         updateState { it.copy(busy = true, phase = SesameOperationPhase.READING, message = "状態を確認しています。") }
         try {
             val config = readConfig()
             currentCoroutineContext().ensureActive()
             publishRegistration(config)
+            registration = config?.registration()
+            lastSnapshot = mutableState.value.snapshot
             if (config == null) {
                 failBeforeSending("先にセサミを登録してください。")
-                return
+                return completedOperation(
+                    operationId, registration, null, SesameOperationOutcome.FAILED, lastSnapshot, false,
+                )
             }
             val snapshot = readStatus(config)
             currentCoroutineContext().ensureActive()
+            lastSnapshot = snapshot
+            val confirmed = isCurrent(snapshot) && snapshot.wifiConnected != false &&
+                snapshot.lockState in setOf(SesameLockState.LOCKED, SesameLockState.UNLOCKED)
             updateState {
                 it.copy(
                     snapshot = snapshot,
-                    phase = if (isCurrent(snapshot) && snapshot.wifiConnected != false &&
-                        snapshot.lockState in setOf(SesameLockState.LOCKED, SesameLockState.UNLOCKED)
-                    ) SesameOperationPhase.IDLE else SesameOperationPhase.UNKNOWN,
+                    phase = if (confirmed) SesameOperationPhase.IDLE else SesameOperationPhase.UNKNOWN,
                     message = snapshotMessage(snapshot),
                 )
             }
+            return completedOperation(
+                operationId, registration, null,
+                if (confirmed) SesameOperationOutcome.CONFIRMED else SesameOperationOutcome.UNKNOWN,
+                snapshot, false,
+            )
         } catch (cancelled: CancellationException) {
             updateState { it.copy(phase = SesameOperationPhase.IDLE, message = "状態の確認を中断しました。") }
             throw cancelled
@@ -212,6 +237,9 @@ internal class SesameController(
                     message = "状態を取得できませんでした。表示中の情報は前回の状態です。接続とAPIキーを確認してください。",
                 )
             }
+            return completedOperation(
+                operationId, registration, null, SesameOperationOutcome.FAILED, lastSnapshot, false,
+            )
         } finally {
             updateState { it.copy(busy = false) }
             operationMutex.unlock()
@@ -219,8 +247,8 @@ internal class SesameController(
     }
 
     /** Preparing an action never sends a command or asks for biometric authentication. */
-    suspend fun prepare(action: SesameAction) {
-        if (!operationMutex.tryLock()) return
+    suspend fun prepare(action: SesameAction): SesamePendingAction? {
+        if (!operationMutex.tryLock()) return null
         revokeCurrentPending("操作の確認をやり直しました。")
         updateState { it.copy(busy = true, phase = SesameOperationPhase.READING, message = null) }
         try {
@@ -229,12 +257,12 @@ internal class SesameController(
             publishRegistration(config)
             if (config == null) {
                 failBeforeSending("先にセサミを登録してください。")
-                return
+                return null
             }
             val registration = config.registration()
             if (!registration.canOperate) {
                 failBeforeSending("この登録は状態確認専用です。操作にはシークレットキーを登録してください。")
-                return
+                return null
             }
             val pending = SesamePendingAction(
                 id = UUID.randomUUID().toString(),
@@ -250,11 +278,13 @@ internal class SesameController(
                     message = confirmationMessage(mutableState.value.snapshot, action),
                 )
             }
+            return pending
         } catch (cancelled: CancellationException) {
             updateState { it.copy(phase = SesameOperationPhase.IDLE, message = "操作の準備を中断しました。") }
             throw cancelled
         } catch (_: Exception) {
             failBeforeSending("登録情報を確認できませんでした。鍵の操作は送信していません。")
+            return null
         } finally {
             updateState { it.copy(busy = false) }
             operationMutex.unlock()
@@ -266,14 +296,42 @@ internal class SesameController(
         revokePending(id, "操作を取り消しました。鍵の操作は送信していません。")
     }
 
+    /**
+     * Interrupts only the exact action this caller owns and returns its retained public result.
+     * It is also safe after confirm() has cleared pending, or after another action has started.
+     */
+    fun interruptOwned(pending: SesamePendingAction): SesameOperationResult = synchronized(stateGuard) {
+        if (mutableState.value.pending === pending) {
+            revokePending(pending.id, "画面を離れたため、今回の操作を中断しました。")
+        }
+        pending.receipt.completion.get() ?: run {
+            val result = interruptedResult(pending)
+            pending.receipt.completion.compareAndSet(null, result)
+            pending.receipt.completion.get() ?: result
+        }
+    }
+
+    /**
+     * Returns one typed completion after the pending action and busy flag have been cleaned up.
+     * An invalid/consumed ID or a concurrent operation is a no-op and has no result to publish.
+     */
     suspend fun confirm(
         pendingId: String,
         authorize: suspend (SesamePendingAction) -> Boolean,
-    ) {
+    ): SesameOperationResult? {
         // Never queue a second physical action behind an in-flight one.
-        if (!operationMutex.tryLock()) return
+        if (!operationMutex.tryLock()) return null
         var claimed: SesamePendingAction? = null
         var sendAttempted = false
+        var lastSnapshot: SesameSnapshot? = null
+        fun completed(outcome: SesameOperationOutcome): SesameOperationResult {
+            val pending = checkNotNull(claimed)
+            return synchronized(stateGuard) {
+                completedOperation(
+                    pending.id, pending.registration, pending.action, outcome, lastSnapshot, sendAttempted,
+                ).also { pending.receipt.completion.set(it) }
+            }
+        }
         try {
             val captured = synchronized(stateGuard) {
                 val pending = mutableState.value.pending
@@ -281,21 +339,24 @@ internal class SesameController(
                 if (pending?.id == pendingId && config != null &&
                     mutableState.value.phase == SesameOperationPhase.AWAITING_CONFIRMATION
                 ) pending to config else null
-            } ?: return
+            } ?: return null
             val (pending, originalConfig) = captured
             claimed = pending
             updateState {
                 it.copy(busy = true, phase = SesameOperationPhase.READING, message = "操作前に接続と状態を確認しています。")
             }
-            if (!pendingIsValid(pending)) return
-            val config = matchingConfig(pending, originalConfig) ?: return
+            if (!pendingIsValid(pending)) return completed(SesameOperationOutcome.CANCELLED)
+            val config = matchingConfig(pending, originalConfig)
+                ?: return completed(SesameOperationOutcome.CANCELLED)
             val before = readStatus(config)
             currentCoroutineContext().ensureActive()
-            if (!pendingIsValid(pending)) return
+            if (!pendingIsValid(pending)) return completed(SesameOperationOutcome.CANCELLED)
+            lastSnapshot = before
+            pending.receipt.snapshot.set(before)
             updateState { it.copy(snapshot = before) }
             if (before.wifiConnected == false) {
                 failBeforeSending("Wi-Fi機器が切断されています。鍵の操作は送信していません。")
-                return
+                return completed(SesameOperationOutcome.FAILED)
             }
             if (isCurrent(before) && isDesired(before, pending.action)) {
                 updateState {
@@ -305,7 +366,7 @@ internal class SesameController(
                             "状態であることを確認しました。操作は送信していません。",
                     )
                 }
-                return
+                return completed(SesameOperationOutcome.ALREADY_SATISFIED)
             }
 
             if (pending.action == SesameAction.UNLOCK) {
@@ -319,15 +380,15 @@ internal class SesameController(
                         },
                     )
                 }
-                if (!pendingIsValid(pending)) return
+                if (!pendingIsValid(pending)) return completed(SesameOperationOutcome.CANCELLED)
                 val remainingMs = pending.expiresAtMonotonicMs - monotonicMs()
                 if (remainingMs !in 1L..CONFIRMATION_LIFETIME_MS) {
                     revokePending(pending.id, "操作の確認期限が切れました。操作を選び直してください。")
-                    return
+                    return completed(SesameOperationOutcome.CANCELLED)
                 }
                 val authorized = withTimeoutOrNull(remainingMs) { authorize(pending) }
                 currentCoroutineContext().ensureActive()
-                if (!pendingIsValid(pending)) return
+                if (!pendingIsValid(pending)) return completed(SesameOperationOutcome.CANCELLED)
                 if (authorized != true) {
                     updateState {
                         it.copy(
@@ -339,19 +400,20 @@ internal class SesameController(
                             },
                         )
                     }
-                    return
+                    return completed(SesameOperationOutcome.CANCELLED)
                 }
             }
 
             // Re-read after authentication. Even a same-revision credential replacement revokes
             // this approval; UI state and device names alone are not authority to send a command.
-            val currentConfig = matchingConfig(pending, originalConfig) ?: return
+            val currentConfig = matchingConfig(pending, originalConfig)
+                ?: return completed(SesameOperationOutcome.CANCELLED)
             currentCoroutineContext().ensureActive()
-            if (!pendingIsValid(pending)) return
+            if (!pendingIsValid(pending)) return completed(SesameOperationOutcome.CANCELLED)
             val sentAtMs = wallClockMs()
             if (sentAtMs < 0) {
                 failBeforeSending("端末の日時を確認してください。鍵の操作は送信していません。")
-                return
+                return completed(SesameOperationOutcome.FAILED)
             }
             val admitted = synchronized(stateGuard) {
                 if (!pendingIsValid(pending)) {
@@ -359,6 +421,7 @@ internal class SesameController(
                 } else {
                     dispatchId = pending.id
                     sendAttempted = true
+                    pending.receipt.commandAttempted.set(true)
                     mutableState.value = mutableState.value.copy(
                         phase = SesameOperationPhase.SENDING,
                         message = actionLabel(pending.action) + "を要求しています。",
@@ -366,7 +429,7 @@ internal class SesameController(
                     true
                 }
             }
-            if (!admitted) return
+            if (!admitted) return completed(SesameOperationOutcome.CANCELLED)
 
             var commandResponseMissing = false
             try {
@@ -378,7 +441,7 @@ internal class SesameController(
                 commandResponseMissing = true
             }
             currentCoroutineContext().ensureActive()
-            if (!pendingIsAttached(pending)) return
+            if (!pendingIsAttached(pending)) return completed(SesameOperationOutcome.UNKNOWN)
             updateState {
                 it.copy(
                     phase = SesameOperationPhase.VERIFYING,
@@ -389,9 +452,12 @@ internal class SesameController(
                     },
                 )
             }
-            val verified = verifyAfterCommand(currentConfig, pending, sentAtMs)
+            val verified = verifyAfterCommand(currentConfig, pending, sentAtMs) {
+                lastSnapshot = it
+                pending.receipt.snapshot.set(it)
+            }
             currentCoroutineContext().ensureActive()
-            if (!pendingIsAttached(pending)) return
+            if (!pendingIsAttached(pending)) return completed(SesameOperationOutcome.UNKNOWN)
             updateState {
                 it.copy(
                     phase = if (verified) SesameOperationPhase.CONFIRMED else SesameOperationPhase.UNKNOWN,
@@ -407,6 +473,7 @@ internal class SesameController(
                     },
                 )
             }
+            return completed(if (verified) SesameOperationOutcome.CONFIRMED else SesameOperationOutcome.UNKNOWN)
         } catch (cancelled: CancellationException) {
             if (claimed != null) {
                 updateState {
@@ -416,6 +483,7 @@ internal class SesameController(
                             else "操作を中断しました。鍵の操作は送信していません。",
                     )
                 }
+                completed(if (sendAttempted) SesameOperationOutcome.UNKNOWN else SesameOperationOutcome.CANCELLED)
             }
             throw cancelled
         } catch (_: Exception) {
@@ -427,7 +495,9 @@ internal class SesameController(
                             else "接続・登録情報・本人確認を確認できませんでした。鍵の操作は送信していません。",
                     )
                 }
+                return completed(if (sendAttempted) SesameOperationOutcome.UNKNOWN else SesameOperationOutcome.FAILED)
             }
+            return null
         } finally {
             val pending = claimed
             if (pending != null) {
@@ -448,6 +518,7 @@ internal class SesameController(
         config: SesameConfig,
         pending: SesamePendingAction,
         sentAtMs: Long,
+        onObservation: (SesameSnapshot) -> Unit,
     ): Boolean = withTimeoutOrNull(VERIFICATION_WINDOW_MS) {
         // The cloud timestamp has second precision. Do not manufacture an observation timestamp
         // from the HTTP receipt time, and do not treat a pre-command cached state as confirmation.
@@ -465,6 +536,7 @@ internal class SesameController(
                 null
             }
             if (snapshot != null && pendingIsAttached(pending)) {
+                onObservation(snapshot)
                 updateState { it.copy(snapshot = snapshot) }
                 if (snapshot.wifiConnected != false && isCurrent(snapshot) &&
                     isDesired(snapshot, pending.action) &&
@@ -475,6 +547,24 @@ internal class SesameController(
         }
         false
     } ?: false
+
+    private fun completedOperation(
+        operationId: String,
+        registration: SesameRegistration?,
+        action: SesameAction?,
+        outcome: SesameOperationOutcome,
+        snapshot: SesameSnapshot?,
+        commandAttempted: Boolean,
+    ): SesameOperationResult = SesameOperationResult(
+        operationId = operationId,
+        registration = registration,
+        action = action,
+        outcome = outcome,
+        snapshot = snapshot,
+        completedAtMs = wallClockMs(),
+        commandAttempted = commandAttempted,
+        safeMessage = mutableState.value.message.orEmpty(),
+    )
 
     private suspend fun readStatus(config: SesameConfig): SesameSnapshot =
         withTimeoutOrNull(READ_TIMEOUT_MS) { api.getStatus(config) }
@@ -540,15 +630,47 @@ internal class SesameController(
 
     private fun revokePending(id: String, message: String) {
         synchronized(stateGuard) {
-            if (mutableState.value.pending?.id != id) return
-            val mayHaveBeenSent = dispatchId == id
+            val pending = mutableState.value.pending?.takeIf { it.id == id } ?: return
+            val attempted = pending.receipt.commandAttempted.get()
+            val completion = pending.receipt.completion.get() ?: if (
+                mutableState.value.phase == SesameOperationPhase.CONFIRMED
+            ) {
+                completedOperation(
+                    pending.id, pending.registration, pending.action,
+                    if (attempted) SesameOperationOutcome.CONFIRMED else SesameOperationOutcome.ALREADY_SATISFIED,
+                    pending.receipt.snapshot.get(), attempted,
+                )
+            } else interruptedResult(pending, message)
+            pending.receipt.completion.compareAndSet(null, completion)
             pendingConfig = null
             mutableState.value = mutableState.value.copy(
                 pending = null,
-                phase = if (mayHaveBeenSent) SesameOperationPhase.UNKNOWN else SesameOperationPhase.IDLE,
-                message = if (mayHaveBeenSent) RESULT_UNKNOWN_MESSAGE else message,
+                phase = when (completion.outcome) {
+                    SesameOperationOutcome.CONFIRMED, SesameOperationOutcome.ALREADY_SATISFIED -> SesameOperationPhase.CONFIRMED
+                    SesameOperationOutcome.UNKNOWN -> SesameOperationPhase.UNKNOWN
+                    SesameOperationOutcome.FAILED -> SesameOperationPhase.ERROR
+                    SesameOperationOutcome.CANCELLED -> SesameOperationPhase.IDLE
+                },
+                message = completion.safeMessage,
             )
         }
+    }
+
+    private fun interruptedResult(
+        pending: SesamePendingAction,
+        message: String = "今回の操作は終了しました。鍵の操作は送信していません。",
+    ): SesameOperationResult {
+        val attempted = pending.receipt.commandAttempted.get()
+        return SesameOperationResult(
+            operationId = pending.id,
+            registration = pending.registration,
+            action = pending.action,
+            outcome = if (attempted) SesameOperationOutcome.UNKNOWN else SesameOperationOutcome.CANCELLED,
+            snapshot = pending.receipt.snapshot.get(),
+            completedAtMs = wallClockMs(),
+            commandAttempted = attempted,
+            safeMessage = if (attempted) RESULT_UNKNOWN_MESSAGE else message,
+        )
     }
 
     private fun failBeforeSending(message: String) {

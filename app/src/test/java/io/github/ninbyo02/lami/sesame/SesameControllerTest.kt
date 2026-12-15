@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,8 +20,15 @@ class SesameControllerTest {
     fun registrationAndStatusNeverExposeCredentials() = runTest {
         val f = Fixture()
         f.controller.reload()
-        f.controller.refresh()
+        val result = requireNotNull(f.controller.refresh())
 
+        assertEquals(SesameOperationOutcome.CONFIRMED, result.outcome)
+        assertNull(result.action)
+        assertFalse(result.commandAttempted)
+        assertEquals(f.clock.wallMs, result.completedAtMs)
+        assertEquals(f.controller.state.value.snapshot, result.snapshot)
+        assertFalse(result.toString().contains(API_KEY))
+        assertFalse(result.toString().contains(SECRET_KEY))
         val state = f.controller.state.value
         assertEquals("玄関", state.registration?.name)
         assertEquals(SesameLockState.LOCKED, state.snapshot?.lockState)
@@ -115,9 +123,14 @@ class SesameControllerTest {
     fun failedAuthenticationDoesNotSendAndConsumesTheApproval() = runTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { false }
-        f.controller.confirm(pending.id) { error("failed approval was reused") }
+        val result = requireNotNull(f.controller.confirm(pending.id) { false })
+        assertNull(f.controller.confirm(pending.id) { error("failed approval was reused") })
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result.outcome)
+        assertEquals(pending.id, result.operationId)
+        assertEquals(pending.registration, result.registration)
+        assertEquals(SesameAction.UNLOCK, result.action)
+        assertFalse(result.commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertTrue(f.controller.state.value.message.orEmpty().contains("本人確認"))
         f.assertFinished()
@@ -128,7 +141,7 @@ class SesameControllerTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
         f.controller.cancelPending(pending.id)
-        f.controller.confirm(pending.id) { error("cancelled approval reached authentication") }
+        assertNull(f.controller.confirm(pending.id) { error("cancelled approval reached authentication") })
 
         assertEquals(0, f.api.reads)
         assertTrue(f.api.commands.isEmpty())
@@ -141,7 +154,7 @@ class SesameControllerTest {
         val first = f.prepare(SesameAction.LOCK)
         val second = f.prepare(SesameAction.UNLOCK)
         f.controller.cancelPending(first.id)
-        f.controller.confirm(first.id) { error("obsolete approval was accepted") }
+        assertNull(f.controller.confirm(first.id) { error("obsolete approval was accepted") })
 
         assertEquals(second, f.controller.state.value.pending)
         assertEquals(SesameOperationPhase.AWAITING_CONFIRMATION, f.controller.state.value.phase)
@@ -154,8 +167,9 @@ class SesameControllerTest {
         val pending = f.prepare(SesameAction.UNLOCK)
         val entered = CompletableDeferred<Unit>()
         val authorized = CompletableDeferred<Boolean>()
+        var result: SesameOperationResult? = null
         val confirmation = launch {
-            f.controller.confirm(pending.id) {
+            result = f.controller.confirm(pending.id) {
                 entered.complete(Unit)
                 authorized.await()
             }
@@ -166,6 +180,8 @@ class SesameControllerTest {
         authorized.complete(true)
         confirmation.join()
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertFalse(requireNotNull(result).commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertEquals(SesameOperationPhase.IDLE, f.controller.state.value.phase)
         f.assertFinished()
@@ -198,11 +214,14 @@ class SesameControllerTest {
     fun aChangedRegistrationRevisionInvalidatesAnAuthorizedOperation() = runTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) {
+        val result = f.controller.confirm(pending.id) {
             f.store.config = config(revision = "replacement")
             true
         }
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertEquals(pending.registration, result?.registration)
+        assertFalse(requireNotNull(result).commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertEquals("replacement", f.controller.state.value.registration?.revision)
         assertEquals(SesameOperationPhase.ERROR, f.controller.state.value.phase)
@@ -213,11 +232,14 @@ class SesameControllerTest {
     fun changedCredentialsCannotReuseAnApprovalEvenWithTheSameRevision() = runTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) {
+        val result = f.controller.confirm(pending.id) {
             f.store.config = config(apiKey = "replacement-test-api-key", revision = "original")
             true
         }
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertFalse(requireNotNull(result).commandAttempted)
+        assertFalse(result.toString().contains("replacement-test-api-key"))
         assertTrue(f.api.commands.isEmpty())
         assertEquals(SesameOperationPhase.ERROR, f.controller.state.value.phase)
         f.assertFinished()
@@ -229,9 +251,11 @@ class SesameControllerTest {
         val pending = f.prepare(SesameAction.UNLOCK)
         f.clock.monotonicMs += 60_000L
         f.clock.wallMs -= 86_400_000L
-        f.controller.confirm(pending.id) { error("expired approval reached authentication") }
+        val result = f.controller.confirm(pending.id) { error("expired approval reached authentication") }
 
         assertEquals(0, f.api.reads)
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertFalse(requireNotNull(result).commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertTrue(f.controller.state.value.message.orEmpty().contains("期限"))
         f.assertFinished()
@@ -241,11 +265,13 @@ class SesameControllerTest {
     fun anApprovalThatExpiresDuringAuthenticationCannotSend() = runTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) {
+        val result = f.controller.confirm(pending.id) {
             f.clock.advance(60_001L)
             true
         }
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertFalse(requireNotNull(result).commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertTrue(f.controller.state.value.message.orEmpty().contains("期限"))
         f.assertFinished()
@@ -256,8 +282,10 @@ class SesameControllerTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
         f.clock.monotonicMs--
-        f.controller.confirm(pending.id) { error("invalid monotonic interval was accepted") }
+        val result = f.controller.confirm(pending.id) { error("invalid monotonic interval was accepted") }
 
+        assertEquals(SesameOperationOutcome.CANCELLED, result?.outcome)
+        assertFalse(requireNotNull(result).commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         f.assertFinished()
     }
@@ -271,18 +299,23 @@ class SesameControllerTest {
         val pending = f.prepare(SesameAction.UNLOCK)
         val entered = CompletableDeferred<Unit>()
         val authorized = CompletableDeferred<Boolean>()
+        var result: SesameOperationResult? = null
         val first = launch {
-            f.controller.confirm(pending.id) {
+            result = f.controller.confirm(pending.id) {
                 entered.complete(Unit)
                 authorized.await()
             }
+            f.assertFinished() // The result cannot be published before finally has cleaned up.
         }
         entered.await()
-        f.controller.confirm(pending.id) { error("concurrent confirmation was queued") }
+        assertNull(f.controller.confirm(pending.id) { error("concurrent confirmation was queued") })
         authorized.complete(true)
         first.join()
-        f.controller.confirm(pending.id) { error("consumed confirmation was reused") }
+        assertNull(f.controller.confirm(pending.id) { error("consumed confirmation was reused") })
 
+        assertEquals(SesameOperationOutcome.CONFIRMED, result?.outcome)
+        assertEquals(pending.id, result?.operationId)
+        assertTrue(requireNotNull(result).commandAttempted)
         assertEquals(listOf(Command(DEVICE_ID, SesameAction.UNLOCK)), f.api.commands)
         assertEquals(SesameOperationPhase.CONFIRMED, f.controller.state.value.phase)
         f.assertFinished()
@@ -294,8 +327,13 @@ class SesameControllerTest {
             val f = Fixture()
             f.api.status = { _, _ -> f.snapshot(desiredState(action)) }
             val pending = f.prepare(action)
-            f.controller.confirm(pending.id) { error("no-op operation asked for authentication") }
+            val result = requireNotNull(f.controller.confirm(pending.id) { error("no-op operation asked for authentication") })
 
+            assertEquals(SesameOperationOutcome.ALREADY_SATISFIED, result.outcome)
+            assertEquals(action, result.action)
+            assertEquals(pending.id, result.operationId)
+            assertEquals(desiredState(action), result.snapshot?.lockState)
+            assertFalse(result.commandAttempted)
             assertTrue(f.api.commands.isEmpty())
             assertEquals(SesameOperationPhase.CONFIRMED, f.controller.state.value.phase)
             assertTrue(f.controller.state.value.message.orEmpty().contains("操作は送信していません"))
@@ -335,8 +373,11 @@ class SesameControllerTest {
         val f = Fixture()
         f.api.status = { _, _ -> f.snapshot(SesameLockState.LOCKED, wifiConnected = false) }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { error("offline operation reached authentication") }
+        val result = requireNotNull(f.controller.confirm(pending.id) { error("offline operation reached authentication") })
 
+        assertEquals(SesameOperationOutcome.FAILED, result.outcome)
+        assertEquals(false, result.snapshot?.wifiConnected)
+        assertFalse(result.commandAttempted)
         assertTrue(f.api.commands.isEmpty())
         assertEquals(SesameOperationPhase.ERROR, f.controller.state.value.phase)
         f.assertFinished()
@@ -364,8 +405,13 @@ class SesameControllerTest {
         val f = Fixture()
         f.api.status = { _, _ -> throw IOException("request failed: " + API_KEY + " / " + SECRET_KEY) }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { error("failed status request reached authentication") }
+        val result = requireNotNull(f.controller.confirm(pending.id) { error("failed status request reached authentication") })
 
+        assertEquals(SesameOperationOutcome.FAILED, result.outcome)
+        assertFalse(result.commandAttempted)
+        assertNull(result.snapshot)
+        assertFalse(result.toString().contains(API_KEY))
+        assertFalse(result.toString().contains(SECRET_KEY))
         assertTrue(f.api.commands.isEmpty())
         assertFalse(f.controller.state.value.toString().contains(API_KEY))
         assertFalse(f.controller.state.value.toString().contains(SECRET_KEY))
@@ -384,8 +430,11 @@ class SesameControllerTest {
             )
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.UNKNOWN, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
         assertEquals(1, f.api.commands.size)
         assertEquals(4, f.api.reads)
         assertEquals(SesameOperationPhase.UNKNOWN, f.controller.state.value.phase)
@@ -456,8 +505,13 @@ class SesameControllerTest {
             )
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.CONFIRMED, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
+        assertEquals(SesameLockState.UNLOCKED, result.snapshot?.lockState)
+        assertEquals(f.clock.wallMs, result.completedAtMs)
         assertEquals(1, f.api.commands.size)
         assertEquals(SesameOperationPhase.CONFIRMED, f.controller.state.value.phase)
         f.assertFinished()
@@ -471,8 +525,13 @@ class SesameControllerTest {
             f.snapshot(if (call == 1) SesameLockState.LOCKED else SesameLockState.UNLOCKED)
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.CONFIRMED, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
+        assertEquals(SesameLockState.UNLOCKED, result.snapshot?.lockState)
+        assertEquals(f.clock.wallMs, result.completedAtMs)
         assertEquals(1, f.api.commands.size)
         assertEquals(SesameOperationPhase.CONFIRMED, f.controller.state.value.phase)
         assertTrue(f.controller.state.value.message.orEmpty().contains("応答は不明"))
@@ -485,8 +544,11 @@ class SesameControllerTest {
         val f = Fixture()
         f.api.onCommand = { _, _ -> throw IOException("timeout") }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.UNKNOWN, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
         assertEquals(1, f.api.commands.size)
         assertEquals(4, f.api.reads)
         assertEquals(SesameOperationPhase.UNKNOWN, f.controller.state.value.phase)
@@ -501,8 +563,11 @@ class SesameControllerTest {
             f.snapshot(if (call == 1) SesameLockState.LOCKED else SesameLockState.UNLOCKED)
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.UNKNOWN, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
         assertEquals(1, f.api.commands.size)
         assertEquals(SesameOperationPhase.UNKNOWN, f.controller.state.value.phase)
         f.assertFinished()
@@ -517,13 +582,24 @@ class SesameControllerTest {
             awaitCancellation()
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        val job = launch { f.controller.confirm(pending.id) { true } }
+        var returned = false
+        val job = launch {
+            f.controller.confirm(pending.id) { true }
+            returned = true
+        }
         entered.await()
         job.cancelAndJoin()
+        assertFalse(returned)
+        assertTrue(job.isCancelled)
 
         assertTrue(f.api.commands.isEmpty())
         assertEquals(SesameOperationPhase.IDLE, f.controller.state.value.phase)
         f.assertFinished()
+        val retained = f.controller.interruptOwned(pending)
+        assertEquals(pending.id, retained.operationId)
+        assertEquals(SesameOperationOutcome.CANCELLED, retained.outcome)
+        assertFalse(retained.commandAttempted)
+        assertNull(retained.snapshot)
     }
 
     @Test
@@ -535,15 +611,26 @@ class SesameControllerTest {
             awaitCancellation()
         }
         val pending = f.prepare(SesameAction.UNLOCK)
-        val job = launch { f.controller.confirm(pending.id) { true } }
+        var returned = false
+        val job = launch {
+            f.controller.confirm(pending.id) { true }
+            returned = true
+        }
         entered.await()
         job.cancelAndJoin()
+        assertFalse(returned)
+        assertTrue(job.isCancelled)
 
         assertEquals(1, f.api.commands.size)
         assertEquals(SesameOperationPhase.UNKNOWN, f.controller.state.value.phase)
         assertTrue(f.controller.state.value.message.orEmpty().contains("届いた可能性"))
         assertFalse(f.controller.state.value.message.orEmpty().contains("送信していません"))
         f.assertFinished()
+        val retained = f.controller.interruptOwned(pending)
+        assertEquals(pending.id, retained.operationId)
+        assertEquals(SesameOperationOutcome.UNKNOWN, retained.outcome)
+        assertTrue(retained.commandAttempted)
+        assertSame(retained, f.controller.interruptOwned(pending))
     }
 
     @Test
@@ -551,8 +638,11 @@ class SesameControllerTest {
         val f = Fixture()
         val pending = f.prepare(SesameAction.UNLOCK)
         f.api.onCommand = { _, _ -> f.controller.cancelPending(pending.id) }
-        f.controller.confirm(pending.id) { true }
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
 
+        assertEquals(SesameOperationOutcome.UNKNOWN, result.outcome)
+        assertTrue(result.commandAttempted)
+        assertEquals(pending.id, result.operationId)
         assertEquals(1, f.api.commands.size)
         assertEquals(1, f.api.reads)
         assertEquals(SesameOperationPhase.UNKNOWN, f.controller.state.value.phase)
@@ -585,8 +675,13 @@ class SesameControllerTest {
         val old = f.controller.state.value.snapshot
         f.clock.advance(120_000L)
         f.api.status = { _, _ -> throw IOException("read failed: " + API_KEY) }
-        f.controller.refresh()
+        val result = requireNotNull(f.controller.refresh())
 
+        assertEquals(SesameOperationOutcome.FAILED, result.outcome)
+        assertEquals(old, result.snapshot)
+        assertFalse(result.commandAttempted)
+        assertNull(result.action)
+        assertFalse(result.safeMessage.contains(API_KEY))
         assertEquals(old, f.controller.state.value.snapshot)
         assertEquals(SesameOperationPhase.ERROR, f.controller.state.value.phase)
         assertTrue(f.controller.state.value.message.orEmpty().contains("前回の状態"))
@@ -634,6 +729,249 @@ class SesameControllerTest {
         f.assertFinished()
     }
 
+    @Test
+    fun eachRefreshReturnsItsOwnStatusResultAndReleasesTheOperationLock() = runTest {
+        val f = Fixture()
+        val first = requireNotNull(f.controller.refresh())
+        f.assertFinished()
+        val second = requireNotNull(f.controller.refresh())
+        f.assertFinished()
+
+        assertNotEquals(first.operationId, second.operationId)
+        assertEquals(SesameOperationOutcome.CONFIRMED, second.outcome)
+        assertNull(second.action)
+        assertFalse(second.commandAttempted)
+        assertEquals(config().registration(), second.registration)
+        assertEquals(f.clock.wallMs, second.snapshot?.observedAtMs)
+        assertEquals(85, second.snapshot?.batteryPercent)
+        assertEquals(2, f.api.reads)
+        assertTrue(f.api.commands.isEmpty())
+    }
+
+    @Test
+    fun uncertainStatusReadsReturnUnknownEvenWhenTheHttpReadSucceeded() = runTest {
+        val f = Fixture()
+        val observations = listOf(
+            f.snapshot(SesameLockState.LOCKED, observedAtMs = f.clock.wallMs - 60_001L),
+            f.snapshot(SesameLockState.LOCKED, observedAtMs = null),
+            f.snapshot(SesameLockState.LOCKED, observedAtMs = f.clock.wallMs + 1L),
+            f.snapshot(SesameLockState.LOCKED, receivedAtMs = f.clock.wallMs + 1L),
+            f.snapshot(SesameLockState.LOCKED, wifiConnected = false),
+            f.snapshot(SesameLockState.MOVED),
+            f.snapshot(SesameLockState.UNKNOWN),
+        )
+        for (observation in observations) {
+            f.api.status = { _, _ -> observation }
+            val result = requireNotNull(f.controller.refresh())
+            assertEquals(SesameOperationOutcome.UNKNOWN, result.outcome)
+            assertEquals(observation, result.snapshot)
+            assertNull(result.action)
+            assertFalse(result.commandAttempted)
+            f.assertFinished()
+        }
+        assertTrue(f.api.commands.isEmpty())
+    }
+
+    @Test
+    fun unregisteredOrUnreadableSettingsProduceSafeStatusFailures() = runTest {
+        val f = Fixture()
+        f.store.config = null
+        val unregistered = requireNotNull(f.controller.refresh())
+        assertEquals(SesameOperationOutcome.FAILED, unregistered.outcome)
+        assertNull(unregistered.registration)
+        assertNull(unregistered.snapshot)
+        assertFalse(unregistered.commandAttempted)
+        f.assertFinished()
+
+        f.store.loadFailure = IOException("unreadable settings " + API_KEY + SECRET_KEY)
+        val unreadable = requireNotNull(f.controller.refresh())
+        assertEquals(SesameOperationOutcome.FAILED, unreadable.outcome)
+        assertFalse(unreadable.toString().contains(API_KEY))
+        assertFalse(unreadable.toString().contains(SECRET_KEY))
+        assertEquals(0, f.api.reads)
+        assertTrue(f.api.commands.isEmpty())
+        f.assertFinished()
+    }
+
+    @Test
+    fun aConcurrentRefreshHasNoResultAndDoesNotQueueAnotherRead() = runTest {
+        val f = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<SesameSnapshot>()
+        f.api.status = { _, _ ->
+            entered.complete(Unit)
+            response.await()
+        }
+        var result: SesameOperationResult? = null
+        val first = launch { result = f.controller.refresh() }
+        entered.await()
+        assertNull(f.controller.refresh())
+        assertEquals(1, f.api.reads)
+        response.complete(f.snapshot(SesameLockState.LOCKED))
+        first.join()
+        assertEquals(SesameOperationOutcome.CONFIRMED, result?.outcome)
+        f.assertFinished()
+    }
+
+    @Test
+    fun aConfirmedResultIsReturnedAfterBothUiCleanupAndMutexRelease() = runTest {
+        val f = Fixture()
+        f.api.status = { _, call ->
+            f.snapshot(if (call == 1) SesameLockState.LOCKED else SesameLockState.UNLOCKED)
+        }
+        val pending = f.prepare(SesameAction.UNLOCK)
+        val result = requireNotNull(f.controller.confirm(pending.id) { true })
+        f.assertFinished()
+        assertEquals(SesameOperationOutcome.CONFIRMED, result.outcome)
+
+        // An immediate next operation must run, not be rejected as still busy.
+        val status = requireNotNull(f.controller.refresh())
+        assertEquals(SesameOperationOutcome.CONFIRMED, status.outcome)
+        assertNull(status.action)
+        assertNotEquals(result.operationId, status.operationId)
+        assertEquals(1, f.api.commands.size)
+        f.assertFinished()
+    }
+
+    @Test
+    fun anAuthenticationExceptionReturnsFailureWithoutExposingItsDetails() = runTest {
+        val f = Fixture()
+        val pending = f.prepare(SesameAction.UNLOCK)
+        val result = requireNotNull(f.controller.confirm(pending.id) {
+            throw IllegalStateException("private authentication detail " + API_KEY + SECRET_KEY)
+        })
+        assertEquals(SesameOperationOutcome.FAILED, result.outcome)
+        assertFalse(result.commandAttempted)
+        assertFalse(result.toString().contains(API_KEY))
+        assertFalse(result.toString().contains(SECRET_KEY))
+        assertTrue(f.api.commands.isEmpty())
+        f.assertFinished()
+    }
+
+    @Test
+    fun prepareReturnsOnlyANewPendingActionAndNeverClaimsAnotherRunningOperationsPending() = runTest {
+        val f = Fixture()
+        val original = f.prepare(SesameAction.UNLOCK)
+        val entered = CompletableDeferred<Unit>()
+        val authorized = CompletableDeferred<Boolean>()
+        val confirmation = launch {
+            f.controller.confirm(original.id) {
+                entered.complete(Unit)
+                authorized.await()
+            }
+        }
+        entered.await()
+
+        assertNull(f.controller.prepare(SesameAction.LOCK))
+        assertEquals(original, f.controller.state.value.pending)
+        assertEquals(SesameAction.UNLOCK, f.controller.state.value.pending?.action)
+        assertTrue(f.api.commands.isEmpty())
+
+        authorized.complete(false)
+        confirmation.join()
+        f.assertFinished()
+    }
+
+    @Test
+    fun interruptingAnOldOwnerDoesNotCancelOrBorrowTheNewPendingAction() = runTest {
+        val f = Fixture()
+        val old = f.prepare(SesameAction.UNLOCK)
+        val current = f.prepare(SesameAction.LOCK)
+
+        val interrupted = f.controller.interruptOwned(old)
+
+        assertEquals(old.id, interrupted.operationId)
+        assertEquals(old.registration, interrupted.registration)
+        assertEquals(SesameAction.UNLOCK, interrupted.action)
+        assertEquals(SesameOperationOutcome.CANCELLED, interrupted.outcome)
+        assertFalse(interrupted.commandAttempted)
+        assertNull(interrupted.snapshot)
+        assertSame(current, f.controller.state.value.pending)
+        assertEquals(SesameOperationPhase.AWAITING_CONFIRMATION, f.controller.state.value.phase)
+        assertTrue(f.api.commands.isEmpty())
+    }
+
+    @Test
+    fun ownedInterruptionBeforeDispatchRevokesAuthenticationAndDoesNotSend() = runTest {
+        val f = Fixture()
+        val pending = f.prepare(SesameAction.UNLOCK)
+        val entered = CompletableDeferred<Unit>()
+        val authorized = CompletableDeferred<Boolean>()
+        var completed: SesameOperationResult? = null
+        val job = launch {
+            completed = f.controller.confirm(pending.id) {
+                entered.complete(Unit)
+                authorized.await()
+            }
+        }
+        entered.await()
+
+        val interrupted = f.controller.interruptOwned(pending)
+        assertEquals(SesameOperationOutcome.CANCELLED, interrupted.outcome)
+        assertFalse(interrupted.commandAttempted)
+        assertNull(f.controller.state.value.pending)
+        authorized.complete(true)
+        job.join()
+
+        assertTrue(f.api.commands.isEmpty())
+        assertSame(completed, f.controller.interruptOwned(pending))
+        f.assertFinished()
+    }
+
+    @Test
+    fun ownedInterruptionAfterDispatchKeepsUncertaintyAcrossControllerCleanup() = runTest {
+        val f = Fixture()
+        val pending = f.prepare(SesameAction.UNLOCK)
+        val entered = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        f.api.onCommand = { _, _ -> entered.complete(Unit); response.await() }
+        var completed: SesameOperationResult? = null
+        val job = launch { completed = f.controller.confirm(pending.id) { true } }
+        entered.await()
+
+        val interrupted = f.controller.interruptOwned(pending)
+        assertEquals(pending.id, interrupted.operationId)
+        assertEquals(SesameOperationOutcome.UNKNOWN, interrupted.outcome)
+        assertTrue(interrupted.commandAttempted)
+        response.complete(Unit)
+        job.join()
+        f.assertFinished()
+
+        val next = f.prepare(SesameAction.LOCK)
+        val retained = f.controller.interruptOwned(pending)
+        assertSame(completed, retained)
+        assertEquals(SesameOperationOutcome.UNKNOWN, retained.outcome)
+        assertTrue(retained.commandAttempted)
+        assertSame(next, f.controller.state.value.pending)
+        assertEquals(1, f.api.commands.size)
+        assertEquals(1, f.api.reads)
+    }
+
+    @Test
+    fun completedOwnedReceiptRetainsTheExactTypedResultAfterANewActionStarts() = runTest {
+        for (alreadySatisfied in listOf(false, true)) {
+            val f = Fixture()
+            f.api.status = { _, read ->
+                f.snapshot(if (alreadySatisfied || read > 1) SesameLockState.UNLOCKED else SesameLockState.LOCKED)
+            }
+            val pending = f.prepare(SesameAction.UNLOCK)
+            val result = requireNotNull(f.controller.confirm(pending.id) { true })
+            f.assertFinished()
+            assertEquals(
+                if (alreadySatisfied) SesameOperationOutcome.ALREADY_SATISFIED else SesameOperationOutcome.CONFIRMED,
+                result.outcome,
+            )
+            val next = f.prepare(SesameAction.LOCK)
+
+            assertSame(result, f.controller.interruptOwned(pending))
+            assertSame(next, f.controller.state.value.pending)
+            assertEquals(pending, pending.copy()) // The mutable receipt is not part of value equality.
+            assertFalse(pending.toString().contains("receipt"))
+            assertFalse(pending.toString().contains(API_KEY))
+            assertFalse(pending.toString().contains(SECRET_KEY))
+        }
+    }
+
     private class Fixture(initialConfig: SesameConfig = config()) {
         val clock = FakeClock()
         val store = MemoryStore(initialConfig)
@@ -647,9 +985,9 @@ class SesameControllerTest {
         )
 
         suspend fun prepare(action: SesameAction): SesamePendingAction {
-            controller.prepare(action)
-            val pending = controller.state.value.pending
+            val pending = controller.prepare(action)
             assertNotNull(pending)
+            assertEquals(pending, controller.state.value.pending)
             return requireNotNull(pending)
         }
 
