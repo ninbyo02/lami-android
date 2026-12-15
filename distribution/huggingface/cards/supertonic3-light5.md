@@ -28,7 +28,7 @@ LAMI向けに学習した話者スタイルと、Supertonic 3のINT8 ONNXラン�
 | 基本構成 | INT8 ONNX 4ファイル＋設定・文字インデックス・話者データ |
 | 合成設定 | 5 steps、sid 0、44.1 kHz |
 | 基準ランタイム | sherpa-onnx 1.13.6 |
-| 配布状態 | 公開前の候補。アプリ内の一般向け取得機能は準備中 |
+| 配布状態 | 公開前の候補。取得済みフォルダ／ZIPはアプリの通常設定から取り込み可能。自動ダウンロードは準備中 |
 
 ## 変更内容と出所
 
@@ -51,7 +51,7 @@ sha256sum --check SHA256SUMS
 
 7ファイルと`manifest.json`を同じディレクトリに配置します。必要なファイル名とハッシュは`release-manifest.json`にあります。
 
-LAMI開発版では`scripts/provision_voice_audition_models.py --supertonic-model-dir DIRECTORY`で使用する形式です。設定の音声試聴欄で更新し、「Supertonic 3 Light5」を試聴して「チャットの読み上げに適用」を選びます。現在、一般利用者向けのアプリ内ダウンロード・取り込み導線は準備中です。
+LAMIの**設定 → 音声・補助モデルの取り込み**でLight5（CPU）を選び、この配布フォルダまたはZIPを指定します。保存後、音声試聴欄で「Supertonic 3 Light5」を試聴して「チャットの読み上げに適用」を選びます。現在の音声選択や学習済みの声は自動で変更・上書きしません。アプリ内の自動ダウンロードは準備中です。開発用には`scripts/provision_voice_audition_models.py --supertonic-model-dir DIRECTORY`も利用できます。
 
 ## 確認できていること
 

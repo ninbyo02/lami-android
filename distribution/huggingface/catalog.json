@@ -241,6 +241,51 @@
       ],
       "source_estimator_sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd",
       "vendor_binaries_included": false
+    },
+    "supertonic3-light5-gpu-fp32": {
+      "status": "local_candidate",
+      "device": "NX733J",
+      "soc": "SM8750",
+      "precision": "fp32",
+      "install_directory": "files/local_models/tts_acceleration/supertonic3/light5-gpu-fp32",
+      "total_bytes": 724517212,
+      "base_component": "supertonic3-light5",
+      "manifest_required": true,
+      "manifest_kind": "supertonic3-light5-gpu-fp32",
+      "files": [
+        {
+          "name": "vector_estimator.tflite",
+          "bytes": 256155060,
+          "sha256": "c495f5c8752f50e5f295c187836dc733877cb5f9848040bb93877150820a9b4e"
+        },
+        {
+          "name": "vocoder.tflite",
+          "bytes": 101520448,
+          "sha256": "be266c8f7ea3d6b6d202d4a365748aeaa8a837016fff60146bbbc906f3201632"
+        },
+        {
+          "name": "vector_estimator.fp32.onnx",
+          "bytes": 256534781,
+          "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"
+        },
+        {
+          "name": "vocoder.fp32.onnx",
+          "bytes": 101424195,
+          "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"
+        },
+        {
+          "name": "runtime/libLiteRt.so",
+          "bytes": 5629696,
+          "sha256": "e5b7e3413a8b428b1a1b669f368cf613058868bc7b63e10d0b9c2e6ba55c97d8"
+        },
+        {
+          "name": "runtime/libLiteRtClGlAccelerator.so",
+          "bytes": 3253032,
+          "sha256": "c200369269a3994b646a8d0ac56ff29127c6ce742abcfd345a7d478eab3b6c6d"
+        }
+      ],
+      "runtime_files_included": true,
+      "source_reference": "artifacts/supertonic-light5-gpu-app-20261210/bundle/manifest.json"
     }
   }
 }

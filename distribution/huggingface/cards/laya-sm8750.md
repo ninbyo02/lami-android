@@ -55,7 +55,9 @@ cd lami-laya-sm8750
 sha256sum --check SHA256SUMS
 ```
 
-必要なランタイムを正規のQAIRT SDKから用意し、LAMIの`scripts/stage_laya_qairt250_bundle.py`に`router.bin`を渡して実行用バンドルを組み立てます。トークナイザーとモデルの配置先はそれぞれ`files/laya/tokenizer.json`、`files/laya/qairt-2.50.40.260831/`です。アプリ内の一般利用者向けセットアップは準備中です。
+必要なランタイムを正規のQAIRT SDKから用意し、LAMIの`scripts/stage_laya_qairt250_bundle.py`に`router.bin`を渡して実行用バンドルを組み立てます。トークナイザーとモデルの配置先はそれぞれ`files/laya/tokenizer.json`、`files/laya/qairt-2.50.40.260831/`です。
+
+Debug版の**設定 → 音声・補助モデルの取り込み**では、この配布フォルダまたはZIPからモデル3ファイルを保存できます。既存のLayaデータは上書きせず、QAIRTランタイムの導入・試験設定の有効化は行いません。Release版にはこの候補を表示しません。一般利用者向けの実行ランタイムを含むセットアップは準備中です。
 
 配布準備では、既存のコンテキストとトークナイザーのサイズ・SHA-256を照合し、コンテキストのターゲットと入出力形式を検証しました。新しい端末試験は行っていません。過去のQAIRT 2.47版の成績を2.50版の実機結果として扱うことはできません。
 
