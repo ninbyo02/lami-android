@@ -1,7 +1,20 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package io.github.ninbyo02.lami.ui.screens.task
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +25,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,35 +37,44 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
-import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,16 +89,85 @@ import io.github.ninbyo02.lami.task.canResume
 import io.github.ninbyo02.lami.task.canRetry
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-internal val DrawerState.isTaskDrawerVisible: Boolean
-    get() = isOpen || targetValue == DrawerValue.Open
+@Stable
+internal class TaskDrawerState(
+    initialValue: DrawerValue,
+    decay: DecayAnimationSpec<Float>,
+    velocityThreshold: () -> Float,
+) {
+    internal val drag = AnchoredDraggableState(
+        initialValue = initialValue,
+        positionalThreshold = { it / 2f },
+        velocityThreshold = velocityThreshold,
+        snapAnimationSpec = tween(256),
+        decayAnimationSpec = decay,
+    )
+    private val closedOffset: Float get() = drag.anchors.positionOf(DrawerValue.Closed)
+    internal val offset: Float get() = drag.offset.takeUnless(Float::isNaN) ?: 0f
+    internal val exposedWidth: Float get() = (closedOffset - offset).coerceAtLeast(0f)
+    internal val openFraction: Float get() = if (closedOffset > 0f) exposedWidth / closedOffset else 0f
+
+    val isVisible by derivedStateOf(structuralEqualityPolicy()) {
+        drag.targetValue == DrawerValue.Open || exposedWidth > 0f
+    }
+
+    internal var isDraggingOpen by mutableStateOf(false)
+        private set
+
+    internal fun updateWidth(width: Int) {
+        drag.updateAnchors(
+            DraggableAnchors {
+                DrawerValue.Open at 0f
+                DrawerValue.Closed at width.toFloat()
+            },
+            newTarget = drag.targetValue,
+        )
+    }
+
+    internal fun startOpeningDrag(): Boolean {
+        if (isVisible || isDraggingOpen) return false
+        isDraggingOpen = true
+        return true
+    }
+
+    internal fun finishOpeningDrag(): Boolean {
+        if (!isDraggingOpen) return false
+        isDraggingOpen = false
+        return true
+    }
+
+    suspend fun open() {
+        isDraggingOpen = false
+        drag.animateTo(DrawerValue.Open)
+    }
+
+    suspend fun close() {
+        isDraggingOpen = false
+        drag.animateTo(DrawerValue.Closed)
+    }
+}
+
+@Composable
+internal fun rememberTaskDrawerState(): TaskDrawerState {
+    val density by rememberUpdatedState(LocalDensity.current)
+    val decay = rememberSplineBasedDecay<Float>()
+    val velocityThreshold: () -> Float = { with(density) { 400.dp.toPx() } }
+    return rememberSaveable(
+        saver = Saver(
+            save = { state: TaskDrawerState -> state.drag.settledValue },
+            restore = { TaskDrawerState(it, decay, velocityThreshold) },
+        ),
+    ) { TaskDrawerState(DrawerValue.Closed, decay, velocityThreshold) }
+}
 
 @Composable
 internal fun TaskDrawerHost(
-    state: DrawerState,
+    state: TaskDrawerState,
     available: Boolean,
     swipeEnabled: Boolean,
-    onOpen: () -> Unit,
+    onDragStart: () -> Unit,
     drawerContent: @Composable () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -83,38 +176,75 @@ internal fun TaskDrawerHost(
         return
     }
     val scope = rememberCoroutineScope()
-    val visible = state.isTaskDrawerVisible
-    val onOpenDrawer by rememberUpdatedState(onOpen)
-    val contentDirection = LocalLayoutDirection.current
+    val visible = state.isVisible
+    val onOpeningDrag by rememberUpdatedState(onDragStart)
     val backGestureInset = WindowInsets.systemGestures.getRight(LocalDensity.current, LayoutDirection.Ltr)
-    BackHandler(enabled = visible) { scope.launch { state.close() } }
+    val close: () -> Unit = { scope.launch { state.close() } }
+    BackHandler(enabled = visible, onBack = close)
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        ModalNavigationDrawer(
-            drawerState = state,
-            gesturesEnabled = visible,
-            drawerContent = {
-                CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
-                    ModalDrawerSheet(Modifier.widthIn(max = 360.dp).fillMaxWidth(0.9f)) {
-                        if (visible) drawerContent()
-                    }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        val swipe = if (swipeEnabled) {
+            Modifier.taskDrawerDrag(state, backGestureInset, { onOpeningDrag() }) { open ->
+                scope.launch { if (open) state.open() else state.close() }
+            }
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().then(swipe), content = content)
+
+        val closeSwipe = if (visible) {
+            Modifier.anchoredDraggable(
+                state = state.drag,
+                reverseDirection = false,
+                orientation = Orientation.Horizontal,
+                enabled = !state.isDraggingOpen,
+            )
+        } else {
+            Modifier
+        }
+        Box(Modifier.matchParentSize().then(closeSwipe)) {
+            if (visible) {
+                val closeLabel = stringResource(R.string.task_drawer_close)
+                val scrimColor = DrawerDefaults.scrimColor
+                Canvas(
+                    Modifier.matchParentSize()
+                        .clickable(interactionSource = null, indication = null, onClick = close)
+                        .semantics { contentDescription = closeLabel },
+                ) {
+                    drawRect(scrimColor, alpha = state.openFraction)
                 }
-            },
-        ) {
-            CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
-                val swipe = if (swipeEnabled && !visible) {
-                    Modifier.taskDrawerSwipe(backGestureInset) { onOpenDrawer() }
-                } else {
-                    Modifier
+            }
+            Box(
+                Modifier.align(AbsoluteAlignment.CenterRight)
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth(0.9f)
+                    .fillMaxHeight()
+                    .onSizeChanged { state.updateWidth(it.width) }
+                    .absoluteOffset { IntOffset(state.offset.roundToInt(), 0) },
+            ) {
+                if (visible) {
+                    val title = stringResource(R.string.task_center_title)
+                    ModalDrawerSheet(Modifier.fillMaxSize().semantics {
+                        paneTitle = title
+                        dismiss {
+                            close()
+                            true
+                        }
+                    }) { drawerContent() }
                 }
-                Box(Modifier.fillMaxSize().then(swipe), content = content)
             }
         }
     }
 }
 
-private fun Modifier.taskDrawerSwipe(backGestureInset: Int, open: () -> Unit): Modifier = pointerInput(backGestureInset) {
-    val openDistance = 40.dp.toPx()
+private fun Modifier.taskDrawerDrag(
+    state: TaskDrawerState,
+    backGestureInset: Int,
+    onDragStart: () -> Unit,
+    onDragEnd: (Boolean) -> Unit,
+): Modifier = pointerInput(state, backGestureInset) {
+    val slop = viewConfiguration.touchSlop
+    val openDistance = (40.dp.toPx() - slop).coerceAtLeast(0f)
     val rightEdgeInset = maxOf(24.dp.toPx(), backGestureInset.toFloat())
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -123,32 +253,44 @@ private fun Modifier.taskDrawerSwipe(backGestureInset: Int, open: () -> Unit): M
         val fromRight = down.position.x in (width * 0.65f)..(width - backGestureInset)
         if (!fromChat && !fromRight) return@awaitEachGesture
         var direction = 0f
-        while (true) {
-            // The Main pass lets message controls handle gestures before the surrounding drawers.
-            val event = awaitPointerEvent()
-            val pointer = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-            if (pointer.isConsumed || event.changes.count { it.pressed } > 1) return@awaitEachGesture
-            val delta = pointer.position - down.position
-            if (!pointer.pressed) {
+        var openOnRelease = false
+        try {
+            while (true) {
+                // The Main pass lets message controls handle gestures before the surrounding drawers.
+                val event = awaitPointerEvent()
+                val pointer = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if (pointer.isConsumed || event.changes.count { it.pressed } > 1) return@awaitEachGesture
+                val delta = pointer.position - down.position
+                if (!pointer.pressed) {
+                    if (direction != 0f) {
+                        pointer.consume()
+                        openOnRelease = state.exposedWidth >= openDistance
+                    }
+                    return@awaitEachGesture
+                }
                 if (direction != 0f) {
-                    pointer.consume()
-                    if (delta.x * direction >= openDistance) open()
+                    if (!state.isDraggingOpen) return@awaitEachGesture
+                    val movement = pointer.position.x - pointer.previousPosition.x
+                    state.drag.dispatchRawDelta(-movement * direction)
+                } else {
+                    val horizontal = abs(delta.x)
+                    val vertical = abs(delta.y)
+                    if (horizontal <= slop && vertical <= slop) continue
+                    if (horizontal <= slop || horizontal <= vertical) return@awaitEachGesture
+                    val openingDirection = when {
+                        delta.x > 0 && fromChat -> 1f
+                        delta.x < 0 && fromRight -> -1f
+                        else -> return@awaitEachGesture
+                    }
+                    if (!state.startOpeningDrag()) return@awaitEachGesture
+                    direction = openingDirection
+                    onDragStart()
+                    state.drag.dispatchRawDelta(slop - horizontal)
                 }
-                return@awaitEachGesture
+                pointer.consume()
             }
-            if (direction == 0f) {
-                val slop = viewConfiguration.touchSlop
-                val horizontal = abs(delta.x)
-                val vertical = abs(delta.y)
-                if (horizontal <= slop && vertical <= slop) continue
-                if (horizontal <= slop || horizontal <= vertical) return@awaitEachGesture
-                direction = when {
-                    delta.x > 0 && fromChat -> 1f
-                    delta.x < 0 && fromRight -> -1f
-                    else -> return@awaitEachGesture
-                }
-            }
-            pointer.consume()
+        } finally {
+            if (direction != 0f && state.finishOpeningDrag()) onDragEnd(openOnRelease)
         }
     }
 }

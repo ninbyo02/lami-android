@@ -100,6 +100,59 @@ class TaskDrawerInstrumentedTest {
 
         swipeChatRight(from = 0.76f, to = 0.96f)
         compose.onNodeWithTag("task_drawer").assertIsDisplayed()
+
+        swipeChatRight(from = 0.38f, to = 0.95f)
+        compose.onNodeWithTag("task_drawer").assertDoesNotExist()
+    }
+
+    @Test
+    fun taskDrawerFollowsBothOpeningDragsBeforeRelease() {
+        render(emptyList()) {}
+        val chat = compose.onNodeWithTag(CHAT)
+        val panel = compose.onNodeWithTag("task_drawer")
+        val travel = chat.fetchSemanticsNode().boundsInRoot.width * 0.14f
+
+        for (direction in listOf(1f, -1f)) {
+            chat.performTouchInput {
+                val start = if (direction > 0f) 0.36f else 0.94f
+                down(Offset(width * start, height * 0.55f))
+                advanceEventTime(200)
+                moveBy(Offset(travel * direction, 0f))
+            }
+            val firstLeft = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+            chat.performTouchInput {
+                advanceEventTime(200)
+                moveBy(Offset(travel * direction, 0f))
+            }
+            val secondLeft = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+            assertEquals(travel, firstLeft - secondLeft, 2f)
+
+            chat.performTouchInput { up() }
+            assertTrue(panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left < secondLeft)
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            panel.assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun taskDrawerFollowsTheDragBackAndClosesOnShortRelease() {
+        render(emptyList()) {}
+        val chat = compose.onNodeWithTag(CHAT)
+        val panel = compose.onNodeWithTag("task_drawer")
+        val shortTravel = 24 * compose.activity.resources.displayMetrics.density
+        chat.performTouchInput {
+            down(Offset(width * 0.46f, height * 0.55f))
+            advanceEventTime(200)
+            moveBy(Offset(width * 0.22f, 0f))
+        }
+        val firstLeft = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
+        chat.performTouchInput {
+            advanceEventTime(200)
+            moveTo(Offset(width * 0.46f + shortTravel, height * 0.55f))
+        }
+        assertTrue(panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left > firstLeft)
+        chat.performTouchInput { up() }
+        panel.assertDoesNotExist()
     }
 
     @Test
@@ -147,13 +200,13 @@ class TaskDrawerInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 val history = rememberDrawerState(DrawerValue.Closed)
-                val drawer = rememberDrawerState(DrawerValue.Closed)
+                val drawer = rememberTaskDrawerState()
                 val scope = rememberCoroutineScope()
                 val open: () -> Unit = { scope.launch { drawer.open() } }
                 var previewVisible by remember { mutableStateOf(false) }
                 ModalNavigationDrawer(
                     drawerState = history,
-                    gesturesEnabled = !drawer.isTaskDrawerVisible,
+                    gesturesEnabled = !drawer.isVisible,
                     drawerContent = {
                         ModalDrawerSheet {
                             if (history.isOpen) {
@@ -169,7 +222,7 @@ class TaskDrawerInstrumentedTest {
                         state = drawer,
                         available = true,
                         swipeEnabled = !history.isOpen && history.targetValue == DrawerValue.Closed,
-                        onOpen = open,
+                        onDragStart = {},
                         drawerContent = {
                             TaskDrawerPanel(
                                 tasks = tasks,

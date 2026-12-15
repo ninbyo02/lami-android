@@ -220,7 +220,7 @@ import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.task.TaskRuntime
 import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerHost
 import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerRoute
-import io.github.ninbyo02.lami.ui.screens.task.isTaskDrawerVisible
+import io.github.ninbyo02.lami.ui.screens.task.rememberTaskDrawerState
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
 import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
@@ -2008,7 +2008,7 @@ internal fun Home(
     var measuredComposerTopY by remember { mutableStateOf(0f) }
     var overlayRootTopY by remember { mutableStateOf(0f) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val taskDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val taskDrawerState = rememberTaskDrawerState()
     var chatSearchQuery by rememberSaveable { mutableStateOf("") }
     val sortedChats = remember(chats) { chats.sortedByDescending { it.chatId } }
     val filteredChats = remember(sortedChats, chatSearchQuery) {
@@ -12231,7 +12231,7 @@ internal fun Home(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !taskDrawerState.isTaskDrawerVisible,
+        gesturesEnabled = !taskDrawerState.isVisible,
         drawerContent = {
             // drawerBg は必ず @Composable スコープ（Home() 内）で評価すること
             val drawerBg = MaterialTheme.colorScheme.surface
@@ -12397,7 +12397,7 @@ internal fun Home(
             state = taskDrawerState,
             available = taskRuntime != null,
             swipeEnabled = drawerState.currentValue == DrawerValue.Closed && drawerState.targetValue == DrawerValue.Closed,
-            onOpen = ::openTaskDrawer,
+            onDragStart = viewModel::onUserInteraction,
             drawerContent = {
                 taskRuntime?.let { runtime ->
                     TaskDrawerRoute(
