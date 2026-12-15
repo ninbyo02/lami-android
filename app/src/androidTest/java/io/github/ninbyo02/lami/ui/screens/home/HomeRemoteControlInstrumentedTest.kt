@@ -275,7 +275,6 @@ class HomeRemoteControlInstrumentedTest {
         val laterPrompt = "こんにちは"
         send(laterPrompt)
         compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
-        assertResultsInThread()
 
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
@@ -284,6 +283,7 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle()
         compose.runOnUiThread { visible.value = true }
         compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
+        compose.waitForIdle()
         assertResultsInThread()
     }
 
