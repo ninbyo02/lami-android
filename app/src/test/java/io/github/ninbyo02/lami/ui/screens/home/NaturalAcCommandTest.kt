@@ -90,6 +90,11 @@ class NaturalAcCommandTest {
         assertEquals(both, parseNaturalAcCommand("暖房二十七度、風量は最弱でお願いします"))
         assertEquals(both, parseNaturalAcCommand("暖房27℃・風量1で運転お願いします"))
         assertEquals(both, parseNaturalAcCommand("風量最弱、温度を27に設定して、暖房にして"))
+        assertEquals(both, parseNaturalAcCommand("暖房にして温度を27度にして、それから風量を最弱にして"))
+        assertEquals(both, parseNaturalAcCommand("暖房で、27度に、風量は最弱でお願い"))
+        assertEquals(both, parseNaturalAcCommand("つけて、暖房にして。温度は27度、風量は最弱にして"))
+        assertEquals(DirectRemoteAcSettings(temperatureC = 27.0, fan = ToshibaAcFan.QUIET, start = true),
+            parseNaturalAcCommand("電源を入れて、27度、風量は最弱にして")?.settings)
         assertEquals(16.0, parseNaturalAcCommand("温度を最低にして")?.settings?.temperatureC)
         assertEquals(30.0, parseNaturalAcCommand("設定温度を上限で")?.settings?.temperatureC)
         assertEquals(26.5, parseNaturalAcCommand("二十六度半にして")?.settings?.temperatureC)
@@ -106,7 +111,8 @@ class NaturalAcCommandTest {
         assertNotNull(parseNaturalAcCommand("弱めて")?.reply)
         assertNotNull(parseNaturalAcCommand("冷房、暖房にして")?.reply)
         assertNotNull(parseNaturalAcCommand("風量5、風量3で")?.reply)
-        for (command in listOf("風量を最強にしないで", "風量は最強", "温度は27度", "最強を二回押して", "最強にして、切って", "暖房にしてから消して", "風量を2回変えて")) {
+        for (command in listOf("風量を最強にしないで", "風量は最強", "温度は27度", "最強を二回押して", "最強にして、切って",
+            "暖房にしてから消して", "つけて、暖房にして、それから止めて", "風量を2回変えて")) {
             assertNull(command, parseNaturalAcCommand(command))
         }
     }

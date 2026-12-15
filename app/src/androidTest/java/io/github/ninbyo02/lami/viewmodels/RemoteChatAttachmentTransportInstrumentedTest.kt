@@ -50,15 +50,22 @@ class RemoteChatAttachmentTransportInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun nativeOllamaSendsJpegAndNormalizedWav() = runBlocking {
-        captureRequest(RemoteProvider.OLLAMA, includeAudio = true) { request ->
-            assertEquals("/api/generate", request.path)
-            assertEquals(PROMPT, request.body.getString("prompt"))
-            assertTrue(request.body.getBoolean("stream"))
-            val media = request.body.getJSONArray("images")
-            assertEquals(2, media.length())
-            assertJpeg(media.getString(0))
-            assertWav(media.getString(1))
+    fun nativeOllamaKeepsTheImageAndPromptOnTheOriginalServerAfterSelectionChanges() = runBlocking {
+        LoopbackBackend(null).use { other ->
+            captureRequest(
+                RemoteProvider.OLLAMA,
+                includeAudio = false,
+                onPrepared = { RetrofitClient.refreshBaseUrl(testBaseUrl(other.origin)) },
+            ) { request ->
+                assertEquals("/api/chat", request.path)
+                assertTrue(request.body.getBoolean("stream"))
+                val user = request.body.getJSONArray("messages").getJSONObject(0)
+                assertEquals(PROMPT, user.getString("content"))
+                val media = user.getJSONArray("images")
+                assertEquals(1, media.length())
+                assertJpeg(media.getString(0))
+            }
+            assertTrue(other.chatRequests.isEmpty())
         }
     }
 
@@ -70,9 +77,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                     if (provider == RemoteProvider.LEMONADE) "/api/v1/chat/completions" else "/v1/chat/completions",
                     request.path,
                 )
-                if (provider == RemoteProvider.LEMONADE) {
-                    assertEquals("Bearer lemonade", request.headers["authorization"])
-                }
+                assertFalse(request.headers.containsKey("authorization"))
                 val parts = request.body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
                 assertEquals(3, parts.length())
                 val image = parts.getJSONObject(0)
@@ -109,7 +114,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             transcribesVideoAudioSeparately = true,
         ) { request ->
             assertEquals("/api/v1/chat/completions", request.path)
-            assertEquals("Bearer lemonade", request.headers["authorization"])
+            assertFalse(request.headers.containsKey("authorization"))
             assertTrue(request.body.getBoolean("stream"))
             val parts = request.body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
             assertEquals(2, parts.length())
@@ -130,7 +135,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             transcribesVideoAudioSeparately = true, soundtrackTranscript = TRANSCRIPT,
         ) { request ->
             assertEquals("/api/v1/chat/completions", request.path)
-            assertEquals("Bearer lemonade", request.headers["authorization"])
+            assertFalse(request.headers.containsKey("authorization"))
             assertTrue(request.body.getBoolean("stream"))
             val parts = request.body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
             assertEquals(2, parts.length())
@@ -213,7 +218,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 assertEquals(RemoteVideoSupport.SUPPORTED, outcome.support)
                 val probe = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS))
                 assertEquals("/api/v1/chat/completions", probe.path)
-                assertEquals("Bearer lemonade", probe.headers["authorization"])
+                assertFalse(probe.headers.containsKey("authorization"))
                 assertFalse(probe.body.getBoolean("stream"))
                 val parts = probe.body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
                 val byType = List(parts.length(), parts::getJSONObject).associateBy { it.getString("type") }
@@ -241,6 +246,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         videoAsset: String? = null,
         transcribesVideoAudioSeparately: Boolean = false,
         soundtrackTranscript: String? = null,
+        onPrepared: suspend () -> Unit = {},
         assertRequest: (ChatRequest) -> Unit,
     ) = LoopbackBackend(soundtrackTranscript).use { server ->
         val settings = SettingsPreferences(context)
@@ -302,6 +308,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                         onRequestPrepared = { uriStrings ->
                             savedAttachments += requireNotNull(uriStrings).map { File(URI(it)) }
                             callbacks += "attachments saved"
+                            onPrepared()
                         },
                         onInferenceStarting = { callbacks += "inference started" },
                     )
@@ -341,7 +348,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
 
     private fun assertSoundtrackTranscriptionRequest(request: ChatRequest) {
         assertEquals("/api/v1/chat/completions", request.path)
-        assertEquals("Bearer lemonade", request.headers["authorization"])
+        assertFalse(request.headers.containsKey("authorization"))
         assertEquals(MODEL, request.body.getString("model"))
         assertFalse(request.body.getBoolean("stream"))
         assertFalse(request.body.getBoolean("cache_prompt"))
@@ -435,15 +442,15 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             val length = headers["content-length"]?.toInt() ?: 0
             require(length in 0..524_288)
             val requestBody = ByteArray(length).also(input::readFully).toString(Charsets.UTF_8)
-            val isOllama = path == "/api/generate"
+            val isOllama = path == "/api/chat"
             val isChat = isOllama || path.endsWith("/chat/completions")
             val chatBody = if (isChat) JSONObject(requestBody) else null
             if (chatBody != null) chatRequests.add(ChatRequest(path, headers, chatBody))
             val isCompatibleStream = !isOllama && chatBody?.optBoolean("stream") == true
             val streamText = chatBody?.takeIf { isOllama || isCompatibleStream }?.let { JSONObject.quote(streamingReply(it)) }
             val body = when {
-                isOllama -> """{"model":"$MODEL","response":$streamText,"done":false}""" + "\n" +
-                    """{"model":"$MODEL","response":"","done":true}""" + "\n"
+                isOllama -> """{"model":"$MODEL","message":{"role":"assistant","content":$streamText},"done":false}""" +
+                    "\n" + """{"model":"$MODEL","done":true}""" + "\n"
                 isCompatibleStream -> """data: {"model":"$MODEL","choices":[{"delta":{"content":$streamText},"finish_reason":null}]}""" +
                     "\n\ndata: [DONE]\n\n"
                 isChat -> {
@@ -483,11 +490,9 @@ class RemoteChatAttachmentTransportInstrumentedTest {
     }
 
     companion object {
-        internal fun testBaseUrl(url: String): BaseUrlProvider = object : BaseUrlProvider {
-            private val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-            override suspend fun getActiveOrFirst(): BaseUrl? = entry
-            override suspend fun getAll(): List<BaseUrl> = listOfNotNull(entry)
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+        internal fun testBaseUrl(url: String): BaseUrlProvider = BaseUrlProvider {
+            val entry = url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
+            listOfNotNull(entry)
         }
 
         private const val MODEL = "remote-attachment-model"

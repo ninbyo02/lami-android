@@ -42,7 +42,7 @@ private enum class VerificationKind(val label: Int, val tag: String) {
 }
 
 @Composable
-internal fun DriveLiteVerificationDialog(onDismiss: () -> Unit) {
+internal fun DriveLiteVerificationDialog(onDismiss: () -> Unit, onThreePhaseY: () -> Unit, onThreePhaseYBatch: () -> Unit) {
     var kind by rememberSaveable { mutableStateOf(VerificationKind.ARITHMETIC) }
     var left by rememberSaveable { mutableStateOf("") }
     var right by rememberSaveable { mutableStateOf("") }
@@ -76,6 +76,12 @@ internal fun DriveLiteVerificationDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.drive_lite_hint))
+                TextButton(onClick = onThreePhaseY, modifier = Modifier.testTag("drive_lite_three_phase_y")) {
+                    Text(stringResource(R.string.three_phase_y_title))
+                }
+                TextButton(onClick = onThreePhaseYBatch, modifier = Modifier.testTag("drive_lite_three_phase_y_batch")) {
+                    Text(stringResource(R.string.three_phase_y_batch_title))
+                }
                 VerificationMenu(
                     label = stringResource(R.string.drive_lite_kind),
                     selected = kind,

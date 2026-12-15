@@ -3,13 +3,45 @@ package io.github.ninbyo02.lami.asr.foundation.vad
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioFrameSource
 import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import java.util.ArrayDeque
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EndpointingAudioFrameSourceTest {
+    @Test
+    fun `cancelling during silence stops the internal loop and clears pre-roll`() = runBlocking {
+        val source = QueueSource(listOf(frame(1), frame(2)))
+        val policy = VadEndpointPolicy()
+        val capture = launch {
+            val job = currentCoroutineContext().job
+            val vad = object : VadEngine {
+                override fun accept(frame: Pcm16Frame): VadEvent {
+                    job.cancel()
+                    return VadEvent.Silence
+                }
+
+                override fun reset() = Unit
+                override fun close() = Unit
+            }
+            EndpointingAudioFrameSource(source, vad, policy).use { it.read() }
+        }
+        withTimeout(2_000) { capture.join() }
+        assertTrue(capture.isCancelled)
+        assertEquals(1, source.readCount)
+        assertEquals(1, source.stopCount)
+        assertEquals(1, source.closeCount)
+        assertEquals(0, policy.retainedFrameCountForTest)
+        assertEquals(1, policy.lastZeroizedFrameCountForTest)
+        assertTrue(policy.lastZeroizeVerifiedForTest)
+    }
+
     @Test
     fun `confirmed speech emits pre-roll and speech frames in order`() = runBlocking {
         val frames = (1..28).map(::frame)
@@ -93,10 +125,15 @@ class EndpointingAudioFrameSourceTest {
 
     private class QueueSource(frames: List<Pcm16Frame>) : AudioFrameSource {
         private val frames = ArrayDeque(frames)
+        var readCount = 0
+            private set
         var stopCount = 0
         var closeCount = 0
 
-        override suspend fun read(): Pcm16Frame? = frames.pollFirst()
+        override suspend fun read(): Pcm16Frame? {
+            readCount++
+            return frames.pollFirst()
+        }
 
         override fun stop() {
             stopCount += 1

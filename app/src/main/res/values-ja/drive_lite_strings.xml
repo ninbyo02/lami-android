@@ -31,4 +31,43 @@
     <string name="drive_lite_chat_corrected">検算結果　正しくは %1$s</string>
     <string name="drive_lite_chat_unavailable">検算できません　%1$s</string>
     <string name="drive_lite_chat_predicate">「%1$s」は%2$s</string>
+    <string name="three_phase_y_title">三相Y結線を解く</string>
+    <string name="three_phase_y_conditions_hint">平衡Y結線の線間電圧と、各相の直列負荷の抵抗・リアクタンスを確認できます。</string>
+    <string name="three_phase_y_pick_image">問題画像を読み取る</string>
+    <string name="three_phase_y_reading">問題画像を読み取り中…</string>
+    <string name="three_phase_y_image_needs_input">読み取れなかった条件を入力してください。</string>
+    <string name="three_phase_y_line_voltage">線間電圧 (V)</string>
+    <string name="three_phase_y_resistance">1相あたりの抵抗 (Ω)</string>
+    <string name="three_phase_y_reactance">1相あたりのリアクタンス (Ω)</string>
+    <string name="three_phase_y_invalid">正の電圧と、0以上の抵抗、リアクタンスを入力してください。抵抗とリアクタンスは少なくとも一方が0以外である必要があります。</string>
+    <string name="three_phase_y_summary">平衡三相のY結線。線間電圧 %1$s V、各相の抵抗 %2$s Ω、リアクタンス %3$s Ω。</string>
+    <string name="three_phase_y_result_impedance">インピーダンスの大きさ |Z| = √(R² + X²) ≈ %1$s Ω</string>
+    <string name="three_phase_y_result_phase_voltage">相電圧 Vₚ = Vₗ / √3 ≈ %1$s V</string>
+    <string name="three_phase_y_result_current">負荷電流（線電流）I = Vₚ / |Z| ≈ %1$s A</string>
+    <string name="three_phase_y_result_power">三相全体の消費電力 P = 3 × I² × R ≈ %1$s W</string>
+    <string name="three_phase_y_verified">Ozaki2（CPU）で検算済み</string>
+    <string name="three_phase_y_mismatch">Ozaki2で不一致を検出しました</string>
+    <string name="three_phase_y_unavailable">この値はOzaki2の検算範囲外です</string>
+    <string name="three_phase_y_check_equations">3Vₚ² = Vₗ²、|Z|²I² = Vₚ²、P|Z|² = Vₗ²R を使い、表示の丸めまで照合します。</string>
+    <string name="three_phase_y_save">チャットに保存</string>
+    <string name="three_phase_y_saving">保存中…</string>
+    <string name="three_phase_y_save_failed">解答を保存できませんでした。もう一度お試しください。</string>
+    <string name="three_phase_y_batch_title">三相Y結線を一括検算</string>
+    <string name="three_phase_y_batch_hint">共通の直列負荷を入力し、1行に1件、最大%1$d件を指定します。線間電圧だけで計算できます。解答を照合するときは、線間電圧、相電圧、線電流、消費電力の順に空白かタブで区切って入力します。</string>
+    <string name="three_phase_y_batch_cases">検算する条件 (V、V、A、W)</string>
+    <string name="three_phase_y_batch_invalid_load">0以上の抵抗とリアクタンスを入力してください。少なくとも一方が0以外である必要があります。</string>
+    <string name="three_phase_y_batch_empty">検算する条件を1件以上入力してください。</string>
+    <string name="three_phase_y_batch_too_large">一度に入力できるのは%1$d件までです。</string>
+    <string name="three_phase_y_batch_invalid_line">%1$d行目を確認してください。正の線間電圧だけ、または4つの値を入力します。解答は小数第2位までに丸めてください。</string>
+    <string name="three_phase_y_batch_try_npu">Ozaki2のNPUを使う（試験）</string>
+    <string name="three_phase_y_batch_running">検算中…</string>
+    <string name="three_phase_y_batch_edit">条件を編集</string>
+    <string name="three_phase_y_batch_count">%2$d件中%1$d件を検算済み</string>
+    <string name="three_phase_y_batch_cpu">Ozaki2（CPU）· %1$d ms</string>
+    <string name="three_phase_y_batch_npu">Ozaki2（NPU、CPUで照合）· %1$d ms</string>
+    <string name="three_phase_y_batch_fallback">Ozaki2（NPUからCPUに切り替え）· %1$d ms</string>
+    <string name="three_phase_y_batch_row">%1$d行目 · 線間電圧 %2$s V · %3$s</string>
+    <string name="three_phase_y_batch_mismatch">不一致</string>
+    <string name="three_phase_y_batch_entered">入力値 %1$s</string>
+    <string name="three_phase_y_batch_answer">相電圧 %1$s V · 線電流 %2$s A · 消費電力 %3$s W</string>
 </resources>

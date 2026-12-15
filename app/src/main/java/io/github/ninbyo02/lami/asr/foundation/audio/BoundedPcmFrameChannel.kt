@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.asr.foundation.audio
 
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Why a capture stream stopped without including raw audio or platform error payloads. */
 enum class AudioCaptureFailure {
@@ -33,8 +36,9 @@ enum class FrameOfferResult {
 class BoundedPcmFrameChannel(
     private val capacityFrames: Int = DEFAULT_CAPACITY_FRAMES,
 ) : AutoCloseable {
-    private val monitor = Object()
+    private val monitor = Any()
     private val slots: Array<ShortArray>
+    private var readable: CompletableDeferred<Unit>? = null
     private var head = 0
     private var size = 0
     private var closed = false
@@ -52,88 +56,104 @@ class BoundedPcmFrameChannel(
         require(frame.sampleRateHz == SAMPLE_RATE_HZ && frame.sampleCount == FRAME_SAMPLES) {
             "frame must be 16 kHz PCM16 with 320 samples"
         }
-        return offerPcm16(frame.copySamples())
+        val samples = frame.copySamples()
+        return try {
+            offerPcm16(samples)
+        } finally {
+            samples.fill(0)
+        }
     }
 
     /** Copies one 20 ms frame into a preallocated slot; does not retain [samples]. */
-    fun offerPcm16(samples: ShortArray): FrameOfferResult = synchronized(monitor) {
+    fun offerPcm16(samples: ShortArray): FrameOfferResult = updateAndWakeReaders {
         require(samples.size == FRAME_SAMPLES) { "PCM16 frame must contain 320 samples" }
-        if (closed) return@synchronized FrameOfferResult.CLOSED
+        if (closed) return FrameOfferResult.CLOSED
         if (size == capacityFrames) {
             failLocked(AudioCaptureFailure.BUFFER_OVERFLOW)
-            return@synchronized FrameOfferResult.OVERFLOW
+            return@updateAndWakeReaders FrameOfferResult.OVERFLOW
         }
         val tail = (head + size) % capacityFrames
         samples.copyInto(slots[tail])
         size += 1
-        monitor.notifyAll()
         FrameOfferResult.ACCEPTED
     }
 
     /** Frame allocation and defensive ownership copy occur on the consumer, not capture, thread. */
-    fun take(): Pcm16Frame? = synchronized(monitor) {
-        while (size == 0 && !closed) {
-            try {
-                monitor.wait()
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw AudioCaptureCancellationException()
+    suspend fun take(): Pcm16Frame? {
+        val context = currentCoroutineContext()
+        while (true) {
+            val signal = synchronized(monitor) {
+                context.ensureActive()
+                terminalFailure?.let { throw AudioCaptureException(it) }
+                if (cancelled) throw AudioCaptureCancellationException()
+                if (size > 0) return takeFrameLocked()
+                if (closed) return null
+                readable ?: CompletableDeferred<Unit>().also { readable = it }
             }
+            // The signal carries no PCM. A cancelled reader leaves the slots under channel ownership.
+            signal.await()
         }
-        terminalFailure?.let { throw AudioCaptureException(it) }
-        if (cancelled) throw AudioCaptureCancellationException()
-        if (size == 0) return@synchronized null
+    }
 
+    private fun takeFrameLocked(): Pcm16Frame {
         val slot = slots[head]
         val frame = Pcm16Frame(SAMPLE_RATE_HZ, slot)
         slot.fill(0)
         head = (head + 1) % capacityFrames
         size -= 1
-        frame
+        return frame
     }
 
     fun fail(failure: AudioCaptureFailure) {
-        synchronized(monitor) {
+        updateAndWakeReaders {
             if (closed) return
             failLocked(failure)
         }
     }
 
     fun cancel() {
-        synchronized(monitor) {
+        updateAndWakeReaders {
             if (closed && !finished) return
             clearSlotsLocked()
             finished = false
             cancelled = true
             closed = true
-            monitor.notifyAll()
         }
     }
 
     /** Stop accepting input, but deliver already-captured full frames before EOF. */
     fun finish() {
-        synchronized(monitor) {
+        updateAndWakeReaders {
             if (closed) return
             finished = true
             closed = true
-            monitor.notifyAll()
         }
     }
 
     override fun close() {
-        synchronized(monitor) {
+        updateAndWakeReaders {
             clearSlotsLocked()
             finished = false
             closed = true
-            monitor.notifyAll()
         }
+    }
+
+    private inline fun <T> updateAndWakeReaders(update: () -> T): T {
+        val waitingReaders: CompletableDeferred<Unit>?
+        val result = synchronized(monitor) {
+            val value = update()
+            waitingReaders = readable
+            readable = null
+            value
+        }
+        waitingReaders?.complete(Unit)
+        return result
     }
 
     private fun failLocked(failure: AudioCaptureFailure) {
         clearSlotsLocked()
         terminalFailure = failure
         closed = true
-        monitor.notifyAll()
     }
 
     private fun clearSlotsLocked() {

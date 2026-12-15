@@ -6,17 +6,19 @@ Codex app-serverはプライベートなstdio接続で起動します。OpenAI�
 
 ## はじめてのセットアップ
 
-PCにsystemdのユーザーサービスとLandlock ABI 6以降が使えるLinux、Python 3.11以降（`/usr/bin/python3`）が必要です。PCとAndroid端末を同じLANに接続します。
+PCにsystemdのユーザーサービスとLandlock ABI 6以降が使えるLinux、Python 3.11以降（`/usr/bin/python3`）が必要です。PCとAndroid端末を同じLANに接続します。 SSH で登録する場合は [同じ LAN の PC を SSH で登録する](#同じ-lan-の-pc-を-ssh-で登録する) に進みます。
 
 ### PC側
 
 1. Codex CLIをインストールし、`codex --version` で起動を確認します。LAMIからローカルモデルを使う場合、`codex login` と `~/.codex/config.toml` の編集は不要です。 [Codex CLIの公式手順](https://learn.chatgpt.com/docs/cli#quickstart)
 2. Lemonade・Ollama・Strataなどの推論サーバーを起動し、Codexで使うモデルを用意します。同じLANのAndroid端末から推論サーバーへ接続できるように設定してください。たとえばLemonadeの既定の待ち受け先は `localhost` です。 [Lemonadeのインストール](https://lemonade-server.ai/docs/guide/install/) · [Lemonadeのネットワーク設定](https://lemonade-server.ai/docs/guide/configuration/#remote-server-connection)
-3. GitHubからLAMIのソースを取得します。配布版を使う場合は、そのリリースと同じタグのソースを選びます。ソースのルートでLAMI Codexブリッジをインストールします。
+3. GitHubからLAMIのソースを取得します。配布版を使う場合は、そのリリースと同じタグのソースを選びます。Android が信頼する証明書を設定した HTTPS リバースプロキシから、PC 内のブリッジの待受に転送します。次の例ではリバースプロキシの URL が `https://pc.example.com/v1`、転送先が `http://127.0.0.1:18081` です。
 
    ```bash
-   python3 tools/codex_bridge/install.py
+   python3 tools/codex_bridge/install.py --host 127.0.0.1 --bridge-url https://pc.example.com/v1
    ```
+
+   `--bridge-url` は QR に載せる外向きの URL です。QR に載せる推論サービスの Android 向け URL は、ブリッジと同じホスト名の URL を `config.json` の `client_base_urls` に指定し、インストーラーを再実行します。接続キーを使うサービスの URL は HTTPS にします。
 
    スクリプトはPCのLANアドレスを調べ、起動中のLemonade・Ollama・Strata・YASAKANI・vLLM・LM Studioと、PC側で設定済みのOpenAI互換サーバーを検出します。vLLMは8000番、LM Studioは1234番のモデル一覧APIを確認します。追加のサービスを起動した場合は、セットアップを再実行してQRを生成し直してください。
 
@@ -34,7 +36,7 @@ Lemonade公式の `lemonade launch codex` はPCのターミナルからローカ
 2. 登録するバックエンドにチェックを入れ、「接続を確認して登録」を押します。接続できたバックエンドを一括で登録し、失敗したものは画面から再試行できます。登録後は「サーバー設定」の一覧で利用するバックエンドを選べます。
 3. Codexに対応するバックエンドでは、チャットでモデルを選び、「サーバー設定」またはチャットのモデル名をタップして開くLamiコントロールで「CodexでPC作業」をONにします。試しに「作業フォルダーに `lami-codex-check.txt` を作り、`LAMI OK` と書いてください」と送ります。PCの作業先にファイルができれば、モデルによるツール呼び出しも確認できます。vLLMとLM Studioの専用設定は通常チャット用です。
 
-手入力するときは「PCを追加」でPCと推論サービスを登録し、「PCの編集 → CodexのPC接続（任意）」にブリッジURLとPC接続キーを入力します。PC接続キーは `~/.config/lami-codex-bridge/config.json` の `token` です。「Codexの接続を確認」が成功したら保存します。
+手入力するときは「PCを追加」でPCと推論サービスを登録し、「PCの編集 → CodexのPC接続（任意）」に HTTPS のブリッジ URL と PC 接続キーを入力します。推論サービスとブリッジのホスト名が異なる場合も、手入力で登録できます。PC 接続キーは `~/.config/lami-codex-bridge/config.json` の `token` です。「Codexの接続を確認」が成功したら保存します。
 
 Lemonadeの公式資料で使われている `/v1` とLAMIの標準パス `/api/v1` は、Lemonadeで同じ推論APIに接続できます。 [Lemonadeのパス互換性](https://lemonade-server.ai/docs/dev/specs/http-server/#compatibility-with-v202642-and-prior)
 
@@ -87,6 +89,48 @@ llama.cppのResponses実装が名前空間付きツールを無視したり、�
 同じコマンドで同じ内容のファイル確認が繰り返される場合、または同じ確認と会話要約を反復する場合は、[Codexの`turn/steer`](https://learn.chatgpt.com/docs/app-server#steer-an-active-turn)で現在のターンに軌道修正を送ります。会話やユーザーの依頼全体を再送しません。出力内容や確認済みファイルの更新を監視し、通常の追加調査、内容が変化するポーリング、編集後の再確認は反復と区別します。軌道修正しても反復が続いた場合は、最大2回の修正後に理由を表示して停止します。
 
 タイムアウトや反復による停止でも保存済みの編集はPCに残ります。同じチャットから続行できます。上限だけに頼らず、会話要約後に最初からファイルを読み直さず、依頼された変更を1つずつ進めるようCodexへ指示します。
+
+## 同じ LAN の PC を SSH で登録する
+
+SSH 対応の LAMI を入れた Android 端末と Linux PC を同じ LAN に接続します。通常の接続には [HTTPS のセットアップ](#はじめてのセットアップ) を使えます。
+
+### PC で SSH ゲートウェイを起動する
+
+1. PC で Codex CLI と使いたい推論サーバーを用意します。すでに Codex ブリッジが稼働していれば、その設定を使います。宅内 SSH 用にブリッジを新規導入する場合は、リポジトリのルートで次を実行します。
+
+   ```bash
+   python3 tools/codex_bridge/install.py --host 127.0.0.1
+   ```
+
+2. リポジトリのルートで、初回だけ SSH ゲートウェイ用の仮想環境と依存パッケージを用意します。
+
+   ```bash
+   python3 -m venv ~/.local/share/lami-ssh-venv
+   ~/.local/share/lami-ssh-venv/bin/pip install -r tools/codex_bridge/requirements-ssh.txt
+   ```
+
+3. ゲートウェイを起動し、登録用の QR を表示します。LAMI を使う間はこのターミナルでゲートウェイを動かしておきます。画面に QR が表示されない場合は、表示されたパスの `pairing.png` を PC で開きます。
+
+   ```bash
+   ~/.local/share/lami-ssh-venv/bin/python tools/codex_bridge/ssh_gateway.py serve --pair
+   ```
+
+ゲートウェイはブリッジの設定にあるサービスへの転送を受け付けます。同じ LAN では、Android から PC の TCP 2223 番へ到達できれば使えます。ゲートウェイのアドレスやポートを指定する場合は、`serve` や `pair` の前に `--host` や `--port` を付けます。
+
+### Android で登録する
+
+1. LAMI の **「設定 → サーバー設定 → QRでPCを追加」** を開き、PC の画面に表示した QR をカメラで読み取ります。権限の確認が出たらカメラの使用を許可します。QR の登録コードは発行から 5 分間、1 回だけ使えます。
+2. 使うバックエンドを選び、**「接続を確認して登録」** を押します。Android が生成した秘密鍵は端末に保存され、ブリッジと推論 API は同じ SSH 接続を使います。
+
+PC を再起動したら、手順 3 と同じコマンドから `--pair` を外してゲートウェイを起動します。登録済みの Android は保存した端末鍵で接続します。ゲートウェイの起動中に新しい端末を追加したり、期限切れの QR を出し直したりするときは、別のターミナルで `serve --pair` の箇所を `pair` に変えて実行します。登録済みの端末鍵は `clients` で一覧でき、`revoke <fingerprint>` で次回の SSH 認証から無効にできます。
+
+### Android 実機で再接続を確認する
+
+1. **接続直後**。サーバー設定で使いたいサービスを選び、モデル一覧が表示されることを確認します。通常チャットと、対応モデルで **「CodexでPC作業」** をオンにしたチャットの両方で同じ短い依頼を送り、応答を確認します。例として「ファイルやコマンドを使わず、2 + 3 の答えだけを返してください」と送れます。
+2. **画面消灯後**。応答が終わったら画面を消し、15 秒ほど待って LAMI に戻ります。同じサービスで通常チャットと Codex の新しい依頼を送り、QR を読み直さずに応答が返ることを確認します。
+3. **Wi-Fi 切り替え後**。応答が終わったら Wi-Fi をオフにし、オンに戻します。別の Wi-Fi に切り替える場合は、切り替え先から同じ PC に届くネットワークを選びます。接続が戻ったら LAMI で両方の依頼を送り、QR を読み直さずに応答が返ることを確認します。
+
+Wi-Fi の経路が変わると、LAMI は次の要求時に端末鍵で接続し直します。
 
 ## 推論サービスの詳細設定
 

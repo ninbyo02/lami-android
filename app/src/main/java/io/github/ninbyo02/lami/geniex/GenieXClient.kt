@@ -163,7 +163,7 @@ internal class GenieXClient(private val context: Context) {
         ): GenieXReply = coroutineScope {
             val stop = lifetime.invokeOnCompletion { cancel() }
             try {
-                generateWithRequestTracking(route, turns, onRequestSubmitted, this@ResidentVision, onToken)
+                generateWithRequestTracking(route, turns, onRequestSubmitted, this@ResidentVision, onToken = onToken)
             } finally {
                 stop.dispose()
             }
@@ -232,11 +232,19 @@ internal class GenieXClient(private val context: Context) {
         onToken: (String) -> Unit,
     ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, onToken = onToken)
 
+    suspend fun generateLiveReplyTraced(
+        route: GenieXRoute,
+        turns: List<GenieXTurn>,
+        onRequestSubmitted: (Long) -> Unit,
+        onToken: (String) -> Unit,
+    ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, live = true, onToken = onToken)
+
     private suspend fun generateWithRequestTracking(
         route: GenieXRoute,
         turns: List<GenieXTurn>,
         onRequestSubmitted: ((Long) -> Unit)?,
         residentVision: ResidentVision? = null,
+        live: Boolean = false,
         onToken: (String) -> Unit,
     ): GenieXReply {
         val history = turns.toRequestJson()
@@ -272,7 +280,8 @@ internal class GenieXClient(private val context: Context) {
             try {
                 generateOnce(route, history, onRequestSubmitted, resident, retainResident, onToken = deliver)
             } catch (disconnected: ServiceDisconnected) {
-                if (resident == null || receivedToken) throw disconnected
+                if (receivedToken || resident == null && !live) throw disconnected
+                Log.i("LamiGenieX", "Reconnecting inference before the first response token")
                 generateOnce(route, history, onRequestSubmitted, resident, retainVision = false, onToken = deliver)
             }
         } catch (disconnected: ServiceDisconnected) {

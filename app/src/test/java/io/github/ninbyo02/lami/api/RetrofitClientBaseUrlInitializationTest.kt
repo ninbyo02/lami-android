@@ -1,86 +1,71 @@
 package io.github.ninbyo02.lami.api
 
 import io.github.ninbyo02.lami.db.entity.BaseUrl
-import io.github.ninbyo02.lami.db.repository.BaseUrlProvider
+import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RetrofitClientBaseUrlInitializationTest {
+    private val saved = BaseUrl(id = 7, url = "http://server.local:11434/", isActive = true)
+
     @Test
     fun `empty server list does not create default localhost`() = runTest {
-        val provider = FakeBaseUrlProvider(emptyList())
-
-        val state = RetrofitClient.initialize(provider)
+        val state = RetrofitClient.initialize({ emptyList() })
 
         assertEquals("", state.baseUrl)
-        assertFalse(state.usedFallback)
         assertNull(state.errorMessage)
-        assertEquals(emptyList<BaseUrl>(), provider.baseUrls)
-        assertNull(provider.lastReplaceAll)
-        assertEquals("", RetrofitClient.currentBaseUrl())
+        assertNull(RetrofitClient.approvedBaseUrl("http://localhost:11434"))
     }
 
     @Test
-    fun `existing active server is preserved`() = runTest {
-        val existing = BaseUrl(id = 7, url = "http://server.local:11434/", isActive = true)
-        val provider = FakeBaseUrlProvider(listOf(existing))
+    fun `valid selected server works even when an inactive entry is invalid`() = runTest {
+        val state = RetrofitClient.initialize({ listOf(BaseUrl(1, "http://", false), saved) })
 
-        val state = RetrofitClient.initialize(provider)
-
-        assertEquals("http://server.local:11434/", state.baseUrl)
-        assertFalse(state.usedFallback)
-        assertEquals(listOf(existing), provider.baseUrls)
-        assertNull(provider.lastReplaceAll)
+        assertEquals(saved.url, state.baseUrl)
+        assertNull(state.errorMessage)
+        assertEquals(saved.url, RetrofitClient.approvedBaseUrl(saved.url.trimEnd('/')))
+        assertNull(RetrofitClient.approvedBaseUrl("http://other.local:11434"))
     }
 
     @Test
-    fun `all invalid saved servers are removed without restoring localhost`() = runTest {
-        val provider = FakeBaseUrlProvider(
-            listOf(BaseUrl(id = 1, url = "not a url", isActive = true))
-        )
+    fun `invalid active server clears the client and leaves alternatives unapproved`() = runTest {
+        RetrofitClient.initialize({ listOf(saved) })
+        val alternative = BaseUrl(id = 8, url = "http://other.local:11434/")
+        val invalid = saved.copy(url = "https:/incomplete")
 
-        val state = RetrofitClient.initialize(provider)
+        val state = RetrofitClient.refreshBaseUrl({ listOf(invalid, alternative) })
 
         assertEquals("", state.baseUrl)
-        assertEquals(emptyList<BaseUrl>(), provider.baseUrls)
-        assertEquals(emptyList<BaseUrl>(), provider.lastReplaceAll)
-        assertEquals("", RetrofitClient.currentBaseUrl())
-    }
-    @Test
-    fun `mixed invalid URLs are pruned while valid active server is retained`() = runTest {
-        val valid = BaseUrl(2, "http://server.local:11434/", true)
-        val provider = FakeBaseUrlProvider(listOf(BaseUrl(1, "http://", false), valid))
-        val state = RetrofitClient.initialize(provider)
-        assertEquals(valid.url, state.baseUrl)
-        assertEquals(listOf(valid), provider.baseUrls)
+        assertEquals(SERVER_SELECTION_REQUIRED_MESSAGE, state.errorMessage)
+        assertNull(RetrofitClient.approvedBaseUrl(saved.url))
+        assertNull(RetrofitClient.approvedBaseUrl(alternative.url))
+        assertThrows(IllegalStateException::class.java) { RetrofitClient.instance }
     }
 
     @Test
-    fun `missing active selection promotes the first valid server`() = runTest {
-        val first = BaseUrl(1, "http://first.local:11434/", false)
-        val second = BaseUrl(2, "http://second.local:11434/", false)
-        val provider = FakeBaseUrlProvider(listOf(first, second))
-        val state = RetrofitClient.initialize(provider)
-        assertEquals(first.url, state.baseUrl)
-        assertEquals(listOf(first.copy(isActive = true), second), provider.baseUrls)
+    fun `no active selection and ambiguous active selections both require confirmation`() = runTest {
+        val second = BaseUrl(id = 8, url = "http://other.local:11434/", isActive = true)
+        val withoutSelection = RetrofitClient.initialize({ listOf(saved.copy(isActive = false)) })
+        val ambiguousSelection = RetrofitClient.initialize({ listOf(saved, second) })
+
+        for (state in listOf(withoutSelection, ambiguousSelection)) {
+            assertEquals("", state.baseUrl)
+            assertEquals(SERVER_SELECTION_REQUIRED_MESSAGE, state.errorMessage)
+        }
+        assertNull(RetrofitClient.approvedBaseUrl(second.url))
     }
 
-}
+    @Test
+    fun `a settings read failure clears an existing connection`() = runTest {
+        RetrofitClient.initialize({ listOf(saved) })
 
-private class FakeBaseUrlProvider(initialBaseUrls: List<BaseUrl>) : BaseUrlProvider {
-    var baseUrls: List<BaseUrl> = initialBaseUrls
-    var lastReplaceAll: List<BaseUrl>? = null
+        val state = RetrofitClient.refreshBaseUrl({ throw IOException("fixture read failure") })
 
-    override suspend fun getActiveOrFirst(): BaseUrl? =
-        baseUrls.firstOrNull { it.isActive } ?: baseUrls.firstOrNull()
-
-    override suspend fun getAll(): List<BaseUrl> = baseUrls
-
-    override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) {
-        this.baseUrls = baseUrls
-        lastReplaceAll = baseUrls
+        assertEquals("", state.baseUrl)
+        assertEquals("サーバー設定を読み込めませんでした", state.errorMessage)
+        assertNull(RetrofitClient.approvedBaseUrl(saved.url))
     }
 }

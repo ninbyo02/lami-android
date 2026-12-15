@@ -72,6 +72,8 @@ internal data class SpeechQualityState(
     val evidence: MutableList<SpeechQualityEvidence> = mutableListOf(),
     val reviewSnoozed: MutableMap<String, Long> = linkedMapOf(),
     val automaticReadingContexts: MutableMap<String, List<String>> = linkedMapOf(),
+    // Availability describes this read, independently of the persisted enabled setting.
+    @Transient val readFailed: Boolean = false,
 )
 
 internal fun speechQualityHash(text: String): String = MessageDigest.getInstance("SHA-256")

@@ -82,7 +82,7 @@ class ChatSendAvailabilityTest {
         assertEquals(
             EmptyChatUiState(
                 "接続先の設定が必要です",
-                "使用するAIサーバーを設定してください",
+                "サーバー設定で送信先を選択してください",
                 EmptyChatAction.SET_UP_SERVER,
                 true,
             ),
@@ -516,7 +516,7 @@ class ChatSendAvailabilityTest {
 
         assertFalse(availability.enabled)
         assertEquals(ChatSendBlockedReason.SERVER_MISSING, availability.blockedReason)
-        assertEquals("サーバーを追加してください", chatSendBlockedSnackbarMessage(availability.blockedReason))
+        assertEquals("サーバー設定で送信先を選択してください", chatSendBlockedSnackbarMessage(availability.blockedReason))
     }
 
     @Test

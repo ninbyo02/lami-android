@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 class RemoteAudioRoutingTest {
     @Test
     fun `native models probe retains the configured reverse proxy prefix`() {
-        assertEquals("http://localhost:1234/api/v1/models", lmStudioNativeModelsUrl("localhost:1234").toString())
+        assertEquals("https://localhost:1234/api/v1/models", lmStudioNativeModelsUrl("localhost:1234").toString())
         assertEquals(
             "https://example.com/local-lm/api/v1/models",
             lmStudioNativeModelsUrl("https://example.com/local-lm/v1/").toString(),

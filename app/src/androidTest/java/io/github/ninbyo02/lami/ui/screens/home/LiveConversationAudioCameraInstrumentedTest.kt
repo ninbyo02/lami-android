@@ -76,7 +76,7 @@ class LiveConversationAudioCameraInstrumentedTest {
         val released = mutableListOf<Int>()
         var stops = 0
         override fun speak(text: String) { queued += text }
-        override suspend fun prepareBackchannel(text: String): FloatArray? {
+        override suspend fun prepareAnnouncement(text: String): FloatArray? {
             if (text in listOf("オンです。", "オフです。", "オンにしますか？", "使えません。")) prepared += text
             return when (text) {
             "オンです。" -> floatArrayOf(1f)
@@ -366,6 +366,22 @@ class LiveConversationAudioCameraInstrumentedTest {
             f.say("カメラを切って")
             f.say("音声で質問します")
             compose.waitUntil(5_000) { f.requests.size == 1 }
+        } finally { f.close() }
+    }
+
+    @Test fun throttledRecognitionRecoversAcrossSeveralTurnsInTheSameConversation() {
+        val f = Fixture(); f.show()
+        try {
+            val questions = listOf("朝の散歩について教えて", "歩きやすい靴を教えて", "雨の日はどうしたらいいですか")
+            val throttled = ChatLiveSpeechRecognizer.errorResult(android.speech.SpeechRecognizer.ERROR_TOO_MANY_REQUESTS)
+            for ((index, question) in questions.withIndex()) {
+                val capture = f.recognition.next()
+                compose.runOnIdle { capture.result.complete(throttled) }
+                compose.onNodeWithTag("chat-live-conversation-retry").assertDoesNotExist()
+                f.say(question)
+                compose.waitUntil(5_000) { f.requests.size == index + 1 }
+            }
+            compose.runOnIdle { assertEquals(questions, f.requests.map { it.first }) }
         } finally { f.close() }
     }
 

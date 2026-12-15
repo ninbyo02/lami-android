@@ -21,10 +21,9 @@ internal suspend fun playLiveCameraNotice(
 ) {
     try {
         if (camera.epoch != epoch || camera.notice != message) return
-        // Short status words fit the existing whole-clip cue path; the screen keeps the
-        // full explanation. Avoid speaking a camera instruction back into its recognizer.
+        // The screen carries the full explanation. Speak a short status without repeating a camera command.
         val speech = camera.claimNoticeSpeech(revision) ?: return
-        val pcm = voice.prepareBackchannel(speech) ?: return
+        val pcm = voice.prepareAnnouncement(speech) ?: return
         currentCoroutineContext().ensureActive()
         if (camera.noticeSpeech != speech) return
         val owner = camera.beginNoticeSpeech(message, epoch, speech, revision) ?: return

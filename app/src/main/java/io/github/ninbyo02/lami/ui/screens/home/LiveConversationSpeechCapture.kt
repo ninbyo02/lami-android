@@ -13,7 +13,11 @@ internal sealed interface ChatLiveSpeechResult {
     data class Recognized(val text: String, val microphonePauseAt: Long? = null) : ChatLiveSpeechResult
     data object NoSpeech : ChatLiveSpeechResult
     data object Unavailable : ChatLiveSpeechResult
-    data class Failed(val message: String, val retryable: Boolean = false) : ChatLiveSpeechResult
+    data class Failed(
+        val message: String,
+        val retryable: Boolean = false,
+        val minimumRetryDelayMs: Long = 0L,
+    ) : ChatLiveSpeechResult
 }
 
 internal data class ChatLiveSpeechAudioFeedback(

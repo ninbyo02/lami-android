@@ -181,7 +181,7 @@ internal class LiveVisualSearch(val web: WebSearchConversation) {
             val (reported, pcm) = withTimeoutOrNull(3_000) {
                 snapshotFlow(canSpeak).first { it }
                 val phase = stage ?: return@withTimeoutOrNull null
-                val samples = voice.prepareSearchProgress(phase.progressAnswer) ?: return@withTimeoutOrNull null
+                val samples = voice.prepareAnnouncement(phase.progressAnswer) ?: return@withTimeoutOrNull null
                 phase to samples
             } ?: return
             currentCoroutineContext().ensureActive()

@@ -7,21 +7,36 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+
+internal class SpeechQualityStateReadException : IllegalStateException(MESSAGE) {
+    fun disabledState() = SpeechQualityState(enabled = false, lastError = MESSAGE, readFailed = true)
+
+    private companion object {
+        const val MESSAGE = "保存した検査情報を読み込めないため、自動改善を停止しました。保存済みの読みと検査記録は保持しています。"
+    }
+}
 
 /** Separate, bounded, private state. File locks cover commits, never synthesis/recognition. */
 internal class SpeechQualityStore(val directory: File) {
     private val stateFile = AtomicFile(directory.resolve("state.json"))
+    private val stateBackup = directory.resolve("state.json.bak")
     val audioDirectory = directory.resolve("audio")
     private val gson = Gson()
     private val localLock = locks.getOrPut(directory.canonicalPath) { Any() }
 
     private fun readLocked(): SpeechQualityState {
-        if (!stateFile.baseFile.exists() && !File(stateFile.baseFile.path + ".bak").exists()) return SpeechQualityState()
-        return try {
-            check(maxOf(stateFile.baseFile.length(), File(stateFile.baseFile.path + ".bak").length()) <= SpeechQualityPolicy.MAX_STATE_BYTES)
-            var state = gson.fromJson(stateFile.readFully().decodeToString(), SpeechQualityState::class.java)
+        return readStorage {
+            // A legacy backup is authoritative, but inspecting it must not replace the
+            // base file until the backup has been read and validated.
+            val bytes = readStateFile(stateBackup) ?: readStateFile(stateFile.baseFile)
+                ?: return@readStorage SpeechQualityState()
+            var state = gson.fromJson(bytes.decodeToString(throwOnInvalidSequence = true), SpeechQualityState::class.java)
             check(state.version in 1..2 && state.rules.size <= SpeechQualityPolicy.MAX_RULES && state.tasks.size <= SpeechQualityPolicy.MAX_TASKS)
             if (state.version == 1) {
                 for (index in state.tasks.indices) state.tasks[index] = state.tasks[index].copy(confirmed = true,
@@ -71,25 +86,53 @@ internal class SpeechQualityStore(val directory: File) {
                 state.tasks.removeAll { it.userRuleId != null }
             }
             state
-        } catch (_: Exception) {
-            SpeechQualityState(enabled = false, lastError = "保存した検査情報を読み込めないため、自動改善を停止しました。")
         }
     }
 
-    private fun <T> locked(block: () -> T): T = synchronized(localLock) {
-        directory.mkdirs()
-        RandomAccessFile(directory.resolve("state.lock"), "rw").use { stream -> stream.channel.lock().use { block() } }
+    private fun readStateFile(file: File): ByteArray? {
+        val path = file.toPath()
+        val attributes = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return null
+        }
+        val limit = SpeechQualityPolicy.MAX_STATE_BYTES
+        check(attributes.isRegularFile && attributes.size() <= limit)
+        return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+            input.readNBytes(limit + 1).also { check(it.size <= limit) }
+        }
     }
 
-    fun read(): SpeechQualityState = locked { readLocked() }
+    private inline fun <T> readStorage(block: () -> T): T = try {
+        block()
+    } catch (_: Exception) {
+        // Parser errors can include stored content. Report the failure without logging it.
+        throw SpeechQualityStateReadException()
+    }
 
-    fun writeStudyReport(): File {
+    private fun <T> locked(block: () -> T): T = synchronized(localLock) {
+        val stream = readStorage {
+            directory.mkdirs()
+            RandomAccessFile(directory.resolve("state.lock"), "rw")
+        }
+        stream.use { readStorage { it.channel.lock() }.use { block() } }
+    }
+
+    fun read(): SpeechQualityState = try {
+        readRequired()
+    } catch (failure: SpeechQualityStateReadException) {
+        failure.disabledState()
+    }
+
+    fun readRequired(): SpeechQualityState = locked { readLocked() }
+
+    fun writeStudyReport(): File = locked {
+        val bytes = readLocked().study.report().toString(2).toByteArray()
         val file = AtomicFile(directory.resolve("measurement-summary.json"))
-        val bytes = read().study.report().toString(2).toByteArray()
         val output = file.startWrite()
         try { output.write(bytes); file.finishWrite(output) }
         catch (failure: Throwable) { file.failWrite(output); throw failure }
-        return file.baseFile
+        file.baseFile
     }
 
     fun record(capture: SpeechQualityCapture) {
@@ -164,6 +207,12 @@ internal class SpeechQualityStore(val directory: File) {
             stateFile.failWrite(output); throw failure
         }
         result
+    }
+
+    fun <T> updateIfReadable(block: (SpeechQualityState) -> T): T? = try {
+        update(block)
+    } catch (_: SpeechQualityStateReadException) {
+        null
     }
 
     fun event(state: SpeechQualityState, action: String, source: String, detail: String) {
@@ -611,11 +660,11 @@ internal class SpeechQualityStore(val directory: File) {
         }
     }
 
-    fun claim(owner: String, now: Long = System.currentTimeMillis(), dailyLimit: Int = Int.MAX_VALUE): SpeechQualityTask? = update { state ->
-        if (!state.enabled) return@update null
+    fun claim(owner: String, now: Long = System.currentTimeMillis(), dailyLimit: Int = Int.MAX_VALUE): SpeechQualityTask? = updateIfReadable { state ->
+        if (!state.enabled) return@updateIfReadable null
         val day = java.time.LocalDate.now().toEpochDay()
         if (state.dailyDay != day) { state.dailyDay = day; state.dailyCount = 0 }
-        if (state.dailyCount >= dailyLimit) return@update null
+        if (state.dailyCount >= dailyLimit) return@updateIfReadable null
         prune(state, now)
         fun eligible(task: SpeechQualityTask) = task.confirmed && task.fingerprint == state.fingerprint && task.leaseUntil <= now
         fun lane(task: SpeechQualityTask): Int = when {
@@ -636,7 +685,7 @@ internal class SpeechQualityStore(val directory: File) {
             } ?: candidates.firstOrNull() ?: -1 else candidates.firstOrNull() ?: -1
             if (index >= 0) { if (competing) state.claimCursor = (slot + 1) % lanes.size; break }
         }
-        if (index < 0) return@update null
+        if (index < 0) return@updateIfReadable null
         state.tasks[index].copy(owner = owner, leaseUntil = now + 120_000).also {
             state.tasks[index] = it
             val checkIndex = state.userChecks.indexOfFirst { check -> check.ruleId == it.userRuleId && check.signature == it.userCheckSignature }

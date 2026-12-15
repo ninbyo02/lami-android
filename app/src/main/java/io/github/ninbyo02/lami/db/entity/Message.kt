@@ -2,9 +2,20 @@ package io.github.ninbyo02.lami.db.entity
 
 import androidx.room.Entity
 import androidx.room.ColumnInfo
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "chat_table")
+@Entity(
+    tableName = "chat_table",
+    foreignKeys = [ForeignKey(
+        entity = Chat::class,
+        parentColumns = ["chatId"],
+        childColumns = ["chatId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("chatId")],
+)
 data class Message(
     @PrimaryKey(autoGenerate = true) val messageID: Int = 0,
     val chatId: Int,

@@ -87,10 +87,10 @@ class MainBaselineOpenAiCompatibleProtocolTest {
 
     @Test
     fun `resolves Lemonade provider as OpenAI compatible preset`() {
-        val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://192.168.52.99:13305")
+        val config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig("http://127.0.0.1:13305")
 
-        assertEquals("http://192.168.52.99:13305/api/v1/", config.baseUrl)
-        assertEquals("lemonade", config.defaultApiKey)
+        assertEquals("http://127.0.0.1:13305/api/v1/", config.baseUrl)
+        assertNull(config.defaultApiKey)
     }
 
     @Test

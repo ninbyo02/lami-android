@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.settings
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
 import io.github.ninbyo02.lami.db.entity.SelectedModel
@@ -17,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,7 +35,7 @@ class ServerProfilesTest {
         val token = "registration-test-token".repeat(3)
         val text = """{
             "type":"lami-pc-setup", "version":1, "name":"Work PC",
-            "bridge":"http://192.168.1.50:18081/v1", "token":"$token",
+            "bridge":"https://192.168.1.50:18081/v1", "token":"$token",
             "services":[{"provider":"lemonade","url":"http://192.168.1.50:13305/api/v1"},
                          {"provider":"ollama","url":"http://192.168.1.50:11434"},
                          {"provider":"lm_studio","url":"http://192.168.1.50:1234/v1"},
@@ -47,6 +49,8 @@ class ServerProfilesTest {
             assertEquals("Work PC", first.host.name)
             assertEquals(token, first.host.codexKey)
             assertEquals("ollama", first.connections.single().provider)
+            assertNull(db.baseUrlDao().getActive())
+            profiles.selectEndpoint(first.connections.single())
             assertEquals(ollama.connection.baseUrl, db.baseUrlDao().getActive()?.url)
 
             val lemonade = setup.services[0]
@@ -59,8 +63,9 @@ class ServerProfilesTest {
             assertEquals(first.connections.single().id, updated.connections.single { it.provider == "ollama" }.id)
             assertEquals(ollama.connection.baseUrl, db.baseUrlDao().getActive()?.url)
             profiles.registerFromSetup(setup, listOf(lemonade))
-            assertEquals(lemonade.connection.baseUrl, db.baseUrlDao().getActive()?.url)
+            assertEquals(ollama.connection.baseUrl, db.baseUrlDao().getActive()?.url)
             assertNull(parseServerSetupQr(text.replace("192.168.1.50:11434", "192.168.1.51:11434")))
+            assertNull(parseServerSetupQr(text.replace("https://192.168.1.50:18081", "http://192.168.1.50:18081")))
         } finally {
             db.close()
         }
@@ -113,12 +118,12 @@ class ServerProfilesTest {
             profiles.addHost("PC", "192.168.52.99", serverInferencePresets.reversed().toSet())
             val group = profiles.groups.first().single()
             assertEquals("", group.host.codexUrl)
-            assertEquals("http://192.168.52.99:18081/v1", defaultCodexBridgeUrl(group.host.address))
+            assertEquals("https://192.168.52.99:18081/v1", defaultCodexBridgeUrl(group.host.address))
             assertEquals(listOf("ollama", "lemonade", "strata", "yasakani", "lm_studio", "vllm", "lami_termux"),
                 group.connections.sortedBy { it.id }.map { it.provider })
-            assertEquals("http://192.168.52.99:8000/v1", group.connections.single { it.provider == "vllm" }.url)
-            assertEquals("http://192.168.52.99:13511", group.connections.single { it.provider == "lami_termux" }.url)
-            assertEquals("ollama", db.baseUrlDao().getActive()?.provider)
+            assertEquals("https://192.168.52.99:8000/v1", group.connections.single { it.provider == "vllm" }.url)
+            assertEquals("https://192.168.52.99:13511", group.connections.single { it.provider == "lami_termux" }.url)
+            assertNull(db.baseUrlDao().getActive())
         } finally {
             db.close()
         }
@@ -141,7 +146,7 @@ class ServerProfilesTest {
     @Test
     fun existingYasakaniUsesTheTypedNameOnlyAfterTheBridgeConfirmsTheSource() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
-        val yasakaniUrl = "http://192.168.52.99:8765/v1"
+        val yasakaniUrl = "https://192.168.52.99:8765/v1"
         LocalStreamingChatServer(management = { line, headers, body ->
             val payload = JSONObject(body)
             val source = payload.getJSONObject("lami_codex")
@@ -162,9 +167,11 @@ class ServerProfilesTest {
                 val original = BaseUrl(url = yasakaniUrl, hostId = host.id, provider = "openai_compatible",
                     apiKey = "service-fixture", exactApiPath = true)
                 profiles.saveEndpoint(original)
-                val customUrl = "http://192.168.52.99:8765/other/v1"
+                val customUrl = "https://192.168.52.99:8765/other/v1"
                 profiles.saveEndpoint(original.copy(url = customUrl))
                 db.modelPreferenceDao().upsert(SelectedModel(yasakaniUrl, "model-a"))
+                val confirmed = requireNotNull(db.serverProfileDao().findConnection(yasakaniUrl))
+                profiles.selectEndpoint(confirmed.endpoint)
                 profiles.recognizeLegacyYasakaniConnections()
                 val active = requireNotNull(db.baseUrlDao().getActive())
                 assertEquals("yasakani", active.provider)
@@ -224,7 +231,7 @@ class ServerProfilesTest {
         val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
         try {
             val profiles = ServerProfiles(db)
-            profiles.addHost("PC A", "192.168.52.99", setOf(RemoteProvider.OLLAMA, RemoteProvider.YASAKANI))
+            profiles.addHost("PC A", "192.168.52.99", setOf(RemoteProvider.OLLAMA, RemoteProvider.YASAKANI), scheme = "http")
             profiles.addHost("PC B", "192.168.52.100", setOf(RemoteProvider.STRATA))
             val groups = profiles.groups.first()
             val first = groups.first().connections.associateBy { it.provider }
@@ -232,26 +239,42 @@ class ServerProfilesTest {
             assertEquals("http://192.168.52.99:8765/v1", first["yasakani"]?.url)
             val second = groups.last()
             val strata = second.connections.single()
-            assertEquals("http://192.168.52.100:8080/v1", strata.url)
-            profiles.saveEndpoint(strata.copy(url = "http://192.168.52.100:18080/v1", apiKey = "test-strata"))
+            assertEquals("https://192.168.52.100:8080/v1", strata.url)
+            val plaintext = runCatching {
+                profiles.saveEndpoint(strata.copy(url = "http://192.168.52.100:18080/v1", apiKey = "test-strata"))
+            }
+            assertTrue(plaintext.exceptionOrNull() is IllegalArgumentException)
+            profiles.saveEndpoint(strata.copy(url = "https://192.168.52.100:18080/v1", apiKey = "test-strata"))
             val customUrl = "https://192.168.52.100:9443/team/inference"
             profiles.saveEndpoint(BaseUrl(
                 url = customUrl, hostId = second.host.id, provider = RemoteProvider.OPENAI_COMPATIBLE.storageValue,
                 label = "Custom Inference", apiKey = "test-custom", exactApiPath = true,
             ))
             val custom = requireNotNull(db.serverProfileDao().findConnection(customUrl))
-            profiles.selectEndpoint(custom.endpoint.id)
+            profiles.selectEndpoint(custom.endpoint)
             assertEquals(customUrl, db.baseUrlDao().getActive()?.url)
             val settings = StrataConnectionSettings(customUrl, "test-custom", exactApiPath = true)
             assertEquals("$customUrl/", RemoteProvider.OPENAI_COMPATIBLE.toOpenAiCompatibleConfig(customUrl, settings).baseUrl)
             assertNull(RemoteProvider.OPENAI_COMPATIBLE.toOpenAiCompatibleConfig(strata.url, settings).defaultApiKey)
             db.modelPreferenceDao().upsert(SelectedModel(customUrl, "my-custom-model"))
             profiles.saveHost(second.host.copy(address = "192.168.52.101"))
+            assertNull(db.baseUrlDao().getActive())
+            assertEquals("", RetrofitClient.currentBaseUrl())
             assertEquals("my-custom-model",
                 db.modelPreferenceDao().getByBaseUrl(customUrl.replace(".100:", ".101:"))?.modelName)
+            val staleSelection = runCatching { profiles.selectEndpoint(custom.endpoint) }
+            assertTrue(staleSelection.exceptionOrNull() is IllegalArgumentException)
+            val moved = requireNotNull(db.serverProfileDao().findConnection(customUrl.replace(".100:", ".101:")))
+            profiles.selectEndpoint(moved.endpoint)
             profiles.deleteHost(second.host.id)
             assertEquals(2, db.baseUrlDao().getAll().size)
-            assertEquals(first["ollama"]?.url, db.baseUrlDao().getActive()?.url)
+            assertNull(db.baseUrlDao().getActive())
+            assertEquals("", RetrofitClient.currentBaseUrl())
+            profiles.selectEndpoint(first.getValue("ollama"))
+            assertEquals(first.getValue("ollama").url, db.baseUrlDao().getActive()?.url)
+            profiles.deleteEndpoint(first.getValue("ollama").id)
+            assertNull(db.baseUrlDao().getActive())
+            assertEquals("", RetrofitClient.currentBaseUrl())
         } finally {
             db.close()
         }

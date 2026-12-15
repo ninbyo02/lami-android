@@ -89,7 +89,7 @@ private class EmptyChatCleanupFakeChatDao(
     private val flow = MutableStateFlow(chatMap.values.toList())
     private val placeholderAliases = setOf("new chat", "newchat")
 
-    override suspend fun insertChat(chat: Chat): Long {
+    override suspend fun upsertChat(chat: Chat): Long {
         chatMap[chat.chatId] = chat
         flow.value = chatMap.values.toList()
         return chat.chatId.toLong()
@@ -127,7 +127,9 @@ private class EmptyChatCleanupFakeChatDao(
         return deleteTargets.size
     }
 
-    override suspend fun deleteChat(chat: Chat) {
+    override suspend fun enqueueChatAttachments(chatId: Int) = Unit
+
+    override suspend fun deleteChatRow(chat: Chat) {
         chatMap.remove(chat.chatId)
         flow.value = chatMap.values.toList()
     }

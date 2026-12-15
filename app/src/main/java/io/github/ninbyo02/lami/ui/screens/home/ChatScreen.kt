@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
+
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
@@ -728,8 +731,6 @@ internal data class LocalInferenceTrace(
     val sessionListenerSignature: String? = null,
     val sessionLifecycleSignature: String? = null,
     val selectedAssistantResponseSource: String? = null,
-    val selectedAssistantResponseHead: String? = null,
-    val oneShotResponseHead: String? = null,
     val assistantUpdateCount: Int = 0,
     val streamedCharsPerSecond: Double? = null,
     val appendBatchSizeAvg: Double? = null,
@@ -1195,6 +1196,8 @@ fun Home(
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
     var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
+    var threePhaseYReview by remember(effectiveChatId) { mutableStateOf<ThreePhaseYReviewRequest?>(null) }
+    var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
@@ -4669,6 +4672,7 @@ fun Home(
             progressiveSpeech?.newGenieXNpuActivity()
         } else null
         val maxEarlySpeechSentences = progressiveSpeech?.maxEarlySpeechSentences(speechGenieXNpu) ?: 1
+        val streamConfirmedSentences = progressiveSpeech?.streamsConfirmedSentences == true
         val residentVision = liveConversationVision.takeIf {
             voiceQuestion?.conversationSessionId != null && route is LocalMediaSendRoute.GenieX && route.route == genieXRoute
         }
@@ -4738,10 +4742,13 @@ fun Home(
                     maxEarlySpeechSentences,
                     allowOpeningClause = it.allowsOpeningClause(speechGenieXNpu),
                     realtimeQwenPhrases = it.usesQwenRealtimePhrases,
+                    streamConfirmedSentences = streamConfirmedSentences,
                 )
             }
-            // Reserve space for the final remainder even when all early sentences are queued.
-            val speechInput = progressiveSpeech?.let { Channel<String>(capacity = maxEarlySpeechSentences + 1) }
+            // The rolling input holds only the text of this reply. PCM still uses the bounded playback buffer.
+            val speechInput = progressiveSpeech?.let {
+                Channel<String>(capacity = if (streamConfirmedSentences) Channel.UNLIMITED else maxEarlySpeechSentences + 1)
+            }
             var speechStarted = false
             var preparedOpening: CommittedLiveOpeningPcm? = null
 
@@ -4751,7 +4758,7 @@ fun Home(
                 if (input.trySend(text).isFailure) {
                     preparedOpening?.close()
                     preparedOpening = null
-                    controller.speak(text)
+                    if (!streamConfirmedSentences) controller.speak(text)
                 } else if (!speechStarted) {
                     speechStarted = true
                     timing?.mark("first_sentence_queued")
@@ -4881,6 +4888,7 @@ fun Home(
                                 return RemoteControlChatModelLease.runMaintenance {
                                     localInferenceEngineHolder.clear(reason = "geniex-model-selected")
                                     if (residentVision != null) residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
+                                    else if (live) genieXClient.generateLiveReplyTraced(route.route, conversation, submitted, emit)
                                     else genieXClient.generateReplyTraced(route.route, conversation, submitted, emit)
                                 }
                             }
@@ -5084,12 +5092,12 @@ fun Home(
             } catch (failure: LocalImagePersistenceException) {
                 timing?.fail()
                 stopUnfinishedProgressiveSpeech()
-                Log.e("ChatScreen", "Media terminal persistence failed", failure)
+                Log.e("ChatScreen", "Media terminal persistence failed: type=${failure.javaClass.simpleName}")
                 coroutineScope.launch { snackbarHostState.showSnackbar("回答の保存を確認できなかったため、推論を停止しました。") }
             } catch (failure: Exception) {
                 timing?.fail()
                 stopUnfinishedProgressiveSpeech()
-                Log.e("ChatScreen", "$source chat generation failed", failure)
+                Log.e("ChatScreen", "$source chat generation failed: type=${failure.javaClass.simpleName}")
                 if (!localStopRequested && effectiveChatId == chatId) {
                     assistantGenerationSessionController.fail()
                     val explanation = evidenceContext?.knownFailureReply() ?: when {
@@ -5582,8 +5590,11 @@ fun Home(
                             RemoteControlPlannerFailureCategory.BACKEND_UNAVAILABLE, "SERVER", "server_model_unavailable",
                         )
                         val active = server ?: run {
-                            val profile = settingsPreferences.remoteProfileFor(requestBaseUrl, activeRemoteProvider)
-                            RemoteControlChatHttpModel(requestBaseUrl, profile.provider, modelName, strata = profile.connection)
+                            val approved = RetrofitClient.approvedBaseUrl(requestBaseUrl) ?: throw RemoteControlPlannerException(
+                                RemoteControlPlannerFailureCategory.BACKEND_UNAVAILABLE, "SERVER", "server_selection_required",
+                            )
+                            val profile = settingsPreferences.remoteProfileFor(approved, activeRemoteProvider)
+                            RemoteControlChatHttpModel(approved, profile.provider, modelName, strata = profile.connection)
                                 .also { server = it }
                         }
                         active.generate(plan)
@@ -6923,6 +6934,7 @@ fun Home(
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
                                             cancelAssistantCapture()
+                                            if (threePhaseYReview != null) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
@@ -7301,11 +7313,14 @@ fun Home(
                                                 InferenceTarget.SERVER -> {
                                                     val currentChatId = effectiveChatId
                                                     if (currentChatId != null) {
+                                                        val requestBaseUrl = baseUrl
+                                                        val requestModel = selectedModel
                                                         val requestDraft = voiceQuestion?.transcript ?: userPrompt
                                                         val requestAttachmentUris = if (voiceQuestion == null) selectedImageUris else emptyList()
                                                         val requestAudioUri = if (voiceQuestion == null) selectedAudioUriString?.let(Uri::parse) else null
                                                         val requestAudioName = selectedAudioName
                                                         val requestVideo = if (voiceQuestion == null) remoteVideo.draft else null
+                                                        val includeRequestVideoAudio = remoteVideo.includesRemoteVideoAudio
                                                         val requestPrompt = if (requestVideo != null) {
                                                             effectiveRemoteVideoPrompt(requestDraft)
                                                         } else NpuImageInputPolicy.effectivePrompt(
@@ -7350,15 +7365,16 @@ fun Home(
                                                                     conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId" +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
                                                                     replyContext = preparedWebSearch,
-                                                                    model = selectedModel,
+                                                                    model = requestModel,
                                                                     attachmentUris = liveAttachments,
                                                                     context = context.applicationContext,
                                                                     audioUri = requestAudioUri,
                                                                     videoAttachmentUri = requestVideo?.uri,
-                                                                    includeVideoAudio = remoteVideo.includesRemoteVideoAudio,
+                                                                    includeVideoAudio = includeRequestVideoAudio,
                                                                     includeHistory = voiceQuestion == null,
                                                                     systemInstructions = if (voiceQuestion != null) LIVE_CONVERSATION_INSTRUCTIONS else null,
                                                                     isLiveConversation = voiceQuestion?.conversationSessionId != null || liveConversation.sessionId != null,
+                                                                    expectedBaseUrl = requestBaseUrl,
                                                                     onRequestPrepared = { savedAttachmentUriStrings ->
                                                                         viewModel.insertMessage(
                                                                             Message(
@@ -11096,7 +11112,7 @@ fun Home(
                                                             val timedOut = runResultWithUiTrace == null
                                                             Log.i(
                                                                 "ChatScreen",
-                                                                "LOCAL inference run entry completed. state=${runResultWithUiTrace?.state ?: LocalInferenceEngineState.ERROR}, responseBlank=${runResultWithUiTrace?.response.isNullOrBlank()}, responseLength=${runResultWithUiTrace?.response?.length ?: -1}, responseHead=${runResultWithUiTrace?.response?.take(80)}, timedOut=${runResultWithUiTrace == null}",
+                                                                "LOCAL inference run entry completed. state=${runResultWithUiTrace?.state ?: LocalInferenceEngineState.ERROR}, responseBlank=${runResultWithUiTrace?.response.isNullOrBlank()}, responseLength=${runResultWithUiTrace?.response?.length ?: -1}, timedOut=${runResultWithUiTrace == null}",
                                                             )
                                                             Log.i(
                                                                 "ChatScreen",
@@ -11217,7 +11233,7 @@ fun Home(
                                                                     )
                                                                     Log.i(
                                                                         "ChatScreen",
-                                                                        "LOCAL assistant insert payload length=${resolvedAssistantResponse.length}, head=${resolvedAssistantResponse.take(80)}",
+                                                                        "LOCAL assistant insert payload length=${resolvedAssistantResponse.length}",
                                                                     )
                                                                     appendLocalReflectionTrace(
                                                                         context = context.applicationContext,
@@ -11728,7 +11744,7 @@ fun Home(
                                         }
                                     }
                                     val latestWeatherDraft by rememberUpdatedState(userPrompt)
-                                    val resumeWeatherSend by rememberUpdatedState(sendComposer)
+                                    val latestSendComposer by rememberUpdatedState(sendComposer)
                                     LaunchedEffect(pendingLayaWeatherTurn, effectiveChatId, selectedInferenceTarget, hasComposerMedia) {
                                         val pending = pendingLayaWeatherTurn ?: return@LaunchedEffect
                                         if (pending.chatId != effectiveChatId || selectedInferenceTarget != InferenceTarget.LOCAL || hasComposerMedia) {
@@ -11739,7 +11755,7 @@ fun Home(
                                         pendingLayaWeatherTurn = null
                                         if (latestWeatherDraft == pending.draft) {
                                             layaWeatherDecision = decision
-                                            resumeWeatherSend(null)
+                                            latestSendComposer(null)
                                         }
                                     }
                                     LaunchedEffect(weatherQuestionToResume) {
@@ -11793,10 +11809,20 @@ fun Home(
                                             contentDescription = if (webSearchMode) "DuckDuckGo検索を解除" else "DuckDuckGoで検索",
                                             tint = if (webSearchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    val threePhaseYSolveRequested = remember(userPrompt, selectedImageUriStrings.size) {
+                                        isThreePhaseYSolveRequest(userPrompt, selectedImageUriStrings.size)
+                                    }
+                                    val canReviewThreePhaseY = threePhaseYSolveRequested && threePhaseYReview == null &&
+                                        !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
+                                        !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
+                                        !isComposerStopActive && !deviceMotion.active &&
+                                        !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
+                                        !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
                                         enabled = webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
+                                                canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
@@ -11811,7 +11837,18 @@ fun Home(
                                             isInferenceRunning = isInferenceRunningUi,
                                         ).enabled || (!hasComposerMedia &&
                                             remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog))))))),
-                                        onClick = { sendComposer(null) },
+                                        onClick = {
+                                            if (canReviewThreePhaseY) {
+                                                cancelAssistantCapture()
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                val question = userPrompt
+                                                val images = selectedImageUriStrings
+                                                threePhaseYReview = ThreePhaseYReviewRequest(question, images.singleOrNull()) {
+                                                    if (userPrompt == question && selectedImageUriStrings == images) latestSendComposer(null)
+                                                }
+                                            } else sendComposer(null)
+                                        },
                                         modifier = Modifier
                                             .testTag("chat-composer-send")
                                             .size(ComposerButtonSize)
@@ -14414,7 +14451,43 @@ fun Home(
     attachmentSheetContent()
 
     if (driveLiteVerificationOpen) {
-        DriveLiteVerificationDialog(onDismiss = { driveLiteVerificationOpen = false })
+        DriveLiteVerificationDialog(
+            onDismiss = { driveLiteVerificationOpen = false },
+            onThreePhaseY = {
+                driveLiteVerificationOpen = false
+                val question = userPrompt.takeIf { isThreePhaseYSolveRequest(it, selectedImageUriStrings.size) }.orEmpty()
+                threePhaseYReview = ThreePhaseYReviewRequest(question, selectedImageUriStrings.singleOrNull())
+            },
+            onThreePhaseYBatch = {
+                driveLiteVerificationOpen = false
+                threePhaseYBatchOpen = true
+            },
+        )
+    }
+    if (threePhaseYBatchOpen) ThreePhaseYBatchDialog(onDismiss = { threePhaseYBatchOpen = false })
+    threePhaseYReview?.let { review ->
+        ThreePhaseYReviewDialog(
+            request = review,
+            onDismiss = { threePhaseYReview = null },
+            onSave = effectiveChatId?.let { chatId ->
+                { image, solution ->
+                    saveThreePhaseYTurn(context, viewModel, chatId, review.prompt, image, solution)
+                    if (chatId == currentRemoteChatId && threePhaseYReview === review) {
+                        if (userPrompt == review.prompt) {
+                            prompt = ""
+                            userPrompt = ""
+                            placeholder = "Enter your prompt..."
+                            toggle = false
+                        }
+                        if (image != null && selectedImageUriStrings.singleOrNull() == image) {
+                            selectedImageUriStrings = emptyList()
+                            ChatCameraCapture.delete(context, Uri.parse(image))
+                        }
+                        threePhaseYReview = null
+                    }
+                }
+            },
+        )
     }
 
     if (groupPhotoOpen) {
@@ -16851,13 +16924,6 @@ internal fun sanitizeLocalResponseText(raw: String): String {
     return sanitized.ifEmpty { raw.trim() }
 }
 
-internal fun sanitizeDebugTraceHead(raw: String?): String? {
-    if (raw == null) return null
-    val sanitized = sanitizeLocalResponseText(raw)
-    val base = if (sanitized.isNotEmpty()) sanitized else raw.trim()
-    return base.take(80)
-}
-
 private suspend fun streamLocalAssistantPreviewTextToUi(
     responseText: String,
     onChunk: (String) -> Unit,
@@ -17027,17 +17093,15 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 selectedModelName = trace.mediaPipeProbeModelPath ?: trace.localModelDisplayName,
                 selectedFallbackPath = "none",
             )
-            Log.w("ChatScreen", "LiteRT-LM generate invocation failed on ${method.name}(String)", throwable)
+            Log.w("ChatScreen", "LiteRT-LM generate invocation failed on ${method.name}(String): type=${throwable.javaClass.simpleName}")
         }.getOrNull()
         val wallClockTotalInferenceDurationNs = (SystemClock.elapsedRealtimeNanos() - generateStartNs).coerceAtLeast(0L)
         when (result) {
             is String -> {
                 val oneShotResponse = sanitizeOneShotShortAnswerResponse(prompt = prompt, raw = result)
-                val oneShotResponseHead = sanitizeDebugTraceHead(oneShotResponse)
                 var inventoryTrace = trace.copy(
                     generateMethodSignature = method.toGenericString(),
                     wallClockTotalInferenceDurationNs = wallClockTotalInferenceDurationNs,
-                    oneShotResponseHead = oneShotResponseHead,
                     realPartialHookAttempted = partialHookSnapshot.attempted,
                     realPartialHookAttached = partialHookSnapshot.attached,
                     realPartialCallbackCount = partialHook.snapshot().callbackCount,
@@ -17046,7 +17110,6 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 val responseCompletedElapsedRealtimeMs = SystemClock.elapsedRealtime()
                 inventoryTrace = inventoryTrace.copy(
                     selectedAssistantResponseSource = LOCAL_ASSISTANT_RESPONSE_SOURCE_ONE_SHOT,
-                    selectedAssistantResponseHead = sanitizeDebugTraceHead(oneShotResponse),
                     localTraceFirstResponseElapsedRealtimeMs =
                         inventoryTrace.localTraceFirstResponseElapsedRealtimeMs
                             ?: responseCompletedElapsedRealtimeMs.takeIf { oneShotResponse.isNotBlank() },
@@ -17073,11 +17136,9 @@ private fun generateLiteRtStringResponseOnceViaReflection(
             }
             is CharSequence -> {
                 val oneShotResponse = sanitizeOneShotShortAnswerResponse(prompt = prompt, raw = result.toString())
-                val oneShotResponseHead = sanitizeDebugTraceHead(oneShotResponse)
                 var inventoryTrace = trace.copy(
                     generateMethodSignature = method.toGenericString(),
                     wallClockTotalInferenceDurationNs = wallClockTotalInferenceDurationNs,
-                    oneShotResponseHead = oneShotResponseHead,
                     realPartialHookAttempted = partialHookSnapshot.attempted,
                     realPartialHookAttached = partialHookSnapshot.attached,
                     realPartialCallbackCount = partialHook.snapshot().callbackCount,
@@ -17086,7 +17147,6 @@ private fun generateLiteRtStringResponseOnceViaReflection(
                 val responseCompletedElapsedRealtimeMs = SystemClock.elapsedRealtime()
                 inventoryTrace = inventoryTrace.copy(
                     selectedAssistantResponseSource = LOCAL_ASSISTANT_RESPONSE_SOURCE_ONE_SHOT,
-                    selectedAssistantResponseHead = sanitizeDebugTraceHead(oneShotResponse),
                     localTraceFirstResponseElapsedRealtimeMs =
                         inventoryTrace.localTraceFirstResponseElapsedRealtimeMs
                             ?: responseCompletedElapsedRealtimeMs.takeIf { oneShotResponse.isNotBlank() },
@@ -17514,8 +17574,8 @@ private fun logLocalStreamingWhitespace(
     normalized: String? = null,
 ) {
     if (!BuildConfig.DEBUG) return
-    val rawSummary = summarizeWhitespaceForDebug(raw)
-    val normalizedSummary = summarizeWhitespaceForDebug(normalized)
+    val rawSummary = summarizeWhitespaceForDiagnostics(raw)
+    val normalizedSummary = summarizeWhitespaceForDiagnostics(normalized)
     if (normalized == null) {
         Log.d(LOCAL_STREAMING_WHITESPACE_LOG_TAG, "$stage raw=$rawSummary")
     } else {
@@ -17524,22 +17584,6 @@ private fun logLocalStreamingWhitespace(
             "$stage raw=$rawSummary normalized=$normalizedSummary delta=${buildWhitespaceDeltaForDebug(raw, normalized)}",
         )
     }
-}
-
-private fun summarizeWhitespaceForDebug(text: String?): String {
-    if (text == null) return "null"
-    val spaces = text.count { it == ' ' }
-    val newlines = text.count { it == '\n' }
-    val tabs = text.count { it == '\t' }
-    val carriageReturns = text.count { it == '\r' }
-    val visualized = text
-        .replace(" ", "␠")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    val head = visualized.take(60)
-    val tail = if (visualized.length > 60) visualized.takeLast(60) else visualized
-    return "len=${text.length},spaces=$spaces,newlines=$newlines,tabs=$tabs,cr=$carriageReturns,head=\"$head\",tail=\"$tail\""
 }
 
 private fun buildWhitespaceDeltaForDebug(raw: String?, normalized: String?): String {

@@ -56,9 +56,92 @@ class SpeechQualityStoreTest {
         store.update { it.enabled = true; it.fingerprint = "new-model" }
         store.finish(claim, "verified", "別モデル")
         assertEquals(0, store.read().checked)
-        store.directory.resolve("state.json").writeText("{broken")
-        assertFalse(store.read().enabled)
+        val stateFile = store.directory.resolve("state.json")
+        stateFile.writeText("{broken")
+        val unavailable = store.read()
+        assertFalse(unavailable.enabled)
+        assertTrue(unavailable.readFailed)
         assertNull(store.claim("corrupt"))
+        assertEquals("{broken", stateFile.readText())
+    }
+
+    @Test fun invalidStateCannotBeOverwrittenOrPruneRecordings() {
+        val store = store()
+        val ruleId = store.addUserReading("描写", "びょうしゃ")
+        val item = task()
+        assertTrue(store.enqueue(item, FloatArray(2_500) { .1f }))
+        val audio = store.audioDirectory.resolve(checkNotNull(item.pcm))
+        val pcm = audio.readBytes()
+        val stateFile = store.directory.resolve("state.json")
+        val saved = stateFile.readText()
+        val invalid = saved.replace("\"version\":2", "\"version\":99")
+        assertNotEquals(saved, invalid)
+        stateFile.writeText(invalid)
+
+        assertFalse(store.read().enabled)
+        var modified = false
+        assertThrows(SpeechQualityStateReadException::class.java) {
+            store.update { modified = true }
+        }
+        assertFalse(modified)
+        assertThrows(SpeechQualityStateReadException::class.java) { store.readRequired() }
+        assertThrows(SpeechQualityStateReadException::class.java) { store.clearPending() }
+        assertEquals(invalid, stateFile.readText())
+        assertArrayEquals(pcm, audio.readBytes())
+
+        stateFile.writeText(saved)
+        store.update { it.enabled = false }
+        assertEquals(ruleId, store.read().rules.single().id)
+        assertEquals(item.id, store.read().tasks.single().id)
+        assertArrayEquals(pcm, audio.readBytes())
+    }
+
+    @Test fun unreadableStatePreservesRecordingsAndReportsUntilItCanBeReadAgain() {
+        val store = store()
+        val ruleId = store.addUserReading("描写", "びょうしゃ")
+        val item = task()
+        assertTrue(store.enqueue(item, FloatArray(2_500) { .1f }))
+        val audio = store.audioDirectory.resolve(checkNotNull(item.pcm))
+        val pcm = audio.readBytes()
+        val report = store.writeStudyReport()
+        val reportContent = report.readBytes()
+        val stateFile = store.directory.resolve("state.json")
+        val saved = store.directory.resolve("temporarily-unavailable.json")
+        check(stateFile.renameTo(saved))
+        check(stateFile.mkdir())
+        try {
+            assertFalse(store.read().enabled)
+            assertNull(store.claim("waiting"))
+            assertThrows(SpeechQualityStateReadException::class.java) { store.clearAudio() }
+            assertThrows(SpeechQualityStateReadException::class.java) { store.writeStudyReport() }
+            assertTrue(stateFile.isDirectory)
+            assertArrayEquals(pcm, audio.readBytes())
+            assertArrayEquals(reportContent, report.readBytes())
+        } finally {
+            check(stateFile.delete())
+            check(saved.renameTo(stateFile))
+        }
+
+        assertEquals(ruleId, store.read().rules.single().id)
+        assertEquals(item.id, store.claim("recovered")?.id)
+        assertArrayEquals(pcm, audio.readBytes())
+    }
+
+    @Test fun invalidLegacyBackupDoesNotReplaceTheBaseFile() {
+        val store = store()
+        val ruleId = store.addUserReading("描写", "びょうしゃ")
+        val base = store.directory.resolve("state.json")
+        val saved = base.readBytes()
+        val backup = store.directory.resolve("state.json.bak")
+        backup.writeText("{broken")
+
+        assertFalse(store.read().enabled)
+        assertThrows(SpeechQualityStateReadException::class.java) { store.addUserReading("読書", "どくしょ") }
+        assertArrayEquals(saved, base.readBytes())
+        assertEquals("{broken", backup.readText())
+
+        check(backup.delete())
+        assertEquals(ruleId, store.read().rules.single().id)
     }
 
     @Test fun uncertainRecognitionDoesNotRevokeButRepeatedKnownMismatchesDo() {

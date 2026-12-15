@@ -52,14 +52,29 @@ class UrlUtilsTest {
     }
 
     @Test
-    fun `validateUrlFormat rejects blank or incomplete urls`() {
+    fun `missing scheme defaults to HTTPS and incomplete schemes are rejected`() {
         val blankResult = validateUrlFormat("   ")
-        val missingSchemeResult = validateUrlFormat("example.com:11434")
+        val missingSchemeResult = validateUrlFormat("example.com:11434", authenticated = true)
 
         assertFalse(blankResult.isValid)
         assertEquals(PORT_ERROR_MESSAGE, blankResult.errorMessage)
-        assertFalse(missingSchemeResult.isValid)
-        assertEquals(PORT_ERROR_MESSAGE, missingSchemeResult.errorMessage)
+        assertTrue(missingSchemeResult.isValid)
+        assertEquals("https://example.com:11434", missingSchemeResult.normalizedUrl)
+        assertEquals("https://127.0.0.1:11434/", normalizeServerBaseUrl("127.0.0.1:11434"))
+        assertFalse(validateUrlFormat("https:/incomplete").isValid)
+        assertFalse(validateUrlFormat("http://").isValid)
+    }
+
+    @Test
+    fun `authenticated HTTP is limited to explicit loopback URLs`() {
+        for (url in listOf("http://server.local:11434", "http://192.168.1.15:11434", "http://[fd00::2]:11434")) {
+            val result = validateUrlFormat(url, authenticated = true)
+            assertFalse(result.isValid)
+            assertEquals(AUTHENTICATED_HTTPS_REQUIRED, result.errorMessage)
+        }
+        assertTrue(validateUrlFormat("http://127.0.0.1:11434", authenticated = true).isValid)
+        assertTrue(validateUrlFormat("http://[::1]:11434", authenticated = true).isValid)
+        assertTrue(validateUrlFormat("https://server.local:11434", authenticated = true).isValid)
     }
 
     @Test

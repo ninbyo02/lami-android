@@ -134,7 +134,7 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
             }
             SettingsToggleRowItem(
                 headline = "先行読み上げ（試験）",
-                supporting = "Qwen3-TTS GPU版・Supertonic NPU版に対応。途中で間が空く場合があります。",
+                supporting = "対応するQwen3-TTS・Supertonic音声で、返答の生成中から読み上げます。",
                 leadingIcon = null,
                 checked = earlyPlayback,
                 enabled = readAloud && supportsLiveEarlyPlayback(voiceModelId),

@@ -6,9 +6,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -34,11 +32,11 @@ class AudioRecordFrameSourceTest {
             override fun release() = Unit
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
-        assertEquals(1.toShort(), runImmediate { source.read() }!!.copySamples().first())
+        assertEquals(1.toShort(), runBlocking { source.read() }!!.copySamples().first())
         assertTrue(queued.await(5, TimeUnit.SECONDS))
         source.finish()
-        for (id in 2..4) assertEquals(id.toShort(), runImmediate { source.read() }!!.copySamples().first())
-        assertEquals(null, runImmediate { source.read() })
+        for (id in 2..4) assertEquals(id.toShort(), runBlocking { source.read() }!!.copySamples().first())
+        assertEquals(null, runBlocking { source.read() })
         source.close()
     }
 
@@ -46,7 +44,7 @@ class AudioRecordFrameSourceTest {
         val input = RecordingCaptureInput()
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
         source.finish()
-        assertEquals(null, runImmediate { source.read() })
+        assertEquals(null, runBlocking { source.read() })
         assertEquals(0, input.startCount)
         source.close(); assertEquals(1, input.releaseCount)
     }
@@ -68,7 +66,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { false })
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
 
         assertEquals(AudioCaptureFailure.PERMISSION_REVOKED, failure.failure)
@@ -86,7 +84,7 @@ class AudioRecordFrameSourceTest {
         )
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
 
         assertEquals(AudioCaptureFailure.START_FAILED, failure.failure)
@@ -110,7 +108,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
 
         assertEquals(AudioCaptureFailure.START_FAILED, failure.failure)
@@ -135,7 +133,7 @@ class AudioRecordFrameSourceTest {
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
         val outcome = AtomicReference<Result<Pcm16Frame?>?>()
-        val reader = Thread { outcome.set(runCatching { runImmediate { source.read() } }) }
+        val reader = Thread { outcome.set(runCatching { runBlocking { source.read() } }) }
 
         try {
             reader.start()
@@ -171,7 +169,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
         source.close()
 
@@ -197,7 +195,7 @@ class AudioRecordFrameSourceTest {
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
         val outcome = AtomicReference<Result<Pcm16Frame?>?>()
-        val reader = Thread { outcome.set(runCatching { runImmediate { source.read() } }) }
+        val reader = Thread { outcome.set(runCatching { runBlocking { source.read() } }) }
 
         reader.start()
         assertTrue(readStarted.await(5, TimeUnit.SECONDS))
@@ -230,7 +228,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, gate)
         val outcome = AtomicReference<Result<Pcm16Frame?>?>()
         val reader = Thread {
-            outcome.set(runCatching { runImmediate { source.read() } })
+            outcome.set(runCatching { runBlocking { source.read() } })
         }
 
         reader.start()
@@ -255,7 +253,7 @@ class AudioRecordFrameSourceTest {
 
         source.stop()
         val failure = assertThrows(CancellationException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
         source.close()
 
@@ -280,7 +278,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
         source.close()
 
@@ -300,7 +298,7 @@ class AudioRecordFrameSourceTest {
         )
 
         val failure = assertThrows(AudioCaptureException::class.java) {
-            runImmediate { source.read() }
+            runBlocking { source.read() }
         }
 
         assertEquals(AudioCaptureFailure.PERMISSION_REVOKED, failure.failure)
@@ -316,7 +314,7 @@ class AudioRecordFrameSourceTest {
         val input = RecordingCaptureInput(readFrames = ArrayDeque(listOf(first, last)))
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         source.close()
 
         assertTrue(ShortArray(320) { it.toShort() }.contentEquals(frame?.copySamples()))
@@ -338,7 +336,7 @@ class AudioRecordFrameSourceTest {
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-        val failure = assertThrows(AudioCaptureException::class.java) { runImmediate { source.read() } }
+        val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { source.read() } }
         source.close()
 
         assertEquals(AudioCaptureFailure.NOT_INITIALIZED, failure.failure)
@@ -362,7 +360,7 @@ class AudioRecordFrameSourceTest {
             }
             val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-            val failure = assertThrows(AudioCaptureException::class.java) { runImmediate { source.read() } }
+            val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { source.read() } }
             source.close()
 
             assertEquals(AudioCaptureFailure.READ_FAILED, failure.failure)
@@ -379,8 +377,8 @@ class AudioRecordFrameSourceTest {
         val input = RecordingCaptureInput(readFrames = ArrayDeque(listOf(first, second)))
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-        val frame1 = runImmediate { source.read() }
-        val frame2 = runImmediate { source.read() }
+        val frame1 = runBlocking { source.read() }
+        val frame2 = runBlocking { source.read() }
         source.close()
 
         assertTrue(ShortArray(320) { it.toShort() }.contentEquals(frame1?.copySamples()))
@@ -393,8 +391,8 @@ class AudioRecordFrameSourceTest {
         val input = RecordingCaptureInput(readFrames = ArrayDeque(listOf(samples)))
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-        val frame1 = runImmediate { source.read() }
-        val frame2 = runImmediate { source.read() }
+        val frame1 = runBlocking { source.read() }
+        val frame2 = runBlocking { source.read() }
         source.close()
 
         assertTrue(samples.copyOfRange(0, 320).contentEquals(frame1?.copySamples()))
@@ -427,12 +425,12 @@ class AudioRecordFrameSourceTest {
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { granted.get() })
 
-        assertEquals(1, runImmediate { source.read() }?.copySamples()?.first()?.toInt())
+        assertEquals(1, runBlocking { source.read() }?.copySamples()?.first()?.toInt())
         assertTrue(secondReadStarted.await(5, TimeUnit.SECONDS))
         granted.set(false)
         allowSecondRead.countDown()
         assertTrue(source.awaitWorkerTerminationForTest(5_000))
-        val failure = assertThrows(AudioCaptureException::class.java) { runImmediate { source.read() } }
+        val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { source.read() } }
         source.stop()
         source.close()
         source.close()
@@ -467,12 +465,12 @@ class AudioRecordFrameSourceTest {
         }
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
 
-        assertEquals(1, runImmediate { source.read() }?.copySamples()?.first()?.toInt())
+        assertEquals(1, runBlocking { source.read() }?.copySamples()?.first()?.toInt())
         assertTrue(secondReadStarted.await(5, TimeUnit.SECONDS))
         route.set(9)
         allowSecondRead.countDown()
         assertTrue(source.awaitWorkerTerminationForTest(5_000))
-        val failure = assertThrows(AudioCaptureException::class.java) { runImmediate { source.read() } }
+        val failure = assertThrows(AudioCaptureException::class.java) { runBlocking { source.read() } }
         source.close()
 
         assertEquals(AudioCaptureFailure.ROUTE_CHANGED, failure.failure)
@@ -501,7 +499,7 @@ class AudioRecordFrameSourceTest {
             MicrophonePermissionGate { true },
             workerJoinTimeoutMillis = 50,
         )
-        val reader = Thread { runCatching { runImmediate { source.read() } } }
+        val reader = Thread { runCatching { runBlocking { source.read() } } }
         reader.start()
         assertTrue(readStarted.await(5, TimeUnit.SECONDS))
 
@@ -542,7 +540,7 @@ class AudioRecordFrameSourceTest {
         val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
         val failure = AtomicReference<Throwable?>()
         val reader = Thread {
-            try { runImmediate { source.read() } } catch (caught: Throwable) { failure.set(caught) }
+            try { runBlocking { source.read() } } catch (caught: Throwable) { failure.set(caught) }
         }
 
         reader.start()
@@ -565,7 +563,7 @@ class AudioRecordFrameSourceTest {
             permissionGate = MicrophonePermissionGate { true },
         )
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         source.close()
         source.close()
 
@@ -594,7 +592,7 @@ class AudioRecordFrameSourceTest {
         )
         input.emitState(AudioInputState.SILENCED)
 
-        runImmediate { source.read() }
+        runBlocking { source.read() }
         input.emitState(AudioInputState.ACTIVE)
         source.close()
 
@@ -622,7 +620,7 @@ class AudioRecordFrameSourceTest {
         input.routeId = null
         input.emitState(AudioInputState.INACTIVE)
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         input.routeId = 7
         input.emitState(AudioInputState.ACTIVE)
         source.close()
@@ -645,7 +643,7 @@ class AudioRecordFrameSourceTest {
         input.routeId = null
         input.emitState(AudioInputState.SILENCED)
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         input.routeId = 7
         input.emitState(AudioInputState.ACTIVE)
         source.close()
@@ -667,7 +665,7 @@ class AudioRecordFrameSourceTest {
             observer = AudioCaptureObserver { events.add(it) },
         )
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         source.close()
 
         val snapshot = synchronized(events) { events.toList() }
@@ -687,7 +685,7 @@ class AudioRecordFrameSourceTest {
             observer = AudioCaptureObserver { error("observer failure") },
         )
 
-        val frame = runImmediate { source.read() }
+        val frame = runBlocking { source.read() }
         source.close()
 
         assertTrue(samples.contentEquals(frame?.copySamples()))
@@ -746,19 +744,5 @@ class AudioRecordFrameSourceTest {
             operations += "release"
             releaseCount += 1
         }
-    }
-
-    private fun <T> runImmediate(block: suspend () -> T): T {
-        var outcome: Result<T>? = null
-        block.startCoroutine(
-            object : Continuation<T> {
-                override val context = EmptyCoroutineContext
-
-                override fun resumeWith(result: Result<T>) {
-                    outcome = result
-                }
-            },
-        )
-        return checkNotNull(outcome) { "suspend block did not complete synchronously" }.getOrThrow()
     }
 }

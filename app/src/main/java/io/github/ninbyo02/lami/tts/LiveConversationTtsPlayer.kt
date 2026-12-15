@@ -34,7 +34,7 @@ import java.io.FileInputStream
 import java.util.Locale
 import kotlin.coroutines.EmptyCoroutineContext
 
-internal const val LIVE_SEARCH_PROGRESS_CLIP_MS = 2_400
+internal const val LIVE_ANNOUNCEMENT_CLIP_MS = 2_400
 
 @MainThread
 internal class LiveReadingResume(
@@ -70,7 +70,7 @@ internal interface LiveConversationSpeech {
     fun resumeReading(): String? = null
     fun discardReading() = Unit
     suspend fun prepareBackchannel(text: String): FloatArray? = null
-    suspend fun prepareSearchProgress(text: String): FloatArray? = prepareBackchannel(text)
+    suspend fun prepareAnnouncement(text: String): FloatArray? = prepareBackchannel(text)
     suspend fun playBackchannel(samples: FloatArray) = Unit
     fun stop()
     fun shutdown()
@@ -91,8 +91,6 @@ internal class LiveConversationModelTts(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val playback = LiveVoicePlayback()
     override val playbackState = playback.state
-    val usesSupertonicMouthSync: Boolean
-        get() = modelId.isSupertonicLight5Voice() || modelId.startsWith("supertonic3-")
     private data class Reading(val answer: String, val parts: List<String>, val streamed: Boolean)
     private class ReadingAttempt(val progress: LivePcmSentencePauses, var reading: Reading? = null)
     private data class InterruptedReading(val reading: Reading, val completedSentences: Int)
@@ -171,7 +169,7 @@ internal class LiveConversationModelTts(
         engine.speakQueued(text)
     }
     override suspend fun prepareBackchannel(text: String): FloatArray? = engine.prepareBackchannel(text)
-    override suspend fun prepareSearchProgress(text: String): FloatArray? = engine.prepareBackchannel(text, LIVE_SEARCH_PROGRESS_CLIP_MS)
+    override suspend fun prepareAnnouncement(text: String): FloatArray? = engine.prepareBackchannel(text, LIVE_ANNOUNCEMENT_CLIP_MS)
     override suspend fun playBackchannel(samples: FloatArray) =
         playLiveBackchannel(samples, allowDefaultOutput, preferredOutput, playback)
     override fun speak(text: String, trace: LiveConversationTtsTrace?) {
@@ -260,6 +258,8 @@ internal class LiveConversationModelTts(
 
     val usesQwenRealtimePhrases: Boolean get() = modelId == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 
+    val streamsConfirmedSentences: Boolean get() = earlyPlaybackEnabled && modelId == LamiSupertonicGpuBundle.MODEL_ID
+
     val allowsPreparedOpeningClause: Boolean get() = earlyPlaybackEnabled &&
         modelId in setOf(LamiSupertonicNpuBundle.MODEL_ID, LamiSupertonicGpuBundle.MODEL_ID)
 
@@ -269,7 +269,6 @@ internal class LiveConversationModelTts(
         engine.commitLiveOpening(candidate, trace)
 
     fun maxEarlySpeechSentences(genieXNpu: LiveConversationGenieXNpu?): Int = when {
-        modelId == LamiSupertonicGpuBundle.MODEL_ID && earlyPlaybackEnabled -> 2
         usesQwenRealtimePhrases -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         modelId == QWEN_LAMI_GPU_VOICE_MODEL_ID && qwenEarlyPcmEnabled() -> QWEN_STREAMING_EARLY_SENTENCE_LIMIT
         genieXNpu != null && (earlyPlaybackEnabled ||
@@ -326,7 +325,7 @@ internal class LiveConversationTtsPlayer(
     override fun prewarm() = Unit
 
     override suspend fun prepareBackchannel(text: String): FloatArray? = prepareCue(text, 1_200)
-    override suspend fun prepareSearchProgress(text: String): FloatArray? = prepareCue(text, LIVE_SEARCH_PROGRESS_CLIP_MS)
+    override suspend fun prepareAnnouncement(text: String): FloatArray? = prepareCue(text, LIVE_ANNOUNCEMENT_CLIP_MS)
 
     private suspend fun prepareCue(text: String, maxDurationMs: Int): FloatArray? = withContext(Dispatchers.Main.immediate) {
         val model = androidAuditionModels(appContext).firstOrNull { it.unavailableReason == null }

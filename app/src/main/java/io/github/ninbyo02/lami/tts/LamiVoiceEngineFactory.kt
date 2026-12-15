@@ -22,7 +22,7 @@ internal fun String?.supportsNpuStreamingSpeech(): Boolean =
     this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID || usesShortChatPhrases()
 
 internal fun String?.supportsChatModelPrewarm(): Boolean =
-    usesShortChatPhrases() || this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
+    usesShortChatPhrases() || this == SUPERTONIC_SARAH_MODEL_ID || this == QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 
 internal fun String?.supportsChatReplyStream(): Boolean =
     supportsChatModelPrewarm() || this == QWEN_LAMI_VOICE_MODEL_ID || this == QWEN_LAMI_GPU_VOICE_MODEL_ID

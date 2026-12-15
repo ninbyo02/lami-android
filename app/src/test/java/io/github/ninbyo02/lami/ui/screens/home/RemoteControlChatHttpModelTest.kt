@@ -49,8 +49,7 @@ class RemoteControlChatHttpModelTest {
                 assertEquals("一覧を計画", json.getJSONArray("messages").getJSONObject(0).getString("content"))
                 assertFalse(json.getBoolean("stream"))
                 assertEquals(384, json.getInt("max_tokens"))
-                if (provider == RemoteProvider.LEMONADE) assertEquals("Bearer lemonade", request.headers["authorization"])
-                else assertFalse(request.headers.containsKey("authorization"))
+                assertFalse(request.headers.containsKey("authorization"))
             }
         }
     }

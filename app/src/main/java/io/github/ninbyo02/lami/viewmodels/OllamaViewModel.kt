@@ -14,6 +14,9 @@ import io.github.ninbyo02.lami.api.OllamaRequest
 import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.api.OllamaOptions
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
+import io.github.ninbyo02.lami.api.bearerToken
+import io.github.ninbyo02.lami.api.serverHttpClient
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
@@ -60,13 +63,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import okhttp3.Call as OkHttpCall
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import org.json.JSONObject
 import org.json.JSONArray
 import retrofit2.Call
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 data class ModelInfo(
@@ -96,6 +101,11 @@ internal class RemoteInferenceProgress(val chatId: Int?, val progress: LiveInfer
 }
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
+private val modelHttpClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000)
+private val inferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 120_000)
+private val longInferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 300_000)
+private val unloadEventClient = serverHttpClient(connectTimeoutMs = 2_000, readTimeoutMs = 3_000)
+private val jsonMediaType = "application/json".toMediaType()
 
 internal fun fetchAvailableModelsFromServer(
     baseUrl: String,
@@ -105,37 +115,21 @@ internal fun fetchAvailableModelsFromServer(
     if (provider.usesOpenAiCompatibleApi()) {
         return fetchOpenAiCompatibleModelsFromServer(baseUrl, provider, strata)
     }
-    val url = URL("${baseUrl.trimEnd('/')}/api/tags")
-    val connection = url.openConnection() as HttpURLConnection
-    try {
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 5000
-        connection.readTimeout = 10000
-        strata.apiKeyFor(baseUrl)?.let { apiKey ->
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer $apiKey")
+    val normalized = requireNotNull(parseConnectionUrl(baseUrl)) { "接続先のURLを確認してください" }
+    val request = Request.Builder().url("${normalized.toString().trimEnd('/')}/api/tags")
+        .bearerToken(strata.apiKeyFor(baseUrl)).build()
+    return modelHttpClient.newCall(request).execute().use { response ->
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
         }
-        val responseCode = connection.responseCode
-        val responseStream =
-            if (responseCode in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            } ?: throw IOException("Failed to read response stream (HTTP $responseCode)")
-        val response = responseStream.bufferedReader().use { it.readText() }
-        if (responseCode !in 200..299) {
-            throw IOException("Failed to load models (HTTP $responseCode): $response")
+        val models = parseRemoteResponseJson(body).optJSONArray("models")
+            ?: throw RemoteResponseException(RemoteResponseException.Reason.INVALID_JSON)
+        List(models.length()) { index ->
+            val name = models.optJSONObject(index)?.takeIf { it.has("name") }?.optString("name")
+                ?: throw RemoteResponseException(RemoteResponseException.Reason.INVALID_JSON)
+            ModelInfo(name)
         }
-        val jsonArray = JSONObject(response).getJSONArray("models")
-        val availableModels = mutableListOf<ModelInfo>()
-        for (i in 0 until jsonArray.length()) {
-            val jsonObject = jsonArray.getJSONObject(i)
-            val name = jsonObject.getString("name")
-            availableModels.add(ModelInfo(name))
-        }
-        return availableModels
-    } finally {
-        connection.disconnect()
     }
 }
 
@@ -145,27 +139,13 @@ internal fun fetchOpenAiCompatibleModelsFromServer(
     strata: StrataConnectionSettings = StrataConnectionSettings(),
 ): List<ModelInfo> {
     val config = provider.toOpenAiCompatibleConfig(baseUrl, strata)
-    val url = URL("${config.baseUrl}models")
-    val connection = url.openConnection() as HttpURLConnection
-    try {
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 5000
-        connection.readTimeout = 10000
-        if (provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
-        val apiKey = config.defaultApiKey
-        if (!apiKey.isNullOrBlank()) {
-            connection.setRequestProperty("Authorization", "Bearer $apiKey")
+    val request = Request.Builder().url("${config.baseUrl}models").bearerToken(config.defaultApiKey).build()
+    return modelHttpClient.newCall(request).execute().use { response ->
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
         }
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-            ?: throw IOException("Failed to read response stream (HTTP $responseCode)")
-        val response = responseStream.bufferedReader().use { it.readText() }
-        if (responseCode !in 200..299) {
-            throw IOException("Failed to load OpenAI compatible models (HTTP $responseCode): $response")
-        }
-        return parseOpenAiCompatibleModels(response, provider)
-    } finally {
-        connection.disconnect()
+        parseOpenAiCompatibleModels(body, provider)
     }
 }
 
@@ -185,44 +165,23 @@ internal fun notifyLemonadeUnloadEvent(
         Log.w("LemonadeUnload", "Ignored invalid unload event URL")
         return false
     }
-    val connection = runCatching {
-        (URL(validation.normalizedUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 2000
-            readTimeout = 3000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-        }
-    }.getOrElse { error ->
-        Log.w("LemonadeUnload", "Failed to open unload event connection: ${error.message}")
-        return false
-    }
     return try {
-        val requestBody = buildLemonadeUnloadEventJson(modelName)
-        connection.outputStream.use { output ->
-            output.write(requestBody.toByteArray(Charsets.UTF_8))
-        }
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        responseStream?.bufferedReader()?.use { it.readText() }
-        if (responseCode in 200..299) {
-            Log.i("LemonadeUnload", "Sent unload event to bridge for model=${sanitizeLemonadeLogValue(modelName)}")
-            true
-        } else {
-            Log.w("LemonadeUnload", "Unload event bridge returned HTTP $responseCode")
-            false
+        val request = Request.Builder().url(validation.normalizedUrl).header("Accept", "application/json")
+            .post(buildLemonadeUnloadEventJson(modelName).encodeToByteArray().toRequestBody(jsonMediaType))
+            .build()
+        unloadEventClient.newCall(request).execute().use { response ->
+            if (response.isSuccessful) {
+                Log.i("LemonadeUnload", "Sent unload event to bridge")
+            } else {
+                Log.w("LemonadeUnload", "Unload event bridge returned HTTP ${response.code}")
+            }
+            response.isSuccessful
         }
     } catch (error: Exception) {
-        Log.w("LemonadeUnload", "Failed to notify unload event bridge: ${error.message}")
+        Log.w("LemonadeUnload", "Failed to notify unload event bridge: ${error.remoteFailureLogDetails()}")
         false
-    } finally {
-        connection.disconnect()
     }
 }
-
-private fun sanitizeLemonadeLogValue(value: String): String =
-    URLEncoder.encode(value.take(120), Charsets.UTF_8.name())
 
 class OllamaViewModel(
     private val chatRepository: ChatRepository,
@@ -264,7 +223,7 @@ class OllamaViewModel(
     @Volatile
     private var activeRemoteCall: Call<ResponseBody>? = null
     @Volatile
-    private var activeOpenAiCompatibleConnection: HttpURLConnection? = null
+    private var activeOpenAiCompatibleCall: OkHttpCall? = null
     @Volatile
     private var activeRemoteRequestJob: Job? = null
     @Volatile
@@ -489,8 +448,8 @@ class OllamaViewModel(
         chatRepository.insert(message)
     }
 
-    internal suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String) {
-        chatRepository.insertCompletedTurn(chatId, prompt, reply)
+    internal suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
+        chatRepository.insertCompletedTurn(chatId, prompt, reply, imageUri)
     }
 
     suspend fun markAssistantMessageGenerating(messageId: Int): Boolean =
@@ -570,6 +529,7 @@ class OllamaViewModel(
     }
 
     fun sendPrompt(prompt: String, model: String?, attachmentUri: Uri? = null, context: Context? = null, onAttachmentPrepared: ((String?) -> Unit)? = null, chatId: Int? = null) {
+        val expectedBaseUrl = baseUrl.value
         viewModelScope.launch {
             sendPrompt(
                 prompt = prompt,
@@ -577,6 +537,7 @@ class OllamaViewModel(
                 attachmentUris = listOfNotNull(attachmentUri),
                 chatId = chatId,
                 context = context,
+                expectedBaseUrl = expectedBaseUrl,
                 onAttachmentPrepared = onAttachmentPrepared?.let { callback ->
                     { prepared -> callback(prepared?.firstOrNull()) }
                 },
@@ -600,13 +561,13 @@ class OllamaViewModel(
         includeHistory: Boolean = true,
         systemInstructions: String? = null,
         isLiveConversation: Boolean = false,
+        expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
         activeRemoteRequestJob = job
         val requestGeneration = beginRemoteRequestGeneration()
-        val activeBaseUrl = RetrofitClient.currentBaseUrl()
         onPromptSubmitted()
         cancelScheduledLemonadeUnload()
         _uiState.value = UiState.Loading
@@ -615,7 +576,13 @@ class OllamaViewModel(
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
         try {
-            val profile = settingsPreferences.remoteProfileFor(activeBaseUrl)
+            val activeBaseUrl = RetrofitClient.approvedBaseUrl(expectedBaseUrl)
+            val profile = activeBaseUrl?.let { settingsPreferences.remoteProfileFor(it) }
+            if (activeBaseUrl == null || profile == null || RetrofitClient.approvedBaseUrl(activeBaseUrl) == null) {
+                onResponseReceived(SERVER_SELECTION_REQUIRED_MESSAGE.length)
+                updateErrorState(SERVER_SELECTION_REQUIRED_MESSAGE)
+                return
+            }
             val activeRemoteProvider = profile.provider
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
@@ -635,10 +602,18 @@ class OllamaViewModel(
             check(videoAttachmentUri == null || activeRemoteProvider == RemoteProvider.LEMONADE) {
                 "動画は対応するLemonadeサーバーで送信できます。"
             }
-            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null else {
-                val apiKey = profile.connection.apiKeyFor(activeBaseUrl).orEmpty()
-                RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            val apiKey = profile.connection.apiKeyFor(activeBaseUrl).orEmpty()
+            val transport = if (useCodex) {
+                check(codexSettings.isConfigured) { "設定画面でCodexのPC接続先と接続キーを登録してください。" }
+                validateUrlFormat(codexSettings.connection.baseUrl, authenticated = true)
+            } else {
+                validateUrlFormat(activeBaseUrl, authenticated = apiKey.isNotBlank())
             }
+            require(transport.isValid) { transport.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE }
+            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null
+                else RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
+            val modelKey = ModelDetailsKey(modelSource, model.trim())
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
                 val appContext = checkNotNull(context) { "添付ファイルを読み込めませんでした。" }.applicationContext
                 withContext(Dispatchers.IO) {
@@ -676,8 +651,8 @@ class OllamaViewModel(
                 else -> effectivePrompt
             }
             val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
-                resolveEffectiveContextWindowForRequest(model)
-            } else getCachedEffectiveContextWindow(model)
+                resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
+            } else modelDetailsCache[modelKey]?.contextWindow
             val priorMessages = if (includeHistory) {
                 chatId?.let {
                     chatRepository.getRecentModelMessages(
@@ -704,7 +679,7 @@ class OllamaViewModel(
             val encodedVideo = prepared?.base64Video
             val transcribeVideoAudio = activeRemoteProvider == RemoteProvider.LEMONADE &&
                 prepared?.includesExtractedVideoAudio == true && encodedAudio != null &&
-                availableModelsSource == ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider) &&
+                availableModelsSource == modelSource &&
                 _availableModels.value.any { it.name == model && it.transcribesVideoAudioSeparately }
             val preparedAttachmentUris = prepared?.savedUriStrings?.takeIf { it.isNotEmpty() }
             currentCoroutineContext().ensureActive()
@@ -724,8 +699,8 @@ class OllamaViewModel(
             val progress = LiveInferenceProgress(generationStartedAtMs)
             val requestProgress = RemoteInferenceProgress(chatId, progress)
             _remoteInferenceProgress.value = requestProgress
-            val contextWindowFetchState = resolveContextWindowFetchState(model)
-            prefetchEffectiveContextWindow(model)
+            val contextWindowFetchState = resolveContextWindowFetchState(modelKey)
+            prefetchEffectiveContextWindow(modelKey, profile.connection)
             val streamingResult = withContext(Dispatchers.IO) {
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
@@ -849,7 +824,7 @@ class OllamaViewModel(
         } catch (failure: Exception) {
             if (!isRemoteRequestGenerationActive(requestGeneration)) return
             val message = failure.message ?: "サーバーから応答を取得できませんでした。"
-            Log.e("OllamaError", "Remote request failed", failure)
+            Log.e("OllamaError", "Remote request failed: ${failure.remoteFailureLogDetails()}")
             onResponseReceived(message.length)
             _latestInferenceStats.value = null
             updateErrorState(message)
@@ -866,13 +841,13 @@ class OllamaViewModel(
         remoteRequestGeneration += 1
         val job = activeRemoteRequestJob
         val call = activeRemoteCall
-        val connection = activeOpenAiCompatibleConnection
+        val compatibleCall = activeOpenAiCompatibleCall
         activeRemoteCall = null
-        activeOpenAiCompatibleConnection = null
+        activeOpenAiCompatibleCall = null
         activeRemoteRequestJob = null
         job?.cancel()
         call?.cancel()
-        connection?.disconnect()
+        compatibleCall?.cancel()
         _latestInferenceStats.value = null
         _remoteInferenceProgress.value = null
     }
@@ -906,11 +881,11 @@ class OllamaViewModel(
             val response = call.execute()
             ensureRemoteRequestGenerationActive(requestGeneration)
             if (!response.isSuccessful) {
-                val error = response.errorBody()?.string().orEmpty()
-                throw IOException(error.ifEmpty { "Failed to generate response" })
+                response.errorBody()?.close()
+                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code())
             }
 
-            val body = response.body() ?: throw IOException("Empty response")
+            val body = response.body() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
             val activeMarkdownStreamingMode = markdownStreamingMode
             val streamAssembler = when (activeMarkdownStreamingMode) {
                 MarkdownStreamingMode.LAMI_RECOVERY_V1 -> SafeMarkdownStreamAssembler()
@@ -991,7 +966,7 @@ class OllamaViewModel(
                 }
             }
             if (!doneReceived) {
-                throw IOException("Streaming response ended before done=true")
+                throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
             }
             val finalizedTextForPersist = when (activeMarkdownStreamingMode) {
                 // SafeMarkdownStreamAssembler の finalizeResult() は、保存に使ってよい最終本文を返す。
@@ -999,7 +974,7 @@ class OllamaViewModel(
                 MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString().trim()
             }
             if (finalizedTextForPersist.isEmpty()) {
-                throw IOException("Empty response")
+                throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
             }
             if (latestFlushedText != finalizedTextForPersist) {
                 ensureRemoteRequestGenerationActive(requestGeneration)
@@ -1012,6 +987,8 @@ class OllamaViewModel(
                 timeToFirstTokenMs = timeToFirstTokenMs,
                 assistantUpdateCount = assistantUpdateCount,
             )
+        } catch (failure: IOException) {
+            throw failure.toRemoteResponseException()
         } finally {
             if (activeRemoteCall === call) {
                 activeRemoteCall = null
@@ -1073,7 +1050,7 @@ class OllamaViewModel(
 
         while (true) {
             finishReason = withOpenAiCompatibleChatResponse(
-                baseUrl, transportProvider, request, base64Mp4 != null, requestGeneration, config = config,
+                transportProvider, config, request, base64Mp4 != null, requestGeneration,
             ) { responseStream ->
                 var streamFinishReason: String? = null
                 responseStream.bufferedReader().use { reader ->
@@ -1119,7 +1096,7 @@ class OllamaViewModel(
                         }
                     }
                 }
-                streamFinishReason ?: throw IOException("OpenAI compatible streaming response ended before done")
+                streamFinishReason ?: throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
             }
             if (deviceTimeTool == null || finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
@@ -1132,7 +1109,7 @@ class OllamaViewModel(
         progress.complete(SystemClock.elapsedRealtime())
         val finalText = textBuilder.toString().trim()
         if (finalText.isEmpty()) {
-            throw IOException("Empty OpenAI compatible response")
+            throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
         }
         if (latestFlushedText != finalText) {
             ensureRemoteRequestGenerationActive(requestGeneration)
@@ -1140,13 +1117,13 @@ class OllamaViewModel(
             assistantUpdateCount += 1
         }
         if (provider == RemoteProvider.LEMONADE && codexSettings == null && unloadMode.delayMs == 0L) {
-            Log.i("LemonadeUnload", "inline immediate auto-unload after Lemonade stream for model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
+            Log.i("LemonadeUnload", "Inline immediate auto-unload after Lemonade stream")
             runCatching {
                 RemoteModelRelease(provider, baseUrl, connectionSettings).release(responseModel ?: model)
             }.onSuccess { unloaded ->
-                Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded model=${sanitizeLemonadeLogValue(responseModel ?: model)}")
+                Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded")
             }.onFailure { error ->
-                Log.w("LemonadeUnload", "Inline immediate Lemonade unload failed: ${error.message}")
+                Log.w("LemonadeUnload", "Inline immediate Lemonade unload failed: type=${error.javaClass.simpleName}")
             }
         }
         return StreamingResult(
@@ -1184,65 +1161,55 @@ class OllamaViewModel(
     ): String {
         val request = buildLemonadeVideoAudioTranscriptionRequest(model, base64Wav)
         return withOpenAiCompatibleChatResponse(
-            baseUrl, RemoteProvider.LEMONADE, request, hasVideo = false, requestGeneration,
-            fixedLength = true,
-            config = RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
+            RemoteProvider.LEMONADE, RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
+            request, hasVideo = false, requestGeneration,
         ) { stream ->
-            val response = JSONObject(stream.bufferedReader().readText())
+            val response = parseRemoteResponseJson(stream.bufferedReader().readText())
+            if (!response.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
             ensureRemoteRequestGenerationActive(requestGeneration)
             val choice = response.optJSONArray("choices")?.optJSONObject(0)
             val transcript = choice?.optJSONObject("message")?.opt("content") as? String
             transcript?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw IOException("動画の音声の文字起こしを取得できませんでした。")
+                ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_TRANSCRIPT)
         }
     }
 
     private fun <T> withOpenAiCompatibleChatResponse(
-        baseUrl: String,
         provider: RemoteProvider,
+        config: OpenAiCompatibleConfig,
         request: JSONObject,
         hasVideo: Boolean,
         requestGeneration: Long,
-        fixedLength: Boolean = hasVideo,
-        config: OpenAiCompatibleConfig = provider.toOpenAiCompatibleConfig(baseUrl),
         readResponse: (java.io.InputStream) -> T,
     ): T {
         ensureRemoteRequestGenerationActive(requestGeneration)
-        val connection = URL("${config.baseUrl}chat/completions").openConnection() as HttpURLConnection
-        activeOpenAiCompatibleConnection = connection
+        val client = if (provider.usesConnectionApiKey()) longInferenceHttpClient else inferenceHttpClient
+        val call = client.newCall(
+            Request.Builder().url("${config.baseUrl}chat/completions").bearerToken(config.defaultApiKey)
+                .post(request.toString().encodeToByteArray().toRequestBody(jsonMediaType)).build(),
+        )
+        activeOpenAiCompatibleCall = call
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 10_000
-            connection.readTimeout = if (provider.usesConnectionApiKey()) 300_000 else 120_000
-            connection.doOutput = true
-            if (fixedLength || provider.usesConnectionApiKey()) connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Content-Type", "application/json")
-            config.defaultApiKey?.takeIf(String::isNotBlank)?.let {
-                connection.setRequestProperty("Authorization", "Bearer $it")
+            return call.execute().use { response ->
+                ensureRemoteRequestGenerationActive(requestGeneration)
+                if (response.isSuccessful) {
+                    return@use readResponse(response.body?.byteStream() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE))
+                }
+                val error = response.body?.string().orEmpty()
+                if (hasVideo && response.code in 400..499 &&
+                    (error.contains("video input is not supported", ignoreCase = true) ||
+                        error.contains("unsupported content[].type", ignoreCase = true) ||
+                        error.contains("video decoding is not supported", ignoreCase = true))
+                ) {
+                    throw RemoteResponseException(RemoteResponseException.Reason.VIDEO_UNSUPPORTED, response.code)
+                }
+                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
             }
-            val requestBody = request.toString().toByteArray(Charsets.UTF_8)
-            if (fixedLength) connection.setFixedLengthStreamingMode(requestBody.size)
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            connection.outputStream.use { it.write(requestBody) }
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            val responseCode = connection.responseCode
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            if (responseCode in 200..299) return connection.inputStream.use(readResponse)
-            val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (hasVideo && responseCode in 400..499 &&
-                (error.contains("video input is not supported", ignoreCase = true) ||
-                    error.contains("unsupported content[].type", ignoreCase = true) ||
-                    error.contains("video decoding is not supported", ignoreCase = true))
-            ) {
-                throw IOException("現在のモデルまたはサーバーが動画を受け付けませんでした。Lami コントロールで対応状況を確認してください。")
-            }
-            throw IOException(error.ifEmpty { "OpenAI compatible request failed (HTTP $responseCode)" })
+        } catch (failure: IOException) {
+            throw failure.toRemoteResponseException()
         } finally {
-            if (activeOpenAiCompatibleConnection === connection) {
-                activeOpenAiCompatibleConnection = null
-            }
-            connection.disconnect()
+            if (activeOpenAiCompatibleCall === call) activeOpenAiCompatibleCall = null
         }
     }
 
@@ -1287,7 +1254,7 @@ class OllamaViewModel(
                 RemoteModelRelease(RemoteProvider.LEMONADE, baseUrl, connection)
                     .models().firstOrNull { it.id == targetModel }?.lastUsed
             } catch (error: IOException) {
-                Log.w("LemonadeUnload", "Failed to capture model state: ${error.message}")
+                Log.w("LemonadeUnload", "Failed to capture model state: ${error.remoteFailureLogDetails()}")
                 null
             } ?: return@launch
             if (!isRemoteRequestGenerationActive(requestGeneration)) return@launch
@@ -1308,9 +1275,9 @@ class OllamaViewModel(
             if (profile.provider != RemoteProvider.LEMONADE || profile.unloadMode != pending.mode) return
             RemoteModelRelease(profile.provider, pending.baseUrl, profile.connection).release(pending.targetModel, lastUse)
         } catch (error: IOException) {
-            Log.w("LemonadeUnload", "Failed to auto-unload Lemonade model: ${error.message}")
+            Log.w("LemonadeUnload", "Failed to auto-unload Lemonade model: ${error.remoteFailureLogDetails()}")
         } catch (error: IllegalStateException) {
-            Log.i("LemonadeUnload", "Auto-unload skipped: ${error.message}")
+            Log.i("LemonadeUnload", "Auto-unload skipped: ${error.remoteFailureLogDetails()}")
         } finally {
             settingsPreferences.clearPendingLemonadeAutoUnload(pending)
         }
@@ -1365,33 +1332,11 @@ class OllamaViewModel(
                 pendingLine.clear()
             }
             val preRepairText = confirmedText.toString()
-            val preStats = analyzeMarkdownForRepair(preRepairText)
-            Log.d(
-                PY_REPAIR_LOG_TAG,
-                "PY_REPAIR pre: len=${preRepairText.length}, containsFence=${preStats.containsFence}, " +
-                    "containsBareFencePythonPattern=${preStats.bareFencePythonMatchCount > 0}, " +
-                    "containsPythonFenceOpening=${preStats.pythonFenceMatchCount > 0}, " +
-                    "containsPythonImport=${preRepairText.contains("python\nimport")}, " +
-                    "containsPygameMerge=${preRepairText.contains("import pygameimport sys#")}, " +
-                    "containsScreenMerge=${preRepairText.contains("SCREEN_WIDTH =80SCREEN_HEIGHT")}, " +
-                    "preview=${toSingleLinePreview(preRepairText)}",
-            )
             val repairedText = repairPythonCodeBlocks(preRepairText)
-            val postStats = analyzeMarkdownForRepair(repairedText)
-            val changed = repairedText != preRepairText
             Log.d(
                 PY_REPAIR_LOG_TAG,
-                "PY_REPAIR post: len=${repairedText.length}, changed=$changed, " +
-                    "pythonFenceMatchCount=${postStats.pythonFenceMatchCount}, " +
-                    "bareFencePythonMatchCount=${postStats.bareFencePythonMatchCount}, " +
-                    "containsPythonImport=${repairedText.contains("python\nimport")}, " +
-                    "containsPygameMerge=${repairedText.contains("import pygameimport sys#")}, " +
-                    "containsScreenMerge=${repairedText.contains("SCREEN_WIDTH =80SCREEN_HEIGHT")}, " +
-                    "preview=${toSingleLinePreview(repairedText)}",
-            )
-            Log.d(
-                PY_REPAIR_LOG_TAG,
-                "PY_REPAIR final: len=${repairedText.length}, changedFromPreRepair=$changed",
+                "PY_REPAIR final: inputLength=${preRepairText.length}, outputLength=${repairedText.length}, " +
+                    "changed=${repairedText != preRepairText}",
             )
             return repairedText
         }
@@ -1439,12 +1384,6 @@ class OllamaViewModel(
             return rebuilt.toString()
         }
 
-        private data class RepairDetectionStats(
-            val containsFence: Boolean,
-            val pythonFenceMatchCount: Int,
-            val bareFencePythonMatchCount: Int,
-        )
-
         private data class PythonFenceMatch(
             val bodyStartIndex: Int,
             val fromBareFencePattern: Boolean,
@@ -1460,41 +1399,6 @@ class OllamaViewModel(
             if (nextIndex >= lines.size) return null
             if (!isPythonLanguageOnlyLine(lines[nextIndex])) return null
             return PythonFenceMatch(bodyStartIndex = nextIndex + 1, fromBareFencePattern = true)
-        }
-
-        private fun analyzeMarkdownForRepair(markdown: String): RepairDetectionStats {
-            if (!markdown.contains("```")) {
-                return RepairDetectionStats(
-                    containsFence = false,
-                    pythonFenceMatchCount = 0,
-                    bareFencePythonMatchCount = 0,
-                )
-            }
-            val lines = markdown.split('\n')
-            var pythonFenceMatchCount = 0
-            var bareFencePythonMatchCount = 0
-            var index = 0
-            while (index < lines.size) {
-                val match = resolvePythonFenceOpening(lines, index)
-                if (match != null) {
-                    pythonFenceMatchCount += 1
-                    if (match.fromBareFencePattern) {
-                        bareFencePythonMatchCount += 1
-                    }
-                }
-                index += 1
-            }
-            return RepairDetectionStats(
-                containsFence = true,
-                pythonFenceMatchCount = pythonFenceMatchCount,
-                bareFencePythonMatchCount = bareFencePythonMatchCount,
-            )
-        }
-
-        private fun toSingleLinePreview(value: String, maxLength: Int = 320): String {
-            return value
-                .replace("\n", "\\n")
-                .take(maxLength)
         }
 
         private fun isPythonFenceOpeningLine(line: String): Boolean {
@@ -1802,8 +1706,8 @@ class OllamaViewModel(
     }
 
     private fun parseStreamingChunk(line: String): StreamChunk {
-        val json = runCatching { JSONObject(line) }
-            .getOrElse { throw IOException("Failed to parse streaming chunk: $line") }
+        val json = parseRemoteResponseJson(line)
+        if (!json.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
         val responseText = json.optString("response").takeIf { it.isNotEmpty() }
         val messageText = json.optJSONObject("message")
             ?.optString("content")
@@ -1895,7 +1799,7 @@ class OllamaViewModel(
                 throw cancelled
             } catch (e: Exception) {
                 if (!isCurrentModelLoad(generation, source)) return@launch
-                Log.e("OllamaError", "Error loading models: ${e.message}")
+                Log.e("OllamaError", "Error loading models: ${e.remoteFailureLogDetails()}")
                 _availableModels.value = emptyList()
                 val message = e.message ?: "Unknown error"
                 updateErrorState("Failed to load models: $message")
@@ -1978,12 +1882,10 @@ class OllamaViewModel(
         }
     }
 
-    private fun resolveContextWindowFetchState(modelName: String?): ContextWindowFetchState {
-        val normalizedModel = modelName?.trim().orEmpty()
-        if (normalizedModel.isBlank()) {
+    private fun resolveContextWindowFetchState(cacheKey: ModelDetailsKey): ContextWindowFetchState {
+        if (cacheKey.modelName.isBlank()) {
             return ContextWindowFetchState.UNAVAILABLE
         }
-        val cacheKey = buildContextWindowCacheKey(normalizedModel)
         val cachedWindow = modelDetailsCache[cacheKey]?.contextWindow
         if (cachedWindow != null && cachedWindow > 0) {
             return ContextWindowFetchState.AVAILABLE
@@ -1996,21 +1898,19 @@ class OllamaViewModel(
         }
     }
 
-    private fun getCachedEffectiveContextWindow(modelName: String): Int? {
-        return modelDetailsCache[buildContextWindowCacheKey(modelName)]?.contextWindow
-    }
-
-    private suspend fun resolveEffectiveContextWindowForRequest(modelName: String): Int? {
-        val cacheKey = buildContextWindowCacheKey(modelName.trim())
+    private suspend fun resolveEffectiveContextWindowForRequest(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings,
+    ): Int? {
         if (modelDetailsCache.containsKey(cacheKey)) return modelDetailsCache[cacheKey]?.contextWindow
         effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
         val details = withContext(Dispatchers.IO) {
             try {
-                fetchRemoteModelDetails(cacheKey)
+                fetchRemoteModelDetails(cacheKey, connectionSettings)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.d("OllamaViewModel", "Failed to resolve model context before request", error)
+                Log.d("OllamaViewModel", "Failed to resolve model context before request: ${error.remoteFailureLogDetails()}")
                 null
             }
         }
@@ -2022,13 +1922,14 @@ class OllamaViewModel(
         return details?.contextWindow
     }
 
-    private fun prefetchEffectiveContextWindow(modelName: String?) {
-        val normalizedModel = modelName?.trim().orEmpty()
-        if (normalizedModel.isBlank()) {
-            return
-        }
-        val cacheKey = buildContextWindowCacheKey(normalizedModel)
-        if (cacheKey.source.baseUrl.isBlank()) return
+    private fun prefetchEffectiveContextWindow(modelName: String) =
+        prefetchEffectiveContextWindow(buildContextWindowCacheKey(modelName))
+
+    private fun prefetchEffectiveContextWindow(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings? = null,
+    ) {
+        if (cacheKey.modelName.isBlank() || cacheKey.source.baseUrl.isBlank()) return
         if (modelDetailsCache.containsKey(cacheKey)) {
             val details = modelDetailsCache[cacheKey]
             applyOllamaModelCapabilities(cacheKey, details?.capabilities)
@@ -2045,9 +1946,9 @@ class OllamaViewModel(
         effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
         viewModelScope.launch {
             val details = withContext(Dispatchers.IO) {
-                runCatching { fetchRemoteModelDetails(cacheKey) }
+                runCatching { fetchRemoteModelDetails(cacheKey, connectionSettings) }
                     .onFailure { error ->
-                        Log.d("OllamaViewModel", "Failed to resolve effective context window for $normalizedModel: ${error.message}")
+                        Log.d("OllamaViewModel", "Failed to resolve effective context window: type=${error.javaClass.simpleName}")
                     }
                     .getOrNull()
             }
@@ -2100,44 +2001,27 @@ class OllamaViewModel(
         }
     }
 
-    private suspend fun fetchRemoteModelDetails(cacheKey: ModelDetailsKey): RemoteModelDetails? {
+    private suspend fun fetchRemoteModelDetails(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings?,
+    ): RemoteModelDetails? {
         if (!cacheKey.source.provider.supportsOllamaModelDetails()) return null
-        val url = URL("${cacheKey.source.baseUrl}/api/show")
-        val profile = settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider)
-        val apiKey = profile.connection.apiKeyFor(cacheKey.source.baseUrl)
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 5000
-            readTimeout = 10000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            apiKey?.let {
-                instanceFollowRedirects = false
-                setRequestProperty("Authorization", "Bearer $it")
+        val settings = connectionSettings
+            ?: settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider).connection
+        val apiKey = settings.apiKeyFor(cacheKey.source.baseUrl)
+        val requestBody = JSONObject().put("model", cacheKey.modelName).toString().encodeToByteArray()
+        val request = Request.Builder().url("${cacheKey.source.baseUrl}/api/show").bearerToken(apiKey)
+            .post(requestBody.toRequestBody(jsonMediaType)).build()
+        return modelHttpClient.newCall(request).execute().use { response ->
+            val body = response.body?.string() ?: return@use null
+            if (!response.isSuccessful) {
+                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
             }
-        }
-        try {
-            val requestBody = JSONObject().put("model", cacheKey.modelName).toString()
-            connection.outputStream.use { output ->
-                output.write(requestBody.toByteArray(Charsets.UTF_8))
-            }
-            val responseCode = connection.responseCode
-            val responseStream = if (responseCode in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            } ?: return null
-            val response = responseStream.bufferedReader().use { it.readText() }
-            if (responseCode !in 200..299) {
-                throw IOException("Failed to load model details (HTTP $responseCode): $response")
-            }
-            val window = extractEffectiveContextWindowFromShowResponse(response)
+            val window = extractEffectiveContextWindowFromShowResponse(body)
             val capabilities = if (cacheKey.source.provider == RemoteProvider.OLLAMA) {
-                runCatching { parseOllamaModelCapabilities(response) }.getOrNull()
+                runCatching { parseOllamaModelCapabilities(body) }.getOrNull()
             } else null
-            return RemoteModelDetails(window, capabilities)
-        } finally {
-            connection.disconnect()
+            RemoteModelDetails(window, capabilities)
         }
     }
 

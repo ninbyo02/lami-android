@@ -49,7 +49,7 @@ class ChatDatabaseMigration13To14Test {
             ChatDatabase::class.java,
             TEST_DATABASE,
         )
-            .addMigrations(ChatDatabase.MIGRATION_13_14, ChatDatabase.MIGRATION_14_15)
+            .addMigrations(ChatDatabase.MIGRATION_13_14, ChatDatabase.MIGRATION_14_15, ChatDatabase.MIGRATION_15_16)
             .allowMainThreadQueries()
             .build()
 

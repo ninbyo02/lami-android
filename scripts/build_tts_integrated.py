@@ -23,6 +23,7 @@ GENIEX_APK = Path("geniex-engine/build/outputs/apk/debug/geniex-engine-debug.apk
 GENIEX_SDK = Path("geniex-engine/build/verification/geniex-sdk.aar")
 SHERPA_STREAM = Path("app/libs/sherpa-onnx-1.13.6-lami-stream.aar")
 SHERPA_STREAM_INPUTS = (
+    Path("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu6.aar"),
     Path("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar"),
     Path("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream.aar"),
     SHERPA_STREAM,

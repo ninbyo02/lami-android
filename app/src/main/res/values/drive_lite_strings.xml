@@ -31,4 +31,43 @@
     <string name="drive_lite_chat_corrected">Correction · %1$s</string>
     <string name="drive_lite_chat_unavailable">Could not verify · %1$s</string>
     <string name="drive_lite_chat_predicate">%1$s is %2$s</string>
+    <string name="three_phase_y_title">Three-phase Y circuit</string>
+    <string name="three_phase_y_conditions_hint">Check the line-to-line voltage and the series resistance and reactance of each phase in the balanced Y load.</string>
+    <string name="three_phase_y_pick_image">Read a problem image</string>
+    <string name="three_phase_y_reading">Reading the problem image…</string>
+    <string name="three_phase_y_image_needs_input">Fill in the conditions that could not be read.</string>
+    <string name="three_phase_y_line_voltage">Line-to-line voltage (V)</string>
+    <string name="three_phase_y_resistance">Resistance per phase (Ω)</string>
+    <string name="three_phase_y_reactance">Reactance per phase (Ω)</string>
+    <string name="three_phase_y_invalid">Enter a positive voltage, a nonnegative resistance, and a reactance. At least one of resistance and reactance must be nonzero.</string>
+    <string name="three_phase_y_summary">Balanced three-phase Y load. Line-to-line voltage %1$s V, per-phase resistance %2$s Ω, reactance %3$s Ω.</string>
+    <string name="three_phase_y_result_impedance">Impedance magnitude |Z| = √(R² + X²) ≈ %1$s Ω</string>
+    <string name="three_phase_y_result_phase_voltage">Phase voltage Vₚ = Vₗ / √3 ≈ %1$s V</string>
+    <string name="three_phase_y_result_current">Line current I = Vₚ / |Z| ≈ %1$s A</string>
+    <string name="three_phase_y_result_power">Three-phase active power P = 3 × I² × R ≈ %1$s W</string>
+    <string name="three_phase_y_verified">Verified with Ozaki2 (CPU)</string>
+    <string name="three_phase_y_mismatch">Ozaki2 found a discrepancy</string>
+    <string name="three_phase_y_unavailable">Ozaki2 verification unavailable for these values</string>
+    <string name="three_phase_y_check_equations">Verification checks the rounding to two decimal places using 3Vₚ² = Vₗ², |Z|²I² = Vₚ², and P|Z|² = Vₗ²R.</string>
+    <string name="three_phase_y_save">Save to chat</string>
+    <string name="three_phase_y_saving">Saving…</string>
+    <string name="three_phase_y_save_failed">The answer could not be saved. Try again.</string>
+    <string name="three_phase_y_batch_title">Verify three-phase Y cases</string>
+    <string name="three_phase_y_batch_hint">Enter the same series load for all cases. Use one line per case, up to %1$d cases. Enter the line-to-line voltage alone or add phase voltage, line current and active power in that order, separated by spaces or tabs.</string>
+    <string name="three_phase_y_batch_cases">Cases (V, V, A, W)</string>
+    <string name="three_phase_y_batch_invalid_load">Enter a nonnegative resistance and a reactance. At least one must be nonzero.</string>
+    <string name="three_phase_y_batch_empty">Enter at least one case.</string>
+    <string name="three_phase_y_batch_too_large">Enter up to %1$d cases at a time.</string>
+    <string name="three_phase_y_batch_invalid_line">Check line %1$d. Enter a positive voltage alone or all four values. Enter answers rounded to two decimal places.</string>
+    <string name="three_phase_y_batch_try_npu">Use Ozaki2 NPU (experimental)</string>
+    <string name="three_phase_y_batch_running">Verifying…</string>
+    <string name="three_phase_y_batch_edit">Edit cases</string>
+    <string name="three_phase_y_batch_count">%1$d of %2$d verified</string>
+    <string name="three_phase_y_batch_cpu">Ozaki2 CPU · %1$d ms</string>
+    <string name="three_phase_y_batch_npu">Ozaki2 NPU with CPU verification · %1$d ms</string>
+    <string name="three_phase_y_batch_fallback">Ozaki2 CPU after NPU fallback · %1$d ms</string>
+    <string name="three_phase_y_batch_row">Line %1$d · %2$s V · %3$s</string>
+    <string name="three_phase_y_batch_mismatch">Mismatch</string>
+    <string name="three_phase_y_batch_entered">Entered %1$s</string>
+    <string name="three_phase_y_batch_answer">Phase %1$s V · line %2$s A · active power %3$s W</string>
 </resources>

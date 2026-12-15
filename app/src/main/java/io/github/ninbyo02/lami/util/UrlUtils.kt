@@ -1,86 +1,97 @@
 package io.github.ninbyo02.lami.util
 
-import java.net.MalformedURLException
-import java.net.URL
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.text.Normalizer
 import java.util.Locale
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-const val PORT_ERROR_MESSAGE = "URLは http://host:port 形式で入力してください。半角数字でポートを入力してください"
+const val PORT_ERROR_MESSAGE = "URLは https://host:port 形式で入力してください。半角数字でポートを入力してください"
 const val PUBLIC_CLEARTEXT_ERROR_MESSAGE =
     "公開ネットワークへのHTTP接続は許可されません。HTTPSまたはローカルネットワークのアドレスを使用してください"
+internal const val AUTHENTICATED_HTTPS_REQUIRED =
+    "接続キーを使うにはHTTPSが必要です。端末内のループバック接続では明示的にHTTPを指定できます"
 
-fun normalizeUrlInput(input: String): String {
-    return Normalizer.normalize(input.trim(), Normalizer.Form.NFKC)
+fun normalizeUrlInput(input: String): String =
+    Normalizer.normalize(input.trim(), Normalizer.Form.NFKC)
+
+private fun withDefaultScheme(input: String): String {
+    if (input.isBlank() || "://" in input ||
+        input.startsWith("http:", ignoreCase = true) || input.startsWith("https:", ignoreCase = true)
+    ) return input
+    return "https://$input"
+}
+
+internal fun parseServerUrl(rawUrl: String): HttpUrl? {
+    val input = withDefaultScheme(normalizeUrlInput(rawUrl))
+    if ('\\' in input || !input.contains("://")) return null
+    val url = input.toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
+        return null
+    }
+    return url
+}
+
+internal fun normalizeServerBaseUrl(rawUrl: String, authenticated: Boolean = false): String? {
+    val url = parseServerUrl(rawUrl) ?: return null
+    if (serverUrlPolicyError(url, authenticated) != null) return null
+    return url.toString().trimEnd('/') + "/"
 }
 
 data class UrlValidationResult(
     val normalizedUrl: String,
     val isValid: Boolean,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
 )
 
-fun validateUrlFormat(urlString: String): UrlValidationResult {
-    val normalized = normalizeUrlInput(urlString)
-    if (normalized.isBlank()) {
-        return UrlValidationResult(normalized, false, PORT_ERROR_MESSAGE)
-    }
+fun validateUrlFormat(urlString: String, authenticated: Boolean = false): UrlValidationResult {
+    val normalized = withDefaultScheme(normalizeUrlInput(urlString))
+    val url = parseServerUrl(normalized)
+    val error = if (url == null) PORT_ERROR_MESSAGE else serverUrlPolicyError(url, authenticated)
+    return UrlValidationResult(normalized, error == null, error)
+}
 
-    return try {
-        val url = URL(normalized)
-        if (url.port == 0 || url.port > 65_535) {
-            return UrlValidationResult(normalized, false, PORT_ERROR_MESSAGE)
-        }
-        val protocol = url.protocol.lowercase(Locale.ROOT)
-        if (protocol !in setOf("http", "https") || url.host.isBlank()) {
-            return UrlValidationResult(normalized, false, PORT_ERROR_MESSAGE)
-        }
-        if (protocol == "http" && !isLocalOrPrivateHost(url.host)) {
-            return UrlValidationResult(normalized, false, PUBLIC_CLEARTEXT_ERROR_MESSAGE)
-        }
-        UrlValidationResult(normalized, true)
-    } catch (e: MalformedURLException) {
-        UrlValidationResult(normalized, false, PORT_ERROR_MESSAGE)
-    } catch (e: IllegalArgumentException) {
-        UrlValidationResult(normalized, false, PORT_ERROR_MESSAGE)
+internal fun serverUrlPolicyError(url: HttpUrl, authenticated: Boolean): String? = when {
+    url.username.isNotEmpty() || url.password.isNotEmpty() -> PORT_ERROR_MESSAGE
+    isSshServerHost(url.host) -> if (url.isHttps) PORT_ERROR_MESSAGE else null
+    url.isHttps -> null
+    authenticated && !isLoopbackServerHost(url.host) -> AUTHENTICATED_HTTPS_REQUIRED
+    !isLocalOrPrivateHost(url.host) -> PUBLIC_CLEARTEXT_ERROR_MESSAGE
+    else -> null
+}
+
+internal fun isLoopbackServerHost(host: String): Boolean =
+    host.equals("localhost", ignoreCase = true) || numericServerAddress(host)?.isLoopbackAddress == true
+
+internal fun isLocalOrPrivateHost(rawHost: String): Boolean {
+    val host = rawHost.trim().removeSurrounding("[", "]").trimEnd('.').lowercase(Locale.ROOT)
+    if (host.isBlank()) return false
+    numericServerAddress(host)?.let { return isLocalServerAddress(it) }
+    return host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".lan") ||
+        host.endsWith(".home.arpa") || (!host.contains('.') && !host.contains(':'))
+}
+
+internal fun isLocalServerAddress(address: InetAddress): Boolean {
+    if (address.isLoopbackAddress || address.isLinkLocalAddress) return true
+    val bytes = address.address
+    return if (address is Inet4Address) {
+        address.isSiteLocalAddress || (bytes[0].toInt() == 100 && (bytes[1].toInt() and 0xff) in 64..127)
+    } else {
+        (bytes[0].toInt() and 0xfe) == 0xfc
     }
 }
 
-internal fun isLocalOrPrivateHost(rawHost: String): Boolean {
-    val host = rawHost
-        .trim()
-        .removePrefix("[")
-        .removeSuffix("]")
-        .trimEnd('.')
-        .lowercase(Locale.ROOT)
-    if (host.isBlank()) return false
-
-    if (
-        host == "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".local") ||
-        host.endsWith(".lan") ||
-        host.endsWith(".home.arpa") ||
-        (!host.contains('.') && !host.contains(':'))
-    ) {
-        return true
+private fun numericServerAddress(host: String): InetAddress? {
+    // The IPv6 branch handles address literals only. Hostnames are resolved by the HTTP client.
+    if (':' in host) return runCatching { InetAddress.getByName(host) }.getOrNull()
+    val parts = host.split('.')
+    if (parts.size != 4) return null
+    val bytes = ByteArray(4)
+    for ((index, part) in parts.withIndex()) {
+        val value = part.toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+        bytes[index] = value.toByte()
     }
-
-    val ipv4 = host.split('.').mapNotNull { it.toIntOrNull() }
-    if (ipv4.size == 4 && ipv4.all { it in 0..255 }) {
-        val first = ipv4[0]
-        val second = ipv4[1]
-        return first == 10 ||
-            first == 127 ||
-            (first == 169 && second == 254) ||
-            (first == 172 && second in 16..31) ||
-            (first == 192 && second == 168) ||
-            (first == 100 && second in 64..127)
-    }
-
-    val ipv6 = host.substringBefore('%')
-    if (!ipv6.contains(':')) return false
-    return ipv6 == "::1" ||
-        ipv6.startsWith("fc") ||
-        ipv6.startsWith("fd") ||
-        Regex("^fe[89ab]", RegexOption.IGNORE_CASE).containsMatchIn(ipv6)
+    return InetAddress.getByAddress(bytes)
 }

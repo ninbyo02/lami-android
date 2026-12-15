@@ -51,12 +51,9 @@ interface BaseUrlDao {
     suspend fun replaceBaseUrls(baseUrls: List<BaseUrl>) {
         clear()
         val insertedIds = insertAll(baseUrls.map { it.copy(isActive = false) })
-        val activeIndex = baseUrls.indexOfFirst { it.isActive }
-        val activeId = when {
-            activeIndex in insertedIds.indices -> insertedIds[activeIndex].toInt()
-            insertedIds.isNotEmpty() -> insertedIds.first().toInt()
-            else -> null
+        val activeIndex = baseUrls.indices.singleOrNull { baseUrls[it].isActive }
+        if (activeIndex != null) {
+            activateById(insertedIds[activeIndex].toInt())
         }
-        activeId?.let { activateById(it) }
     }
 }

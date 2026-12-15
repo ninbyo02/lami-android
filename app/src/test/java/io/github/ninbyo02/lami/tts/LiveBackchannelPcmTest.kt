@@ -24,9 +24,11 @@ class LiveBackchannelPcmTest {
         assertNotNull(liveBackchannelPcm(FloatArray(12_000) { 0.1f }))
     }
 
-    @Test fun aShortProgressSentenceCanUseALongerWholeClip() {
-        assertEquals(48_000, liveBackchannelPcm(FloatArray(48_000) { 0.1f }, LIVE_SEARCH_PROGRESS_CLIP_MS)?.size)
-        assertNull(liveBackchannelPcm(FloatArray(58_000) { 0.1f }, LIVE_SEARCH_PROGRESS_CLIP_MS))
+    @Test fun anAnnouncementCanUseALongerWholeClip() {
+        val samples = FloatArray(48_000) { 0.1f }
+        assertNull(liveBackchannelPcm(samples))
+        assertEquals(samples.size, liveBackchannelPcm(samples, LIVE_ANNOUNCEMENT_CLIP_MS)?.size)
+        assertNull(liveBackchannelPcm(FloatArray(58_000) { 0.1f }, LIVE_ANNOUNCEMENT_CLIP_MS))
     }
 
     @Test fun silentAndInvalidSynthesisCannotBeCached() {

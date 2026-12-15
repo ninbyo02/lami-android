@@ -1079,6 +1079,31 @@ private fun buildGpuPrefillProbeClarityDiagnostics(
     )
 }
 
+// Route diagnostics are also written to the reflection trace. Keep counts and classifications
+// in the trace and leave conversation text in the chat history.
+private val localRouteConversationTextFields = setOf(
+    "gpu_generate_actual_prompt",
+    "gpu_callback_last_text_head",
+    "gpu_callback_exception_message",
+    "gpu_callback_exception_chain",
+    "gpu_generate_exception_message_raw",
+    "gpu_generate_exception_message_sanitized",
+    "gpu_output_raw_callback_text_head",
+    "gpu_output_raw_callback_text_tail",
+    "gpu_output_promoted_text_head",
+    "gpu_output_promoted_text_tail",
+    "gpu_output_final_assistant_text_head",
+    "gpu_output_final_assistant_text_tail",
+    "gpu_output_actual_ui_appended_text_head",
+    "gpu_output_actual_ui_appended_text_tail",
+    "gpu_output_last_chunks_summary",
+    "callback_first_30_chunks",
+    "callback_last_30_chunks",
+    "cpu_callback_first_30_chunks",
+    "cpu_callback_last_30_chunks",
+    "probe_result_text_head",
+)
+
 internal fun buildLocalRouteDiagnosticTrace(
     stage: String,
     context: LocalRouteDiagnosticContext,
@@ -1375,7 +1400,8 @@ internal fun buildLocalRouteDiagnosticTrace(
             buildCpuRouteDiagnosticLines(flags.cpuRouteDiagnostics) +
             buildNpuStandardRoutePhase1DiagnosticLines(npuStandardRouteDevGateDiagnostics) +
             buildGpuPrefillProbeDiagnosticLines(flags.gpuPrefillProbeDiagnostics)
-        ).joinToString(" ")
+        ).filterNot { it.substringBefore('=') in localRouteConversationTextFields }
+        .joinToString(" ")
 }
 
 private fun buildGpuExecutionDiagnosticLines(

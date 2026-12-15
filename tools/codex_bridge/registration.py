@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import http.client
+from ipaddress import ip_address, ip_network
 import json
 from pathlib import Path
 import shutil
@@ -16,6 +17,11 @@ from vendor.qrcodegen import QrCode
 
 
 REGISTRATION_VERSION = 1
+
+LOCAL_HTTP_RANGES = tuple(map(ip_network, (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+    "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
+)))
 
 
 DEFAULT_APIS = {
@@ -47,6 +53,8 @@ def lan_address():
 def read_backend_json(base_url, path, api_key):
     url = urlsplit(base_url)
     if url.scheme not in ("http", "https") or url.username or url.password or url.query or url.fragment:
+        return None
+    if api_key and url.scheme == "http" and not is_loopback_host(url.hostname):
         return None
     client = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     headers = {"Authorization": "Bearer " + api_key} if api_key else {}
@@ -155,6 +163,69 @@ def write_private_file(path: Path, data: bytes):
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def registration_bridge_url(raw_url):
+    """Check the public-facing HTTPS URL for a bridge behind a TLS proxy."""
+    url = raw_url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("--bridge-url must be an HTTPS URL ending in /v1") from None
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or
+            parsed.password is not None or parsed.query or parsed.fragment or parsed.path != "/v1" or port == 0):
+        raise ValueError("--bridge-url must be an HTTPS URL ending in /v1")
+    return url
+
+
+def is_loopback_host(host):
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_local_http_host(host):
+    host = host.rstrip(".")
+    try:
+        address = ip_address(host)
+        return any(address in network for network in LOCAL_HTTP_RANGES)
+    except ValueError:
+        return host.endswith((".local", ".lan", ".localhost", ".home.arpa")) or ("." not in host and ":" not in host)
+
+
+def registration_services(bridge_url, detected, sources):
+    """Select Android-facing URLs on the advertised bridge host."""
+    bridge_host = urlsplit(bridge_url).hostname
+    if not bridge_host:
+        return []
+    services = []
+    seen = set()
+    for service in detected:
+        provider = "openai_compatible" if service.provider == "yasakani" else service.provider
+        aliases = sources.get(provider, {}).get("client_base_urls", [])
+        for candidate in [service.url, *aliases]:
+            url = candidate.rstrip("/")
+            try:
+                parsed = urlsplit(url)
+                port = parsed.port
+            except ValueError:
+                continue
+            if (parsed.hostname != bridge_host or url == bridge_url or url in seen or port == 0 or
+                    parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
+                continue
+            if parsed.scheme != "https":
+                if parsed.scheme != "http" or not _is_local_http_host(bridge_host):
+                    continue
+                if service.api_key and not is_loopback_host(bridge_host):
+                    continue
+            services.append(DetectedService(service.provider, url, service.api_key, service.lan_reachable))
+            seen.add(url)
+            break
+    return services
 
 
 def registration_payload(name, bridge_url, token, services):

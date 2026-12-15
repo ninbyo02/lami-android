@@ -29,6 +29,7 @@ import io.github.ninbyo02.lami.tts.SpeechQualityEvidencePolicy
 import io.github.ninbyo02.lami.tts.SpeechQualityReview
 import io.github.ninbyo02.lami.tts.SpeechQualityJobs
 import io.github.ninbyo02.lami.tts.SpeechQualityRuntime
+import io.github.ninbyo02.lami.tts.SpeechQualityStateReadException
 import io.github.ninbyo02.lami.tts.SpeechQualityPreviewController
 import io.github.ninbyo02.lami.tts.SpeechQualityPreviewState
 import io.github.ninbyo02.lami.tts.SpeechQualityRule
@@ -51,6 +52,16 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+
+    fun changeStore(action: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                action()
+            } catch (_: SpeechQualityStateReadException) {
+                runtime.refresh()
+            }
+        }
+    }
     val previewState by preview.state.collectAsState()
     val supported = appliedModelId.isSupertonicLight5Voice()
     val rules = state.rules.filter { it.active && it.fingerprint == state.fingerprint }
@@ -63,8 +74,8 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().testTag("speech-quality")) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("端末内の音声改善", style = MaterialTheme.typography.titleMedium)
-            Switch(checked = state.enabled, onCheckedChange = { value ->
-                scope.launch(Dispatchers.IO) {
+            Switch(checked = state.enabled, enabled = !state.readFailed, onCheckedChange = { value ->
+                changeStore {
                     runtime.store.update { it.enabled = value }
                     if (!value) SpeechQualityJobs.stop(context)
                     runtime.refresh(); runtime.wake.trySend(Unit)
@@ -106,18 +117,18 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
         if (study.pairUncertain > 0) Text("認識が不確かな区間や、補正前の処理にNPUを使い得る区間は、現在は比較を保留します。",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { scope.launch(Dispatchers.IO) {
+            Button(onClick = { changeStore {
                 SpeechQualityJobs.manual(context); runtime.refresh()
             } }, enabled = state.enabled && supported && canInspect && !running && state.fingerprint.isNotBlank(),
                 modifier = Modifier.testTag("speech-quality-run")) { Text(if (running) "検査中…" else "今すぐ検査") }
-            TextButton(onClick = { scope.launch(Dispatchers.IO) {
+            TextButton(onClick = { changeStore {
                 SpeechQualityJobs.stop(context); runtime.store.clearAudio(); runtime.refresh()
-            } }, modifier = Modifier.testTag("speech-quality-clear")) { Text("検査音声を削除") }
+            } }, enabled = !state.readFailed, modifier = Modifier.testTag("speech-quality-clear")) { Text("検査音声を削除") }
         }
-        TextButton(onClick = { scope.launch(Dispatchers.IO) {
+        TextButton(onClick = { changeStore {
             SpeechQualityJobs.stop(context); runtime.store.clearPending(); runtime.refresh()
-        } }, modifier = Modifier.testTag("speech-quality-clear-pending")) { Text("検査待ちの文章と音声を削除") }
-        if (running || state.userAuditRequested) TextButton(onClick = { scope.launch(Dispatchers.IO) {
+        } }, enabled = !state.readFailed, modifier = Modifier.testTag("speech-quality-clear-pending")) { Text("検査待ちの文章と音声を削除") }
+        if (running || state.userAuditRequested) TextButton(onClick = { changeStore {
             SpeechQualityJobs.stop(context); runtime.refresh()
         } }, modifier = Modifier.testTag("speech-quality-stop")) { Text("検査を停止") }
         SpeechQualityEvidenceSection(reviews,
@@ -138,13 +149,13 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
                     saving = false
                 }
             },
-            onPostpone = { id -> scope.launch(Dispatchers.IO) { runtime.store.postponeReview(id); runtime.refresh() } },
+            onPostpone = { id -> changeStore { runtime.store.postponeReview(id); runtime.refresh() } },
             onListen = { id -> state.evidence.firstOrNull { it.id == id }?.let { preview.playRecorded(it.task, runtime.store) } })
         val regeneratedEvidence = state.evidence.count { it.rechecks > 0 && it.assessmentKind == "regenerated" }
         if (regeneratedEvidence > 0) Text("再判定のうち $regeneratedEvidence 区間は原音声がないため再合成で点検しました。過去の発音の判定とは区別します。", style = MaterialTheme.typography.bodySmall)
         SpeechQualityUserChecksSection(state.userChecks, rules.count { it.origin == "user" },
             canRecheck = state.enabled && supported && canInspect && !running && state.fingerprint.isNotBlank(),
-            onRecheck = { scope.launch(Dispatchers.IO) {
+            onRecheck = { changeStore {
                 SpeechQualityJobs.manual(context, forceUserReadings = true); runtime.refresh()
             } })
         SpeechQualityReadingEditor(
@@ -191,7 +202,7 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
                 }
             },
             onStop = preview::stop,
-            onUndo = { id -> scope.launch(Dispatchers.IO) {
+            onUndo = { id -> changeStore {
                 runtime.store.revoke(id); SpeechQualityRuntime.updated(context); runtime.refresh()
             } },
         )

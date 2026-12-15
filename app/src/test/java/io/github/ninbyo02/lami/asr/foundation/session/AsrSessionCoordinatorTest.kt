@@ -5,7 +5,10 @@ import io.github.ninbyo02.lami.asr.foundation.asr.AsrEvent
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrResult
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrSession
 import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
+import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureInput
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioFrameSource
+import io.github.ninbyo02.lami.asr.foundation.audio.AudioRecordFrameSource
+import io.github.ninbyo02.lami.asr.foundation.audio.MicrophonePermissionGate
 import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import io.github.ninbyo02.lami.asr.foundation.testing.fixtureVerifiedModel
 import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptOrigin
@@ -21,6 +24,14 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1380,6 +1391,81 @@ class AsrSessionCoordinatorTest {
         assertEquals(1, session.cancelCount)
         assertEquals(1, session.closeCount)
         assertEquals(1, engine.closeCount)
+    }
+
+    @Test
+    fun `cancelling a stalled frame wait releases the microphone and recognizer`() = runBlocking {
+        val readStarted = CompletableDeferred<Unit>()
+        val unblockRead = CountDownLatch(1)
+        val input = object : AudioCaptureInput {
+            override val isInitialized = true
+            var stopCount = 0
+            var releaseCount = 0
+
+            override fun routedDeviceId() = 1
+            override fun start() = Unit
+
+            override fun read(target: ShortArray, offset: Int, length: Int): Int {
+                readStarted.complete(Unit)
+                check(unblockRead.await(5, TimeUnit.SECONDS)) { "capture was not stopped" }
+                return -1
+            }
+
+            override fun stop() {
+                stopCount++
+                unblockRead.countDown()
+            }
+
+            override fun release() {
+                releaseCount++
+            }
+        }
+        val source = AudioRecordFrameSource(input, MicrophonePermissionGate { true })
+        val operations = mutableListOf<String>()
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
+        AsrSessionCoordinator(RecordingEngine(session, operations)).use { coordinator ->
+            coordinator.prepare(fixtureModel())
+            coordinator.start(source)
+            val capture = launch(Dispatchers.Default) { coordinator.consumeNextFrame() }
+            try {
+                withTimeout(2_000) {
+                    readStarted.await()
+                    capture.cancelAndJoin()
+                }
+                assertEquals(1, input.stopCount)
+                assertEquals(1, input.releaseCount)
+                assertEquals(1, session.cancelCount)
+                assertEquals(1, session.closeCount)
+                assertEquals(AsrUiState(phase = AsrPhase.READY), coordinator.state)
+            } finally {
+                unblockRead.countDown()
+                capture.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun `parent cancellation between frames discards the capture before another read`() = runBlocking {
+        val operations = mutableListOf<String>()
+        val source = RecordingSource(ArrayDeque(listOf(Pcm16Frame(16_000, ShortArray(320)))), operations)
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
+        AsrSessionCoordinator(RecordingEngine(session, operations)).use { coordinator ->
+            coordinator.prepare(fixtureModel())
+            coordinator.start(source)
+            val capture = launch {
+                assertTrue(coordinator.consumeNextFrame())
+                currentCoroutineContext().cancel()
+                coordinator.consumeNextFrame()
+            }
+            withTimeout(2_000) { capture.join() }
+            assertEquals(1, operations.count { it == "source.read" })
+            assertEquals(1, source.stopCount)
+            assertEquals(1, source.closeCount)
+            assertEquals(1, session.cancelCount)
+            assertEquals(1, session.closeCount)
+            assertEquals(0, session.finishCount)
+            assertEquals(AsrUiState(phase = AsrPhase.READY), coordinator.state)
+        }
     }
 
     @Test

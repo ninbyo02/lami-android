@@ -64,9 +64,13 @@ internal object SpeechQualityRuntime {
             scope.launch {
                 for (ignored in wake) {
                     runCatching {
-                        val live = !supported || !state.value.enabled || active.get() > 0 || activities.get() > 0
-                        // Cancel native work before any optional bookkeeping.
-                        if (live) SpeechQualityJobs.stop(context, cancelUserAudit = !supported || !state.value.enabled)
+                        val qualityState = state.value
+                        val live = !supported || !qualityState.enabled || active.get() > 0 || activities.get() > 0
+                        // An unreadable store pauses the checker without clearing a saved audit request.
+                        if (live) SpeechQualityJobs.stop(
+                            context,
+                            cancelUserAudit = !qualityState.readFailed && (!supported || !qualityState.enabled),
+                        )
                         store.directory.mkdirs()
                         val data = "${Process.myPid()}\n${SystemClock.elapsedRealtime()}\n${activities.get()}\n${active.get()}"
                         val file = android.util.AtomicFile(store.directory.resolve("foreground"))
@@ -82,7 +86,7 @@ internal object SpeechQualityRuntime {
             scope.launch {
                 SettingsPreferences(context).ttsVoiceModelIdFlow.collect { selected ->
                     supported = selected.isSupertonicLight5Voice()
-                    store.update { it.supportedVoice = supported }
+                    store.updateIfReadable { it.supportedVoice = supported }
                     refresh(); wake.trySend(Unit)
                 }
             }
@@ -92,13 +96,21 @@ internal object SpeechQualityRuntime {
         fun refresh() = synchronized(refreshLock) {
             runCatching {
                 val fingerprint = SpeechQualityFingerprint.load(context, store.directory)
-                val updated = if (fingerprint != null) store.adoptFingerprint(fingerprint) else store.read()
+                val updated = if (fingerprint != null) store.adoptFingerprint(fingerprint) else store.readRequired()
                 val prepared = SpeechQualitySnapshot(updated.fingerprint, updated.rules)
                 nextReplySnapshot = prepared
                 state.value = if (recordingFailures.get() == 0) updated else updated.copy(
                     lastError = "この起動中に保存できなかった検査記録があります（${recordingFailures.get()}回）。")
                 if (active.get() == 0) currentSnapshot = prepared
-            }.onFailure { state.value = state.value.copy(lastError = "音声モデルの準備を待っています。") }
+            }.onFailure { failure ->
+                if (failure is SpeechQualityStateReadException) {
+                    nextReplySnapshot = SpeechQualitySnapshot.EMPTY
+                    if (active.get() == 0) currentSnapshot = SpeechQualitySnapshot.EMPTY
+                    state.value = failure.disabledState()
+                } else {
+                    state.value = state.value.copy(lastError = "音声モデルの準備を待っています。")
+                }
+            }
         }
 
         // Closeable keeps this app-owned lease off D8's AutoCloseable dispatcher.
@@ -235,7 +247,7 @@ internal object SpeechQualityFingerprint {
     fun load(context: Context, storage: File): String? {
         val signature = signature(context, storage, legacy = false) ?: return null
         val store = SpeechQualityStore(storage)
-        val previous = store.read()
+        val previous = store.readRequired()
         val legacy = if (previous.generationSignature.isBlank() && previous.fingerprint.isNotBlank() &&
             io.github.ninbyo02.lami.BuildConfig.SPEECH_QUALITY_FRONTEND_SHA == COMPATIBLE_GENERATION)
             signature(context, storage, legacy = true) else null

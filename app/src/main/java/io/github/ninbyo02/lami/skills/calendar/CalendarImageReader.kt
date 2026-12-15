@@ -4,24 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.Text
-import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import io.github.ninbyo02.lami.skills.BundledAgentSkills
 import io.github.ninbyo02.lami.util.ChatAttachmentImagePreparer
+import io.github.ninbyo02.lami.util.readJapaneseImageText
+import io.github.ninbyo02.lami.util.recognizeJapaneseTextOwned
 import java.time.Clock
 import java.io.File
 import java.util.UUID
 import java.text.Normalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal data class CalendarPreparedInput(val draft: CalendarAppointmentDraft, val source: String, val imageUris: List<String> = emptyList(), val facilityPreviewUri: String? = null)
 
@@ -60,9 +55,7 @@ internal class CalendarImageReader(context: Context) {
             source, files.map { Uri.fromFile(it).toString() }, preview)
     }
 
-    suspend fun read(uri: Uri): String = withContext(Dispatchers.IO) {
-        recognizeOwned(ChatAttachmentImagePreparer.decodeScaled(app, uri, 2400)).text
-    }
+    suspend fun read(uri: Uri): String = readJapaneseImageText(app, uri)
 
     /** Receipt lettering must not pass through the chat model's lossy JPEG thumbnail. */
     private suspend fun prepareOcrSources(images: List<Uri>): List<File> = withContext(Dispatchers.IO) {
@@ -90,7 +83,7 @@ internal class CalendarImageReader(context: Context) {
         val original = ChatAttachmentImagePreparer.decodeScaled(app, uri, 2400)
         try {
             // Each task owns its bitmap, including after coroutine cancellation.
-            val full = recognizeOwned(requireNotNull(original.copy(Bitmap.Config.ARGB_8888, false)))
+            val full = recognizeJapaneseTextOwned(requireNotNull(original.copy(Bitmap.Config.ARGB_8888, false)))
             var preview: String? = null
             try {
                 val line = full.textBlocks.asSequence().flatMap { it.lines.asSequence() }
@@ -120,30 +113,10 @@ internal class CalendarImageReader(context: Context) {
                         (crop.height * scale).toInt().coerceAtLeast(1), true)
                     zoom = if (scaled === crop) requireNotNull(crop.copy(Bitmap.Config.ARGB_8888, false)) else scaled
                 } finally { if (crop !== original) crop.recycle() }
-                CalendarOcrPage(full.text, recognizeOwned(zoom).text, preview)
+                CalendarOcrPage(full.text, recognizeJapaneseTextOwned(zoom).text, preview)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { CalendarOcrPage(full.text, "", preview, "医療機関名の拡大読み取りができませんでした。元画像と照合してください。") }
         } finally { original.recycle() }
     }
 
-    private suspend fun recognizeOwned(bitmap: Bitmap): Text {
-        val recognizer = try { TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()) }
-        catch (failure: Exception) { bitmap.recycle(); throw failure }
-        return suspendCancellableCoroutine { continuation ->
-                // Cleanup belongs to the ML Kit task, which can outlive coroutine cancellation.
-                try {
-                    recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                        .addOnCompleteListener { task ->
-                            bitmap.recycle(); recognizer.close()
-                            if (continuation.isActive) {
-                                if (task.isSuccessful) continuation.resume(task.result)
-                                else continuation.resumeWithException(task.exception ?: IllegalStateException("Japanese OCR failed"))
-                            }
-                        }
-                } catch (failure: Exception) {
-                    bitmap.recycle(); recognizer.close()
-                    if (continuation.isActive) continuation.resumeWithException(failure)
-                }
-        }
-    }
 }

@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 internal enum class PrivacyAsrPhase {
     PREPARING,
@@ -159,11 +160,13 @@ internal class PrivacyLocalAsrController(
         try {
             if (finishRequested.get()) return@withContext readyState("音声入力を停止しました。")
             conversationAudio.start()
-            val source = createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES)
-            singleCapture = source
-            if (finishRequested.get()) source.finish()
-            recognize(source, wakeCandidate)
+            createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES).use { source ->
+                singleCapture = source
+                if (finishRequested.get()) source.finish()
+                recognize(source, wakeCandidate)
+            }
         } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
             io.github.ninbyo02.lami.util.DebugTraceFile.append(appContext,
                 "[LAMI_ASR] capture_cancelled type=${cancelled.javaClass.simpleName} endpoint=$lastEndpointTerminal")
             val noSpeech = (lastEndpointTerminal as? VadEndpointTerminal.Discard)?.reason == DiscardReason.NO_SPEECH
@@ -184,6 +187,15 @@ internal class PrivacyLocalAsrController(
                 conversationAudio.start()
                 recognize(openMeetingSegmentSource())
             } catch (_: CancellationException) {
+                val context = currentCoroutineContext()
+                if (!context.isActive) {
+                    try {
+                        closeMeetingCapture()
+                    } finally {
+                        conversationAudio.stop()
+                    }
+                    context.ensureActive()
+                }
                 readyState("認識をキャンセルしました。")
             } catch (failure: Throwable) {
                 closeMeetingCapture()
@@ -266,7 +278,7 @@ internal class PrivacyLocalAsrController(
             }),
         )
         while (coordinator.consumeNextFrame()) {
-            currentCoroutineContext().ensureActive()
+            // Frame consumption observes cancellation while the coordinator owns the resources.
         }
         currentCoroutineContext().ensureActive()
         val result = coordinator.state

@@ -2,17 +2,24 @@ package io.github.ninbyo02.lami.db.dao
 
 import androidx.room.Dao
 import androidx.room.Delete
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
 import io.github.ninbyo02.lami.db.entity.Chat
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertChat(chat: Chat): Long
+    @Upsert
+    suspend fun upsertChat(chat: Chat): Long
+
+    @Transaction
+    suspend fun insertChat(chat: Chat): Long {
+        // Replacing a parent row would delete its messages through the foreign key.
+        val inserted = upsertChat(chat)
+        return if (inserted == -1L) chat.chatId.toLong() else inserted
+    }
 
     @Query("SELECT * FROM user_table")
     fun getAllChats(): Flow<List<Chat>>
@@ -60,6 +67,19 @@ interface ChatDao {
     )
     suspend fun deleteEmptyTempPlaceholderChats(expectedSource: String): Int
 
+    @Query("""
+        INSERT INTO pending_chat_attachment_deletion (attachmentUriString, attachmentUriStringsJson)
+        SELECT attachmentUriString, attachmentUriStringsJson FROM chat_table
+        WHERE chatId = :chatId AND (attachmentUriString IS NOT NULL OR attachmentUriStringsJson IS NOT NULL)
+    """)
+    suspend fun enqueueChatAttachments(chatId: Int)
+
     @Delete
-    suspend fun deleteChat(chat: Chat)
+    suspend fun deleteChatRow(chat: Chat)
+
+    @Transaction
+    suspend fun deleteChat(chat: Chat) {
+        enqueueChatAttachments(chat.chatId)
+        deleteChatRow(chat)
+    }
 }

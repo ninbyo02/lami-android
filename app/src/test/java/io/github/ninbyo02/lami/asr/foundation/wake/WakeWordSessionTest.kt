@@ -1,10 +1,12 @@
 package io.github.ninbyo02.lami.asr.foundation.wake
 
+import io.github.ninbyo02.lami.asr.foundation.audio.BoundedPcmFrameChannel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +46,18 @@ class WakeWordSessionTest {
             }
         })
         assertTrue(released)
+    }
+
+    @Test(timeout = 5_000)
+    fun timeoutReleasesCaptureWaitingForItsFirstFrame() = runTest {
+        val frames = BoundedPcmFrameChannel()
+        assertFalse(WakeWordSession(WakeWordMatcher("ラミ"), timeoutMillis = 50).awaitDetection {
+            frames.use {
+                it.take()
+                error("no microphone frame was offered")
+            }
+        })
+        assertEquals(null, frames.take())
     }
 
     @Test

@@ -22,12 +22,21 @@ class LiveSpeechRecoveryTest {
         recovery.recovered()
         assertEquals(300L, recovery.nextDelay(failure))
     }
+
+    @Test fun requestThrottlingUsesACooldownWithinTheRetryBudget() {
+        val recovery = LiveSpeechRecovery()
+        val throttled = ChatLiveSpeechRecognizer.errorResult(SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) as ChatLiveSpeechResult.Failed
+        assertEquals(3_000L, recovery.nextDelay(throttled))
+        assertEquals(3_000L, recovery.nextDelay(throttled))
+        assertNull(recovery.nextDelay(throttled))
+    }
+
     @Test fun onlyKnownServiceAndAudioErrorsAreTransient() {
         for (error in listOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT,
             SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_AUDIO)) {
             assertTrue((ChatLiveSpeechRecognizer.errorResult(error) as ChatLiveSpeechResult.Failed).retryable)
         }
-        for (error in listOf(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS, 123456)) {
+        for (error in listOf(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, 123456)) {
             assertFalse((ChatLiveSpeechRecognizer.errorResult(error) as ChatLiveSpeechResult.Failed).retryable)
         }
         assertEquals(ChatLiveSpeechResult.Unavailable, ChatLiveSpeechRecognizer.errorResult(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))

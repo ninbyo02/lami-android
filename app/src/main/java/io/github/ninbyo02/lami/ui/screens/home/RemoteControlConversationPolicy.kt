@@ -489,13 +489,13 @@ internal class RemoteControlConversationPolicy(
             return noSendReply("専用リモコンの入・切タイマーで、運転・停止までの時間を設定できます。")
         }
         if (SCHEDULE_WORDS.any { it in phrase }) return null
-        if (MULTI_OPERATION_WORDS.any { it in phrase }) {
-            return if (linked && AC_UNPARSED_REQUEST.matches(body)) noSendReply("設定をまとめる場合は、モード・温度・風量を1つずつ指定してください。") else null
-        }
         val request = parseNaturalAcCommand(body, minimumTemperatureC = if (linked) 16.0 else 17.0,
             defaultTemperatureStepHalfDegrees = if (linked) 2 else 1)
             ?: if (legacyStop || legacyMode != null) NaturalAcCommand(mode = legacyMode) else null
         if (request == null) {
+            if (MULTI_OPERATION_WORDS.any { it in phrase }) {
+                return if (linked && AC_UNPARSED_REQUEST.matches(body)) noSendReply("設定をまとめる場合は、モード・温度・風量を1つずつ指定してください。") else null
+            }
             val typedFanRequest = AC_FAN_REQUEST.matches(body) && candidates.any {
                 it.supportsAcState
             }

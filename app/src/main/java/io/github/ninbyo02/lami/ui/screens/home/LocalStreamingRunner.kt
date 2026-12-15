@@ -945,7 +945,6 @@ internal fun buildGpuPrefillProbeDiagnosticsText(state: GpuPrefillProbeState): S
         "probe_reflection_target_exception_root_cause_class=${exceptionExpansion.reflectionTargetExceptionRootCauseClass}",
         "probe_reflection_target_exception_root_cause_message=${escapeGpuPrefillProbeValue(exceptionExpansion.reflectionTargetExceptionRootCauseMessage)}",
         "probe_result_text_length=${resultText.length}",
-        "probe_result_text_head=${escapeGpuPrefillProbeValue(resultText.take(80).ifBlank { "none" })}",
         "probe_stale_callback_ignored=${state.staleCallbackIgnored.get()}",
         "probe_cleanup_started=${state.cleanupStarted.get()}",
         "probe_cleanup_finished=${state.cleanupFinished.get()}",
@@ -3617,7 +3616,7 @@ internal suspend fun runWithHeldEngine(
                     .ifBlank { null }
                 safeAppendTrace(
                     appendTrace,
-                    "UPSTREAM held-run flow-error-immediate chatId=$chatId stage=${generateExceptionDiagnostic.failureStage} class=${throwable.javaClass.simpleName} message=${throwable.message}",
+                    "UPSTREAM held-run flow-error-immediate chatId=$chatId stage=${generateExceptionDiagnostic.failureStage} class=${throwable.javaClass.simpleName}",
                 )
                 ""
             }
@@ -3766,7 +3765,7 @@ internal suspend fun runWithHeldEngine(
                     .ifBlank { null }
                 safeAppendTrace(
                     appendTrace,
-                    "UPSTREAM held-run blocking-error-immediate chatId=$chatId stage=${generateExceptionDiagnostic.failureStage} class=${throwable.javaClass.simpleName} message=${throwable.message}",
+                    "UPSTREAM held-run blocking-error-immediate chatId=$chatId stage=${generateExceptionDiagnostic.failureStage} class=${throwable.javaClass.simpleName}",
                 )
                 ""
             }
@@ -3871,7 +3870,7 @@ internal suspend fun runWithHeldEngine(
         }
         safeAppendTrace(
             appendTrace,
-            "UPSTREAM held-run error chatId=$chatId class=${throwable.javaClass.simpleName} message=${throwable.message}",
+            "UPSTREAM held-run error chatId=$chatId class=${throwable.javaClass.simpleName}",
         )
         null
     }
@@ -3884,7 +3883,7 @@ internal suspend fun runWithHeldEngine(
         recordMemorySnapshot(MEMORY_STAGE_GENERATION_FAILED)
         recordMemorySnapshot(MEMORY_STAGE_AFTER_RUNNER_DISPOSE)
         failureDiagnosticsText?.let { text ->
-            safeAppendTrace(appendTrace, "UPSTREAM held-run failure-diagnostics\n$text")
+            safeAppendTrace(appendTrace, "UPSTREAM held-run failure-diagnostics chars=${text.length}")
             runCatching { onFailureDiagnostics?.invoke(text) }
         }
         return null
@@ -4425,7 +4424,7 @@ private fun readTokenizerRecountSnapshotFromConversation(
         if (throwable is java.util.concurrent.CancellationException) throw throwable
         safeAppendTrace(
             appendTrace,
-            "UPSTREAM tokenizer-recount failed ${throwable.javaClass.simpleName}:${throwable.message}",
+            "UPSTREAM tokenizer-recount failed ${throwable.javaClass.simpleName}",
         )
     }.getOrNull()
 }
@@ -4758,7 +4757,7 @@ private fun tryReadTokenizerRecountViaReflection(
             sourceTraceSummary = sourceTraceSummary?.toMeasuredTokenSummary(),
         )
     } catch (throwable: Throwable) {
-        val status = "reflection-failed ${throwable.javaClass.simpleName}:${throwable.message}"
+        val status = "reflection-failed ${throwable.javaClass.simpleName}"
         safeAppendTrace(
             appendTrace,
             "UPSTREAM tokenizer-recount $status",
@@ -5026,7 +5025,7 @@ private fun tryReadMediaPipeTokenizerProbeViaReflection(
                 buildMediaPipeThrowableSummaryLines(throwable).forEach { appendLine(it) }
                 appendLine("MediaPipe session create: failed")
                 appendLine("MediaPipe sizeInTokens: not-found")
-                append("MediaPipe failure: ${throwable.javaClass.simpleName}:${throwable.message}")
+                append("MediaPipe failure: ${throwable.javaClass.simpleName}")
             }.trimEnd(),
         )
     }.also { result ->
@@ -5656,7 +5655,7 @@ private fun tryInvokeEngineCreateSessionWithSessionConfig(
             onFailure = { throwable ->
                 safeAppendTrace(
                     appendTrace,
-                    "UPSTREAM tokenizer-recount $invokePath invoke-failed ${throwable.javaClass.name}:${throwable.message}",
+                    "UPSTREAM tokenizer-recount $invokePath invoke-failed ${throwable.javaClass.name}",
                 )
                 EngineCreateSessionInvokeResult(
                     failureSummary = buildEngineCreateSessionFailureSummary(
@@ -5956,7 +5955,7 @@ private fun tryInvokeEngineCreateSessionDefaultBridge(
             onFailure = { throwable ->
                 safeAppendTrace(
                     appendTrace,
-                    "UPSTREAM tokenizer-recount $invokePath invoke-failed ${throwable.javaClass.name}:${throwable.message}",
+                    "UPSTREAM tokenizer-recount $invokePath invoke-failed ${throwable.javaClass.name}",
                 )
                 EngineCreateSessionInvokeResult(
                     failureSummary = buildEngineCreateSessionFailureSummary(
@@ -6334,7 +6333,7 @@ private fun tryCloseTokenizerSession(
     }.onFailure { throwable ->
         safeAppendTrace(
             appendTrace,
-            "UPSTREAM tokenizer-recount close-failed ${throwable.javaClass.simpleName}:${throwable.message}",
+            "UPSTREAM tokenizer-recount close-failed ${throwable.javaClass.simpleName}",
         )
     }
 }
@@ -6412,7 +6411,7 @@ private fun readMeasuredTokenSnapshotFromConversation(
     }.onFailure { throwable ->
         safeAppendTrace(
             appendTrace,
-            "UPSTREAM $path benchmarkInfo failed ${throwable.javaClass.simpleName}:${throwable.message}",
+            "UPSTREAM $path benchmarkInfo failed ${throwable.javaClass.simpleName}",
         )
     }.getOrNull()
 }
@@ -6514,12 +6513,12 @@ internal suspend fun tryRunOfficialLiteRtFlowStreaming(
                     selectedModelName = modelPath,
                     selectedFallbackPath = "gpu",
                 )
-                safeAppendTrace(appendTrace, "UPSTREAM official-flow failure-diagnostics\n$diagnostics")
+                safeAppendTrace(appendTrace, "UPSTREAM official-flow failure-diagnostics chars=${diagnostics.length}")
                 runCatching { onFailureDiagnostics?.invoke(diagnostics) }
             }
             safeAppendTrace(
                 appendTrace = appendTrace,
-                message = "UPSTREAM official-flow fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}:${throwable.message}",
+                message = "UPSTREAM official-flow fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}",
             )
         }.getOrNull()
         if (result != null) {
@@ -6597,12 +6596,12 @@ internal fun tryRunOfficialLiteRtBlockingConversation(
                     selectedModelName = modelPath,
                     selectedFallbackPath = "gpu",
                 )
-                safeAppendTrace(appendTrace, "UPSTREAM official-blocking failure-diagnostics\n$diagnostics")
+                safeAppendTrace(appendTrace, "UPSTREAM official-blocking failure-diagnostics chars=${diagnostics.length}")
                 runCatching { onFailureDiagnostics?.invoke(diagnostics) }
             }
             safeAppendTrace(
                 appendTrace = appendTrace,
-                message = "UPSTREAM official-blocking fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}:${throwable.message}",
+                message = "UPSTREAM official-blocking fallback reason=$reasonCode namespace=${spec.namespace}, error=${throwable.javaClass.simpleName}",
             )
         }.getOrNull()
         if (!response?.response.isNullOrBlank()) {
@@ -6698,7 +6697,7 @@ internal fun createReusableLocalInferenceEngineWithDiagnostic(
         )
         val failureDiagnosticsText = listOf(routeDiagnosticsText, localFailureDiagnosticsText)
             .joinToString("\n")
-        safeAppendTrace(safeTrace, "UPSTREAM held-create failure-diagnostics\n$failureDiagnosticsText")
+        safeAppendTrace(safeTrace, "UPSTREAM held-create failure-diagnostics chars=${failureDiagnosticsText.length}")
         return ReusableLocalEngineCreateDiagnostic(
             engine = null,
             stage = stage,
@@ -6720,15 +6719,9 @@ internal fun createReusableLocalInferenceEngineWithDiagnostic(
             initializeMethod.invoke(officialEngine)
             true
         }.onFailure { throwable ->
-            val exceptionExpansion = buildLocalFailureExceptionExpansion(
-                throwable = throwable,
-                parsed = emptyMap(),
-                failureExceptionClass = throwable.javaClass.name,
-                failureExceptionMessage = throwable.message ?: "unavailable",
-            )
             safeAppendTrace(
                 safeTrace,
-                "UPSTREAM held-create engine-initialize-fail class=${throwable.javaClass.simpleName} message=${throwable.message} causeChain=${exceptionExpansion.exceptionChain}",
+                "UPSTREAM held-create engine-initialize-fail class=${throwable.javaClass.simpleName}",
             )
         }.getOrDefault(false)
         if (initializeSucceeded) {
@@ -6786,7 +6779,7 @@ internal fun createReusableLocalInferenceEngineWithDiagnostic(
         selectedModelName = engineKey.modelPath,
         selectedFallbackPath = "gpu",
     )
-    safeAppendTrace(safeTrace, "UPSTREAM held-create failure-diagnostics\n$failureDiagnosticsText")
+    safeAppendTrace(safeTrace, "UPSTREAM held-create failure-diagnostics chars=${failureDiagnosticsText.length}")
     return ReusableLocalEngineCreateDiagnostic(
         engine = null,
         stage = stage,
@@ -6967,7 +6960,7 @@ private suspend fun <T> runWithConversation(
             runCatching { activeConversation.cancelProcess() }
                 .onSuccess { safeAppendTrace(appendTrace, "UPSTREAM held-conversation cancelProcess success") }
                 .onFailure { failure ->
-                    safeAppendTrace(appendTrace, "UPSTREAM held-conversation cancelProcess failed ${failure.javaClass.simpleName}:${failure.message}")
+                    safeAppendTrace(appendTrace, "UPSTREAM held-conversation cancelProcess failed ${failure.javaClass.simpleName}")
                 }
         }
         throw cancelled
@@ -7769,7 +7762,7 @@ private suspend fun runOfficialLiteRtLmDirect(
                         .onFailure { throwable ->
                             safeAppendTrace(
                                 appendTrace,
-                                "UPSTREAM official-direct cancelProcess failed ${throwable.javaClass.simpleName}:${throwable.message}",
+                                "UPSTREAM official-direct cancelProcess failed ${throwable.javaClass.simpleName}",
                             )
                         }
                 }
@@ -7852,7 +7845,7 @@ private suspend fun runOfficialLiteRtLmDirect(
         }
         safeAppendTrace(
             appendTrace,
-            "UPSTREAM official-direct failed ${throwable.javaClass.simpleName}:${throwable.message}",
+            "UPSTREAM official-direct failed ${throwable.javaClass.simpleName}",
         )
         mediaPipeProbeContext?.let { context ->
             val diagnostics = buildLocalInferenceFailureDiagnosticsText(
@@ -7862,7 +7855,7 @@ private suspend fun runOfficialLiteRtLmDirect(
                 selectedModelName = modelPath,
                 selectedFallbackPath = "gpu",
             )
-            safeAppendTrace(appendTrace, "UPSTREAM official-direct failure-diagnostics\n$diagnostics")
+            safeAppendTrace(appendTrace, "UPSTREAM official-direct failure-diagnostics chars=${diagnostics.length}")
             runCatching { onFailureDiagnostics?.invoke(diagnostics) }
         }
         null
@@ -8071,7 +8064,7 @@ private fun runOfficialLiteRtLmBlocking(
                 onFailureDiagnostics = onFailureDiagnostics,
             )
         }
-        safeAppendTrace(appendTrace, "UPSTREAM official-direct failed ${throwable.javaClass.simpleName}:${throwable.message}")
+        safeAppendTrace(appendTrace, "UPSTREAM official-direct failed ${throwable.javaClass.simpleName}")
         mediaPipeProbeContext?.let { context ->
             val diagnostics = buildLocalInferenceFailureDiagnosticsText(
                 context = context,
@@ -8080,7 +8073,7 @@ private fun runOfficialLiteRtLmBlocking(
                 selectedModelName = modelPath,
                 selectedFallbackPath = "gpu",
             )
-            safeAppendTrace(appendTrace, "UPSTREAM official-direct failure-diagnostics\n$diagnostics")
+            safeAppendTrace(appendTrace, "UPSTREAM official-direct failure-diagnostics chars=${diagnostics.length}")
             runCatching { onFailureDiagnostics?.invoke(diagnostics) }
         }
         LocalOfficialDirectBlockingResult(response = null)
@@ -8163,8 +8156,8 @@ private fun createOfficialLiteRtLmEngineInstance(
                 onPreferredBackendApplied = {},
             )
         }
-        safeAppendTrace(appendTrace, "UPSTREAM official-helper engine-create fail class=${throwable.javaClass.simpleName} message=${throwable.message}")
-        safeAppendTrace(appendTrace, "UPSTREAM official-engine create failed ${throwable.javaClass.simpleName}:${throwable.message}")
+        safeAppendTrace(appendTrace, "UPSTREAM official-helper engine-create fail class=${throwable.javaClass.simpleName}")
+        safeAppendTrace(appendTrace, "UPSTREAM official-engine create failed ${throwable.javaClass.simpleName}")
         throw throwable
     }
 }
@@ -8601,7 +8594,7 @@ private fun createOfficialLiteRtLmConversation(
         safeAppendTrace(appendTrace, "UPSTREAM official-conversation created class=${conversation?.javaClass?.name ?: "null"}")
         conversation
     }.getOrElse { throwable ->
-        safeAppendTrace(appendTrace, "UPSTREAM official-conversation create failed ${throwable.javaClass.simpleName}:${throwable.message}")
+        safeAppendTrace(appendTrace, "UPSTREAM official-conversation create failed ${throwable.javaClass.simpleName}")
         null
     }
 }
@@ -8776,8 +8769,8 @@ private fun logLocalStreamingWhitespace(
     normalized: String? = null,
 ) {
     if (!BuildConfig.DEBUG) return
-    val rawSummary = summarizeWhitespaceForDebug(raw)
-    val normalizedSummary = summarizeWhitespaceForDebug(normalized)
+    val rawSummary = summarizeWhitespaceForDiagnostics(raw)
+    val normalizedSummary = summarizeWhitespaceForDiagnostics(normalized)
     if (normalized == null) {
         Log.d(LOCAL_STREAMING_WHITESPACE_LOG_TAG, "$stage raw=$rawSummary")
     } else {
@@ -8788,20 +8781,12 @@ private fun logLocalStreamingWhitespace(
     }
 }
 
-private fun summarizeWhitespaceForDebug(text: String?): String {
-    if (text == null) return "null"
-    val spaces = text.count { it == ' ' }
-    val newlines = text.count { it == '\n' }
-    val tabs = text.count { it == '\t' }
-    val carriageReturns = text.count { it == '\r' }
-    val visualized = text
-        .replace(" ", "␠")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    val head = visualized.take(60)
-    val tail = if (visualized.length > 60) visualized.takeLast(60) else visualized
-    return "len=${text.length},spaces=$spaces,newlines=$newlines,tabs=$tabs,cr=$carriageReturns,head=\"$head\",tail=\"$tail\""
+internal fun summarizeWhitespaceForDiagnostics(text: String?): String {
+    val spaces = text?.count { it == ' ' } ?: 0
+    val newlines = text?.count { it == '\n' } ?: 0
+    val tabs = text?.count { it == '\t' } ?: 0
+    val carriageReturns = text?.count { it == '\r' } ?: 0
+    return "len=${text?.length},spaces=$spaces,newlines=$newlines,tabs=$tabs,cr=$carriageReturns"
 }
 
 private fun extractMessageContentsForTrace(message: Any?): String? {
@@ -10074,22 +10059,8 @@ private fun buildRunnerWhitespaceTraceBlock(
     }
 }
 
-internal fun summarizeWhitespaceForUi(text: String?): String {
-    if (text == null) return "len=null\nspaces=0\nnewlines=0\ntabs=0\ntext=\"null\""
-    val spaces = text.count { it == ' ' }
-    val newlines = text.count { it == '\n' }
-    val tabs = text.count { it == '\t' }
-    val visualized = text
-        .replace(" ", "␠")
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    val limited = if (visualized.length > 1200) {
-        visualized.take(1200) + "…(truncated)"
-    } else {
-        visualized
-    }
-    return "len=${text.length}\nspaces=$spaces\nnewlines=$newlines\ntabs=$tabs\ntext=\"$limited\""
-}
+internal fun summarizeWhitespaceForUi(text: String?): String =
+    summarizeWhitespaceForDiagnostics(text).replace(',', '\n')
 
 private fun buildWhitespaceDeltaForDebug(raw: String?, normalized: String?): String {
     if (raw == null || normalized == null) return "n/a"

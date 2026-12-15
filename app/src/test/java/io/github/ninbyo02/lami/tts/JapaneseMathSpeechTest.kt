@@ -51,6 +51,77 @@ class JapaneseMathSpeechTest {
     }
 
     @Test
+    fun readsRhoAndScriptEllInTexAndUnicode() {
+        val expected = "アール イコール ロー かける エー分のエル"
+        for (tex in listOf(
+            """R=\rho\frac{\ell}{A}""",
+            """R=ρ\frac{ℓ}{A}""",
+            """R=\varrho\frac{\ell}{A}""",
+            """R=ϱ\frac{ℓ}{A}""",
+        )) {
+            assertEquals(tex, expected, readLatexForJapaneseSpeech("\\($tex\\)"))
+        }
+    }
+
+    @Test
+    fun readsGreekVariantsAndProportionalityInTexAndUnicode() {
+        val expected = "ガンマはエプシロンの下付き0 たす ファイ たす ニューに比例する"
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(\Gamma\propto\varepsilon_0+\varphi+\nu\)"""))
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(Γ∝ε₀+φ+ν\)"""))
+    }
+
+    @Test
+    fun readsPlainProportionalityAndReasoningInJapaneseWordOrder() {
+        val text = "∵ 抵抗率が一定です。\n∴ R ∝ ℓ"
+        val expected = "なぜならば、抵抗率が一定です。\nしたがって、アールはエルに比例する"
+        assertEquals(expected, readLatexForJapaneseSpeech(text))
+        assertEquals(expected, SpeechTextBuilder.build(text))
+        assertEquals("アールはエルに比例する", SpeechTextBuilder.build("`R ∝ ℓ`"))
+        assertEquals("アールはエルに比例する", SpeechTextBuilder.build("R ∝ ℓ"))
+        assertEquals("アールはエルに比例する.", SpeechTextBuilder.build("R ∝ ℓ."))
+        assertEquals("エフはアールの2乗に比例する", SpeechTextBuilder.build("F∝r²"))
+    }
+
+    @Test
+    fun readsReasoningMarkersAndKeepsProportionalityWithinItsClause() {
+        val expected = "なぜならば、アール イコール エル。したがって、アールはエルに比例する"
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(\because R=\ell\;\therefore R\propto\ell\)"""))
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(∵ R=ℓ ∴ R∝ℓ\)"""))
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(∵、R=ℓ ∴、R∝ℓ\)"""))
+        assertEquals("なぜならば", readLatexForJapaneseSpeech("""\(\because\)"""))
+        assertEquals("したがって", readLatexForJapaneseSpeech("∴"))
+        assertEquals("なぜならば、一定です。", readLatexForJapaneseSpeech("∵： 一定です。"))
+        assertEquals(
+            "アールはエルに比例する。したがって、エルはアールに比例する",
+            readLatexForJapaneseSpeech("""\(R\propto\ell\therefore\ell\propto R\)"""),
+        )
+    }
+
+    @Test
+    fun preservesTheScopeOfCompoundOperands() {
+        for (expression in listOf("A + R ∝ ℓ", "R ∝ ℓ / A")) {
+            assertEquals(expression, readLatexForJapaneseSpeech(expression))
+        }
+        assertEquals("アールはエル わる エーに比例する", readLatexForJapaneseSpeech("""\(R\propto\ell/A\)"""))
+    }
+
+    @Test
+    fun readsGreekFunctionArgumentsLikeLatinFunctionArguments() {
+        val expected = "ロー かっこ ティー かっことじ イコール ローの下付き0"
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(\rho(t)=\rho_0\)"""))
+        assertEquals(expected, readLatexForJapaneseSpeech("""\(ρ(t)=ρ₀\)"""))
+    }
+
+    @Test
+    fun keepsCompoundDenominatorsTogetherAndHandlesUnknownCommands() {
+        assertEquals(
+            "かっこ ロー かける エル かっことじ分の1",
+            readLatexForJapaneseSpeech("""\(\frac{1}{\rho\ell}\)"""),
+        )
+        assertEquals("数式は画面をご確認ください", readLatexForJapaneseSpeech("""\(\unsupported{\rho}\)"""))
+    }
+
+    @Test
     fun keepsEnglishProseAndCurrencyAndWaitsForOpenDisplayMath() {
         val english = "The answer is \\(x^2\\)."
         assertEquals(english, readLatexForJapaneseSpeech(english))

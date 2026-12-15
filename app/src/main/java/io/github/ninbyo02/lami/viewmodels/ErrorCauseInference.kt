@@ -18,6 +18,8 @@ internal fun inferErrorCause(errorMessage: String?): ErrorCause? {
         "unknownhost",
         "connectexception",
         "socket",
+        "タイムアウト",
+        "サーバーに接続できませんでした",
     )
     return if (heavyKeywords.any { normalizedMessage.contains(it) }) {
         ErrorCause.HEAVY

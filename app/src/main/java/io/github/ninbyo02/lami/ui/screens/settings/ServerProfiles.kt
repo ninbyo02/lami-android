@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.ui.screens.settings
 
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.api.ssh.SshTunnels
+import io.github.ninbyo02.lami.api.ssh.isSshServerHost
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.dao.ServerConnection
 import io.github.ninbyo02.lami.db.entity.BaseUrl
@@ -9,7 +11,7 @@ import io.github.ninbyo02.lami.db.entity.SelectedModel
 import io.github.ninbyo02.lami.db.entity.ServerHost
 import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
-import io.github.ninbyo02.lami.util.isLocalOrPrivateHost
+import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import io.github.ninbyo02.lami.viewmodels.RemoteModelRelease
@@ -17,6 +19,8 @@ import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl
 import java.util.UUID
@@ -68,10 +72,8 @@ internal fun normalizeServerAddress(input: String): String =
     HttpUrl.Builder().scheme("http")
         .host(input.trim().removeSurrounding("[", "]")).build().host
 
-internal fun defaultServerScheme(address: String): String = if (isLocalOrPrivateHost(address)) "http" else "https"
-
 internal fun defaultCodexBridgeUrl(address: String): String = serverServiceUrl(
-    address, defaultServerScheme(address), requireNotNull(RemoteProvider.CODEX.defaultPort).toString(),
+    address, "https", requireNotNull(RemoteProvider.CODEX.defaultPort).toString(),
     RemoteProvider.CODEX.defaultApiPath,
 )
 
@@ -95,7 +97,8 @@ internal class ServerProfiles(private val db: AppDatabase) {
 
     suspend fun importLegacy(legacy: LegacyServerSettings) = db.withTransaction {
         val saved = endpoints.getAll()
-        val active = saved.firstOrNull { it.isActive } ?: saved.firstOrNull()
+        val active = saved.singleOrNull { it.isActive }
+        val legacyBridgeHost = parseConnectionUrl(legacy.codex.connection.baseUrl)?.host
         val existingHosts = hosts.hosts().associateBy { it.address }.toMutableMap()
         for (endpoint in saved.filter { it.hostId == null }) {
             val url = parseConnectionUrl(endpoint.url) ?: continue
@@ -103,7 +106,9 @@ internal class ServerProfiles(private val db: AppDatabase) {
             val host = existingHosts.getOrPut(address) {
                 ServerHost(UUID.randomUUID().toString(), address, address, LemonadeAutoUnloadMode.OFF.storageValue)
             }
-            val withCodex = if (endpoint.id == active?.id && legacy.codex.isConfigured && host.codexUrl.isBlank()) {
+            val bridgeWasConfiguredForHost = endpoint.id == active?.id ||
+                (active == null && host.address == legacyBridgeHost)
+            val withCodex = if (bridgeWasConfiguredForHost && legacy.codex.isConfigured && host.codexUrl.isBlank()) {
                 host.copy(codexUrl = legacy.codex.connection.baseUrl, codexKey = legacy.codex.connection.apiKey)
             } else {
                 host
@@ -130,7 +135,7 @@ internal class ServerProfiles(private val db: AppDatabase) {
         }
     }
 
-    suspend fun addHost(name: String, address: String, providers: Set<RemoteProvider>) {
+    suspend fun addHost(name: String, address: String, providers: Set<RemoteProvider>, scheme: String = "https") {
         val hostAddress = normalizeServerAddress(address)
         db.withTransaction {
             val host = ServerHost(
@@ -139,13 +144,12 @@ internal class ServerProfiles(private val db: AppDatabase) {
             )
             require(hosts.hosts().none { it.address == hostAddress }) { "このアドレスは登録済みです" }
             hosts.saveHost(host)
-            val first = endpoints.getActive() == null
-            serverServiceChoices.filter(providers::contains).forEachIndexed { index, provider ->
+            serverServiceChoices.filter(providers::contains).forEach { provider ->
                 val url = serverServiceUrl(
-                    hostAddress, defaultServerScheme(hostAddress), provider.defaultPort?.toString().orEmpty(), provider.defaultApiPath,
+                    hostAddress, scheme, provider.defaultPort?.toString().orEmpty(), provider.defaultApiPath,
                 )
                 endpoints.insert(BaseUrl(
-                    url = url, isActive = first && index == 0, hostId = host.id, provider = provider.storageValue,
+                    url = url, hostId = host.id, provider = provider.storageValue,
                     exactApiPath = true,
                 ))
             }
@@ -189,12 +193,17 @@ internal class ServerProfiles(private val db: AppDatabase) {
         val address = normalizeServerAddress(host.address)
         db.withTransaction {
             val current = hosts.hosts().single { it.id == host.id }
+            require(!isSshServerHost(current.address) || address == current.address) {
+                "SSH接続先を更新するにはPCのQRを読み直してください"
+            }
             require(hosts.hosts().none { it.id != host.id && it.address == address }) { "このアドレスは登録済みです" }
             val codexUrl = parseConnectionUrl(host.codexUrl)
             val movedBridge = codexUrl?.takeIf { address != current.address && it.host == current.address }
                 ?.newBuilder()?.host(address)?.build()?.toString()?.trimEnd('/')
             require(host.codexUrl.isBlank() || codexUrl != null) { "PC作業のURLを確認してください" }
-            val bridgeUrl = (movedBridge ?: host.codexUrl.trim()).let { if (it.isEmpty()) it else checkedServerUrl(it) }
+            val bridgeUrl = (movedBridge ?: host.codexUrl.trim()).let {
+                if (it.isEmpty()) it else checkedServerUrl(it, authenticated = host.codexKey.isNotBlank())
+            }
             hosts.saveHost(host.copy(
                 address = address, name = host.name.trim().ifEmpty { address },
                 codexUrl = bridgeUrl, codexKey = validConnectionKey(host.codexKey),
@@ -220,8 +229,9 @@ internal class ServerProfiles(private val db: AppDatabase) {
             val host = hosts.hosts().firstOrNull { it.address == setup.address } ?: ServerHost(
                 UUID.randomUUID().toString(), setup.name, setup.address, LemonadeAutoUnloadMode.OFF.storageValue,
             )
-            hosts.saveHost(host.copy(codexUrl = setup.bridge.baseUrl, codexKey = validConnectionKey(setup.bridge.apiKey)))
-            val ids = services.map { service ->
+            val bridgeUrl = checkedServerUrl(setup.bridge.baseUrl, authenticated = setup.bridge.apiKey.isNotBlank())
+            hosts.saveHost(host.copy(codexUrl = bridgeUrl, codexKey = validConnectionKey(setup.bridge.apiKey)))
+            for (service in services) {
                 val saved = hosts.findConnection(service.connection.baseUrl)?.endpoint
                 val endpoint = saved ?: BaseUrl(url = service.connection.baseUrl)
                 saveEndpointInTransaction(endpoint.copy(
@@ -229,16 +239,15 @@ internal class ServerProfiles(private val db: AppDatabase) {
                     apiKey = service.connection.apiKey, exactApiPath = true,
                 ))
             }
-            endpoints.setActive(endpoints.getActive()?.id?.takeIf { it in ids } ?: ids.first())
         }
         refreshConnection()
     }
 
-    private suspend fun saveEndpointInTransaction(endpoint: BaseUrl): Int {
+    private suspend fun saveEndpointInTransaction(endpoint: BaseUrl) {
         val url = requireNotNull(parseConnectionUrl(endpoint.url)) { "接続URLを確認してください" }
         val host = hosts.hosts().single { it.id == endpoint.hostId }
         require(url.host == host.address) { "PCのアドレスと一致するURLを指定してください" }
-        val canonical = checkedServerUrl(url.toString().trimEnd('/'))
+        val canonical = checkedServerUrl(url.toString().trimEnd('/'), authenticated = !endpoint.apiKey.isNullOrBlank())
         val saved = endpoints.getAll()
         require(saved.none { it.id != endpoint.id && parseConnectionUrl(it.url)?.toString()?.trimEnd('/') == canonical }) {
             "この接続URLは登録済みです"
@@ -248,9 +257,12 @@ internal class ServerProfiles(private val db: AppDatabase) {
             url = canonical,
             label = endpoint.label?.trim()?.takeIf { it.isNotBlank() },
             apiKey = validConnectionKey(endpoint.apiKey.orEmpty()),
-            isActive = previous?.isActive ?: saved.none { it.isActive },
+            isActive = previous?.isActive == true && normalizeServerBaseUrl(previous.url) == "$canonical/",
         )
-        if (previous == null) return endpoints.insert(registered).toInt()
+        if (previous == null) {
+            endpoints.insert(registered)
+            return
+        }
 
         endpoints.update(registered)
         val oldUrl = previous.url.trimEnd('/')
@@ -259,35 +271,35 @@ internal class ServerProfiles(private val db: AppDatabase) {
             models.getByBaseUrl(oldUrl)?.let { models.upsert(SelectedModel(canonical, it.modelName)) }
             models.deleteByBaseUrl(oldUrl)
         }
-        return previous.id
     }
 
-    suspend fun selectEndpoint(id: Int) {
+    suspend fun selectEndpoint(confirmed: BaseUrl) {
         db.withTransaction {
-            require(endpoints.getAll().any { it.id == id }) { "この接続先は削除されています" }
-            endpoints.setActive(id)
+            val current = endpoints.getAll().firstOrNull { it.id == confirmed.id }
+            require(current != null && current.url == confirmed.url) {
+                "接続先が変更されました。URLを確認して選び直してください"
+            }
+            checkedServerUrl(current.url, authenticated = !current.apiKey.isNullOrBlank())
+            endpoints.setActive(confirmed.id)
         }
         refreshConnection()
     }
 
     suspend fun deleteEndpoint(id: Int) {
-        db.withTransaction {
-            endpoints.deleteById(id)
-            selectFirstIfNeeded()
-        }
+        endpoints.deleteById(id)
         refreshConnection()
     }
 
     suspend fun deleteHost(hostId: String) {
-        db.withTransaction {
+        val address = db.withTransaction {
+            val saved = hosts.hosts().firstOrNull { it.id == hostId }
             hosts.deleteHost(hostId)
-            selectFirstIfNeeded()
+            saved?.address
+        }
+        if (address != null && isSshServerHost(address)) {
+            withContext(Dispatchers.IO) { SshTunnels.remove(address) }
         }
         refreshConnection()
-    }
-
-    private suspend fun selectFirstIfNeeded() {
-        if (endpoints.getActive() == null) endpoints.getAll().firstOrNull()?.let { endpoints.setActive(it.id) }
     }
 
     private suspend fun refreshConnection() {
@@ -301,8 +313,8 @@ private fun validConnectionKey(input: String): String = input.trim().also { key 
     require(key.all { it in '!'..'~' }) { "接続キーに使用できない文字が含まれています" }
 }
 
-private fun checkedServerUrl(url: String): String {
-    val validation = validateUrlFormat(url)
+private fun checkedServerUrl(url: String, authenticated: Boolean = false): String {
+    val validation = validateUrlFormat(url, authenticated)
     require(validation.isValid) { validation.errorMessage ?: "接続URLを確認してください" }
     return validation.normalizedUrl
 }

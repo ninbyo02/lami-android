@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.db.repository
 
 import android.database.sqlite.SQLiteException
+import android.util.Log
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
@@ -84,12 +85,17 @@ class ChatRepository(private val messageDao: MessageDao, private val chatDao: Ch
         messageDao.insertMessage(message)
     }
 
-    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String) {
+    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
         messageDao.insertCompletedTurn(
-            Message(chatId = chatId, message = prompt, isSendbyMe = true),
+            Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
             Message(chatId = chatId, message = reply, isSendbyMe = false),
         )
-        autoTitleFromHistory(chatId)
+        try {
+            autoTitleFromHistory(chatId)
+        } catch (failure: SQLiteException) {
+            // The turn and its image have already committed. A title error must not prompt a duplicate save.
+            Log.w("ChatRepository", "Could not update title for completed turn", failure)
+        }
     }
 
     suspend fun getMessageById(messageId: Int): Message? {
