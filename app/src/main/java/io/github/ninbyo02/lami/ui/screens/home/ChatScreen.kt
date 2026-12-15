@@ -4488,7 +4488,7 @@ internal fun Home(
         return true
     }
 
-    fun finishLiveConversationTurn(question: LocalLiveVoiceQuestion?) {
+    fun finishLiveConversationTurn(question: LocalLiveVoiceQuestion?, reportMissingAnswer: Boolean = true) {
         question?.preparedReply?.close()
         if (question == null || liveConversation.turn !== question) return
         if (liveConversation.answer == null) {
@@ -4498,7 +4498,9 @@ internal fun Home(
         }
         liveConversation.memorySummary = liveConversation.memory.summary()
         liveConversation.turn = null
-        if (question.conversationSessionId == liveConversation.sessionId && liveConversation.answer == null && liveConversation.turnError == null) {
+        if (reportMissingAnswer && question.conversationSessionId == liveConversation.sessionId &&
+            liveConversation.answer == null && liveConversation.turnError == null
+        ) {
             liveConversation.turnError = "会話モデルの回答を取得できませんでした。"
         }
     }
@@ -5769,18 +5771,18 @@ internal fun Home(
     val remoteLifecycleOwner = LocalLifecycleOwner.current
     val remoteForeground = remember(effectiveChatId) { AtomicBoolean(true) }
     val currentRemoteChatId by rememberUpdatedState(effectiveChatId)
-    val speakRemoteResult by rememberUpdatedState<(Message, String) -> Unit>({ row, speech ->
-        if (row.chatId == currentRemoteChatId && remoteForeground.get() &&
+    val speakRemoteResult by rememberUpdatedState<(Int, Int?, String) -> Unit>({ resultChatId, messageId, speech ->
+        if (resultChatId == currentRemoteChatId && remoteForeground.get() &&
             remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
             ttsEnabled && !isInferenceRunningUi && liveConversation.turn == null && !liveConversation.remoteControl.active &&
-            !isTtsSuppressedForAssistant(row.messageID)
+            !isTtsSuppressedForAssistant(messageId)
         ) {
             if (remoteHomeBindings != null) {
                 remoteHomeBindings.playRemoteResult?.invoke(speech)
             } else {
                 streamingSpeechState.isStreamingSentencePlaybackActive = false
-                currentSpeakingAssistantMessageId = row.messageID
-                streamingSpeechState.stopButtonOwnerAssistantMessageId = row.messageID
+                currentSpeakingAssistantMessageId = messageId
+                streamingSpeechState.stopButtonOwnerAssistantMessageId = messageId
                 streamingSpeechState.stopButtonOwnerSetAtMs = SystemClock.elapsedRealtime()
                 ttsController.speak(speech)
             }
@@ -5802,7 +5804,7 @@ internal fun Home(
             assistantWithSpeech = { id, text, speech ->
                 val row = insertAssistant(id, text)
                 // Voice failure must not turn a saved calendar result into a history failure.
-                runCatching { speakRemoteResult(row, speech) }
+                runCatching { speakRemoteResult(row.chatId, row.messageID, speech) }
                 Unit
             },
         )
@@ -5845,7 +5847,7 @@ internal fun Home(
                 },
                 speak = { id, speech, current ->
                     val row = viewModel.getMessageById(id)
-                    if (row != null && current()) { speakRemoteResult(row, speech); true } else false
+                    if (row != null && current()) { speakRemoteResult(row.chatId, row.messageID, speech); true } else false
                 },
                 speechBusy = { ttsController.isSpeaking.value || isTtsPlaying },
                 stopSpeech = { stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false) },
@@ -5921,7 +5923,9 @@ internal fun Home(
                     viewModel.updateMessage(row.copy(message = text, localSourceSummary = metadata,
                         updatedAtEpochMs = System.currentTimeMillis()))
                     remoteControlResultSpeech(row.remoteControlCardMetadata()?.phase,
-                        parseInlineRemoteControlCardMetadata(metadata), text)?.let { speakRemoteResult(row, it) }
+                        parseInlineRemoteControlCardMetadata(metadata), text)?.let {
+                        speakRemoteResult(row.chatId, row.messageID, it)
+                    }
                 },
             ),
             policy = remoteConversationPolicy,
@@ -5946,13 +5950,12 @@ internal fun Home(
         modelKey = listOf(selectedInferenceTarget.name, activeRemoteProvider.storageValue, baseUrl,
             selectedModel.orEmpty(), composerLocalModelPath.orEmpty(), genieXRoute?.compute?.name.orEmpty()).joinToString("|"),
         createModel = { latestRemoteModelFactory() },
-        saveReply = { input, reply, speech ->
-            viewModel.insertMessage(Message(chatId = input.chatId, message = input.text, isSendbyMe = true))
-            val row = Message(chatId = input.chatId, message = reply, isSendbyMe = false)
-            val messageId = viewModel.insertAssistantMessageAndReturnId(row).toInt()
-            if (input.sessionId == null && input.isCurrent() && liveConversation.sessionId == null) {
-                runCatching { speakRemoteResult(row.copy(messageID = messageId), speech) }
-            }
+        saveReply = { input, reply -> viewModel.insertCompletedTurn(input.chatId, input.text, reply).toInt() },
+        speakComposerReply = { resultChatId, messageId, speech ->
+            runCatching { speakRemoteResult(resultChatId, messageId, speech) }
+        },
+        speakLiveCardReply = { speech ->
+            runCatching { latestConversationAudio.tts?.speak(speech) }
         },
         beforeRequest = {
             cancelAssistantCapture()
@@ -6509,15 +6512,12 @@ internal fun Home(
                             runCatching { voice.speak(spoken, question.timing) }.onFailure { question.timing?.noAudio() }
                         }
                     })
-                    finishLiveConversationTurn(question)
+                    finishLiveConversationTurn(question, reportMissingAnswer = false)
                 }
             },
             onDiscard = {
                 ownedQuestion?.let { question ->
-                    if (liveConversation.turn === question) {
-                        liveConversation.turnError = "鍵の依頼を取り消しました。結果は元のチャットで確認できます。"
-                        finishLiveConversationTurn(question)
-                    }
+                    finishLiveConversationTurn(question, reportMissingAnswer = false)
                 }
             },
         ))

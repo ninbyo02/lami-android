@@ -55,13 +55,20 @@ internal data class SesameChatDialogRequest(
 
 internal data class SesameChatResultCard(val chatId: Int, val result: SesameOperationResult)
 
+private class PendingSesameReply(val input: SesameChatInput, val reply: String, val speech: String) {
+    var saved = false
+    var messageId: Int? = null
+}
+
 /** Owns only public registration and conversation receipts. It never receives a lock credential. */
 internal class SesameChatConversation(
     private val context: Context,
     private val scope: CoroutineScope,
     private val lifecycle: Lifecycle,
     private val createModel: () -> RemoteControlChatModel,
-    private val saveReply: suspend (SesameChatInput, String, String) -> Unit,
+    private val saveReply: suspend (SesameChatInput, String) -> Int,
+    private val speakComposerReply: (Int, Int?, String) -> Unit,
+    private val speakLiveCardReply: (String) -> Unit,
     private val beforeRequest: () -> Unit,
     private val voiceSpeaking: () -> Boolean,
     private val saveFailure: () -> Unit,
@@ -76,7 +83,9 @@ internal class SesameChatConversation(
         private set
     var registration by mutableStateOf<SesameRegistration?>(null)
         private set
+    private var pendingReply by mutableStateOf<PendingSesameReply?>(null)
     private var speechHoldSession by mutableStateOf<Long?>(null)
+    private var disposed = false
     private var routingJob: Job? = null
     private var speechJob: Job? = null
     private var clarificationJob: Job? = null
@@ -88,7 +97,7 @@ internal class SesameChatConversation(
     private var generation = 0L
     private val clarification = SesameConversationContext(SystemClock::elapsedRealtime)
     private val receipts = SesameConversationDeliveryGuard(SystemClock::elapsedRealtime)
-    val busy get() = active != null || classifying
+    val busy get() = active != null || classifying || pendingReply != null
 
     private fun target() = registration?.let {
         SesameConversationTarget(name = it.name, revision = it.revision)
@@ -96,11 +105,11 @@ internal class SesameChatConversation(
     private fun owner(input: SesameChatInput) =
         SesameConversationScope(input.chatId.toString(), input.sessionId?.toString() ?: "composer")
     private fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-    private fun sameConversation(input: SesameChatInput) = input.chatId == currentChatId &&
+    private fun sameConversation(input: SesameChatInput) = !disposed && input.chatId == currentChatId &&
         input.sessionId == currentSessionId && input.isCurrent()
 
     fun captureSuspended(sessionId: Long): Boolean =
-        active?.input?.sessionId == sessionId ||
+        active?.input?.sessionId == sessionId || pendingReply?.input?.sessionId == sessionId ||
             classifying && routingInput?.sessionId == sessionId || speechHoldSession == sessionId
 
     fun updateOwner(chatId: Int?, sessionId: Long?, model: String) {
@@ -114,6 +123,7 @@ internal class SesameChatConversation(
         cancelClassification()
         clearClarification()
         active?.let(::closed)
+        discardPendingReply()
         speechJob?.cancel()
         speechHoldSession = null
         if (changedChat) lastResult = null
@@ -271,31 +281,59 @@ internal class SesameChatConversation(
     }
 
     private fun deliver(input: SesameChatInput, reply: String, speech: String) {
-        val current = sameConversation(input)
-        if (current && foreground()) {
-            if (input.voice) {
-                receipts.noteSpeech(speech)
-                speechHoldSession = input.sessionId
-            }
-            input.onReply(reply, speech)
-            if (input.voice && input.sessionId != null && foreground()) {
-                speechJob?.cancel()
-                speechJob = scope.launch {
-                    // Both speech backends publish queued/preparing/playback state synchronously
-                    // from onReply on Main; the StateFlow value remains true until completion.
-                    while (sameConversation(input) && foreground() && voiceSpeaking()) delay(50)
-                    delay(250)
-                    if (speechHoldSession == input.sessionId) speechHoldSession = null
-                }
-            }
-        } else input.onDiscard()
+        // A system confirmation window can pause the Activity without leaving this conversation.
+        val pending = PendingSesameReply(input, reply, speech).takeIf {
+            sameConversation(input) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        if (pending != null) pendingReply = pending else input.onDiscard()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            // A completed physical operation still belongs in its original chat after navigation.
-            withContext(NonCancellable) {
-                try { saveReply(input, reply, speech) }
-                catch (_: Exception) { if (sameConversation(input) && foreground()) saveFailure() }
+            // History belongs to the original chat even if the user has since left it.
+            val messageId = try {
+                withContext(NonCancellable) { saveReply(input, reply) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (pending != null && pendingReply === pending) {
+                pending.messageId = messageId
+                pending.saved = true
+                deliverSavedReply()
             }
         }
+    }
+
+    fun deliverSavedReply() {
+        val pending = pendingReply?.takeIf { it.saved && foreground() } ?: return
+        pendingReply = null
+        val input = pending.input
+        if (!sameConversation(input)) {
+            input.onDiscard()
+            return
+        }
+
+        val sessionId = input.sessionId
+        if (input.voice || sessionId != null) receipts.noteSpeech(pending.speech)
+        speechHoldSession = sessionId
+        input.onReply(pending.reply, pending.speech)
+        if (sessionId == null) {
+            speakComposerReply(input.chatId, pending.messageId, pending.speech)
+        } else {
+            speechJob?.cancel()
+            speechJob = scope.launch {
+                // Playback publishes its preparing/speaking state before the reply callback returns.
+                while (sameConversation(input) && foreground() && voiceSpeaking()) delay(50)
+                delay(250)
+                if (speechHoldSession == sessionId) speechHoldSession = null
+            }
+        }
+        if (pending.messageId == null) saveFailure()
+    }
+
+    private fun discardPendingReply() {
+        val pending = pendingReply ?: return
+        pendingReply = null
+        pending.input.onDiscard()
     }
 
     fun refreshResult() {
@@ -318,7 +356,10 @@ internal class SesameChatConversation(
     private fun submitButton(entry: SesameChatEntry, text: String) {
         val chatId = currentChatId ?: return
         val token = UUID.randomUUID().toString()
-        val input = SesameChatInput(chatId, currentSessionId, token, text)
+        val sessionId = currentSessionId
+        val input = SesameChatInput(chatId, sessionId, token, text, onReply = { _, spoken ->
+            if (sessionId != null) speakLiveCardReply(spoken)
+        })
         if (!receipts.accept(SesameUserTurn(chatId, currentSessionId, token), text, foreground(), false)) return
         beforeRequest()
         active = SesameChatDialogRequest(token, input, entry, registration)
@@ -327,6 +368,7 @@ internal class SesameChatConversation(
     fun background() {
         cancelClassification()
         clearClarification()
+        discardPendingReply()
     }
 
     private fun clearClarification() {
@@ -349,6 +391,7 @@ internal class SesameChatConversation(
     }
 
     fun dispose() {
+        disposed = true
         background()
         active?.let(::closed)
         speechJob?.cancel()
@@ -362,7 +405,9 @@ internal fun rememberSesameChatConversation(
     sessionId: Long?,
     modelKey: String,
     createModel: () -> RemoteControlChatModel,
-    saveReply: suspend (SesameChatInput, String, String) -> Unit,
+    saveReply: suspend (SesameChatInput, String) -> Int,
+    speakComposerReply: (Int, Int?, String) -> Unit,
+    speakLiveCardReply: (String) -> Unit,
     beforeRequest: () -> Unit,
     voiceSpeaking: () -> Boolean,
     saveFailure: () -> Unit,
@@ -372,18 +417,30 @@ internal fun rememberSesameChatConversation(
     val scope = rememberCoroutineScope()
     val latestModel by rememberUpdatedState(createModel)
     val latestSave by rememberUpdatedState(saveReply)
+    val latestComposerSpeech by rememberUpdatedState(speakComposerReply)
+    val latestLiveCardSpeech by rememberUpdatedState(speakLiveCardReply)
     val latestBefore by rememberUpdatedState(beforeRequest)
     val latestSpeaking by rememberUpdatedState(voiceSpeaking)
     val latestFailure by rememberUpdatedState(saveFailure)
     val handler = remember(context, lifecycle) {
-        SesameChatConversation(context, scope, lifecycle, { latestModel() },
-            { input, reply, speech -> latestSave(input, reply, speech) },
-            { latestBefore() }, { latestSpeaking() }, { latestFailure() })
+        SesameChatConversation(
+            context, scope, lifecycle,
+            createModel = { latestModel() },
+            saveReply = { input, reply -> latestSave(input, reply) },
+            speakComposerReply = { chat, message, speech -> latestComposerSpeech(chat, message, speech) },
+            speakLiveCardReply = { latestLiveCardSpeech(it) },
+            beforeRequest = { latestBefore() },
+            voiceSpeaking = { latestSpeaking() },
+            saveFailure = { latestFailure() },
+        )
     }
     SideEffect { handler.updateOwner(chatId, sessionId, modelKey) }
     val state by lifecycle.currentStateFlow.collectAsState()
     LaunchedEffect(handler, state, chatId) {
-        if (state.isAtLeast(Lifecycle.State.RESUMED)) handler.readRegistration()
+        if (state.isAtLeast(Lifecycle.State.RESUMED)) {
+            handler.deliverSavedReply()
+            handler.readRegistration()
+        }
     }
     DisposableEffect(handler, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->

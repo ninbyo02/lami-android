@@ -106,8 +106,8 @@ class ChatRepository private constructor(
         messageDao.insertMessage(message)
     }
 
-    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
-        messageDao.insertCompletedTurn(
+    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null): Long {
+        val insertedId = messageDao.insertCompletedTurn(
             Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
             Message(chatId = chatId, message = reply, isSendbyMe = false),
         )
@@ -117,6 +117,7 @@ class ChatRepository private constructor(
             // The turn and its image have already committed. A title error must not prompt a duplicate save.
             Log.w("ChatRepository", "Could not update title for completed turn", failure)
         }
+        return insertedId
     }
 
     suspend fun getMessageById(messageId: Int): Message? {

@@ -42,9 +42,9 @@ interface MessageDao {
     suspend fun insertMessage(message: Message)
 
     @Transaction
-    suspend fun insertCompletedTurn(prompt: Message, reply: Message) {
+    suspend fun insertCompletedTurn(prompt: Message, reply: Message): Long {
         insertMessage(prompt)
-        insertMessage(reply)
+        return insertMessageAndReturnId(reply)
     }
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
