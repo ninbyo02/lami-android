@@ -12,6 +12,7 @@ import io.github.ninbyo02.lami.skills.calendar.isCalendarSkillRequest
 import io.github.ninbyo02.lami.skills.calendar.isCalendarReadRequest
 import io.github.ninbyo02.lami.skills.calendar.calendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
+import io.github.ninbyo02.lami.task.TaskRuntime
 import io.github.ninbyo02.lami.skills.web.webSearchSubject
 import io.github.ninbyo02.lami.skills.motion.AndroidDeviceAccelerationSource
 import io.github.ninbyo02.lami.skills.motion.deviceMotionRequest
@@ -1136,10 +1137,11 @@ internal fun resolveUseNewConversationTopPadding(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(
+internal fun Home(
     navHostController: NavHostController,
     viewModel: OllamaViewModel,
     chatId: Int? = null,
+    taskRuntime: TaskRuntime? = null,
 ) {
 
     val uiState by viewModel.uiState.collectAsState()
@@ -1466,7 +1468,8 @@ fun Home(
                     viewModel.insertAssistantMessageAndReturnId(calendarReadHistoryMessage(chatId, question, agenda))
                 },
             ),
-        ) { hasCalendarReadPermission(context.applicationContext) }
+            hasPermission = { hasCalendarReadPermission(context.applicationContext) },
+        )
     }
     DisposableEffect(liveCalendarReading) { onDispose { liveCalendarReading.close() } }
     val liveConversationVision = rememberLiveConversationVision(
@@ -5727,8 +5730,17 @@ fun Home(
         val reader = CalendarImageReader(context.applicationContext)
         CalendarSchedulingConversation(coroutineScope, reader::prepare, calendarStore, calendarMessages)
     }
-    val calendarReading = remember(effectiveChatId, calendarStore, calendarMessages, coroutineScope) {
-        CalendarReadingConversation(coroutineScope, calendarStore, calendarMessages) { hasCalendarReadPermission(context.applicationContext) }
+    val calendarReading = remember(effectiveChatId, calendarStore, calendarMessages, coroutineScope, taskRuntime, navHostController) {
+        CalendarReadingConversation(
+            coroutineScope, calendarStore, calendarMessages,
+            hasPermission = { hasCalendarReadPermission(context.applicationContext) },
+            submitWeekTask = if (taskRuntime == null) null else { originKey, id, plan ->
+                val taskId = taskRuntime.submit(originKey, id, plan)
+                if (currentRemoteChatId == id &&
+                    remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) navHostController.navigate(Routes.tasks(id, taskId)) { launchSingleTop = true }
+            },
+        )
     }
     DisposableEffect(calendarScheduling) { onDispose { calendarScheduling.close() } }
     DisposableEffect(calendarReading) { onDispose { calendarReading.close() } }

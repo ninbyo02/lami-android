@@ -53,18 +53,27 @@ internal fun CalendarReadDialog(conversation: CalendarReadingConversation) {
     CalendarReadPermissionEffect(conversation)
     val pending = conversation.pending
     if (!conversation.active) return
+    val submittingTask = pending?.stage == CalendarReadingStage.SUBMITTING_TASK
     AlertDialog(
-        onDismissRequest = { conversation.dismiss() },
+        onDismissRequest = { if (!submittingTask) conversation.dismiss() },
         title = { Text("カレンダーの予定を確認") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (pending != null) {
                     CircularProgressIndicator()
-                    Text(if (pending.stage == CalendarReadingStage.PERMISSION) "カレンダーの読み取りの許可を確認しています。" else "端末のGoogleカレンダーから予定を読み取っています。")
+                    Text(when (pending.stage) {
+                        CalendarReadingStage.SUBMITTING_TASK -> "予定の照会をタスクに登録しています。"
+                        CalendarReadingStage.PERMISSION -> "カレンダーの読み取りの許可を確認しています。"
+                        else -> "端末のGoogleカレンダーから予定を読み取っています。"
+                    })
                 }
                 conversation.failure?.let { Text(it) }
             }
         },
-        confirmButton = { TextButton(onClick = { conversation.dismiss() }) { Text(if (pending != null) "キャンセル" else "閉じる") } },
+        confirmButton = {
+            if (!submittingTask) TextButton(onClick = { conversation.dismiss() }) {
+                Text(if (pending != null) "キャンセル" else "閉じる")
+            }
+        },
     )
 }

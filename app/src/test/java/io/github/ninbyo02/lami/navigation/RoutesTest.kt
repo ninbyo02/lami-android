@@ -23,6 +23,8 @@ class RoutesTest {
     fun task_center_route_carries_optional_source_chat() {
         assertEquals("tasks", Routes.tasks(null))
         assertEquals("tasks?chatId=123", Routes.tasks(123))
-        assertEquals("tasks?chatId={chatId}", Routes.TASKS_WITH_CHAT_ROUTE)
+        assertEquals("tasks?chatId=123&taskId=agenda-task", Routes.tasks(123, "agenda-task"))
+        assertEquals("tasks?taskId=agenda-task", Routes.tasks(null, "agenda-task"))
+        assertEquals("tasks?chatId={chatId}&taskId={taskId}", Routes.TASKS_WITH_CHAT_ROUTE)
     }
 }

@@ -15,7 +15,7 @@ enum class StepState { READY, WAITING_APPROVAL, RUNNING, SUCCEEDED, FAILED, UNKN
 enum class AttemptState { CLAIMED, DISPATCHED, SUCCEEDED, NOT_APPLIED, UNKNOWN, ABANDONED }
 enum class ApprovalState { PENDING, APPROVED, DENIED, EXPIRED, STALE, CONSUMED }
 enum class TaskControl { RUN, PAUSE, CANCEL }
-enum class TaskBlock { USER_PAUSED, FOREGROUND_REQUIRED, RECOVERY_REQUIRED, POLICY_CHANGED, OUTCOME_UNKNOWN }
+enum class TaskBlock { USER_PAUSED, FOREGROUND_REQUIRED, RECOVERY_REQUIRED, POLICY_CHANGED, OUTCOME_UNKNOWN, CALENDAR_PERMISSION_REQUIRED }
 enum class EffectKind { READ_ONLY, WRITE }
 
 @Entity(tableName = "agent_task", indices = [Index(value = ["originKey"], unique = true), Index("chatId")])
@@ -160,6 +160,7 @@ internal fun AgentTask.canCancel() = control != TaskControl.CANCEL &&
 internal fun AgentTask.canResume() = control != TaskControl.CANCEL &&
     state == TaskState.BLOCKED && blockedReason in setOf(
         TaskBlock.USER_PAUSED, TaskBlock.FOREGROUND_REQUIRED, TaskBlock.RECOVERY_REQUIRED,
+        TaskBlock.CALENDAR_PERMISSION_REQUIRED,
     )
 
 internal fun AgentTask.canRetry(step: TaskStep?) = state == TaskState.FAILED &&
@@ -216,7 +217,9 @@ internal sealed interface StepOutcome {
     data class Uncertain(val reason: StepError) : StepOutcome
 }
 
-internal enum class StepError { PROVIDER_ERROR, TIMEOUT, INTERRUPTED, POLICY_CHANGED }
+internal enum class StepError { PROVIDER_ERROR, TIMEOUT, INTERRUPTED, POLICY_CHANGED, CALENDAR_PERMISSION_REQUIRED }
+
+internal const val MAX_TASK_RESULT_BYTES = 4096
 
 // Length-prefix fields before hashing so text and field boundaries stay unambiguous.
 internal fun hashFields(vararg fields: String): String {

@@ -74,6 +74,7 @@ internal fun CalendarReadHistoryCard(message: Message, modifier: Modifier = Modi
         runCatching { JSONObject(message.localSourceSummary.orEmpty().removePrefix(CALENDAR_HISTORY_SOURCE_PREFIX)) }.getOrNull()
     }
     val entries = snapshot?.optJSONArray("entries")
+    val taskResult = snapshot?.optString("taskResult")?.takeIf { it.isNotBlank() }
     var expanded by rememberSaveable(message.messageID) { mutableStateOf(false) }
     val count = entries?.length() ?: 0
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -84,6 +85,15 @@ internal fun CalendarReadHistoryCard(message: Message, modifier: Modifier = Modi
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Googleカレンダー", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (taskResult != null) {
+                    Text("タスクで確認した予定", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { expanded = !expanded },
+                        modifier = Modifier.testTag("calendar-read-history-details")) {
+                        Text(if (expanded) "予定を閉じる" else "予定を見る")
+                    }
+                    if (expanded) Text(taskResult)
+                    return@Column
+                }
                 if (snapshot == null || entries == null) {
                     Text("予定の履歴を表示できませんでした。")
                     return@Column

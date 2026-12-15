@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.task
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.repository.ChatRepository
 
 internal class TaskRepository(
     private val database: ChatDatabase,
@@ -20,7 +21,7 @@ internal class TaskRepository(
     suspend fun create(originKey: String, chatId: Int?, plan: TaskPlan): Creation = database.withTransaction {
         require(originKey.isNotBlank() && originKey.length <= 128)
         val rules = policy()
-        val descriptors = plan.steps.map { it.descriptor(rules) }
+        val descriptors = plan.descriptors(rules)
         val fingerprint = plan.fingerprint(chatId, rules, descriptors)
         dao.byOrigin(originKey)?.let {
             require(it.planDigest == fingerprint) { "ORIGIN_CONTENT_CONFLICT" }
@@ -43,6 +44,13 @@ internal class TaskRepository(
         require(steps.all { currentRules.accepts(task, it) }) { "PLAN_POLICY_CHANGED" }
         dao.insertTask(task)
         dao.insertSteps(steps)
+        plan.calendarRequest?.let { request ->
+            val sourceChat = requireNotNull(task.chatId) { "CHAT_MISSING" }
+            database.messageDao().insertMessageAndReturnId(Message(
+                chatId = sourceChat, message = request.prompt, isSendbyMe = true,
+                createdAtEpochMs = now, updatedAtEpochMs = now,
+            ))
+        }
         dao.recordEvent(task, now, "task.created", "steps=${steps.size}")
         Creation(task.id, created = true)
     }
@@ -203,9 +211,14 @@ internal class TaskRepository(
     suspend fun finish(claim: Claim, outcome: StepOutcome): Boolean = database.withTransaction {
         val (task, step, attempt) = owned(claim, AttemptState.DISPATCHED) ?: return@withTransaction false
         val now = clock.epochMs()
+        if (outcome is StepOutcome.NotApplied && outcome.reason == StepError.CALENDAR_PERMISSION_REQUIRED) {
+            release(step, attempt, AttemptState.NOT_APPLIED, outcome.reason.name)
+            pause(task, TaskBlock.CALENDAR_PERMISSION_REQUIRED)
+            return@withTransaction true
+        }
         val result = when (outcome) {
             is StepOutcome.Success -> {
-                require(outcome.text.toByteArray(Charsets.UTF_8).size <= MAX_RESULT_BYTES)
+                require(outcome.text.toByteArray(Charsets.UTF_8).size <= MAX_TASK_RESULT_BYTES)
                 dao.updateStep(step.copy(state = StepState.SUCCEEDED, activeAttemptId = null, outputText = outcome.text))
                 attempt.copy(state = AttemptState.SUCCEEDED, receiptId = outcome.receiptId)
             }
@@ -272,7 +285,9 @@ internal class TaskRepository(
         }
         val steps = dao.steps(task.id)
         val result = steps.mapNotNull { it.outputText }.joinToString("\n\n")
-        val id = database.messageDao().insertMessageAndReturnId(Message(
+        val id = if (steps.singleOrNull()?.descriptor?.capabilityId == TaskCapability.CALENDAR_WEEK.id) {
+            ChatRepository(database).insertAssistantMessageAndAutoTitleAndReturnId(calendarTaskResultMessage(chatId, result, now))
+        } else database.messageDao().insertMessageAndReturnId(Message(
             chatId = chatId, message = "${task.title}：${steps.size} 手順が完了しました。\n\n$result",
             isSendbyMe = false, localSourceSummary = "lami_task_result_v1:${task.id}",
             createdAtEpochMs = now, updatedAtEpochMs = now,
@@ -375,6 +390,5 @@ internal class TaskRepository(
         private const val LOCAL_ACTOR = "local-user-ui"
         private const val APPROVAL_TTL_MS = 60_000L
         private const val MAX_DISPATCHES = 3
-        private const val MAX_RESULT_BYTES = 4096
     }
 }

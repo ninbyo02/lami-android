@@ -8,13 +8,15 @@ import io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.GoogleCalendarReader
 import io.github.ninbyo02.lami.skills.calendar.calendarAgendaMessage
 import io.github.ninbyo02.lami.skills.calendar.calendarAgendaSpeech
+import io.github.ninbyo02.lami.task.TaskPlan
+import io.github.ninbyo02.lami.task.currentWeekCalendarTask
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class CalendarReadingStage { READING, PERMISSION, READY }
+internal enum class CalendarReadingStage { READING, PERMISSION, READY, SUBMITTING_TASK }
 internal data class CalendarReadingSession(
     val id: String,
     val chatId: Int,
@@ -32,6 +34,7 @@ internal class CalendarReadingConversation(
     private val reader: GoogleCalendarReader,
     private val messages: CalendarMessagePorts,
     private val hasPermission: () -> Boolean,
+    private val submitWeekTask: (suspend (String, Int, TaskPlan) -> Unit)? = null,
 ) {
     var pending by mutableStateOf<CalendarReadingSession?>(null)
         private set
@@ -46,11 +49,19 @@ internal class CalendarReadingConversation(
 
     fun submit(chatId: Int, prompt: String, intent: CalendarReadIntent, deferReply: Boolean = false): Boolean {
         if (closed || active) return false
-        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt, deferReply = deferReply)
+        val submitter = submitWeekTask?.takeUnless { deferReply }
+        val task = submitter?.let { currentWeekCalendarTask(prompt, intent) }
+        val stage = if (task != null) CalendarReadingStage.SUBMITTING_TASK else CalendarReadingStage.READING
+        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt, stage, deferReply)
         latestId = owner.id
         pending = owner
         job = scope.launch {
             try {
+                if (task != null && submitter != null) {
+                    submitter(owner.id, chatId, task)
+                    finish(owner)
+                    return@launch
+                }
                 messages.user(chatId, prompt, emptyList())
                 if (!owns(owner)) return@launch
                 if (intent is CalendarReadIntent.Invalid) {

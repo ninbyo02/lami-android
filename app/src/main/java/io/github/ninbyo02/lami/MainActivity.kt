@@ -317,28 +317,36 @@ class MainActivity : ComponentActivity() {
                                     },
                                 ) {
                                         composable(Routes.HOME) {
-                                            Home(navController, viewModel)
+                                            Home(navController, viewModel, taskRuntime = taskRuntime)
                                         }
                                         composable(route = Routes.CHAT_ROOT) {
-                                            Home(navController, viewModel, chatId = null)
+                                            Home(navController, viewModel, chatId = null, taskRuntime = taskRuntime)
                                         }
                                         composable(
                                             route = Routes.CHAT_WITH_ID_ROUTE,
                                             arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) { type = NavType.IntType })
                                         ) { backStackEntry ->
                                             val chatId = backStackEntry.arguments?.getInt(Routes.CHAT_ID_ARG_ROUTE)
-                                            Home(navController, viewModel, chatId)
+                                            Home(navController, viewModel, chatId, taskRuntime)
                                         }
                                         composable(
                                             route = Routes.TASKS_WITH_CHAT_ROUTE,
-                                            arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) {
-                                                type = NavType.IntType
-                                                defaultValue = 0
-                                            }),
+                                            arguments = listOf(
+                                                navArgument(Routes.CHAT_ID_ARG_ROUTE) {
+                                                    type = NavType.IntType
+                                                    defaultValue = 0
+                                                },
+                                                navArgument(Routes.TASK_ID_ARG) {
+                                                    type = NavType.StringType
+                                                    nullable = true
+                                                    defaultValue = null
+                                                },
+                                            ),
                                         ) { entry ->
                                             TaskCenterRoute(
                                                 runtime = taskRuntime,
                                                 chatId = entry.arguments?.getInt(Routes.CHAT_ID_ARG_ROUTE)?.takeIf { it > 0 },
+                                                initialTaskId = entry.arguments?.getString(Routes.TASK_ID_ARG),
                                                 onBack = { navController.popBackStack() },
                                                 onOpenChat = { id ->
                                                     navController.navigate(Routes.chat(id)) { launchSingleTop = true }

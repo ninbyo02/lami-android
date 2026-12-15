@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.ui.screens.task
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -32,17 +35,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.ninbyo02.lami.R
+import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
 import io.github.ninbyo02.lami.task.AgentTask
 import io.github.ninbyo02.lami.task.AndroidTaskClock
 import io.github.ninbyo02.lami.task.ApprovalState
@@ -58,27 +67,59 @@ import io.github.ninbyo02.lami.task.TaskSnapshot
 import io.github.ninbyo02.lami.task.TaskState
 import io.github.ninbyo02.lami.task.TaskStep
 import io.github.ninbyo02.lami.task.TaskStepSnapshot
+import io.github.ninbyo02.lami.task.calendarTaskQuery
 import io.github.ninbyo02.lami.task.canCancel
 import io.github.ninbyo02.lami.task.canPause
 import io.github.ninbyo02.lami.task.canResume
 import io.github.ninbyo02.lami.task.canRetry
 import io.github.ninbyo02.lami.task.isExpired
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun TaskCenterRoute(runtime: TaskRuntime, chatId: Int?, onBack: () -> Unit, onOpenChat: (Int) -> Unit) {
+internal fun TaskCenterRoute(
+    runtime: TaskRuntime,
+    chatId: Int?,
+    onBack: () -> Unit,
+    onOpenChat: (Int) -> Unit,
+    initialTaskId: String? = null,
+) {
     val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
     val tasks by model.tasks.collectAsStateWithLifecycle()
     val interaction by model.interaction.collectAsStateWithLifecycle()
-    var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailId by rememberSaveable { mutableStateOf(initialTaskId) }
     val detail = tasks?.firstOrNull { it.task.id == detailId }
-    val canSubmit = tasks != null && !interaction.pending && !interaction.loadFailed
-    val back = { if (detailId != null) detailId = null else onBack() }
-    BackHandler(enabled = detailId != null, onBack = back)
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var permissionTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    val requestCalendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val taskId = permissionTaskId
+        permissionTaskId = null
+        if (granted && taskId != null) scope.launch {
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            val task = tasks?.firstOrNull { it.task.id == taskId }?.task
+            if (task?.blockedReason == TaskBlock.CALENDAR_PERMISSION_REQUIRED && hasCalendarReadPermission(context)) {
+                model.command(task, CommandKind.RESUME)
+            }
+        }
+    }
+    fun command(task: AgentTask, kind: CommandKind) {
+        if (kind == CommandKind.RESUME && task.blockedReason == TaskBlock.CALENDAR_PERMISSION_REQUIRED &&
+            !hasCalendarReadPermission(context)
+        ) {
+            permissionTaskId = task.id
+            requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
+        } else model.command(task, kind)
+    }
+    val canSubmit = tasks != null && !interaction.pending && !interaction.loadFailed && permissionTaskId == null
+    val back = { if (detailId != null && initialTaskId == null) detailId = null else onBack() }
+    BackHandler(enabled = detailId != null && initialTaskId == null, onBack = back)
     Scaffold(
         modifier = Modifier.testTag("task_center"),
         topBar = {
@@ -98,7 +139,7 @@ internal fun TaskCenterRoute(runtime: TaskRuntime, chatId: Int?, onBack: () -> U
             interaction.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }
             if (detailId != null && detail != null) {
                 item {
-                    TaskCard(detail, canSubmit, onCommand = { model.command(detail.task, it) },
+                    TaskCard(detail, canSubmit, onCommand = { command(detail.task, it) },
                         onReview = model::selectApproval, onOpenChat = onOpenChat)
                 }
                 items(detail.steps.sortedBy { it.step.ordinal }, key = { it.step.id }) { StepDetails(it) }
@@ -116,7 +157,7 @@ internal fun TaskCenterRoute(runtime: TaskRuntime, chatId: Int?, onBack: () -> U
                     tasks?.isEmpty() == true -> item { Text("タスクはまだありません。") }
                 }
                 items(tasks.orEmpty(), key = { it.task.id }) { snapshot ->
-                    TaskCard(snapshot, canSubmit, onCommand = { model.command(snapshot.task, it) },
+                    TaskCard(snapshot, canSubmit, onCommand = { command(snapshot.task, it) },
                         onReview = model::selectApproval, onOpenChat = onOpenChat, onDetails = { detailId = snapshot.task.id })
                 }
             } else if (!interaction.loadFailed) {
@@ -183,7 +224,9 @@ private fun TaskCard(
                             Button(onClick = { onCommand(CommandKind.RESUME) }, enabled = enabled) { Text("確認内容を更新") }
                         }
                     }
-                    task.canResume() -> Button(onClick = { onCommand(CommandKind.RESUME) }, enabled = enabled) { Text("再開") }
+                    task.canResume() -> Button(onClick = { onCommand(CommandKind.RESUME) }, enabled = enabled) {
+                        Text(if (task.blockedReason == TaskBlock.CALENDAR_PERMISSION_REQUIRED) "権限を確認して再開" else "再開")
+                    }
                     task.canRetry(current) -> Button(onClick = { onCommand(CommandKind.RETRY) }, enabled = enabled) { Text("再試行") }
                 }
                 if (task.canPause()) {
@@ -204,6 +247,10 @@ private fun TaskCard(
 @Composable
 private fun StepDetails(snapshot: TaskStepSnapshot) {
     val step = snapshot.step
+    val calendarQuery = remember(step.descriptor) {
+        if (step.descriptor.capabilityId == TaskCapability.CALENDAR_WEEK.id) calendarTaskQuery(step.descriptor.inputJson)
+        else null
+    }
     Card(Modifier.fillMaxWidth().testTag("task_step_${step.id}")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("${step.ordinal + 1}. ${stepTitle(step)}", style = MaterialTheme.typography.titleMedium)
@@ -217,6 +264,7 @@ private fun StepDetails(snapshot: TaskStepSnapshot) {
                 StepState.CANCELLED -> "中止"
             })
             Text("実行先 ${step.descriptor.destinationLabel}")
+            calendarQuery?.let { Text("${it.start}〜${it.endExclusive.minusDays(1)}（${it.zone.id}）") }
             step.outputText?.let { Text(it) }
         }
     }
@@ -283,6 +331,7 @@ private fun AgentTask.statusLabel(): String = when (state) {
         TaskBlock.FOREGROUND_REQUIRED -> "画面を閉じたため停止中"
         TaskBlock.RECOVERY_REQUIRED -> "中断したタスクを復元済み"
         TaskBlock.POLICY_CHANGED -> "実行条件が変更されました"
+        TaskBlock.CALENDAR_PERMISSION_REQUIRED -> "カレンダーの読み取り権限が必要です"
         TaskBlock.OUTCOME_UNKNOWN -> "結果不明"
         null -> "停止中"
     }

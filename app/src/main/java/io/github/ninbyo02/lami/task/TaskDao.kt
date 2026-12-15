@@ -48,7 +48,10 @@ interface TaskDao {
     @Query("SELECT * FROM task_step WHERE id = :id") suspend fun step(id: String): TaskStep?
     @Query("SELECT * FROM task_step WHERE taskId = :taskId ORDER BY ordinal") suspend fun steps(taskId: String): List<TaskStep>
     @Query("SELECT * FROM task_attempt WHERE id = :id") suspend fun attempt(id: String): TaskAttempt?
-    @Query("SELECT COUNT(*) FROM task_attempt WHERE stepId = :stepId AND dispatchedAtEpochMs IS NOT NULL")
+    @Query("""
+        SELECT COUNT(*) FROM task_attempt WHERE stepId = :stepId AND dispatchedAtEpochMs IS NOT NULL
+          AND (resultCode IS NULL OR resultCode != 'CALENDAR_PERMISSION_REQUIRED')
+    """)
     suspend fun dispatchCount(stepId: String): Int
 
     @Query("SELECT * FROM task_approval WHERE id = :id") suspend fun approval(id: String): TaskApproval?

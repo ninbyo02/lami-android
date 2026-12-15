@@ -614,6 +614,7 @@ internal fun ChatLiveConversationControls(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("live-calendar-read")) {
                 Text(when (calendarRequest.stage) {
                     CalendarReadingStage.READING -> "Googleカレンダーの予定を確認中"
+                    CalendarReadingStage.SUBMITTING_TASK -> "予定の照会をタスクに登録中"
                     CalendarReadingStage.PERMISSION -> "カレンダーの読み取り許可を確認中"
                     CalendarReadingStage.READY -> "予定の案内待ち"
                 }, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
