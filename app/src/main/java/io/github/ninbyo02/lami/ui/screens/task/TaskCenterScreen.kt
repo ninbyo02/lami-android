@@ -9,24 +9,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -39,10 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -69,6 +79,7 @@ import io.github.ninbyo02.lami.task.TaskStep
 import io.github.ninbyo02.lami.task.TaskStepSnapshot
 import io.github.ninbyo02.lami.task.calendarTaskQuery
 import io.github.ninbyo02.lami.task.canCancel
+import io.github.ninbyo02.lami.task.canDelete
 import io.github.ninbyo02.lami.task.canPause
 import io.github.ninbyo02.lami.task.canResume
 import io.github.ninbyo02.lami.task.canRetry
@@ -90,10 +101,30 @@ internal fun TaskCenterRoute(
     initialTaskId: String? = null,
 ) {
     val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
-    val tasks by model.tasks.collectAsStateWithLifecycle()
     val interaction by model.interaction.collectAsStateWithLifecycle()
     var detailId by rememberSaveable { mutableStateOf(initialTaskId) }
-    val detail = tasks?.firstOrNull { it.task.id == detailId }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    val selectedTaskId = detailId
+    val tasks = if (selectedTaskId == null) key(showHistory) {
+        val list by (if (showHistory) model.history else model.tasks).collectAsStateWithLifecycle()
+        list
+    } else null
+    val detailState = selectedTaskId?.let { id ->
+        key(id) {
+            val source = remember { model.detail(id) }
+            val state by source.collectAsStateWithLifecycle(initialValue = null)
+            state
+        }
+    }
+    val detail = detailState?.snapshot
+    var deleteTarget by remember(selectedTaskId) { mutableStateOf<AgentTask?>(null) }
+    val taskListScroll = rememberLazyListState()
+    val historyScroll = rememberLazyListState()
+    val listScroll = when {
+        selectedTaskId != null -> key(selectedTaskId) { rememberLazyListState() }
+        showHistory -> historyScroll
+        else -> taskListScroll
+    }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -103,7 +134,7 @@ internal fun TaskCenterRoute(
         permissionTaskId = null
         if (granted && taskId != null) scope.launch {
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-            val task = tasks?.firstOrNull { it.task.id == taskId }?.task
+            val task = model.detail(taskId).first().snapshot?.task
             if (task?.blockedReason == TaskBlock.CALENDAR_PERMISSION_REQUIRED && hasCalendarReadPermission(context)) {
                 model.command(task, CommandKind.RESUME)
             }
@@ -117,22 +148,36 @@ internal fun TaskCenterRoute(
             requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
         } else model.command(task, kind)
     }
-    val canSubmit = tasks != null && !interaction.pending && !interaction.loadFailed && permissionTaskId == null
+    val canSubmit = (tasks != null || detail != null) &&
+        !interaction.pending && !interaction.loadFailed && permissionTaskId == null
     val back = { if (detailId != null && initialTaskId == null) detailId = null else onBack() }
     BackHandler(enabled = detailId != null && initialTaskId == null, onBack = back)
     Scaffold(
         modifier = Modifier.testTag("task_center"),
         topBar = {
-            TopAppBar(
-                title = { Text(if (detailId != null) "タスクの詳細" else stringResource(R.string.task_center_title)) },
-                navigationIcon = {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(if (detailId != null) "タスクの詳細" else stringResource(R.string.task_center_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
+                    },
+                )
+                if (selectedTaskId == null) {
+                    TabRow(selectedTabIndex = if (showHistory) 1 else 0) {
+                        Tab(selected = !showHistory, onClick = { showHistory = false },
+                            modifier = Modifier.testTag("task_list_tab"),
+                            text = { Text(stringResource(R.string.task_center_list_tab)) })
+                        Tab(selected = showHistory, onClick = { showHistory = true },
+                            modifier = Modifier.testTag("task_history_tab"),
+                            text = { Text(stringResource(R.string.task_center_history_tab)) })
+                    }
+                }
+            }
         },
     ) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(insets),
+            state = listScroll,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -140,11 +185,12 @@ internal fun TaskCenterRoute(
             if (detailId != null && detail != null) {
                 item {
                     TaskCard(detail, canSubmit, onCommand = { command(detail.task, it) },
-                        onReview = model::selectApproval, onOpenChat = onOpenChat)
+                        onReview = model::selectApproval, onOpenChat = onOpenChat,
+                        onDelete = if (detail.task.canDelete()) ({ deleteTarget = detail.task }) else null)
                 }
                 items(detail.steps.sortedBy { it.step.ordinal }, key = { it.step.id }) { StepDetails(it) }
             } else if (detailId == null) {
-                item {
+                if (!showHistory) item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Button(onClick = { model.create(chatId, TaskPlan.status) }, enabled = canSubmit,
                             modifier = Modifier.testTag("task_create_status")) { Text("端末の状態を確認") }
@@ -154,14 +200,16 @@ internal fun TaskCenterRoute(
                 }
                 when {
                     tasks == null && !interaction.loadFailed -> item { Text("タスクを読み込み中…") }
-                    tasks?.isEmpty() == true -> item { Text("タスクはまだありません。") }
+                    tasks?.isEmpty() == true -> item {
+                        Text(if (showHistory) stringResource(R.string.task_center_history_empty) else "タスクはまだありません。")
+                    }
                 }
                 items(tasks.orEmpty(), key = { it.task.id }) { snapshot ->
                     TaskCard(snapshot, canSubmit, onCommand = { command(snapshot.task, it) },
                         onReview = model::selectApproval, onOpenChat = onOpenChat, onDetails = { detailId = snapshot.task.id })
                 }
             } else if (!interaction.loadFailed) {
-                item { Text(if (tasks == null) "タスクを読み込み中…" else "タスクが見つかりません。") }
+                item { Text(if (detailState == null) "タスクを読み込み中…" else "タスクが見つかりません。") }
             }
         }
     }
@@ -169,7 +217,10 @@ internal fun TaskCenterRoute(
     // All three rows come from one Room snapshot. Losing PENDING closes the dialog even
     // if the receipt has yet to be delivered to this screen.
     val selected = interaction.approvalId
-    val reviewingTask = tasks?.firstOrNull { it.pendingReview()?.id == selected && selected != null }
+    val reviewingTask = selected?.let { approvalId ->
+        detail?.takeIf { it.pendingReview()?.id == approvalId }
+            ?: tasks?.firstOrNull { it.pendingReview()?.id == approvalId }
+    }
     val approval = reviewingTask?.pendingReview()
     val step = reviewingTask?.currentStep?.step
     if (reviewingTask != null && approval != null && step != null) {
@@ -182,6 +233,19 @@ internal fun TaskCenterRoute(
             )
         }
     }
+
+    deleteTarget?.let { target ->
+        TaskDeleteDialog(
+            task = target,
+            onDismiss = { deleteTarget = null },
+            onDelete = { deleteChatResult ->
+                deleteTarget = null
+                model.command(target, CommandKind.DELETE, deleteChatResult = deleteChatResult) {
+                    if (detailId == target.id) detailId = null
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -193,6 +257,7 @@ private fun TaskCard(
     onReview: (String) -> Unit,
     onOpenChat: (Int) -> Unit,
     onDetails: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val task = snapshot.task
     val current = snapshot.currentStep?.step
@@ -210,7 +275,7 @@ private fun TaskCard(
                 Text("処理が実行された可能性があります。結果の確認が必要です。")
                 if (task.control == TaskControl.CANCEL) Text("残りの手順は中止しました。")
             }
-            if (task.state == TaskState.CANCELLED && finished > 0) Text("完了済みの手順と結果は履歴に残ります。")
+            if (task.state == TaskState.CANCELLED && finished > 0) Text("完了済みの手順と結果は詳細で確認できます。")
             if (task.state == TaskState.COMPLETED && task.chatId != null && task.finalMessageId == null) {
                 Text("会話への結果保存待ち")
             }
@@ -239,9 +304,51 @@ private fun TaskCard(
                 }
                 onDetails?.let { TextButton(onClick = it) { Text("詳細") } }
                 task.chatId?.let { id -> TextButton(onClick = { onOpenChat(id) }) { Text("関連する会話") } }
+                onDelete?.let {
+                    TextButton(
+                        onClick = it,
+                        enabled = enabled,
+                        modifier = Modifier.testTag("task_delete"),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(R.string.task_center_delete))
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun TaskDeleteDialog(task: AgentTask, onDismiss: () -> Unit, onDelete: (Boolean) -> Unit) {
+    val hasChatResult = task.chatId != null && task.finalMessageId != null
+    var deleteChatResult by remember(task.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.task_center_delete)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.task_center_delete_body, task.title))
+                if (hasChatResult) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("task_delete_chat_result")
+                            .toggleable(value = deleteChatResult, role = Role.Checkbox, onValueChange = { deleteChatResult = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = deleteChatResult, onCheckedChange = null)
+                        Text(stringResource(R.string.task_center_delete_chat_result))
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.task_center_delete_dismiss)) } },
+        confirmButton = {
+            TextButton(onClick = { onDelete(hasChatResult && deleteChatResult) }, modifier = Modifier.testTag("task_delete_confirm")) {
+                Text(stringResource(R.string.task_center_delete_confirm), color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
 }
 
 @Composable

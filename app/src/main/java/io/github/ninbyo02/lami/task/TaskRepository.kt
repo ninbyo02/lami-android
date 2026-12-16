@@ -4,6 +4,10 @@ import androidx.room.withTransaction
 import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.repository.ChatRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 
 internal class TaskRepository(
     private val database: ChatDatabase,
@@ -16,10 +20,19 @@ internal class TaskRepository(
     data class Creation(val taskId: String, val created: Boolean)
     data class Receipt(val result: CommandResult, val shouldRun: Boolean = false)
 
-    fun observe() = dao.observeTasks()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observe(inHistory: Boolean = false) = flow {
+        while (true) {
+            emit(clock.epochMs() - HISTORY_AGE_MS)
+            delay(HISTORY_REFRESH_MS)
+        }
+    }.flatMapLatest { cutoff -> dao.observeTasks(inHistory, cutoff) }
+
+    fun observeTask(taskId: String) = dao.observeTask(taskId)
 
     suspend fun create(originKey: String, chatId: Int?, plan: TaskPlan): Creation = database.withTransaction {
         require(originKey.isNotBlank() && originKey.length <= 128)
+        require(!dao.wasTaskDeleted(deletedOriginId(originKey))) { "TASK_DELETED" }
         val rules = policy()
         val descriptors = plan.descriptors(rules)
         val fingerprint = plan.fingerprint(chatId, rules, descriptors)
@@ -68,6 +81,7 @@ internal class TaskRepository(
         if (task.version != command.expectedVersion) return@withTransaction reject(task, command, CommandCode.STALE_VERSION)
         val step = nextStep(task.id)
         when (command.kind) {
+            CommandKind.DELETE -> delete(task, command)
             CommandKind.APPROVE, CommandKind.REJECT -> decide(task, step, command)
             CommandKind.PAUSE, CommandKind.CANCEL -> stop(task, step, command)
             CommandKind.RESUME -> resume(task, step, command)
@@ -77,6 +91,23 @@ internal class TaskRepository(
             }
         }
     }
+
+    private suspend fun delete(task: AgentTask, command: TaskCommand): Receipt {
+        if (!task.canDelete()) return reject(task, command, CommandCode.NOT_ALLOWED)
+        if (command.deleteChatResult && task.chatId != null && task.finalMessageId != null) {
+            val messages = database.messageDao()
+            val result = messages.getMessageById(task.finalMessageId)
+            if (result != null && result.chatId == task.chatId && !result.isSendbyMe) messages.deleteMessage(result)
+        }
+        dao.detachCommandReceipts(task.id)
+        check(dao.deleteTask(task.id, task.version) == 1)
+        // Reserve the deleted origin so a late retry cannot execute the task again.
+        dao.recordEvent(null, clock.epochMs(), "command.delete", "", command, CommandCode.ACCEPTED,
+            eventId = deletedOriginId(task.originKey))
+        return Receipt(CommandResult(CommandCode.ACCEPTED, -1))
+    }
+
+    private fun deletedOriginId(originKey: String) = hashFields("deleted-task-origin-v1", originKey)
 
     private suspend fun decide(task: AgentTask, step: TaskStep?, command: TaskCommand): Receipt {
         val approval = command.approvalId?.let { dao.approval(it) }
@@ -390,5 +421,7 @@ internal class TaskRepository(
         private const val LOCAL_ACTOR = "local-user-ui"
         private const val APPROVAL_TTL_MS = 60_000L
         private const val MAX_DISPATCHES = 3
+        private const val HISTORY_AGE_MS = 7 * 24 * 60 * 60 * 1_000L
+        private const val HISTORY_REFRESH_MS = 60_000L
     }
 }

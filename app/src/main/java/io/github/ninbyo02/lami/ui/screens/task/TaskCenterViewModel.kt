@@ -9,17 +9,22 @@ import io.github.ninbyo02.lami.task.TaskApproval
 import io.github.ninbyo02.lami.task.TaskCommand
 import io.github.ninbyo02.lami.task.TaskPlan
 import io.github.ninbyo02.lami.task.TaskRuntime
+import io.github.ninbyo02.lami.task.TaskSnapshot
 import io.github.ninbyo02.lami.task.newTaskId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal class TaskCenterViewModel(private val runtime: TaskRuntime) : ViewModel() {
+    data class Detail(val snapshot: TaskSnapshot?)
+
     data class Interaction(
         val approvalId: String? = null,
         val pending: Boolean = false,
@@ -29,9 +34,21 @@ internal class TaskCenterViewModel(private val runtime: TaskRuntime) : ViewModel
 
     private val _interaction = MutableStateFlow(Interaction())
     val interaction = _interaction.asStateFlow()
-    val tasks = runtime.tasks.catch {
+    val tasks = taskList(runtime.tasks)
+    val history = taskList(runtime.history)
+
+    private fun taskList(source: Flow<List<TaskSnapshot>>) = source.catch {
+        onLoadFailure()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
+
+    fun detail(taskId: String) = runtime.observeTask(taskId).map(::Detail).catch {
+        onLoadFailure()
+        emit(Detail(null))
+    }
+
+    private fun onLoadFailure() {
         _interaction.update { it.copy(loadFailed = true, notice = "タスクを読み込めませんでした。") }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
 
     fun selectApproval(approvalId: String?) {
         _interaction.update { if (it.pending) it else it.copy(approvalId = approvalId, notice = null) }
@@ -42,8 +59,16 @@ internal class TaskCenterViewModel(private val runtime: TaskRuntime) : ViewModel
         _interaction.update { it.copy(notice = null) }
     }
 
-    fun command(task: AgentTask, kind: CommandKind, approval: TaskApproval? = null) = submit {
-        val result = runtime.dispatch(TaskCommand(newTaskId(), task.id, task.version, kind, approval?.id, approval?.subjectHash))
+    fun command(
+        task: AgentTask,
+        kind: CommandKind,
+        approval: TaskApproval? = null,
+        deleteChatResult: Boolean = false,
+        onAccepted: () -> Unit = {},
+    ) = submit {
+        val result = runtime.dispatch(TaskCommand(
+            newTaskId(), task.id, task.version, kind, approval?.id, approval?.subjectHash, deleteChatResult,
+        ))
         val notice = when (result.code) {
             CommandCode.ACCEPTED -> null
             CommandCode.APPROVAL_EXPIRED -> "承認期限が過ぎました。確認内容を更新してください。"
@@ -51,6 +76,7 @@ internal class TaskCenterViewModel(private val runtime: TaskRuntime) : ViewModel
             else -> "タスクの状態が変わりました。最新の表示を確認してください。"
         }
         _interaction.update { it.copy(approvalId = null, notice = notice) }
+        if (result.accepted) onAccepted()
     }
 
     private fun submit(block: suspend () -> Unit) {

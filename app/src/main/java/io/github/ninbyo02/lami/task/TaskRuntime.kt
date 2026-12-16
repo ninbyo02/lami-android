@@ -51,9 +51,17 @@ internal class TaskRuntime(
         }
     }
 
-    val tasks = flow {
+    val tasks = observeTasks(inHistory = false)
+    val history = observeTasks(inHistory = true)
+
+    private fun observeTasks(inHistory: Boolean) = flow {
         recovery.await()
-        emitAll(repository.observe())
+        emitAll(repository.observe(inHistory))
+    }
+
+    fun observeTask(taskId: String) = flow {
+        recovery.await()
+        emitAll(repository.observeTask(taskId))
     }
 
     fun onVisible(owner: Any) = foreground.started(owner)
