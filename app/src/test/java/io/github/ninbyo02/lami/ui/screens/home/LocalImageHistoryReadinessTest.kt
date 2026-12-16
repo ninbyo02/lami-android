@@ -46,17 +46,29 @@ class LocalImageHistoryReadinessTest {
 
     @Test fun firstSubmissionResolvesItsChatBeforeStartingTheDurableAssistantRow() {
         val chat = source("ChatScreen")
-        val local = chat.substringAfter("var currentChatId = effectiveChatId", chat)
-        assertTrue(local.contains("viewModel.insertChatAndReturnId("))
-        assertTrue(local.contains("currentChatId = newChatId"))
-        assertTrue(chat.contains("val resolvedChatId = currentChatId"))
-        assertTrue(chat.contains("localChatHistoryReady = localChatHistoryReady"))
-        val start = chat.indexOf("var currentChatId = effectiveChatId")
-        assertTrue(start >= 0)
-        val create = chat.indexOf("viewModel.insertChatAndReturnId(", start)
-        val resolved = chat.indexOf("val resolvedChatId = currentChatId", start)
-        val lifecycle = chat.indexOf("Failed to start local generation", start)
-        assertTrue(create >= start && resolved > create && lifecycle > resolved)
+        val chatCreation = chat.substringAfter("LaunchedEffect(chatId) {", "")
+            .substringBefore("LaunchedEffect(sortedChats) {")
+            .substringAfter("effectiveChatId = withContext(Dispatchers.IO) {", "")
+            .substringBefore("}")
+        assertTrue(chatCreation.contains("viewModel.insertChatAndReturnId("))
+
+        val destination = chat.substringAfter("fun currentLocalSendDestination()", "")
+            .substringBefore("fun isCurrentLocalSend(")
+        assertTrue(destination.contains("val currentChatId = effectiveChatId ?: return null"))
+        assertTrue(destination.contains("return LocalSendDestination(currentChatId, currentLocalSendModel)"))
+
+        val acceptance = chat.substringAfter("val destination = currentLocalSendDestination()", "")
+            .substringBefore("if (!localSendOwner.reserve(localSendRequest)) return@send", "")
+        assertTrue(acceptance.contains("it.chatId == composerChatId"))
+        assertTrue(acceptance.contains("destination = destination,"))
+
+        val genericSend = chat.substringAfter("genericSend@ {", "")
+        val startLifecycle = "val lifecycle = startStreamingAssistantLifecycleSerialized("
+        val setup = genericSend.substringBefore(startLifecycle, "")
+        val assistantRow = genericSend.substringAfter(startLifecycle, "")
+            .substringBefore("startFailureMessage = \"Failed to start local generation\"", "")
+        assertTrue(setup.contains("val currentChatId = localSendRequest.chatId"))
+        assertTrue(assistantRow.contains("chatId = currentChatId,"))
     }
 
     @Test fun npuRechecksCancellationAfterSynchronousImagePrefillBeforeSending() {
