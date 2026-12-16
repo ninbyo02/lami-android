@@ -1299,6 +1299,7 @@ class AsrSessionCoordinatorTest {
         val operations = mutableListOf<String>()
         val stopStarted = CountDownLatch(1)
         val releaseStop = CountDownLatch(1)
+        val secondCloseFinished = CountDownLatch(1)
         val firstFailure = AtomicReference<Throwable?>()
         val secondFailure = AtomicReference<Throwable?>()
         var stopCount = 0
@@ -1341,11 +1342,14 @@ class AsrSessionCoordinatorTest {
                 coordinator.close()
             } catch (failure: Throwable) {
                 secondFailure.set(failure)
+            } finally {
+                secondCloseFinished.countDown()
             }
         }
         firstClose.start()
         assertTrue(stopStarted.await(5, TimeUnit.SECONDS))
         secondClose.start()
+        assertFalse(secondCloseFinished.await(200, TimeUnit.MILLISECONDS))
         releaseStop.countDown()
         firstClose.join(5_000)
         secondClose.join(5_000)
@@ -1359,6 +1363,51 @@ class AsrSessionCoordinatorTest {
         assertEquals(1, session.cancelCount)
         assertEquals(1, session.closeCount)
         assertEquals(1, engine.closeCount)
+    }
+
+    @Test
+    fun `a later close retries failed releases without repeating successful cleanup`() {
+        val operations = mutableListOf<String>()
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
+        var sourceCloseAttempts = 0
+        var engineCloseAttempts = 0
+        val source = object : AudioFrameSource {
+            override suspend fun read(): Pcm16Frame? = null
+            override fun stop() { operations += "source.stop" }
+            override fun close() {
+                operations += "source.close"
+                check(++sourceCloseAttempts > 1) { "private source failure" }
+            }
+        }
+        val engine = object : AsrEngine {
+            override suspend fun open(model: VerifiedModel): AsrSession = session
+            override fun close() {
+                operations += "engine.close"
+                check(++engineCloseAttempts > 1) { "private engine failure" }
+            }
+        }
+        val coordinator = AsrSessionCoordinator(engine)
+        runImmediate {
+            coordinator.prepare(fixtureModel())
+            coordinator.start(source)
+        }
+
+        val failure = assertThrows(IllegalStateException::class.java) { coordinator.close() }
+        assertEquals("source.close failed: IllegalStateException", failure.message)
+        val rejected = assertThrows(IllegalStateException::class.java) {
+            runImmediate { coordinator.start(source) }
+        }
+        assertEquals("start rejected: coordinator closing", rejected.message)
+        coordinator.close()
+        coordinator.close()
+
+        assertEquals(
+            listOf(
+                "source.stop", "source.close", "session.cancel", "session.close", "engine.close",
+                "source.close", "engine.close",
+            ),
+            operations,
+        )
     }
 
     @Test

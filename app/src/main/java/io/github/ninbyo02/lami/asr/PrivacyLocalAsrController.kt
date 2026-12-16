@@ -24,10 +24,16 @@ import io.github.ninbyo02.lami.asr.platform.model.AndroidLocalModelStore
 import io.github.ninbyo02.lami.asr.platform.sherpa.SherpaOfflineAsrEngine
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 internal enum class PrivacyAsrPhase {
     PREPARING,
@@ -49,7 +55,7 @@ internal data class PrivacyAsrScreenState(
     val endReason: io.github.ninbyo02.lami.asr.foundation.vad.FinalizeReason? = null,
 )
 
-internal interface PrivacyAsrSession : AutoCloseable {
+internal interface PrivacyAsrSession {
     val stagingPath: String
 
     suspend fun prepare(): PrivacyAsrScreenState
@@ -62,6 +68,9 @@ internal interface PrivacyAsrSession : AutoCloseable {
     fun releaseReview(): PrivacyAsrScreenState
     fun commit(editedText: String): PrivacyAsrScreenState
     fun discard(): PrivacyAsrScreenState
+
+    /** Waits for active work and releases its resources. A failed close can be retried. */
+    suspend fun close()
 }
 
 internal class PrivacyLocalAsrController(
@@ -72,23 +81,30 @@ internal class PrivacyLocalAsrController(
     private val listeningSettings: AsrListeningSettings = AsrListeningSettings(),
     private val engine: io.github.ninbyo02.lami.asr.foundation.asr.AsrEngine = SherpaOfflineAsrEngine(),
     private val preparedModel: io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel? = null,
+    private val captureSourceFactory: ((Int) -> AudioRecordFrameSource)? = null,
 ) : PrivacyAsrSession {
     private val appContext = context.applicationContext
     private val modelStore = AndroidLocalModelStore(appContext)
     private val coordinator = AsrSessionCoordinator(engine)
     @Volatile
     private var captureObserver = AudioCaptureObserver.NONE
-    private val meetingCaptureMonitor = Any()
+    private val lifecycleMonitor = Any()
+    private val closeMutex = Mutex()
+    private val activeOperations = mutableSetOf<Job>()
+    private val ownedCaptures = mutableSetOf<AutoCloseable>()
+    private var lifecycle = Lifecycle.OPEN
     private var meetingCapture: ContinuousAudioFrameSource? = null
-    @Volatile
-    private var closed = false
+    private var singleCapture: AudioRecordFrameSource? = null
     private var lastEndpointTerminal: VadEndpointTerminal? = null
     private val finishRequested = java.util.concurrent.atomic.AtomicBoolean(false)
-    @Volatile private var singleCapture: AudioRecordFrameSource? = null
 
     suspend fun stopAndKeep() = withContext(Dispatchers.IO) {
-        finishRequested.set(true)
-        runCatching { singleCapture?.finish() }
+        val capture = synchronized(lifecycleMonitor) {
+            if (lifecycle != Lifecycle.OPEN) return@withContext
+            finishRequested.set(true)
+            singleCapture
+        }
+        runCatching { capture?.finish() }
         Unit
     }
 
@@ -99,17 +115,19 @@ internal class PrivacyLocalAsrController(
         captureObserver = observer
     }
 
-    override suspend fun prepare(): PrivacyAsrScreenState = withContext(Dispatchers.IO) {
-        check(!closed)
+    override suspend fun prepare(): PrivacyAsrScreenState = whileOpen {
         tracePrepare("begin")
         try {
             resetCoordinatorAfterFailure()
             tracePrepare("model_load_begin")
             val model = preparedModel ?: modelStore.loadOrInstall()
             tracePrepare("model_verified")
+            currentCoroutineContext().ensureActive()
             coordinator.prepare(model)
             tracePrepare("engine_${coordinator.state.phase}_${coordinator.state.errorMessage.orEmpty()}")
             stateAfterPrepare()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Throwable) {
             tracePrepare("failed_${failure.javaClass.simpleName}")
             val missing = runCatching { modelStore.missingStagedFiles() }.getOrDefault(emptyList())
@@ -134,13 +152,15 @@ internal class PrivacyLocalAsrController(
     }
 
     override suspend fun importModel(uris: List<Uri>): PrivacyAsrScreenState =
-        withContext(Dispatchers.IO) {
-            check(!closed)
+        whileOpen {
             try {
                 resetCoordinatorAfterFailure()
                 val model = modelStore.importSelected(uris)
+                currentCoroutineContext().ensureActive()
                 coordinator.prepare(model)
                 stateAfterPrepare("モデルを検証して端末内へ導入しました。")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Throwable) {
                 val safeDetail = if (failure is ModelInstallationException) {
                     failure.message
@@ -155,15 +175,27 @@ internal class PrivacyLocalAsrController(
 
     suspend fun recordWakeWordUtterance(): PrivacyAsrScreenState = recordSingleUtterance(wakeCandidate = true)
 
-    private suspend fun recordSingleUtterance(wakeCandidate: Boolean): PrivacyAsrScreenState = withContext(Dispatchers.IO) {
-        check(!closed)
+    private suspend fun recordSingleUtterance(wakeCandidate: Boolean): PrivacyAsrScreenState = whileOpen {
         try {
-            if (finishRequested.get()) return@withContext readyState("音声入力を停止しました。")
+            if (finishRequested.get()) return@whileOpen readyState("音声入力を停止しました。")
             conversationAudio.start()
-            createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES).use { source ->
-                singleCapture = source
+            val source = synchronized(lifecycleMonitor) {
+                checkOpen()
+                check(singleCapture == null) { "single capture is already active" }
+                createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES).also {
+                    singleCapture = it
+                    ownedCaptures += it
+                }
+            }
+            try {
                 if (finishRequested.get()) source.finish()
                 recognize(source, wakeCandidate)
+            } finally {
+                try {
+                    closeCapture(source)
+                } finally {
+                    synchronized(lifecycleMonitor) { singleCapture = null }
+                }
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
@@ -174,15 +206,13 @@ internal class PrivacyLocalAsrController(
         } catch (failure: Throwable) {
             errorState("record failed: ${failure.javaClass.simpleName}")
         } finally {
-            singleCapture = null
             safeNotifyCaptureEvent(AudioCaptureEvent.Inactive)
             conversationAudio.stop()
         }
     }
 
     override suspend fun recordMeetingUtterance(): PrivacyAsrScreenState =
-        withContext(Dispatchers.IO) {
-            check(!closed)
+        whileOpen {
             try {
                 conversationAudio.start()
                 recognize(openMeetingSegmentSource())
@@ -204,7 +234,7 @@ internal class PrivacyLocalAsrController(
             }
         }
 
-    override suspend fun endMeetingCapture() = withContext(Dispatchers.IO) {
+    override suspend fun endMeetingCapture() = whileOpen {
         try {
             closeMeetingCapture()
         } finally {
@@ -212,8 +242,7 @@ internal class PrivacyLocalAsrController(
         }
     }
 
-    override suspend fun cancel(): PrivacyAsrScreenState = withContext(Dispatchers.IO) {
-        check(!closed)
+    override suspend fun cancel(): PrivacyAsrScreenState = whileOpen {
         val capture = detachMeetingCapture()
         val stopFailure = runCatching { capture?.stop() }.exceptionOrNull()
         val coordinatorFailure = runCatching {
@@ -236,31 +265,31 @@ internal class PrivacyLocalAsrController(
         }
     }
 
-    override fun releaseReview(): PrivacyAsrScreenState {
-        check(!closed)
+    override fun releaseReview(): PrivacyAsrScreenState = synchronized(lifecycleMonitor) {
+        checkOpen()
         coordinator.discardReview()
-        return readyState()
+        readyState()
     }
 
-    override fun commit(editedText: String): PrivacyAsrScreenState {
-        check(!closed)
+    override fun commit(editedText: String): PrivacyAsrScreenState = synchronized(lifecycleMonitor) {
+        checkOpen()
         val final = checkNotNull(coordinator.state.transcript)
         val normalized = editedText.trim()
         check(normalized.isNotEmpty()) { "committed transcript is blank" }
         val reviewed = if (normalized == final.text) final else final.revise(normalized)
         val committed = reviewed.commit()
         coordinator.discardReview()
-        return PrivacyAsrScreenState(
+        PrivacyAsrScreenState(
             phase = PrivacyAsrPhase.COMMITTED,
             detail = "文字起こしを確定しました。",
             transcript = committed,
         )
     }
 
-    override fun discard(): PrivacyAsrScreenState {
-        check(!closed)
+    override fun discard(): PrivacyAsrScreenState = synchronized(lifecycleMonitor) {
+        checkOpen()
         coordinator.discardReview()
-        return readyState("文字起こしを破棄しました。")
+        readyState("文字起こしを破棄しました。")
     }
 
     private suspend fun recognize(source: AudioFrameSource, wakeCandidate: Boolean = false): PrivacyAsrScreenState {
@@ -296,6 +325,7 @@ internal class PrivacyLocalAsrController(
 
     @SuppressLint("MissingPermission")
     private fun createCaptureSource(capacityFrames: Int): AudioRecordFrameSource {
+        captureSourceFactory?.let { return it(capacityFrames) }
         val permissionGate = AndroidMicrophonePermissionGate(appContext)
         check(permissionGate.isGranted()) { "microphone permission is not granted" }
         val platformInput = AndroidAudioRecordInput.create(source = audioInputSource)
@@ -321,16 +351,19 @@ internal class PrivacyLocalAsrController(
     }
 
     private fun openMeetingSegmentSource(): AudioFrameSource =
-        synchronized(meetingCaptureMonitor) {
-            check(!closed) { "controller is closed" }
+        synchronized(lifecycleMonitor) {
+            checkOpen()
             val capture = meetingCapture ?: ContinuousAudioFrameSource(
                 createCaptureSource(MEETING_CAPTURE_BUFFER_FRAMES),
-            ).also { meetingCapture = it }
+            ).also {
+                meetingCapture = it
+                ownedCaptures += it
+            }
             capture.openSegment()
         }
 
     private fun detachMeetingCapture(): ContinuousAudioFrameSource? =
-        synchronized(meetingCaptureMonitor) {
+        synchronized(lifecycleMonitor) {
             meetingCapture.also { meetingCapture = null }
         }
 
@@ -341,10 +374,15 @@ internal class PrivacyLocalAsrController(
 
     private fun closeDetachedMeetingCapture(capture: ContinuousAudioFrameSource) {
         try {
-            capture.close()
+            closeCapture(capture)
         } finally {
             safeNotifyCaptureEvent(AudioCaptureEvent.Inactive)
         }
+    }
+
+    private fun closeCapture(capture: AutoCloseable) {
+        capture.close()
+        synchronized(lifecycleMonitor) { ownedCaptures -= capture }
     }
 
     private fun safeNotifyCaptureEvent(event: AudioCaptureEvent) {
@@ -380,23 +418,67 @@ internal class PrivacyLocalAsrController(
         detail = message ?: "ASR処理に失敗しました。",
     )
 
-    override fun close() {
-        val capture = synchronized(meetingCaptureMonitor) {
-            if (closed) return
-            closed = true
-            meetingCapture.also { meetingCapture = null }
+    private fun checkOpen() {
+        check(lifecycle == Lifecycle.OPEN) { "ASR controller is closing or closed" }
+    }
+
+    private suspend fun <T> whileOpen(operation: suspend () -> T): T = withContext(Dispatchers.IO) {
+        val job = coroutineContext.job
+        synchronized(lifecycleMonitor) {
+            checkOpen()
+            activeOperations += job
         }
-        runCatching { capture?.stop() }
-        runCatching {
-            if (coordinator.state.phase in setOf(AsrPhase.LISTENING, AsrPhase.FINALIZING)) {
-                coordinator.cancelAndDiscard()
+        try {
+            operation()
+        } finally {
+            synchronized(lifecycleMonitor) { activeOperations -= job }
+        }
+    }
+
+    override suspend fun close() = withContext(NonCancellable) {
+        withContext(Dispatchers.IO) { closeMutex.withLock { closeResources() } }
+    }
+
+    private suspend fun closeResources() {
+        val operations = synchronized(lifecycleMonitor) {
+            if (lifecycle == Lifecycle.CLOSED) return
+            lifecycle = Lifecycle.CLOSING
+            activeOperations.toList()
+        }
+        // Cancelling the owners wakes suspended readers; native calls finish before releasing their engine.
+        operations.forEach { it.cancel() }
+        operations.joinAll()
+
+        val captures = synchronized(lifecycleMonitor) {
+            meetingCapture = null
+            ownedCaptures.toList()
+        }
+        var failureMessage: String? = null
+        fun release(operation: String, action: () -> Unit) {
+            try {
+                action()
+            } catch (failure: Throwable) {
+                if (failureMessage == null) {
+                    failureMessage = "$operation failed: ${failure.javaClass.simpleName}"
+                }
             }
         }
-        runCatching {
-            if (capture != null) closeDetachedMeetingCapture(capture)
+        for (capture in captures) {
+            release("capture.close") {
+                if (capture is ContinuousAudioFrameSource) closeDetachedMeetingCapture(capture)
+                else closeCapture(capture)
+            }
         }
-        runCatching { conversationAudio.stop() }
-        coordinator.close()
+        release("audio route stop", conversationAudio::stop)
+        release("coordinator.close", coordinator::close)
+        failureMessage?.let { throw IllegalStateException(it) }
+        synchronized(lifecycleMonitor) { lifecycle = Lifecycle.CLOSED }
+    }
+
+    private enum class Lifecycle {
+        OPEN,
+        CLOSING,
+        CLOSED,
     }
 
     private companion object {

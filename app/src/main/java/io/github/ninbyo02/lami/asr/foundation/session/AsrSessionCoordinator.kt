@@ -26,11 +26,13 @@ class AsrSessionCoordinator(
     private var vad: VadEngine? = null
     private var preparedModel: VerifiedModel? = null
     private var closed = false
-    private var closing = false
+    private var closeRequested = false
+    private var closeAttempt: CloseAttempt? = null
+    private var engineClosed = false
+    private val pendingCloses = mutableListOf<PendingClose>()
     private var operationInProgress = false
     private var activeOperation: String? = null
     private var cancellationRequested = false
-    private var terminalCloseFailureMessage: String? = null
     private val closeMonitor = Object()
     internal var beforeConsumeGateReleaseForTest: (() -> Unit)? = null
     internal var afterConcurrentCancellationRequestForTest: (() -> Unit)? = null
@@ -46,7 +48,9 @@ class AsrSessionCoordinator(
         try {
             state = stateMachine.reduce(state, AsrAction.RequestModelLoad)
             try {
+                currentCoroutineContext().ensureActive()
                 session = engine.open(model)
+                currentCoroutineContext().ensureActive()
                 preparedModel = model
                 state = stateMachine.reduce(state, AsrAction.ModelReady)
             } catch (failure: Throwable) {
@@ -83,8 +87,10 @@ class AsrSessionCoordinator(
                 }
                 if (session == null) {
                     val model = checkNotNull(preparedModel) { "start requires a prepared model" }
+                    currentCoroutineContext().ensureActive()
                     session = engine.open(model)
                 }
+                currentCoroutineContext().ensureActive()
             } catch (failure: Throwable) {
                 handleOperationalFailure("start", failure)
                 return
@@ -180,7 +186,7 @@ class AsrSessionCoordinator(
         var concurrentConsume = false
         val sourceToStop = synchronized(closeMonitor) {
             check(!closed) { "cancel rejected: coordinator closed" }
-            check(!closing) { "cancel rejected: coordinator closing" }
+            check(!closeRequested) { "cancel rejected: coordinator closing" }
             if (operationInProgress) {
                 check(activeOperation == "consume") { "cancel rejected: operation in progress" }
                 cancellationRequested = true
@@ -261,6 +267,9 @@ class AsrSessionCoordinator(
             check(source == null && session == null && preparedModel == null) {
                 "reset requires released resources and no prepared model"
             }
+            retryPendingCloses()?.let {
+                throw IllegalStateException(safeFailureMessage(it.operation, it.failure))
+            }
             state = stateMachine.reduce(state, AsrAction.Reset)
         } finally {
             endOperation()
@@ -275,31 +284,26 @@ class AsrSessionCoordinator(
         state = stateMachine.reduce(state, AsrAction.StopAndFinalize)
         source = null
         vad = null
-        val stopFailure = runCatching { activeSource.stop() }.exceptionOrNull()
-        val closeFailure = runCatching { activeSource.close() }.exceptionOrNull()
-        val vadCloseFailure = runCatching { activeVad?.close() }.exceptionOrNull()
+        val stopFailure = attemptCleanup("source.stop", activeSource::stop)
+        val closeFailure = closeResource("source.close", activeSource::close)
+        val vadCloseFailure = activeVad?.let { closeResource("vad.close", it::close) }
         val sourceFailure = stopFailure ?: closeFailure ?: vadCloseFailure
         if (sourceFailure != null) {
-            val operation = when (sourceFailure) {
-                stopFailure -> "source.stop"
-                closeFailure -> "source.close"
-                else -> "vad.close"
-            }
-            handleOperationalFailure(operation, sourceFailure)
+            handleOperationalFailure(sourceFailure.operation, sourceFailure.failure)
             return
         }
         throwIfCancellationRequested()
         val result = try {
-            activeSession.finish()
+            activeSession.finish().also { currentCoroutineContext().ensureActive() }
         } catch (failure: Throwable) {
             handleOperationalFailure("session.finish", failure)
             return
         }
         throwIfCancellationRequested()
         session = null
-        val sessionCloseFailure = runCatching { activeSession.close() }.exceptionOrNull()
+        val sessionCloseFailure = closeResource("session.close", activeSession::close)
         if (sessionCloseFailure != null) {
-            handleOperationalFailure("session.close", sessionCloseFailure)
+            handleOperationalFailure(sessionCloseFailure.operation, sessionCloseFailure.failure)
             return
         }
         throwIfCancellationRequested()
@@ -366,59 +370,76 @@ class AsrSessionCoordinator(
         session = null
         var firstFailure: CleanupFailure? = null
 
-        fun attempt(operation: String, release: () -> Unit) {
-            try {
-                release()
-            } catch (failure: Throwable) {
-                if (firstFailure == null) {
-                    firstFailure = CleanupFailure(operation, failure)
-                }
-            }
+        fun record(failure: CleanupFailure?) {
+            if (firstFailure == null) firstFailure = failure
         }
 
         if (activeSource != null) {
-            attempt("source.stop") { activeSource.stop() }
-            attempt("source.close") { activeSource.close() }
+            record(attemptCleanup("source.stop", activeSource::stop))
+            record(closeResource("source.close", activeSource::close))
         }
         if (activeVad != null) {
-            attempt("vad.close") { activeVad.close() }
+            record(closeResource("vad.close", activeVad::close))
         }
         if (activeSession != null) {
-            attempt("session.cancel") { activeSession.cancel() }
-            attempt("session.close") { activeSession.close() }
+            record(attemptCleanup("session.cancel", activeSession::cancel))
+            record(closeResource("session.close", activeSession::close))
+        }
+        return firstFailure
+    }
+
+    private fun attemptCleanup(operation: String, release: () -> Unit): CleanupFailure? = try {
+        release()
+        null
+    } catch (failure: Throwable) {
+        CleanupFailure(operation, failure)
+    }
+
+    private fun closeResource(operation: String, close: () -> Unit): CleanupFailure? =
+        attemptCleanup(operation, close)?.also { pendingCloses += PendingClose(operation, close) }
+
+    private fun retryPendingCloses(): CleanupFailure? {
+        val pending = pendingCloses.toList()
+        pendingCloses.clear()
+        var firstFailure: CleanupFailure? = null
+        for ((operation, close) in pending) {
+            val failure = closeResource(operation, close)
+            if (firstFailure == null) firstFailure = failure
         }
         return firstFailure
     }
 
     override fun close() {
-        synchronized(closeMonitor) {
-            while (closing) {
-                try {
-                    closeMonitor.wait()
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IllegalStateException("close interrupted")
+        val attempt = synchronized(closeMonitor) {
+            closeAttempt?.let { running ->
+                while (!running.finished) {
+                    try {
+                        closeMonitor.wait()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("close interrupted")
+                    }
                 }
-            }
-            if (closed) {
-                terminalCloseFailureMessage?.let { throw IllegalStateException(it) }
+                running.failureMessage?.let { throw IllegalStateException(it) }
                 return
             }
+            if (closed) return
             check(!operationInProgress) { "close rejected: operation in progress" }
-            closing = true
-            operationInProgress = true
-            activeOperation = "close"
+            closeRequested = true
+            CloseAttempt().also { closeAttempt = it }
         }
 
         var failureMessage: String? = null
         try {
+            val retryFailure = retryPendingCloses()
             val cleanupFailure = discardOwnedResources()
             preparedModel = null
-            state = state.copy(partialText = "", finalText = "")
-            val engineFailure = runCatching { engine.close() }.exceptionOrNull()
-            val firstFailure = cleanupFailure ?: engineFailure?.let {
-                CleanupFailure("engine.close", it)
+            state = state.copy(partialText = "", finalText = "", transcript = null)
+            val engineFailure = if (engineClosed) null else attemptCleanup("engine.close") {
+                engine.close()
+                engineClosed = true
             }
+            val firstFailure = retryFailure ?: cleanupFailure ?: engineFailure
             failureMessage = firstFailure?.let {
                 safeFailureMessage(it.operation, it.failure)
             }
@@ -426,11 +447,10 @@ class AsrSessionCoordinator(
             failureMessage = safeFailureMessage("close", failure)
         } finally {
             synchronized(closeMonitor) {
-                terminalCloseFailureMessage = failureMessage
-                closed = true
-                closing = false
-                operationInProgress = false
-                activeOperation = null
+                closed = engineClosed && pendingCloses.isEmpty()
+                attempt.failureMessage = failureMessage
+                attempt.finished = true
+                closeAttempt = null
                 closeMonitor.notifyAll()
             }
         }
@@ -440,7 +460,7 @@ class AsrSessionCoordinator(
     private fun beginOperation(operation: String) {
         synchronized(closeMonitor) {
             check(!closed) { "$operation rejected: coordinator closed" }
-            check(!closing) { "$operation rejected: coordinator closing" }
+            check(!closeRequested) { "$operation rejected: coordinator closing" }
             check(!operationInProgress) { "$operation rejected: operation in progress" }
             operationInProgress = true
             activeOperation = operation
@@ -505,6 +525,13 @@ class AsrSessionCoordinator(
         val operation: String,
         val failure: Throwable,
     )
+
+    private data class PendingClose(val operation: String, val close: () -> Unit)
+
+    private class CloseAttempt {
+        var finished = false
+        var failureMessage: String? = null
+    }
 
     private class SanitizedCancellationException :
         CancellationException(SANITIZED_CANCELLATION_MESSAGE)

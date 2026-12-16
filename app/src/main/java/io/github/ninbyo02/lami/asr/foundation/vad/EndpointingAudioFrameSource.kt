@@ -20,10 +20,13 @@ class EndpointingAudioFrameSource(
     private val policy: VadEndpointPolicy,
 ) : AudioFrameSource {
     private val monitor = Any()
+    private val closeMonitor = Any()
     private val ready = ArrayDeque<Pcm16Frame>()
     private var terminal: VadEndpointTerminal? = null
     private var stopped = false
     private var closed = false
+    private var delegateClosed = false
+    private var vadClosed = false
 
     override suspend fun read(): Pcm16Frame? {
         val context = currentCoroutineContext()
@@ -65,27 +68,23 @@ class EndpointingAudioFrameSource(
     }
 
     override fun close() {
-        synchronized(monitor) {
-            if (closed) return
-            closed = true
+        synchronized(closeMonitor) {
+            synchronized(monitor) { closed = true }
+            val stopFailure = runCatching { stop() }.exceptionOrNull()
+            val delegateFailure = runCatching {
+                if (!delegateClosed) {
+                    delegate.close()
+                    delegateClosed = true
+                }
+            }.exceptionOrNull()
+            val vadFailure = runCatching {
+                if (!vadClosed) {
+                    vad.close()
+                    vadClosed = true
+                }
+            }.exceptionOrNull()
+            (stopFailure ?: delegateFailure ?: vadFailure)?.let { throw it }
         }
-        var firstFailure: Throwable? = null
-        try {
-            stop()
-        } catch (failure: Throwable) {
-            firstFailure = failure
-        }
-        try {
-            delegate.close()
-        } catch (failure: Throwable) {
-            if (firstFailure == null) firstFailure = failure
-        }
-        try {
-            vad.close()
-        } catch (failure: Throwable) {
-            if (firstFailure == null) firstFailure = failure
-        }
-        firstFailure?.let { throw it }
     }
 
     private fun completeTerminal(value: VadEndpointTerminal): Pcm16Frame? = when (value) {

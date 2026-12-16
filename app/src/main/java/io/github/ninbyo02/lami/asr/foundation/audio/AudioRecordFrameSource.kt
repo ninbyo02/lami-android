@@ -220,6 +220,7 @@ class AudioRecordFrameSource(
             try {
                 input.stop()
             } catch (_: RuntimeException) {
+                synchronized(monitor) { nativeStopCalled = false }
                 // Continue joining; release is forbidden while the capture worker remains alive.
             }
         }
@@ -292,11 +293,12 @@ class AudioRecordFrameSource(
 
     private fun releaseLocked() {
         if (released) return
-        released = true
         input.release()
+        released = true
     }
 
     private fun releaseLockedIgnoringRuntimeFailure() {
+        stopRequested = true
         try {
             releaseLocked()
         } catch (_: RuntimeException) {

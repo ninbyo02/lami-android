@@ -10,9 +10,11 @@ internal class ContinuousAudioFrameSource(
     private val delegate: AudioFrameSource,
 ) : AutoCloseable {
     private val monitor = Any()
+    private val closeMonitor = Any()
     private var activeSegment: SegmentSource? = null
     private var stopped = false
     private var closed = false
+    private var delegateClosed = false
 
     fun openSegment(): AudioFrameSource = synchronized(monitor) {
         check(!closed) { "continuous audio source is closed" }
@@ -32,15 +34,16 @@ internal class ContinuousAudioFrameSource(
     }
 
     override fun close() {
-        val shouldClose = synchronized(monitor) {
-            if (closed) false else {
+        synchronized(closeMonitor) {
+            if (delegateClosed) return
+            synchronized(monitor) {
                 closed = true
                 stopped = true
                 activeSegment = null
-                true
             }
+            delegate.close()
+            delegateClosed = true
         }
-        if (shouldClose) delegate.close()
     }
 
     private inner class SegmentSource : AudioFrameSource {
