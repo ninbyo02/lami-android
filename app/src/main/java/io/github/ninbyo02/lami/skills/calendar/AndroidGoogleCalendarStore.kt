@@ -53,6 +53,11 @@ internal class AndroidGoogleCalendarStore(
         readCalendars()
     }
 
+    suspend fun readableCalendars(): List<GoogleCalendar> = withContext(Dispatchers.IO) {
+        checkReadPermission()
+        readCalendars(Calendars.CAL_ACCESS_READ)
+    }
+
     private fun readCalendars(minimumAccess: Int = Calendars.CAL_ACCESS_CONTRIBUTOR): List<GoogleCalendar> {
         val projection = arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME)
         val selection = "${Calendars.ACCOUNT_TYPE}=? AND ${Calendars.CALENDAR_ACCESS_LEVEL}>=? AND ${Calendars.SYNC_EVENTS}=1"
@@ -68,9 +73,17 @@ internal class AndroidGoogleCalendarStore(
         }
     }
 
-    override suspend fun read(query: CalendarQuery): CalendarAgenda = withContext(Dispatchers.IO) {
-        check(hasCalendarReadPermission(app)) { "カレンダーの読み取りを許可してください。" }
-        val readable = readCalendars(Calendars.CAL_ACCESS_READ)
+    override suspend fun read(query: CalendarQuery): CalendarAgenda = readAgenda(query)
+
+    suspend fun readCalendar(query: CalendarQuery, calendarId: Long, account: String): CalendarAgenda =
+        readAgenda(query) { it.id == calendarId && it.account == account }
+
+    private suspend fun readAgenda(
+        query: CalendarQuery,
+        include: (GoogleCalendar) -> Boolean = { true },
+    ): CalendarAgenda = withContext(Dispatchers.IO) {
+        checkReadPermission()
+        val readable = readCalendars(Calendars.CAL_ACCESS_READ).filter(include)
         if (readable.isEmpty()) return@withContext CalendarAgenda(query, 0, emptyList())
         val byId = readable.associateBy { it.id }
         val uri = Instances.CONTENT_URI.buildUpon().also {
@@ -167,6 +180,10 @@ internal class AndroidGoogleCalendarStore(
 
     private fun checkPermissions() {
         check(hasCalendarPermissions(app)) { "カレンダーの読み取りと書き込みを許可してください。" }
+    }
+
+    private fun checkReadPermission() {
+        check(hasCalendarReadPermission(app)) { "カレンダーの読み取りを許可してください。" }
     }
 
     companion object {

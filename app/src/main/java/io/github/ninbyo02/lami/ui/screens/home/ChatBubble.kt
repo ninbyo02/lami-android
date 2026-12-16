@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.spaces.hasSpaceTypeScript
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
 import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
 import io.github.ninbyo02.lami.ui.model.InferenceStats
@@ -1531,7 +1532,7 @@ private fun CodeBlockCard(
                             )
                         }
                     }
-                    if (allowHtmlDownload && isHtml) {
+                    if (allowHtmlDownload && isHtml && !hasSpaceTypeScript(code)) {
                         HtmlCodeDownloadActions(code, htmlFileName)
                     }
                     if (!showLineNumbers) {

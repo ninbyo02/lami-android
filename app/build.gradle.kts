@@ -171,6 +171,17 @@ val tokenizerOnlyGpuEnabled = providers.gradleProperty("lami.tokenizerOnlyGpuEna
 val tokenizerOnlyForceFallback = providers.gradleProperty("lami.tokenizerOnlyForceFallback").map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyPackaged = tokenizerOnlyDiagnostic.get() || (tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent)
 
+val hotmailClientId = providers.gradleProperty("lami.hotmailClientId").orNull.orEmpty().trim()
+val hotmailSignatureHash = providers.gradleProperty("lami.hotmailSignatureHash").orNull.orEmpty().trim()
+require(hotmailClientId.isEmpty() == hotmailSignatureHash.isEmpty()) {
+    "Set lami.hotmailClientId and lami.hotmailSignatureHash together."
+}
+require(hotmailClientId.isEmpty() || Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}").matches(hotmailClientId)) {
+    "lami.hotmailClientId must be the Microsoft Entra application (client) ID."
+}
+require(hotmailSignatureHash.isEmpty() || Regex("[A-Za-z0-9+/]{27}=").matches(hotmailSignatureHash)) {
+    "lami.hotmailSignatureHash must be the Base64-encoded SHA-1 certificate hash."
+}
 
 android {
 
@@ -195,6 +206,10 @@ android {
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
+        buildConfigField("String", "HOTMAIL_CLIENT_ID", "\"$hotmailClientId\"")
+        buildConfigField("String", "HOTMAIL_SIGNATURE_HASH", "\"$hotmailSignatureHash\"")
+        manifestPlaceholders["hotmailRedirectPath"] = "/${hotmailSignatureHash.ifEmpty { "unconfigured" }}"
+        manifestPlaceholders["hotmailRedirectEnabled"] = hotmailClientId.isNotEmpty().toString()
         val generationSources = listOf("LamiSupertonicJapaneseText", "LamiSupertonicProsody", "LamiUniDicPronunciation",
             "JapaneseSpeechStream", "LamiSupertonicAudition", "SpeechTextBuilder", "ChatReplyPcm", "ChatReplyPacing",
             "SpeechJapaneseDateTime", "SpeechUnits", "VoiceAuditionTextChunks", "LamiJapaneseLoanwords", "JapaneseMorphology",
@@ -1993,6 +2008,8 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.microsoft.identity.client:msal:8.7.0")
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("org.yaml:snakeyaml:2.7")
     implementation("androidx.datastore:datastore-preferences:1.1.1")

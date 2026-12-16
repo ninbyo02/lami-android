@@ -18,6 +18,10 @@ import io.github.ninbyo02.lami.task.TaskRuntime
 import io.github.ninbyo02.lami.skills.web.webSearchSubject
 import io.github.ninbyo02.lami.skills.motion.AndroidDeviceAccelerationSource
 import io.github.ninbyo02.lami.skills.motion.deviceMotionRequest
+import io.github.ninbyo02.lami.spaces.SpaceRequest
+import io.github.ninbyo02.lami.spaces.SpaceLocation
+import io.github.ninbyo02.lami.spaces.SpaceStore
+import io.github.ninbyo02.lami.spaces.SpaceVersion
 
 import androidx.compose.runtime.SideEffect
 import io.github.ninbyo02.lami.assistant.AssistantCaptureEffect
@@ -1224,6 +1228,10 @@ internal fun Home(
     val snackbarHostState = LocalAppSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val spaceWorkspace = remember(context.applicationContext, effectiveChatId) {
+        SpaceWorkspace(SpaceStore.get(context), effectiveChatId)
+    }
+    val spaceNavigation = rememberSpaceNavigation(spaceWorkspace.store)
     val calendarStore = remember(context.applicationContext) { AndroidGoogleCalendarStore(context.applicationContext) }
     val remoteHomeBindings = LocalRemoteControlHomeBindings.current
     val remoteFocusManager = LocalFocusManager.current
@@ -4740,6 +4748,7 @@ internal fun Home(
         voiceQuestion: LocalLiveVoiceQuestion? = null,
         video: VideoDraft? = null,
         replyContext: LocalReplyContext? = null,
+        historyText: String = text,
         canDeliverImageSearch: (() -> Boolean)? = null,
     ) {
         val imageRunLease = localImageRunCoordinator.begin(
@@ -5029,7 +5038,7 @@ internal fun Home(
                 withContext(NonCancellable) {
                     viewModel.insertMessage(
                         Message(
-                            chatId = chatId, message = text, isSendbyMe = true,
+                            chatId = chatId, message = historyText, isSendbyMe = true,
                             attachmentUriString = media.singleOrNull(),
                             attachmentUriStringsJson = media.takeIf { it.isNotEmpty() }?.toAttachmentUriStringsJson(),
                         ),
@@ -6967,6 +6976,9 @@ internal fun Home(
                     }
                 }
         ) {
+            SpaceComposerBanner(spaceWorkspace, canEdit = !isInferenceRunningUi) { instruction ->
+                userPrompt = userPrompt.ifBlank { instruction }
+            }
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 Box {
                     BoxWithConstraints(
@@ -7345,8 +7357,22 @@ internal fun Home(
                                                     return@send
                                                 }
                                             }
-                                            if (RemoteControlChatModelLease.normalDraining.value) return@send
-                                            if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) {
+                                            if (RemoteControlChatModelLease.normalDraining.value ||
+                                                !spaceWorkspace.draftReady || spaceWorkspace.status == SpaceStatus.Checking
+                                            ) return@send
+                                            val spaceSubmission = spaceWorkspace.draft?.let { draft ->
+                                                if (voiceQuestion != null || webSearchMode || hasComposerMedia) {
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(context.getString(R.string.space_text_only))
+                                                    }
+                                                    return@send
+                                                }
+                                                val instruction = userPrompt.trim()
+                                                if (instruction.isEmpty()) return@send
+                                                draft.prepare(instruction, spaceWorkspace.status)
+                                            }
+                                            val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia
+                                            if (plainChat) {
                                                 val id = effectiveChatId ?: return@send
                                                 val requestText = userPrompt
                                                 val voiceTurn = sesameComposerVoiceTurn?.takeIf { it.second == requestText }
@@ -7369,7 +7395,7 @@ internal fun Home(
                                                 ))
                                                 if (accepted) return@send
                                             }
-                                            val motionQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) deviceMotionRequest(userPrompt) else null
+                                            val motionQuestion = if (plainChat) deviceMotionRequest(userPrompt) else null
                                             if (motionQuestion != null) {
                                                 val id = effectiveChatId ?: return@send
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
@@ -7383,7 +7409,7 @@ internal fun Home(
                                                 }
                                                 return@send
                                             }
-                                            val calendarQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) calendarReadIntent(userPrompt) else null
+                                            val calendarQuestion = if (plainChat) calendarReadIntent(userPrompt) else null
                                             if (calendarQuestion != null) {
                                                 val id = effectiveChatId ?: return@send
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
@@ -7397,7 +7423,7 @@ internal fun Home(
                                                 }
                                                 return@send
                                             }
-                                            if (voiceQuestion == null && !webSearchMode && isCalendarScheduleRequest(userPrompt)) {
+                                            if (spaceSubmission == null && voiceQuestion == null && !webSearchMode && isCalendarScheduleRequest(userPrompt)) {
                                                 if (selectedAudioUriString != null || remoteVideo.hasDraft) {
                                                     coroutineScope.launch { snackbarHostState.showSnackbar("カレンダー登録は予約画像または文章で利用できます。音声・動画の添付を取り除いてください。") }
                                                     return@send
@@ -7427,7 +7453,7 @@ internal fun Home(
                                                 isInferenceRunning = false,
                                             )
                                             if ((voiceQuestion != null || remoteHomeBindings == null) && !sendAvailability.enabled &&
-                                                !(voiceQuestion == null && !hasComposerMedia &&
+                                                !(spaceSubmission == null && voiceQuestion == null && !hasComposerMedia &&
                                                     (layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                         remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog)))
                                             ) {
@@ -7460,7 +7486,7 @@ internal fun Home(
                                                 return@send
                                             }
 
-                                            val requestedWebSearch = if (voiceQuestion == null) webSearchSubject(userPrompt, webSearchMode) else null
+                                            val requestedWebSearch = if (spaceSubmission == null && voiceQuestion == null) webSearchSubject(userPrompt, webSearchMode) else null
                                             if (voiceQuestion == null && webSearchMode && requestedWebSearch == null) {
                                                 webSearchMode = false
                                                 coroutineScope.launch { snackbarHostState.showSnackbar("ウェブ検索は開始していません。文章は入力欄に残っています。") }
@@ -7490,14 +7516,14 @@ internal fun Home(
                                                 }
                                             } else voiceQuestion?.searchResult?.evidence
 
-                                            val layaWeatherMode = if (requestedWebSearch == null && voiceQuestion == null && !hasComposerMedia &&
+                                            val layaWeatherMode = if (spaceSubmission == null && requestedWebSearch == null && voiceQuestion == null && !hasComposerMedia &&
                                                 selectedInferenceTarget == InferenceTarget.LOCAL
                                             ) {
                                                 LayaChatTrial.weatherMode(context)
                                             } else {
                                                 LayaWeatherTrialMode.OFF
                                             }
-                                            if (voiceQuestion == null && requestedWebSearch == null) {
+                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null) {
                                                 val applianceRoute = synchronized(remoteConversationPolicy) {
                                                     remoteConversationPolicy.route(userPrompt, remoteCatalog,
                                                         hasAttachments = hasComposerMedia, nowMs = System.currentTimeMillis())
@@ -7595,7 +7621,7 @@ internal fun Home(
                                                         val requestAudioName = selectedAudioName
                                                         val requestVideo = if (voiceQuestion == null) remoteVideo.draft else null
                                                         val includeRequestVideoAudio = remoteVideo.includesRemoteVideoAudio
-                                                        val requestPrompt = if (requestVideo != null) {
+                                                        val requestPrompt = spaceSubmission?.modelPrompt ?: if (requestVideo != null) {
                                                             effectiveRemoteVideoPrompt(requestDraft)
                                                         } else NpuImageInputPolicy.effectivePrompt(
                                                             requestDraft,
@@ -7603,7 +7629,8 @@ internal fun Home(
                                                             hasAudio = requestAudioUri != null,
                                                         )
                                                         if (requestPrompt.isBlank()) return@send
-                                                        val sensorAwarePrompt = promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.modelChatHistory(), currentChatId)
+                                                        val sensorAwarePrompt = spaceSubmission?.modelPrompt
+                                                            ?: promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.modelChatHistory(), currentChatId)
                                                         codexHeaderFailure = null
                                                         pendingAssistantImageInputCount = requestAttachmentUris.size
                                                         placeholder = "I'm thinking ... "
@@ -7653,7 +7680,7 @@ internal fun Home(
                                                                         viewModel.insertMessage(
                                                                             Message(
                                                                                 chatId = currentChatId,
-                                                                                message = requestPrompt,
+                                                                                message = spaceSubmission?.historyText ?: requestPrompt,
                                                                                 isSendbyMe = true,
                                                                                 attachmentUriString = savedAttachmentUriStrings?.singleOrNull(),
                                                                                 attachmentUriStringsJson = savedAttachmentUriStrings?.toAttachmentUriStringsJson(),
@@ -7753,7 +7780,7 @@ internal fun Home(
                                                     val requestHasAudio = voiceQuestion?.wav != null || requestAudioUri != null
                                                     val requestHasAttachments = requestImageCount > 0 || requestHasAudio || requestVideo != null
                                                     val requestLocalModelFilePath = localBaseModelFilePath
-                                                    val requestPrompt = voiceQuestion?.transcript ?: if (voiceQuestion != null) {
+                                                    val requestPrompt = spaceSubmission?.modelPrompt ?: voiceQuestion?.transcript ?: if (voiceQuestion != null) {
                                                         "撮影順に並んだ画像を参考に、音声で話した質問と同じ言語で答えてください。"
                                                     } else if (requestVideo != null) {
                                                         effectiveRemoteVideoPrompt(requestDraft)
@@ -7765,6 +7792,7 @@ internal fun Home(
                                                         )
                                                     }
                                                     if (requestPrompt.isBlank()) return@send
+                                                    val requestHistoryText = spaceSubmission?.historyText ?: requestPrompt
                                                     val recentTurns = allChatsOrNull.modelChatHistory().takeLast(2)
                                                     val previousQuestion = recentTurns.firstOrNull()
                                                         ?.takeIf { recentTurns.size == 2 && it.isSendbyMe && it.status == MessageStatus.COMPLETED }
@@ -7774,14 +7802,14 @@ internal fun Home(
                                                                 (it.status == MessageStatus.FAILED && it.localWeatherMemory != null))
                                                         }
                                                     val weatherMemory = decodeLocalWeatherMemory(previousReply?.localWeatherMemory)
-                                                    val contextFollowUp = if (previousQuestion != null && weatherMemory != null) {
+                                                    val contextFollowUp = if (spaceSubmission == null && previousQuestion != null && weatherMemory != null) {
                                                         localWeatherFollowupRequest(requestPrompt, weatherMemory, Instant.now())
                                                     } else {
                                                         null
                                                     }
-                                                    val legacyWeatherRequest = contextFollowUp ?: localWeatherRequest(
-                                                        requestPrompt, previousQuestion?.message, previousReply?.message,
-                                                    )
+                                                    val legacyWeatherRequest = contextFollowUp ?: if (spaceSubmission == null) {
+                                                        localWeatherRequest(requestPrompt, previousQuestion?.message, previousReply?.message)
+                                                    } else null
                                                     val locationFollowUp = contextFollowUp ?: if (layaWeatherMode != LayaWeatherTrialMode.OFF && weatherMemory == null) {
                                                         pendingLocalWeatherLocationRequest(requestPrompt, previousQuestion?.message, previousReply?.message)
                                                     } else {
@@ -7930,6 +7958,7 @@ internal fun Home(
                                                             currentChatId, requestPrompt, requestImageUriStrings.map(Uri::parse), requestAudioUri, voiceQuestion,
                                                             video = requestVideo,
                                                             replyContext = replyContext,
+                                                            historyText = requestHistoryText,
                                                             canDeliverImageSearch = ::canDeliverLiveBackgroundResult,
                                                         )
                                                         return@send
@@ -7946,6 +7975,7 @@ internal fun Home(
                                                             currentChatId, requestPrompt, requestImageUriStrings.map(Uri::parse), requestAudioUri, voiceQuestion,
                                                             video = requestVideo,
                                                             replyContext = replyContext,
+                                                            historyText = requestHistoryText,
                                                             canDeliverImageSearch = ::canDeliverLiveBackgroundResult,
                                                         )
                                                         return@send
@@ -7971,7 +8001,7 @@ internal fun Home(
                                                     // Show a Compose-only user row immediately while Room/Flow/Compose warms up.
                                                     // The render guard hides this pending row as soon as the persisted DB row matches,
                                                     // so it avoids the first-send lag without duplicating the message.
-                                                    pendingLocalUserMessageText = requestPrompt
+                                                    pendingLocalUserMessageText = requestHistoryText
                                                     suppressNpuStandardRouteDevDiagnosticsUntilReplyDisplayed = true
                                                     prompt = ""
                                                     if (voiceQuestion == null) {
@@ -8019,7 +8049,7 @@ internal fun Home(
                                                             requireCurrentLocalSend(localSendRequest)
                                                             withContext(Dispatchers.IO + NonCancellable) {
                                                                 viewModel.insertMessage(
-                                                                    Message(chatId = localSendRequest.chatId, message = requestPrompt, isSendbyMe = true),
+                                                                    Message(chatId = localSendRequest.chatId, message = requestHistoryText, isSendbyMe = true),
                                                                 )
                                                                 userMessageSaved = true
                                                             }
@@ -8331,7 +8361,7 @@ internal fun Home(
                                                                                 viewModel.insertMessage(
                                                                                     Message(
                                                                                         chatId = chatId,
-                                                                                        message = promptText,
+                                                                                        message = requestHistoryText,
                                                                                         isSendbyMe = true,
                                                                                         attachmentUriString = attachments.singleOrNull(),
                                                                                         attachmentUriStringsJson = attachments
@@ -12016,14 +12046,15 @@ internal fun Home(
                                     val threePhaseYSolveRequested = remember(userPrompt, selectedImageUriStrings.size) {
                                         isThreePhaseYSolveRequest(userPrompt, selectedImageUriStrings.size)
                                     }
-                                    val canReviewThreePhaseY = threePhaseYSolveRequested && threePhaseYReview == null &&
+                                    val canReviewThreePhaseY = spaceWorkspace.draft == null && threePhaseYSolveRequested && threePhaseYReview == null &&
                                         !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
                                         !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
                                         !isComposerStopActive && !sesameChat.busy && !deviceMotion.active &&
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = !localSendStarting && (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
+                                        enabled = !localSendStarting && spaceWorkspace.draftReady && spaceWorkspace.status != SpaceStatus.Checking &&
+                                            (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
@@ -12229,6 +12260,21 @@ internal fun Home(
         }
     }
 
+    val canAuthorSpace = effectiveChatId != null && spaceWorkspace.draftReady &&
+        !isInferenceRunningUi && spaceWorkspace.status != SpaceStatus.Checking
+    val prepareSpaceRepair: (String) -> Unit = { instruction ->
+        if (instruction !in userPrompt) {
+            userPrompt = listOf(userPrompt, instruction).filter(String::isNotBlank).joinToString("\n\n")
+        }
+    }
+    val spaceTabContent: @Composable (SpaceVersion) -> Unit = { latest ->
+        SpaceTabViewer(spaceWorkspace, spaceNavigation, latest, canAuthorSpace, prepareSpaceRepair)
+    }
+    val spaceDialogs: @Composable () -> Unit = {
+        ObserveSpaceReply(context, spaceWorkspace, viewModel, allChatsOrNull, isInferenceRunningUi)
+        SpaceDialogs(spaceWorkspace, spaceNavigation, canAuthorSpace, prepareSpaceRepair)
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !taskDrawerState.isVisible,
@@ -12278,6 +12324,12 @@ internal fun Home(
                         onClear = { chatSearchQuery = "" },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    SpaceDrawerButton {
+                        coroutineScope.launch {
+                            closeDrawerSafely(drawerState)
+                            spaceWorkspace.libraryOpen = true
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -12285,57 +12337,62 @@ internal fun Home(
                             // 上：検索ピルと New chat ボタンの間隔を 8dp 維持する
                             .padding(top = 8.dp)
                     ) {
-                        if (filteredChats.isEmpty()) {
-                            Text(
-                                text = "該当なし",
-                                // 上：New chat ボタン下から空状態メッセージを表示する
-                                modifier = Modifier.padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = newChatButtonHeight + newChatListTopGap + 12.dp,
-                                    bottom = 12.dp,
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(
-                                    top = newChatButtonHeight + newChatListTopGap,
-                                    // 最終行がフェードに被らないように bottom padding を増やす
-                                    bottom = 12.dp + drawerBottomFadeHeight,
-                                )
-                            ) {
-                                items(filteredChats, key = { it.chatId }) { chat ->
-                                    val previewText = latestMessagePreviewByChatId[chat.chatId].orEmpty()
-                                    TextButton(
-                                        onClick = {
-                                            remoteConversation.cancel()
-                                            suppressChatContentWhileClosingDrawer = true
-                                            suppressAutoNewChat = true
-                                            pendingNavigateChatId = chat.chatId
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp)
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(
+                                top = newChatButtonHeight + newChatListTopGap,
+                                bottom = 12.dp + drawerBottomFadeHeight,
+                            ),
+                        ) {
+                            items(spaceNavigation.pinned(SpaceLocation.SIDEBAR), key = SpaceVersion::id) { space ->
+                                SpaceSidebarShortcut(space) {
+                                    coroutineScope.launch {
+                                        closeDrawerSafely(drawerState)
+                                        if (spaceNavigation.pinned(SpaceLocation.TAB).any { it.id == space.id }) {
+                                            spaceNavigation.selectTab(space.id)
+                                        } else {
+                                            spaceWorkspace.opened = space
+                                        }
+                                    }
+                                }
+                            }
+                            if (filteredChats.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = "該当なし",
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                            items(filteredChats, key = { it.chatId }) { chat ->
+                                val previewText = latestMessagePreviewByChatId[chat.chatId].orEmpty()
+                                TextButton(
+                                    onClick = {
+                                        remoteConversation.cancel()
+                                        spaceNavigation.selectTab(null)
+                                        suppressChatContentWhileClosingDrawer = true
+                                        suppressAutoNewChat = true
+                                        pendingNavigateChatId = chat.chatId
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = chat.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        if (previewText.isNotEmpty()) {
                                             Text(
-                                                text = chat.title,
+                                                text = previewText,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth()
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.fillMaxWidth(),
                                             )
-                                            if (previewText.isNotEmpty()) {
-                                                Text(
-                                                    text = previewText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -12373,7 +12430,10 @@ internal fun Home(
                                 }
                         )
                         ElevatedButton(
-                            onClick = createNewChatAndNavigate,
+                            onClick = {
+                                spaceNavigation.selectTab(null)
+                                createNewChatAndNavigate()
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .zIndex(1f)
@@ -12393,6 +12453,7 @@ internal fun Home(
             }
         }
     ) {
+        SpaceHomeContent(spaceNavigation, drawerState, spaceWorkspace.draftReady, spaceTabContent) {
         TaskDrawerHost(
             state = taskDrawerState,
             available = taskRuntime != null,
@@ -12867,7 +12928,7 @@ internal fun Home(
                                         }
                                         if (message.isSendbyMe) {
                                             ChatBubble(
-                                                message = message.message,
+                                                message = SpaceRequest.decode(message.message)?.instruction ?: message.message,
                                                 isSentByMe = message.isSendbyMe,
                                                 attachmentUriString = message.attachmentUriString,
                                                 attachmentUriStringsJson = message.attachmentUriStringsJson,
@@ -14325,6 +14386,8 @@ internal fun Home(
         }
     }
 
+        }
+
     if (suppressChatContentWhileClosingDrawer) return@ModalNavigationDrawer
 
     if (showInferenceStatsSheet && selectedInferenceStats != null && !inlineRemoteState.busy &&
@@ -14683,6 +14746,7 @@ internal fun Home(
     CalendarReadPermissionEffect(liveCalendarReading)
     CalendarScheduleDialog(calendarScheduling)
     attachmentSheetContent()
+    spaceDialogs()
 
     if (driveLiteVerificationOpen) {
         DriveLiteVerificationDialog(
@@ -20757,7 +20821,8 @@ internal fun formatChatPreview(message: String?, isAssistant: Boolean = false): 
     if (message.isNullOrBlank()) {
         return ""
     }
-    val displayMessage = if (isAssistant) normalizeAssistantCounterNumbers(message) else message
+    val displayMessage = if (isAssistant) normalizeAssistantCounterNumbers(message)
+        else SpaceRequest.decode(message)?.instruction ?: message
     val oneLineMessage = displayMessage
         .replace("\n", " ")
         .replace("\r", " ")

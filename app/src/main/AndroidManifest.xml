@@ -63,6 +63,36 @@
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:process=":speech_quality"
             android:exported="true" />
+        <service
+            android:name=".spaces.SpaceGmailSyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <service
+            android:name=".spaces.SpaceHotmailSyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <service
+            android:name=".spaces.SpaceDriveSyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <service
+            android:name=".spaces.SpaceTasksSyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <activity
+            android:name="com.microsoft.identity.client.BrowserTabActivity"
+            android:enabled="${hotmailRedirectEnabled}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="msauth"
+                    android:host="${applicationId}"
+                    android:path="${hotmailRedirectPath}" />
+            </intent-filter>
+        </activity>
         <provider
             android:name=".util.ChatCameraFileProvider"
             android:authorities="${applicationId}.chat-camera"
