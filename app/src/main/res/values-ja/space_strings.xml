@@ -115,6 +115,13 @@
     <string name="space_error_details">エラー詳細</string>
     <string name="space_draft_failed">スペースの編集状態を更新できませんでした。</string>
     <string name="space_creating">作りたいスペースをチャットに入力</string>
+    <string name="space_add_images">画像素材を追加</string>
+    <string name="space_image_importing">画像を取り込み中…</string>
+    <string name="space_image_count">%1$d / %2$d枚</string>
+    <string name="space_image_label">画像%1$d</string>
+    <string name="space_remove_image">%1$sを外す</string>
+    <string name="space_image_limit">スペースに使える画像素材は%1$d枚までです。</string>
+    <string name="space_image_import_failed">画像を読み込めませんでした。別の画像を選んでください。</string>
     <string name="space_editing_title">%1$s を改版</string>
     <string name="space_repairing_version">%1$s · %2$s を修正</string>
     <string name="space_checking">端末内でTypeScriptを型検査中…</string>
@@ -138,5 +145,5 @@
     <string name="space_runtime_repair_request">%1$s で発生した実行時エラーを修正してください。\n%2$s</string>
     <string name="space_incomplete">スペースの生成が完了しませんでした。依頼を再送してください。</string>
     <string name="space_save_failed">スペースを保存できませんでした。</string>
-    <string name="space_text_only">添付とウェブ検索を解除し、スペースの依頼を文章で送信してください。</string>
+    <string name="space_text_only">添付とウェブ検索を解除してから送信してください。スペース用の画像は「画像素材を追加」から選べます。</string>
 </resources>

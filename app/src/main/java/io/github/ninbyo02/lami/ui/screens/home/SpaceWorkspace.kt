@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,9 +49,11 @@ import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.spaces.SavedSpace
+import io.github.ninbyo02.lami.spaces.SPACE_IMAGE_LIMIT
 import io.github.ninbyo02.lami.spaces.SpaceDocument
 import io.github.ninbyo02.lami.spaces.SpaceDraftSelection
 import io.github.ninbyo02.lami.spaces.SpaceException
+import io.github.ninbyo02.lami.spaces.SpaceImage
 import io.github.ninbyo02.lami.spaces.SpaceRepairSource
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceRuntimeError
@@ -74,11 +77,13 @@ internal data class SpaceDraft(
     val selection: SpaceDraftSelection,
     val saved: SavedSpace?,
     val repairCode: SavedSpace? = null,
+    val addedImages: List<SpaceImage> = emptyList(),
 ) {
     val id: String get() = selection.id
+    val images: List<SpaceImage> = ((repairCode ?: saved)?.images.orEmpty() + addedImages).distinctBy(SpaceImage::id)
 
     fun prepare(instruction: String, status: SpaceStatus?): SpaceSubmission {
-        val request = SpaceRequest(id, saved?.version?.number ?: 0, instruction, selection.repair)
+        val request = SpaceRequest(id, saved?.version?.number ?: 0, instruction, selection.repair, images.map(SpaceImage::id))
         val previousError = (status as? SpaceStatus.Error)
             ?.takeIf { it.request.id == id && it.request.repairSource == selection.repair }?.message
         val source = (repairCode ?: saved)?.source
@@ -96,7 +101,14 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
     var draftError by mutableStateOf(false)
         private set
     private var updatingDraft by mutableStateOf(false)
-    val draftReady: Boolean get() = draftRestored && !updatingDraft
+    var importingImages by mutableStateOf(false)
+        private set
+    var imageError by mutableStateOf<String?>(null)
+        private set
+    val draftReady: Boolean get() = draftRestored && !updatingDraft && !importingImages
+    val imageLimitExceeded: Boolean get() = (draft?.images?.size ?: 0) > SPACE_IMAGE_LIMIT
+    val canPickImages: Boolean get() = draftReady && status != SpaceStatus.Checking &&
+        (draft?.images?.size ?: SPACE_IMAGE_LIMIT) < SPACE_IMAGE_LIMIT
 
     var libraryOpen by mutableStateOf(false)
     var opened by mutableStateOf<SpaceVersion?>(null)
@@ -139,17 +151,52 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
     }
 
     suspend fun retry(request: SpaceRequest): Boolean =
-        selectDraft(SpaceDraftSelection(request.id, request.repairSource))
+        selectDraft(SpaceDraftSelection(request.id, request.repairSource, request.imageIds))
 
     suspend fun exitEditing() {
         selectDraft(null)
     }
 
+    suspend fun addImages(context: Context, expectedSpaceId: String, uris: List<Uri>) {
+        val currentChatId = chatId ?: return
+        if (uris.isEmpty()) return
+        restoreDraft()
+        val current = draft?.takeIf { it.id == expectedSpaceId } ?: return
+        if (!draftReady || status == SpaceStatus.Checking) return
+        val selected = uris.distinct()
+        if (current.images.size + selected.size > SPACE_IMAGE_LIMIT) {
+            imageError = context.getString(R.string.space_image_limit, SPACE_IMAGE_LIMIT)
+            return
+        }
+        importingImages = true
+        imageError = null
+        try {
+            val updated = store.importDraftImages(context, currentChatId, current.selection, selected)
+            if (draft === current) {
+                draft = current.copy(selection = updated, addedImages = updated.addedImageIds.map { store.image(current.id, it) })
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            imageError = context.getString(R.string.space_image_import_failed)
+        } catch (_: RuntimeException) {
+            imageError = context.getString(R.string.space_image_import_failed)
+        } finally {
+            importingImages = false
+        }
+    }
+
+    suspend fun removeImage(imageId: String) {
+        val selection = draft?.selection ?: return
+        if (imageId in selection.addedImageIds) {
+            selectDraft(selection.copy(addedImageIds = selection.addedImageIds - imageId))
+        }
+    }
+
     suspend fun finishReply(request: SpaceRequest) {
-        val repair = request.repairSource
-        if (chatId != null && repair != null) {
+        if (chatId != null) {
             try {
-                store.finishDraftRepair(chatId, request.id, repair)
+                store.finishDraftReply(chatId, request)
             } catch (_: IOException) {
                 draftError = true
             }
@@ -189,7 +236,7 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
             saved?.takeIf { it.version.number == repair.version } ?: store.read(selection.id, repair.version)
                 ?: throw IOException("The version being repaired could not be read")
         }
-        return SpaceDraft(selection, saved, repairCode)
+        return SpaceDraft(selection, saved, repairCode, selection.addedImageIds.map { store.image(selection.id, it) })
     }
 
     private suspend fun selectDraft(selection: SpaceDraftSelection?, requiresSavedVersion: Boolean = false): Boolean {
@@ -197,6 +244,7 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
         if (!draftReady) return false
         updatingDraft = true
         draftError = false
+        imageError = null
         try {
             val next = selection?.let { loadDraft(it) }
             if (requiresSavedVersion && next?.saved == null) {
@@ -306,6 +354,7 @@ internal fun ObserveSpaceReply(
 internal fun SpaceComposerBanner(
     workspace: SpaceWorkspace,
     canEdit: Boolean,
+    onPickImages: () -> Unit,
     onRestoreInstruction: (String) -> Unit,
 ) {
     val draft = workspace.draft
@@ -349,6 +398,7 @@ internal fun SpaceComposerBanner(
                     Text(stringResource(R.string.space_exit_mode))
                 }
             }
+            SpaceComposerImages(workspace, draft, canEdit && status != SpaceStatus.Checking, onPickImages)
         }
         SpaceDraftError(workspace)
         when (status) {

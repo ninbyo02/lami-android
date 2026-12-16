@@ -1621,9 +1621,21 @@ internal fun Home(
             }
         }
     }
+    var pendingSpaceImageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSpaceImageChatId by rememberSaveable { mutableStateOf<Int?>(null) }
     val pickImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MaxComposerAttachments),
     ) { uris ->
+        val spaceId = pendingSpaceImageId
+        val spaceChatId = pendingSpaceImageChatId
+        pendingSpaceImageId = null
+        pendingSpaceImageChatId = null
+        if (spaceId != null) {
+            if (spaceChatId == effectiveChatId && uris.isNotEmpty()) {
+                coroutineScope.launch { spaceWorkspace.addImages(context, spaceId, uris) }
+            }
+            return@rememberLauncherForActivityResult
+        }
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val imageUris = uris.filter { uri ->
             context.contentResolver.getType(uri)?.startsWith("image/") == true
@@ -1657,6 +1669,15 @@ internal fun Home(
     }
     val genieXImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null && genieXImageEnabled) replaceComposerImage(uri)
+    }
+    fun launchComposerImagePicker() {
+        val draft = spaceWorkspace.draft
+        if (draft != null && !spaceWorkspace.canPickImages) return
+        pendingSpaceImageId = draft?.id
+        pendingSpaceImageChatId = effectiveChatId.takeIf { draft != null }
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        if (draft == null && genieXActiveInChat && canAttachChatImage) genieXImagePicker.launch(request)
+        else pickImageLauncher.launch(request)
     }
     val cameraLauncher = rememberLauncherForActivityResult(remember { TakeChatPicture() }) { saved ->
         val capture = pendingCameraUriString?.let(Uri::parse) ?: return@rememberLauncherForActivityResult
@@ -6354,11 +6375,14 @@ internal fun Home(
                     ListItem(
                         modifier = Modifier.clickable {
                             attachSheetOpen = false
-                            val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            if (genieXActiveInChat && canAttachChatImage) genieXImagePicker.launch(request) else pickImageLauncher.launch(request)
+                            launchComposerImagePicker()
                         },
-                        headlineContent = { Text("画像を添付") },
-                        supportingContent = if (!canAttachChatImage) ({ Text("予約画像はカレンダー登録に使えます") }) else null,
+                        headlineContent = {
+                            Text(if (spaceWorkspace.draft != null) stringResource(R.string.space_add_images) else "画像を添付")
+                        },
+                        supportingContent = if (spaceWorkspace.draft == null && !canAttachChatImage) {
+                            { Text("予約画像はカレンダー登録に使えます") }
+                        } else null,
                     )
                     if (canAttachChatImage) {
                         ListItem(
@@ -6976,7 +7000,7 @@ internal fun Home(
                     }
                 }
         ) {
-            SpaceComposerBanner(spaceWorkspace, canEdit = !isInferenceRunningUi) { instruction ->
+            SpaceComposerBanner(spaceWorkspace, canEdit = !isInferenceRunningUi, onPickImages = ::launchComposerImagePicker) { instruction ->
                 userPrompt = userPrompt.ifBlank { instruction }
             }
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -7358,7 +7382,8 @@ internal fun Home(
                                                 }
                                             }
                                             if (RemoteControlChatModelLease.normalDraining.value ||
-                                                !spaceWorkspace.draftReady || spaceWorkspace.status == SpaceStatus.Checking
+                                                !spaceWorkspace.draftReady || spaceWorkspace.imageLimitExceeded ||
+                                                spaceWorkspace.status == SpaceStatus.Checking
                                             ) return@send
                                             val spaceSubmission = spaceWorkspace.draft?.let { draft ->
                                                 if (voiceQuestion != null || webSearchMode || hasComposerMedia) {
@@ -12053,7 +12078,8 @@ internal fun Home(
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = !localSendStarting && spaceWorkspace.draftReady && spaceWorkspace.status != SpaceStatus.Checking &&
+                                        enabled = !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
+                                            spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && effectiveChatId != null &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||

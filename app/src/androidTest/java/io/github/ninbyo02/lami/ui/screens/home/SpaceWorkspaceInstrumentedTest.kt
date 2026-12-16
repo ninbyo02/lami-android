@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import android.os.SystemClock
 import android.webkit.WebView
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -39,11 +42,13 @@ import io.github.ninbyo02.lami.spaces.SpacePlacements
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceStore
 import io.github.ninbyo02.lami.spaces.compileSpaceTypeScript
+import io.github.ninbyo02.lami.spaces.spaceImagePath
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.LoopbackBackend
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -81,6 +86,9 @@ class SpaceWorkspaceInstrumentedTest {
             backend = LoopbackBackend(advertiseModel = true) { body ->
                 val prompt = currentPrompt(body)
                 when {
+                    prompt.endsWith(CREATE_WITH_IMAGE) -> spaceReply(
+                        "Image space", "1", imagePath = checkNotNull(IMAGE_PATH.find(prompt)).value,
+                    )
                     prompt.endsWith(CREATE_RUNTIME_ERROR) -> spaceReply("Original", "1", RUNTIME_FAILURES)
                     prompt.endsWith(REPLACE_RUNTIME_ERROR) -> spaceReply("Newer", "2")
                     prompt.substringAfterLast("ユーザーの依頼\n").contains(ASYNC_ERROR) -> spaceReply("Repaired", "1")
@@ -156,6 +164,50 @@ class SpaceWorkspaceInstrumentedTest {
 
     @get:Rule
     val rule = RuleChain.outerRule(environment).around(compose)
+
+    @Test
+    fun usesAnImportedImageAfterDeletingTheOriginalAndReopeningTheSpace() {
+        val context = compose.activity.applicationContext
+        val store = SpaceStore.get(context)
+        selectChat(chat)
+        openLibrary()
+        compose.onNodeWithTag("create-space").performClick()
+        val addImages = compose.onNodeWithTag("space-add-images")
+        compose.waitUntil(10_000) { addImages.isDisplayed() }
+        val draft = requireNotNull(runBlocking { store.draftSelection(chat.chatId) })
+        spaceIds += draft.id
+
+        val source = File.createTempFile("space-asset-", ".png", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        val imageId = try {
+            bitmap.eraseColor(Color.BLUE)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            runBlocking {
+                store.importDraftImages(context, chat.chatId, draft, listOf(Uri.fromFile(source))).addedImageIds.single()
+            }
+        } finally {
+            bitmap.recycle()
+            source.delete()
+        }
+
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) {
+            compose.onNodeWithText(context.getString(R.string.space_image_label, 1)).isDisplayed()
+        }
+        val path = spaceImagePath(imageId)
+        val prompt = send(CREATE_WITH_IMAGE)
+        assertTrue(prompt.contains(path))
+        assertFalse(prompt.contains("data:image"))
+        openSavedVersion()
+        assertImageIsLoaded()
+        assertEquals(listOf(imageId), requireNotNull(runBlocking { store.read(draft.id) }).images.map { it.id })
+
+        compose.activityRule.scenario.recreate()
+        openLibrary()
+        val title = hasText("Image space")
+        compose.onNode(hasTestTag("space-library-item") and (title or hasAnyDescendant(title))).performClick()
+        assertImageIsLoaded()
+    }
 
     @Test
     fun createsRejectsAndRevisesThenReopensSavedVersions() {
@@ -476,6 +528,17 @@ class SpaceWorkspaceInstrumentedTest {
         assertEquals(JSONObject.quote(expected), evaluate("document.querySelector('#result')?.textContent"))
     }
 
+    private fun assertImageIsLoaded() {
+        compose.waitUntil(10_000) { compose.onNodeWithTag("space-web-view").isDisplayed() }
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        val width = "document.querySelector('#asset')?.naturalWidth"
+        do {
+            if (evaluate(width) == "32") return
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        assertEquals("32", evaluate(width))
+    }
+
     private fun evaluate(script: String): String {
         val result = CompletableFuture<String>()
         val page = allOf(isAssignableFrom(WebView::class.java), isAndroidViewDisplayed())
@@ -488,6 +551,8 @@ class SpaceWorkspaceInstrumentedTest {
 
     companion object {
         private const val CREATE = "押した回数を数えるスペースを作ってください。"
+        private const val CREATE_WITH_IMAGE = "画像1を表示するスペースを作ってください。"
+        private val IMAGE_PATH = Regex("""/images/[0-9a-f-]{36}\.webp""")
         private const val INVALID = "増分の型が間違っている改版を試します。"
         private const val REVISE_RESTORED = "復元したスペースの増分を3にしてください。"
         private const val CREATE_RUNTIME_ERROR = "実行時エラーのあるスペースを作ってください。"
@@ -510,13 +575,19 @@ class SpaceWorkspaceInstrumentedTest {
             return messages.getJSONObject(messages.length() - 1).getString("content")
         }
 
-        private fun spaceReply(title: String, step: String, extraTypeScript: String = ""): String = """
+        private fun spaceReply(
+            title: String,
+            step: String,
+            extraTypeScript: String = "",
+            imagePath: String? = null,
+        ): String = """
             ${FENCE}html
             <!doctype html>
             <html lang="ja">
             <head><meta charset="utf-8"><title>$title</title></head>
             <body>
             <p id="result"></p><button id="increment">追加</button>
+            ${imagePath?.let { """<img id="asset" src="$it" alt="素材">""" }.orEmpty()}
             <script type="text/typescript">
             const step: number = $step;
             $extraTypeScript

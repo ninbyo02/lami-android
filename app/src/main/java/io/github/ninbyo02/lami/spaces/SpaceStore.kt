@@ -1,12 +1,16 @@
 package io.github.ninbyo02.lami.spaces
 
 import android.content.Context
+import android.net.Uri
 import android.util.AtomicFile
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.Collections
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -34,9 +39,14 @@ internal data class SavedSpace(
     val source: String,
     val page: String,
     val javaScript: String,
+    val images: List<SpaceImage> = emptyList(),
 )
 
-internal data class SpaceDraftSelection(val id: String, val repair: SpaceRepairSource? = null)
+internal data class SpaceDraftSelection(
+    val id: String,
+    val repair: SpaceRepairSource? = null,
+    val addedImageIds: List<String> = emptyList(),
+)
 
 internal class SpaceStore internal constructor(private val directory: File) {
     private val lock = Mutex()
@@ -133,15 +143,56 @@ internal class SpaceStore internal constructor(private val directory: File) {
     }
 
     suspend fun setDraftSelection(chatId: Int, selection: SpaceDraftSelection?) = withContext(Dispatchers.IO) {
-        require(selection == null || isSpaceId(selection.id))
+        require(selection == null || (isSpaceId(selection.id) && validSpaceImageIds(selection.addedImageIds)))
         lock.withLock { writeDraftSelection(draftFile(chatId), selection) }
     }
 
-    suspend fun finishDraftRepair(chatId: Int, id: String, repair: SpaceRepairSource) = withContext(Dispatchers.IO) {
+    fun image(spaceId: String, imageId: String): SpaceImage {
+        require(isSpaceId(spaceId) && isSpaceId(imageId))
+        val file = directory.resolve(spaceId).resolve("images").resolve("$imageId.webp")
+        return SpaceImage(imageId, file)
+    }
+
+    suspend fun importDraftImages(
+        context: Context,
+        chatId: Int,
+        selection: SpaceDraftSelection,
+        uris: List<Uri>,
+    ): SpaceDraftSelection = withContext(Dispatchers.IO) {
+        require(uris.isNotEmpty() && selection.addedImageIds.size + uris.size <= SPACE_IMAGE_LIMIT)
         lock.withLock {
             val file = draftFile(chatId)
-            if (readDraftSelection(file) == SpaceDraftSelection(id, repair)) {
-                writeDraftSelection(file, SpaceDraftSelection(id))
+            if (readDraftSelection(file) != selection) throw IOException("The space draft changed")
+            val images = uris.map { image(selection.id, UUID.randomUUID().toString()) }
+            val updated = selection.copy(addedImageIds = selection.addedImageIds + images.map(SpaceImage::id))
+            try {
+                for ((image, uri) in images.zip(uris)) {
+                    currentCoroutineContext().ensureActive()
+                    write(AtomicFile(image.file), encodeSpaceImage(context, uri))
+                }
+                currentCoroutineContext().ensureActive()
+                writeDraftSelection(file, updated)
+                updated
+            } catch (failure: Throwable) {
+                // Verify the draft before removing files if an error occurred around the commit.
+                if (runCatching { readDraftSelection(file) }.getOrNull() == selection) {
+                    images.forEach { AtomicFile(it.file).delete() }
+                }
+                throw failure
+            }
+        }
+    }
+
+    suspend fun finishDraftReply(chatId: Int, request: SpaceRequest) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val file = draftFile(chatId)
+            val selection = readDraftSelection(file)
+            if (selection?.id == request.id && selection.repair == request.repairSource) {
+                val updated = selection.copy(
+                    repair = null,
+                    addedImageIds = selection.addedImageIds - request.imageIds.toSet(),
+                )
+                if (updated != selection) writeDraftSelection(file, updated)
             }
         }
     }
@@ -152,15 +203,17 @@ internal class SpaceStore internal constructor(private val directory: File) {
         document: SpaceDocument,
         javaScript: String,
     ): SpaceVersion = withContext(Dispatchers.IO) {
-        require(isSpaceId(request.id) && messageId > 0 && javaScript.isNotBlank())
+        require(isSpaceId(request.id) && messageId > 0 && javaScript.isNotBlank() && validSpaceImageIds(request.imageIds))
         lock.withLock {
             acceptedLocked(request.id, messageId)?.let { return@withLock it }
             val latest = files(request.id).firstOrNull()?.nameWithoutExtension?.toIntOrNull() ?: 0
             if (latest != request.baseVersion) {
                 throw SpaceException("新しい版が保存されています。最新のスペースを開いて改版してください。")
             }
+            val images = request.imageIds.map { image(request.id, it) }
+            if (images.any { !it.file.isFile }) throw IOException("A space image could not be read")
             val version = SpaceVersion(request.id, latest + 1, document.title, System.currentTimeMillis(), messageId)
-            saveLocked(SavedSpace(version, document.source, document.page, javaScript))
+            saveLocked(SavedSpace(version, document.source, document.page, javaScript, images))
         }
     }
 
@@ -198,6 +251,7 @@ internal class SpaceStore internal constructor(private val directory: File) {
             .put("source", space.source)
             .put("page", space.page)
             .put("javaScript", space.javaScript)
+            .put("imageIds", JSONArray(space.images.map(SpaceImage::id)))
             .toString().toByteArray(Charsets.UTF_8)
         write(file, record)
         if (read(file.baseFile, version.id) != space) {
@@ -216,7 +270,9 @@ internal class SpaceStore internal constructor(private val directory: File) {
         if (selection == null) {
             file.delete()
         } else {
-            val text = listOfNotNull(selection.id, selection.repair?.encode()).joinToString("\n")
+            val text = listOf(
+                selection.id, selection.repair?.encode().orEmpty(), selection.addedImageIds.joinToString(" "),
+            ).dropLastWhile(String::isEmpty).joinToString("\n")
             write(file, text.toByteArray(Charsets.UTF_8))
         }
         if (readDraftSelection(file) != selection) throw IOException("Could not verify the space draft")
@@ -229,11 +285,14 @@ internal class SpaceStore internal constructor(private val directory: File) {
             if (file.baseFile.exists()) throw missing
             return null
         }
-        val id = text.substringBefore('\n').takeIf(::isSpaceId) ?: return null
-        val repair = text.substringAfter('\n', "").takeIf(String::isNotEmpty)?.let {
+        val lines = text.split('\n', limit = 3)
+        val id = lines.first().takeIf(::isSpaceId) ?: return null
+        val repair = lines.getOrNull(1)?.takeIf(String::isNotEmpty)?.let {
             SpaceRepairSource.decode(it) ?: throw IOException("Could not read the space repair source")
         }
-        return SpaceDraftSelection(id, repair)
+        val imageIds = lines.getOrNull(2)?.takeIf(String::isNotEmpty)?.split(' ').orEmpty()
+        if (!validSpaceImageIds(imageIds)) throw IOException("Could not read the space draft images")
+        return SpaceDraftSelection(id, repair, imageIds)
     }
 
     private fun calendarLinkFile(id: String): AtomicFile {
@@ -312,6 +371,8 @@ internal class SpaceStore internal constructor(private val directory: File) {
     private fun read(file: File, id: String): SavedSpace? = runCatching {
         val json = JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8))
         val number = file.nameWithoutExtension.toInt()
+        val imageIds = json.optJSONArray("imageIds")?.let { array -> List(array.length(), array::getString) }.orEmpty()
+        if (!validSpaceImageIds(imageIds)) throw IOException("Could not read the space images")
         SavedSpace(
             SpaceVersion(
                 id = id,
@@ -322,6 +383,7 @@ internal class SpaceStore internal constructor(private val directory: File) {
                 restoredFrom = json.optInt("restoredFrom").takeIf { it in 1 until number },
             ),
             json.getString("source"), json.getString("page"), json.getString("javaScript"),
+            imageIds.map { image(id, it) },
         )
     }.getOrNull()
 

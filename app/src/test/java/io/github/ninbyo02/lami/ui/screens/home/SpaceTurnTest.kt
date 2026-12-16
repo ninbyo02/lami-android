@@ -3,8 +3,10 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.spaces.SpaceRepairSource
 import io.github.ninbyo02.lami.spaces.SpaceRequest
+import io.github.ninbyo02.lami.spaces.spaceImagePath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpaceTurnTest {
@@ -33,5 +35,17 @@ class SpaceTurnTest {
         val repairQuestion = question.copy(message = repairRequest.historyText())
         assertEquals(SpaceTurn(question.messageID, repairRequest, answer), latestSpaceTurn(listOf(repairQuestion, answer)))
         assertNull(SpaceRequest.decode(repairRequest.copy(baseVersion = 0).historyText()))
+    }
+
+    @Test
+    fun preservesImageReferencesForGenerationAndRetry() {
+        val image = "89abcdef-1234-4321-8765-1234567890ab"
+        val repair = SpaceRepairSource(1, "12345678-1234-4321-8765-1234567890cd")
+        val withImage = request.copy(repairSource = repair, imageIds = listOf(image))
+        val turn = latestSpaceTurn(listOf(question.copy(message = withImage.historyText()), answer))
+
+        assertEquals(withImage, turn?.request)
+        assertTrue(withImage.modelPrompt(null, null).contains(spaceImagePath(image)))
+        assertNull(SpaceRequest.decode(withImage.copy(imageIds = listOf(image, image)).historyText()))
     }
 }

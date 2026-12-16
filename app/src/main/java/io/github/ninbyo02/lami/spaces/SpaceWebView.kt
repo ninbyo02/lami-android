@@ -30,7 +30,7 @@ private const val COMPILER_URL = "$COMPILER_ORIGIN/index.html"
 private const val COMPILER_POLICY =
     "default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 private const val PLAYER_POLICY =
-    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; media-src data:; " +
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src data:; " +
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 private const val RUNTIME_ERRORS_PATH = "/runtime-errors.js"
 private const val CALENDAR_VIEW_PATH = "/calendar-view.js"
@@ -136,6 +136,7 @@ internal fun createSpacePlayer(
     require(isSpaceId(space.version.id))
     val origin = Uri.parse("https://space-" + space.version.id + ".lami-spaces.invalid")
     val indexUrl = "$origin/index.html"
+    val imagesByPath = space.images.associateBy(SpaceImage::urlPath)
     val player = SpacePlayerView(context, origin)
     return player.apply {
         configureForLocalSpace()
@@ -171,7 +172,7 @@ internal fun createSpacePlayer(
                 CALENDAR_VIEW_PATH -> if (calendarConnected) {
                     localResponse("text/javascript", context.assets.open("spaces/calendar-view.js"), PLAYER_POLICY)
                 } else null
-                else -> null
+                else -> imagesByPath[path]?.let { localResponse(SPACE_IMAGE_MIME, it.file.inputStream(), PLAYER_POLICY) }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {

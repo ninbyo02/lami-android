@@ -115,6 +115,13 @@
     <string name="space_error_details">Error details</string>
     <string name="space_draft_failed">Could not load or save the editing state.</string>
     <string name="space_creating">Describe the space you want to create.</string>
+    <string name="space_add_images">Add images</string>
+    <string name="space_image_importing">Importing images…</string>
+    <string name="space_image_count">%1$d of %2$d images</string>
+    <string name="space_image_label">Image %1$d</string>
+    <string name="space_remove_image">Remove %1$s</string>
+    <string name="space_image_limit">You can use up to %1$d images in a space.</string>
+    <string name="space_image_import_failed">Could not open the image. Choose another image.</string>
     <string name="space_editing_title">Revising %1$s</string>
     <string name="space_repairing_version">Fixing %1$s · %2$s</string>
     <string name="space_checking">Checking TypeScript on this device…</string>
@@ -138,5 +145,5 @@
     <string name="space_runtime_repair_request">Fix this runtime error in %1$s.\n%2$s</string>
     <string name="space_incomplete">The space reply is incomplete. Send the request again.</string>
     <string name="space_save_failed">Could not save the space.</string>
-    <string name="space_text_only">Send a text request to create or revise a space. Clear attachments and web search first.</string>
+    <string name="space_text_only">Clear attachments and web search before sending. Use Add images to choose images for the space.</string>
 </resources>
