@@ -19,7 +19,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.matcher.RootMatchers.withDecorView
+import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed as isAndroidViewDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.R
@@ -46,6 +49,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matchers.allOf
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -474,7 +478,8 @@ class SpaceWorkspaceInstrumentedTest {
 
     private fun evaluate(script: String): String {
         val result = CompletableFuture<String>()
-        onView(isAssignableFrom(WebView::class.java)).check { view, missing ->
+        val page = allOf(isAssignableFrom(WebView::class.java), isAndroidViewDisplayed())
+        onView(page).inRoot(withDecorView(hasDescendant(page))).check { view, missing ->
             if (missing != null) throw missing
             (view as WebView).evaluateJavascript(script) { result.complete(it) }
         }
