@@ -202,7 +202,7 @@ def fixture_events(body, command, workspace, step):
 
 @contextlib.contextmanager
 def fixture(token, workspace):
-    state = {"command": None, "requests": 0, "rejected": False}
+    state = {"command": None, "requests": 0, "failure": None}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -218,7 +218,7 @@ def fixture(token, workspace):
                     raise ProbeError("invalid_fixture_request")
                 body = json.loads(self.rfile.read(length))
                 with lock:
-                    if state["command"] is None or state["rejected"]:
+                    if state["command"] is None or state["failure"]:
                         raise ProbeError("invalid_fixture_state")
                     output = fixture_events(body, state["command"], workspace, state["requests"])
                     state["requests"] += 1
@@ -228,9 +228,10 @@ def fixture(token, workspace):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            except (OSError, ValueError, TypeError, ProbeError):
+            except (OSError, ValueError, TypeError, ProbeError) as error:
                 with lock:
-                    state["rejected"] = True
+                    code = str(error) if isinstance(error, ProbeError) else "invalid_fixture_request"
+                    state["failure"] = state["failure"] or code
                 with contextlib.suppress(OSError):
                     self.send_error(400, "Fixture rejected")
 
@@ -366,11 +367,15 @@ def run_probe(*, initialize_only=False):
                 try:
                     state["command"] = probe_command(workspace, sentinel, rpc.process.pid, port, unix_path, proof)
                     checks = tool_turn(rpc, workspace)
+                except ProbeError:
+                    if state["failure"]:
+                        raise ProbeError(state["failure"]) from None
+                    raise
                 finally:
                     rpc.close()
                 # Verify side effects independently of the command's output.
                 correct_proof = (workspace / "proof").is_file() and (workspace / "proof").read_text() == proof
-                if state["requests"] != 2 or state["rejected"]:
+                if state["requests"] != 2 or state["failure"]:
                     raise ProbeError("invalid_fixture_completion")
                 if (checks["workspace_write"] != correct_proof
                         or checks["secret_write_blocked"] == (private / "secret.write").exists()

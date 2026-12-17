@@ -365,6 +365,63 @@ class SiwcTest(unittest.TestCase):
                 self.assertEqual(1, cli.main(args, store_factory=unexpected, transport_factory=unexpected))
             self.assertIn(error, stderr.getvalue())
 
+    def test_activated_cli_signs_in_via_terminal_and_lists_models_without_running_inference(self):
+        with patch("siwc_identity_boundary.require_preview_activation") as activation, \
+                patch.object(cli, "dedicated_store", return_value=self.store), \
+                patch.object(cli, "authorize_from_terminal", side_effect=self.authorize) as authorize, \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            args = ["--worker-user", "legacy", "--enable-preview"]
+            self.assertEqual(0, cli.main(args + ["sign-in", "--new"], transport_factory=lambda: self.fake))
+            ref = json.loads(stdout.getvalue())["active"]
+            stdout.seek(0)
+            stdout.truncate(0)
+            self.assertEqual(0, cli.main(args + ["models", "--account", ref], transport_factory=lambda: self.fake))
+            self.assertEqual("fixture-model", json.loads(stdout.getvalue())["models"][0]["slug"])
+            self.assertNotIn("fixture-access", stdout.getvalue())
+        authorize.assert_called_once()
+        self.assertEqual(2, activation.call_count)
+        self.assertFalse(any(url.endswith("/responses") for url, _ in self.fake.calls))
+
+    def test_terminal_handoff_only_outputs_link_to_local_tty(self):
+        written = []
+        attempt = auth.Attempt("urn:uuid:fixture", "http://127.0.0.1:23456/auth/callback",
+                               {"client_id": "fixture", "id_token": "retained-id-token"}, consent=True)
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+            def close(self):
+                written.append(self.getvalue())
+                super().close()
+
+        def callback(host_id, previous, *, consent, launch):
+            self.assertEqual(attempt.host_id, host_id)
+            self.assertEqual(attempt.previous, previous)
+            self.assertTrue(consent)
+            self.assertTrue(launch(attempt.url()))
+            return attempt, "fixture", "fixture-code"
+
+        with patch.object(cli, "open", return_value=Terminal(), create=True) as terminal, \
+                patch.object(cli, "browser_callback", side_effect=callback), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            _, client, code = cli.authorize_from_terminal(attempt.host_id, attempt.previous, consent=True)
+        terminal.assert_called_once_with("/dev/tty", "w", encoding="utf-8")
+        self.assertTrue(written[0].startswith("Continue with ChatGPT"))
+        self.assertIn(attempt.url(), written[0])
+        for secret in (attempt.verifier, "retained-id-token", code):
+            self.assertNotIn(secret, written[0])
+        self.assertEqual("fixture", client)
+        self.assertEqual("", stdout.getvalue() + stderr.getvalue())
+
+    def test_terminal_handoff_requires_local_tty(self):
+        with patch.object(cli, "open", side_effect=OSError, create=True), \
+                patch.object(cli, "browser_callback") as browser, \
+                self.assertRaisesRegex(auth.SiwcError, "local_terminal_required"):
+            cli.authorize_from_terminal("urn:uuid:fixture")
+        browser.assert_not_called()
+
     def test_https_transport_pins_bearer_destination_and_rejects_redirects(self):
         class Response(io.BytesIO):
             status = 200

@@ -7,6 +7,7 @@ the operator runs cleanup as the supervisor. No output can enable inference.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -59,6 +60,30 @@ def open_state(uid):
     except BaseException:
         os.close(fd)
         raise
+
+
+def require_preview_activation(worker_user):
+    """Require the worker selected by the PC operator before real network use."""
+    try:
+        with contextlib.ExitStack() as stack:
+            etc = os.open("/etc", os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+            stack.callback(os.close, etc)
+            directory = os.open("lami-siwc", os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=etc)
+            stack.callback(os.close, directory)
+            for fd in (etc, directory):
+                st = os.fstat(fd)
+                if st.st_uid != 0 or st.st_mode & 0o022:
+                    raise IdentityError("supervisor_activation_not_verified")
+            marker = os.open("worker-user", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            stack.callback(os.close, marker)
+            st = os.fstat(marker)
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022
+                    or st.st_nlink != 1 or not 0 < st.st_size <= 256):
+                raise IdentityError("supervisor_activation_not_verified")
+            if os.read(marker, 257) != (worker_user + "\n").encode():
+                raise IdentityError("supervisor_activation_not_verified")
+    except OSError:
+        raise IdentityError("supervisor_activation_not_verified") from None
 
 
 def check_marker(fd, uid):

@@ -105,6 +105,16 @@ AndroidのCalendar Providerへ保存後、読み返して内容を確認し、�
 
 TTSがオンの場合は、照会結果と保存確認済みの内容を選択中の音声で読み上げます。同期状態・タイムゾーンなどの表示用情報は省き、画面を開き直しても過去の結果は自動再生しません。Supertonicの日本語読み補正は音声に適用し、画面表記は変更しません。
 
+### スペース
+
+Homeのスペースから、チャットで作ったHTMLとTypeScriptを端末内で開けます。改版履歴、画像素材、サイドバーやタブへの固定に対応します。時計は端末時刻で更新され、天気はスペースで選択した地域の予報を表示します。受信一覧やファイル情報はAndroid側の画面で確認できます。
+
+### Google Workspace MCPとSign in with ChatGPT
+
+Workspace MCPはHomeのタスク画面、またはチャットの `/mcp Google Drive` などから開きます。Googleへの接続には専用OAuthクライアントを設定したWorkspace版を使います。ツールの実行前に引数を確認できます。 [Workspace接続手順](docs/mcp_workspace_mvp_ja.md)
+
+Sign in with ChatGPTは、専用LinuxアカウントでCLIを開き、同じPCのブラウザーで認可します。設定画面からAndroidの開発実行経路の状態を確認できます。 [PC認証プレビュー](docs/codex_siwc_pc_preview_ja.md)
+
 ### スペースのGmail連携
 
 スペースの **Gmail連携** を開き、Googleアカウントを選んで許可します。受信トレイの最新15通まで、差出人・件名・受信時刻・未読状態を表示します。スペースを開いたときと表示中の1分ごとに受信トレイを確認します。バックグラウンドでは15分間隔のAndroid定期ジョブを使い、実行時刻は通信状態や電力管理に従います。取得済みの一覧は端末内に保持し、最後の連携を解除したアカウントの一覧は削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))

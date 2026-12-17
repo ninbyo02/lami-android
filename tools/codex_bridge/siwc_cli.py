@@ -8,7 +8,7 @@ import sys
 import time
 
 from siwc_auth import (Store, Transport, SiwcError, RESOURCE, USAGE_URL, MAX_JSON,
-                       account_status, access_for, refresh, remote_code, sign_in, sign_out)
+                       account_status, access_for, browser_callback, refresh, remote_code, sign_in, sign_out)
 
 
 def catalog(transport, access):
@@ -121,6 +121,25 @@ def dedicated_store(worker_user):
     return Store(STATE / "credentials")
 
 
+def authorize_from_terminal(host_id, previous=None, *, consent=False):
+    # Let the operator open their own browser. The dedicated account never
+    # inherits the desktop session or sends authorization parameters to a log.
+    try:
+        terminal = open("/dev/tty", "w", encoding="utf-8")
+    except OSError:
+        raise SiwcError("local_terminal_required") from None
+    with terminal:
+        if not terminal.isatty():
+            raise SiwcError("local_terminal_required")
+
+        def show_link(url):
+            terminal.write("Continue with ChatGPT in a browser on this PC:\n" + url + "\n")
+            terminal.flush()
+            return True
+
+        return browser_callback(host_id, previous, consent=consent, launch=show_link)
+
+
 def main(argv=None, *, store_factory=None, transport_factory=Transport):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker-user", help="Existing bridge OS account (required for dedicated store)")
@@ -128,7 +147,7 @@ def main(argv=None, *, store_factory=None, transport_factory=Transport):
                         help="Explicit opt-in for a PC-side network operation")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="Local account status, no network")
-    login = sub.add_parser("sign-in", help="Open the system browser on this PC")
+    login = sub.add_parser("sign-in", help="Show the consent link in the local terminal")
     choice = login.add_mutually_exclusive_group(required=True)
     choice.add_argument("--new", action="store_true")
     choice.add_argument("--account", help="Saved account ref from status")
@@ -148,12 +167,16 @@ def main(argv=None, *, store_factory=None, transport_factory=Transport):
             raise SiwcError("explicit_plan_usage_confirmation_required")
         if args.action == "sign-in" and args.new and args.consent:
             raise SiwcError("consent_requires_saved_account")
-        if store_factory is None:
-            # The real dedicated-account browser handoff/isolated supervisor
-            # still needs target-PC validation. Do not create or refresh real
-            # credentials, or dispatch inference, before that release gate.
+        real_store = store_factory is None
+        if real_store:
             if args.action in ("sign-in", "refresh", "models", "smoke"):
-                raise SiwcError("supervisor_activation_not_verified")
+                from siwc_identity_boundary import IdentityError, require_preview_activation
+                if not args.worker_user:
+                    raise SiwcError("supervisor_activation_not_verified")
+                try:
+                    require_preview_activation(args.worker_user)
+                except IdentityError as error:
+                    raise SiwcError(error.args[0]) from None
             store_factory = lambda: dedicated_store(args.worker_user)
         # Verify optional dependency before opening an OAuth browser or refreshing.
         if args.action in ("sign-in", "refresh", "models", "smoke"):
@@ -173,7 +196,8 @@ def main(argv=None, *, store_factory=None, transport_factory=Transport):
             else:
                 transport = transport_factory()
                 if args.action == "sign-in":
-                    sign_in(store, transport, args.account, consent=args.consent)
+                    authorize = authorize_from_terminal if real_store else browser_callback
+                    sign_in(store, transport, args.account, consent=args.consent, authorize=authorize)
                     result = safe_status(store)
                 elif args.action == "refresh":
                     refresh(store, transport, args.account)

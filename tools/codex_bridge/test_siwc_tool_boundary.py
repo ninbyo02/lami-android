@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 import tomllib
@@ -233,16 +234,41 @@ class IdentityTests(unittest.TestCase):
             auth.Store()
 
     def test_real_cli_network_operations_require_activation_before_store(self):
-        for args in (["--enable-preview", "sign-in", "--new"],
-                     ["--enable-preview", "models", "--account", "test"],
-                     ["--enable-preview", "refresh", "--account", "test"],
-                     ["--enable-preview", "smoke", "--account", "test", "--model", "model",
-                      "--confirm-plan-usage"]):
+        base = ["--worker-user", "legacy", "--enable-preview"]
+        for args in (base + ["sign-in", "--new"],
+                     base + ["models", "--account", "test"],
+                     base + ["refresh", "--account", "test"],
+                     base + ["smoke", "--account", "test", "--model", "model", "--confirm-plan-usage"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()) as error, \
+                    patch.object(identity, "require_preview_activation",
+                                 side_effect=identity.IdentityError("supervisor_activation_not_verified")), \
                     patch.object(cli, "dedicated_store") as store:
                 self.assertEqual(cli.main(args, transport_factory=lambda: self.fail("network called")), 1)
                 self.assertIn("supervisor_activation_not_verified", error.getvalue())
                 store.assert_not_called()
+
+    def test_activation_requires_root_owned_deployment_and_exact_configured_worker(self):
+        directory = SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+        marker = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o644, st_size=7, st_nlink=1)
+        wrong_mode = SimpleNamespace(**{**vars(marker), "st_mode": stat.S_IFREG | 0o664})
+        wrong_owner = SimpleNamespace(**{**vars(marker), "st_uid": 1234})
+        for config, data, allowed in (
+            (marker, b"legacy\n", True),
+            (marker, b"other\n", False),
+            (wrong_mode, b"legacy\n", False),
+            (wrong_owner, b"legacy\n", False),
+        ):
+            with self.subTest(config=config, data=data), \
+                    patch.object(identity.os, "open", side_effect=[10, 11, 12]), \
+                    patch.object(identity.os, "fstat", side_effect=[directory, directory, config]), \
+                    patch.object(identity.os, "read", return_value=data), \
+                    patch.object(identity.os, "close") as close:
+                if allowed:
+                    identity.require_preview_activation("legacy")
+                else:
+                    with self.assertRaisesRegex(identity.IdentityError, "supervisor_activation_not_verified"):
+                        identity.require_preview_activation("legacy")
+                self.assertEqual([12, 11, 10], [call.args[0] for call in close.call_args_list])
 
     def test_production_store_requires_distinct_identity_and_fixed_path(self):
         with self.assertRaisesRegex(auth.SiwcError, "worker_identity_required"):
