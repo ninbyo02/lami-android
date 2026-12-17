@@ -63,13 +63,16 @@ class McpClientTest {
         assertTrue(wire.closed)
     }
 
-    @Test fun googleUsesOfficialSelfModeAndStrictAllowlist() = runTest {
+    @Test fun googleUsesOfficialStatelessModeAndStrictAllowlist() = runTest {
         val endpoint = McpEndpoint.create(McpService.DRIVE, "https://ignored.example/mcp")
-        assertEquals("https://drivemcp.googleapis.com/mcp/v1self", endpoint.url.toString())
+        assertEquals("https://drivemcp.googleapis.com/mcp/v1", endpoint.url.toString())
         val wire = Transcript(mutableListOf(list("search_files", "create_file", "share_file", "delete_file", "unknown")))
         val client = McpClient(endpoint, wire) { 0L }
         assertEquals(listOf("search_files", "create_file"), client.connect().map { it.name })
         assertEquals("tools/list", wire.sent.single().message.string("method"))
+        assertEquals(GOOGLE_MCP_PROTOCOL, wire.sent.single().version)
+        val meta = wire.sent.single().message.getAsJsonObject("params").getAsJsonObject("_meta")
+        assertEquals(GOOGLE_MCP_PROTOCOL, meta.string("io.modelcontextprotocol/protocolVersion"))
         assertEquals(McpEffect.WRITE, client.prepare("create_file", "{}").tool.effect)
         rejected { client.prepare("share_file", "{}") }
         assertEquals(1, wire.sent.size)
@@ -137,6 +140,81 @@ class McpClientTest {
         rejected { parseMcpObject("""{"a":1} {}""") }
         rejected { parseMcpObject("{\"a\":" + "[".repeat(70) + "0" + "]".repeat(70) + "}") }
         assertEquals("one", parseMcpObject("""{"a":"one"}""").string("a"))
+    }
+
+    private fun googleChallenge() = reply("""
+        {"resultType":"input_required","requestState":"opaque-binding",
+         "inputRequests":{"approval_choice":{"method":"elicitation/create","params":{
+           "mode":"form","message":"Review this event",
+           "requestedSchema":{"type":"object","required":["approval_choice"],"properties":{
+             "approval_choice":{"type":"string","title":"Allow?","enum":["ALLOW_ONCE","ALLOW_TOOL_ALWAYS","DENY_ONCE"]}
+           }}
+         }}}}
+    """.trimIndent())
+
+    @Test fun googleReadOnlyCatalogueCannotPrepareWrites() = runTest {
+        val wire = Transcript(mutableListOf(list("search_files", "create_file")))
+        val client = McpClient(McpEndpoint.create(McpService.DRIVE, allowWrites = false), wire) { 0L }
+        assertEquals(listOf("search_files"), client.connect().map { it.name })
+        rejected { client.prepare("create_file", "{}") }
+        assertEquals(1, wire.sent.size)
+        assertTrue(McpService.DRIVE.googleScopes(true).single().endsWith("/drive.file"))
+        assertTrue(McpService.DRIVE.googleScopes(false).all { it.endsWith(".readonly") })
+        assertTrue(McpService.CUSTOM.googleScopes(true).isEmpty())
+    }
+
+    @Test fun googleApprovalResumesOnlyIdenticalArgumentsAndOpaqueState() = runTest {
+        val wire = Transcript(mutableListOf(list("create_event"), googleChallenge(),
+            reply("""{"resultType":"complete","content":[]}""")))
+        val client = McpClient(McpEndpoint.create(McpService.CALENDAR), wire) { 0L }
+        client.connect()
+        val approval = client.prepare("create_event", """{"summary":"meeting"}""")
+        var reviews = 0
+        client.execute(approval) {
+            reviews++
+            assertEquals(2, wire.sent.size)
+            assertEquals("Review this event", it.message)
+            McpGoogleDecision.ALLOW_ONCE
+        }
+        assertEquals(1, reviews)
+        val first = wire.sent[1].message.getAsJsonObject("params")
+        val resumed = wire.sent[2].message.getAsJsonObject("params")
+        assertEquals(first.get("arguments"), resumed.get("arguments"))
+        assertEquals(first.get("name"), resumed.get("name"))
+        assertEquals("opaque-binding", resumed.string("requestState"))
+        assertEquals("ALLOW_ONCE", resumed.getAsJsonObject("inputResponses")
+            .getAsJsonObject("approval_choice").getAsJsonObject("content").string("approval_choice"))
+        rejected { client.execute(approval) }
+    }
+
+    @Test fun googleApprovalDefaultsToCancellationAndDoesNotAllowPermanently() = runTest {
+        val wire = Transcript(mutableListOf(list("create_event"), googleChallenge(),
+            reply("""{"resultType":"complete","isError":true,"content":[]}""")))
+        val client = McpClient(McpEndpoint.create(McpService.CALENDAR), wire) { 0L }
+        client.connect()
+        assertTrue(client.execute(client.prepare("create_event", "{}")).get("isError").asBoolean)
+        val response = wire.sent.last().message.getAsJsonObject("params")
+            .getAsJsonObject("inputResponses").getAsJsonObject("approval_choice")
+        assertEquals("cancel", response.string("action"))
+        assertFalse(response.has("content"))
+    }
+
+    @Test fun malformedChallengeNeverResumes() = runTest {
+        val wire = Transcript(mutableListOf(list("create_event"),
+            reply("""{"resultType":"input_required","requestState":"x","inputRequests":{}}""")))
+        val client = McpClient(McpEndpoint.create(McpService.CALENDAR), wire) { 0L }
+        client.connect()
+        rejected { client.execute(client.prepare("create_event", "{}")) { McpGoogleDecision.ALLOW_ONCE } }
+        assertEquals(2, wire.sent.size)
+        assertTrue(wire.closed)
+    }
+
+    @Test fun chatRoutingRequiresExplicitMcpCommand() {
+        assertEquals(McpService.DRIVE, mcpChatIntent("MCPでGoogleドライブを開いて"))
+        assertEquals(McpService.CALENDAR, mcpChatIntent("/mcp Google Calendar"))
+        assertEquals(McpService.CUSTOM, mcpChatIntent("/mcp custom"))
+        assertEquals(null, mcpChatIntent("Googleドライブを開いて"))
+        assertEquals(null, mcpChatIntent("MCPとは何ですか"))
     }
 
     @Test fun toolErrorIsNotAutomaticallyRetried() = runTest {

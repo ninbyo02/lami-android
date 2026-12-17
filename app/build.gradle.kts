@@ -1943,6 +1943,7 @@ tasks.matching { it.name.endsWith("DebugJniLibFolders") || it.name.endsWith("Deb
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     genieXAndroidAar("com.qualcomm.qti:geniex-android:0.10.0@aar")
     implementation(files(packageGenieXAndroid.flatMap { it.archiveFile }).builtBy(packageGenieXAndroid))
     implementation(files(voiceAuditionSherpaAar).builtBy(prepareVoiceAuditionRuntime))

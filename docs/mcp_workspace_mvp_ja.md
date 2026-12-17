@@ -1,66 +1,70 @@
-# MCP 接続 MVP と Google Workspace AI Tools Addendum 対応
+# MCP 接続と Google Workspace AI Tools Addendum 対応
 
-## 初回実装の範囲
+## 利用方法（第1～第3段階の実装）
 
-Home → タスク → **MCP 接続（試験）** から、利用者が HTTPS で接続先を指定し、
-ツール一覧・入力スキーマを取得し、引数 JSON と送信先を確認して一度だけ実行する。
-汎用サーバーは MCP 2025-11-25 / 2025-06-18 / 2025-03-26 の Streamable HTTP、
-JSON・POST 応答 SSE に対応する。Google の接続先は公式資料記載の self-mode に固定する。
-自動で REST、非公式 CLI、第三者コネクタへフォールバックしない。
+- Home → タスク → **MCP 接続（試験）** から接続を開始する。
+- チャットの明示的な指示（例：`MCPでGoogleドライブを開いて`、`/mcp Google Calendar`）
+  でも接続画面へ移動する。指示は通常のチャット履歴やモデルに送らない。
+  このルートはサービスの選択のみで、ツールや引数の自動決定・実行はしない。
+- 汎用サーバーは MCP 2025-11-25 / 2025-06-18 / 2025-03-26 の Streamable HTTP と
+  JSON・POST SSE に対応する。Google Workspace は固定の公式 `/mcp/v1` を使用し、
+  2026-07-28 stateless MCP の各要求にプロトコル、クライアント情報、form elicitation capability を付ける。
+  REST・非公式 CLI・別の Google エンドポイントには自動フォールバックしない。
+- Google Drive / Docs / Sheets / Calendar は許可リストとサーバーから返ったツール一覧の
+  共通部分のみ提供する。共有・削除・大量収集は対象外。汎用ツールの効果は未検証とする。
+- 読み取り専用が初期値。書き込みモードでは使用サービスに応じた権限を別途同意し、
+  認証済みの状態から明示的に接続する。ツール、接続先、引数を確認し承認して1回実行する。
+- Google が追加承認を要求した場合、サーバーの確認内容を提示する。
+  「今回のみ許可」または拒否を選択し、元の引数と不透明な requestState をそのまま送る。
+  永久許可を提示・保存・自動選択しない。タイムアウトや不明な承認形式では停止する。
 
-Google Drive / Docs / Sheets / Calendar の対応ツールのうち、明示的な許可リストのみを提供する。
-検索・照会と、create_file / update_doc / update_values / create_event は
-self-mode で提供される場合に限り、利用者が引数を確認して実行できる候補とする。
-共有・削除・大量処理やサーバーから追加のユーザー確認を求められる操作は対象外。
-汎用サーバーの効果は未検証として扱い、readOnlyHint を権限の根拠にしない。
+## Google Cloud の設定（運用者が実施）
+
+1. Google Cloud プロジェクトで対象の Workspace MCP API を有効化する。
+2. OAuth 同意画面および Android OAuth クライアントを設定する。実際の applicationId と
+   署名証明書 SHA-1 に一致するクライアントを作成し、AI エージェント用の指定を有効にする。
+   Debug と配布署名は別設定になる場合がある。
+3. テストユーザー、組織の管理者ポリシー、対象スコープの審査・API 利用条件を確認する。
+4. Android の Google Play services Authorization API で認証する。
+   対象サービスと読み取り/書き込みに限定したスコープを要求し、付与不足なら接続しない。
+   Drive 書き込みは drive.file の対象ファイルに限定されるため、全ファイル更新は保証しない。
+5. セッション終了時、取得トークンを破棄し Play services のキャッシュ消去を要求する。
+   Google 側の OAuth 許可そのものの取消は画面から開ける Google アカウント接続管理で行う。
+   LAMI は refresh token を取得・保存せず、バックグラウンドで更新しない。
 
 ## 安全性と運用制約
 
-- Google は AI エージェント用 OAuth クライアントから発行した短期アクセス
-  トークンを利用する。Google Cloud の対象 MCP API 有効化、OAuth 同意、必要最小限の
-  スコープ、管理者ポリシーが前提。現版は開発者向け手動トークン入力のみ。
-  OAuth の初回同意・リフレッシュ・失効はアプリで管理しない。
-- Google の self-mode は Google が提供している正式な代替エンドポイント。
-  承認が必要なツールを利用可能にするための別経路は作らない。サーバー要求を受けた場合は失敗で終了する。
-- HTTPS・リダイレクト禁止・自動リトライ禁止・応答の ID 検証・サイズと時間上限。
-  Google 公式アドレスを汎用設定から呼ぶことを防ぐ。任意の HTTPS プロキシが
-  Google に接続しないことを機械的に判別するものではないため、ユーザーには禁止を明示。
-- 承認は接続先、ツール名、正規化された引数と結び付き、60 秒以内に一度消費する。
-  通信切断時や結果不明時に自動再実行しない。既にサーバーに送信した操作は、
-  切断・キャンセル後にも完了することがある。
-- タスク画面の一時セッションとし、トークン、引数、ツール定義、取得結果を
-  Room、DataStore、SavedState、会話履歴、ログ、ベクトル DB、モデル入力へ保存しない。
-  15 分以内、切断、画面終了、Activity 停止で画面上のデータ・資格情報を破棄する。
-  JVM 管理メモリから即時に物理的に消去される保証ではない。
-  画面は SecureFlagPolicy.SecureOn を指定する。
-- MCP と Google への接続の解除はローカルセッションを終了する操作。
-  Google OAuth 同意を取り消すには Google アカウント側でアプリ接続を解除する。
-  セッションのサーバー側 DELETE、標準 OAuth、form elicitation は次段階。
-- Google データによる学習、蒸留、評価データセット、体系的収集を行わない。
-  アプリ内でモデルに渡さず、自動ポーリング、バックグラウンド処理、無人実行を行わない。
-- Google API の利用量・課金・スコープや Google 審査に関しては実環境で別途確認が必要。
+- HTTPS・リダイレクト禁止・自動リトライ禁止・応答 ID 検証・サイズと時間上限。
+  Google 公式アドレスを汎用設定から呼ぶことを防ぐ。任意の HTTPS プロキシ経由の
+  Google Workspace 接続を禁止する旨を利用者に明示する。
+- 承認は接続先・ツール名・正規化された引数と結び付き、60秒以内に一度だけ消費する。
+  Google の承認も60秒以内、最大3回。通信エラー時や結果不明時に自動再実行しない。
+  既にサーバーに送信した操作は切断・キャンセル後にも完了する場合がある。
+- トークン、引数、ツール定義、結果、不透明な承認状態は Room、DataStore、SavedState、
+  会話履歴、ログ、ベクトル DB、モデル入力へ保存しない。画面を閉じる・切断・Activity 停止・
+  15分経過で参照を破棄する（初回の Google 同意用 Activity 遷移のみ例外）。
+  JVM 管理メモリから即時に物理消去される保証ではない。SecureFlagPolicy.SecureOn。
+- Google データによる学習・蒸留・評価データセット作成・体系的収集を禁止。
+  承認されたフォアグラウンド操作だけを実行し、無人・定期実行はしない。
+- Google アカウントや API の利用量、課金、審査・管理者許可は実環境での確認が必要。
+  本実装は技術対応であり、本番利用の審査完了や法的な規約適合を保証しない。
 
-## 今後の実装
+## 今後の実装・検証
 
-1. Google Cloud 側の agentic OAuth クライアント作成、Android のユーザー委任 OAuth
-   フロー、資格情報保護、失効・接続解除への対応。
-2. MCP form elicitation の実装。Google 側の承認要求を表示してユーザーが応答する。
-   確認省略や保存済み承認の自動利用はしない。
-3. 汎用 MCP 2026-07-28 プロトコル、専用認証 discovery、セッション終了・再接続、
-   resources/prompts と server-to-client 要求の対応は別途設計する。
-4. Task Center の永続実行・LLM からのツール選択へ拡張するには、機密データを
-   永続承認・結果・操作ログに含めず、承認したタスクの期間に限定する別の設計が必要。
-   本版は Task Center に入口を追加するが、永続 TaskRunner には接続しない。
-5. 既存の Android Calendar Provider によるカレンダー経路は変更していない。
-   Google の新規約との適用関係の確認と、実際の OAuth / MCP 照会・登録を検証した後に移行する。
-   適合性が不明な接続先を代替手段として使用しない。
-6. Google Workspace の技術的規約適合・本番利用・審査完了はこの MVP では主張しない。
+- Google OAuth クライアント実設定・実機アカウントで認証、検索、読み込み、書き込み、
+  Google 側の承認・拒否・取消のE2E検証。
+- 汎用 MCP の 2026-07-28、OAuth discovery、resources/prompts、server-to-client 要求は別途対応。
+- LLM によるツール選択、永続 TaskRunner への接続は未実装。Google データの外部送信や保存を
+  避ける明示的なデータ境界と、ユーザーが承認したタスク期間での実行設計が前提。
+- Calendar の公式 MCP 経路は選択できるが、既存の Android Calendar Provider 経路は
+  今回置き換えていない。利用規約の適用関係と実機での MCP 照会・登録を確認してから移行する。
 
 ## 公式参照先（2026-12-17 確認）
 
 - https://workspace.google.com/terms/ai-tools/
-- https://developers.google.com/workspace/guides/quota-usage-tiers
 - https://developers.google.com/workspace/guides/configure-mcp-servers
+- https://developers.google.com/workspace/guides/mcp-elicitation
 - https://developers.google.com/workspace/guides/mcp-server-tools
 - https://developers.google.com/workspace/drive/api/guides/configure-mcp-server
+- https://developers.google.com/identity/authorization/android
 - https://modelcontextprotocol.io/specification/2025-11-25/basic/transports

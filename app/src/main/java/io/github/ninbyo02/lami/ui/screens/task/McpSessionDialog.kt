@@ -1,6 +1,18 @@
 package io.github.ninbyo02.lami.ui.screens.task
 
 import android.os.SystemClock
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +54,10 @@ import io.github.ninbyo02.lami.mcp.McpFailure
 import io.github.ninbyo02.lami.mcp.McpHttpTransport
 import io.github.ninbyo02.lami.mcp.McpService
 import io.github.ninbyo02.lami.mcp.McpTool
+import io.github.ninbyo02.lami.mcp.McpGoogleDecision
+import io.github.ninbyo02.lami.mcp.McpGoogleReview
+import io.github.ninbyo02.lami.mcp.googleScopes
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -49,10 +65,12 @@ import kotlinx.coroutines.launch
 
 /** Deliberately not a saved-state or Room-backed task: Workspace data must not enter durable history. */
 @Composable
-internal fun McpSessionDialog(onDismiss: () -> Unit) {
+internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
-    var service by remember { mutableStateOf<McpService?>(null) }
+    val context = LocalContext.current
+    val authorization = remember(context) { Identity.getAuthorizationClient(context) }
+    var service by remember { mutableStateOf(initialService) }
     var customUrl by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var client by remember { mutableStateOf<McpClient?>(null) }
@@ -64,8 +82,59 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var allowWrites by remember { mutableStateOf(false) }
+    var authRequest by remember { mutableStateOf<Any?>(null) }
+    var consentVisible by remember { mutableStateOf(false) }
+    var googleToken by remember { mutableStateOf<String?>(null) }
+    var serverReview by remember { mutableStateOf<McpGoogleReview?>(null) }
+    var serverDecision by remember { mutableStateOf<CompletableDeferred<McpGoogleDecision>?>(null) }
+
+    fun clearGoogleToken() {
+        googleToken?.let { credential ->
+            runCatching { authorization.clearToken(ClearTokenRequest.builder().setToken(credential).build()) }
+        }
+        googleToken = null
+        token = ""
+    }
+
+    fun finishAuthorization(grant: AuthorizationResult) {
+        val choice = service
+        val access = grant.accessToken
+        authRequest = null
+        consentVisible = false
+        if (choice == null || !choice.isGoogle || access.isNullOrBlank() ||
+            !grant.grantedScopes.containsAll(choice.googleScopes(allowWrites))) {
+            access?.let { credential ->
+                runCatching { authorization.clearToken(ClearTokenRequest.builder().setToken(credential).build()) }
+            }
+            notice = "必要な Google 権限が許可されませんでした。"
+            return
+        }
+        googleToken = access
+        token = access
+        notice = "Google 認証済みです。接続するには下のボタンを押してください。"
+    }
+
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { response ->
+        if (authRequest != null && consentVisible) {
+            consentVisible = false
+            try {
+                if (response.resultCode != Activity.RESULT_OK) throw McpFailure("Google 認証がキャンセルされました。")
+                finishAuthorization(authorization.getAuthorizationResultFromIntent(response.data))
+            } catch (_: Exception) {
+                authRequest = null
+                notice = "Google 認証を完了できませんでした。"
+            }
+        }
+    }
 
     fun disconnect() {
+        authRequest = null
+        consentVisible = false
+        serverDecision?.cancel()
+        serverDecision = null
+        serverReview = null
+        clearGoogleToken()
         client?.close()
         job?.cancel()
         job = null
@@ -86,7 +155,7 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
 
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_STOP && !consentVisible) {
                 disconnect()
                 onDismiss()
             }
@@ -127,14 +196,68 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                     Text("接続先", style = MaterialTheme.typography.titleMedium)
                     McpService.entries.forEach { option ->
                         OutlinedButton(
-                            onClick = { service = option; token = ""; notice = null },
+                            onClick = { clearGoogleToken(); service = option; allowWrites = false; notice = null },
+                            enabled = authRequest == null,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(if (service == option) "選択中：${option.label}" else option.label) }
                     }
                     val choice = service
                     if (choice != null) {
                         if (choice.isGoogle) {
-                            Text("Google 公式 self-mode（対応ツールのみ）。AI エージェント用 OAuth クライアントで発行した短期アクセストークンが必要です。権限を必要最小限にしてください。自動サインインと Google 側の対話型承認には未対応です。")
+                            Text("Google 公式 MCP（AI エージェント用 OAuth）。必要なサービス・権限のみを要求します。書き込みには個別確認が必要です。")
+                            OutlinedButton(
+                                onClick = { clearGoogleToken(); allowWrites = !allowWrites; notice = null },
+                                enabled = authRequest == null,
+                            ) { Text(if (allowWrites) "読み取り・書き込み（変更）" else "読み取り専用（変更）") }
+                            Button(onClick = {
+                                clearGoogleToken()
+                                val attempt = Any()
+                                authRequest = attempt
+                                notice = null
+                                try {
+                                    val request = AuthorizationRequest.builder()
+                                        .setRequestedScopes(choice.googleScopes(allowWrites).map { Scope(it) })
+                                        .setOptOutIncludingGrantedScopes(true)
+                                        .build()
+                                    authorization.authorize(request)
+                                        .addOnSuccessListener { grant ->
+                                            if (authRequest === attempt) {
+                                                try {
+                                                    if (grant.hasResolution()) {
+                                                        val resolution = grant.pendingIntent ?: throw McpFailure("認証画面を開けませんでした。")
+                                                        consentVisible = true
+                                                        consentLauncher.launch(IntentSenderRequest.Builder(resolution.intentSender).build())
+                                                    } else finishAuthorization(grant)
+                                                } catch (_: Exception) {
+                                                    authRequest = null
+                                                    consentVisible = false
+                                                    notice = "Google 認証を完了できませんでした。"
+                                                }
+                                            } else {
+                                                grant.accessToken?.let { credential ->
+                                                    runCatching { authorization.clearToken(ClearTokenRequest.builder().setToken(credential).build()) }
+                                                }
+                                            }
+                                        }
+                                        .addOnFailureListener {
+                                            if (authRequest === attempt) {
+                                                authRequest = null
+                                                consentVisible = false
+                                                notice = "Google 認証を開始できませんでした。OAuth クライアントの設定を確認してください。"
+                                            }
+                                        }
+                                } catch (_: Exception) {
+                                    authRequest = null
+                                    notice = "Google 認証を開始できませんでした。"
+                                }
+                            }, enabled = authRequest == null) {
+                                Text(if (authRequest != null) "Google 認証中…" else "Google のアクセス権を許可")
+                            }
+                            Text("Google の接続済みアプリ管理から付与済み権限を取り消せます。")
+                            OutlinedButton(onClick = {
+                                disconnect()
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myaccount.google.com/connections"))) }
+                            }, enabled = authRequest == null) { Text("Google の権限管理を開く") }
                         } else {
                             Text("信頼できる自分の MCP サーバーに限って接続してください。Google Workspace の代理接続には使わないでください。")
                             OutlinedTextField(
@@ -142,9 +265,9 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                                 label = { Text("HTTPS MCP URL") }, singleLine = true,
                             )
                         }
-                        OutlinedTextField(
+                        if (!choice.isGoogle) OutlinedTextField(
                             value = token, onValueChange = { token = it.take(8_192) },
-                            label = { Text(if (choice.isGoogle) "短期アクセストークン" else "Bearer トークン（任意）") },
+                            label = { Text("Bearer トークン（任意）") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true,
@@ -152,7 +275,7 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                         Button(
                             onClick = {
                                 try {
-                                    val endpoint = McpEndpoint.create(choice, customUrl)
+                                    val endpoint = McpEndpoint.create(choice, customUrl, allowWrites)
                                     val connection = McpClient(endpoint, McpHttpTransport(endpoint, token), SystemClock::elapsedRealtime)
                                     client = connection
                                     token = ""
@@ -175,7 +298,7 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                                     error(failure)
                                 }
                             },
-                            enabled = !busy && (!choice.isGoogle || token.isNotBlank()),
+                            enabled = !busy && authRequest == null && (!choice.isGoogle || token.isNotBlank()),
                             modifier = Modifier.testTag("mcp_connect"),
                         ) { Text("接続してツールを取得") }
                     }
@@ -183,7 +306,19 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                     Text("接続先：${service?.label.orEmpty()}")
                     if (busy) Text("処理中…")
                     val review = pending
-                    if (review != null) {
+                    val googleReview = serverReview
+                    if (googleReview != null) {
+                        Text("Google 側の追加承認（60秒）", style = MaterialTheme.typography.titleMedium)
+                        Text(googleReview.message)
+                        if (googleReview.question.isNotBlank()) Text(googleReview.question)
+                        Button(onClick = { serverDecision?.complete(McpGoogleDecision.ALLOW_ONCE) },
+                            enabled = googleReview.canAllow && serverDecision?.isCompleted == false) {
+                            Text("Google に今回のみ許可")
+                        }
+                        OutlinedButton(onClick = {
+                            serverDecision?.complete(if (googleReview.canDeny) McpGoogleDecision.DENY_ONCE else McpGoogleDecision.CANCEL)
+                        }, enabled = serverDecision?.isCompleted == false) { Text("Google の要求を拒否") }
+                    } else if (review != null) {
                         Text("送信内容の確認（60秒）", style = MaterialTheme.typography.titleMedium)
                         Text(review.destination)
                         Text(review.tool.name)
@@ -203,7 +338,17 @@ internal fun McpSessionDialog(onDismiss: () -> Unit) {
                                 busy = true
                                 job = scope.launch {
                                     try {
-                                        val reply = connection.execute(review)
+                                        val reply = connection.execute(review) { request ->
+                                            val response = CompletableDeferred<McpGoogleDecision>()
+                                            serverDecision = response
+                                            serverReview = request
+                                            try {
+                                                response.await()
+                                            } finally {
+                                                serverReview = null
+                                                serverDecision = null
+                                            }
+                                        }
                                         result = reply.toString()
                                         notice = if (reply.get("isError")?.let {
                                                 it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean
