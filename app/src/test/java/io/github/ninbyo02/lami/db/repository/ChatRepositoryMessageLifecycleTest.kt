@@ -10,6 +10,9 @@ import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
+import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
+import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
 import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticContext
 import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticFlags
 import io.github.ninbyo02.lami.ui.screens.home.appendStreamingChunk
@@ -60,6 +63,20 @@ class ChatRepositoryMessageLifecycleTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `only the saved SESAME reply carries its card after another turn`() = runTest {
+        val card = SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration")
+        val reply = "「玄関」の解錠状態を確認しました。"
+        val id = repository.insertCompletedTurn(1, "玄関を開けて", reply, replySourceSummary = card.encode()).toInt()
+        repository.insertCompletedTurn(1, "こんにちは", reply)
+
+        val rows = repository.observeChatHistory(1).first().rows
+        assertEquals(listOf(id), rows.filter { it.sesameResultCardMetadata() != null }.map { it.messageID })
+        val receipt = rows.single { it.messageID == id }
+        assertEquals(reply, receipt.message)
+        assertEquals(card, receipt.sesameResultCardMetadata())
     }
 
     @Test

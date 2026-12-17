@@ -41,6 +41,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -79,6 +80,8 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
+import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettingsStore
@@ -231,6 +234,57 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle()
         compose.onNodeWithTag(SEND).assertIsEnabled()
         assertTrue(visitedRoutes.all { it == Routes.CHAT_ROOT })
+    }
+
+    @Test
+    fun sesameSuccessClosesTheCardAndAnUnconfirmedResultKeepsItInTheThread() {
+        val confirmed = "「玄関」の解錠状態を確認しました。"
+        val alreadySatisfied = "「玄関」の鍵はすでに解錠されています。"
+        val unconfirmed = "「玄関」の解錠結果は確認できていません。"
+        fixture.appendCompletedTurn("玄関を開けて", confirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", alreadySatisfied,
+            SesameResultCardMetadata(SesameOperationOutcome.ALREADY_SATISFIED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", unconfirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.UNKNOWN, "test-registration"))
+        show()
+
+        val card = hasTestTag("sesame-conversation-result")
+        val messageList = hasAnyAncestor(hasTestTag(LIST))
+        val inThread = card and messageList
+        val refresh = hasTestTag("sesame-conversation-refresh")
+        fun assertSummaryInThread(reply: String) {
+            val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
+            compose.onNodeWithTag(LIST).performScrollToNode(summary)
+            compose.onNode(summary).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(summary)).assertIsDisplayed()
+            compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
+            compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
+        }
+        fun assertResultsInThread() {
+            assertSummaryInThread(confirmed)
+            assertSummaryInThread(alreadySatisfied)
+            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+            compose.onNode(inThread).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onNode(hasText(unconfirmed) and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onAllNodes(card).assertCountEquals(1)
+        }
+        assertResultsInThread()
+
+        val laterPrompt = "こんにちは"
+        send(laterPrompt)
+        compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
+
+        val laterReply = "こんにちは。次の話題です。"
+        fixture.appendCompletedTurn(laterPrompt, laterReply)
+        assertEquals(laterReply, fixture.messages().last().message)
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { visible.value = true }
+        compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
+        compose.waitForIdle()
+        assertResultsInThread()
     }
 
     @After fun cleanUp() {
@@ -2661,6 +2715,9 @@ class HomeRemoteControlInstrumentedTest {
             chats.chatDao().updateChatTitle(id, title, TitleSource.AUTO, TitleSource.TEMP)
         }
         fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
+        fun appendCompletedTurn(prompt: String, reply: String, card: SesameResultCardMetadata? = null) = runBlocking {
+            viewModel.insertCompletedTurn(chatId, prompt, reply, replySourceSummary = card?.encode())
+        }
         fun cards() = messages().filter { it.isRemoteControlCard() }
         fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }
         fun useProductionNormalNpu(model: File) {

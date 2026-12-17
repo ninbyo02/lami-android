@@ -64,6 +64,7 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 
 ### 実験段階
 
+- SESAME／WiFiモジュール2連携（2026-12-14追加）：接続設定、クラウドの状態・電池表示、確認付き施錠、端末の本人確認を伴う解錠を実装。**設定 → セサミの鍵**、またはチャットの「セサミ」から開けます。実際の鍵と端末での検証は未実施です。[設定方法と動作範囲](docs/sesame-wifi2-integration.md)。
 - LiteRT-LMによるローカルCPU／GPU推論、モデルに依存する画像・音声・動画入力、エンジン保持・再利用、性能調整。
 - Qualcomm NPU推論。条件付きのConversation API経路と非同期の部分応答を実装。Automaticの選択候補にも適格な設定済みNPUモデルを含みますが、対応ビルド・native runtime・モデル・端末が必要です。
 - GenieXによるGGUF推論とストリーミング。バックエンド・モデル・端末ごとに利用条件があります。
@@ -103,6 +104,46 @@ AndroidのCalendar Providerへ保存後、読み返して内容を確認し、�
 ライブ会話でも「来週の予定を教えて」と話すと、予定がその場に表示されます。ライブ会話の読み上げをオンにすると、結果を音声でも聞けます。予定の内容はライブ会話の画面で確認でき、後続の会話モデルへ渡す履歴には入りません。
 
 TTSがオンの場合は、照会結果と保存確認済みの内容を選択中の音声で読み上げます。同期状態・タイムゾーンなどの表示用情報は省き、画面を開き直しても過去の結果は自動再生しません。Supertonicの日本語読み補正は音声に適用し、画面表記は変更しません。
+
+### スペース
+
+Homeのスペースから、チャットで作ったHTMLとTypeScriptを端末内で開けます。改版履歴、画像素材、サイドバーやタブへの固定に対応します。時計は端末時刻で更新され、天気はスペースで選択した地域の予報を表示します。受信一覧やファイル情報はAndroid側の画面で確認できます。
+
+### Google Workspace MCPとSign in with ChatGPT
+
+Workspace MCPはHomeのタスク画面、またはチャットの `/mcp Google Drive` などから開きます。Googleへの接続には専用OAuthクライアントを設定したWorkspace版を使います。ツールの実行前に引数を確認できます。 [Workspace接続手順](docs/mcp_workspace_mvp_ja.md)
+
+Sign in with ChatGPTは、専用LinuxアカウントでCLIを開き、同じPCのブラウザーで認可します。設定画面からAndroidの開発実行経路の状態を確認できます。 [PC認証プレビュー](docs/codex_siwc_pc_preview_ja.md)
+
+### スペースのGmail連携
+
+スペースの **Gmail連携** を開き、Googleアカウントを選んで許可します。受信トレイの最新15通まで、差出人・件名・受信時刻・未読状態を表示します。スペースを開いたときと表示中の1分ごとに受信トレイを確認します。バックグラウンドでは15分間隔のAndroid定期ジョブを使い、実行時刻は通信状態や電力管理に従います。取得済みの一覧は端末内に保持し、最後の連携を解除したアカウントの一覧は削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントでの連携には、端末のGoogle Play開発者サービスと、Google CloudでのGmail APIの有効化、OAuth同意画面、Android用OAuthクライアントの設定が必要です。クライアントには、インストールするAPKのアプリIDと署名証明書のSHA-1を登録してください。開発ビルドの値は `./gradlew :app:signingReport` で確認できます。OAuthをテスト公開する場合は、使用するGoogleアカウントをテストユーザーに追加します。受信一覧の読み取りには `gmail.metadata` を使います。公開時には、このスコープに適用されるGoogleの確認手続きを進めてください。 [AndroidでのGoogle認証](https://developer.android.com/identity/authorization) · [Android用OAuthクライアントの設定](https://support.google.com/googleapi/answer/6158849) · [Gmail APIのスコープ](https://developers.google.com/workspace/gmail/api/auth/scopes)
+
+### スペースのHotmail連携
+
+スペースの **Hotmail連携** から、個人用のHotmailまたはOutlook.comアカウントでサインインします。受信トレイの最新15通まで、差出人・件名・受信時刻・未読状態を表示します。GmailとHotmailは同じスペースにそれぞれ連携でき、表示中は1分ごとに確認し、バックグラウンドではAndroidの定期ジョブで更新します。 [Microsoft Graphの受信一覧API](https://learn.microsoft.com/ja-jp/graph/api/user-list-messages?view=graph-rest-1.0)
+
+配布するAPKで連携を有効にするには、Microsoft Entraで個人用Microsoftアカウントに対応するアプリを登録します。認証のAndroidプラットフォームにAPKのアプリIDと署名ハッシュを登録し、Microsoft Graphの委任されたアクセス許可 `Mail.ReadBasic` を追加します。署名ハッシュには、インストールするAPKの署名証明書のSHA-1をBase64にした値を使います。 [Androidの認証設定](https://learn.microsoft.com/ja-jp/entra/identity-platform/tutorial-v2-android) · [Microsoft Graphの権限](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
+
+ビルド時にGradleプロパティ `lami.hotmailClientId` にアプリケーション（クライアント）IDを、`lami.hotmailSignatureHash` に同じ署名ハッシュを指定します。利用者は初回の接続時にMicrosoftの画面で読み取りを許可します。
+
+### スペースのGoogle Drive連携
+
+スペースの **Google Drive連携** でGoogleアカウントを選びます。マイドライブのフォルダを開くか、共有フォルダのGoogle Driveリンクを指定して **このフォルダを表示** を押してください。スペースごとに1フォルダを連携でき、その直下にある更新日時の新しいファイルを15件まで表示します。ファイル名を押すとGoogle Driveで開きます。 [Drive APIのフォルダ内検索](https://developers.google.com/workspace/drive/api/guides/search-files)
+
+スペースの表示中は1分ごとに確認します。バックグラウンドでは15分間隔のAndroid定期ジョブを使い、実行時刻は通信状態や電力管理に従います。取得したファイル一覧は端末内に保存され、連携を解除するとそのスペースの一覧を削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントで使うには、LAMIのAndroid用OAuthクライアントがあるGoogle CloudプロジェクトでDrive APIを有効にし、OAuth同意画面に `drive.metadata.readonly` を追加します。この権限はDrive全体のファイル情報を対象とし、連携後に定期確認する対象は選んだフォルダです。公開時には、制限付きスコープに適用されるGoogleの確認手続きを進めてください。 [AndroidのGoogle認証](https://developer.android.com/identity/authorization) · [Drive APIの権限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+
+### スペースのGoogle Tasks連携
+
+スペースの **Google Tasks連携** でGoogleアカウントを選び、表示するリストを1つ選びます。予定日が今日のタスクと予定日を過ぎたタスクを、未完了のものから各15件まで表示します。予定日は端末の暦日を基準に判定します。 [Google Tasks APIの予定日](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks)
+
+スペースの表示中は1分ごとに確認します。バックグラウンドの定期ジョブは15分間隔で登録し、実行時刻はAndroidの通信状態や電力管理に従います。取得した一覧は端末内に保持し、連携解除時にそのスペースの一覧を削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントで使うには、LAMIのAndroid用OAuthクライアントがあるGoogle CloudプロジェクトでGoogle Tasks APIを有効にします。OAuth同意画面にはタスクを読み取る `tasks.readonly` と、アカウント確認用の `openid`、`userinfo.email` を追加します。 [Google Tasks APIの権限](https://developers.google.com/workspace/tasks/auth) · [AndroidでのGoogle認証](https://developer.android.com/identity/authorization)
 
 ### HTMLの保存とブラウザ実行
 

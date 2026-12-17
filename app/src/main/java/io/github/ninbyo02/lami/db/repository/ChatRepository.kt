@@ -27,10 +27,14 @@ class ChatRepository private constructor(
     private val messageDao: MessageDao,
     private val chatDao: ChatDao,
     private val database: ChatDatabase?,
+    private val chatsWithSpaceDrafts: suspend () -> Set<Int>,
 ) {
-    constructor(database: ChatDatabase) : this(database.messageDao(), database.chatDao(), database)
+    constructor(
+        database: ChatDatabase,
+        chatsWithSpaceDrafts: suspend () -> Set<Int> = { emptySet() },
+    ) : this(database.messageDao(), database.chatDao(), database, chatsWithSpaceDrafts)
 
-    internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null)
+    internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null, { emptySet() })
 
     val allChats: Flow<List<Chat>> = chatDao.getAllChats()
 
@@ -77,7 +81,7 @@ class ChatRepository private constructor(
     }
 
     suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int): Boolean {
-        if (messageDao.countMessages(chatId) != 0) {
+        if (messageDao.countMessages(chatId) != 0 || chatId in chatsWithSpaceDrafts()) {
             return false
         }
         val deletedRows = deleteAndDetach {
@@ -86,8 +90,18 @@ class ChatRepository private constructor(
         return deletedRows == 1
     }
 
-    suspend fun cleanupEmptyTempPlaceholderChats(): Int = deleteAndDetach {
-        chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+    suspend fun cleanupEmptyTempPlaceholderChats(): Int {
+        val draftChatIds = chatsWithSpaceDrafts()
+        return deleteAndDetach {
+            if (draftChatIds.isEmpty()) {
+                chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+            } else {
+                allChats.first().count { chat ->
+                    chat.titleSource == TitleSource.TEMP && chat.chatId !in draftChatIds &&
+                        chatDao.deleteChatIfStillEmptyTempPlaceholder(chat.chatId, TitleSource.TEMP) == 1
+                }
+            }
+        }
     }
 
     private suspend fun <T> deleteAndDetach(delete: suspend () -> T): T {
@@ -107,10 +121,16 @@ class ChatRepository private constructor(
         messageDao.insertMessage(message)
     }
 
-    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
-        messageDao.insertCompletedTurn(
+    suspend fun insertCompletedTurn(
+        chatId: Int,
+        prompt: String,
+        reply: String,
+        imageUri: String? = null,
+        replySourceSummary: String? = null,
+    ): Long {
+        val insertedId = messageDao.insertCompletedTurn(
             Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
-            Message(chatId = chatId, message = reply, isSendbyMe = false),
+            Message(chatId = chatId, message = reply, isSendbyMe = false, localSourceSummary = replySourceSummary),
         )
         try {
             autoTitleFromHistory(chatId)
@@ -118,6 +138,7 @@ class ChatRepository private constructor(
             // The turn and its image have already committed. A title error must not prompt a duplicate save.
             Log.w("ChatRepository", "Could not update title for completed turn", failure)
         }
+        return insertedId
     }
 
     suspend fun getMessageById(messageId: Int): Message? {

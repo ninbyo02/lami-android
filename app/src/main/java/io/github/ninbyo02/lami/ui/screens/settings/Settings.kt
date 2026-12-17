@@ -188,6 +188,10 @@ fun Settings(
     initialChatLamiAvatarSizeDp: Int = DEFAULT_CHAT_LAMI_AVATAR_SIZE_DP,
 ) {
     val context = LocalContext.current
+    var showSesame by remember { mutableStateOf(false) }
+    if (showSesame) {
+        io.github.ninbyo02.lami.sesame.SesameFeatureDialog(onClose = { showSesame = false })
+    }
     val remoteColors = MaterialTheme.colorScheme
     val remotePalette = RemoteUiPalette(
         background = remoteColors.background.toArgb(), surface = remoteColors.surface.toArgb(),
@@ -393,6 +397,17 @@ fun Settings(
             }
             item {
                 NatureRemoSettingsSection()
+            }
+            item(key = "sesame-settings") {
+                Card {
+                    SettingsNavRowItem(
+                        headline = "セサミの鍵",
+                        supporting = "WiFiモジュール2・状態確認と施解錠",
+                        leadingIcon = Icons.Filled.SettingsRemote,
+                        testTag = "settings-open-sesame",
+                        onClick = { showSesame = true },
+                    )
+                }
             }
             item {
                 Card {

@@ -72,6 +72,7 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
+import io.github.ninbyo02.lami.spaces.SpaceStore
 import io.github.ninbyo02.lami.task.TaskRuntime
 import io.github.ninbyo02.lami.task.readTaskRuntimeStatus
 import io.github.ninbyo02.lami.ui.screens.home.Home
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
         }
         // Initialize Database & Repository
         val database = ChatDatabase.Companion.getDatabase(applicationContext)
-        val repository = ChatRepository(database)
+        val repository = ChatRepository(database, SpaceStore.get(applicationContext)::chatsWithDrafts)
         val baseUrlDataBase = AppDatabase.getDatabase(this) // 'this' is the Application context
         val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
         val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())

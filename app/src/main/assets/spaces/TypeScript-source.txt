@@ -1,0 +1,5 @@
+TypeScript 6.0.3
+https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz
+sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==
+
+Bundled compiler and standard ES2022, DOM and DOM iterable type declarations.

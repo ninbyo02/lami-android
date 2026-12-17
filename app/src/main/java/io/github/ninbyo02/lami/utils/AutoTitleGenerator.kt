@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.utils
 
+import io.github.ninbyo02.lami.spaces.SpaceRequest
 import java.time.LocalDate
 
 private const val MAX_TITLE_CODE_POINTS = 24
@@ -8,8 +9,8 @@ private val DIGIT_SEQUENCE_REGEX = Regex("\\d{3,}")
 
 object AutoTitleGenerator {
     fun generateTitle(sourceMessage: String?, today: LocalDate = LocalDate.now()): String {
-        val normalized = sourceMessage
-            .orEmpty()
+        val text = sourceMessage.orEmpty()
+        val normalized = (SpaceRequest.decode(text)?.instruction ?: text)
             .trimStart { it.isWhitespace() || it == '>' || it == '"' || it == '\'' }
             .lineSequence()
             .firstOrNull()

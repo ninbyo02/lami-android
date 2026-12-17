@@ -32,7 +32,8 @@ internal fun prepareCodexRequest(
     val validated = validateUrlFormat(settings.connection.baseUrl, authenticated = true)
     require(validated.isValid) { requireNotNull(validated.errorMessage) }
     val sourceUrl = SshTunnels.codexSourceUrl(settings.connection.baseUrl, provider, source.baseUrl)
-    request.put("lami_codex", JSONObject().put("provider", provider.codexSourceName).put("base_url", sourceUrl))
+    request.put("lami_codex", JSONObject().put("provider", provider.codexSourceName).put("base_url", sourceUrl)
+        .put("billing_route", CODEX_REGISTERED_PROVIDER_ROUTE))
     if (!conversationId.isNullOrBlank()) request.put("user", conversationId)
     return RemoteProvider.CODEX.toOpenAiCompatibleConfig(settings.connection.baseUrl, settings.connection).also {
         check(!it.defaultApiKey.isNullOrBlank()) { "CodexのPC接続キーが接続先と一致しません。" }

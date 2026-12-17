@@ -103,6 +103,10 @@ internal data class ChatLiveConversationConfig(
     val onCancelBackgroundSearch: (LiveMemoryTurn) -> Unit = {},
     val prepareReply: ((String) -> PreparedLiveReply?)? = null,
     val calendarRead: LiveCalendarReadControls? = null,
+    val captureSuspended: Boolean = false,
+    val sesameClarificationPending: Boolean = false,
+    val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
+    val sesameResultContent: (@Composable () -> Unit)? = null,
 )
 
 private fun ChatLiveConversationConfig.isSearchStop(text: String, requireAddress: Boolean): Boolean =
@@ -244,7 +248,7 @@ internal fun ChatLiveConversationControls(
     }
     val routeStatus = audioRoute?.status?.collectAsState()?.value
     var echoCancellationReady by remember(audioRoute, backchannels) { mutableStateOf(false) }
-    val backchannelSpeechAllowed = !config.busy && backchannelEnabled && voice != null &&
+    val backchannelSpeechAllowed = !config.captureSuspended && !config.busy && backchannelEnabled && voice != null &&
         (routeStatus?.headset == true || echoCancellationReady)
     SideEffect {
         backchannels.speechAllowed = backchannelSpeechAllowed
@@ -255,7 +259,7 @@ internal fun ChatLiveConversationControls(
     var lastQuestion by remember { mutableStateOf<String?>(null) }
     var recognitionRestart by remember { mutableStateOf(0) }
     var awaitingTurn by remember { mutableStateOf(false) }
-    val mayListen = audioActive && routeStatus?.canListen == true &&
+    val mayListen = audioActive && !config.captureSuspended && routeStatus?.canListen == true &&
         recognitionError == null
     val followUpMode = requireAddress && followUpEnabled
     val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
@@ -336,6 +340,7 @@ internal fun ChatLiveConversationControls(
                     backchannels = backchannels,
                     backchannelEnabled = backchannelEnabled,
                     headset = { routeStatus?.headset == true },
+                    // A lock clarification must retain the ordinary wake-word and speaker checks.
                     requireAddress = { latestRequireAddress },
                     clock = SystemClock::elapsedRealtime,
                     status = { phase ->
@@ -379,6 +384,29 @@ internal fun ChatLiveConversationControls(
                         val decision = checkNotNull(captured.decision)
                         if (decision.intent != LiveSpeechIntent.IGNORE && liveSpeechHasAddress(result.text)) followUpAddressHint = null
                         val configAtDelivery = latestConfig
+                        // Only a completed recognition reaches this hook. Never route a partial,
+                        // generated reply, corrected history, or camera description into a lock action.
+                        if (shouldOfferSesameFinalSpeech(
+                                intent = decision.intent,
+                                hasAddress = liveSpeechHasAddress(result.text) || decision.address == LiveSpeechAddress.FOLLOW_UP,
+                                requiresAddress = latestRequireAddress,
+                                pendingClarification = configAtDelivery.sesameClarificationPending,
+                                needsAddress = captured.needsAddress,
+                                continued = captured.continued,
+                                suspended = configAtDelivery.captureSuspended,
+                            ) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            configAtDelivery.onSesameQuestion?.invoke(
+                                result.text, LiveSpeechRequest(captured.timing, decision.address),
+                            ) == true
+                        ) {
+                            replyPreparation?.close()
+                            followUp?.close()
+                            lastQuestion = result.text
+                            awaitingTurn = true
+                            try { awaitLiveConversationTurnAcknowledgment(current = { latestConfig }) }
+                            finally { awaitingTurn = false }
+                            continue
+                        }
                         val calendarRead = configAtDelivery.calendarRead
                         if (calendarRead != null && decision.intent != LiveSpeechIntent.IGNORE &&
                             (!latestRequireAddress || liveSpeechHasAddress(result.text)) &&
@@ -699,6 +727,7 @@ internal fun ChatLiveConversationControls(
                 modifier = Modifier.testTag("chat-live-conversation-question"),
             )
         }
+        config.sesameResultContent?.invoke()
         val applianceResult = config.remoteResult
         val appliance = applianceResult?.target
         if (applianceResult != null && appliance != null) {

@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.task
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertProject(project: TaskProject)
     @Insert suspend fun insertTask(task: AgentTask)
     @Insert suspend fun insertSteps(steps: List<TaskStep>)
     @Insert suspend fun insertAttempt(attempt: TaskAttempt)

@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.spaces.hasSpaceTypeScript
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
 import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
 import io.github.ninbyo02.lami.ui.model.InferenceStats
@@ -730,6 +731,7 @@ internal fun PlainAssistantMessage(
     codexHtmlMessage: CodexHtmlMessage? = null,
     codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
+    messageContent: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -783,15 +785,19 @@ internal fun PlainAssistantMessage(
             .padding(contentPadding)
             .testTag("assistantPlainMessage")
     ) {
-        MessageSegments(
-            segments = segments,
-            enableTextSelection = shouldEnableAssistantTextSelection,
-            isStreaming = isStreaming,
-            formulaChecks = formulaChecks,
-            verifyStreamingMath = canVerifyNumbers && isStreaming,
-            codexHtmlMessage = codexHtmlMessage,
-            codexHtmlClient = codexHtmlClient,
-        )
+        if (messageContent != null) {
+            messageContent()
+        } else {
+            MessageSegments(
+                segments = segments,
+                enableTextSelection = shouldEnableAssistantTextSelection,
+                isStreaming = isStreaming,
+                formulaChecks = formulaChecks,
+                verifyStreamingMath = canVerifyNumbers && isStreaming,
+                codexHtmlMessage = codexHtmlMessage,
+                codexHtmlClient = codexHtmlClient,
+            )
+        }
         val unstableTail = streamingSplit.unstable
         if (unstableTail.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -1552,7 +1558,7 @@ private fun CodeBlockCard(
                             )
                         }
                     }
-                    if (allowHtmlDownload && isHtml) {
+                    if (allowHtmlDownload && isHtml && (codexFile != null || !hasSpaceTypeScript(code))) {
                         HtmlCodeDownloadActions(code, htmlFileName, codexFile)
                     }
                     if (!showLineNumbers) {
