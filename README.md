@@ -2,40 +2,62 @@
 
 [日本語版 README](README_ja.md)
 
-Android-first local AI assistant platform focused on Edge AI, LiteRT, on-device inference, Qualcomm NPU acceleration, expressive sprite characters, and future shareable AI personalities.
+LAMI (ラミィ) is an Android AI assistant that can run a model on your phone or connect to your own inference server. Its animated character shows when LAMI is listening, thinking, or speaking. You can type, attach files, or talk to LAMI in live conversation mode on supported devices.
 
-## Overview
+**Development preview · Android 14 or later**
 
-LAMI (ラミィ) is an Android app project for building a local-first AI assistant experience on mobile devices. The project focuses on Android-native chat, on-device inference, Qualcomm NPU acceleration, expressive character UI, voice interaction, developer diagnostics, and future shareable AI personality formats.
+[Quick start](#quick-start) · [Features](#features) · [Development](#development)
 
-LAMI supports remote connections to Ollama, Strata, Lemonade, LM Studio, and OpenAI-compatible servers alongside on-device LiteRT-LM and GenieX inference. Accelerator paths, including Qualcomm NPU, are experimental and depend on the build, model, and device.
+## Screenshots
 
-Package name:
+| [Chat with LAMI](assets/screenshots/emulator-chat.png) | [Model selection](assets/screenshots/emulator-inference-target.png) | [Sprite editor](assets/screenshots/emulator-sprite-editor.png) |
+| :---: | :---: | :---: |
+| <img src="assets/screenshots/emulator-chat.png" alt="LAMI's character next to a conversation about getting ready to leave" width="236"> | <img src="assets/screenshots/emulator-inference-target.png" alt="Lami Control with server and on-device inference choices and an available model" width="236"> | <img src="assets/screenshots/emulator-sprite-editor.png" alt="Sprite editor showing nine LAMI expressions on a transparent grid" width="236"> |
 
-```text
-io.github.ninbyo02.lami
+Captured on an Android 15 emulator with Standard Debug. The chat uses sample replies from a test server. [Capture notes](assets/screenshots/README.md)
+
+## Quick start
+
+### Build and install
+
+Start with an Android 14+ device or emulator, JDK 21, and the [Android build tools listed under Development](#development). Run these commands with one Android device connected to `adb`.
+
+```bash
+git clone https://github.com/ninbyo02/lami-android.git
+cd lami-android
+./gradlew -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug
+adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 ```
 
-## Project Scope
+### Send your first message
 
-LAMI is not only an Ollama UI. The project is an Android-native local AI platform direction for experimenting with Edge AI workflows, local inference runtimes, character-oriented interaction, and mobile-first diagnostics.
+#### Connect to your inference server
+
+1. Start the service and make a model available. Scroll down in **Settings** to **サーバー設定 → PCを追加**. Enter the PC’s LAN address, or `10.0.2.2` from an emulator running on that PC.
+2. Pick a service preset or register the PC and use **サービスを追加 → OpenAI互換**. Open the service details and enter its port, API path, and key as needed. Tap **接続を確認**, save, and select the endpoint.
+3. In chat, tap the model name to open **Lami コントロール**. Choose **サーバー**, select a model, and send a short message.
+
+#### Run a model on Android
+
+In **Settings → ローカルモデル**, import a compatible LiteRT-LM or GenieX GGUF model. In chat, open **Lami コントロール**, choose **ローカル**, and send a short message. Runtime availability depends on the build, model, and device. [Model downloads and setup (Japanese)](docs/model-setup.md)
 
 ## Features
 
-Status reviewed on **2026-12-08** against main `6e9fcb7`, the merge commit of [PR #2773](https://github.com/ninbyo02/lami-android/pull/2773). **Implemented** means a user entry point and execution logic are present in the source; it does not certify every device, model, or server. **Experimental** identifies implemented candidates with additional runtime or validation requirements. **Not implemented / planned** identifies missing end-to-end capabilities.
+The feature list covers the development source. Experimental features have additional runtime or device requirements. See the [verification record](#verification-status) for the configurations tested on `main`.
 
 ### Implemented / Available
 
 | Area | Implemented scope |
 |---|---|
 | Chat and history | Jetpack Compose chat, streaming display, Markdown/code blocks, attachments, Room-backed conversation storage, and chat-title search. |
-| Remote models | Ollama, Strata, Lemonade, LM Studio, and OpenAI-compatible connections and model selection. Media and tool support depend on the selected server/model and capability checks. |
+| Live conversation | Voice conversation with a character view, optional camera, and an interaction lock. Requires a configured chat model and a supported speech recognizer. |
+| Remote models | Register inference servers and choose a model in chat. Media and tool support depend on the selected server/model and capability checks. [Server types](#remote-backends) |
 | Local-model controls | Model import/selection, backend routing, lifecycle management, inference statistics, and diagnostics. The inference runtimes below remain experimental. |
 | Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, and `device-motion` skills are loaded by the app. |
 | Calendar | Confirmed creation of timed single events from Japanese text or on-device Japanese OCR, and queries against calendars synchronized to the device. |
 | Device level | Accelerometer-based tilt/stability readings, continuous level measurement, spoken guidance, and silence while holding the center. |
 | HTML | Download completed HTML to Downloads/LAMI and run it in an installed browser, including a local browser-player route for sensor APIs. |
-| Codex on a PC | Optional authenticated bridge to an installed Codex CLI, using the selected Strata/Lemonade/Ollama service and model. Requires separate PC setup. |
+| Codex on a PC | Optional authenticated bridge to an installed Codex CLI, using the selected compatible service and model. [PC setup and supported services](tools/codex_bridge/README.md) |
 | Voice input and output | Android on-device Japanese speech recognition when the device provides it, Android TTS, voice selection, and reply playback controls. |
 | Sprites | State-based animation, persistent animation settings, and a PNG sprite editor under Settings → Debug tools. |
 | Model checks | Persistent results for image, video-frame, video-audio-track, and tool-calling checks; the latest 50 entries per feature are retained. |
@@ -49,13 +71,16 @@ Status reviewed on **2026-12-08** against main `6e9fcb7`, the merge commit of [P
 - Independent ReazonSpeech/Sherpa ASR infrastructure. The current chat microphone path uses Android on-device recognition; this infrastructure is not the default chat recognizer.
 - Broader model/tool interoperability and device compatibility. A successful capability probe is evidence for the tested configuration, not a guarantee for every request.
 
-### Not Implemented / Planned
+### Planned
 
 - A general persistent task/step/approval engine and long-term memory manager. Conversation history and specific caches already exist.
 - ADK Kotlin runtime integration.
 - Import and execution of arbitrary third-party skill packages.
 - QR-based sprite/personality sharing and a package combining character images, animations, settings, and skills.
 - Further contribution and release documentation.
+
+<details>
+<summary>Feature walkthroughs</summary>
 
 ### Google Calendar registration and queries
 
@@ -85,13 +110,15 @@ Use a Japanese request such as “水平器を開始して” for continuous acc
 
 The app implements specific tool workflows and a bounded appliance-control agent. Tool availability depends on configured services, permissions, model capability, and the workflow's confirmation rules. Bundled skill documents do not provide an arbitrary script or skill-package runtime.
 
-With **CodexでPC作業** enabled, the PC bridge passes the selected Strata, Lemonade, or Ollama service/model to a private Codex app-server process. Turning it off returns requests to the normal inference connection. This is PC-side file editing and command execution through an installed Codex CLI; it requires the bridge endpoint/key and a service supporting the Responses API and tool calling. See [PC setup and constraints](tools/codex_bridge/README.md).
+With **CodexでPC作業** enabled, the PC bridge passes the selected supported service and model to a dedicated Codex app-server process. Turning it off returns requests to the normal inference connection. PC-side file editing and command execution require an installed Codex CLI, the bridge endpoint and key, and a service that supports the Responses API and tool calling. [PC setup and constraints](tools/codex_bridge/README.md)
 
 ### Sprite editing and animation settings
 
 Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグツール** (Debug tools). The editor supports PNG import, selection editing, copy/paste, undo/redo, palette and color adjustments, background removal, resizing, local saving, PNG export, and applying an edited image to the current sprite. Local Save and PNG Export are separate operations.
 
 Sprite Settings provides per-state frame sequences, timing, insertion animations, previews, persistent settings, and JSON copying. These tools are implemented; QR sharing and a complete personality-sharing package remain planned.
+
+</details>
 
 ## Model downloads and setup
 
@@ -106,34 +133,6 @@ LAMI can use Codex CLI on a Linux PC to edit files and run commands with a local
 ### SSH on the same LAN
 
 HTTPS is the default. For an SSH connection at home, start the PC gateway with `serve --pair` and scan the displayed QR in **設定 → サーバー設定 → QRでPCを追加** (Settings → Server settings → Add PC by QR). Choose the services to register together. The same SSH connection carries traffic for the Codex bridge and the registered inference services. [PC setup and Android reconnection checks](tools/codex_bridge/README.md#同じ-lan-の-pc-を-ssh-で登録する)
-
-## Current Focus
-
-- LiteRT local inference experiments
-- Android Edge AI workflows
-- Sprite state system and character feedback
-- Streaming UX for chat, local inference, and TTS
-- Local inference diagnostics and runtime visibility
-- Alignment of NPU/GPU/GenieX implementation, validation evidence, and distribution boundaries
-
-## Why LAMI?
-
-LAMI is built around these project directions:
-
-- **Local-first:** prefer on-device or user-controlled inference paths where practical.
-- **Android-first:** treat Android as the primary runtime, not a thin desktop-client companion.
-- **Character-oriented UI:** keep expressive sprite characters and assistant personality as part of the product direction.
-- **Experimental Edge AI direction:** explore LiteRT, MediaPipe-style local LLM APIs, tokenizer metrics, and mobile accelerator paths.
-- **Privacy-conscious direction:** reduce unnecessary data movement by keeping local inference and diagnostics in scope.
-- **Future AI personality sharing:** develop sprite/personality concepts that can eventually be shared between devices.
-
-## Design Philosophy
-
-LAMI favors small, understandable pieces over a single opaque AI feature. The project keeps Android-native UX, local-first workflows, character-oriented interaction, and Edge AI experimentation visible in the architecture. Offline-capable workflows, privacy-conscious behavior, expressive sprite characters, and shareable AI personalities are directions that guide the design, not claims that every workflow is finished today.
-
-## Why Sprite Characters?
-
-Sprite characters give LAMI a lightweight way to make assistant state readable on Android. They can express idle, thinking, speaking, error, and future personality states without requiring a heavy avatar stack. The goal is an emotionally readable interaction model that stays practical for mobile UI and can later support shareable sprite/personality formats.
 
 ## Edge AI / Local Inference
 
@@ -171,7 +170,7 @@ The hosted CI debug APK is a non-NPU smoke artifact, and the normal Release pack
 | GPU | Experimental | Explicit and Automatic routes exist. Check the selected model/device; source integration alone does not establish output quality or stability. |
 | Qualcomm NPU | Experimental / build-gated | Conversation streaming and Standard-source integration exist. Ordinary Standard Release is not an NPU-enabled distribution. |
 | GenieX | Experimental GGUF runtime | Model selection and CPU/GPU/NPU route selection exist, subject to backend, device, and model requirements. |
-| Ollama / Strata / Lemonade / LM Studio / OpenAI-compatible | Implemented remote integrations | Require a configured server; media/tool support is checked per model and provider. |
+| Remote server | Implemented connections | Requires a configured server. Media/tool support depends on the model and provider. [Server types](#remote-backends) |
 
 ## Architecture Overview
 
@@ -188,7 +187,7 @@ These are existing components. A general persistent task engine, long-term memor
 
 ### Remote backends
 
-Ollama, Strata, Lemonade, LM Studio, and OpenAI-compatible servers are implemented connection choices. Model, media, and tool capabilities are provider-dependent. The optional Codex PC bridge reuses the selected supported service/model and needs its own authenticated PC connection.
+The server settings include presets for Ollama, Lemonade, Strata, YASAKANI, LM Studio, vLLM, and LAMI Gateway on Termux, plus a custom OpenAI-compatible endpoint. Model, media, and tool capabilities are provider-dependent. The optional Codex PC bridge reuses the selected supported service and needs its own authenticated PC connection.
 
 ### Local LiteRT-LM / MediaPipe backend
 
@@ -226,55 +225,6 @@ The current chat microphone uses Android's on-device Japanese recognizer. Androi
 
 Device reports are welcome, especially for Android local inference, LiteRT / MediaPipe behavior, and accelerator diagnostics.
 
-## Screenshots
-
-These repository screenshots illustrate LAMI Android features. They have not been revalidated against every UI state of the reviewed main commit.
-
-### Chat + Sprite UI
-
-<img src="assets/screenshots/hero-chat.jpg" alt="Chat and sprite UI" width="360">
-
-### Sprite State System
-
-<img src="assets/screenshots/sprite-state.jpg" alt="Sprite state settings" width="360">
-
-### Sprite Editor
-
-<img src="assets/screenshots/sprite-editor.jpg" alt="Sprite editor" width="360">
-
-### Streaming / TTS State
-
-<img src="assets/screenshots/streaming-tts.jpg" alt="Streaming and TTS state" width="360">
-
-### Local Inference Statistics
-
-<img src="assets/screenshots/local-inference-stats.jpg" alt="Local inference statistics" width="360">
-
-### LiteRT Experimental Flow
-
-<img src="assets/screenshots/litert-experimental.jpg" alt="LiteRT experimental local inference flow" width="360">
-
-Additional developer diagnostics screenshots are still welcome, especially views that show backend selection, local runtime details, or device compatibility checks without implying broad NPU support beyond the current SM8750 development-preview validation.
-
-## Project Direction
-
-- Android-native AI experience
-- Local-first AI workflows
-- Character + AI integration
-- Edge AI and local inference experiments
-- Shareable personality direction
-- Developer diagnostics for mobile AI runtimes
-
-## Future Directions
-
-- Stabilize local inference, media input, and model/tool compatibility
-- Validate the NPU Conversation/Automatic routes in intended distribution builds
-- Expand NPU/GPU device coverage and streaming/lifecycle evidence
-- Improve neural voice quality, latency, and independent local-ASR integration
-- Build persistent task execution and long-term memory beyond chat history
-- Extend sprite editing and character expressions
-- Define personality packages and QR sharing
-
 ## Roadmap
 
 - [ ] Review screenshots against the intended release build
@@ -284,8 +234,10 @@ Additional developer diagnostics screenshots are still welcome, especially views
 - [ ] Expand NPU/GPU device validation
 - [ ] Stabilize local inference and media/tool compatibility
 - [x] Integrate Android on-device Japanese voice input
+- [ ] Improve neural speech quality and latency
 - [ ] Complete and validate the independent local-ASR runtime integration
 - [x] Provide PNG sprite editing/export and per-state animation settings under Debug tools
+- [ ] Extend sprite editing and character expressions
 - [x] Provide calendar registration/queries, level measurement, and HTML saving/browser execution
 - [x] Integrate the optional PC Codex bridge for selected remote services/models
 - [ ] Implement the general persistent task engine and long-term memory manager
@@ -317,6 +269,8 @@ Build the Standard Debug smoke APK from a clean checkout without the locally sta
 ```
 
 This flag permits the missing local JNI input; it is not a universal NPU-disable switch. With no staged QAIRT JNI, this is the same non-NPU smoke shape used in hosted CI.
+
+Run `./scripts/emulator.sh chat-smoke` to send a prompt with a scripted response, stop generation, resend the prompt, and reopen its history after an app restart on an emulator. [AVD selection and setup](docs/emulator_development_workflow_ja.md#現行のstandarddebugで会話を検証する)
 
 Run the Standard unit-test variants from the same clean checkout:
 
@@ -361,10 +315,6 @@ Useful report topics include:
 - Edge AI experiment notes
 - Bug reports and performance diagnostics
 - Sprite and UX ideas
-
-## Project Maturity
-
-LAMI is currently an actively evolving experimental project. Architecture, local inference workflows, diagnostics, and character systems may change over time as Android Edge AI tooling and device behavior become clearer.
 
 ## Attribution
 
