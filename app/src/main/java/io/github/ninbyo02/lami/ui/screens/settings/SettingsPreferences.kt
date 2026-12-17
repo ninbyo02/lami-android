@@ -3200,6 +3200,17 @@ internal class LiveReplyPreparationPreference(context: Context) {
     }
 }
 
+internal class LiveHaasAsrPreference(context: Context) {
+    private val store = context.applicationContext.dataStore
+    private val key = booleanPreferencesKey("live_haas_asr_enabled")
+
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+
+    suspend fun setEnabled(value: Boolean) {
+        store.edit { it[key] = value }
+    }
+}
+
 internal class LiveTurnComparisonPreferences(context: Context) {
     private val store = context.applicationContext.dataStore
     private val key = booleanPreferencesKey("live_turn_comparison")
@@ -3210,17 +3221,6 @@ internal class LiveTurnComparisonPreferences(context: Context) {
     val smartTurnWaiting: Flow<Boolean> = store.data.map { it[waitingKey] ?: true }.distinctUntilChanged()
     val smartTurnEarlyEnd: Flow<Boolean> = store.data.map { it[earlyEndKey] ?: false }.distinctUntilChanged()
 
-        store.edit { it[key] = value }
-    }
-}
-
-internal class LiveHaasAsrPreference(context: Context) {
-    private val store = context.applicationContext.dataStore
-    private val key = booleanPreferencesKey("live_haas_asr_enabled")
-
-    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
-
-    suspend fun setEnabled(value: Boolean) {
     suspend fun setEnabled(value: Boolean) {
         store.edit { it[key] = value }
     }

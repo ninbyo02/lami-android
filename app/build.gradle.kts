@@ -501,6 +501,13 @@ android {
     sourceSets {
         maybeCreate("standardDebug").apply {
             if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
+            haasJniDir.orNull?.let { path ->
+                val directory = file(path)
+                require(directory.resolve("x86_64/liblami_haas_asr_jni.so").isFile) {
+                    "Build the Haas emulator JNI before setting lami.haasJniDir"
+                }
+                jniLibs.srcDir(directory)
+            }
         }
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {
@@ -516,13 +523,6 @@ android {
             jniLibs.srcDir("src/npuExperimentDebug/jniLibs")
         }
         create("galleryStackExperimentDebug") {
-            haasJniDir.orNull?.let { path ->
-                val directory = file(path)
-                require(directory.resolve("x86_64/liblami_haas_asr_jni.so").isFile) {
-                    "Build the Haas emulator JNI before setting lami.haasJniDir"
-                }
-                jniLibs.srcDir(directory)
-            }
             java.srcDir("src/npuExperimentDebug/java")
             manifest.srcFile("src/npuExperimentDebug/AndroidManifest.xml")
             jniLibs.srcDir("src/galleryStackExperimentDebug/jniLibs")

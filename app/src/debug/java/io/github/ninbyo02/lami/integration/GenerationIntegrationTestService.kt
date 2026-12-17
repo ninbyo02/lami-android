@@ -234,8 +234,7 @@ class GenerationIntegrationTestService : Service() {
         override suspend fun insertAssistantMessage(message: Message): Int = repository.insertAssistantMessageAndAutoTitleAndReturnId(message).toInt()
         override suspend fun markAssistantMessageGenerating(messageId: Int) = repository.markAssistantMessageGenerating(messageId)
         override suspend fun updateGeneratingAssistantMessageContent(messageId: Int, message: String) = repository.updateGeneratingAssistantMessageContent(messageId, message)
-        override suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String?) =
-            repository.completeAssistantMessage(messageId, message, originalResponse = originalResponse)
+        override suspend fun completeAssistantMessage(messageId: Int, message: String) = repository.completeAssistantMessage(messageId, message)
         override suspend fun cancelAssistantMessage(messageId: Int) = repository.cancelAssistantMessage(messageId)
         override suspend fun failAssistantMessage(messageId: Int, message: String?) = repository.failAssistantMessage(messageId, message)
         override suspend fun updateMessage(message: Message) = repository.updateMessage(message)

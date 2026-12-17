@@ -203,15 +203,15 @@ import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
 import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.UiState
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
+import io.github.ninbyo02.lami.codex.codexConversationId
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
-import io.github.ninbyo02.lami.codex.CodexHtmlClient
-import io.github.ninbyo02.lami.codex.CodexHtmlMessage
-import io.github.ninbyo02.lami.codex.codexConversationId
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
 import io.github.ninbyo02.lami.db.entity.isInferenceStatsMissing
 import io.github.ninbyo02.lami.db.entity.TitleSource
@@ -4340,6 +4340,7 @@ internal fun Home(
         imageInputCount: Int? = null,
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
+        codexHtmlManifest: String? = null,
     ): Int? {
         val finalizedResponseForPersist = if (codexHtmlManifest != null) {
             response.trim()
@@ -4354,7 +4355,6 @@ internal fun Home(
                 },
             )
         }
-        codexHtmlManifest: String? = null,
         if (finalizedResponseForPersist.isBlank()) return streamingAssistantMessageId
         if (finalizedResponseForPersist == "コード生成中…") {
             logStreamTrace("STREAM final skip displayOnlyText")
@@ -4421,6 +4421,7 @@ internal fun Home(
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
         imageRunLease: LocalImageRunLease? = null,
+        codexHtmlManifest: String? = null,
     ): Int? = streamingAssistantPersistMutex.withLock {
         if (imageRunLease != null && !imageRunLease.claimCompletion()) return@withLock null
         suspend fun persist() = finalizeStreamingAssistantMessage(
@@ -4431,11 +4432,11 @@ internal fun Home(
             imageInputCount = imageInputCount,
             generationTimeMs = generationTimeMs,
             replyContext = replyContext,
+            codexHtmlManifest = codexHtmlManifest,
         )
         val terminalMessageId = if (imageRunLease == null) persist() else imageRunLease.persistTerminal { persist() }
         releaseStreamingAssistantLifecycleOwnership(
             terminalMessageId = terminalMessageId,
-        codexHtmlManifest: String? = null,
             reason = "completed",
         )
         terminalMessageId
@@ -4447,7 +4448,6 @@ internal fun Home(
         speakReply: ((String, Boolean) -> Unit)? = null,
         allowReadingResume: Boolean = false,
     ): Boolean {
-            codexHtmlManifest = codexHtmlManifest,
         val sessionId = question?.conversationSessionId ?: return false
         if (sessionId != liveConversation.sessionId || liveConversation.turn !== question ||
             effectiveChatId != question.chatId || localStopRequested || reply.isBlank()
@@ -5510,6 +5510,7 @@ internal fun Home(
                             response = response,
                             latestInferenceStats = latestInferenceStats,
                             imageInputCount = pendingAssistantImageInputCount,
+                            codexHtmlManifest = success.codexHtmlManifest,
                         )
                         if (assistantId != null) {
                             streamingSpeechState.streamingSpeechStartedForMessageId = assistantId
@@ -5527,7 +5528,6 @@ internal fun Home(
                         question?.timing?.mark("inference_finished")
                         if (assistantId != null) publishLiveConversationAnswer(question, response, allowReadingResume = true)
                         finishLiveConversationTurn(question)
-                            codexHtmlManifest = success.codexHtmlManifest,
                     } else if (
                         streamingSpeechState.streamingSpeechLastConsumedLength > 0 ||
                         effectiveStreamingSentenceTtsEnabled && (success.codexSpeechText != null || success.codexReport == null)
@@ -12765,6 +12765,8 @@ internal fun Home(
                                                     "生成中…"
                                                 } else assistantDisplayMessage,
                                                 isStreaming = isStreamingMessageRow,
+                                                codexHtmlMessage = codexHtml,
+                                                codexHtmlClient = codexHtmlClient,
                                                 lifecycleStatus = message.status,
                                                 verifyNumbers = assistantGenerationLimitLabel(message.finishReason) == null,
                                                 verificationQuestion = messagesForList.getOrNull(index - 1)
@@ -12975,8 +12977,6 @@ internal fun Home(
                                                         buildNpuS1RepeatedRunSummaryCopyText(npuS1RepeatedRunState),
                                                     ),
                                                 )
-                                                codexHtmlMessage = codexHtml,
-                                                codexHtmlClient = codexHtmlClient,
                                             },
                                             onCopyStabilitySummary = {
                                                 clipboardManager.setText(

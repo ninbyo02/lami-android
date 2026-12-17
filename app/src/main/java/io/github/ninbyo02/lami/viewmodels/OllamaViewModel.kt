@@ -1040,8 +1040,8 @@ class OllamaViewModel(
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
         var finishReason: String
         var finalUsage: OpenAiCompatibleStreamUsage? = null
-        var codexHtmlManifest: String? = null
         var codexReport: String? = null
+        var codexHtmlManifest: String? = null
         var responseModel: String? = null
         var timeToFirstTokenMs: Long? = null
         var assistantUpdateCount = 0
@@ -1093,10 +1093,10 @@ class OllamaViewModel(
                         }
                         if (chunk.done) {
                             finalUsage = chunk.usage
+                            codexReport = chunk.codexReport
                             if (codexSettings != null) {
                                 codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
                             }
-                            codexReport = chunk.codexReport
                             streamFinishReason = chunk.finishReason ?: "stop"
                             break
                         }
@@ -1148,8 +1148,8 @@ class OllamaViewModel(
             timeToFirstTokenMs = timeToFirstTokenMs,
             assistantUpdateCount = assistantUpdateCount,
             codexReport = codexReport,
-            codexHtmlManifest = codexHtmlManifest,
             codexSpeechText = codexSpeech?.finish(codexReport),
+            codexHtmlManifest = codexHtmlManifest,
         )
     }
 

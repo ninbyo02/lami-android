@@ -94,13 +94,13 @@ import io.github.ninbyo02.lami.ui.text.canDownloadHtml
 import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlFile
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
 import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
 import io.github.ninbyo02.lami.math.LatexMath
-import io.github.ninbyo02.lami.codex.CodexHtmlClient
-import io.github.ninbyo02.lami.codex.CodexHtmlFile
-import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.math.findLatexMath
 import io.github.ninbyo02.lami.math.keepTrailingMathLineBreak
 import io.github.ninbyo02.lami.math.shouldPrepareLatexMath
@@ -727,12 +727,12 @@ internal fun PlainAssistantMessage(
     onInferenceStatsClick: (() -> Unit)? = null,
     verifyNumbers: Boolean = false,
     verificationQuestion: String? = null,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
-    codexHtmlMessage: CodexHtmlMessage? = null,
-    codexHtmlClient: CodexHtmlClient? = null,
         shouldEnableAssistantTextSelection(
             message = message,
             isStreaming = isStreaming,
@@ -789,6 +789,8 @@ internal fun PlainAssistantMessage(
             isStreaming = isStreaming,
             formulaChecks = formulaChecks,
             verifyStreamingMath = canVerifyNumbers && isStreaming,
+            codexHtmlMessage = codexHtmlMessage,
+            codexHtmlClient = codexHtmlClient,
         )
         val unstableTail = streamingSplit.unstable
         if (unstableTail.isNotEmpty()) {
@@ -813,8 +815,6 @@ internal fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
-            codexHtmlMessage = codexHtmlMessage,
-            codexHtmlClient = codexHtmlClient,
         if (proseChecks.isNotEmpty()) DriveLiteChatVerification(proseChecks)
         if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
@@ -1193,6 +1193,8 @@ private fun MessageSegments(
     isStreaming: Boolean = false,
     formulaChecks: Map<String, List<DriveLiteChatCheck>> = emptyMap(),
     verifyStreamingMath: Boolean = false,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
 ) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val markdownTextStyle = bodyMedium.copy(
@@ -1201,6 +1203,19 @@ private fun MessageSegments(
     )
     val inlineCodeBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
     val resources = LocalContext.current.resources
+    val codexFiles = remember(segments, codexHtmlMessage, codexHtmlClient, isStreaming) {
+        if (codexHtmlMessage == null || codexHtmlClient == null || isStreaming) emptyMap()
+        else {
+            val attachmentPositions = segments.mapIndexedNotNull { index, segment ->
+                (segment as? Segment.Code)?.pcHtmlPath?.let { it to index }
+            }.toMap()
+            codexHtmlMessage.artifacts.mapNotNull { artifact ->
+                attachmentPositions[artifact.path]?.let { index ->
+                    index to CodexHtmlFile(codexHtmlClient, codexHtmlMessage.bridgeUrl, artifact)
+                }
+            }.toMap()
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEachIndexed { index, segment ->
@@ -1217,8 +1232,6 @@ private fun MessageSegments(
                                 isTextSelectable = enableTextSelection,
                                 syntaxHighlightColor = inlineCodeBg,
                                 beforeSetMarkdown = { textView, spanned ->
-    codexHtmlMessage: CodexHtmlMessage? = null,
-    codexHtmlClient: CodexHtmlClient? = null,
                                     if (spanned is Spannable) {
                                         replaceInlineCodeSpans(
                                             textView = textView,
@@ -1227,19 +1240,6 @@ private fun MessageSegments(
                                         )
                                     }
                                 }
-    val codexFiles = remember(segments, codexHtmlMessage, codexHtmlClient, isStreaming) {
-        if (codexHtmlMessage == null || codexHtmlClient == null || isStreaming) emptyMap()
-        else {
-            val attachmentPositions = segments.mapIndexedNotNull { index, segment ->
-                (segment as? Segment.Code)?.pcHtmlPath?.let { it to index }
-            }.toMap()
-            codexHtmlMessage.artifacts.mapNotNull { artifact ->
-                attachmentPositions[artifact.path]?.let { index ->
-                    index to CodexHtmlFile(codexHtmlClient, codexHtmlMessage.bridgeUrl, artifact)
-                }
-            }.toMap()
-        }
-    }
                             )
                         }
                         val formulas = remember(markdown) { findLatexMath(markdown) }
@@ -1291,6 +1291,7 @@ private fun MessageSegments(
                         showLineNumbers = shouldShowCodeLineNumbers,
                         allowHtmlDownload = canDownloadHtml(segment, isStreaming),
                         htmlFileName = segment.htmlFileName,
+                        codexFile = codexFiles[index],
                     )
                 }
             }
@@ -1315,7 +1316,6 @@ internal fun shouldEnableAssistantTextSelection(
     message.length <= ASSISTANT_TEXT_SELECTION_MAX_CHARS &&
     !message.contains("```")
 
-                        codexFile = codexFiles[index],
 internal fun shouldShowCodeLineNumbers(
     isStreaming: Boolean,
 ): Boolean = !isStreaming
@@ -1461,6 +1461,7 @@ private fun CodeBlockCard(
     showLineNumbers: Boolean = true,
     allowHtmlDownload: Boolean = false,
     htmlFileName: String? = null,
+    codexFile: CodexHtmlFile? = null,
 ) {
     val clipboardManager = LocalClipboardManager.current
     val isHtml = remember(lang, code) { isHtmlCode(lang, code) }
@@ -1485,7 +1486,6 @@ private fun CodeBlockCard(
         modifier = Modifier.border(
             width = 1.dp,
             color = MaterialTheme.colorScheme.primary,
-    codexFile: CodexHtmlFile? = null,
             shape = RoundedCornerShape(12.dp)
         )
     ) {
@@ -1514,6 +1514,7 @@ private fun CodeBlockCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f, fill = false),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1539,7 +1540,6 @@ private fun CodeBlockCard(
                             modifier = Modifier
                                 .clickable { clipboardManager.setText(AnnotatedString(code)) }
                         ) {
-                            modifier = Modifier.weight(1f, fill = false),
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
                                 contentDescription = "コードをコピー",

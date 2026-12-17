@@ -126,6 +126,7 @@ class ChatRepository private constructor(
 
     suspend fun updateMessage(message: Message) {
         messageDao.updateMessage(message)
+        titleChatFromCodexHtml(message)
     }
 
     suspend fun markAssistantMessageGenerating(
@@ -144,7 +145,6 @@ class ChatRepository private constructor(
         message: String,
         updatedAtEpochMs: Long = System.currentTimeMillis(),
     ): Boolean {
-        titleChatFromCodexHtml(message)
         return messageDao.completeInFlightAssistantMessage(
             messageId = messageId,
             message = message,
@@ -225,6 +225,17 @@ class ChatRepository private constructor(
         return insertedId
     }
 
+    private suspend fun titleChatFromCodexHtml(message: Message): Boolean {
+        if (message.isSendbyMe || message.status != MessageStatus.COMPLETED) return false
+        val fileName = CodexHtmlMessage.decode(message.codexHtmlManifest)
+            ?.artifacts?.firstOrNull()?.fileName ?: return false
+        val chat = chatDao.getChatById(message.chatId) ?: return true
+        if (chat.titleSource == TitleSource.TEMP || chat.titleSource == TitleSource.AUTO) {
+            chatDao.updateChatTitle(chat.chatId, fileName, TitleSource.CODEX_HTML, chat.titleSource)
+        }
+        return true
+    }
+
     private suspend fun autoTitleFromHistory(chatId: Int) {
         val chat = chatDao.getChatById(chatId) ?: return
         if (chat.titleSource != TitleSource.TEMP) return
@@ -243,17 +254,6 @@ class ChatRepository private constructor(
 
     suspend fun insertAssistantMessageAndAutoTitle(message: Message) {
         insertAssistantMessageAndAutoTitleAndReturnId(message)
-    }
-
-    private suspend fun titleChatFromCodexHtml(message: Message): Boolean {
-        if (message.isSendbyMe || message.status != MessageStatus.COMPLETED) return false
-        val fileName = CodexHtmlMessage.decode(message.codexHtmlManifest)
-            ?.artifacts?.firstOrNull()?.fileName ?: return false
-        val chat = chatDao.getChatById(message.chatId) ?: return true
-        if (chat.titleSource == TitleSource.TEMP || chat.titleSource == TitleSource.AUTO) {
-            chatDao.updateChatTitle(chat.chatId, fileName, TitleSource.CODEX_HTML, chat.titleSource)
-        }
-        return true
     }
 
     suspend fun delete(message: Message) {
