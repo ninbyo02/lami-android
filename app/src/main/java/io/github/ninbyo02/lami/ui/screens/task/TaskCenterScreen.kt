@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,6 +104,8 @@ internal fun TaskCenterRoute(
 ) {
     val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
     val interaction by model.interaction.collectAsStateWithLifecycle()
+    var mcpOpen by rememberSaveable { mutableStateOf(false) }
+    if (mcpOpen) McpSessionDialog(onDismiss = { mcpOpen = false })
     var detailId by rememberSaveable { mutableStateOf(initialTaskId) }
     var projectTitle by rememberSaveable { mutableStateOf("") }
     var showHistory by rememberSaveable { mutableStateOf(false) }
@@ -208,6 +211,9 @@ internal fun TaskCenterRoute(
                             modifier = Modifier.testTag("task_create_status")) { Text("端末の状態を確認") }
                         OutlinedButton(onClick = { model.create(chatId, TaskPlan.demo, projectTitle) }, enabled = canSubmit,
                             modifier = Modifier.testTag("task_create_demo")) { Text("承認デモを作成") }
+                        OutlinedButton(onClick = { mcpOpen = true }, modifier = Modifier.testTag("task_open_mcp")) {
+                            Text("MCP 接続（試験）")
+                        }
                     }
                 }
                 when {
@@ -461,3 +467,4 @@ internal fun AgentTask.statusLabel(): String = when (state) {
 
 internal fun formatTime(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, Locale.JAPAN).format(Date(epochMs))
+
