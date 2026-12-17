@@ -6,6 +6,8 @@ import re
 import urllib.parse
 import urllib.request
 
+from siwc_development import require_registered_route
+
 
 class SourceError(ValueError):
     pass
@@ -70,6 +72,7 @@ class Source:
 
 
 def resolve_source(config, payload):
+    require_registered_route(payload)
     selection = payload.get("lami_codex")
     if not isinstance(selection, dict) or selection.get("provider") not in ("strata", "lemonade", "ollama", "openai_compatible"):
         raise SourceError("Strata・Lemonade・Ollama・OpenAI互換と、使用するモデルを選択してください。")
@@ -149,3 +152,4 @@ def codex_arguments(codex, source, model, context):
     for key, value in options.items():
         argv.extend(["-c", key + "=" + value])
     return argv
+
