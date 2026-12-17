@@ -112,7 +112,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class Transport:
     """Verified HTTPS, fixed destinations, no redirects; no raw logging."""
     def __init__(self):
-        self.opener = urllib.request.build_opener(NoRedirect())
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     @contextlib.contextmanager
     def open(self, url, *, form=None, body=None, access=None):
@@ -172,8 +172,10 @@ class Store:
     processes. This protects against accidental concurrent access, not same-UID
     adversaries; deployment must isolate the worker before enabling tools.
     """
-    def __init__(self, root=None):
-        self.root = Path(root) if root is not None else Path.home() / ".config/lami-siwc"
+    def __init__(self, root):
+        # Production callers must supply the verified dedicated supervisor path.
+        # Never derive credential storage from HOME or the legacy worker UID.
+        self.root = Path(root)
         self.fd = None
         self.db = None
 
