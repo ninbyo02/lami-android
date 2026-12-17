@@ -9,6 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +36,22 @@ class SpaceStoreRestorationInstrumentedTest {
         assertEquals(4, restored.number)
         assertEquals("Incomplete record", unreadable.readText())
         assertEquals(listOf(4, 2, 1), store.versions(id).map { it.number })
+    }
+
+    @Test
+    fun deletionCleanupCanResumeAfterTheStoreIsReopened() = withSavedVersions { store, id ->
+        store.setPinned(id, SpaceLocation.SIDEBAR, true)
+        assertTrue(store.delete(id))
+        val reopened = SpaceStore(directory)
+        reopened.loadCatalog()
+        assertEquals(listOf(id), reopened.pendingDeletions())
+        assertNull(reopened.read(id))
+        assertNull(reopened.catalog.value?.get(id))
+        assertEquals(emptyList<String>(), reopened.catalog.value?.placements?.sidebar)
+        assertTrue(reopened.delete(id))
+        assertTrue(reopened.completeDeletion(id))
+        assertEquals(emptyList<String>(), reopened.pendingDeletions())
+        assertTrue(reopened.isDeleted(id))
     }
 
     private val context = ApplicationProvider.getApplicationContext<Context>()

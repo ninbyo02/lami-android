@@ -20,13 +20,13 @@ abstract class SpaceConnectionSyncJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var active: Job? = null
 
-    protected abstract suspend fun updateConnections()
+    protected abstract suspend fun updateConnections(deletedSpaces: List<String>)
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (active?.isActive == true) return false
         val work = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                updateConnections()
+                updateConnections(SpaceStore.get(applicationContext).pendingDeletions())
             } catch (_: IOException) {
                 // The regular job interval and a new space visit can retry the local store.
             } finally {
@@ -70,7 +70,11 @@ abstract class SpaceConnectionSyncJob : JobService() {
 }
 
 abstract class SpaceMailSyncJob internal constructor(private val provider: SpaceMailProvider) : SpaceConnectionSyncJob() {
-    override suspend fun updateConnections() = SpaceMailRepository.get(applicationContext, provider).refreshConnected()
+    override suspend fun updateConnections(deletedSpaces: List<String>) {
+        val repository = SpaceMailRepository.get(applicationContext, provider)
+        deletedSpaces.forEach { repository.disconnect(it) }
+        repository.refreshConnected()
+    }
 
     internal companion object {
         fun schedule(context: Context, provider: SpaceMailProvider, linked: Boolean) {
@@ -88,7 +92,11 @@ class SpaceGmailSyncJob : SpaceMailSyncJob(SpaceMailProvider.GMAIL)
 class SpaceHotmailSyncJob : SpaceMailSyncJob(SpaceMailProvider.HOTMAIL)
 
 class SpaceDriveSyncJob : SpaceConnectionSyncJob() {
-    override suspend fun updateConnections() = SpaceDriveRepository.get(applicationContext).refreshConnected()
+    override suspend fun updateConnections(deletedSpaces: List<String>) {
+        val repository = SpaceDriveRepository.get(applicationContext)
+        deletedSpaces.forEach { repository.disconnect(it) }
+        repository.refreshConnected()
+    }
 
     internal companion object {
         fun schedule(context: Context, linked: Boolean) =
@@ -97,7 +105,11 @@ class SpaceDriveSyncJob : SpaceConnectionSyncJob() {
 }
 
 class SpaceTasksSyncJob : SpaceConnectionSyncJob() {
-    override suspend fun updateConnections() = SpaceTasksRepository.get(applicationContext).refreshConnected()
+    override suspend fun updateConnections(deletedSpaces: List<String>) {
+        val repository = SpaceTasksRepository.get(applicationContext)
+        deletedSpaces.forEach { repository.disconnect(it) }
+        repository.refreshConnected()
+    }
 
     internal companion object {
         fun schedule(context: Context, linked: Boolean) =

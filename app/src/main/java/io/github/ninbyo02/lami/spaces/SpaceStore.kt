@@ -51,6 +51,8 @@ internal data class SpaceDraftSelection(
     val removedImageIds: List<String> = emptyList(),
 )
 
+private const val DELETION_PENDING = "cleanup.pending"
+
 internal class SpaceStore internal constructor(private val directory: File) {
     private val lock = Mutex()
     private val draftsDirectory = directory.resolve("drafts")
@@ -76,6 +78,21 @@ internal class SpaceStore internal constructor(private val directory: File) {
 
     suspend fun isDeleted(id: String): Boolean = withContext(Dispatchers.IO) { wasDeleted(id) }
 
+    suspend fun pendingDeletions(): List<String> = withContext(Dispatchers.IO) {
+        lock.withLock {
+            deletedDirectory.listFiles().orEmpty()
+                .filter { isSpaceId(it.name) && it.resolve(DELETION_PENDING).isFile }
+                .map(File::getName)
+        }
+    }
+
+    suspend fun completeDeletion(id: String) = withContext(Dispatchers.IO) {
+        require(isSpaceId(id))
+        lock.withLock {
+            Files.deleteIfExists(deletedDirectory.resolve(id).resolve(DELETION_PENDING).toPath())
+        }
+    }
+
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         require(isSpaceId(id))
         lock.withLock {
@@ -85,8 +102,11 @@ internal class SpaceStore internal constructor(private val directory: File) {
                 if (!deletedDirectory.isDirectory && !deletedDirectory.mkdirs()) {
                     throw IOException("Could not create the space deletion directory")
                 }
-                // Keep the empty directory after purging so an old chat reply cannot re-create the space.
-                Files.move(directory.resolve(id).toPath(), removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                val source = directory.resolve(id)
+                val pending = source.resolve(DELETION_PENDING)
+                if (!pending.isFile && !pending.createNewFile()) throw IOException("Could not mark space cleanup")
+                // Keep the directory after purging so an old chat reply cannot re-create the space.
+                Files.move(source.toPath(), removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
             }
             val filesPurged = purgeDeletedFiles(removed)
             calendarLinks.value = calendarLinks.value - id
@@ -103,7 +123,7 @@ internal class SpaceStore internal constructor(private val directory: File) {
     private fun purgeDeletedFiles(removed: File): Boolean {
         if (!isSpaceId(removed.name)) return true
         val contents = removed.listFiles() ?: return false
-        return contents.map { it.deleteRecursively() }.all { it }
+        return contents.filterNot { it.name == DELETION_PENDING }.map { it.deleteRecursively() }.all { it }
     }
 
     private fun clearDeletedDrafts(id: String) {

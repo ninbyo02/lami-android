@@ -58,22 +58,18 @@ import io.github.ninbyo02.lami.spaces.SavedSpace
 import io.github.ninbyo02.lami.spaces.SPACE_IMAGE_LIMIT
 import io.github.ninbyo02.lami.spaces.SpaceDocument
 import io.github.ninbyo02.lami.spaces.SpaceDraftSelection
-import io.github.ninbyo02.lami.spaces.SpaceDriveRepository
 import io.github.ninbyo02.lami.spaces.SpaceException
 import io.github.ninbyo02.lami.spaces.SpaceImage
-import io.github.ninbyo02.lami.spaces.SpaceMailProvider
-import io.github.ninbyo02.lami.spaces.SpaceMailRepository
 import io.github.ninbyo02.lami.spaces.SpaceRepairSource
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceRuntimeError
 import io.github.ninbyo02.lami.spaces.SpaceRuntimeErrorKind
 import io.github.ninbyo02.lami.spaces.SpaceStore
-import io.github.ninbyo02.lami.spaces.SpaceTasksRepository
 import io.github.ninbyo02.lami.spaces.SpaceVersion
 import io.github.ninbyo02.lami.spaces.SpaceVersionChangedException
-import io.github.ninbyo02.lami.spaces.clearSpacePlayerStorage
 import io.github.ninbyo02.lami.spaces.compileSpaceTypeScript
 import io.github.ninbyo02.lami.spaces.createSpacePlayer
+import io.github.ninbyo02.lami.spaces.finishSpaceDeletion
 import io.github.ninbyo02.lami.spaces.usesSpaceWeather
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import java.io.IOException
@@ -83,9 +79,6 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -687,8 +680,7 @@ private fun SpaceDeleteDialog(
                         try {
                             withContext(NonCancellable) {
                                 val filesCleaned = workspace.delete(target.id)
-                                val connectionsCleaned = clearSpaceConnections(context, target.id)
-                                onDeleted(filesCleaned && connectionsCleaned)
+                                onDeleted(finishSpaceDeletion(context, workspace.store, target.id, filesCleaned))
                             }
                         } catch (_: IOException) {
                             failed = true
@@ -708,32 +700,6 @@ private fun SpaceDeleteDialog(
             }
         },
     )
-}
-
-private suspend fun clearSpaceConnections(context: Context, id: String): Boolean = coroutineScope {
-    val operations: List<suspend () -> Unit> = listOf(
-        { SpaceMailRepository.get(context, SpaceMailProvider.GMAIL).disconnect(id) },
-        { SpaceMailRepository.get(context, SpaceMailProvider.HOTMAIL).disconnect(id) },
-        { SpaceDriveRepository.get(context).disconnect(id) },
-        { SpaceTasksRepository.get(context).disconnect(id) },
-        {
-            if (!clearSpacePlayerStorage(context, id)) throw IOException("Could not clear the space's browser storage")
-        },
-    )
-    operations.map { cleanup ->
-        async {
-            try {
-                cleanup()
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IOException) {
-                false
-            } catch (_: RuntimeException) {
-                false
-            }
-        }
-    }.awaitAll().all { it }
 }
 
 @Composable

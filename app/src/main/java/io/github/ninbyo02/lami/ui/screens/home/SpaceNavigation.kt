@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -61,6 +62,7 @@ import io.github.ninbyo02.lami.spaces.SpaceLocation
 import io.github.ninbyo02.lami.spaces.SpaceMailProvider
 import io.github.ninbyo02.lami.spaces.SpaceStore
 import io.github.ninbyo02.lami.spaces.SpaceVersion
+import io.github.ninbyo02.lami.spaces.resumeSpaceDeletions
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -111,7 +113,11 @@ internal fun rememberSpaceNavigation(store: SpaceStore): SpaceNavigation {
     val navigation = remember(catalog, selection, mailSelection, mailProvider, driveSelection, tasksSelection) {
         SpaceNavigation(catalog, selection, mailSelection, mailProvider, driveSelection, tasksSelection)
     }
-    LaunchedEffect(store) { store.loadCatalog() }
+    val context = LocalContext.current.applicationContext
+    LaunchedEffect(store) {
+        store.loadCatalog()
+        resumeSpaceDeletions(context, store)
+    }
     LaunchedEffect(catalog.value) {
         if (catalog.value != null && navigation.activeTab == null) navigation.selectTab(null)
     }
