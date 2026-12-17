@@ -86,10 +86,11 @@ internal class ChatTimers(
             return@synchronized ChatTimerOutcome(false, "開始なし", "タイマーは1秒〜24時間で指定してください。開始していません。")
         if (reminder != null && (durationMs <= 0 || reminder.title.isBlank() || reminder.title.length > 160))
             return@synchronized ChatTimerOutcome(false, "未登録", "リマインダーは登録していません。未来の日時と内容を確認してください。")
+        val notStarted = if (reminder == null) "タイマーは開始していません。" else "リマインダーは登録していません。"
         if (!notifications.allowed()) return@synchronized ChatTimerOutcome(false, TIMER_NOTIFICATION_PERMISSION,
-            "${kind}は設定していません。LAMIの通知を許可してください。")
+            "${notStarted}LAMIの通知を許可してください。")
         if (!alarms.allowed()) return@synchronized ChatTimerOutcome(false, TIMER_ALARM_PERMISSION,
-            "${kind}は設定していません。Androidの「アラームとリマインダー」でLAMIを許可してください。")
+            "${notStarted}Androidの「アラームとリマインダー」でLAMIを許可してください。")
         runCatching {
             val records = read()
             if (records.count { it.status == ChatTimerStatus.RUNNING } >= 16) return@synchronized ChatTimerOutcome(
