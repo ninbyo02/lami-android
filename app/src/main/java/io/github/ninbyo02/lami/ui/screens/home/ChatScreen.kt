@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.mcp.McpService
+import io.github.ninbyo02.lami.mcp.mcpChatIntent
+import io.github.ninbyo02.lami.ui.screens.task.McpSessionDialog
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
 import io.github.ninbyo02.lami.sesame.SesameConversationResultCard
 import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
@@ -1209,6 +1212,7 @@ internal fun Home(
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
     var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
+    var mcpChatService by remember(effectiveChatId) { mutableStateOf<McpService?>(null) }
     var threePhaseYReview by remember(effectiveChatId) { mutableStateOf<ThreePhaseYReviewRequest?>(null) }
     var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
@@ -7397,6 +7401,18 @@ internal fun Home(
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
                                             val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia
+                                            val mcpService = if (plainChat) mcpChatIntent(userPrompt) else null
+                                            if (mcpService != null) {
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                prompt = ""
+                                                userPrompt = ""
+                                                placeholder = "Enter your prompt..."
+                                                toggle = false
+                                                mcpChatService = mcpService
+                                                return@send
+                                            }
                                             if (plainChat) {
                                                 val id = effectiveChatId ?: return@send
                                                 val requestText = userPrompt
@@ -11968,6 +11984,7 @@ internal fun Home(
                                         val available = remoteCatalogLoaded && (
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
@@ -12085,6 +12102,7 @@ internal fun Home(
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
@@ -14774,6 +14792,9 @@ internal fun Home(
     attachmentSheetContent()
     spaceDialogs()
 
+    mcpChatService?.let { service ->
+        McpSessionDialog(initialService = service, onDismiss = { mcpChatService = null })
+    }
     if (driveLiteVerificationOpen) {
         DriveLiteVerificationDialog(
             onDismiss = { driveLiteVerificationOpen = false },

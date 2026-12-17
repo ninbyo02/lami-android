@@ -12,7 +12,7 @@ import java.math.BigDecimal
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Google self-mode is an official, deliberately limited toolset, not a REST fallback. */
+/** Google Workspace uses the official MCP endpoint and a deliberately limited toolset, not a REST fallback. */
 internal enum class McpService(val label: String, val host: String?, val reads: Set<String>, val writes: Set<String>) {
     CUSTOM("その他の HTTPS MCP", null, emptySet(), emptySet()),
     DRIVE("Google Drive", "drivemcp.googleapis.com",
@@ -35,10 +35,10 @@ internal enum class McpService(val label: String, val host: String?, val reads: 
 
 internal enum class McpEffect { READ, WRITE, UNVERIFIED }
 
-internal class McpEndpoint private constructor(val service: McpService, val url: HttpUrl) {
+internal class McpEndpoint private constructor(val service: McpService, val url: HttpUrl, val allowWrites: Boolean) {
     companion object {
-        fun create(service: McpService, customUrl: String = ""): McpEndpoint {
-            val url = (service.host?.let { "https://$it/mcp/v1self" } ?: customUrl.trim())
+        fun create(service: McpService, customUrl: String = "", allowWrites: Boolean = true): McpEndpoint {
+            val url = (service.host?.let { "https://$it/mcp/v1" } ?: customUrl.trim())
                 .toHttpUrlOrNull() ?: throw McpFailure("HTTPS MCP の URL を確認してください。")
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.query != null || url.fragment != null) {
@@ -53,7 +53,7 @@ internal class McpEndpoint private constructor(val service: McpService, val url:
                     throw McpFailure("Google Workspace は専用の公式 MCP 接続先を選択してください。")
                 }
             }
-            return McpEndpoint(service, url)
+            return McpEndpoint(service, url, allowWrites)
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.mcp
 
 import com.google.gson.JsonObject
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,7 +56,7 @@ internal class McpClient(
         requireActive()
         if (connected) throw McpFailure("接続済みです。")
         try {
-            // Google documents a direct tools/list request to its self-mode endpoint.
+            // Google uses stateless 2026 MCP with per-request metadata.
             // Other servers use the 2025 Streamable HTTP initialization protocol.
             if (!endpoint.service.isGoogle) {
                 val initialized = call("initialize", JsonObject().apply {
@@ -72,6 +73,8 @@ internal class McpClient(
                 }
                 version = negotiated
                 transport.post(message("notifications/initialized", null, null), null, version, sessionId)
+            } else {
+                version = GOOGLE_MCP_PROTOCOL
             }
             val discovered = linkedMapOf<String, McpTool>()
             val seen = mutableSetOf<String>()
@@ -89,6 +92,7 @@ internal class McpClient(
                         throw McpFailure("ツール名が不正、重複、または上限超過です。")
                     }
                     val effect = endpoint.service.effect(name) ?: continue
+                    if (effect == McpEffect.WRITE && !endpoint.allowWrites) continue
                     val schema = tool.getAsJsonObject("inputSchema") ?: throw McpFailure("入力仕様がありません。")
                     val schemaText = schema.toString()
                     if (schemaText.length > 32_768) throw McpFailure("入力仕様が大きすぎます。")
@@ -121,7 +125,10 @@ internal class McpClient(
         if (pending === approval) pending = null
     }
 
-    suspend fun execute(approval: McpApproval): JsonObject = lock.withLock {
+    suspend fun execute(
+        approval: McpApproval,
+        reviewGoogle: suspend (McpGoogleReview) -> McpGoogleDecision = { McpGoogleDecision.CANCEL },
+    ): JsonObject = lock.withLock {
         requireActive()
         if (!connected || pending !== approval || elapsedMs() >= approval.deadline ||
             catalogue[approval.tool.name] != approval.tool) {
@@ -130,10 +137,33 @@ internal class McpClient(
         }
         pending = null // consume before dispatch; even an indeterminate outcome must not be retried automatically.
         try {
-            val result = call("tools/call", JsonObject().apply {
+            val original = JsonObject().apply {
                 addProperty("name", approval.tool.name)
                 add("arguments", parseMcpObject(approval.arguments))
-            })
+            }
+            var result = call("tools/call", original)
+            var rounds = 0
+            while (result.string("resultType") == "input_required") {
+                if (!endpoint.service.isGoogle || ++rounds > 3) {
+                    throw McpFailure("追加承認の上限または対応範囲を超えました。")
+                }
+                val challenge = McpGoogleChallenge.parse(result)
+                val decision = withTimeoutOrNull(minOf(APPROVAL_MS, expiresAt - elapsedMs()).coerceAtLeast(1L)) {
+                    reviewGoogle(challenge.review)
+                } ?: McpGoogleDecision.CANCEL
+                requireActive()
+                result = call("tools/call", challenge.resume(original, decision))
+                if (decision != McpGoogleDecision.ALLOW_ONCE) {
+                    if (result.string("resultType") == "input_required") {
+                        throw McpFailure("Google 側の承認を拒否したため操作を終了しました。")
+                    }
+                    break
+                }
+            }
+            if (result.has("inputRequests") || result.has("requestState") ||
+                (result.has("resultType") && result.string("resultType") != "complete")) {
+                throw McpFailure("未完了または対応していない MCP 応答です。")
+            }
             requireActive()
             result
         } catch (failure: Exception) {
@@ -145,7 +175,8 @@ internal class McpClient(
     private suspend fun call(method: String, params: JsonObject): JsonObject {
         requireActive()
         val id = nextId++
-        val reply = transport.post(message(method, id, params), id, version, sessionId)
+        val payload = if (endpoint.service.isGoogle) params.deepCopy().apply { add("_meta", googleMcpMeta()) } else params
+        val reply = transport.post(message(method, id, payload), id, version, sessionId)
         requireActive()
         val received = reply.sessionId
         if (received != null) {
