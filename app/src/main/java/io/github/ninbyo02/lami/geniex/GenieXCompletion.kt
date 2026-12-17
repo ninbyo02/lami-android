@@ -5,8 +5,10 @@ import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import java.util.Locale
 
 // A ceiling, not a target length: EOS still ends short answers immediately.
-internal const val GENIEX_CHAT_MAX_OUTPUT_TOKENS = 1536
+internal const val GENIEX_CHAT_MAX_OUTPUT_TOKENS = 3072
+internal const val GENIEX_DEFAULT_MAX_OUTPUT_TOKENS = 1536
 internal const val GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS = 256
+internal const val GENIEX_CONTEXT_TOKENS = 4096
 
 internal data class GenieXCompletion(
     val finishReason: String?,

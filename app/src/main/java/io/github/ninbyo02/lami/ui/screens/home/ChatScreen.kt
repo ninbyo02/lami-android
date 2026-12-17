@@ -4972,7 +4972,7 @@ internal fun Home(
                                     localInferenceEngineHolder.clear(reason = "geniex-model-selected")
                                     if (residentVision != null) residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
                                     else if (live) genieXClient.generateLiveReplyTraced(route.route, conversation, submitted, emit)
-                                    else genieXClient.generateReplyTraced(route.route, conversation, submitted, emit)
+                                    else genieXClient.generateChatReplyTraced(route.route, conversation, submitted, emit)
                                 }
                             }
                             val response = if (speechGenieXNpu == null) generateReply()

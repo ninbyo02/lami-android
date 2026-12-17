@@ -15,6 +15,10 @@ internal object LiveConversationEndpointPolicy {
         return QUICK_SILENCE_MS
     }
 
+    /** A Haas hypothesis may add punctuation to unfinished speech. Require a spoken ending. */
+    fun haasShortSilenceMs(transcript: String): Long? =
+        QUICK_SILENCE_MS.takeIf { HAAS_COMPLETE_END.containsMatchIn(liveSpeechWords(transcript)) }
+
     fun canWaitForContinuation(transcript: String, heldVowel: Boolean, silenceMs: Long): Boolean {
         if (silenceMs != QUICK_SILENCE_MS) return false
         val content = transcript.trim().replaceFirst(LIVE_SPEECH_ADDRESS, "")
@@ -37,6 +41,8 @@ internal object LiveConversationEndpointPolicy {
     private val UNFINISHED_END = Regex("(?:だけど|けれど|ので|から|について|という|例えば|たとえば|それと|それに|なら|を|が|の|と|で|に|は|も|や|けど|[0-9])$")
     private val CLEAR_REQUEST_END = Regex("(?:ください|下さい|お願いします|教えて|調べて|探して|して|ですか|ますか|でしょうか)$")
     private val POLITE_REQUEST_END = Regex("(?:ください|下さい|お願いします|ですか|ますか|でしょうか)$")
+    private val HAAS_COMPLETE_END =
+        Regex("(?:です|でした|でしょう|ます|ました|ません|ましょう|ください|下さい)(?:よね|かね|かな|か|ね|よ)?$")
 }
 
 /** A changing transcript is speech evidence even when a quiet voice is below the energy VAD threshold. */
