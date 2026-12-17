@@ -5,6 +5,7 @@ import java.util.Locale
 
 internal sealed class ChatTimerRequest {
     data class Start(val durationMs: Long) : ChatTimerRequest()
+    data class Reminder(val deadlineEpochMs: Long, val title: String) : ChatTimerRequest()
     data class Stop(val all: Boolean = false) : ChatTimerRequest()
     data class Status(val target: CountdownTarget = CountdownTarget.ALL, val lightingOperation: ScheduledLightingOperation? = null) : ChatTimerRequest()
     data class CancelLighting(val operation: ScheduledLightingOperation? = null, val deviceName: String? = null, val all: Boolean = false) : ChatTimerRequest()
@@ -18,7 +19,7 @@ internal const val TIMER_NOTIFICATION_PERMISSION = "通知の許可が必要"
 internal const val TIMER_ALARM_PERMISSION = "アラームの許可が必要"
 
 /** Whole current commands only; questions, quotations and appliance actions cannot start a timer. */
-internal fun chatTimerRequest(text: String, lightingNames: Collection<String> = emptyList()): ChatTimerRequest? {
+internal fun chatTimerRequest(text: String, lightingNames: Collection<String> = emptyList(), nowMs: Long = System.currentTimeMillis()): ChatTimerRequest? {
     if (text.length !in 1..300) return null
     val body = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(Regex("\\s+"), "")
         .trimEnd('。', '!', '！', '?', '？').removePrefix("ラミィ、").removePrefix("ラミィ,")
@@ -53,6 +54,9 @@ internal fun chatTimerRequest(text: String, lightingNames: Collection<String> = 
     if (amount != null) {
         val ms = parseTimerDuration(amount)
         return if (ms != null) ChatTimerRequest.Start(ms) else ChatTimerRequest.Invalid("タイマーは1秒〜24時間で指定してください。開始していません。")
+    }
+    if (!text.trimEnd().endsWith("?") && !text.trimEnd().endsWith("？")) {
+        chatReminderRequest(polite, nowMs)?.let { return it }
     }
     val framedTimer = polite.startsWith("タイマー") || Regex("^[+−-]?[0-9〇零一二三四五六七八九十百千].*(?:時間|分|秒)(?:の)?タイマー").containsMatchIn(polite)
     val explicit = (framedTimer && (polite.endsWith("タイマー") ||

@@ -7230,7 +7230,7 @@ fun Home(
                                                 }
                                                 val draft = userPrompt
                                                 val chat = effectiveChatId
-                                                if (applianceRoute is RemoteControlConversationRoute.Timer && applianceRoute.request is ChatTimerRequest.Start && remoteHomeBindings == null) {
+                                                if (applianceRoute is RemoteControlConversationRoute.Timer && (applianceRoute.request is ChatTimerRequest.Start || applianceRoute.request is ChatTimerRequest.Reminder) && remoteHomeBindings == null) {
                                                     val id = chat ?: return@send
                                                     if (!timerNotificationAsked && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                                         timerNotificationAsked = true
