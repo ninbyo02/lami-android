@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import io.github.ninbyo02.lami.db.ChatDatabase
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -89,7 +90,7 @@ internal class Tasks(val database: ChatDatabase, clock: TaskClock, session: Stri
         repository.command(command(id, kind, approval)).result
 
     suspend fun awaitSnapshot(id: String, predicate: (TaskSnapshot) -> Boolean): TaskSnapshot = withTimeout(15_000) {
-        repository.observe().first { list -> list.any { it.task.id == id && predicate(it) } }.single { it.task.id == id }
+        repository.observeTask(id).filterNotNull().first(predicate)
     }
 }
 

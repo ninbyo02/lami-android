@@ -5,12 +5,18 @@ import io.github.ninbyo02.lami.asr.foundation.asr.AsrEvent
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrSession
 import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioFrameSource
+import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import io.github.ninbyo02.lami.asr.foundation.vad.EndpointingAudioFrameSource
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointPolicy
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 class AsrSessionCoordinator(
     private val engine: AsrEngine,
@@ -26,11 +32,11 @@ class AsrSessionCoordinator(
     private var vad: VadEngine? = null
     private var preparedModel: VerifiedModel? = null
     private var closed = false
-    private var closing = false
-    private var operationInProgress = false
-    private var activeOperation: String? = null
-    private var cancellationRequested = false
-    private var terminalCloseFailureMessage: String? = null
+    private var closeRequested = false
+    private var closeAttempt: CloseAttempt? = null
+    private var engineClosed = false
+    private val pendingCloses = mutableListOf<PendingClose>()
+    private var activeOperation: Operation? = null
     private val closeMonitor = Object()
     internal var beforeConsumeGateReleaseForTest: (() -> Unit)? = null
     internal var afterConcurrentCancellationRequestForTest: (() -> Unit)? = null
@@ -46,7 +52,9 @@ class AsrSessionCoordinator(
         try {
             state = stateMachine.reduce(state, AsrAction.RequestModelLoad)
             try {
+                currentCoroutineContext().ensureActive()
                 session = engine.open(model)
+                currentCoroutineContext().ensureActive()
                 preparedModel = model
                 state = stateMachine.reduce(state, AsrAction.ModelReady)
             } catch (failure: Throwable) {
@@ -78,13 +86,16 @@ class AsrSessionCoordinator(
                         delegate = source,
                         vad = checkNotNull(vad),
                         policy = endpointPolicy,
+                        checkOwnerCancellation = ::throwIfCancellationRequested,
                     )
                     this.vad = null
                 }
                 if (session == null) {
                     val model = checkNotNull(preparedModel) { "start requires a prepared model" }
+                    currentCoroutineContext().ensureActive()
                     session = engine.open(model)
                 }
+                currentCoroutineContext().ensureActive()
             } catch (failure: Throwable) {
                 handleOperationalFailure("start", failure)
                 return
@@ -97,15 +108,14 @@ class AsrSessionCoordinator(
 
     suspend fun consumeNextFrame(): Boolean {
         val context = currentCoroutineContext()
-        beginOperation("consume")
+        val consume = beginConsume(context[Job])
         try {
-            checkNotNull(source) { "consume requires an active source" }
+            val activeSource = checkNotNull(source) { "consume requires an active source" }
             checkNotNull(session) { "consume requires a prepared session" }
             return try {
                 context.ensureActive()
-                val frame = checkNotNull(source).read()
-                context.ensureActive()
                 throwIfCancellationRequested()
+                val frame = readFrame(activeSource, consume)
                 if (frame == null) {
                     finalizeSession()
                     context.ensureActive()
@@ -113,8 +123,10 @@ class AsrSessionCoordinator(
                 } else {
                     try {
                         vad?.accept(frame)
+                        context.ensureActive()
                         throwIfCancellationRequested()
                     } catch (failure: Throwable) {
+                        frame.zeroizeUndelivered()
                         handleOperationalFailure("vad.accept", failure)
                         return false
                     }
@@ -163,7 +175,24 @@ class AsrSessionCoordinator(
                 false
             }
         } finally {
+            consume.readJob.complete()
             endOperation()
+        }
+    }
+
+    private suspend fun readFrame(source: AudioFrameSource, consume: Operation.Consume): Pcm16Frame? {
+        var frame: Pcm16Frame? = null
+        try {
+            // Keep a returned frame in reach if cancellation interrupts the handoff.
+            withContext(consume.readJob) { frame = source.read() }
+            currentCoroutineContext().ensureActive()
+            throwIfCancellationRequested()
+            return frame
+        } catch (cancelled: CancellationException) {
+            frame?.zeroizeUndelivered()
+            throw cancelled
+        } finally {
+            consume.readJob.complete()
         }
     }
 
@@ -177,42 +206,36 @@ class AsrSessionCoordinator(
     }
 
     fun cancelAndDiscard() {
-        var concurrentConsume = false
-        val sourceToStop = synchronized(closeMonitor) {
+        val deadlineNanos = System.nanoTime() +
+            TimeUnit.MILLISECONDS.toNanos(blockedCancelWaitTimeoutMillis)
+        val consume = synchronized(closeMonitor) {
             check(!closed) { "cancel rejected: coordinator closed" }
-            check(!closing) { "cancel rejected: coordinator closing" }
-            if (operationInProgress) {
-                check(activeOperation == "consume") { "cancel rejected: operation in progress" }
-                cancellationRequested = true
-                concurrentConsume = true
-                source
-            } else {
-                operationInProgress = true
-                activeOperation = "cancel"
-                cancellationRequested = false
+            check(!closeRequested) { "cancel rejected: coordinator closing" }
+            val operation = activeOperation
+            if (operation == null) {
+                activeOperation = Operation.Exclusive
                 null
+            } else {
+                check(operation is Operation.Consume) { "cancel rejected: operation in progress" }
+                operation.cancellationRequested = true
+                operation
             }
         }
-        if (concurrentConsume) {
+        if (consume != null) {
             afterConcurrentCancellationRequestForTest?.invoke()
-            if (sourceToStop != null) {
-                try {
-                    sourceToStop.stop()
-                } catch (_: RuntimeException) {
-                    // stop may report failure after unblocking; the consumer still owns all cleanup.
+            if (!consume.readJob.isCompleted) {
+                // Unconfined cancellable reads can resume inline. Dispatch the notification so
+                // the caller's deadline also covers any cleanup that follows the wake-up.
+                Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                    consume.readJob.cancel()
                 }
             }
             synchronized(closeMonitor) {
-                val deadlineNanos = System.nanoTime() +
-                    blockedCancelWaitTimeoutMillis * NANOS_PER_MILLISECOND
-                while (operationInProgress) {
+                while (activeOperation === consume) {
                     val remainingNanos = deadlineNanos - System.nanoTime()
                     if (remainingNanos <= 0) throw IllegalStateException("cancel timed out")
                     try {
-                        val remainingMillis = remainingNanos / NANOS_PER_MILLISECOND
-                        val remainingNanosPart =
-                            (remainingNanos % NANOS_PER_MILLISECOND).toInt()
-                        closeMonitor.wait(remainingMillis, remainingNanosPart)
+                        TimeUnit.NANOSECONDS.timedWait(closeMonitor, remainingNanos)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         throw IllegalStateException("cancel interrupted")
@@ -261,6 +284,9 @@ class AsrSessionCoordinator(
             check(source == null && session == null && preparedModel == null) {
                 "reset requires released resources and no prepared model"
             }
+            retryPendingCloses()?.let {
+                throw IllegalStateException(safeFailureMessage(it.operation, it.failure))
+            }
             state = stateMachine.reduce(state, AsrAction.Reset)
         } finally {
             endOperation()
@@ -275,31 +301,26 @@ class AsrSessionCoordinator(
         state = stateMachine.reduce(state, AsrAction.StopAndFinalize)
         source = null
         vad = null
-        val stopFailure = runCatching { activeSource.stop() }.exceptionOrNull()
-        val closeFailure = runCatching { activeSource.close() }.exceptionOrNull()
-        val vadCloseFailure = runCatching { activeVad?.close() }.exceptionOrNull()
+        val stopFailure = attemptCleanup("source.stop", activeSource::stop)
+        val closeFailure = closeResource("source.close", activeSource::close)
+        val vadCloseFailure = activeVad?.let { closeResource("vad.close", it::close) }
         val sourceFailure = stopFailure ?: closeFailure ?: vadCloseFailure
         if (sourceFailure != null) {
-            val operation = when (sourceFailure) {
-                stopFailure -> "source.stop"
-                closeFailure -> "source.close"
-                else -> "vad.close"
-            }
-            handleOperationalFailure(operation, sourceFailure)
+            handleOperationalFailure(sourceFailure.operation, sourceFailure.failure)
             return
         }
         throwIfCancellationRequested()
         val result = try {
-            activeSession.finish()
+            activeSession.finish().also { currentCoroutineContext().ensureActive() }
         } catch (failure: Throwable) {
             handleOperationalFailure("session.finish", failure)
             return
         }
         throwIfCancellationRequested()
         session = null
-        val sessionCloseFailure = runCatching { activeSession.close() }.exceptionOrNull()
+        val sessionCloseFailure = closeResource("session.close", activeSession::close)
         if (sessionCloseFailure != null) {
-            handleOperationalFailure("session.close", sessionCloseFailure)
+            handleOperationalFailure(sessionCloseFailure.operation, sessionCloseFailure.failure)
             return
         }
         throwIfCancellationRequested()
@@ -313,7 +334,9 @@ class AsrSessionCoordinator(
     }
 
     private fun throwIfCancellationRequested() {
-        val requested = synchronized(closeMonitor) { cancellationRequested }
+        val requested = synchronized(closeMonitor) {
+            (activeOperation as? Operation.Consume)?.cancellationRequested == true
+        }
         if (requested) throw CancellationException(SANITIZED_CANCELLATION_MESSAGE)
     }
 
@@ -324,7 +347,7 @@ class AsrSessionCoordinator(
         }
 
         synchronized(closeMonitor) {
-            cancellationRequested = false
+            (activeOperation as? Operation.Consume)?.cancellationRequested = false
         }
         if (state.phase in setOf(AsrPhase.LISTENING, AsrPhase.FINALIZING)) {
             state = stateMachine.reduce(state, AsrAction.CancelAndDiscard)
@@ -366,59 +389,76 @@ class AsrSessionCoordinator(
         session = null
         var firstFailure: CleanupFailure? = null
 
-        fun attempt(operation: String, release: () -> Unit) {
-            try {
-                release()
-            } catch (failure: Throwable) {
-                if (firstFailure == null) {
-                    firstFailure = CleanupFailure(operation, failure)
-                }
-            }
+        fun record(failure: CleanupFailure?) {
+            if (firstFailure == null) firstFailure = failure
         }
 
         if (activeSource != null) {
-            attempt("source.stop") { activeSource.stop() }
-            attempt("source.close") { activeSource.close() }
+            record(attemptCleanup("source.stop", activeSource::stop))
+            record(closeResource("source.close", activeSource::close))
         }
         if (activeVad != null) {
-            attempt("vad.close") { activeVad.close() }
+            record(closeResource("vad.close", activeVad::close))
         }
         if (activeSession != null) {
-            attempt("session.cancel") { activeSession.cancel() }
-            attempt("session.close") { activeSession.close() }
+            record(attemptCleanup("session.cancel", activeSession::cancel))
+            record(closeResource("session.close", activeSession::close))
+        }
+        return firstFailure
+    }
+
+    private fun attemptCleanup(operation: String, release: () -> Unit): CleanupFailure? = try {
+        release()
+        null
+    } catch (failure: Throwable) {
+        CleanupFailure(operation, failure)
+    }
+
+    private fun closeResource(operation: String, close: () -> Unit): CleanupFailure? =
+        attemptCleanup(operation, close)?.also { pendingCloses += PendingClose(operation, close) }
+
+    private fun retryPendingCloses(): CleanupFailure? {
+        val pending = pendingCloses.toList()
+        pendingCloses.clear()
+        var firstFailure: CleanupFailure? = null
+        for ((operation, close) in pending) {
+            val failure = closeResource(operation, close)
+            if (firstFailure == null) firstFailure = failure
         }
         return firstFailure
     }
 
     override fun close() {
-        synchronized(closeMonitor) {
-            while (closing) {
-                try {
-                    closeMonitor.wait()
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IllegalStateException("close interrupted")
+        val attempt = synchronized(closeMonitor) {
+            closeAttempt?.let { running ->
+                while (!running.finished) {
+                    try {
+                        closeMonitor.wait()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("close interrupted")
+                    }
                 }
-            }
-            if (closed) {
-                terminalCloseFailureMessage?.let { throw IllegalStateException(it) }
+                running.failureMessage?.let { throw IllegalStateException(it) }
                 return
             }
-            check(!operationInProgress) { "close rejected: operation in progress" }
-            closing = true
-            operationInProgress = true
-            activeOperation = "close"
+            if (closed) return
+            check(activeOperation == null) { "close rejected: operation in progress" }
+            closeRequested = true
+            CloseAttempt().also { closeAttempt = it }
         }
 
         var failureMessage: String? = null
         try {
+            val retryFailure = retryPendingCloses()
             val cleanupFailure = discardOwnedResources()
             preparedModel = null
-            state = state.copy(partialText = "", finalText = "")
-            val engineFailure = runCatching { engine.close() }.exceptionOrNull()
-            val firstFailure = cleanupFailure ?: engineFailure?.let {
-                CleanupFailure("engine.close", it)
+            state = state.copy(partialText = "", finalText = "", transcript = null)
+            val engineFailure = if (engineClosed) null else attemptCleanup("engine.close") {
+                engine.close()
+                engineClosed = true
             }
+            val firstFailure = retryFailure ?: cleanupFailure ?: engineFailure
             failureMessage = firstFailure?.let {
                 safeFailureMessage(it.operation, it.failure)
             }
@@ -426,11 +466,10 @@ class AsrSessionCoordinator(
             failureMessage = safeFailureMessage("close", failure)
         } finally {
             synchronized(closeMonitor) {
-                terminalCloseFailureMessage = failureMessage
-                closed = true
-                closing = false
-                operationInProgress = false
-                activeOperation = null
+                closed = engineClosed && pendingCloses.isEmpty()
+                attempt.failureMessage = failureMessage
+                attempt.finished = true
+                closeAttempt = null
                 closeMonitor.notifyAll()
             }
         }
@@ -439,63 +478,54 @@ class AsrSessionCoordinator(
 
     private fun beginOperation(operation: String) {
         synchronized(closeMonitor) {
-            check(!closed) { "$operation rejected: coordinator closed" }
-            check(!closing) { "$operation rejected: coordinator closing" }
-            check(!operationInProgress) { "$operation rejected: operation in progress" }
-            operationInProgress = true
-            activeOperation = operation
-            cancellationRequested = false
+            checkOperationAvailable(operation)
+            activeOperation = Operation.Exclusive
         }
     }
 
+    private fun beginConsume(parentJob: Job?): Operation.Consume = synchronized(closeMonitor) {
+        checkOperationAvailable("consume")
+        Operation.Consume(parentJob).also { activeOperation = it }
+    }
+
+    private fun checkOperationAvailable(operation: String) {
+        check(!closed) { "$operation rejected: coordinator closed" }
+        check(!closeRequested) { "$operation rejected: coordinator closing" }
+        check(activeOperation == null) { "$operation rejected: operation in progress" }
+    }
+
+    private fun releaseOperation() {
+        activeOperation = null
+        closeMonitor.notifyAll()
+    }
+
     private fun endOperation() {
-        val completingConsume = synchronized(closeMonitor) {
-            check(operationInProgress) { "coordinator operation gate was not held" }
-            activeOperation == "consume"
+        val operation = synchronized(closeMonitor) {
+            checkNotNull(activeOperation) { "coordinator operation gate was not held" }
         }
-        if (completingConsume) beforeConsumeGateReleaseForTest?.invoke()
+        if (operation is Operation.Consume) beforeConsumeGateReleaseForTest?.invoke()
 
-        val lateConsumeCancellation = synchronized(closeMonitor) {
-            val requested = activeOperation == "consume" && cancellationRequested
-            if (!requested) {
-                operationInProgress = false
-                activeOperation = null
-                cancellationRequested = false
-                closeMonitor.notifyAll()
+        synchronized(closeMonitor) {
+            if (operation !is Operation.Consume || !operation.cancellationRequested) {
+                releaseOperation()
+                return
             }
-            requested
         }
-        if (!lateConsumeCancellation) return
 
-        var lateFailure: Throwable? = null
         try {
             when (state.phase) {
                 AsrPhase.LISTENING,
                 AsrPhase.FINALIZING,
+                AsrPhase.REVIEWING,
                 -> handleOperationalFailure(
                     "consume",
                     CancellationException(SANITIZED_CANCELLATION_MESSAGE),
                 )
-                AsrPhase.REVIEWING -> {
-                    synchronized(closeMonitor) { cancellationRequested = false }
-                    state = stateMachine.reduce(state, AsrAction.DiscardReview)
-                    throw SanitizedCancellationException()
-                }
-                else -> {
-                    synchronized(closeMonitor) { cancellationRequested = false }
-                    throw SanitizedCancellationException()
-                }
+                else -> throw SanitizedCancellationException()
             }
-        } catch (failure: Throwable) {
-            lateFailure = failure
+        } finally {
+            synchronized(closeMonitor) { releaseOperation() }
         }
-        synchronized(closeMonitor) {
-            operationInProgress = false
-            activeOperation = null
-            cancellationRequested = false
-            closeMonitor.notifyAll()
-        }
-        lateFailure?.let { throw it }
     }
 
     private fun safeFailureMessage(operation: String, failure: Throwable): String =
@@ -506,12 +536,27 @@ class AsrSessionCoordinator(
         val failure: Throwable,
     )
 
+    private data class PendingClose(val operation: String, val close: () -> Unit)
+
+    private class CloseAttempt {
+        var finished = false
+        var failureMessage: String? = null
+    }
+
     private class SanitizedCancellationException :
         CancellationException(SANITIZED_CANCELLATION_MESSAGE)
+
+    private sealed interface Operation {
+        data object Exclusive : Operation
+
+        class Consume(parentJob: Job?) : Operation {
+            val readJob = Job(parentJob)
+            var cancellationRequested = false
+        }
+    }
 
     private companion object {
         const val SANITIZED_CANCELLATION_MESSAGE = "ASR operation cancelled"
         const val BLOCKED_CANCEL_WAIT_TIMEOUT_MILLIS = 6_000L
-        const val NANOS_PER_MILLISECOND = 1_000_000L
     }
 }

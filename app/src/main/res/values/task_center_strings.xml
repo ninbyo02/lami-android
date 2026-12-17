@@ -1,3 +1,11 @@
 <resources>
     <string name="task_center_title">タスク</string>
+    <string name="task_center_list_tab">タスク一覧</string>
+    <string name="task_center_history_tab">完了履歴</string>
+    <string name="task_center_history_empty">完了から7日経過したタスクがここに表示されます。</string>
+    <string name="task_center_delete">タスクを削除</string>
+    <string name="task_center_delete_body">「%1$s」と、その手順・結果をタスクセンターから削除します。</string>
+    <string name="task_center_delete_chat_result">元のチャットに保存した結果も削除する</string>
+    <string name="task_center_delete_dismiss">キャンセル</string>
+    <string name="task_center_delete_confirm">削除</string>
 </resources>

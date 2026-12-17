@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
+import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +51,17 @@ internal class TaskRuntime(
         }
     }
 
-    val tasks = flow {
+    val tasks = observeTasks(inHistory = false)
+    val history = observeTasks(inHistory = true)
+
+    private fun observeTasks(inHistory: Boolean) = flow {
         recovery.await()
-        emitAll(repository.observe())
+        emitAll(repository.observe(inHistory))
+    }
+
+    fun observeTask(taskId: String) = flow {
+        recovery.await()
+        emitAll(repository.observeTask(taskId))
     }
 
     fun onVisible(owner: Any) = foreground.started(owner)
@@ -109,16 +119,22 @@ internal class TaskRuntime(
             instance?.let { return it }
             val foreground = TaskForeground()
             val repo = TaskRepository(database, AndroidTaskClock, newTaskId())
-            val runner = TaskRunner(repo, foreground, Dispatchers.Main.immediate, execute = { executeLocal(it, readStatus) })
+            val calendar = CalendarReadTask(AndroidGoogleCalendarStore(app)) { hasCalendarReadPermission(app) }
+            val runner = TaskRunner(repo, foreground, Dispatchers.Main.immediate, execute = { executeLocal(it, readStatus, calendar) })
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             return TaskRuntime(repo, runner, foreground, scope).also { instance = it }
         }
 
         // The only production executor is private and reached after the runner's dispatch commit.
-        private suspend fun executeLocal(step: TaskStep, readStatus: suspend () -> TaskRuntimeStatus): StepOutcome =
+        private suspend fun executeLocal(
+            step: TaskStep,
+            readStatus: suspend () -> TaskRuntimeStatus,
+            calendar: CalendarReadTask,
+        ): StepOutcome =
             when (TaskCapability.fromId(step.descriptor.capabilityId)) {
                 TaskCapability.RUNTIME_STATUS -> StepOutcome.Success(readStatus().asText())
                 TaskCapability.CONFIRMED_NOOP -> StepOutcome.Success("承認付きの模擬操作が完了しました。", step.operationKey)
+                TaskCapability.CALENDAR_WEEK -> calendar.execute(step)
                 null -> StepOutcome.NotApplied(StepError.POLICY_CHANGED, retryable = false)
             }
     }

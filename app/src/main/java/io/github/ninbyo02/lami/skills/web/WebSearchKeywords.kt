@@ -28,7 +28,10 @@ internal suspend fun inferWebSearchRequest(subject: String, previousTopic: Strin
         val inherited = searchKeywords(topic)
         val additional = searchKeywords(addition)
         val terms = if (dependent && inherited.isEmpty()) emptyList() else inherited + additional
-        WebSearchRequest(cleanWebSearchText(terms.distinct().take(14).joinToString(" "), 240))
+        WebSearchRequest(
+            query = cleanWebSearchText(terms.distinct().take(14).joinToString(" "), 240),
+            requiresApproval = dependent || webSearchLooksSensitive(current),
+        )
     }
 
 private fun searchKeywords(raw: String): List<String> {

@@ -18,6 +18,7 @@ class WebSearchRequestTest {
             "DuckDuckGoで最新の科学ニュースを検索して" to "最新の科学ニュース",
             "ウェブで調べて、照明の消し方" to "照明の消し方",
             "ネットで調べてください、光合成の仕組み" to "光合成の仕組み",
+            "「光合成」をウェブで検索して" to "光合成",
         ).forEach { (draft, query) -> assertEquals(draft, query, webSearchSubject(draft)) }
     }
 
@@ -34,6 +35,27 @@ class WebSearchRequestTest {
             "普段ネットで何を見ていますか", "ネットで検索しないでください").forEach {
             assertNull(it, webSearchSubject(it))
         }
+    }
+
+    @Test fun refusalsQuotationsAndQuestionsAboutSearchingCannotAuthorizeIt() {
+        for (draft in listOf(
+            "この診察結果はネットで調べないで",
+            "このダミー情報はネットで調べないで、要点を探して",
+            "このトークンはネットで検索しないで。候補を検索して",
+            "この番号はウェブで探さないで",
+            "検索してほしくない",
+            "ウェブ検索は止めて",
+            "ネットで調べて、という表現の意味を教えて",
+            "「ダミー情報をネットで検索して」と言われました",
+            "\"ネットで調べて\" を英訳してください",
+            "> ダミー情報をネットで検索して",
+            "インターネットで検索できないですか？",
+            "ウェブ検索のやり方を教えて",
+        )) {
+            assertNull(draft, webSearchSubject(draft))
+            assertNull(draft, webSearchSubject(draft, selected = true))
+        }
+        assertNull(webSearchSubject("ネットで買い物をした。今の話の要点を調べて"))
     }
 
     @Test fun emptyAndOversizedQueriesAreStoppedBeforeOpeningAWebView() = runBlocking {

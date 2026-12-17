@@ -1,35 +1,21 @@
-# README Screenshots
+# README screenshots
 
-This directory contains screenshots used by the project README files.
+The English and Japanese READMEs share three full-screen PNG captures from a Pixel 7 AVD running Android 15 (API 35, x86_64) at 1080 × 2400. They were captured on 2026-12-17 from Standard Debug built from the development worktree based on `e4af9035b`.
 
-The images should show the real LAMI Android app UI. Avoid marketing mockups, old Ollama Client screenshots, or screenshots that imply unfinished features are stable.
+| Capture | Emulator state |
+| --- | --- |
+| [Chat](emulator-chat.png) | Two Japanese chat turns with the built-in LAMI sprite and Markdown output. |
+| [Model selection](emulator-inference-target.png) | Lami Control showing server and on-device inference choices and the available test model. |
+| [Sprite editor](emulator-sprite-editor.png) | The built-in sprite sheet in **Settings → デバッグツール → Sprite Editor**. |
 
-## Current Files
+The chat uses scripted replies from a local OpenAI-compatible test server. For device and accelerator checks, see the [verification record](../../README.md#verification-status).
 
-- `hero-chat.jpg` - Chat UI with the LAMI sprite and a short conversation.
-- `sprite-state.jpg` - Sprite state / animation settings.
-- `sprite-editor.jpg` - Sprite character editor.
-- `streaming-tts.jpg` - Responding / talking state used for streaming and TTS direction.
-- `local-inference-stats.jpg` - Local inference statistics sheet.
-- `litert-experimental.jpg` - Experimental local inference flow.
+## Refresh the screenshots
 
-## Capture Notes
-
-Recommended capture size is a portrait Android screenshot around 720 to 1440 px wide. PNG is preferred when available, but device JPEG screenshots are acceptable when they are the original captured output.
-
-Example:
+Install the current Standard Debug APK on an emulator, open the relevant screen, and save the PNG. Substitute the emulator serial shown by `adb devices -l`.
 
 ```bash
-adb exec-out screencap -p > assets/screenshots/hero-chat.png
+android screen capture --device=emulator-5554 -o assets/screenshots/emulator-chat.png
 ```
 
-If Codex or Termux is running on the same Android device, `adb screencap` may capture the terminal instead of LAMI. In that case, use the device screenshot shortcut and then move the image into this directory.
-
-## Update Checklist
-
-- Use current LAMI Android UI only.
-- Do not use legacy Ollama Client screenshots.
-- Do not add broken README image links.
-- Do not imply QNN / NPU acceleration is complete.
-- Do not imply fully offline workflows are complete.
-- Keep captions factual and mark experimental areas clearly.
+Use sample data for any conversations or connected accounts that appear on screen. Check the captured PNG at full size and confirm its link and caption in both READMEs.

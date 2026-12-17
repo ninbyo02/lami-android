@@ -15,7 +15,7 @@ enum class StepState { READY, WAITING_APPROVAL, RUNNING, SUCCEEDED, FAILED, UNKN
 enum class AttemptState { CLAIMED, DISPATCHED, SUCCEEDED, NOT_APPLIED, UNKNOWN, ABANDONED }
 enum class ApprovalState { PENDING, APPROVED, DENIED, EXPIRED, STALE, CONSUMED }
 enum class TaskControl { RUN, PAUSE, CANCEL }
-enum class TaskBlock { USER_PAUSED, FOREGROUND_REQUIRED, RECOVERY_REQUIRED, POLICY_CHANGED, OUTCOME_UNKNOWN }
+enum class TaskBlock { USER_PAUSED, FOREGROUND_REQUIRED, RECOVERY_REQUIRED, POLICY_CHANGED, OUTCOME_UNKNOWN, CALENDAR_PERMISSION_REQUIRED }
 enum class EffectKind { READ_ONLY, WRITE }
 
 @Entity(tableName = "agent_task", indices = [Index(value = ["originKey"], unique = true), Index("chatId")])
@@ -126,7 +126,7 @@ data class TaskApproval(
 )
 data class TaskEvent(
     @PrimaryKey val id: String,
-    // A command for an absent task still reserves its command ID and receipt.
+    // Commands for absent or deleted tasks still reserve their IDs and receipts.
     val taskId: String?,
     val sequence: Long?,
     val kind: String,
@@ -157,9 +157,13 @@ internal fun AgentTask.canPause() = control == TaskControl.RUN &&
 internal fun AgentTask.canCancel() = control != TaskControl.CANCEL &&
     state !in setOf(TaskState.COMPLETED, TaskState.CANCELLED)
 
+internal fun AgentTask.canDelete() = state == TaskState.CANCELLED ||
+    (state == TaskState.COMPLETED && (chatId == null || finalMessageId != null))
+
 internal fun AgentTask.canResume() = control != TaskControl.CANCEL &&
     state == TaskState.BLOCKED && blockedReason in setOf(
         TaskBlock.USER_PAUSED, TaskBlock.FOREGROUND_REQUIRED, TaskBlock.RECOVERY_REQUIRED,
+        TaskBlock.CALENDAR_PERMISSION_REQUIRED,
     )
 
 internal fun AgentTask.canRetry(step: TaskStep?) = state == TaskState.FAILED &&
@@ -187,7 +191,7 @@ internal data class DispatchPermit(val task: AgentTask, val step: TaskStep, val 
 
 internal enum class EntryBlock { FOREGROUND_LOST, POLICY_CHANGED, APPROVAL_EXPIRED }
 
-internal enum class CommandKind { PAUSE, RESUME, CANCEL, RETRY, APPROVE, REJECT }
+internal enum class CommandKind { PAUSE, RESUME, CANCEL, RETRY, APPROVE, REJECT, DELETE }
 internal enum class CommandCode {
     ACCEPTED, NOT_FOUND, ID_CONFLICT, STALE_VERSION, NOT_ALLOWED, APPROVAL_NOT_CURRENT, APPROVAL_EXPIRED, POLICY_CHANGED,
 }
@@ -199,11 +203,17 @@ internal data class TaskCommand(
     val kind: CommandKind,
     val approvalId: String? = null,
     val subjectHash: String? = null,
+    val deleteChatResult: Boolean = false,
 ) {
-    fun fingerprint() = hashFields(
-        "command-v1", taskId, expectedVersion.toString(), kind.name,
-        approvalId?.let { "1$it" } ?: "0", subjectHash?.let { "1$it" } ?: "0",
-    )
+    fun fingerprint(): String {
+        // Preserve fingerprints for commands that already have stored receipts.
+        val deleteOptions = if (kind == CommandKind.DELETE) arrayOf(deleteChatResult.toString()) else emptyArray()
+        return hashFields(
+            "command-v1", taskId, expectedVersion.toString(), kind.name,
+            approvalId?.let { "1$it" } ?: "0", subjectHash?.let { "1$it" } ?: "0",
+            *deleteOptions,
+        )
+    }
 }
 
 internal data class CommandResult(val code: CommandCode, val version: Long) {
@@ -216,7 +226,9 @@ internal sealed interface StepOutcome {
     data class Uncertain(val reason: StepError) : StepOutcome
 }
 
-internal enum class StepError { PROVIDER_ERROR, TIMEOUT, INTERRUPTED, POLICY_CHANGED }
+internal enum class StepError { PROVIDER_ERROR, TIMEOUT, INTERRUPTED, POLICY_CHANGED, CALENDAR_PERMISSION_REQUIRED }
+
+internal const val MAX_TASK_RESULT_BYTES = 4096
 
 // Length-prefix fields before hashing so text and field boundaries stay unambiguous.
 internal fun hashFields(vararg fields: String): String {

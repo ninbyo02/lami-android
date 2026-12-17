@@ -201,12 +201,21 @@ internal class LamiAssistantRecognizer(
             )
         } finally {
             trace("capture_peak_dbfs=$peakDbFs")
-            activeController = null
             try {
                 controller.close()
+            } catch (failure: IllegalStateException) {
+                trace("capture_release_retry type=${failure.javaClass.simpleName}")
+                controller.close()
             } finally {
-                lease.close()
-                route.stop()
+                try {
+                    lease.close()
+                } finally {
+                    try {
+                        route.stop()
+                    } finally {
+                        activeController = null
+                    }
+                }
             }
         }
     }

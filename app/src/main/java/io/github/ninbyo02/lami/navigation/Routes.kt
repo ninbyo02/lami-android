@@ -12,7 +12,8 @@ object Routes {
     const val ABOUT = "about"
     const val NOTICE = "notice"
     const val TASKS_ROOT = "tasks"
-    const val TASKS_WITH_CHAT_ROUTE = "$TASKS_ROOT?$CHAT_ID_ARG_ROUTE={$CHAT_ID_ARG_ROUTE}"
+    const val TASK_ID_ARG = "taskId"
+    const val TASKS_WITH_CHAT_ROUTE = "$TASKS_ROOT?$CHAT_ID_ARG_ROUTE={$CHAT_ID_ARG_ROUTE}&$TASK_ID_ARG={$TASK_ID_ARG}"
     const val SPRITE_SETTINGS = "settings/sprite_settings"
     const val SPRITE_EDITOR = "settings/sprite_editor"
     const val LOCAL_BASE_MODEL = "settings/local_base_model"
@@ -21,7 +22,10 @@ object Routes {
 
     fun chat(chatId: Int): String = "$CHAT/$chatId"
 
-    fun tasks(chatId: Int?): String = chatId?.let { "$TASKS_ROOT?$CHAT_ID_ARG_ROUTE=$it" } ?: TASKS_ROOT
+    fun tasks(chatId: Int?, taskId: String? = null): String {
+        val arguments = listOfNotNull(chatId?.let { "$CHAT_ID_ARG_ROUTE=$it" }, taskId?.let { "$TASK_ID_ARG=$it" })
+        return if (arguments.isEmpty()) TASKS_ROOT else "$TASKS_ROOT?${arguments.joinToString("&")}"
+    }
 
     fun chatNew(): String = CHAT_ROOT
 

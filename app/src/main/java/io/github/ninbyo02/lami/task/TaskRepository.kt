@@ -3,6 +3,11 @@ package io.github.ninbyo02.lami.task
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.repository.ChatRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 
 internal class TaskRepository(
     private val database: ChatDatabase,
@@ -15,12 +20,21 @@ internal class TaskRepository(
     data class Creation(val taskId: String, val created: Boolean)
     data class Receipt(val result: CommandResult, val shouldRun: Boolean = false)
 
-    fun observe() = dao.observeTasks()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observe(inHistory: Boolean = false) = flow {
+        while (true) {
+            emit(clock.epochMs() - HISTORY_AGE_MS)
+            delay(HISTORY_REFRESH_MS)
+        }
+    }.flatMapLatest { cutoff -> dao.observeTasks(inHistory, cutoff) }
+
+    fun observeTask(taskId: String) = dao.observeTask(taskId)
 
     suspend fun create(originKey: String, chatId: Int?, plan: TaskPlan): Creation = database.withTransaction {
         require(originKey.isNotBlank() && originKey.length <= 128)
+        require(!dao.wasTaskDeleted(deletedOriginId(originKey))) { "TASK_DELETED" }
         val rules = policy()
-        val descriptors = plan.steps.map { it.descriptor(rules) }
+        val descriptors = plan.descriptors(rules)
         val fingerprint = plan.fingerprint(chatId, rules, descriptors)
         dao.byOrigin(originKey)?.let {
             require(it.planDigest == fingerprint) { "ORIGIN_CONTENT_CONFLICT" }
@@ -43,6 +57,13 @@ internal class TaskRepository(
         require(steps.all { currentRules.accepts(task, it) }) { "PLAN_POLICY_CHANGED" }
         dao.insertTask(task)
         dao.insertSteps(steps)
+        plan.calendarRequest?.let { request ->
+            val sourceChat = requireNotNull(task.chatId) { "CHAT_MISSING" }
+            database.messageDao().insertMessageAndReturnId(Message(
+                chatId = sourceChat, message = request.prompt, isSendbyMe = true,
+                createdAtEpochMs = now, updatedAtEpochMs = now,
+            ))
+        }
         dao.recordEvent(task, now, "task.created", "steps=${steps.size}")
         Creation(task.id, created = true)
     }
@@ -60,6 +81,7 @@ internal class TaskRepository(
         if (task.version != command.expectedVersion) return@withTransaction reject(task, command, CommandCode.STALE_VERSION)
         val step = nextStep(task.id)
         when (command.kind) {
+            CommandKind.DELETE -> delete(task, command)
             CommandKind.APPROVE, CommandKind.REJECT -> decide(task, step, command)
             CommandKind.PAUSE, CommandKind.CANCEL -> stop(task, step, command)
             CommandKind.RESUME -> resume(task, step, command)
@@ -69,6 +91,23 @@ internal class TaskRepository(
             }
         }
     }
+
+    private suspend fun delete(task: AgentTask, command: TaskCommand): Receipt {
+        if (!task.canDelete()) return reject(task, command, CommandCode.NOT_ALLOWED)
+        if (command.deleteChatResult && task.chatId != null && task.finalMessageId != null) {
+            val messages = database.messageDao()
+            val result = messages.getMessageById(task.finalMessageId)
+            if (result != null && result.chatId == task.chatId && !result.isSendbyMe) messages.deleteMessage(result)
+        }
+        dao.detachCommandReceipts(task.id)
+        check(dao.deleteTask(task.id, task.version) == 1)
+        // Reserve the deleted origin so a late retry cannot execute the task again.
+        dao.recordEvent(null, clock.epochMs(), "command.delete", "", command, CommandCode.ACCEPTED,
+            eventId = deletedOriginId(task.originKey))
+        return Receipt(CommandResult(CommandCode.ACCEPTED, -1))
+    }
+
+    private fun deletedOriginId(originKey: String) = hashFields("deleted-task-origin-v1", originKey)
 
     private suspend fun decide(task: AgentTask, step: TaskStep?, command: TaskCommand): Receipt {
         val approval = command.approvalId?.let { dao.approval(it) }
@@ -203,9 +242,14 @@ internal class TaskRepository(
     suspend fun finish(claim: Claim, outcome: StepOutcome): Boolean = database.withTransaction {
         val (task, step, attempt) = owned(claim, AttemptState.DISPATCHED) ?: return@withTransaction false
         val now = clock.epochMs()
+        if (outcome is StepOutcome.NotApplied && outcome.reason == StepError.CALENDAR_PERMISSION_REQUIRED) {
+            release(step, attempt, AttemptState.NOT_APPLIED, outcome.reason.name)
+            pause(task, TaskBlock.CALENDAR_PERMISSION_REQUIRED)
+            return@withTransaction true
+        }
         val result = when (outcome) {
             is StepOutcome.Success -> {
-                require(outcome.text.toByteArray(Charsets.UTF_8).size <= MAX_RESULT_BYTES)
+                require(outcome.text.toByteArray(Charsets.UTF_8).size <= MAX_TASK_RESULT_BYTES)
                 dao.updateStep(step.copy(state = StepState.SUCCEEDED, activeAttemptId = null, outputText = outcome.text))
                 attempt.copy(state = AttemptState.SUCCEEDED, receiptId = outcome.receiptId)
             }
@@ -272,7 +316,9 @@ internal class TaskRepository(
         }
         val steps = dao.steps(task.id)
         val result = steps.mapNotNull { it.outputText }.joinToString("\n\n")
-        val id = database.messageDao().insertMessageAndReturnId(Message(
+        val id = if (steps.singleOrNull()?.descriptor?.capabilityId == TaskCapability.CALENDAR_WEEK.id) {
+            ChatRepository(database).insertAssistantMessageAndAutoTitleAndReturnId(calendarTaskResultMessage(chatId, result, now))
+        } else database.messageDao().insertMessageAndReturnId(Message(
             chatId = chatId, message = "${task.title}：${steps.size} 手順が完了しました。\n\n$result",
             isSendbyMe = false, localSourceSummary = "lami_task_result_v1:${task.id}",
             createdAtEpochMs = now, updatedAtEpochMs = now,
@@ -375,6 +421,7 @@ internal class TaskRepository(
         private const val LOCAL_ACTOR = "local-user-ui"
         private const val APPROVAL_TTL_MS = 60_000L
         private const val MAX_DISPATCHES = 3
-        private const val MAX_RESULT_BYTES = 4096
+        private const val HISTORY_AGE_MS = 7 * 24 * 60 * 60 * 1_000L
+        private const val HISTORY_REFRESH_MS = 60_000L
     }
 }

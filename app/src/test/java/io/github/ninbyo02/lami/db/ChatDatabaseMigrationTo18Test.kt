@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
-class ChatDatabaseMigration16To17Test {
+class ChatDatabaseMigrationTo18Test {
     private lateinit var context: Context
 
     @Before fun setUp() {
@@ -36,7 +36,7 @@ class ChatDatabaseMigration16To17Test {
     }
 
     @Test fun `all v16 columns survive migration and reopen with their original values and types`() = runBlocking {
-        val before = createV16(withRows = true)
+        val before = createLegacy(version = 16, withRows = true)
         withMigratedDatabase { migrated ->
             assertPreserved(before, migrated)
             val chatId = migrated.chatDao().insertChat(Chat(title = "移行後の会話"))
@@ -50,27 +50,62 @@ class ChatDatabaseMigration16To17Test {
     }
 
     @Test fun `empty v16 database upgrades and remains writable`() = runBlocking {
-        val before = createV16(withRows = false)
+        val before = createLegacy(version = 16, withRows = false)
         withMigratedDatabase { migrated ->
             assertPreserved(before, migrated)
             assertTrue(migrated.chatDao().insertChat(Chat(title = "新規")) > 0)
         }
     }
 
-    private fun createV16(withRows: Boolean): Map<String, List<List<Any?>>> {
-        val schemaPath = "io.github.ninbyo02.lami.db.ChatDatabase/16.json"
+    @Test fun `alternate v16 keeps history and manifests and adopts attachment cleanup`() = runBlocking {
+        val before = createLegacy(version = 16, withRows = true, alternateV16 = true)
+        withMigratedDatabase { migrated ->
+            assertPreserved(before, migrated)
+            val db = migrated.openHelper.writableDatabase
+            db.query("SELECT attachmentUriString FROM pending_chat_attachment_deletion").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("content://fixture/orphan", it.getString(0))
+                assertEquals(1, it.count)
+            }
+            val id = migrated.messageDao().insertMessageAndReturnId(Message(
+                chatId = 70, message = "移行後", isSendbyMe = true,
+            ))
+            assertTrue(id > 210)
+            db.execSQL("DELETE FROM user_table WHERE chatId = 70")
+            db.query("SELECT messageID FROM chat_table WHERE chatId = 70").use { assertEquals(0, it.count) }
+        }
+    }
+
+    @Test fun `v17 preserves task rows and message links`() = runBlocking {
+        val before = createLegacy(version = 17, withRows = true)
+        withMigratedDatabase { migrated ->
+            assertPreserved(before, migrated)
+            val task = requireNotNull(migrated.taskDao().task("saved-task"))
+            assertEquals(70, task.chatId)
+            assertEquals(110, task.finalMessageId)
+        }
+    }
+
+    private fun createLegacy(
+        version: Int,
+        withRows: Boolean,
+        alternateV16: Boolean = false,
+    ): Map<String, List<List<Any?>>> {
+        val schemaVersion = if (alternateV16) 15 else version
+        val schemaPath = "io.github.ninbyo02.lami.db.ChatDatabase/$schemaVersion.json"
         val schema = listOf(File("schemas", schemaPath), File("app/schemas", schemaPath)).first { it.isFile }
         val exported = JSONObject(schema.readText()).getJSONObject("database")
         val file = context.getDatabasePath(DATABASE)
         file.parentFile?.mkdirs()
         return SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-            for (entity in exported.getJSONArray("entities").objects()) {
+            val entities = exported.getJSONArray("entities").objects()
+            for (entity in entities) {
                 val table = entity.getString("tableName")
                 db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
                 for (index in entity.optJSONArray("indices")?.objects().orEmpty()) {
                     db.execSQL(index.getString("createSql").replace("\${TABLE_NAME}", table))
                 }
-                if (withRows) {
+                if (withRows && table in setOf("user_table", "chat_table", "pending_chat_attachment_deletion")) {
                     val fields = entity.getJSONArray("fields").objects()
                     seed(db, table, fields, first = true)
                     seed(db, table, fields, first = false)
@@ -79,8 +114,31 @@ class ChatDatabaseMigration16To17Test {
             for (i in 0 until exported.getJSONArray("setupQueries").length()) {
                 db.execSQL(exported.getJSONArray("setupQueries").getString(i))
             }
-            db.version = 16
-            originalQueries.associateWith { sql -> db.rawQuery(sql, null).use { it.values() } }
+            if (alternateV16) {
+                db.execSQL("ALTER TABLE chat_table ADD COLUMN codexHtmlManifest TEXT")
+                db.execSQL("UPDATE room_master_table SET identity_hash = '83446e05f078aebb16f2836cc799178e' WHERE id = 42")
+                db.execSQL("UPDATE chat_table SET codexHtmlManifest = '{\"revision\":\"saved\"}' WHERE messageID = 110")
+                db.execSQL("""
+                    INSERT INTO chat_table(messageID, chatId, message, isSendbyMe, createdAtEpochMs, attachmentUriString)
+                    VALUES(210, 99, 'orphan', 1, 1, 'content://fixture/orphan')
+                """.trimIndent())
+            }
+            if (version == 17) db.execSQL("""
+                INSERT INTO agent_task(id, originKey, planDigest, chatId, title, profileId, policyRevision, planRevision,
+                    state, control, version, runVersion, finalMessageId, createdAtEpochMs, updatedAtEpochMs)
+                VALUES('saved-task', 'origin', 'plan', 70, '診断', 'local', 1, 1, 'COMPLETED', 'RUN', 2, 1, 110, 5, 6)
+            """.trimIndent())
+            db.version = version
+            val messageColumns = entities.single { it.getString("tableName") == "chat_table" }
+                .getJSONArray("fields").objects().map { it.getString("columnName") } +
+                listOfNotNull("codexHtmlManifest".takeIf { alternateV16 })
+            val queries = buildList {
+                add("SELECT * FROM user_table WHERE chatId <= 80 ORDER BY chatId")
+                add("SELECT ${messageColumns.joinToString()} FROM chat_table WHERE messageID <= 120 ORDER BY messageID")
+                if (!alternateV16) add("SELECT * FROM pending_chat_attachment_deletion ORDER BY id")
+                if (version == 17) add("SELECT * FROM agent_task ORDER BY id")
+            }
+            queries.associateWith { sql -> db.rawQuery(sql, null).use { it.values() } }
         }
     }
 
@@ -111,7 +169,7 @@ class ChatDatabaseMigration16To17Test {
 
     private fun assertPreserved(before: Map<String, List<List<Any?>>>, database: ChatDatabase) {
         val db = database.openHelper.writableDatabase
-        assertEquals(17, db.version)
+        assertEquals(18, db.version)
         before.forEach { (sql, expected) -> assertEquals(sql, expected, db.query(sql).use { it.values() }) }
         db.query("SELECT name FROM sqlite_master WHERE name IN ('agent_task','task_step','task_attempt','task_approval','task_event')")
             .use { assertEquals(5, it.count) }
@@ -119,7 +177,7 @@ class ChatDatabaseMigration16To17Test {
 
     private inline fun withMigratedDatabase(assertions: (ChatDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ChatDatabase::class.java, DATABASE)
-            .addMigrations(MIGRATION_16_17).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18).allowMainThreadQueries().build()
         try {
             assertions(database)
         } finally {
@@ -144,16 +202,6 @@ class ChatDatabaseMigration16To17Test {
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
     private companion object {
-        const val DATABASE = "chat-migration-16-17"
-        val originalQueries = listOf(
-            "SELECT * FROM user_table WHERE chatId <= 80 ORDER BY chatId",
-            "SELECT * FROM chat_table WHERE messageID <= 120 ORDER BY messageID",
-            "SELECT * FROM pending_chat_attachment_deletion ORDER BY id",
-            """
-            SELECT name, sql FROM sqlite_master
-            WHERE name IN ('user_table', 'chat_table', 'pending_chat_attachment_deletion')
-            ORDER BY name
-            """.trimIndent(),
-        )
+        const val DATABASE = "chat-migration-to-18"
     }
 }

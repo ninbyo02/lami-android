@@ -25,6 +25,10 @@ plugins {
     id("kotlin-parcelize")
 }
 
+if (providers.gradleProperty("lami.emulatorChatSmoke").orNull == "true") {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("emulator-chat-smoke/app"))
+}
+
 abstract class StageBundledAgentSkills : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)

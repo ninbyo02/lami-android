@@ -2,40 +2,62 @@
 
 [English README](README.md)
 
-LAMI（ラミィ）は、Edge AI、LiteRT、オンデバイス推論、Qualcomm NPU アクセラレーション、表情豊かなスプライトキャラクター、将来的な共有可能AIパーソナリティを重視する Android-first なローカルAIアシスタントプラットフォームです。
+LAMI（ラミィ）は、Android端末内のモデルや自分で運用する推論サーバーと会話できるAIアシスタントです。ラミィのスプライトが聞き取り・考え中・発話の状態を表情で伝えます。テキストや添付に加え、対応端末ではライブ会話も使えます。
 
-## 概要
+**開発中 · Android 14以降**
 
-LAMI は、Android端末上でローカルAIアシスタント体験を作るためのAndroidアプリプロジェクトです。AndroidネイティブのチャットUI、オンデバイス推論、Qualcomm NPU アクセラレーション、キャラクターUI、音声インタラクション、開発者向け診断、将来的な共有可能AIパーソナリティ形式を主な対象にしています。
+[はじめ方](#はじめ方) · [機能](#機能) · [開発](#開発)
 
-Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへのリモート接続と、LiteRT-LM・GenieXによる端末内推論を扱います。Qualcomm NPUを含むアクセラレーター経路は、対応ビルド・モデル・端末の条件を満たした場合に利用する実験機能です。
+## スクリーンショット
 
-パッケージ名:
+| [ラミィとのチャット](assets/screenshots/emulator-chat.png) | [モデルの選択](assets/screenshots/emulator-inference-target.png) | [スプライトエディター](assets/screenshots/emulator-sprite-editor.png) |
+| :---: | :---: | :---: |
+| <img src="assets/screenshots/emulator-chat.png" alt="ラミィと出発前の準備についてやり取りしているチャット" width="236"> | <img src="assets/screenshots/emulator-inference-target.png" alt="サーバーとローカルの推論先やモデルを選べるLami コントロール" width="236"> | <img src="assets/screenshots/emulator-sprite-editor.png" alt="ラミィの9つの表情が並ぶスプライトエディター" width="236"> |
 
-```text
-io.github.ninbyo02.lami
+Android 15エミュレーターでStandard Debugを撮影しました。チャットにはテスト用サーバーのサンプル応答を使っています。 [撮影情報](assets/screenshots/README.md)
+
+## はじめ方
+
+### ビルドとインストール
+
+Android 14以降の端末またはエミュレーター、JDK 21、[開発欄に記載したAndroidビルドツール](#開発)を用意します。`adb` にAndroid端末を1台接続した状態で実行します。
+
+```bash
+git clone https://github.com/ninbyo02/lami-android.git
+cd lami-android
+./gradlew -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug
+adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 ```
 
-## Project Scope
+### 最初のメッセージを送る
 
-LAMIはOllama用UIだけを目的にしたアプリではありません。Android-nativeなローカルAIプラットフォーム方向のプロジェクトとして、Edge AIワークフロー、ローカル推論ランタイム、キャラクター指向のインタラクション、モバイル向け診断を実験・整理していきます。
+#### 推論サーバーに接続する
+
+1. PCで推論サービスを起動し、モデルを用意します。**設定**の下部にある **サーバー設定 → PCを追加** でPCのLANアドレスを入力します。同じPC上のエミュレーターからは `10.0.2.2` を使います。
+2. プリセットを選ぶか、PCの登録後に **サービスを追加 → OpenAI互換** を選びます。サービスの詳細で必要なポート・APIパス・接続キーを入力し、**接続を確認**して保存します。一覧から接続先を選びます。
+3. チャット上部のモデル名から **Lami コントロール** を開き、推論先の **サーバー** とモデルを選んで短い文章を送ります。
+
+#### 端末内でモデルを動かす
+
+**設定 → ローカルモデル**から、対応するLiteRT-LMモデルまたはGenieX用GGUFを取り込みます。チャットで **Lami コントロール** を開いて **ローカル** を選び、短い文章を送ります。使える推論経路はビルド・モデル・端末に依存します。 [モデルのダウンロードとセットアップ](docs/model-setup.md)
 
 ## 機能
 
-**2026-12-08確認**。対象は[PR #2773](https://github.com/ninbyo02/lami-android/pull/2773)のマージコミットと一致するmain `6e9fcb7`です。**実装済み**は利用導線と処理がソースに存在することを表し、すべての端末・モデル・サーバーでの動作保証ではありません。**実験段階**は実装があり、追加のランタイムや検証条件があるものです。**未実装 / 計画**は一連の機能がまだ揃っていないものです。
+開発版の機能を紹介します。実験段階の機能には、追加のランタイムや端末の条件があります。`main` で確認した構成は[検証状況](#検証状況)を参照してください。
 
 ### 実装済み / 利用可能
 
 | 分野 | 実装されている範囲 |
 |---|---|
 | チャットと履歴 | Jetpack Composeのチャット、ストリーミング表示、Markdown・コードブロック、添付、Roomによる会話保存、チャットタイトル検索。 |
-| リモートモデル | Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続とモデル選択。メディア・ツール対応は選択したサーバー／モデルと機能確認結果に依存。 |
+| ライブ会話 | ラミィを見ながら音声で会話。カメラの切り替えと操作ロック。チャット用モデルと対応する音声認識が必要。 |
+| リモートモデル | 推論サーバーを登録し、チャットでモデルを選択。メディア・ツール対応はサーバー／モデルと機能確認結果に依存。 [対応サーバー](#リモートバックエンド) |
 | ローカルモデルの操作 | モデルの取り込み・選択、バックエンド選択、ライフサイクル管理、推論統計、診断。推論ランタイム自体は下記の実験段階。 |
 | エージェントのツールとスキル | 回数に上限のあるツール実行、Web検索、端末時刻・天気ツール、対象を限定した家電操作。同梱の `web-search`・`google-calendar`・`device-motion` スキルをアプリから読み込み。 |
 | カレンダー | 日本語の文章／端末内日本語OCRから、確認後に日時指定の単発予定を登録。端末に同期されているカレンダーの予定を照会。 |
 | 水平器 | 加速度センサーによる傾き・揺れの測定、継続測定、音声案内、中心保持中の無音化。 |
 | HTML | 完成したHTMLを「ダウンロード → LAMI」へ保存し、インストール済みブラウザで実行。センサーAPI向けのローカル実行経路も実装。 |
-| PCのCodex | 選択中のStrata・Lemonade・Ollamaとモデルを使う、認証付きのCodex CLIブリッジ。PC側の別途設定が必要。 |
+| PCのCodex | 選択中の対応サービスとモデルを使う、認証付きのCodex CLIブリッジ。 [PC側の設定と対応サービス](tools/codex_bridge/README.md) |
 | 音声入出力 | 対応端末のAndroid端末内日本語音声認識、Android TTS、音声選択、返答の再生制御。 |
 | スプライト | 状態別アニメーション、設定の永続化、設定 → デバッグツール内のPNGスプライトエディタ。 |
 | モデル動作確認 | 画像・動画の映像・動画の音声トラック・関数呼び出しの結果を永続化。各項目の最新50件を保持。 |
@@ -49,13 +71,16 @@ LAMIはOllama用UIだけを目的にしたアプリではありません。Andro
 - 独立したReazonSpeech／Sherpa ASRの基盤。現在のチャットのマイク導線はAndroidの端末内認識を使い、この基盤を標準の認識器とはしていません。
 - モデルとツールの互換性、対応端末の拡大。機能確認の成功は、その確認時の構成に対する証拠です。
 
-### 未実装 / 計画
+### 計画中
 
 - 汎用的なTask／Step／承認を永続化する実行エンジンと長期記憶マネージャー。会話履歴と個別用途のキャッシュは実装済みです。
 - ADK Kotlinランタイムの統合。
 - 任意の外部スキルパッケージの取り込みと実行。
 - QRによるスプライト／パーソナリティ共有と、キャラクター画像・アニメーション・設定・スキルをまとめた共有形式。
 - コントリビューションとリリース手順の追加整備。
+
+<details>
+<summary>機能ごとの操作・連携手順</summary>
 
 ### ライブ会話の操作ロック
 
@@ -99,13 +124,15 @@ SM8750でNPUを試す場合は、lami-ozaki2の検証済み `sm8750_htp_context.
 
 用途を限定したツールの処理と、回数に上限のある家電操作エージェントを実装しています。実行可能な操作は、設定したサービス・権限・モデルの対応・各処理の確認ルールに依存します。同梱スキル文書の読み込みは、任意のスクリプトや外部スキルを実行する仕組みではありません。
 
-**CodexでPC作業**をオンにすると、PCブリッジが選択中のStrata・Lemonade・Ollamaとモデルを専用のCodex app-serverプロセスへ渡します。オフにすると通常の推論接続へ戻ります。PCにインストールしたCodex CLIでファイル編集・コマンド実行を行う機能で、PC接続先・接続キーと、Responses APIおよびツール呼び出しに対応したサービスが必要です。[PC側の設定と制約](tools/codex_bridge/README.md)を参照してください。
+**CodexでPC作業**をオンにすると、PCブリッジが選択中の対応サービスとモデルを専用のCodex app-serverプロセスへ渡します。オフにすると通常の推論接続へ戻ります。PCでのファイル編集・コマンド実行には、Codex CLI、PC接続先・接続キー、Responses APIとツール呼び出しに対応したサービスが必要です。 [PC側の設定と制約](tools/codex_bridge/README.md)
 
 ### スプライト編集とアニメーション設定
 
 **設定 → デバッグツール**から**Sprite Editor**と**Sprite Settings**を開けます。エディタではPNG取り込み、選択領域の編集、コピー／貼り付け、Undo／Redo、パレット・色の調整、背景除去、リサイズ、ローカル保存、PNG書き出し、現在のスプライトへの適用ができます。端末内のSaveとPNGのExportは別の操作です。
 
 Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメーションを調整し、プレビュー・保存・設定JSONのコピーができます。これらのツールは実装済みで、QR共有とパーソナリティ一式の共有形式は計画段階です。
+
+</details>
 
 ## モデルのダウンロードとセットアップ
 
@@ -124,34 +151,6 @@ LAMIで選んだローカルモデルで、Linux PC上のCodexにファイル編
 1. PC で Codex ブリッジと推論サーバーを起動し、SSH ゲートウェイを `serve --pair` で起動します。 [PC 側の導入コマンド](tools/codex_bridge/README.md#同じ-lan-の-pc-を-ssh-で登録する)
 2. LAMI の **「設定 → サーバー設定 → QRでPCを追加」** を開き、PC に表示された QR をカメラで読み取ります。使うサービスを選び、**「接続を確認して登録」** を押します。
 3. 通常チャットと **「CodexでPC作業」** で応答を確認します。画面消灯からの復帰後と Wi-Fi 切り替え後にも、同じサービスに接続できるかを確認します。 [Android 実機での確認手順](tools/codex_bridge/README.md#android-実機で再接続を確認する)
-
-## Current Focus
-
-- LiteRTローカル推論実験
-- Android Edge AIワークフロー
-- スプライト状態システムとキャラクターフィードバック
-- チャット、ローカル推論、TTS向けのストリーミングUX
-- ローカル推論診断とランタイム可視化
-- NPU／GPU／GenieXの実装・検証証拠と配布条件の整合
-
-## Why LAMI?
-
-LAMIは次の方向性を重視しています。
-
-- **Local-first:** 可能な範囲で、端末上またはユーザーが管理できる推論経路を優先します。
-- **Android-first:** Androidを主な実行環境として扱い、単なるデスクトップ向けサービスの薄いクライアントにはしません。
-- **Character-oriented UI:** 表情豊かなスプライトキャラクターとアシスタントの個性をプロダクトの方向性として維持します。
-- **Experimental Edge AI direction:** LiteRT、MediaPipe系ローカルLLM API、tokenizerメトリクス、モバイルアクセラレータ経路を検証します。
-- **Privacy-conscious direction:** ローカル推論と診断を重視し、不要なデータ移動を減らす設計を目指します。
-- **Future AI personality sharing:** スプライトやパーソナリティの概念を、将来的に端末間で共有できる形へ発展させます。
-
-## Design Philosophy
-
-LAMIは、単一の大きなAI機能よりも、小さく理解しやすい要素を積み上げる方針を取ります。Android-nativeなUX、local-firstなワークフロー、キャラクター指向の対話、Edge AI実験をアーキテクチャ上で見える形に保つことを重視します。オフライン対応の方向性、privacy-consciousな挙動、小さく表情豊かなスプライト、共有可能なAIパーソナリティは設計指針であり、すべてのワークフローが完成済みという意味ではありません。
-
-## Why Sprite Characters?
-
-スプライトキャラクターは、Android上でアシスタントの状態を軽量に伝えるための仕組みです。待機中、思考中、発話中、エラー、将来的なパーソナリティ状態などを、重いアバター基盤なしに表現できます。目標は、モバイルUIとして実用的で、将来的にスプライト / パーソナリティ共有形式へ発展できる、感情的に読み取りやすい対話モデルです。
 
 ## Edge AI / Local Inference
 
@@ -189,7 +188,7 @@ main `6e9fcb7`に対する12月6日の[Android CI](https://github.com/ninbyo02/l
 | GPU | 実験段階 | 明示選択とAutomaticの経路があります。ソースの接続だけで出力品質・安定性を保証せず、モデル／端末ごとに確認。 |
 | Qualcomm NPU | 実験段階・ビルド条件あり | ConversationストリーミングとStandardソースへの接続は実装済み。通常のStandard Release配布物はNPU有効版ではありません。 |
 | GenieX | 実験段階のGGUFランタイム | モデル選択とCPU／GPU／NPUの経路選択があり、バックエンド・端末・モデルの条件に依存。 |
-| Ollama / Strata / Lemonade / LM Studio / OpenAI-compatible | リモート連携は実装済み | サーバーの設定が必要。メディア／ツール対応はモデル・Providerごとに確認。 |
+| リモートサーバー | 接続機能は実装済み | サーバーの設定が必要。メディア／ツール対応はモデル・接続先ごとに確認。 [対応サーバー](#リモートバックエンド) |
 
 ## アーキテクチャ概要
 
@@ -206,7 +205,7 @@ main `6e9fcb7`に対する12月6日の[Android CI](https://github.com/ninbyo02/l
 
 ### リモートバックエンド
 
-Ollama・Strata・Lemonade・LM Studio・OpenAI互換サーバーへの接続を実装しています。モデル・メディア・ツール対応はProviderに依存します。任意のPC Codexブリッジは、選択した対応サービス／モデルを使い、専用のPC接続先と認証が必要です。
+サーバー設定にはOllama・Lemonade・Strata・YASAKANI・LM Studio・vLLM・LAMI（Termux）のプリセットと、OpenAI互換のカスタム設定があります。モデル・メディア・ツール対応は接続先に依存します。PC Codexブリッジは選択した対応サービスを使い、専用のPC接続先と認証が必要です。
 
 **設定 → サーバー設定**の一覧で、登録済みサービスの「モデル解放」からロード済みのモデルを選んで解放できます。YASAKANIは登録済みのCodexブリッジを使い、Codexが作業中の場合は完了後に解放します。vLLMはサーバーがスリープAPIを提供している場合に、同じ画面からスリープと復帰を操作できます。LAMI（Termux）は解放API対応版のLAMI Gatewayが必要です。OpenAI互換はllama.cppのルーターモードのモデル管理APIに対応しています。
 
@@ -246,55 +245,6 @@ GenieXには、本体アプリのサービスを使うGGUFモデル・ストリ�
 
 Androidローカル推論、LiteRT / MediaPipe挙動、アクセラレータ診断に関するdevice reportを歓迎します。
 
-## スクリーンショット
-
-以下はリポジトリにあるLAMI Androidのスクリーンショットです。機能の例として掲載しており、最新mainのすべての画面状態と一致することを確認したものではありません。
-
-### チャット + スプライトUI
-
-<img src="assets/screenshots/hero-chat.jpg" alt="チャットとスプライトUI" width="360">
-
-### スプライト状態システム
-
-<img src="assets/screenshots/sprite-state.jpg" alt="スプライト状態設定" width="360">
-
-### スプライトエディタ
-
-<img src="assets/screenshots/sprite-editor.jpg" alt="スプライトエディタ" width="360">
-
-### Streaming / TTS状態
-
-<img src="assets/screenshots/streaming-tts.jpg" alt="StreamingとTTS状態" width="360">
-
-### ローカル推論統計
-
-<img src="assets/screenshots/local-inference-stats.jpg" alt="ローカル推論統計" width="360">
-
-### LiteRT Experimental Flow
-
-<img src="assets/screenshots/litert-experimental.jpg" alt="LiteRT experimental local inference flow" width="360">
-
-バックエンド選択、ローカルランタイム詳細、device compatibility checkなどを示す開発者向け診断スクリーンショットは、今後追加歓迎です。ただし、現在のSM8750 development-preview validationを超えた広範なNPU対応が完成済みであるような見せ方は避けます。
-
-## Project Direction
-
-- Android-native AI experience
-- Local-first AI workflows
-- Character + AI integration
-- Edge AI and local inference experiments
-- Shareable personality direction
-- Developer diagnostics for mobile AI runtimes
-
-## 今後の方向性
-
-- ローカル推論・メディア入力・モデルとツールの互換性を安定化する
-- NPU Conversation／Automatic経路を意図する配布ビルドで検証する
-- NPU／GPUの対応端末とストリーミング・ライフサイクル検証を広げる
-- ニューラル音声の品質・遅延と、独立したローカルASR統合を改善する
-- 会話履歴を超える永続タスク実行と長期記憶を実装する
-- スプライト編集とキャラクター表現を拡張する
-- パーソナリティ共有形式とQR共有を定義する
-
 ## ロードマップ
 
 - [ ] 配布対象ビルドに合わせてスクリーンショットを確認する
@@ -304,8 +254,10 @@ Androidローカル推論、LiteRT / MediaPipe挙動、アクセラレータ診�
 - [ ] NPU／GPUの対応端末検証を広げる
 - [ ] ローカル推論・メディア・ツール互換性を安定化する
 - [x] Android端末内日本語音声入力を接続する
+- [ ] ニューラル音声の品質と遅延を改善する
 - [ ] 独立したローカルASRランタイムの統合と検証を完了する
 - [x] デバッグツールでPNGスプライト編集・書き出しと状態別アニメーション設定を提供する
+- [ ] スプライト編集とキャラクター表現を拡張する
 - [x] カレンダー登録・照会、水平器、HTML保存・ブラウザ実行を提供する
 - [x] 選択中のリモートサービス／モデルを使う任意のPC Codexブリッジを接続する
 - [ ] 汎用的な永続タスクエンジンと長期記憶マネージャーを実装する
@@ -337,6 +289,8 @@ QAIRT JNIをローカルに配置していないクリーンな取得状態か�
 ```
 
 この指定はローカルJNI入力の欠落を許可するもので、常にNPUを無効にするスイッチではありません。QAIRT JNI未配置の場合は、ホストCIと同じNPUなしのスモーク検証用構成です。
+
+`./scripts/emulator.sh chat-smoke` で、固定応答の送信・生成中の停止・再送・アプリ再起動後の履歴確認をエミュレーターで実行できます。 [AVDの指定方法](docs/emulator_development_workflow_ja.md#現行のstandarddebugで会話を検証する)
 
 同じクリーンな取得状態からStandardのユニットテストを実行します。
 
@@ -381,10 +335,6 @@ Issues、Discussions、feature requests、device reportsを歓迎します。
 - Edge AI実験メモ
 - バグ報告とパフォーマンス診断
 - スプライトやUXのアイデア
-
-## Project Maturity
-
-LAMIは現在、活発に変化しているExperimentalなプロジェクトです。Android Edge AIのツールや端末ごとの挙動が明確になるにつれて、アーキテクチャ、ローカル推論ワークフロー、診断、キャラクターシステムは変わる可能性があります。
 
 ## Attribution
 

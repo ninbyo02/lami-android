@@ -65,7 +65,6 @@ internal class SherpaOfflineAsrEngine : AsrEngine {
     )
 
     override fun close() {
-        if (closed) return
         closed = true
         recognizer?.release()
         recognizer = null
@@ -178,10 +177,10 @@ private class SherpaOfflineAsrSession(
 
     override fun close() {
         if (closed) return
-        closed = true
         terminal = true
         sampleCount = 0
         releasePcm(pcm)
+        closed = true
     }
 
     private fun zeroizePcm() {

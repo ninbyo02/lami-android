@@ -45,10 +45,16 @@ interface TaskDao {
 
     @Query("SELECT * FROM agent_task WHERE id = :id") suspend fun task(id: String): AgentTask?
     @Query("SELECT * FROM agent_task WHERE originKey = :key") suspend fun byOrigin(key: String): AgentTask?
+    @Query("DELETE FROM agent_task WHERE id = :id AND version = :expectedVersion")
+    suspend fun deleteTask(id: String, expectedVersion: Long): Int
+
     @Query("SELECT * FROM task_step WHERE id = :id") suspend fun step(id: String): TaskStep?
     @Query("SELECT * FROM task_step WHERE taskId = :taskId ORDER BY ordinal") suspend fun steps(taskId: String): List<TaskStep>
     @Query("SELECT * FROM task_attempt WHERE id = :id") suspend fun attempt(id: String): TaskAttempt?
-    @Query("SELECT COUNT(*) FROM task_attempt WHERE stepId = :stepId AND dispatchedAtEpochMs IS NOT NULL")
+    @Query("""
+        SELECT COUNT(*) FROM task_attempt WHERE stepId = :stepId AND dispatchedAtEpochMs IS NOT NULL
+          AND (resultCode IS NULL OR resultCode != 'CALENDAR_PERMISSION_REQUIRED')
+    """)
     suspend fun dispatchCount(stepId: String): Int
 
     @Query("SELECT * FROM task_approval WHERE id = :id") suspend fun approval(id: String): TaskApproval?
@@ -65,6 +71,15 @@ interface TaskDao {
     suspend fun staleApprovalsFromOtherSessions(session: String)
 
     @Query("SELECT * FROM task_event WHERE commandId = :id") suspend fun commandEvent(id: String): TaskEvent?
+    @Query("SELECT EXISTS(SELECT 1 FROM task_event WHERE id = :id AND kind = 'command.delete')")
+    suspend fun wasTaskDeleted(id: String): Boolean
+
+    @Query("""
+        UPDATE task_event SET taskId = NULL, sequence = NULL, kind = 'command.receipt', summary = ''
+        WHERE taskId = :taskId AND commandId IS NOT NULL
+    """)
+    suspend fun detachCommandReceipts(taskId: String)
+
     @Query("SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_event WHERE taskId = :taskId")
     suspend fun nextSequence(taskId: String): Long
 
@@ -81,8 +96,20 @@ interface TaskDao {
     suspend fun tasksWithDeletedChat(): List<AgentTask>
 
     @Transaction
-    @Query("SELECT * FROM agent_task ORDER BY updatedAtEpochMs DESC, id")
-    fun observeTasks(): Flow<List<TaskSnapshot>>
+    @Query("""
+        SELECT * FROM agent_task
+        WHERE CASE WHEN state = 'COMPLETED' AND (chatId IS NULL OR finalMessageId IS NOT NULL)
+            AND (SELECT MAX(a.finishedAtEpochMs) FROM task_step AS s
+                JOIN task_attempt AS a ON a.stepId = s.id
+                WHERE s.taskId = agent_task.id AND a.state = 'SUCCEEDED') <= :cutoffEpochMs
+            THEN 1 ELSE 0 END = :inHistory
+        ORDER BY updatedAtEpochMs DESC, id
+    """)
+    fun observeTasks(inHistory: Boolean, cutoffEpochMs: Long): Flow<List<TaskSnapshot>>
+
+    @Transaction
+    @Query("SELECT * FROM agent_task WHERE id = :taskId")
+    fun observeTask(taskId: String): Flow<TaskSnapshot?>
 
     @Query("""
         UPDATE task_step SET state = 'RUNNING', activeAttemptId = :attemptId, fence = fence + 1, retryable = 0
@@ -125,9 +152,10 @@ internal suspend fun TaskDao.recordEvent(
     summary: String,
     command: TaskCommand? = null,
     code: CommandCode? = null,
+    eventId: String = newTaskId(),
 ) = insertEvent(
     TaskEvent(
-        id = newTaskId(),
+        id = eventId,
         taskId = task?.id,
         sequence = task?.let { nextSequence(it.id) },
         kind = kind,

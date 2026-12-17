@@ -13,7 +13,7 @@ internal fun countdownStatus(
     check(timers != null || lighting != null)
     if (target == CountdownTarget.TIMERS) checkNotNull(timers)
     if (target == CountdownTarget.LIGHTING) checkNotNull(lighting)
-    val timerStatus = timers?.takeIf { target != CountdownTarget.LIGHTING }?.status()
+    val timerStatus = timers?.takeIf { target != CountdownTarget.LIGHTING }?.status(includeReminders = target == CountdownTarget.ALL)
     check(timerStatus?.success != false)
     val lightingRecords = lighting?.takeIf { target != CountdownTarget.TIMERS }?.records().orEmpty()
         .filter { lightingOperation == null || it.operation == lightingOperation }

@@ -98,3 +98,6 @@ __pycache__/
 *.hprof
 .codex-attachments/
 *.so.bak*
+
+# README screenshots are checked-in documentation assets.
+!/assets/screenshots/*.png

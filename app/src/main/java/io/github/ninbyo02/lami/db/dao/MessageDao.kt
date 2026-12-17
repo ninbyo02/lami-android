@@ -25,7 +25,7 @@ private const val MESSAGE_COLUMNS = """
 """
 private const val MESSAGE_BODY_BYTES = "length(CAST(message AS BLOB))"
 private const val BOUNDED_MESSAGE_COLUMNS = """
-    $MESSAGE_COLUMNS,
+    $MESSAGE_COLUMNS, codexHtmlManifest,
     CASE WHEN $MESSAGE_BODY_BYTES <= $CHAT_HISTORY_BODY_CHUNK_BYTES THEN message ELSE '' END AS message,
     $MESSAGE_BODY_BYTES AS bodyBytes
 """
@@ -55,7 +55,7 @@ interface MessageDao {
 
     @Query(
         """
-        SELECT $MESSAGE_COLUMNS,
+        SELECT $MESSAGE_COLUMNS, codexHtmlManifest,
             CASE WHEN isSendbyMe = 1 THEN message ELSE substr(message, 1, $CHAT_HISTORY_PREVIEW_LENGTH + 1) END AS message
         FROM chat_table WHERE chatId = :chatId ORDER BY messageID ASC
         """
@@ -87,7 +87,7 @@ interface MessageDao {
 
     @Query(
         """
-        SELECT $MESSAGE_COLUMNS,
+        SELECT $MESSAGE_COLUMNS, NULL AS codexHtmlManifest,
             CASE WHEN $MESSAGE_BODY_BYTES <= min(:maxBodyBytes, $CHAT_HISTORY_BODY_CHUNK_BYTES)
                 THEN message ELSE '' END AS message,
             $MESSAGE_BODY_BYTES AS bodyBytes
