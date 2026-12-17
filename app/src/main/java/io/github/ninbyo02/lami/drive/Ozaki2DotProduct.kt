@@ -36,6 +36,12 @@ internal object Ozaki2DotProduct {
         val b = List(a.size * width) { index ->
             columns[index % width][index / width].movePointRight(rightScale).toBigIntegerExact()
         }
+        // Optional debug CPU provider only. Explicit HTP requests retain their own path.
+        if (backend == null) {
+            Ozaki2RustNative.multiply(a, b, width)?.let { exact ->
+                return exact.map { BigDecimal(it, leftScale + rightScale) }
+            }
+        }
         val bound = a.maxOf(BigInteger::abs) * b.maxOf(BigInteger::abs) * a.size.toBigInteger()
         val twiceBound = bound.shiftLeft(1)
 

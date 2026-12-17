@@ -567,6 +567,21 @@ androidComponents {
             BuildConfigField("boolean", gpuPrewarmDiagnosticVariant.toString(), "Isolated debug-only GPU idle-prewarm diagnostic"),
         )
 
+        // Explicit local ARM64 artifact only; never bundled in release/default builds.
+        val ozakiRustDir = providers.gradleProperty("lami.ozaki2RustArtifactDir").orNull
+        val ozakiRustEnabled = flavor == "standard" && variant.buildType == "debug" && ozakiRustDir != null
+        variant.buildConfigFields?.put("OZAKI2_RUST_GRID", BuildConfigField("Boolean", ozakiRustEnabled.toString(), "Opt-in exact signed Rust grid"))
+        if (ozakiRustEnabled) {
+            val artifact = rootProject.file(requireNotNull(ozakiRustDir)).resolve("jniLibs")
+            val library = artifact.resolve("arm64-v8a/liblami_ozaki2_rust_jni.so")
+            require(library.isFile && artifact.walkTopDown().filter { it.isFile }.toList() == listOf(library)) {
+                "Build the isolated Ozaki2 ARM64 Rust JNI artifact first (no other files allowed)"
+            }
+            variant.sources.jniLibs?.addStaticSourceDirectory(artifact.absolutePath)
+        } else {
+            variant.packaging.jniLibs.excludes.add("**/liblami_ozaki2_rust_jni.so")
+        }
+
         val tokenizerComparison = flavor == "standard" && variant.buildType == "debug" && tokenizerOnlyDiagnostic.get()
         // Keep these packaging switches out of Kotlin's inlined constant ABI so
         // the enabled/disabled/re-enabled verification can reuse compiled code.
