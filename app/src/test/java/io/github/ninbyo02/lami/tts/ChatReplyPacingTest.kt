@@ -54,7 +54,9 @@ class ChatReplyPacingTest {
         assertEquals(90 * 24, ChatReplyPacing.additionalSilenceFrames(0, 160 * 24, true, false, true))
         assertEquals(190 * 24, ChatReplyPacing.additionalSilenceFrames(0, 160 * 24, true, true, true))
         assertEquals(490 * 24, ChatReplyPacing.additionalSilenceFrames(2, 160 * 24, true, false, true))
-        assertEquals(listOf("金額は1,000円です。"), LamiSupertonicJapaneseText.split("金額は1,000円です。"))
+        val amount = "金額は1,000円です。"
+        assertEquals(listOf(amount), ChatReplyPacing.splitCommaPauses(amount))
+        assertEquals(listOf("金額はせんえんです。"), LamiSupertonicJapaneseText.split(amount))
     }
 
     @Test fun aTinyCpuOpeningLeavesTimeToPrepareTheFollowingClause() {
