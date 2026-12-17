@@ -30,6 +30,7 @@ from html_revisions import HtmlRevisionError, HtmlRevisions, conversation_key
 from verify_html import verify_html
 from yasakani_checkpoint import Checkpoint
 from yasakani_work import WorkState, UnloadPending, RECOVERY_INSTRUCTION
+from siwc_development import CAPABILITIES_PATH, RouteUnavailable, capabilities, require_registered_route
 
 MAX_BODY = 8 * 1024 * 1024
 HTML_ARTIFACT_PATH = re.compile(r"/v1/html-artifacts/([0-9a-f]{32})(?:/(latest|[1-9][0-9]{0,15}|restore))?")
@@ -551,6 +552,8 @@ class Handler(BaseHTTPRequestHandler):
             sources = bridge.config.get("sources", {})
             self.json_response(200, {"status": "ok", "backend": "installed-codex", "sources": list(sources),
                 "client_base_urls": {name: source.get("client_base_urls", []) for name, source in sources.items()}})
+        elif self.path == CAPABILITIES_PATH:
+            self.json_response(200, capabilities())
         elif self.path == "/v1/models":
             self.json_response(200, {"object": "list", "data": [], "execution_service": "codex"})
         elif (match := HTML_ARTIFACT_PATH.fullmatch(self.path)) and match[2] != "restore":
@@ -588,6 +591,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise BridgeError("依頼の形式が不正です。")
+            require_registered_route(payload)
             if release:
                 return self.json_response(200, self.server.bridge.model_release(payload))
             if restore:
@@ -596,6 +600,10 @@ class Handler(BaseHTTPRequestHandler):
             resolve_source(self.server.bridge.config, payload)
             if payload.get("tools"):
                 raise BridgeError("CodexモードではPC側のツールを使用します。")
+        except RouteUnavailable as error:
+            self.json_response(400 if error.code == "invalid_billing_route" else 403,
+                               {"error": {"code": error.code, "message": str(error)}})
+            return
         except (ValueError, BridgeError, OSError) as error:
             self.json_response(400, {"error": {"message": str(error)}})
             return
@@ -704,3 +712,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
