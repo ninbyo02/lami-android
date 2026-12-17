@@ -41,5 +41,5 @@ jobs:
       - name: Compile and run offline OAuth and Responses tests
         working-directory: tools/codex_bridge
         run: |
-          python -m py_compile siwc_auth.py siwc_cli.py siwc_development.py siwc_appserver_preview.py siwc_isolation_probe.py
-          python -m unittest -v test_siwc test_siwc_development
+          python -m py_compile siwc_auth.py siwc_cli.py siwc_development.py siwc_appserver_preview.py siwc_isolation_probe.py siwc_identity_boundary.py siwc_tool_boundary.py
+          python -m unittest -v test_siwc test_siwc_development test_siwc_tool_boundary

@@ -7,51 +7,20 @@
 
 - 公式 OSS Sign in with ChatGPT（SIWC）の動的クライアント登録と PC 上での OAuth 同意。戻り先は 127.0.0.1 の一時 listener、state / nonce / PKCE S256 を使用する。
 - issuer、JWKS による RS256 署名、audience、expiry、nonce、本人の subject を確認。複数 account/client を区別し、同じ email でも混同しない。
-- PC の `~/.config/lami-siwc/` の owner-only directory / file（0700 / 0600）へ保存。host ID を再利用し、credential rotation は flock + atomic replace で直列化する。既存 Codex credentials を読まない。署名検証に PyJWT と cryptography を使用。
+- P2Bでは専用UIDの `/var/lib/lami-siwc/credentials/` の owner-only directory / file（0700 / 0600）に保存する構成へ変更。host ID を再利用し、credential rotation は flock + atomic replace で直列化する。既存 Codex credentials を読まない。署名検証に PyJWT と cryptography を使用。
 - 保存済みアカウントの確認・選択、再認可、refresh、sign out / revocation。remote revoke を確認できない場合は局所的な消去と未確認を明示する。
 - SIWC のアカウント専用モデル一覧を取得。Responses の固定無害文による **明示承認付き1回だけ** の smoke を用意。API key へフォールバックしない。
 
 `authorized` は plan 利用 scope と未失効 token が存在するというローカル状態であり、利用資格・残量・特定モデルの利用可否・追加費用なしを保証しない。
 
-## 手順（対象PC上で、利用者が実行する場合のみ）
+## P2Bによる認証プレビューの変更点
 
-Linux PC のローカルブラウザーが必要。初回は ChatGPT 本人による同意が必要。Android の画面からのログインや、別ホストへの資格情報転送には対応しない。
+**現時点では実アカウントの新規サインイン・refresh・モデル取得・smoke は利用不可。**
+P1 の OAuth プロトコルと合成テストは維持するが、旧 bridge と同一 UID で本物の token を保存する危険を防ぐため、通常 CLI の実認証を停止した。最新の手順・解除条件は [P2B](codex_siwc_p2b_identity_and_tool_boundary_ja.md) を参照する。
 
-まず独立した仮想環境へ任意依存を導入する。既存 bridge インストーラは変更していない。
+通常 CLI がアクセス可能な store は専用アカウントに限定し、`--worker-user` に既存 bridge の実行ユーザーを明示する。専用アカウントの用意・root権限による設定・信頼済みコードの配備・ブラウザーハンドオフは未実施。以前の P1 の手順で認証していた場合、旧 `~/.config/lami-siwc/` は自動で読まない・移さない・消さない。必要なら ChatGPT 設定でアプリのアクセスを取り消し、旧ストアを安全に処理する。token の共有・コピーはしない。
 
-```sh
-python3 -m venv ~/.local/share/lami-siwc-venv
-~/.local/share/lami-siwc-venv/bin/python -m pip install -r tools/codex_bridge/requirements-siwc.txt
-```
-
-以下では同じ venv の Python を使用する。
-
-```sh
-~/.local/share/lami-siwc-venv/bin/python tools/codex_bridge/siwc_cli.py status
-~/.local/share/lami-siwc-venv/bin/python tools/codex_bridge/siwc_cli.py --enable-preview sign-in --new
-```
-
-ブラウザーで実際の LAMI 登録名、アカウント、workspace、同意内容を確認する。同意を拒否する選択も可能。status には opaque account ref と email / 状態だけを表示する。access、refresh、ID token、client_id は表示しない。状態確認は通信しない。
-既存 account で再認可するときは `--account <ref>`（必要なら `--consent`）を指定する。初回では `--new` を指定する。
-token refresh は公式 token endpoint だけを使用する。期限近くの models / smoke では必要に応じて更新を行う。他の課金認証へ切り替えない。
-
-```sh
-~/.local/share/lami-siwc-venv/bin/python tools/codex_bridge/siwc_cli.py --enable-preview models --account '<ref>'
-```
-
-**次のコマンドは実際に ChatGPT プランの利用枠（または利用可能なクレジット）を消費し得る。承認と利用条件確認が必要。** 利用者が対象アカウントとカタログの model slug を選び、利用してよい場合だけ実行する。入力は固定の短文、tool / repo / 任意 prompt は送らない。1回だけ推論し、完了イベントと期待する応答の一致を確認する。上限エラー時はその実行を停止し、設定の利用状況を確認してから判断する。自動で繰り返さない。
-
-```sh
-~/.local/share/lami-siwc-venv/bin/python tools/codex_bridge/siwc_cli.py --enable-preview smoke --account '<ref>' --model '<slug>' --confirm-plan-usage
-```
-
-ログアウト:
-
-```sh
-~/.local/share/lami-siwc-venv/bin/python tools/codex_bridge/siwc_cli.py sign-out --account '<ref>'
-```
-
-remote_revocation_confirmed=false の場合、ローカル token は消去済みでも、ChatGPT 設定からのアプリ切断が必要になり得る。資格情報ファイルは手動でコピーや表示しない。
+実サービス利用には ChatGPT本人の同意とプラン利用枠・クレジット消費についての明示承認が別途必要。API key へのフォールバックは行わない。
 
 ## セキュリティ上の残事項
 
@@ -64,7 +33,7 @@ ID token hint は argv / ブラウザー起動経路に残さないよう送信�
 
 ```sh
 cd tools/codex_bridge
-python -m py_compile siwc_auth.py siwc_cli.py
+python -m py_compile siwc_auth.py siwc_cli.py siwc_identity_boundary.py
 python -m unittest -v test_siwc
 ```
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -104,8 +105,25 @@ def safe_status(store):
                           "status": account_status(r)} for ref, r in store.db["accounts"].items()]}
 
 
-def main(argv=None, *, store_factory=Store, transport_factory=Transport):
+def dedicated_store(worker_user):
+    # Only the deployment's dedicated OS identity can open the real store.
+    # Tests inject a synthetic store; there is no CLI flag for an alternate path.
+    from siwc_identity_boundary import STATE, IdentityError, identities, require_current, open_state
+    if not worker_user:
+        raise SiwcError("worker_identity_required")
+    try:
+        supervisor, _ = identities(worker_user)
+        require_current(supervisor.pw_uid)
+        fd = open_state(supervisor.pw_uid)
+        os.close(fd)
+    except IdentityError as error:
+        raise SiwcError(error.args[0]) from None
+    return Store(STATE / "credentials")
+
+
+def main(argv=None, *, store_factory=None, transport_factory=Transport):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker-user", help="Existing bridge OS account (required for dedicated store)")
     parser.add_argument("--enable-preview", action="store_true",
                         help="Explicit opt-in for a PC-side network operation")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -130,6 +148,13 @@ def main(argv=None, *, store_factory=Store, transport_factory=Transport):
             raise SiwcError("explicit_plan_usage_confirmation_required")
         if args.action == "sign-in" and args.new and args.consent:
             raise SiwcError("consent_requires_saved_account")
+        if store_factory is None:
+            # The real dedicated-account browser handoff/isolated supervisor
+            # still needs target-PC validation. Do not create or refresh real
+            # credentials, or dispatch inference, before that release gate.
+            if args.action in ("sign-in", "refresh", "models", "smoke"):
+                raise SiwcError("supervisor_activation_not_verified")
+            store_factory = lambda: dedicated_store(args.worker_user)
         # Verify optional dependency before opening an OAuth browser or refreshing.
         if args.action in ("sign-in", "refresh", "models", "smoke"):
             try:
