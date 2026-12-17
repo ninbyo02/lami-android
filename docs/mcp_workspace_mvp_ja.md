@@ -5,10 +5,14 @@
 - Home → タスク → **MCP 接続（試験）** から接続を開始する。
 - チャットの明示的な指示（例：`MCPでGoogleドライブを開いて`、`/mcp Google Calendar`）
   でも接続画面へ移動する。指示は通常のチャット履歴やモデルに送らない。
-  このルートはサービスの選択のみで、ツールや引数の自動決定・実行はしない。
+  明示的な読み取り依頼（例：`MCPでGoogleドライブ「資料」を検索`、
+  `MCPでGoogleカレンダーの今日の予定を確認`）ではツールと引数候補を提示する。
+  候補は固定ルールで生成し、取得した許可リストに存在する場合だけ表示する。
+  候補の自動実行・モデルによる判断は行わない。
 - 汎用サーバーは MCP 2025-11-25 / 2025-06-18 / 2025-03-26 の Streamable HTTP と
-  JSON・POST SSE に対応する。Google Workspace は固定の公式 `/mcp/v1` を使用し、
+  JSON・POST SSE に対応する。汎用接続画面から 2026-07-28 stateless MCP も選択できる（tools/list、tools/call のみ）。Google Workspace は固定の公式 `/mcp/v1` を使用し、
   2026-07-28 stateless MCP の各要求にプロトコル、クライアント情報、form elicitation capability を付ける。
+  2026年版には Mcp-Method /（ツール呼び出し時）Mcp-Name ヘッダーを付与する。
   REST・非公式 CLI・別の Google エンドポイントには自動フォールバックしない。
 - Google Drive / Docs / Sheets / Calendar は許可リストとサーバーから返ったツール一覧の
   共通部分のみ提供する。共有・削除・大量収集は対象外。汎用ツールの効果は未検証とする。
@@ -53,7 +57,7 @@
 
 - Google OAuth クライアント実設定・実機アカウントで認証、検索、読み込み、書き込み、
   Google 側の承認・拒否・取消のE2E検証。
-- 汎用 MCP の 2026-07-28、OAuth discovery、resources/prompts、server-to-client 要求は別途対応。
+- 汎用 MCP の OAuth discovery、resources/prompts、server-to-client 要求は別途対応。
 - LLM によるツール選択、永続 TaskRunner への接続は未実装。Google データの外部送信や保存を
   避ける明示的なデータ境界と、ユーザーが承認したタスク期間での実行設計が前提。
 - Calendar の公式 MCP 経路は選択できるが、既存の Android Calendar Provider 経路は
@@ -68,3 +72,4 @@
 - https://developers.google.com/workspace/drive/api/guides/configure-mcp-server
 - https://developers.google.com/identity/authorization/android
 - https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
+- https://blog.modelcontextprotocol.io/posts/2026-07-28/

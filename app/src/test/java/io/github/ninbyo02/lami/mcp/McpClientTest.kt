@@ -70,9 +70,9 @@ class McpClientTest {
         val client = McpClient(endpoint, wire) { 0L }
         assertEquals(listOf("search_files", "create_file"), client.connect().map { it.name })
         assertEquals("tools/list", wire.sent.single().message.string("method"))
-        assertEquals(GOOGLE_MCP_PROTOCOL, wire.sent.single().version)
+        assertEquals(MCP_STATELESS_PROTOCOL, wire.sent.single().version)
         val meta = wire.sent.single().message.getAsJsonObject("params").getAsJsonObject("_meta")
-        assertEquals(GOOGLE_MCP_PROTOCOL, meta.string("io.modelcontextprotocol/protocolVersion"))
+        assertEquals(MCP_STATELESS_PROTOCOL, meta.string("io.modelcontextprotocol/protocolVersion"))
         assertEquals(McpEffect.WRITE, client.prepare("create_file", "{}").tool.effect)
         rejected { client.prepare("share_file", "{}") }
         assertEquals(1, wire.sent.size)
@@ -163,6 +163,22 @@ class McpClientTest {
         assertTrue(McpService.CUSTOM.googleScopes(true).isEmpty())
     }
 
+    @Test fun genericStatelessProtocolUsesMetadataButNeverClaimsElicitation() = runTest {
+        val wire = Transcript(mutableListOf(list("custom_tool"), reply("""{"resultType":"complete","content":[]}""")))
+        val endpoint = McpEndpoint.create(McpService.CUSTOM, "https://example.org/mcp", customStateless = true)
+        val client = McpClient(endpoint, wire) { 0L }
+        assertEquals(listOf("custom_tool"), client.connect().map { it.name })
+        client.execute(client.prepare("custom_tool", "{}"))
+        assertEquals(listOf("tools/list", "tools/call"), wire.sent.map { it.message.string("method") })
+        for (sent in wire.sent) {
+            assertEquals(MCP_STATELESS_PROTOCOL, sent.version)
+            assertEquals(null, sent.session)
+            val meta = sent.message.getAsJsonObject("params").getAsJsonObject("_meta")
+            assertEquals(MCP_STATELESS_PROTOCOL, meta.string("io.modelcontextprotocol/protocolVersion"))
+            assertFalse(meta.getAsJsonObject("io.modelcontextprotocol/clientCapabilities").has("elicitation"))
+        }
+    }
+
     @Test fun googleApprovalResumesOnlyIdenticalArgumentsAndOpaqueState() = runTest {
         val wire = Transcript(mutableListOf(list("create_event"), googleChallenge(),
             reply("""{"resultType":"complete","content":[]}""")))
@@ -215,6 +231,22 @@ class McpClientTest {
         assertEquals(McpService.CUSTOM, mcpChatIntent("/mcp custom"))
         assertEquals(null, mcpChatIntent("Googleドライブを開いて"))
         assertEquals(null, mcpChatIntent("MCPとは何ですか"))
+    }
+
+    @Test fun chatDraftSuggestsOnlyBoundedExplicitReadOperations() {
+        val today = java.time.LocalDate.of(2026, 12, 17)
+        val calendar = requireNotNull(mcpChatDraft("MCPでGoogleカレンダーの明日の予定を教えて", today))
+        assertEquals("list_events", calendar.toolName)
+        val eventArgs = parseMcpObject(calendar.arguments)
+        assertEquals("2026-12-18T00:00:00", eventArgs.string("startTime"))
+        assertEquals("2026-12-19T00:00:00", eventArgs.string("endTime"))
+        val drive = requireNotNull(mcpChatDraft("MCPでGoogleドライブ「資料」を検索", today))
+        assertEquals("search_files", drive.toolName)
+        val fileArgs = parseMcpObject(drive.arguments)
+        assertEquals("title contains '資料' and trashed = false", fileArgs.string("query"))
+        assertTrue(fileArgs.get("excludeContentSnippets").asBoolean)
+        assertEquals(null, mcpChatDraft("今日の予定を教えて", today))
+        assertEquals(null, mcpChatDraft("MCPでGoogleドライブのファイルを削除", today)?.toolName)
     }
 
     @Test fun toolErrorIsNotAutomaticallyRetried() = runTest {

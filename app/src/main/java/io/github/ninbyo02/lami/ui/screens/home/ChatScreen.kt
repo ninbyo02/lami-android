@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.mcp.McpService
+import io.github.ninbyo02.lami.mcp.McpChatDraft
+import io.github.ninbyo02.lami.mcp.mcpChatDraft
 import io.github.ninbyo02.lami.mcp.mcpChatIntent
 import io.github.ninbyo02.lami.ui.screens.task.McpSessionDialog
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
@@ -1212,7 +1214,7 @@ internal fun Home(
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
     var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
-    var mcpChatService by remember(effectiveChatId) { mutableStateOf<McpService?>(null) }
+    var mcpPendingDraft by remember(effectiveChatId) { mutableStateOf<McpChatDraft?>(null) }
     var threePhaseYReview by remember(effectiveChatId) { mutableStateOf<ThreePhaseYReviewRequest?>(null) }
     var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
@@ -6370,6 +6372,14 @@ internal fun Home(
                         supportingContent = { Text("予約画像や文章からGoogleカレンダーに追加") },
                     )
                     ListItem(
+                        modifier = Modifier.testTag("mcp_chat_open").clickable(enabled = !hasComposerMedia) {
+                            attachSheetOpen = false
+                            mcpPendingDraft = McpChatDraft(McpService.DRIVE)
+                        },
+                        headlineContent = { Text("MCP 接続") },
+                        supportingContent = { Text("Google Workspace・HTTPS MCP") },
+                    )
+                    ListItem(
                         modifier = Modifier.testTag("drive_lite_open").clickable {
                             attachSheetOpen = false
                             driveLiteVerificationOpen = true
@@ -7401,8 +7411,8 @@ internal fun Home(
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
                                             val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia
-                                            val mcpService = if (plainChat) mcpChatIntent(userPrompt) else null
-                                            if (mcpService != null) {
+                                            val mcpDraft = if (plainChat) mcpChatDraft(userPrompt) else null
+                                            if (mcpDraft != null) {
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
                                                 remoteFocusManager.clearFocus()
                                                 remoteKeyboard?.hide()
@@ -7410,7 +7420,7 @@ internal fun Home(
                                                 userPrompt = ""
                                                 placeholder = "Enter your prompt..."
                                                 toggle = false
-                                                mcpChatService = mcpService
+                                                mcpPendingDraft = mcpDraft
                                                 return@send
                                             }
                                             if (plainChat) {
@@ -14792,8 +14802,8 @@ internal fun Home(
     attachmentSheetContent()
     spaceDialogs()
 
-    mcpChatService?.let { service ->
-        McpSessionDialog(initialService = service, onDismiss = { mcpChatService = null })
+    mcpPendingDraft?.let { draft ->
+        McpSessionDialog(initialDraft = draft, onDismiss = { mcpPendingDraft = null })
     }
     if (driveLiteVerificationOpen) {
         DriveLiteVerificationDialog(

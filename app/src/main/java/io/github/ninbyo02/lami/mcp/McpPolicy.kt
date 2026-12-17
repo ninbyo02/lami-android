@@ -35,9 +35,9 @@ internal enum class McpService(val label: String, val host: String?, val reads: 
 
 internal enum class McpEffect { READ, WRITE, UNVERIFIED }
 
-internal class McpEndpoint private constructor(val service: McpService, val url: HttpUrl, val allowWrites: Boolean) {
+internal class McpEndpoint private constructor(val service: McpService, val url: HttpUrl, val allowWrites: Boolean, val stateless: Boolean) {
     companion object {
-        fun create(service: McpService, customUrl: String = "", allowWrites: Boolean = true): McpEndpoint {
+        fun create(service: McpService, customUrl: String = "", allowWrites: Boolean = true, customStateless: Boolean = false): McpEndpoint {
             val url = (service.host?.let { "https://$it/mcp/v1" } ?: customUrl.trim())
                 .toHttpUrlOrNull() ?: throw McpFailure("HTTPS MCP の URL を確認してください。")
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
@@ -53,7 +53,7 @@ internal class McpEndpoint private constructor(val service: McpService, val url:
                     throw McpFailure("Google Workspace は専用の公式 MCP 接続先を選択してください。")
                 }
             }
-            return McpEndpoint(service, url, allowWrites)
+            return McpEndpoint(service, url, allowWrites, service.isGoogle || customStateless)
         }
     }
 }

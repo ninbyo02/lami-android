@@ -2,7 +2,7 @@ package io.github.ninbyo02.lami.mcp
 
 import com.google.gson.JsonObject
 
-internal const val GOOGLE_MCP_PROTOCOL = "2026-07-28"
+internal const val MCP_STATELESS_PROTOCOL = "2026-07-28"
 
 internal enum class McpGoogleDecision { ALLOW_ONCE, DENY_ONCE, CANCEL }
 
@@ -59,13 +59,13 @@ internal class McpGoogleChallenge private constructor(
     }
 }
 
-internal fun googleMcpMeta() = JsonObject().apply {
-    addProperty("io.modelcontextprotocol/protocolVersion", GOOGLE_MCP_PROTOCOL)
+internal fun mcpStatelessMeta(googleApproval: Boolean) = JsonObject().apply {
+    addProperty("io.modelcontextprotocol/protocolVersion", MCP_STATELESS_PROTOCOL)
     add("io.modelcontextprotocol/clientInfo", JsonObject().apply {
         addProperty("name", "LAMI")
         addProperty("version", "1.0")
     })
     add("io.modelcontextprotocol/clientCapabilities", JsonObject().apply {
-        add("elicitation", JsonObject().apply { add("form", JsonObject()) })
+        if (googleApproval) add("elicitation", JsonObject().apply { add("form", JsonObject()) })
     })
 }

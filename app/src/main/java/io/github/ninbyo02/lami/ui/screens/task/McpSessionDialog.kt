@@ -48,6 +48,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.mcp.McpApproval
 import io.github.ninbyo02.lami.mcp.McpClient
+import io.github.ninbyo02.lami.mcp.McpChatDraft
 import io.github.ninbyo02.lami.mcp.McpEffect
 import io.github.ninbyo02.lami.mcp.McpEndpoint
 import io.github.ninbyo02.lami.mcp.McpFailure
@@ -65,12 +66,13 @@ import kotlinx.coroutines.launch
 
 /** Deliberately not a saved-state or Room-backed task: Workspace data must not enter durable history. */
 @Composable
-internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () -> Unit) {
+internal fun McpSessionDialog(initialService: McpService? = null, initialDraft: McpChatDraft? = null, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val authorization = remember(context) { Identity.getAuthorizationClient(context) }
-    var service by remember { mutableStateOf(initialService) }
+    var service by remember { mutableStateOf(initialDraft?.service ?: initialService) }
+    var draft by remember { mutableStateOf(initialDraft) }
     var customUrl by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var client by remember { mutableStateOf<McpClient?>(null) }
@@ -83,6 +85,7 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
     var busy by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var allowWrites by remember { mutableStateOf(false) }
+    var customStateless by remember { mutableStateOf(false) }
     var authRequest by remember { mutableStateOf<Any?>(null) }
     var consentVisible by remember { mutableStateOf(false) }
     var googleToken by remember { mutableStateOf<String?>(null) }
@@ -139,6 +142,7 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
         job?.cancel()
         job = null
         client = null
+        draft = null
         catalogue = emptyList()
         selected = null
         arguments = "{}"
@@ -164,6 +168,13 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
         onDispose {
             owner.lifecycle.removeObserver(observer)
             disconnect()
+        }
+    }
+    LaunchedEffect(googleToken) {
+        if (googleToken != null) {
+            delay(McpClient.SESSION_MS)
+            disconnect()
+            notice = "Google 認証の有効期限が切れました。再認証してください。"
         }
     }
     LaunchedEffect(client) {
@@ -196,7 +207,7 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
                     Text("接続先", style = MaterialTheme.typography.titleMedium)
                     McpService.entries.forEach { option ->
                         OutlinedButton(
-                            onClick = { clearGoogleToken(); service = option; allowWrites = false; notice = null },
+                            onClick = { clearGoogleToken(); if (service != option) draft = null; service = option; allowWrites = false; notice = null },
                             enabled = authRequest == null,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(if (service == option) "選択中：${option.label}" else option.label) }
@@ -260,6 +271,9 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
                             }, enabled = authRequest == null) { Text("Google の権限管理を開く") }
                         } else {
                             Text("信頼できる自分の MCP サーバーに限って接続してください。Google Workspace の代理接続には使わないでください。")
+                            OutlinedButton(onClick = { customStateless = !customStateless }) {
+                                Text(if (customStateless) "MCP 2026-07-28（変更）" else "MCP 2025（変更）")
+                            }
                             OutlinedTextField(
                                 value = customUrl, onValueChange = { customUrl = it.take(2_048) },
                                 label = { Text("HTTPS MCP URL") }, singleLine = true,
@@ -275,7 +289,7 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
                         Button(
                             onClick = {
                                 try {
-                                    val endpoint = McpEndpoint.create(choice, customUrl, allowWrites)
+                                    val endpoint = McpEndpoint.create(choice, customUrl, allowWrites, customStateless)
                                     val connection = McpClient(endpoint, McpHttpTransport(endpoint, token), SystemClock::elapsedRealtime)
                                     client = connection
                                     token = ""
@@ -284,6 +298,15 @@ internal fun McpSessionDialog(initialService: McpService? = null, onDismiss: () 
                                     job = scope.launch {
                                         try {
                                             catalogue = connection.connect()
+                                            val suggestion = draft
+                                            if (suggestion?.service == choice) {
+                                                catalogue.firstOrNull { it.name == suggestion.toolName }?.let { tool ->
+                                                    selected = tool
+                                                    arguments = suggestion.arguments
+                                                    notice = "チャットからの候補です。引数と送信先を確認してください。"
+                                                }
+                                            }
+                                            draft = null
                                             if (catalogue.isEmpty()) notice = "利用可能な対応ツールがありません。"
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled

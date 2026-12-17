@@ -51,6 +51,10 @@ internal class McpHttpTransport(private val endpoint: McpEndpoint, bearer: Strin
                     .apply {
                         if (credential.isNotEmpty()) header("Authorization", "Bearer $credential")
                         version?.let { header("MCP-Protocol-Version", it) }
+                        if (version == MCP_STATELESS_PROTOCOL) {
+                            header("Mcp-Method", message.string("method") ?: throw McpFailure("MCP メソッドが不正です。"))
+                            message.getAsJsonObject("params")?.string("name")?.let { header("Mcp-Name", it) }
+                        }
                         sessionId?.let { header("Mcp-Session-Id", it) }
                     }.build()
                 val call = http.newCall(request)
