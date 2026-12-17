@@ -1,6 +1,11 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationManager
 import java.io.File
+import org.robolectric.Shadows.shadowOf
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -114,6 +119,69 @@ class ChatTimersTest {
     @Test fun spokenRemainingTimeUsesTheSameVisibleSecondAsTheCountdown() {
         val f = Fixture(folder.root); f.timers.start(5000); f.elapsed += 1234
         assertTrue(f.timers.status().message.contains("残り4秒"))
+    }
+
+    @Test fun remindersKeepTheInstantAndTitleAcrossClockChangesAndReboots() {
+        val f = Fixture(folder.root)
+        val due = f.epoch + 90_000_000L
+        val request = ChatTimerRequest.Reminder(due, "会社に向かう")
+        val result = f.timers.execute(request)
+        assertTrue(result.success)
+        val id = result.timerId!!
+        assertEquals("会社に向かう", f.reopen().records().single().reminderTitle)
+        f.epoch += 3_600_000
+        f.reopen().restore()
+        assertEquals(due, f.alarms.pending[id]!!.deadlineEpochMs)
+        f.timers.stop(all = true)
+        assertTrue(id in f.alarms.pending)
+        f.boot++
+        f.reopen().restore()
+        assertEquals(due, f.alarms.pending[id]!!.deadlineEpochMs)
+        f.epoch = due
+        f.reopen().dispatch(id)
+        f.timers.dispatch(id)
+        assertEquals(1, f.alerts.calls)
+        assertTrue(f.alerts.audible.single())
+    }
+
+    @Test fun remindersCannotReportSuccessOnDenialOrFailureAndCanBeCancelled() {
+        val f = Fixture(folder.root)
+        val request = ChatTimerRequest.Reminder(f.epoch + 60_000, "出発")
+        f.alerts.enabled = false
+        assertFalse(f.timers.execute(request).success)
+        f.alerts.enabled = true
+        f.alarms.fail = true
+        assertFalse(f.timers.execute(request).success)
+        assertTrue(f.reopen().records().isEmpty())
+        assertTrue(f.alarms.pending.isEmpty())
+        f.alarms.fail = false
+        val id = f.timers.execute(request).timerId!!
+        assertTrue(f.reopen().stop(id))
+        f.epoch += 60_000
+        f.timers.dispatch(id)
+        assertEquals(0, f.alerts.calls)
+        assertFalse(f.timers.execute(request).success)
+    }
+
+    @Test fun androidAlarmAndPrivateNotificationUseTheRequestedTimeAndTitle() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val alarms = checkNotNull(app.getSystemService(AlarmManager::class.java))
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        var now = System.currentTimeMillis()
+        val timers = ChatTimers(app, epoch = { now }, boot = { 1 }, directory = folder.root)
+        val due = now + 90_000_000L
+        val outcome = timers.execute(ChatTimerRequest.Reminder(due, "会社に向かう"))
+        assertTrue(outcome.message, outcome.success)
+        assertEquals(due, checkNotNull(alarms.nextAlarmClock).triggerTime)
+        now = due
+        timers.dispatch(outcome.timerId!!)
+        val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
+        val notification = manager.activeNotifications.single().notification
+        assertEquals(Notification.CATEGORY_REMINDER, notification.category)
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        assertEquals("会社に向かう", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(0, notification.flags and Notification.FLAG_INSISTENT)
     }
 
     private class Fixture(val directory: File) {

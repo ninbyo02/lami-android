@@ -34,7 +34,7 @@ internal enum class ChatTimerStatus { RUNNING, FINISHED, CANCELLED, DISMISSED, F
 internal data class ChatTimerRecord(
     val id: String, val durationMs: Long, val deadlineEpochMs: Long, val deadlineElapsedMs: Long,
     val boot: Int, val createdAt: Long, val status: ChatTimerStatus = ChatTimerStatus.RUNNING,
-    val endedAt: Long = 0, val detail: String = "",
+    val endedAt: Long = 0, val detail: String = "", val reminderTitle: String? = null,
 )
 
 internal data class ChatTimerOutcome(val success: Boolean, val status: String, val message: String, val timerId: String? = null)
@@ -68,25 +68,36 @@ internal class ChatTimers(
 
     fun execute(request: ChatTimerRequest, isActive: () -> Boolean = { true }): ChatTimerOutcome = when (request) {
         is ChatTimerRequest.Start -> start(request.durationMs, isActive)
+        is ChatTimerRequest.Reminder -> schedule(0, request, isActive)
         is ChatTimerRequest.Stop -> stop(request.all)
         is ChatTimerRequest.Status -> status()
         is ChatTimerRequest.CancelLighting -> ChatTimerOutcome(false, "利用できません", "照明の予約を確認できませんでした。")
         is ChatTimerRequest.Invalid -> ChatTimerOutcome(false, "開始なし", request.message)
     }
 
-    fun start(durationMs: Long, isActive: () -> Boolean = { true }): ChatTimerOutcome = synchronized(lock) {
-        if (durationMs !in 1000..MAX_CHAT_TIMER_MS) return@synchronized ChatTimerOutcome(false, "開始なし", "タイマーは1秒〜24時間で指定してください。開始していません。")
+    fun start(durationMs: Long, isActive: () -> Boolean = { true }): ChatTimerOutcome =
+        schedule(durationMs, null, isActive)
+
+    private fun schedule(duration: Long, reminder: ChatTimerRequest.Reminder?, isActive: () -> Boolean): ChatTimerOutcome = synchronized(lock) {
+        val kind = if (reminder == null) "タイマー" else "リマインダー"
+        val now = epoch()
+        val durationMs = reminder?.deadlineEpochMs?.minus(now) ?: duration
+        if (reminder == null && durationMs !in 1000..MAX_CHAT_TIMER_MS)
+            return@synchronized ChatTimerOutcome(false, "開始なし", "タイマーは1秒〜24時間で指定してください。開始していません。")
+        if (reminder != null && (durationMs <= 0 || reminder.title.isBlank() || reminder.title.length > 160))
+            return@synchronized ChatTimerOutcome(false, "未登録", "リマインダーは登録していません。未来の日時と内容を確認してください。")
         if (!notifications.allowed()) return@synchronized ChatTimerOutcome(false, TIMER_NOTIFICATION_PERMISSION,
-            "タイマーは開始していません。終了を知らせるため、LAMIの通知を許可してください。")
+            "${kind}は設定していません。LAMIの通知を許可してください。")
         if (!alarms.allowed()) return@synchronized ChatTimerOutcome(false, TIMER_ALARM_PERMISSION,
-            "タイマーは開始していません。Androidの「アラームとリマインダー」でLAMIを許可してください。")
+            "${kind}は設定していません。Androidの「アラームとリマインダー」でLAMIを許可してください。")
         runCatching {
             val records = read()
             if (records.count { it.status == ChatTimerStatus.RUNNING } >= 16) return@synchronized ChatTimerOutcome(
-                false, "上限に達しました", "同時に使えるタイマーは16個です。不要なタイマーを止めてください。開始していません。")
+                false, "上限に達しました", "タイマーとリマインダーは合計16件までです。今回は設定していません。")
             val currentBoot = boot(); check(currentBoot >= 0)
             check(isActive())
-            val record = ChatTimerRecord(UUID.randomUUID().toString(), durationMs, epoch() + durationMs, elapsed() + durationMs, currentBoot, epoch())
+            val record = ChatTimerRecord(UUID.randomUUID().toString(), durationMs, now + durationMs, elapsed() + durationMs, currentBoot, now,
+                reminderTitle = reminder?.title)
             try {
                 alarms.register(record)
                 check(isActive())
@@ -95,19 +106,26 @@ internal class ChatTimers(
                 runCatching { alarms.cancel(record.id) }
                 throw failure
             }
-            ChatTimerOutcome(true, "計測中", "${chatTimerDurationLabel(durationMs)}のタイマーを開始しました。終了時に端末へ通知します。", record.id)
-        }.getOrElse { ChatTimerOutcome(false, "開始できませんでした", "タイマーを開始できませんでした。通知とアラームの許可を確認してください。") }
+            if (reminder != null) ChatTimerOutcome(true, "登録済み",
+                "${reminderTimeLabel(record.deadlineEpochMs)}に「${reminder.title}」のリマインダーを登録しました。", record.id)
+            else ChatTimerOutcome(true, "計測中", "${chatTimerDurationLabel(durationMs)}のタイマーを開始しました。終了時に端末へ通知します。", record.id)
+        }.getOrElse { ChatTimerOutcome(false, "開始できませんでした", "${kind}を設定できませんでした。通知とアラームの許可を確認してください。") }
     }
 
     fun records(): List<ChatTimerRecord> = synchronized(lock) { read().asReversed() }
     fun remaining(record: ChatTimerRecord): Long = if (record.status != ChatTimerStatus.RUNNING) 0 else
-        (if (record.boot == boot()) record.deadlineElapsedMs - elapsed() else record.deadlineEpochMs - epoch()).coerceAtLeast(0)
+        timeLeft(record, boot()).coerceAtLeast(0)
+
+    private fun timeLeft(record: ChatTimerRecord, currentBoot: Int): Long =
+        if (record.reminderTitle != null || record.boot != currentBoot) record.deadlineEpochMs - epoch()
+        else record.deadlineElapsedMs - elapsed()
 
     fun stop(all: Boolean = false): ChatTimerOutcome = synchronized(lock) {
         runCatching {
             val records = read()
-            val ringing = records.filter { it.status == ChatTimerStatus.FINISHED && notifications.active(it.id) }
-            val running = records.filter { it.status == ChatTimerStatus.RUNNING }
+            val timers = records.filter { it.reminderTitle == null }
+            val ringing = timers.filter { it.status == ChatTimerStatus.FINISHED && notifications.active(it.id) }
+            val running = timers.filter { it.status == ChatTimerStatus.RUNNING }
             val selected = if (all) ringing + running else ringing.ifEmpty { running.takeLast(1) }
             if (selected.isEmpty()) return@synchronized ChatTimerOutcome(true, "動作中なし", "動作中のタイマーはありません。")
             stopRecords(records, selected)
@@ -136,12 +154,13 @@ internal class ChatTimers(
         }
     }
 
-    fun status(): ChatTimerOutcome = runCatching {
+    fun status(includeReminders: Boolean = true): ChatTimerOutcome = runCatching {
         records().filter { it.status == ChatTimerStatus.RUNNING && remaining(it) == 0L }.forEach { dispatch(it.id) }
-        val running = records().filter { it.status == ChatTimerStatus.RUNNING }.sortedBy(::remaining)
+        val running = records().filter { it.status == ChatTimerStatus.RUNNING && (includeReminders || it.reminderTitle == null) }.sortedBy(::remaining)
         if (running.isEmpty()) ChatTimerOutcome(true, "動作中なし", "動作中のタイマーはありません。")
         else ChatTimerOutcome(true, "計測中", running.joinToString("\n") {
-            "${chatTimerDurationLabel(it.durationMs)}のタイマーは、残り${countdownRemainingLabel(remaining(it))}です。"
+            if (it.reminderTitle != null) "${reminderTimeLabel(it.deadlineEpochMs)}の「${it.reminderTitle}」まで、残り${countdownRemainingLabel(remaining(it))}です。"
+            else "${chatTimerDurationLabel(it.durationMs)}のタイマーは、残り${countdownRemainingLabel(remaining(it))}です。"
         }, running.singleOrNull()?.id)
     }.getOrElse { ChatTimerOutcome(false, "確認できませんでした", "タイマーの状態を読み取れませんでした。") }
 
@@ -150,25 +169,25 @@ internal class ChatTimers(
         val records = read(); val record = records.singleOrNull { it.id == id && it.status == ChatTimerStatus.RUNNING } ?: return@synchronized
         if (record.boot != boot()) { restore(); return@synchronized }
         if (remaining(record) > 0) {
-            val updated = record.copy(deadlineEpochMs = epoch() + remaining(record))
+            val updated = if (record.reminderTitle != null) record else record.copy(deadlineEpochMs = epoch() + remaining(record))
             alarms.register(updated); write(records.map { if (it.id == id) updated else it }); return@synchronized
         }
         val terminal = if (!notifications.allowed()) record.copy(status = ChatTimerStatus.FAILED, endedAt = epoch(), detail = "終了しましたが、通知が許可されていません。")
         else try {
-            notifications.show(record, elapsed() - record.deadlineElapsedMs <= 60_000)
-            record.copy(status = ChatTimerStatus.FINISHED, endedAt = epoch(), detail = "タイマーが終了しました。")
+            notifications.show(record, timeLeft(record, record.boot) >= -60_000)
+            record.copy(status = ChatTimerStatus.FINISHED, endedAt = epoch(), detail = if (record.reminderTitle == null) "タイマーが終了しました。" else "通知しました。")
         } catch (_: Exception) { record.copy(status = ChatTimerStatus.FAILED, endedAt = epoch(), detail = "終了通知を表示できませんでした。") }
         write(records.map { if (it.id == id) terminal else it })
     }
 
-    /** Reuse monotonic time within a boot; wall time is used only to recover after a reboot. */
+    /** Dated reminders keep their original instant, even when the device clock changes. */
     fun restore(): Unit = synchronized(lock) {
         val records = read(); val nowBoot = boot(); if (nowBoot < 0) return@synchronized
         val pending = mutableListOf<String>()
         val updated = records.map { record ->
             if (record.status != ChatTimerStatus.RUNNING) record else {
-                val left = if (record.boot == nowBoot) record.deadlineElapsedMs - elapsed() else record.deadlineEpochMs - epoch()
-                val next = record.copy(boot = nowBoot, deadlineElapsedMs = elapsed() + left, deadlineEpochMs = epoch() + left)
+                val left = timeLeft(record, nowBoot)
+                val next = record.copy(boot = nowBoot, deadlineElapsedMs = elapsed() + left, deadlineEpochMs = if (record.reminderTitle == null) epoch() + left else record.deadlineEpochMs)
                 when {
                     left <= 0 -> { pending += record.id; next }
                     !alarms.allowed() || !notifications.allowed() -> {
@@ -191,8 +210,10 @@ internal class ChatTimers(
         return (0 until rows.length()).map { index ->
             val row = rows.getJSONObject(index)
             ChatTimerRecord(row.getString("id"), row.getLong("durationMs"), row.getLong("deadlineEpochMs"), row.getLong("deadlineElapsedMs"),
-                row.getInt("boot"), row.getLong("createdAt"), ChatTimerStatus.valueOf(row.getString("status")), row.optLong("endedAt"), row.optString("detail"))
-                .also { check(UUID.fromString(it.id).toString() == it.id && it.durationMs in 1000..MAX_CHAT_TIMER_MS) }
+                row.getInt("boot"), row.getLong("createdAt"), ChatTimerStatus.valueOf(row.getString("status")), row.optLong("endedAt"), row.optString("detail"),
+                row.optString("reminderTitle").takeIf { it.isNotBlank() })
+                .also { check(UUID.fromString(it.id).toString() == it.id &&
+                    (if (it.reminderTitle == null) it.durationMs in 1000..MAX_CHAT_TIMER_MS else it.durationMs > 0 && it.reminderTitle.length <= 160)) }
         }.also { check(it.distinctBy(ChatTimerRecord::id).size == it.size) }
     }
 
@@ -203,7 +224,7 @@ internal class ChatTimers(
         val data = JSONObject().put("version", 1).put("timers", JSONArray(keep.map {
             JSONObject().put("id", it.id).put("durationMs", it.durationMs).put("deadlineEpochMs", it.deadlineEpochMs)
                 .put("deadlineElapsedMs", it.deadlineElapsedMs).put("boot", it.boot).put("createdAt", it.createdAt)
-                .put("status", it.status.name).put("endedAt", it.endedAt).put("detail", it.detail)
+                .put("status", it.status.name).put("endedAt", it.endedAt).put("detail", it.detail).put("reminderTitle", it.reminderTitle)
         })).toString().encodeToByteArray()
         val out = file.startWrite()
         try { out.write(data); file.finishWrite(out) } catch (failure: Throwable) { file.failWrite(out); throw failure }
@@ -240,8 +261,8 @@ internal class AndroidChatTimerNotifications(context: Context) : ChatTimerNotifi
     private val app = context.applicationContext ?: context
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
     private fun channel(): NotificationChannel {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "タイマーの終了", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "チャットで設定したタイマーが終了したときに通知します。"
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "タイマーとリマインダー", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "タイマーの終了やリマインダーの指定時刻に通知します。"
             enableVibration(true)
             setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -258,6 +279,15 @@ internal class AndroidChatTimerNotifications(context: Context) : ChatTimerNotifi
         val stop = PendingIntent.getBroadcast(app, 0, chatTimerIntent(app, record.id, ChatTimerReceiver.STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if (record.reminderTitle != null) {
+            val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_timer_notification)
+                .setContentTitle("リマインダー").setContentText(record.reminderTitle)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(record.reminderTitle))
+                .setCategory(Notification.CATEGORY_REMINDER).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setContentIntent(open).setDeleteIntent(stop).setAutoCancel(true).setSilent(!audible).build()
+            manager.notify(tag(record.id), 1, notification)
+            return
+        }
         val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_timer_notification)
             .setContentTitle("タイマー終了").setContentText("${chatTimerDurationLabel(record.durationMs)}のタイマーが終了しました。")
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

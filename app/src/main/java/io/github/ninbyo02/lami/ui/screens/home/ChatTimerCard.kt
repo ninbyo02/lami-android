@@ -71,16 +71,16 @@ internal fun ChatTimerCard(presentation: InlineRemoteControlCardPresentation, ti
     Card(Modifier.fillMaxWidth().testTag("chat-timer-card"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (presentation.metadata.lightingCancellation) "照明の予約" else "タイマー",
+            Text(if (presentation.metadata.lightingCancellation) "照明の予約" else if (record?.reminderTitle != null) "リマインダー" else "タイマー",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             val current = record
             if (id != null && timers != null && !loaded) {
                 CircularProgressIndicator()
                 Text("状態を確認中")
             } else if (current != null) {
-                Text(chatTimerDurationLabel(current.durationMs), style = MaterialTheme.typography.titleMedium)
+                Text(current.reminderTitle ?: chatTimerDurationLabel(current.durationMs), style = MaterialTheme.typography.titleMedium)
                 val state = when (current.status) {
-                    ChatTimerStatus.RUNNING -> if (left > 0) "計測中" else "終了を確認中"
+                    ChatTimerStatus.RUNNING -> if (left <= 0) "終了を確認中" else if (current.reminderTitle != null) "登録済み" else "計測中"
                     ChatTimerStatus.FINISHED -> "終了"
                     ChatTimerStatus.CANCELLED, ChatTimerStatus.DISMISSED -> "停止済み"
                     ChatTimerStatus.FAILED -> "通知を確認できませんでした"
@@ -89,7 +89,7 @@ internal fun ChatTimerCard(presentation: InlineRemoteControlCardPresentation, ti
                 if (current.status == ChatTimerStatus.RUNNING) {
                     Text(chatTimerCountdown(left), style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.testTag("chat-timer-remaining"))
-                    Text("終了予定：${android.text.format.DateFormat.format("M/d HH:mm:ss", current.deadlineEpochMs)}",
+                    Text(if (current.reminderTitle != null) "通知予定：${reminderTimeLabel(current.deadlineEpochMs)}" else "終了予定：${android.text.format.DateFormat.format("M/d HH:mm:ss", current.deadlineEpochMs)}",
                         style = MaterialTheme.typography.bodySmall)
                 } else if (current.detail.isNotBlank()) Text(current.detail)
                 if (current.status in listOf(ChatTimerStatus.RUNNING, ChatTimerStatus.FINISHED)) {

@@ -129,7 +129,7 @@ internal class RemoteControlConversationPolicy(
 
     fun route(text: String, devices: List<RemoteControlDeviceInfo>, hasAttachments: Boolean = false, nowMs: Long): RemoteControlConversationRoute {
         val original = text.trim()
-        chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name })?.let {
+        chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name }, nowMs)?.let {
             clear()
             return RemoteControlConversationRoute.Timer(if (hasAttachments) ChatTimerRequest.Invalid(
                 if (it is ChatTimerRequest.CancelLighting) "予約は取り消していません。添付のないメッセージで『照明予約を止めて』のように指定してください。"
