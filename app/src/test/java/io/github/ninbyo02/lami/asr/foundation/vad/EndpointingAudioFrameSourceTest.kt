@@ -17,13 +17,14 @@ import org.junit.Test
 class EndpointingAudioFrameSourceTest {
     @Test
     fun `cancelling during silence stops the internal loop and clears pre-roll`() = runBlocking {
-        val source = QueueSource(listOf(frame(1), frame(2)))
+        val interrupted = frame(2)
+        val source = QueueSource(listOf(frame(1), interrupted, frame(3)))
         val policy = VadEndpointPolicy()
         val capture = launch {
             val job = currentCoroutineContext().job
             val vad = object : VadEngine {
                 override fun accept(frame: Pcm16Frame): VadEvent {
-                    job.cancel()
+                    if (frame === interrupted) job.cancel()
                     return VadEvent.Silence
                 }
 
@@ -34,12 +35,13 @@ class EndpointingAudioFrameSourceTest {
         }
         withTimeout(2_000) { capture.join() }
         assertTrue(capture.isCancelled)
-        assertEquals(1, source.readCount)
+        assertEquals(2, source.readCount)
         assertEquals(1, source.stopCount)
         assertEquals(1, source.closeCount)
         assertEquals(0, policy.retainedFrameCountForTest)
         assertEquals(1, policy.lastZeroizedFrameCountForTest)
         assertTrue(policy.lastZeroizeVerifiedForTest)
+        assertTrue(interrupted.copySamples().all { it == 0.toShort() })
     }
 
     @Test

@@ -14,6 +14,11 @@ import io.github.ninbyo02.lami.asr.foundation.testing.fixtureVerifiedModel
 import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptOrigin
 import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptRevision
 import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptTiming
+import io.github.ninbyo02.lami.asr.foundation.vad.DiscardReason
+import io.github.ninbyo02.lami.asr.foundation.vad.FinalizeReason
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointConfig
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointPolicy
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointTerminal
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEvent
 import java.lang.reflect.Modifier
@@ -26,11 +31,14 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,7 +117,7 @@ class AsrSessionCoordinatorTest {
         val operations = mutableListOf<String>()
         val acceptStarted = CountDownLatch(1)
         val releaseAccept = CountDownLatch(1)
-        val sourceStopCalled = CountDownLatch(1)
+        val cancelRequested = CountDownLatch(1)
         val consumerFailure = AtomicReference<Throwable?>()
         val cancelFailure = AtomicReference<Throwable?>()
         var finishCount = 0
@@ -118,7 +126,7 @@ class AsrSessionCoordinatorTest {
         val frame = Pcm16Frame(16_000, ShortArray(320) { 4 })
         val source = object : AudioFrameSource {
             override suspend fun read(): Pcm16Frame = frame
-            override fun stop() { sourceStopCalled.countDown() }
+            override fun stop() = Unit
             override fun close() = Unit
         }
         val session = object : AsrSession {
@@ -134,7 +142,9 @@ class AsrSessionCoordinatorTest {
             override fun cancel() { cancelCount += 1 }
             override fun close() { closeCount += 1 }
         }
-        val coordinator = AsrSessionCoordinator(RecordingEngine(session, operations))
+        val coordinator = AsrSessionCoordinator(RecordingEngine(session, operations)).also {
+            it.afterConcurrentCancellationRequestForTest = cancelRequested::countDown
+        }
         runImmediate {
             coordinator.prepare(fixtureModel())
             coordinator.start(source, object : VadEngine {
@@ -161,7 +171,7 @@ class AsrSessionCoordinatorTest {
         consumer.start()
         assertTrue(acceptStarted.await(5, TimeUnit.SECONDS))
         canceller.start()
-        assertTrue(sourceStopCalled.await(5, TimeUnit.SECONDS))
+        assertTrue(cancelRequested.await(5, TimeUnit.SECONDS))
         releaseAccept.countDown()
         consumer.join(5_000)
         canceller.join(5_000)
@@ -179,70 +189,135 @@ class AsrSessionCoordinatorTest {
     }
 
     @Test
-    fun `cancel during VAD processing prevents ASR input and discards`() {
+    fun `cancel during endpoint VAD times out and the reader later discards retained PCM`() {
         val operations = mutableListOf<String>()
+        val terminals = mutableListOf<VadEndpointTerminal>()
         val vadStarted = CountDownLatch(1)
         val releaseVad = CountDownLatch(1)
-        val sourceStopCalled = CountDownLatch(1)
         val consumerFailure = AtomicReference<Throwable?>()
         val cancelFailure = AtomicReference<Throwable?>()
-        val frame = Pcm16Frame(16_000, ShortArray(320) { 6 })
-        val source = object : AudioFrameSource {
-            override suspend fun read(): Pcm16Frame = frame
-            override fun stop() {
-                operations += "source.stop"
-                sourceStopCalled.countDown()
-            }
-            override fun close() { operations += "source.close" }
-        }
-        val session = RecordingSession(emptyList(), AsrResult("must not finish"), operations)
+        val preRoll = Pcm16Frame(16_000, ShortArray(320) { 3 })
+        val pendingSpeech = Pcm16Frame(16_000, ShortArray(320) { 6 })
+        val source = RecordingSource(ArrayDeque(listOf(preRoll, pendingSpeech)), operations)
+        val policy = VadEndpointPolicy(onTerminal = { terminals += it })
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
         val vad = object : VadEngine {
             override fun reset() = Unit
             override fun accept(frame: Pcm16Frame): VadEvent {
-                operations += "vad.accept"
+                if (frame === preRoll) return VadEvent.Silence
                 vadStarted.countDown()
                 check(releaseVad.await(5, TimeUnit.SECONDS))
-                return VadEvent.Speech
+                return VadEvent.SpeechStarted
             }
             override fun close() { operations += "vad.close" }
         }
-        val coordinator = AsrSessionCoordinator(RecordingEngine(session, operations))
+        val coordinator = AsrSessionCoordinator(
+            RecordingEngine(session, operations),
+            blockedCancelWaitTimeoutMillis = 100,
+        )
         runImmediate {
             coordinator.prepare(fixtureModel())
-            coordinator.start(source, vad)
+            coordinator.start(source, vad, policy)
         }
         val consumer = Thread {
-            try {
-                runImmediate { coordinator.consumeNextFrame() }
-            } catch (failure: Throwable) {
-                consumerFailure.set(failure)
-            }
+            consumerFailure.set(runCatching { runImmediate { coordinator.consumeNextFrame() } }.exceptionOrNull())
         }
         val canceller = Thread {
-            try {
-                coordinator.cancelAndDiscard()
-            } catch (failure: Throwable) {
-                cancelFailure.set(failure)
-            }
+            cancelFailure.set(runCatching { coordinator.cancelAndDiscard() }.exceptionOrNull())
         }
 
         consumer.start()
-        assertTrue(vadStarted.await(5, TimeUnit.SECONDS))
-        canceller.start()
-        assertTrue(sourceStopCalled.await(5, TimeUnit.SECONDS))
-        releaseVad.countDown()
-        consumer.join(5_000)
-        canceller.join(5_000)
+        try {
+            assertTrue(vadStarted.await(5, TimeUnit.SECONDS))
+            canceller.start()
+            canceller.join(2_000)
+            assertFalse(canceller.isAlive)
+            assertEquals("cancel timed out", cancelFailure.get()?.message)
+            assertEquals(0, source.stopCount)
+            assertEquals(1, policy.retainedFrameCountForTest)
+            assertTrue(terminals.isEmpty())
+        } finally {
+            releaseVad.countDown()
+            consumer.join(5_000)
+            canceller.join(5_000)
+        }
 
         assertFalse(consumer.isAlive)
-        assertFalse(canceller.isAlive)
-        assertEquals(null, cancelFailure.get())
         assertTrue(consumerFailure.get() is CancellationException)
+        assertEquals(listOf(VadEndpointTerminal.Discard(DiscardReason.USER_CANCEL)), terminals)
+        assertEquals(1, source.stopCount)
+        assertEquals(1, source.closeCount)
+        assertEquals(0, policy.retainedFrameCountForTest)
+        assertEquals(1, policy.lastZeroizedFrameCountForTest)
+        assertTrue(policy.lastZeroizeVerifiedForTest)
+        assertTrue(pendingSpeech.copySamples().all { it == 0.toShort() })
         assertFalse(operations.contains("session.accept"))
         assertEquals(0, session.finishCount)
         assertEquals(1, session.cancelCount)
         assertEquals(1, session.closeCount)
         assertEquals(AsrPhase.READY, coordinator.state.phase)
+    }
+
+    @Test
+    fun `cancel while the VAD terminal decision is being returned prevents ASR finalization`() {
+        val operations = mutableListOf<String>()
+        val terminals = mutableListOf<VadEndpointTerminal>()
+        val terminalDecided = CountDownLatch(1)
+        val releaseTerminal = CountDownLatch(1)
+        val cancelRequested = CountDownLatch(1)
+        val consumerFailure = AtomicReference<Throwable?>()
+        val cancelFailure = AtomicReference<Throwable?>()
+        val source = RecordingSource(ArrayDeque(listOf(Pcm16Frame(16_000, ShortArray(320) { 3 }))), operations)
+        val policy = VadEndpointPolicy(
+            VadEndpointConfig(minimumSpeechFrames = 1, noSpeechTimeoutFrames = 1, hardLimitFrames = 1),
+            onTerminal = { terminal ->
+                terminals += terminal
+                terminalDecided.countDown()
+                check(releaseTerminal.await(5, TimeUnit.SECONDS))
+            },
+        )
+        val vad = object : VadEngine {
+            override fun accept(frame: Pcm16Frame) = VadEvent.SpeechStarted
+            override fun reset() = Unit
+            override fun close() = Unit
+        }
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
+        val coordinator = AsrSessionCoordinator(RecordingEngine(session, operations)).also {
+            it.afterConcurrentCancellationRequestForTest = cancelRequested::countDown
+        }
+        runImmediate {
+            coordinator.prepare(fixtureModel())
+            coordinator.start(source, vad, policy)
+        }
+        val consumer = Thread {
+            consumerFailure.set(runCatching { runImmediate { coordinator.consumeNextFrame() } }.exceptionOrNull())
+        }
+        val canceller = Thread {
+            cancelFailure.set(runCatching { coordinator.cancelAndDiscard() }.exceptionOrNull())
+        }
+
+        consumer.start()
+        try {
+            assertTrue(terminalDecided.await(5, TimeUnit.SECONDS))
+            canceller.start()
+            assertTrue(cancelRequested.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseTerminal.countDown()
+            consumer.join(5_000)
+            canceller.join(5_000)
+        }
+
+        assertFalse(consumer.isAlive)
+        assertFalse(canceller.isAlive)
+        assertNull(cancelFailure.get())
+        assertTrue(consumerFailure.get() is CancellationException)
+        assertEquals(listOf(VadEndpointTerminal.Finalize(FinalizeReason.HARD_LIMIT)), terminals)
+        assertFalse("session.accept" in operations)
+        assertEquals(0, session.finishCount)
+        assertEquals(1, source.stopCount)
+        assertEquals(1, source.closeCount)
+        assertEquals(1, session.cancelCount)
+        assertEquals(AsrUiState(phase = AsrPhase.READY), coordinator.state)
     }
 
     @Test
@@ -981,46 +1056,33 @@ class AsrSessionCoordinatorTest {
     }
 
     @Test
-    fun `blocked cancel survives source stop failure without leaking gate or ownership`() {
-        val readStarted = CountDownLatch(1)
-        val unblockRead = CountDownLatch(1)
-        val consumerFailure = AtomicReference<Throwable?>()
+    fun `cancel wakes the reader even when its source stop fails`() = runBlocking {
+        val readStarted = CompletableDeferred<Unit>()
         var closeCount = 0
         val canary = "native stop private details"
         val source = object : AudioFrameSource {
             override suspend fun read(): Pcm16Frame? {
-                readStarted.countDown()
-                check(unblockRead.await(5, TimeUnit.SECONDS))
-                throw CancellationException("raw PCM canary")
+                readStarted.complete(Unit)
+                awaitCancellation()
             }
-            override fun stop() {
-                unblockRead.countDown()
-                throw IllegalStateException(canary)
-            }
+            override fun stop(): Unit = throw IllegalStateException(canary)
             override fun close() { closeCount += 1 }
         }
-        val session = RecordingSession(emptyList(), AsrResult("must not finish"), mutableListOf())
+        val session = RecordingSession(emptyList(), AsrResult("unused"), mutableListOf())
         val coordinator = AsrSessionCoordinator(RecordingEngine(session, mutableListOf()))
-        runImmediate {
-            coordinator.prepare(fixtureModel())
-            coordinator.start(source)
+        coordinator.prepare(fixtureModel())
+        coordinator.start(source)
+        val consumer = async(Dispatchers.Default) {
+            runCatching { coordinator.consumeNextFrame() }.exceptionOrNull()
         }
-        val consumer = Thread {
-            try {
-                runImmediate { coordinator.consumeNextFrame() }
-            } catch (failure: Throwable) {
-                consumerFailure.set(failure)
-            }
+
+        val consumerFailure = withTimeout(5_000) {
+            readStarted.await()
+            withContext(Dispatchers.IO) { coordinator.cancelAndDiscard() }
+            consumer.await()
         }
-        consumer.start()
-        assertTrue(readStarted.await(5, TimeUnit.SECONDS))
-
-        coordinator.cancelAndDiscard()
-        consumer.join(5_000)
-
-        assertFalse(consumer.isAlive)
-        assertTrue(consumerFailure.get() is CancellationException)
-        assertTrue(!consumerFailure.get().toString().contains(canary))
+        assertTrue(consumerFailure is CancellationException)
+        assertFalse(consumerFailure.toString().contains(canary))
         assertEquals(1, closeCount)
         assertEquals(1, session.cancelCount)
         assertEquals(1, session.closeCount)
@@ -1029,98 +1091,152 @@ class AsrSessionCoordinatorTest {
     }
 
     @Test
-    fun `blocked cancel times out sanitized when source cannot unblock read`() {
-        val readStarted = CountDownLatch(1)
-        val releaseRead = CountDownLatch(1)
-        val consumerFailure = AtomicReference<Throwable?>()
+    fun `cancel times out while the awakened reader is stopping the source`() = runBlocking {
+        val readStarted = CompletableDeferred<Unit>()
+        val stopStarted = CompletableDeferred<Unit>()
+        val releaseStop = CountDownLatch(1)
         val source = object : AudioFrameSource {
             override suspend fun read(): Pcm16Frame? {
-                readStarted.countDown()
-                check(releaseRead.await(5, TimeUnit.SECONDS))
-                throw CancellationException("private PCM payload")
+                readStarted.complete(Unit)
+                awaitCancellation()
             }
-
-            override fun stop(): Unit = throw IllegalStateException("private native stop payload")
+            override fun stop() {
+                stopStarted.complete(Unit)
+                check(releaseStop.await(5, TimeUnit.SECONDS))
+            }
             override fun close() = Unit
         }
-        val session = RecordingSession(emptyList(), AsrResult("must not finish"), mutableListOf())
+        val session = RecordingSession(emptyList(), AsrResult("unused"), mutableListOf())
         val coordinator = AsrSessionCoordinator(
             RecordingEngine(session, mutableListOf()),
-            blockedCancelWaitTimeoutMillis = 50,
+            blockedCancelWaitTimeoutMillis = 100,
         )
-        runImmediate {
-            coordinator.prepare(fixtureModel())
-            coordinator.start(source)
+        coordinator.prepare(fixtureModel())
+        coordinator.start(source)
+        val consumer = async(Dispatchers.Unconfined) {
+            runCatching { coordinator.consumeNextFrame() }.exceptionOrNull()
         }
-        val consumer = Thread {
-            try {
-                runImmediate { coordinator.consumeNextFrame() }
-            } catch (failure: Throwable) {
-                consumerFailure.set(failure)
+        withTimeout(5_000) { readStarted.await() }
+        val canceller = async(Dispatchers.IO) {
+            runCatching { coordinator.cancelAndDiscard() }.exceptionOrNull()
+        }
+
+        try {
+            withTimeout(2_000) {
+                stopStarted.await()
+                val failure = canceller.await()
+                assertTrue(failure is IllegalStateException)
+                assertEquals("cancel timed out", failure?.message)
+                assertFalse(consumer.isCompleted)
             }
+        } finally {
+            releaseStop.countDown()
         }
-        consumer.start()
-        assertTrue(readStarted.await(5, TimeUnit.SECONDS))
-
-        val failure = assertThrows(IllegalStateException::class.java) {
-            coordinator.cancelAndDiscard()
-        }
-
-        assertEquals("cancel timed out", failure.message)
-        assertTrue(consumer.isAlive)
-        releaseRead.countDown()
-        consumer.join(5_000)
-        assertFalse(consumer.isAlive)
-        assertTrue(consumerFailure.get() is CancellationException)
-        assertFalse(consumerFailure.get().toString().contains("private PCM payload"))
+        assertEquals("ASR operation cancelled", consumer.await()?.message)
+        assertEquals(AsrUiState(phase = AsrPhase.READY), coordinator.state)
     }
 
     @Test
-    fun `cancel during blocked consume stops input then consumer owns discard ordering`() {
+    fun `cancel wakes a suspended read before the reader stops and discards it`() = runBlocking {
         val operations = mutableListOf<String>()
-        val readStarted = CountDownLatch(1)
-        val unblockRead = CountDownLatch(1)
-        val consumeFailure = AtomicReference<Throwable?>()
+        val readStarted = CompletableDeferred<Unit>()
         val source = object : AudioFrameSource {
             override suspend fun read(): Pcm16Frame? {
-                readStarted.countDown()
-                check(unblockRead.await(5, TimeUnit.SECONDS)) { "unblock timeout" }
-                throw CancellationException("private audio payload")
+                readStarted.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    operations += "source.read.cancelled"
+                }
             }
-            override fun stop() {
-                operations += "source.stop"
-                unblockRead.countDown()
-            }
+            override fun stop() { operations += "source.stop" }
             override fun close() { operations += "source.close" }
         }
-        val session = RecordingSession(emptyList(), AsrResult("must not finish"), operations)
+        val session = RecordingSession(emptyList(), AsrResult("unused"), operations)
         val coordinator = AsrSessionCoordinator(RecordingEngine(session, operations))
-        runImmediate {
-            coordinator.prepare(fixtureModel())
-            coordinator.start(source)
-        }
-        val consumer = Thread {
-            try { runImmediate { coordinator.consumeNextFrame() } } catch (failure: Throwable) {
-                consumeFailure.set(failure)
-            }
+        coordinator.prepare(fixtureModel())
+        coordinator.start(source)
+        val consumer = async(Dispatchers.Default) {
+            runCatching { coordinator.consumeNextFrame() }.exceptionOrNull()
         }
 
-        consumer.start()
-        assertTrue(readStarted.await(5, TimeUnit.SECONDS))
-        coordinator.cancelAndDiscard()
-        consumer.join(5_000)
-
-        assertFalse(consumer.isAlive)
-        assertTrue(consumeFailure.get() is CancellationException)
-        assertEquals("ASR operation cancelled", consumeFailure.get()?.message)
+        val consumeFailure = withTimeout(5_000) {
+            readStarted.await()
+            withContext(Dispatchers.IO) { coordinator.cancelAndDiscard() }
+            consumer.await()
+        }
+        assertTrue(consumeFailure is CancellationException)
+        assertEquals("ASR operation cancelled", consumeFailure?.message)
         assertEquals(AsrUiState(phase = AsrPhase.READY), coordinator.state)
         assertEquals(
-            listOf("source.stop", "source.stop", "source.close", "session.cancel", "session.close"),
+            listOf("source.read.cancelled", "source.stop", "source.close", "session.cancel", "session.close"),
             operations.takeLast(5),
         )
         assertEquals(1, session.cancelCount)
         assertEquals(1, session.closeCount)
         assertEquals(0, session.finishCount)
+    }
+
+    @Test
+    fun `cancel waits for its original consume even after another recording starts`() = runBlocking {
+        val firstRead = CompletableDeferred<Unit>()
+        val releaseFirstRead = CompletableDeferred<Unit>()
+        val nextRead = CompletableDeferred<Unit>()
+        val releaseNextRead = CompletableDeferred<Unit>()
+        val cancelRequested = CompletableDeferred<Unit>()
+        val releaseCanceller = CountDownLatch(1)
+        val operations = mutableListOf<String>()
+        val sessions = ArrayDeque<AsrSession>(List(2) {
+            RecordingSession(emptyList(), AsrResult("unused"), operations)
+        })
+        val coordinator = AsrSessionCoordinator(RecordingEngine(sessions, operations)).also {
+            it.afterConcurrentCancellationRequestForTest = {
+                cancelRequested.complete(Unit)
+                check(releaseCanceller.await(5, TimeUnit.SECONDS))
+            }
+        }
+        fun pausedSource(
+            entered: CompletableDeferred<Unit>,
+            release: CompletableDeferred<Unit>,
+        ) = object : AudioFrameSource {
+            override suspend fun read(): Pcm16Frame {
+                entered.complete(Unit)
+                release.await()
+                return Pcm16Frame(16_000, ShortArray(320))
+            }
+            override fun stop() = Unit
+            override fun close() = Unit
+        }
+
+        coordinator.prepare(fixtureModel())
+        coordinator.start(pausedSource(firstRead, releaseFirstRead))
+        val first = async(Dispatchers.Default) {
+            runCatching { coordinator.consumeNextFrame() }.exceptionOrNull()
+        }
+        try {
+            withTimeout(5_000) { firstRead.await() }
+            val canceller = async(Dispatchers.IO) { coordinator.cancelAndDiscard() }
+            withTimeout(5_000) {
+                cancelRequested.await()
+                releaseFirstRead.complete(Unit)
+                assertTrue(first.await() is CancellationException)
+            }
+            coordinator.start(pausedSource(nextRead, releaseNextRead))
+            val next = async(Dispatchers.Default) { coordinator.consumeNextFrame() }
+            withTimeout(2_000) {
+                nextRead.await()
+                releaseCanceller.countDown()
+                canceller.await()
+                assertFalse(next.isCompleted)
+                releaseNextRead.complete(Unit)
+                assertTrue(next.await())
+            }
+            coordinator.cancelAndDiscard()
+        } finally {
+            releaseFirstRead.complete(Unit)
+            releaseNextRead.complete(Unit)
+            releaseCanceller.countDown()
+        }
     }
 
     @Test
