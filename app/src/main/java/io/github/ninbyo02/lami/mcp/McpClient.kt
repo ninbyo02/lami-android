@@ -58,7 +58,7 @@ internal class McpClient(
         try {
             // Google uses stateless 2026 MCP with per-request metadata.
             // Other servers use the 2025 Streamable HTTP initialization protocol.
-            if (!endpoint.service.isGoogle) {
+            if (!endpoint.stateless) {
                 val initialized = call("initialize", JsonObject().apply {
                     addProperty("protocolVersion", PROTOCOL)
                     add("capabilities", JsonObject())
@@ -74,7 +74,7 @@ internal class McpClient(
                 version = negotiated
                 transport.post(message("notifications/initialized", null, null), null, version, sessionId)
             } else {
-                version = GOOGLE_MCP_PROTOCOL
+                version = MCP_STATELESS_PROTOCOL
             }
             val discovered = linkedMapOf<String, McpTool>()
             val seen = mutableSetOf<String>()
@@ -175,7 +175,7 @@ internal class McpClient(
     private suspend fun call(method: String, params: JsonObject): JsonObject {
         requireActive()
         val id = nextId++
-        val payload = if (endpoint.service.isGoogle) params.deepCopy().apply { add("_meta", googleMcpMeta()) } else params
+        val payload = if (endpoint.stateless) params.deepCopy().apply { add("_meta", mcpStatelessMeta(endpoint.service.isGoogle)) } else params
         val reply = transport.post(message(method, id, payload), id, version, sessionId)
         requireActive()
         val received = reply.sessionId
