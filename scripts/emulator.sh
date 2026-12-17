@@ -12,11 +12,12 @@ usage() {
   cat <<'USAGE'
 Usage:
   emulator.sh list
-  emulator.sh start [AVD_NAME]
+  emulator.sh start [AVD_NAME] [SERIAL]
   emulator.sh stop  [SERIAL]
   emulator.sh wait  [SERIAL]
   emulator.sh install [SERIAL] <APK_PATH>
   emulator.sh test [SERIAL] [GRADLE_TASK] [-- <extra gradle args...>]
+  emulator.sh chat-smoke [AVD_NAME] [SERIAL] [-- <extra gradle args...>]
   emulator.sh doctor
   emulator.sh data-size [SERIAL]
   emulator.sh recreate-data [AVD_NAME]
@@ -360,6 +361,10 @@ is_running() {
 start_emulator() {
   local avd="${1:-$AVD_NAME_DEFAULT}"
   local serial="${2:-$EMU_SERIAL_DEFAULT}"
+  local port="$EMU_PORT"
+  if [[ "$serial" =~ ^emulator-([0-9]+)$ ]]; then
+    port="${BASH_REMATCH[1]}"
+  fi
 
   need "$ADB_BIN"
   need "$EMU_BIN"
@@ -375,14 +380,14 @@ start_emulator() {
 
   local log_dir_abs="${SCRIPT_DIR}/${LOG_DIR}"
   mkdir -p "$log_dir_abs"
-  local emu_log="${log_dir_abs}/emulator-${EMU_PORT}-$(date +%Y%m%d_%H%M%S).log"
+  local emu_log="${log_dir_abs}/emulator-${port}-$(date +%Y%m%d_%H%M%S).log"
 
-  log "Starting emulator: AVD=${avd}, SERIAL=${serial}, PORT=${EMU_PORT}"
+  log "Starting emulator: AVD=${avd}, SERIAL=${serial}, PORT=${port}"
   log "Flags: ${flags}"
   log "Log: ${emu_log}"
 
   # -port で serial を固定化（emulator-5554 など）
-  nohup "$EMU_BIN" -avd "$avd" -port "$EMU_PORT" $flags >"$emu_log" 2>&1 & disown || true
+  nohup "$EMU_BIN" -avd "$avd" -port "$port" $flags >"$emu_log" 2>&1 & disown || true
 
   wait_boot "$serial"
 }
@@ -418,13 +423,17 @@ stop_emulator() {
 install_apk() {
   local serial="${1:-$EMU_SERIAL_DEFAULT}"
   local apk="${2:-}"
+  local -a options=(-r -d)
+  if [[ -n "${3:-}" ]]; then
+    options+=(--pkg "$3")
+  fi
   [[ -n "$apk" ]] || die "APK path required"
   [[ -f "$apk" ]] || die "APK not found: $apk"
   need "$ADB_BIN"
 
   wait_boot "$serial"
   log "Installing APK: ${apk} -> ${serial}"
-  "$ADB_BIN" -s "$serial" install -r -d "$apk"
+  "$ADB_BIN" -s "$serial" install "${options[@]}" "$apk"
 }
 
 run_test() {
@@ -446,6 +455,78 @@ run_test() {
 
   log "Running Gradle task: ${task} on ${serial}"
   ( cd "$repo_root" && ANDROID_SERIAL="$serial" ./gradlew "$task" "${extra[@]}" )
+}
+
+require_smoke_emulator() {
+  local avd="$1" serial="$2" actual_avd
+  [[ "$("$ADB_BIN" -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] ||
+    die "Chat smoke requires an Android emulator: ${serial}"
+  actual_avd="$("$ADB_BIN" -s "$serial" emu avd name | tr -d '\r')"
+  actual_avd="${actual_avd%%$'\n'*}"
+  [[ "$actual_avd" == "$avd" ]] || die "${serial} is running '${actual_avd}', expected '${avd}'"
+}
+
+run_chat_smoke_phase() {
+  local serial="$1" app_id="$2" run_id="$3" method="$4" output
+  local test_class=io.github.ninbyo02.lami.ui.screens.home.EmulatorChatSmokeInstrumentedTest
+  local -a command=("$ADB_BIN" -s "$serial" shell am instrument -w -r
+    -e class "${test_class}#${method}" -e chatSmokeId "$run_id" "${app_id}.test/androidx.test.runner.AndroidJUnitRunner")
+  if command -v timeout >/dev/null 2>&1; then
+    command=(timeout 240 "${command[@]}")
+  fi
+  output="$("${command[@]}")" || {
+    printf '%s\n' "$output"
+    die "Instrumentation could not complete: ${method}"
+  }
+  output="${output//$'\r'/}"
+  printf '%s\n' "$output"
+  if ! grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$output" || ! grep -Fxq 'OK (1 test)' <<< "$output"; then
+    die "Chat smoke failed: ${method}"
+  fi
+}
+
+run_chat_smoke() {
+  local avd="$AVD_NAME_DEFAULT" serial="$EMU_SERIAL_DEFAULT"
+  if [[ -n "${1:-}" && "$1" != -- ]]; then avd="$1"; shift; fi
+  if [[ -n "${1:-}" && "$1" != -- ]]; then serial="$1"; shift; fi
+  if (( $# )); then
+    [[ "$1" == -- ]] || die "expected -- before Gradle arguments"
+    shift
+  fi
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]] || die "Chat smoke requires an emulator serial (emulator-PORT)"
+  need "$ADB_BIN"
+  if is_running "$serial"; then
+    require_smoke_emulator "$avd" "$serial"
+  else
+    list_avds | grep -Fxq -- "$avd" || die "AVD '${avd}' not found (use emulator.sh list)"
+    local flags
+    flags="$(build_emu_flags)"
+    [[ ! "$flags" =~ (^|[[:space:]])-wipe-data([[:space:]]|$) ]] || die "Disable -wipe-data before running chat smoke"
+  fi
+  start_emulator "$avd" "$serial"
+
+  local repo_root apk_dir app_id=io.github.ninbyo02.lami.emulatorsmoke run_id
+  repo_root="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+  apk_dir="$repo_root/build/emulator-chat-smoke/app/outputs/apk"
+  run_id="$(date +%s)-$$-$RANDOM"
+  log "Building StandardDebug and its test APK for ${app_id}"
+  (
+    cd "$repo_root"
+    ./gradlew :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest "$@" \
+      --project-cache-dir "$repo_root/.gradle/emulator-chat-smoke" -Plami.emulatorChatSmoke=true \
+      -Plami.allowMissingQairt244Jni=true -Plami.standardNpuRuntimeEnabled=false \
+      -Plami.debugApplicationIdSuffix=.emulatorsmoke
+  )
+  require_smoke_emulator "$avd" "$serial"
+  install_apk "$serial" "$apk_dir/standard/debug/app-standard-debug.apk" "$app_id"
+  install_apk "$serial" "$apk_dir/androidTest/standard/debug/app-standard-debug-androidTest.apk" "${app_id}.test"
+
+  log "Checking send, stop during streaming, and resend"
+  run_chat_smoke_phase "$serial" "$app_id" "$run_id" sendsStopsAndResends
+  log "Restarting ${app_id} and reopening chat history"
+  "$ADB_BIN" -s "$serial" shell am force-stop "$app_id"
+  run_chat_smoke_phase "$serial" "$app_id" "$run_id" reopensHistoryAfterRestart
+  log "Chat smoke passed on ${serial}"
 }
 
 cmd="${1:-}"
@@ -482,6 +563,9 @@ case "$cmd" in
     ;;
   test)
     run_test "${2:-$EMU_SERIAL_DEFAULT}" "${3:-:app:connectedDebugAndroidTest}" "${@:4}"
+    ;;
+  chat-smoke)
+    run_chat_smoke "${@:2}"
     ;;
   *)
     die "unknown command: $cmd (use --help)"

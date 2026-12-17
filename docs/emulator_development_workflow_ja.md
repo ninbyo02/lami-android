@@ -1,10 +1,30 @@
 # LAMIの実機なし開発環境
 
+## 現行のStandardDebugで会話を検証する
+
+Android 14以降のAVDを用意し、現在のリポジトリルートから実行する。
+
+```sh
+./scripts/emulator.sh chat-smoke
+```
+
+AVDとADB serialは `scripts/emulator.env` の設定を使う。指定して起動する場合は、`./scripts/emulator.sh list` でAVD名を確認する。
+
+```sh
+./scripts/emulator.sh chat-smoke LAMI_API_35 emulator-5560
+```
+
+コマンドは本体とテストAPKを組み立て、検証用アプリID `io.github.ninbyo02.lami.emulatorsmoke` のStandardDebugを指定したAVDにインストールする。通常のチャット画面から送信し、途中の固定応答を受け取ったところで停止し、同じ入力を再送する。停止と完了の保存を確認してからアプリのプロセスを停止し、新しいプロセスでチャット一覧から同じ会話を開く。全工程が成功すると `Chat smoke passed` を表示する。
+
+APKの出力先は `build/emulator-chat-smoke/app`。固定応答はエミュレーター内のテスト用HTTPサーバーが返す。履歴確認後にテスト会話を削除し、AVDは起動したままにする。ビルドの依存がキャッシュ済みなら、末尾に `-- --offline` を指定できる。
+
+## PC CPU推論とGoogle TTSを使う環境
+
 PCデスクトップ／アプリ一覧の **LAMI Emulator Development** から起動できる。
 Google日本語TTSを備えたAndroidエミュレータ、PC CPU推論、画面と音声の転送をまとめて準備する。
 起動済みのエミュレータ・サーバー・転送画面を再利用する。
 
-## 開く・状態確認
+### 開く・状態確認
 現在のPCの作業リポジトリは `/home/sato/lami-tts-daemon/emulator-tts-integration-20261017`。
 このディレクトリから:
 
@@ -29,7 +49,7 @@ PC再起動後はログインしてから起動する。OSログイン時の自�
 初期インストール済みAPK・AVD・音声データがない場合は、先に既存のビルド／Google TTS準備手順を実施する。
 このコマンドはパッケージやモデルをインターネットから自動取得しない。
 
-## 会話と読み上げの確認
+### 会話と読み上げの確認
 ```sh
 python3 scripts/voice/check_emulator_android_tts.py --serial emulator-5582 --output /tmp/lami-tts-check.json
 python3 scripts/voice/run_phone_free_development.py --serial emulator-5582 --output-dir /tmp/lami-development-check
@@ -40,7 +60,7 @@ python3 scripts/voice/run_phone_free_development.py --serial emulator-5582 --out
 両方とも新しい会話を追加し、対象debugアプリだけを再起動する。結果JSONは成功・失敗を明示する。
 自動検証で確認するTTS完了と、スピーカーからの実際の可聴性・声質は区別する。
 
-## 開発したAPKを反映する
+### 開発したAPKを反映する
 リポジトリの変更後、エミュレータ向けのdebug APKをビルドする。
 
 ```sh
@@ -55,7 +75,7 @@ python3 scripts/voice/start_emulator_development.py start
 
 関連: `emulator_android_tts_ja.md`、`phone_free_development_ja.md`。
 
-## 検証した起動動作
+### 検証した起動動作
 2026-10-17: 状態確認、連続2回の起動（同一プロセス再利用）、閉じた転送画面の再作成、AVD停止後の起動とTTS設定保持を確認した。
 PC全体の再起動は実施していない。共有のCPUブリッジを停止せずに再利用しているため、ブリッジの未起動時の自動起動分岐は今回の実測対象外。
 起動・状態確認は環境の準備状況を判定する。会話・モデル品質・可聴性を保証する判定ではない。
