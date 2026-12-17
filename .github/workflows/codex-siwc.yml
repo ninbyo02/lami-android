@@ -4,7 +4,10 @@ on:
   pull_request:
     paths:
       - 'tools/codex_bridge/siwc_*.py'
-      - 'tools/codex_bridge/test_siwc.py'
+      - 'tools/codex_bridge/test_siwc*.py'
+      - 'tools/codex_bridge/server.py'
+      - 'tools/codex_bridge/sources.py'
+      - 'tools/codex_bridge/chat_responses.py'
       - 'tools/codex_bridge/requirements-siwc.txt'
       - '.github/workflows/codex-siwc.yml'
   push:
@@ -12,7 +15,10 @@ on:
       - main
     paths:
       - 'tools/codex_bridge/siwc_*.py'
-      - 'tools/codex_bridge/test_siwc.py'
+      - 'tools/codex_bridge/test_siwc*.py'
+      - 'tools/codex_bridge/server.py'
+      - 'tools/codex_bridge/sources.py'
+      - 'tools/codex_bridge/chat_responses.py'
       - 'tools/codex_bridge/requirements-siwc.txt'
       - '.github/workflows/codex-siwc.yml'
 
@@ -35,5 +41,5 @@ jobs:
       - name: Compile and run offline OAuth and Responses tests
         working-directory: tools/codex_bridge
         run: |
-          python -m py_compile siwc_auth.py siwc_cli.py
-          python -m unittest -v test_siwc
+          python -m py_compile siwc_auth.py siwc_cli.py siwc_development.py siwc_appserver_preview.py siwc_isolation_probe.py
+          python -m unittest -v test_siwc test_siwc_development
