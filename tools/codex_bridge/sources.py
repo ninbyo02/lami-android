@@ -152,4 +152,3 @@ def codex_arguments(codex, source, model, context):
     for key, value in options.items():
         argv.extend(["-c", key + "=" + value])
     return argv
-

@@ -467,4 +467,3 @@ internal fun AgentTask.statusLabel(): String = when (state) {
 
 internal fun formatTime(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, Locale.JAPAN).format(Date(epochMs))
-
