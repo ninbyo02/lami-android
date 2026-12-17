@@ -24,10 +24,14 @@
 
 ## Google Cloud の設定（運用者が実施）
 
-1. Google Cloud プロジェクトで対象の Workspace MCP API を有効化する。
-2. OAuth 同意画面および Android OAuth クライアントを設定する。実際の applicationId と
-   署名証明書 SHA-1 に一致するクライアントを作成し、AI エージェント用の指定を有効にする。
-   Debug と配布署名は別設定になる場合がある。
+1. 専用のAndroidアプリIDを使うWorkspace版をビルドする。Standardの場合は
+   `./gradlew :app:assembleStandardDebug -Plami.workspaceMcpOAuth=true` で
+   `io.github.ninbyo02.lami.workspacemcp` になる。Gmail、Drive、Tasksのスペース連携には通常版の
+   Android OAuthクライアントを使う。汎用HTTPS MCPは両方のビルドから利用できる。
+   [GoogleのOAuthクライアント設定](https://developers.google.com/workspace/guides/configure-mcp-servers#rejected_requests_from_user-delegated_oauth_clients)
+2. Google Cloud プロジェクトで利用するWorkspaceのMCPサービスと製品APIを有効にする。
+   同じプロジェクトでWorkspace版の実際のアプリIDと署名証明書SHA-1をAndroid OAuthクライアントに登録し、
+   AIエージェント用の指定を有効にする。開発署名と配布署名に応じて設定する。
 3. テストユーザー、組織の管理者ポリシー、対象スコープの審査・API 利用条件を確認する。
 4. Android の Google Play services Authorization API で認証する。
    対象サービスと読み取り/書き込みに限定したスコープを要求し、付与不足なら接続しない。

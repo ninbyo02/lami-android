@@ -388,6 +388,7 @@ internal fun SpaceMailDialog(
 private fun mailIssueText(provider: SpaceMailProvider, issue: SpaceConnectionIssue): String = when (issue) {
     SpaceConnectionIssue.SIGN_IN_REQUIRED -> stringResource(R.string.space_mail_reconnect, provider.displayName)
     SpaceConnectionIssue.PLAY_SERVICES_REQUIRED -> stringResource(R.string.space_gmail_play_services)
+    SpaceConnectionIssue.GOOGLE_REST_BUILD_REQUIRED -> stringResource(R.string.space_google_separate_build)
     SpaceConnectionIssue.SETUP_REQUIRED -> stringResource(when (provider) {
         SpaceMailProvider.GMAIL -> R.string.space_gmail_setup_required
         SpaceMailProvider.HOTMAIL -> R.string.space_hotmail_setup_required

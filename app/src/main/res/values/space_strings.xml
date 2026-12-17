@@ -169,4 +169,6 @@
     <string name="space_incomplete">The space reply is incomplete. Send the request again.</string>
     <string name="space_save_failed">Could not save the space.</string>
     <string name="space_text_only">Clear attachments and web search before sending. Use Add images to choose images for the space.</string>
+    <string name="mcp_google_separate_build">Open the Workspace build configured for Google OAuth to authorize Google tools.</string>
+    <string name="space_google_separate_build">Open the regular LAMI build to connect this Google service to Spaces.</string>
 </resources>

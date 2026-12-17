@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.matcher.RootMatchers.withDecorView
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
@@ -322,16 +323,29 @@ class SpaceWorkspaceInstrumentedTest {
     @Test
     fun createsRejectsAndRevisesThenReopensSavedVersions() {
         val context = compose.activity.applicationContext
+        val database = ChatDatabase.getDatabase(context)
+        val mcpInstruction = "/mcp Google Drive"
         selectChat(chat)
+        compose.onNodeWithTag("chat-composer-input").performTextReplacement(mcpInstruction)
+        clickEnabled("chat-composer-send")
+        compose.onNodeWithTag("mcp_session_dialog").assertIsDisplayed()
+        assertNull(backend.chatRequests.poll(300, TimeUnit.MILLISECONDS))
+        assertTrue(runBlocking { database.messageDao().getAllMessages(chat.chatId).first().isEmpty() })
+        pressBack()
+        compose.onNodeWithTag("mcp_session_dialog").assertDoesNotExist()
+
         openLibrary()
         compose.onNodeWithTag("create-space").performClick()
-
-        assertTrue(send(CREATE).contains("<script type=\"text/typescript\">"))
-        val database = ChatDatabase.getDatabase(context)
+        val spaceInstruction = "$mcpInstruction を見出しにしてください。"
+        val externalPrompt = send(spaceInstruction)
+        assertTrue(externalPrompt.contains("<script type=\"text/typescript\">"))
+        assertTrue(externalPrompt.endsWith(spaceInstruction))
         val question = runBlocking {
             database.messageDao().getAllMessages(chat.chatId).first().first { it.isSendbyMe }
         }
-        val id = requireNotNull(SpaceRequest.decode(question.message)).id.also { spaceIds += it }
+        val request = requireNotNull(SpaceRequest.decode(question.message))
+        assertEquals(spaceInstruction, request.instruction)
+        val id = request.id.also { spaceIds += it }
         val store = SpaceStore(context.filesDir.resolve("spaces"))
         openSavedVersion()
         assertPageText("First:0")

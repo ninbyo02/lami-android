@@ -8,7 +8,7 @@ import java.io.IOException
 internal data class SpaceAccount(val id: String, val label: String = id)
 
 internal enum class SpaceConnectionIssue {
-    SIGN_IN_REQUIRED, PLAY_SERVICES_REQUIRED, SETUP_REQUIRED, UNAVAILABLE, STORAGE, RESOURCE_UNAVAILABLE,
+    SIGN_IN_REQUIRED, PLAY_SERVICES_REQUIRED, GOOGLE_REST_BUILD_REQUIRED, SETUP_REQUIRED, UNAVAILABLE, STORAGE, RESOURCE_UNAVAILABLE,
 }
 
 internal class SpaceConnectionFailure(val issue: SpaceConnectionIssue, val status: Int? = null) : IOException()

@@ -315,6 +315,7 @@ private fun taskTitle(title: String) = title.ifBlank { stringResource(R.string.s
 private fun tasksIssueText(issue: SpaceConnectionIssue) = stringResource(when (issue) {
     SpaceConnectionIssue.SIGN_IN_REQUIRED -> R.string.space_tasks_reconnect
     SpaceConnectionIssue.PLAY_SERVICES_REQUIRED -> R.string.space_tasks_play_services
+    SpaceConnectionIssue.GOOGLE_REST_BUILD_REQUIRED -> R.string.space_google_separate_build
     SpaceConnectionIssue.SETUP_REQUIRED -> R.string.space_tasks_setup_required
     SpaceConnectionIssue.UNAVAILABLE -> R.string.space_tasks_unavailable
     SpaceConnectionIssue.STORAGE -> R.string.space_tasks_storage_failed

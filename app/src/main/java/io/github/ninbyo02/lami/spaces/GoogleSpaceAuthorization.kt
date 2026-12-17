@@ -14,6 +14,7 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
+import io.github.ninbyo02.lami.BuildConfig
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,11 +28,13 @@ internal class GoogleSpaceAuthorization(context: Context, vararg requestedScopes
     override suspend fun authorize(activity: Activity): SpaceAccessGrant = request(account = null)
 
     override suspend fun renew(accountId: String, rejectedToken: SpaceAccessGrant.Token?): SpaceAccessGrant.Token {
+        requireRestClient()
         if (rejectedToken != null) clear(rejectedToken)
         return request(accountId) as? SpaceAccessGrant.Token ?: throw SpaceConnectionFailure(SpaceConnectionIssue.SIGN_IN_REQUIRED)
     }
 
     private suspend fun request(account: String?): SpaceAccessGrant {
+        requireRestClient()
         if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) != ConnectionResult.SUCCESS) {
             throw SpaceConnectionFailure(SpaceConnectionIssue.PLAY_SERVICES_REQUIRED)
         }
@@ -53,9 +56,16 @@ internal class GoogleSpaceAuthorization(context: Context, vararg requestedScopes
     }
 
     override fun complete(data: Intent?): SpaceAccessGrant.Token = try {
+        requireRestClient()
         client.getAuthorizationResultFromIntent(data).requireToken()
     } catch (failure: ApiException) {
         throw failure.asConnectionFailure()
+    }
+
+    private fun requireRestClient() {
+        if (BuildConfig.WORKSPACE_MCP_OAUTH) {
+            throw SpaceConnectionFailure(SpaceConnectionIssue.GOOGLE_REST_BUILD_REQUIRED)
+        }
     }
 
     private suspend fun clear(token: SpaceAccessGrant.Token) {

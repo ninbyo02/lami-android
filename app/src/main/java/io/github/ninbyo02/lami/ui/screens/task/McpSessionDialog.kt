@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -46,6 +47,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.mcp.McpApproval
 import io.github.ninbyo02.lami.mcp.McpClient
 import io.github.ninbyo02.lami.mcp.McpChatDraft
@@ -106,7 +109,7 @@ internal fun McpSessionDialog(initialService: McpService? = null, initialDraft: 
         authRequest = null
         consentVisible = false
         if (choice == null || !choice.isGoogle || access.isNullOrBlank() ||
-            !grant.grantedScopes.containsAll(choice.googleScopes(allowWrites))) {
+            !grant.grantedScopes.orEmpty().containsAll(choice.googleScopes(allowWrites))) {
             access?.let { credential ->
                 runCatching { authorization.clearToken(ClearTokenRequest.builder().setToken(credential).build()) }
             }
@@ -214,7 +217,9 @@ internal fun McpSessionDialog(initialService: McpService? = null, initialDraft: 
                     }
                     val choice = service
                     if (choice != null) {
-                        if (choice.isGoogle) {
+                        if (choice.isGoogle && !BuildConfig.WORKSPACE_MCP_OAUTH) {
+                            Text(stringResource(R.string.mcp_google_separate_build))
+                        } else if (choice.isGoogle) {
                             Text("Google 公式 MCP（AI エージェント用 OAuth）。必要なサービス・権限のみを要求します。書き込みには個別確認が必要です。")
                             OutlinedButton(
                                 onClick = { clearGoogleToken(); allowWrites = !allowWrites; notice = null },

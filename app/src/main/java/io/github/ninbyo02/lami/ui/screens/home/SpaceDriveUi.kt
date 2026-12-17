@@ -384,6 +384,7 @@ internal fun SpaceDriveDialog(spaceId: String, onClose: () -> Unit, repositoryOv
 private fun driveIssueText(issue: SpaceConnectionIssue) = stringResource(when (issue) {
     SpaceConnectionIssue.SIGN_IN_REQUIRED -> R.string.space_drive_reconnect
     SpaceConnectionIssue.PLAY_SERVICES_REQUIRED -> R.string.space_drive_play_services
+    SpaceConnectionIssue.GOOGLE_REST_BUILD_REQUIRED -> R.string.space_google_separate_build
     SpaceConnectionIssue.SETUP_REQUIRED -> R.string.space_drive_setup_required
     SpaceConnectionIssue.UNAVAILABLE -> R.string.space_drive_unavailable
     SpaceConnectionIssue.STORAGE -> R.string.space_drive_storage_failed

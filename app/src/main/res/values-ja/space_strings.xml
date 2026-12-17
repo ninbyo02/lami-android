@@ -169,4 +169,6 @@
     <string name="space_incomplete">スペースの生成が完了しませんでした。依頼を再送してください。</string>
     <string name="space_save_failed">スペースを保存できませんでした。</string>
     <string name="space_text_only">添付とウェブ検索を解除してから送信してください。スペース用の画像は「画像素材を追加」から選べます。</string>
+    <string name="mcp_google_separate_build">Googleのツールを使うには、専用のOAuthクライアントを設定したWorkspace版を開いてください。</string>
+    <string name="space_google_separate_build">このGoogleサービスをスペースに接続するには、通常版のLAMIを開いてください。</string>
 </resources>
