@@ -228,7 +228,7 @@ internal fun parseLocalWeatherForecast(json: JSONObject, place: String, dayOffse
 private fun JSONArray.localDate(index: Int): LocalDate? =
     (opt(index) as? String)?.takeIf { it.length == 10 }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
-private fun String.validLocationLabel(): String? = trim().takeIf { value ->
+internal fun String.validLocationLabel(): String? = trim().takeIf { value ->
     value.length in 1..100 && value.all { it.isLetterOrDigit() || it in " ・、,.'’-‐-" }
 }
 

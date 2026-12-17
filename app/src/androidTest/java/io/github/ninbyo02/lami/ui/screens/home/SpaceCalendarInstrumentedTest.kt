@@ -18,7 +18,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.matcher.RootMatchers.withDecorView
+import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed as isAndroidViewDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -34,6 +37,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matchers.allOf
 import org.json.JSONArray
 import org.json.JSONTokener
 import org.junit.Assert.assertEquals
@@ -174,7 +178,8 @@ class SpaceCalendarInstrumentedTest {
 
     private fun evaluate(script: String): String {
         val result = CompletableFuture<String>()
-        onView(isAssignableFrom(WebView::class.java)).check { view, missing ->
+        val page = allOf(isAssignableFrom(WebView::class.java), isAndroidViewDisplayed())
+        onView(page).inRoot(withDecorView(hasDescendant(page))).check { view, missing ->
             if (missing != null) throw missing
             (view as WebView).evaluateJavascript(script) { result.complete(it) }
         }

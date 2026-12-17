@@ -6,6 +6,8 @@ import android.util.AtomicFile
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Collections
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -46,22 +48,73 @@ internal data class SpaceDraftSelection(
     val id: String,
     val repair: SpaceRepairSource? = null,
     val addedImageIds: List<String> = emptyList(),
+    val removedImageIds: List<String> = emptyList(),
 )
 
 internal class SpaceStore internal constructor(private val directory: File) {
     private val lock = Mutex()
     private val draftsDirectory = directory.resolve("drafts")
+    private val deletedDirectory = directory.resolve("deleted")
     private val placementFile = AtomicFile(directory.resolve("placements.json"))
     private val catalogState = MutableStateFlow<SpaceCatalog?>(null)
     private val calendarLinks = MutableStateFlow<Map<String, SpaceCalendarLink?>>(emptyMap())
+    private val weatherPlaces = MutableStateFlow<Map<String, String?>>(emptyMap())
     val catalog = catalogState.asStateFlow()
 
     suspend fun loadCatalog() = withContext(Dispatchers.IO) {
-        lock.withLock { if (catalogState.value == null) refreshLocked() }
+        lock.withLock {
+            if (catalogState.value == null) {
+                deletedDirectory.listFiles().orEmpty().forEach { purgeDeletedFiles(it) }
+                refreshLocked()
+            }
+        }
     }
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         lock.withLock { refreshLocked() }
+    }
+
+    suspend fun isDeleted(id: String): Boolean = withContext(Dispatchers.IO) { wasDeleted(id) }
+
+    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+        require(isSpaceId(id))
+        lock.withLock {
+            val removed = deletedDirectory.resolve(id)
+            if (!removed.isDirectory) {
+                if (files(id).isEmpty()) throw FileNotFoundException("The space could not be read")
+                if (!deletedDirectory.isDirectory && !deletedDirectory.mkdirs()) {
+                    throw IOException("Could not create the space deletion directory")
+                }
+                // Keep the empty directory after purging so an old chat reply cannot re-create the space.
+                Files.move(directory.resolve(id).toPath(), removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+            val filesPurged = purgeDeletedFiles(removed)
+            calendarLinks.value = calendarLinks.value - id
+            weatherPlaces.value = weatherPlaces.value - id
+            clearDeletedDrafts(id)
+            val pinsPruned = pruneDeletedPins()
+            refreshLocked()
+            filesPurged && pinsPruned
+        }
+    }
+
+    private fun wasDeleted(id: String): Boolean = isSpaceId(id) && deletedDirectory.resolve(id).isDirectory
+
+    private fun purgeDeletedFiles(removed: File): Boolean {
+        if (!isSpaceId(removed.name)) return true
+        val contents = removed.listFiles() ?: return false
+        return contents.map { it.deleteRecursively() }.all { it }
+    }
+
+    private fun clearDeletedDrafts(id: String) {
+        draftsDirectory.listFiles().orEmpty()
+            .map { it.name.removeSuffix(".bak").removeSuffix(".new") }
+            .filter { (it.toIntOrNull() ?: 0) > 0 }
+            .distinct()
+            .forEach { name ->
+                val draft = AtomicFile(draftsDirectory.resolve(name))
+                if (runCatching { readDraftSelection(draft)?.id }.getOrNull() == id) draft.delete()
+            }
     }
 
     fun calendarLink(id: String): Flow<SpaceCalendarLink?> = calendarLinks.map { it[id] }.distinctUntilChanged()
@@ -86,6 +139,27 @@ internal class SpaceStore internal constructor(private val directory: File) {
             }
             if (readCalendarLink(file) != link) throw IOException("Could not verify the calendar connection")
             calendarLinks.value = calendarLinks.value + (id to link)
+        }
+    }
+
+    fun weatherPlace(id: String): Flow<String?> = weatherPlaces.map { it[id] }.distinctUntilChanged()
+
+    suspend fun loadWeatherPlace(id: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (id !in weatherPlaces.value && !wasDeleted(id)) {
+                weatherPlaces.value = weatherPlaces.value + (id to readWeatherPlace(weatherPlaceFile(id)))
+            }
+        }
+    }
+
+    suspend fun setWeatherPlace(id: String, place: String?) = withContext(Dispatchers.IO) {
+        require(place == null || (place.isNotBlank() && place.length <= 100))
+        lock.withLock {
+            if (files(id).isEmpty()) throw FileNotFoundException("The space could not be read")
+            val file = weatherPlaceFile(id)
+            if (place == null) file.delete() else write(file, place.toByteArray(Charsets.UTF_8))
+            if (readWeatherPlace(file) != place) throw IOException("Could not verify the weather location")
+            weatherPlaces.value = weatherPlaces.value + (id to place)
         }
     }
 
@@ -131,7 +205,7 @@ internal class SpaceStore internal constructor(private val directory: File) {
     }
 
     suspend fun draftSelection(chatId: Int): SpaceDraftSelection? = withContext(Dispatchers.IO) {
-        lock.withLock { readDraftSelection(draftFile(chatId)) }
+        lock.withLock { readDraftSelection(draftFile(chatId))?.takeUnless { wasDeleted(it.id) } }
     }
 
     suspend fun chatsWithDrafts(): Set<Int> = withContext(Dispatchers.IO) {
@@ -143,8 +217,12 @@ internal class SpaceStore internal constructor(private val directory: File) {
     }
 
     suspend fun setDraftSelection(chatId: Int, selection: SpaceDraftSelection?) = withContext(Dispatchers.IO) {
-        require(selection == null || (isSpaceId(selection.id) && validSpaceImageIds(selection.addedImageIds)))
-        lock.withLock { writeDraftSelection(draftFile(chatId), selection) }
+        require(selection == null || (isSpaceId(selection.id) &&
+            validSpaceImageIds(selection.addedImageIds) && validSpaceImageIds(selection.removedImageIds)))
+        lock.withLock {
+            if (selection != null && wasDeleted(selection.id)) throw FileNotFoundException("The space was deleted")
+            writeDraftSelection(draftFile(chatId), selection)
+        }
     }
 
     fun image(spaceId: String, imageId: String): SpaceImage {
@@ -162,7 +240,9 @@ internal class SpaceStore internal constructor(private val directory: File) {
         require(uris.isNotEmpty() && selection.addedImageIds.size + uris.size <= SPACE_IMAGE_LIMIT)
         lock.withLock {
             val file = draftFile(chatId)
-            if (readDraftSelection(file) != selection) throw IOException("The space draft changed")
+            if (wasDeleted(selection.id) || readDraftSelection(file) != selection) {
+                throw IOException("The space draft changed")
+            }
             val images = uris.map { image(selection.id, UUID.randomUUID().toString()) }
             val updated = selection.copy(addedImageIds = selection.addedImageIds + images.map(SpaceImage::id))
             try {
@@ -187,10 +267,12 @@ internal class SpaceStore internal constructor(private val directory: File) {
         lock.withLock {
             val file = draftFile(chatId)
             val selection = readDraftSelection(file)
-            if (selection?.id == request.id && selection.repair == request.repairSource) {
+            if (selection?.id == request.id && selection.repair == request.repairSource && !wasDeleted(request.id)) {
+                val currentImages = latestLocked(request.id)?.images.orEmpty().map(SpaceImage::id)
                 val updated = selection.copy(
                     repair = null,
                     addedImageIds = selection.addedImageIds - request.imageIds.toSet(),
+                    removedImageIds = selection.removedImageIds.filter { it in currentImages },
                 )
                 if (updated != selection) writeDraftSelection(file, updated)
             }
@@ -205,10 +287,19 @@ internal class SpaceStore internal constructor(private val directory: File) {
     ): SpaceVersion = withContext(Dispatchers.IO) {
         require(isSpaceId(request.id) && messageId > 0 && javaScript.isNotBlank() && validSpaceImageIds(request.imageIds))
         lock.withLock {
+            if (wasDeleted(request.id)) throw FileNotFoundException("The space was deleted")
             acceptedLocked(request.id, messageId)?.let { return@withLock it }
-            val latest = files(request.id).firstOrNull()?.nameWithoutExtension?.toIntOrNull() ?: 0
+            val versions = files(request.id)
+            val latest = versions.firstOrNull()?.nameWithoutExtension?.toIntOrNull() ?: 0
             if (latest != request.baseVersion) {
                 throw SpaceException("新しい版が保存されています。最新のスペースを開いて改版してください。")
+            }
+            val sourceVersion = request.repairSource?.version ?: latest
+            val oldImages = versions.firstOrNull { it.nameWithoutExtension.toInt() == sourceVersion }
+                ?.let { read(it, request.id) }?.images.orEmpty()
+            val usedRemovedImage = oldImages.any { it.id !in request.imageIds && it.urlPath in document.source }
+            if (usedRemovedImage) {
+                throw SpaceException("外した画像素材への参照が残っています。新しいHTMLから参照を取り除いてください。")
             }
             val images = request.imageIds.map { image(request.id, it) }
             if (images.any { !it.file.isFile }) throw IOException("A space image could not be read")
@@ -272,6 +363,7 @@ internal class SpaceStore internal constructor(private val directory: File) {
         } else {
             val text = listOf(
                 selection.id, selection.repair?.encode().orEmpty(), selection.addedImageIds.joinToString(" "),
+                selection.removedImageIds.joinToString(" "),
             ).dropLastWhile(String::isEmpty).joinToString("\n")
             write(file, text.toByteArray(Charsets.UTF_8))
         }
@@ -285,14 +377,17 @@ internal class SpaceStore internal constructor(private val directory: File) {
             if (file.baseFile.exists()) throw missing
             return null
         }
-        val lines = text.split('\n', limit = 3)
+        val lines = text.split('\n', limit = 4)
         val id = lines.first().takeIf(::isSpaceId) ?: return null
         val repair = lines.getOrNull(1)?.takeIf(String::isNotEmpty)?.let {
             SpaceRepairSource.decode(it) ?: throw IOException("Could not read the space repair source")
         }
         val imageIds = lines.getOrNull(2)?.takeIf(String::isNotEmpty)?.split(' ').orEmpty()
-        if (!validSpaceImageIds(imageIds)) throw IOException("Could not read the space draft images")
-        return SpaceDraftSelection(id, repair, imageIds)
+        val removed = lines.getOrNull(3)?.takeIf(String::isNotEmpty)?.split(' ').orEmpty()
+        if (!validSpaceImageIds(imageIds) || !validSpaceImageIds(removed)) {
+            throw IOException("Could not read the space draft images")
+        }
+        return SpaceDraftSelection(id, repair, imageIds, removed)
     }
 
     private fun calendarLinkFile(id: String): AtomicFile {
@@ -310,6 +405,18 @@ internal class SpaceStore internal constructor(private val directory: File) {
         throw IOException("Could not read the calendar connection", failure)
     }
 
+    private fun weatherPlaceFile(id: String): AtomicFile {
+        require(isSpaceId(id))
+        return AtomicFile(directory.resolve(id).resolve("weather-place.txt"))
+    }
+
+    private fun readWeatherPlace(file: AtomicFile): String? = try {
+        file.readFully().toString(Charsets.UTF_8).takeIf { it.isNotBlank() && it.length <= 100 }
+    } catch (missing: FileNotFoundException) {
+        if (file.baseFile.exists()) throw missing
+        null
+    }
+
     private fun write(file: AtomicFile, contents: ByteArray) {
         val output = file.startWrite()
         try {
@@ -324,14 +431,26 @@ internal class SpaceStore internal constructor(private val directory: File) {
     private suspend fun updatePlacements(change: (SpaceCatalog) -> SpacePlacements) = withContext(Dispatchers.IO) {
         lock.withLock {
             if (catalogState.value == null) refreshLocked()
-            val current = checkNotNull(catalogState.value).copy(placements = readPlacements())
+            val persisted = readPlacements()
+            val current = checkNotNull(catalogState.value).copy(placements = persisted.withoutDeleted())
             val updated = change(current)
-            if (updated != current.placements) {
+            if (updated != persisted) {
                 write(placementFile, updated.toJson().toString().toByteArray(Charsets.UTF_8))
                 if (readPlacements() != updated) throw IOException("Could not verify the space placement")
             }
             catalogState.value = current.copy(placements = updated)
         }
+    }
+
+    private fun pruneDeletedPins(): Boolean = try {
+        val original = readPlacements()
+        val updated = original.withoutDeleted()
+        if (updated != original) {
+            write(placementFile, updated.toJson().toString().toByteArray(Charsets.UTF_8))
+        }
+        readPlacements() == updated
+    } catch (_: IOException) {
+        false
     }
 
     private fun readPlacements(): SpacePlacements = try {
@@ -346,23 +465,26 @@ internal class SpaceStore internal constructor(private val directory: File) {
     private fun refreshLocked() {
         val spaces = directory.listFiles().orEmpty()
             .filter { it.isDirectory && isSpaceId(it.name) }
-            .mapNotNull { folder ->
-                files(folder.name).firstNotNullOfOrNull { read(it, folder.name)?.version }
-            }
+            .mapNotNull { latestLocked(it.name)?.version }
             .sortedByDescending(SpaceVersion::savedAt)
         val placements = try {
-            readPlacements()
+            readPlacements().withoutDeleted()
         } catch (_: IOException) {
-            catalogState.value?.placements ?: SpacePlacements()
+            catalogState.value?.placements?.withoutDeleted() ?: SpacePlacements()
         }
         catalogState.value = SpaceCatalog(spaces, placements)
     }
+
+    private fun SpacePlacements.withoutDeleted() =
+        SpacePlacements(sidebar.filterNot(::wasDeleted), tabs.filterNot(::wasDeleted))
+
+    private fun latestLocked(id: String): SavedSpace? = files(id).firstNotNullOfOrNull { read(it, id) }
 
     private fun acceptedLocked(id: String, messageId: Int): SpaceVersion? =
         files(id).firstNotNullOfOrNull { read(it, id)?.version?.takeIf { v -> v.messageId == messageId } }
 
     private fun files(id: String): List<File> {
-        if (!isSpaceId(id)) return emptyList()
+        if (!isSpaceId(id) || wasDeleted(id)) return emptyList()
         return directory.resolve(id).listFiles().orEmpty()
             .filter { it.isFile && it.extension == "json" && (it.nameWithoutExtension.toIntOrNull() ?: 0) > 0 }
             .sortedByDescending { it.nameWithoutExtension.toInt() }

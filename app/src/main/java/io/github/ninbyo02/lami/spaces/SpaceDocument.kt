@@ -37,16 +37,22 @@ internal data class SpaceRequest(
         append(instruction)
     }
 
-    fun modelPrompt(currentSource: String?, previousError: String?): String = buildString {
+    fun modelPrompt(currentSource: String?, previousError: String?, removedImageIds: List<String> = emptyList()): String = buildString {
         appendLine("LAMIのスペース用の完成したミニアプリを1つ作ってください。")
-        appendLine("出力は html コードフェンスで囲んだ1つの完全なHTMLにしてください。<!doctype html>から</html>まで省略せず、<title>を付けてください。")
+        appendLine("返答には html コードフェンスで囲んだ完全なHTMLを1つだけ入れてください。<!doctype html>から</html>まで省略せず、<title>を付けてください。")
         appendLine("CSSは<style>に、処理は<script type=\"text/typescript\">の1個のブロックに書いてください。外部ライブラリ・外部通信・インラインイベント属性は使わず、標準のブラウザAPIとaddEventListenerを使ってください。")
         appendLine("TypeScriptはstrictで検査します。DOMのnullを処理し、localStorageを使う場合は保存形式とキーを改版で引き継いでください。")
         appendLine("同期済みのGoogleカレンダーを表示する場合は、表示したい場所に空の<section $SPACE_CALENDAR_SLOT></section>を1個置いてください。LAMIの接続設定で選んだ予定をその中に表示して自動更新します。CSSで .lami-calendar-event などのスタイルを調整できます。")
+        appendLine("時計は空の<time $SPACE_CLOCK_SLOT></time>にLAMIが端末の現在時刻とタイムゾーンで表示します。独自の描画でも端末時刻のnew Date()を使ってください。")
+        appendLine("実際の天気予報は空の<section $SPACE_WEATHER_SLOT></section>にLAMIが選択地域の予報を表示します。時刻やボタンで切り替わる演出は実際の予報と区別し、予報の代わりに表示しないでください。")
         if (imageIds.isNotEmpty()) {
             appendLine()
             appendLine("添付された画像素材です。素材を表示するときは、次の端末内パスをそのままHTMLのimg要素のsrc属性やCSSのurl()に指定してください。")
             imageIds.forEachIndexed { index, id -> appendLine("画像${index + 1} は ${spaceImagePath(id)}") }
+        }
+        if (removedImageIds.isNotEmpty()) {
+            appendLine("ユーザーが次の版から外した素材です。HTML・CSS・TypeScriptから次のパスへの参照を削除してください。")
+            removedImageIds.forEach { appendLine(spaceImagePath(it)) }
         }
         if (currentSource != null) {
             appendLine()

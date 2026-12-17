@@ -34,6 +34,9 @@ private const val PLAYER_POLICY =
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 private const val RUNTIME_ERRORS_PATH = "/runtime-errors.js"
 private const val CALENDAR_VIEW_PATH = "/calendar-view.js"
+private const val WIDGETS_PATH = "/space-widgets.js"
+internal const val SPACE_CLOCK_SLOT = "data-lami-clock"
+internal const val SPACE_WEATHER_SLOT = "data-lami-weather"
 
 internal suspend fun compileSpaceTypeScript(context: Context, source: String): String =
     withContext(Dispatchers.Main.immediate) {
@@ -126,6 +129,14 @@ private fun openGzip(input: InputStream): GZIPInputStream = try {
     throw failure
 }
 
+internal fun SavedSpace.usesSpaceWeather(): Boolean =
+    SPACE_WEATHER_SLOT in page && Jsoup.parse(page).selectFirst("[$SPACE_WEATHER_SLOT]") != null
+
+private fun spaceOrigin(id: String): Uri {
+    require(isSpaceId(id))
+    return Uri.parse("https://space-$id.lami-spaces.invalid")
+}
+
 internal fun createSpacePlayer(
     context: Context,
     space: SavedSpace,
@@ -133,8 +144,7 @@ internal fun createSpacePlayer(
     onRuntimeError: (SpaceRuntimeError) -> Unit,
     calendarConnected: Boolean = false,
 ): SpacePlayerView {
-    require(isSpaceId(space.version.id))
-    val origin = Uri.parse("https://space-" + space.version.id + ".lami-spaces.invalid")
+    val origin = spaceOrigin(space.version.id)
     val indexUrl = "$origin/index.html"
     val imagesByPath = space.images.associateBy(SpaceImage::urlPath)
     val player = SpacePlayerView(context, origin)
@@ -161,6 +171,9 @@ internal fun createSpacePlayer(
                             }
                             head().appendElement("script").attr("src", CALENDAR_VIEW_PATH).attr("defer", "")
                         }
+                        if (selectFirst("[$SPACE_CLOCK_SLOT], [$SPACE_WEATHER_SLOT]") != null) {
+                            head().appendElement("script").attr("src", WIDGETS_PATH).attr("defer", "")
+                        }
                         outputSettings().prettyPrint(false)
                     }
                     localResponse("text/html", page.outerHtml().byteInputStream(), PLAYER_POLICY)
@@ -169,6 +182,9 @@ internal fun createSpacePlayer(
                 RUNTIME_ERRORS_PATH -> localResponse(
                     "text/javascript", context.assets.open("spaces/runtime-errors.js"), PLAYER_POLICY,
                 )
+                WIDGETS_PATH -> localResponse(
+                    "text/javascript", context.assets.open("spaces/space-widgets.js"), PLAYER_POLICY,
+                )
                 CALENDAR_VIEW_PATH -> if (calendarConnected) {
                     localResponse("text/javascript", context.assets.open("spaces/calendar-view.js"), PLAYER_POLICY)
                 } else null
@@ -176,7 +192,7 @@ internal fun createSpacePlayer(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (calendarConnected && url == indexUrl) player.calendarPageFinished()
+                if (url == indexUrl) player.localPageFinished()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -192,23 +208,67 @@ internal fun createSpacePlayer(
     }
 }
 
+internal suspend fun clearSpacePlayerStorage(context: Context, id: String): Boolean =
+    withContext(Dispatchers.Main.immediate) {
+        val origin = spaceOrigin(id)
+        val url = "$origin/index.html"
+        val done = CompletableDeferred<Boolean>()
+        val view = WebView(context).apply {
+            configureForLocalSpace()
+            settings.domStorageEnabled = true
+            webViewClient = object : LocalSpaceClient(origin) {
+                override fun localResponse(path: String): WebResourceResponse? =
+                    if (path == "/index.html") {
+                        localResponse("text/html", "<!doctype html><title></title>".byteInputStream(), PLAYER_POLICY)
+                    } else null
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (url == "$origin/index.html" && !done.isCompleted) {
+                        view.evaluateJavascript("localStorage.clear(); sessionStorage.clear(); true") {
+                            done.complete(it == "true")
+                        }
+                    }
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    done.complete(false)
+                    return true
+                }
+            }
+        }
+        try {
+            view.loadUrl(url)
+            withTimeoutOrNull(5_000) { done.await() } == true
+        } finally {
+            view.destroy()
+        }
+    }
+
 internal class SpacePlayerView(context: Context, private val origin: Uri) : WebView(context) {
     private var calendarMessage: String? = null
+    private var weatherMessage: String? = null
     private var pageFinished = false
 
     fun showCalendar(message: String?) {
         if (calendarMessage == message) return
         calendarMessage = message
-        deliverCalendar()
+        deliver(message)
     }
 
-    fun calendarPageFinished() {
+    fun showWeather(message: String?) {
+        if (weatherMessage == message) return
+        weatherMessage = message
+        deliver(message)
+    }
+
+    fun localPageFinished() {
         pageFinished = true
-        deliverCalendar()
+        deliver(calendarMessage)
+        deliver(weatherMessage)
     }
 
-    private fun deliverCalendar() {
-        if (pageFinished) calendarMessage?.let { postWebMessage(WebMessage(it), origin) }
+    private fun deliver(message: String?) {
+        if (pageFinished && message != null) postWebMessage(WebMessage(message), origin)
     }
 }
 

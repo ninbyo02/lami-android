@@ -67,15 +67,19 @@ internal fun SpaceComposerImages(
         }
     }
     if (draft.images.isNotEmpty()) {
-        val inherited = (draft.repairCode ?: draft.saved)?.images.orEmpty().map(SpaceImage::id).toSet()
+        val inherited = draft.inheritedImages.map(SpaceImage::id).toSet()
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(draft.images, key = { _, image -> image.id }) { index, image ->
-                val canRemove = image.id in draft.selection.addedImageIds && image.id !in inherited
+                val label = stringResource(R.string.space_image_label, index + 1)
                 SpaceImageChip(
                     image,
-                    label = stringResource(R.string.space_image_label, index + 1),
+                    label = label,
+                    removeLabel = stringResource(
+                        if (image.id in inherited) R.string.space_remove_saved_image else R.string.space_remove_image,
+                        label,
+                    ),
                     enabled = canEdit && workspace.draftReady,
-                    onRemove = if (canRemove) ({ scope.launch { workspace.removeImage(image.id) } }) else null,
+                    onRemove = { scope.launch { workspace.removeImage(image.id) } },
                 )
             }
         }
@@ -89,7 +93,7 @@ internal fun SpaceComposerImages(
 }
 
 @Composable
-private fun SpaceImageChip(image: SpaceImage, label: String, enabled: Boolean, onRemove: (() -> Unit)?) {
+private fun SpaceImageChip(image: SpaceImage, label: String, removeLabel: String, enabled: Boolean, onRemove: () -> Unit) {
     val thumbnail by produceState<ImageBitmap?>(null, image.file) {
         value = withContext(Dispatchers.IO) {
             val options = BitmapFactory.Options().apply { inSampleSize = 8 }
@@ -98,7 +102,7 @@ private fun SpaceImageChip(image: SpaceImage, label: String, enabled: Boolean, o
     }
     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
-            modifier = Modifier.padding(start = 6.dp, end = if (onRemove == null) 8.dp else 0.dp),
+            modifier = Modifier.padding(start = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -108,10 +112,8 @@ private fun SpaceImageChip(image: SpaceImage, label: String, enabled: Boolean, o
                 }
             }
             Text(label, style = MaterialTheme.typography.labelMedium)
-            if (onRemove != null) {
-                IconButton(onClick = onRemove, enabled = enabled) {
-                    Icon(Icons.Outlined.Close, stringResource(R.string.space_remove_image, label))
-                }
+            IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.testTag("space-remove-image-${image.id}")) {
+                Icon(Icons.Outlined.Close, removeLabel)
             }
         }
     }

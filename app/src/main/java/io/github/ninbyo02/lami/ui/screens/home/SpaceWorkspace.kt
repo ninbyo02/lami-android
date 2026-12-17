@@ -17,10 +17,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -52,17 +58,23 @@ import io.github.ninbyo02.lami.spaces.SavedSpace
 import io.github.ninbyo02.lami.spaces.SPACE_IMAGE_LIMIT
 import io.github.ninbyo02.lami.spaces.SpaceDocument
 import io.github.ninbyo02.lami.spaces.SpaceDraftSelection
+import io.github.ninbyo02.lami.spaces.SpaceDriveRepository
 import io.github.ninbyo02.lami.spaces.SpaceException
 import io.github.ninbyo02.lami.spaces.SpaceImage
+import io.github.ninbyo02.lami.spaces.SpaceMailProvider
+import io.github.ninbyo02.lami.spaces.SpaceMailRepository
 import io.github.ninbyo02.lami.spaces.SpaceRepairSource
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceRuntimeError
 import io.github.ninbyo02.lami.spaces.SpaceRuntimeErrorKind
 import io.github.ninbyo02.lami.spaces.SpaceStore
+import io.github.ninbyo02.lami.spaces.SpaceTasksRepository
 import io.github.ninbyo02.lami.spaces.SpaceVersion
 import io.github.ninbyo02.lami.spaces.SpaceVersionChangedException
+import io.github.ninbyo02.lami.spaces.clearSpacePlayerStorage
 import io.github.ninbyo02.lami.spaces.compileSpaceTypeScript
 import io.github.ninbyo02.lami.spaces.createSpacePlayer
+import io.github.ninbyo02.lami.spaces.usesSpaceWeather
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import java.io.IOException
 import java.text.DateFormat
@@ -70,6 +82,10 @@ import java.util.Date
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -80,14 +96,16 @@ internal data class SpaceDraft(
     val addedImages: List<SpaceImage> = emptyList(),
 ) {
     val id: String get() = selection.id
-    val images: List<SpaceImage> = ((repairCode ?: saved)?.images.orEmpty() + addedImages).distinctBy(SpaceImage::id)
+    val inheritedImages: List<SpaceImage> get() = (repairCode ?: saved)?.images.orEmpty()
+    val images: List<SpaceImage> = (inheritedImages + addedImages)
+        .distinctBy(SpaceImage::id).filterNot { it.id in selection.removedImageIds }
 
     fun prepare(instruction: String, status: SpaceStatus?): SpaceSubmission {
         val request = SpaceRequest(id, saved?.version?.number ?: 0, instruction, selection.repair, images.map(SpaceImage::id))
         val previousError = (status as? SpaceStatus.Error)
             ?.takeIf { it.request.id == id && it.request.repairSource == selection.repair }?.message
         val source = (repairCode ?: saved)?.source
-        return SpaceSubmission(request.historyText(), request.modelPrompt(source, previousError))
+        return SpaceSubmission(request.historyText(), request.modelPrompt(source, previousError, selection.removedImageIds))
     }
 }
 
@@ -150,8 +168,12 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
         return true
     }
 
-    suspend fun retry(request: SpaceRequest): Boolean =
-        selectDraft(SpaceDraftSelection(request.id, request.repairSource, request.imageIds))
+    suspend fun retry(request: SpaceRequest): Boolean {
+        if (!draftReady) return false
+        val current = draft?.selection
+        if (current?.id == request.id && current.repair == request.repairSource) return true
+        return selectDraft(SpaceDraftSelection(request.id, request.repairSource), retryImages = request.imageIds)
+    }
 
     suspend fun exitEditing() {
         selectDraft(null)
@@ -187,10 +209,13 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
     }
 
     suspend fun removeImage(imageId: String) {
-        val selection = draft?.selection ?: return
-        if (imageId in selection.addedImageIds) {
-            selectDraft(selection.copy(addedImageIds = selection.addedImageIds - imageId))
-        }
+        val current = draft ?: return
+        if (imageId !in current.images.map(SpaceImage::id)) return
+        val selection = current.selection
+        val removed = if (current.inheritedImages.any { it.id == imageId }) {
+            selection.removedImageIds + imageId
+        } else selection.removedImageIds
+        selectDraft(selection.copy(addedImageIds = selection.addedImageIds - imageId, removedImageIds = removed))
     }
 
     suspend fun finishReply(request: SpaceRequest) {
@@ -219,15 +244,22 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
         val restored = store.restore(version.id, version.number, expectedLatest)
         refreshDraft(restored.id)
         val current = status
-        val statusSpaceId = when (current) {
-            is SpaceStatus.Saved -> current.version.id
-            is SpaceStatus.Error -> current.request.id
-            else -> null
-        }
-        if (current != SpaceStatus.Checking && (draft?.id == restored.id || statusSpaceId == restored.id)) {
+        if (current != SpaceStatus.Checking && (draft?.id == restored.id || current.spaceId == restored.id)) {
             status = SpaceStatus.Saved(restored)
         }
         return restored
+    }
+
+    suspend fun delete(id: String): Boolean {
+        val cleaned = store.delete(id)
+        if (opened?.id == id) opened = null
+        if (draft?.id == id) {
+            draft = null
+            draftError = false
+            imageError = null
+        }
+        if (status.spaceId == id) status = null
+        return cleaned
     }
 
     private suspend fun loadDraft(selection: SpaceDraftSelection): SpaceDraft {
@@ -239,19 +271,35 @@ internal class SpaceWorkspace(val store: SpaceStore, private val chatId: Int?) {
         return SpaceDraft(selection, saved, repairCode, selection.addedImageIds.map { store.image(selection.id, it) })
     }
 
-    private suspend fun selectDraft(selection: SpaceDraftSelection?, requiresSavedVersion: Boolean = false): Boolean {
+    private suspend fun selectDraft(
+        selection: SpaceDraftSelection?,
+        requiresSavedVersion: Boolean = false,
+        retryImages: List<String>? = null,
+    ): Boolean {
         val currentChatId = chatId ?: return false
         if (!draftReady) return false
         updatingDraft = true
         draftError = false
         imageError = null
         try {
-            val next = selection?.let { loadDraft(it) }
+            val next = selection?.let {
+                val loaded = loadDraft(it)
+                if (retryImages == null) {
+                    loaded
+                } else {
+                    val inherited = loaded.inheritedImages.map(SpaceImage::id).toSet()
+                    val updated = it.copy(
+                        addedImageIds = retryImages - inherited,
+                        removedImageIds = (inherited - retryImages.toSet()).toList(),
+                    )
+                    loaded.copy(selection = updated, addedImages = updated.addedImageIds.map { id -> store.image(it.id, id) })
+                }
+            }
             if (requiresSavedVersion && next?.saved == null) {
                 draftError = true
                 return false
             }
-            store.setDraftSelection(currentChatId, selection)
+            store.setDraftSelection(currentChatId, next?.selection)
             draft = next
             return true
         } catch (_: IOException) {
@@ -282,6 +330,13 @@ internal sealed interface SpaceStatus {
         val lastSaved: SpaceVersion?,
     ) : SpaceStatus
 }
+
+private val SpaceStatus?.spaceId: String?
+    get() = when (this) {
+        is SpaceStatus.Saved -> version.id
+        is SpaceStatus.Error -> request.id
+        else -> null
+    }
 
 internal data class SpaceTurn(val questionId: Int, val request: SpaceRequest, val answer: Message?)
 
@@ -315,9 +370,15 @@ internal fun ObserveSpaceReply(
             workspace.status = null
             return@LaunchedEffect
         }
+        if (workspace.store.isDeleted(request.id)) {
+            workspace.status = null
+            return@LaunchedEffect
+        }
 
         suspend fun showFailure(message: String) {
-            workspace.status = SpaceStatus.Error(request, message, workspace.store.read(request.id)?.version)
+            val previous = workspace.store.read(request.id)?.version
+            workspace.status = if (workspace.store.isDeleted(request.id)) null
+            else SpaceStatus.Error(request, message, previous)
         }
 
         if (answer == null || answer.status != MessageStatus.COMPLETED) {
@@ -336,7 +397,7 @@ internal fun ObserveSpaceReply(
                 workspace.store.save(request, messageId, document, javaScript)
             } else accepted
             workspace.finishReply(request)
-            workspace.status = SpaceStatus.Saved(version)
+            workspace.status = if (workspace.store.isDeleted(request.id)) null else SpaceStatus.Saved(version)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: SpaceException) {
@@ -501,6 +562,8 @@ internal fun SpaceDialogs(
         driveConnectionId == null && tasksConnectionId == null
     ) return
     val scope = rememberCoroutineScope()
+    var deletion by remember(workspace) { mutableStateOf<SpaceVersion?>(null) }
+    var cleanupFailed by remember(workspace) { mutableStateOf(false) }
     LaunchedEffect(workspace.store, workspace.libraryOpen) {
         if (workspace.libraryOpen) workspace.store.refresh()
     }
@@ -512,6 +575,9 @@ internal fun SpaceDialogs(
             text = {
                 Column {
                     SpaceDraftError(workspace)
+                    if (cleanupFailed) {
+                        Text(stringResource(R.string.space_delete_cleanup_failed), color = MaterialTheme.colorScheme.error)
+                    }
                     if (spaces.isEmpty()) {
                         Text(stringResource(R.string.space_empty))
                     } else {
@@ -528,6 +594,13 @@ internal fun SpaceDialogs(
                                         )
                                     }
                                     SpacePlacementButton(version, navigation)
+                                    IconButton(
+                                        onClick = { deletion = version },
+                                        enabled = workspace.draftReady && workspace.status != SpaceStatus.Checking,
+                                        modifier = Modifier.testTag("space-delete-${version.id}"),
+                                    ) {
+                                        Icon(Icons.Outlined.Delete, stringResource(R.string.space_delete_title, version.title))
+                                    }
                                 }
                             }
                         }
@@ -545,6 +618,16 @@ internal fun SpaceDialogs(
                 TextButton(onClick = { workspace.libraryOpen = false }) {
                     Text(stringResource(R.string.space_close))
                 }
+            },
+        )
+    }
+    deletion?.let { target ->
+        SpaceDeleteDialog(
+            workspace, target,
+            onDismiss = { deletion = null },
+            onDeleted = { cleaned ->
+                cleanupFailed = !cleaned
+                deletion = null
             },
         )
     }
@@ -570,6 +653,87 @@ internal fun SpaceDialogs(
     if (tasksConnectionId != null) {
         SpaceTasksDialog(tasksConnectionId, onClose = { navigation.tasksConnectionId = null })
     }
+}
+
+@Composable
+private fun SpaceDeleteDialog(
+    workspace: SpaceWorkspace,
+    target: SpaceVersion,
+    onDismiss: () -> Unit,
+    onDeleted: (cleaned: Boolean) -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var deleting by remember(target.id) { mutableStateOf(false) }
+    var failed by remember(target.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = { Text(stringResource(R.string.space_delete_title, target.title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.space_delete_explanation))
+                if (failed) {
+                    Text(stringResource(R.string.space_delete_failed), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (deleting) return@TextButton
+                    deleting = true
+                    failed = false
+                    scope.launch {
+                        try {
+                            withContext(NonCancellable) {
+                                val filesCleaned = workspace.delete(target.id)
+                                val connectionsCleaned = clearSpaceConnections(context, target.id)
+                                onDeleted(filesCleaned && connectionsCleaned)
+                            }
+                        } catch (_: IOException) {
+                            failed = true
+                        } finally {
+                            deleting = false
+                        }
+                    }
+                },
+                enabled = !deleting && workspace.draftReady && workspace.status != SpaceStatus.Checking,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("space-confirm-delete"),
+            ) { Text(stringResource(R.string.space_delete)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !deleting, modifier = Modifier.testTag("space-cancel-delete")) {
+                Text(stringResource(R.string.space_close))
+            }
+        },
+    )
+}
+
+private suspend fun clearSpaceConnections(context: Context, id: String): Boolean = coroutineScope {
+    val operations: List<suspend () -> Unit> = listOf(
+        { SpaceMailRepository.get(context, SpaceMailProvider.GMAIL).disconnect(id) },
+        { SpaceMailRepository.get(context, SpaceMailProvider.HOTMAIL).disconnect(id) },
+        { SpaceDriveRepository.get(context).disconnect(id) },
+        { SpaceTasksRepository.get(context).disconnect(id) },
+        {
+            if (!clearSpacePlayerStorage(context, id)) throw IOException("Could not clear the space's browser storage")
+        },
+    )
+    operations.map { cleanup ->
+        async {
+            try {
+                cleanup()
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                false
+            } catch (_: RuntimeException) {
+                false
+            }
+        }
+    }.awaitAll().all { it }
 }
 
 @Composable
@@ -606,6 +770,7 @@ private fun SpaceViewer(
     val scope = rememberCoroutineScope()
     val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var record by remember(opened) { mutableStateOf<SavedSpace?>(null) }
+    var hasWeather by remember(opened) { mutableStateOf(false) }
     var versions by remember(opened.id) { mutableStateOf<List<SpaceVersion>>(emptyList()) }
     var loading by remember(opened) { mutableStateOf(true) }
     var viewerError by remember(opened) { mutableStateOf(false) }
@@ -615,7 +780,9 @@ private fun SpaceViewer(
     var restoreError by remember(opened) { mutableStateOf<Int?>(null) }
     val calendar = rememberSpaceCalendar(workspace.store, opened.id)
     LaunchedEffect(workspace, opened) {
-        record = workspace.store.read(opened.id, opened.number)
+        val saved = workspace.store.read(opened.id, opened.number)
+        hasWeather = withContext(Dispatchers.Default) { saved?.usesSpaceWeather() == true }
+        record = saved
         loading = false
     }
     LaunchedEffect(workspace, opened.id, latestSaved?.number) {
@@ -778,12 +945,16 @@ private fun SpaceViewer(
                 }
                 val space = record
                 if (space != null && !viewerError) {
+                    val weather = if (hasWeather) rememberSpaceWeather(workspace.store, opened.id) else null
                     SpaceConnectionPanels(
                         spaceId = opened.id,
                         enabled = versionActionsEnabled,
                         onManageMail = { navigation.manageMail(opened.id, it) },
                         onManageDrive = { navigation.driveConnectionId = opened.id },
                         onManageTasks = { navigation.tasksConnectionId = opened.id },
+                        weatherAction = if (weather == null) null else {
+                            { SpaceWeatherSettings(workspace.store, opened.id, weather, versionActionsEnabled) }
+                        },
                     )
                     key(opened.id, opened.number, calendar.link) {
                         AndroidView(
@@ -796,7 +967,10 @@ private fun SpaceViewer(
                                     calendarConnected = calendar.link != null,
                                 )
                             },
-                            update = { it.showCalendar(calendar.message) },
+                            update = {
+                                it.showCalendar(calendar.message)
+                                it.showWeather(weather?.message)
+                            },
                             modifier = Modifier.fillMaxWidth().weight(1f).testTag("space-web-view"),
                             onRelease = { it.destroy() },
                         )

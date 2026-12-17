@@ -103,6 +103,7 @@ internal fun SpaceConnectionPanels(
     hotmailOverride: SpaceMailRepository? = null,
     driveOverride: SpaceDriveRepository? = null,
     tasksOverride: SpaceTasksRepository? = null,
+    weatherAction: (@Composable () -> Unit)? = null,
 ) {
     val gmailProvider = SpaceMailProvider.GMAIL
     val hotmailProvider = SpaceMailProvider.HOTMAIL
@@ -140,6 +141,7 @@ internal fun SpaceConnectionPanels(
             MailConnectionButton(hotmailProvider, enabled, onManage = { onManageMail(hotmailProvider) })
             SpaceDriveConnectButton(enabled, onManageDrive)
             SpaceTasksConnectButton(enabled, onManageTasks)
+            weatherAction?.invoke()
         }
     } else {
         Column {
@@ -151,6 +153,7 @@ internal fun SpaceConnectionPanels(
                 onRefresh = { scope.launch { drive.refresh(spaceId, force = true) } }, onToggle = { toggle("drive") })
             SpaceTasksPanel(tasksState, enabled, expanded == "tasks", onManageTasks,
                 onRefresh = { scope.launch { tasks.refresh(spaceId, force = true) } }, onToggle = { toggle("tasks") })
+            if (weatherAction != null) FlowRow { weatherAction() }
         }
     }
 }

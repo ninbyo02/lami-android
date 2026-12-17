@@ -41,6 +41,8 @@ import io.github.ninbyo02.lami.spaces.SpaceLocation
 import io.github.ninbyo02.lami.spaces.SpacePlacements
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceStore
+import io.github.ninbyo02.lami.spaces.SPACE_CLOCK_SLOT
+import io.github.ninbyo02.lami.spaces.SPACE_WEATHER_SLOT
 import io.github.ninbyo02.lami.spaces.compileSpaceTypeScript
 import io.github.ninbyo02.lami.spaces.spaceImagePath
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
@@ -49,6 +51,7 @@ import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.LoopbackBackend
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -89,6 +92,8 @@ class SpaceWorkspaceInstrumentedTest {
                     prompt.endsWith(CREATE_WITH_IMAGE) -> spaceReply(
                         "Image space", "1", imagePath = checkNotNull(IMAGE_PATH.find(prompt)).value,
                     )
+                    prompt.endsWith(REVISE_WITHOUT_IMAGE) -> spaceReply("Image removed", "1")
+                    prompt.endsWith(CREATE_WITH_WEATHER) -> spaceReply("Clock and weather", "1", widgets = true)
                     prompt.endsWith(CREATE_RUNTIME_ERROR) -> spaceReply("Original", "1", RUNTIME_FAILURES)
                     prompt.endsWith(REPLACE_RUNTIME_ERROR) -> spaceReply("Newer", "2")
                     prompt.substringAfterLast("ユーザーの依頼\n").contains(ASYNC_ERROR) -> spaceReply("Repaired", "1")
@@ -152,6 +157,7 @@ class SpaceWorkspaceInstrumentedTest {
                             }
                         }
                         context.filesDir.resolve("spaces").resolve(id).deleteRecursively()
+                        context.filesDir.resolve("spaces/deleted").resolve(id).deleteRecursively()
                     }
                     store.refresh()
                 }
@@ -166,7 +172,7 @@ class SpaceWorkspaceInstrumentedTest {
     val rule = RuleChain.outerRule(environment).around(compose)
 
     @Test
-    fun usesAnImportedImageAfterDeletingTheOriginalAndReopeningTheSpace() {
+    fun usesAnImportedImageAfterDeletingTheOriginalAndRemovingItFromTheNextVersion() {
         val context = compose.activity.applicationContext
         val store = SpaceStore.get(context)
         selectChat(chat)
@@ -207,6 +213,110 @@ class SpaceWorkspaceInstrumentedTest {
         val title = hasText("Image space")
         compose.onNode(hasTestTag("space-library-item") and (title or hasAnyDescendant(title))).performClick()
         assertImageIsLoaded()
+        clickEnabled("revise-space")
+        val remove = compose.onNodeWithTag("space-remove-image-$imageId")
+        compose.waitUntil(10_000) { remove.isDisplayed() }
+        remove.performClick()
+        compose.waitUntil(10_000) { !remove.isDisplayed() }
+        assertEquals(listOf(imageId), runBlocking { store.draftSelection(chat.chatId)?.removedImageIds })
+        assertTrue(send(REVISE_WITHOUT_IMAGE).contains("次のパスへの参照を削除"))
+        openSavedVersion()
+        assertPageText("Image removed:0")
+        assertEquals(emptyList<String>(), runBlocking { store.read(draft.id)?.images?.map { it.id } })
+        clickEnabled("space-versions")
+        clickEnabled("space-version-1")
+        assertImageIsLoaded()
+    }
+
+    @Test
+    fun deletesOneSpaceAndItsPinsWithoutReplayingItsSavedReply() {
+        val context = compose.activity.applicationContext
+        val store = SpaceStore.get(context)
+        selectChat(chat)
+        openLibrary()
+        compose.onNodeWithTag("create-space").performClick()
+        compose.waitUntil(10_000) { compose.onNodeWithTag("space-exit-editing").isDisplayed() }
+        val id = requireNotNull(runBlocking { store.draftSelection(chat.chatId) }).id.also { spaceIds += it }
+        val otherId = UUID.randomUUID().toString().also { spaceIds += it }
+        send(CREATE)
+        openSavedVersion()
+        assertPageText("First:0")
+        evaluate("localStorage.setItem('test-count', '7')")
+        val old = requireNotNull(runBlocking { store.read(id) })
+        clickEnabled("space-close-viewer")
+        runBlocking {
+            savePlacementSpace(store, otherId, "Surviving space", 1)
+            store.setPinned(id, SpaceLocation.SIDEBAR, true)
+            store.setPinned(id, SpaceLocation.TAB, true)
+            store.setPinned(otherId, SpaceLocation.TAB, true)
+            store.setDraftSelection(otherChat.chatId, SpaceDraftSelection(id))
+        }
+        openLibrary()
+        clickEnabled("space-delete-$id")
+        clickEnabled("space-cancel-delete")
+        assertEquals(old, runBlocking { store.read(id) })
+        clickEnabled("space-delete-$id")
+        clickEnabled("space-confirm-delete")
+        compose.waitUntil(15_000) { !compose.onNodeWithTag("space-confirm-delete").isDisplayed() }
+        compose.onNodeWithTag("space-delete-$id").assertDoesNotExist()
+        compose.onNodeWithTag("space-delete-$otherId").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.space_delete_cleanup_failed)).assertDoesNotExist()
+        val reopened = SpaceStore(context.filesDir.resolve("spaces"))
+        runBlocking {
+            reopened.loadCatalog()
+            assertTrue(reopened.isDeleted(id))
+            assertNull(reopened.catalog.value?.get(id))
+            assertEquals(listOf(otherId), reopened.catalog.value?.placements?.tabs)
+            assertEquals(emptyList<String>(), reopened.catalog.value?.placements?.sidebar)
+            assertNull(reopened.draftSelection(chat.chatId))
+            assertNull(reopened.draftSelection(otherChat.chatId))
+            assertFalse(context.filesDir.resolve("spaces/$id").exists())
+            val replay = runCatching {
+                reopened.save(
+                    SpaceRequest(id, 0, CREATE),
+                    checkNotNull(old.version.messageId),
+                    SpaceDocument.fromReply(spaceReply("First", "1")),
+                    old.javaScript,
+                )
+            }
+            assertTrue(replay.exceptionOrNull() is FileNotFoundException)
+        }
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) { compose.onNodeWithTag("space-main-tab-$otherId").isDisplayed() }
+        compose.onNodeWithTag("space-main-tab-$id").assertDoesNotExist()
+        compose.onNodeWithTag("open-saved-space").assertDoesNotExist()
+    }
+
+    @Test
+    fun showsTheDeviceClockAndStoresWeatherLocationPerSpace() {
+        val context = compose.activity.applicationContext
+        val store = SpaceStore.get(context)
+        selectChat(chat)
+        openLibrary()
+        clickEnabled("create-space")
+        compose.waitUntil(10_000) { compose.onNodeWithTag("space-exit-editing").isDisplayed() }
+        val id = requireNotNull(runBlocking { store.draftSelection(chat.chatId) }).id.also { spaceIds += it }
+        val prompt = send(CREATE_WITH_WEATHER)
+        assertTrue(prompt.contains("<time $SPACE_CLOCK_SLOT>"))
+        assertTrue(prompt.contains("<section $SPACE_WEATHER_SLOT>"))
+        openSavedVersion()
+        assertPageText("Clock and weather:0")
+        val timeExpression = "Math.abs(Date.parse(document.querySelector('time').dateTime) - Date.now()) < 2200"
+        assertEquals("true", evaluate(timeExpression))
+        assertEquals(
+            "\"unconfigured\"",
+            evaluate("document.querySelector('[$SPACE_WEATHER_SLOT]').dataset.lamiWeatherState"),
+        )
+        clickEnabled("space-weather-settings")
+        compose.onNodeWithTag("space-weather-place").performTextReplacement("東京")
+        clickEnabled("space-weather-save")
+        compose.waitUntil(10_000) { !compose.onNodeWithTag("space-weather-place").isDisplayed() }
+        val reopened = SpaceStore(context.filesDir.resolve("spaces"))
+        runBlocking {
+            reopened.loadWeatherPlace(id)
+            assertEquals("東京", reopened.weatherPlace(id).first())
+            assertNull(reopened.weatherPlace(UUID.randomUUID().toString()).first())
+        }
     }
 
     @Test
@@ -552,6 +662,8 @@ class SpaceWorkspaceInstrumentedTest {
     companion object {
         private const val CREATE = "押した回数を数えるスペースを作ってください。"
         private const val CREATE_WITH_IMAGE = "画像1を表示するスペースを作ってください。"
+        private const val REVISE_WITHOUT_IMAGE = "画像を外して表示を変更してください。"
+        private const val CREATE_WITH_WEATHER = "端末の時計と天気予報を表示してください。"
         private val IMAGE_PATH = Regex("""/images/[0-9a-f-]{36}\.webp""")
         private const val INVALID = "増分の型が間違っている改版を試します。"
         private const val REVISE_RESTORED = "復元したスペースの増分を3にしてください。"
@@ -580,6 +692,7 @@ class SpaceWorkspaceInstrumentedTest {
             step: String,
             extraTypeScript: String = "",
             imagePath: String? = null,
+            widgets: Boolean = false,
         ): String = """
             ${FENCE}html
             <!doctype html>
@@ -588,6 +701,7 @@ class SpaceWorkspaceInstrumentedTest {
             <body>
             <p id="result"></p><button id="increment">追加</button>
             ${imagePath?.let { """<img id="asset" src="$it" alt="素材">""" }.orEmpty()}
+            ${if (widgets) "<time $SPACE_CLOCK_SLOT></time><section $SPACE_WEATHER_SLOT></section>" else ""}
             <script type="text/typescript">
             const step: number = $step;
             $extraTypeScript
