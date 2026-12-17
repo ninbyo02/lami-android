@@ -1,7 +1,6 @@
 package io.github.ninbyo02.lami.mcp
 
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +23,7 @@ class McpClientTest {
     }
 
     private fun reply(json: String, session: String? = null) =
-        McpWireReply(JsonParser.parseString(json).asJsonObject, session)
+        McpWireReply(parseMcpJsonObject(json), session)
 
     private fun list(vararg names: String): McpWireReply = reply(
         """{"tools":[${names.joinToString(",") { """{"name":"$it","inputSchema":{"type":"object"}}""" }}]}"""
@@ -130,6 +129,14 @@ class McpClientTest {
         assertTrue(readMcpEventStream(stream.byteInputStream(), 1).get("done").asBoolean)
         rejected { readMcpEventStream(stream.removeSuffix("\n").byteInputStream(), 1) }
         rejected { readMcpEventStream(ByteArray(513 * 1024) { 'x'.code.toByte() }.inputStream(), 1) }
+    }
+
+    @Test fun strictJsonRejectsDuplicateKeysUnquotedKeysAndDeepNesting() = runTest {
+        rejected { parseMcpObject("""{"a":1,"a":2}""") }
+        rejected { parseMcpObject("""{a:1}""") }
+        rejected { parseMcpObject("""{"a":1} {}""") }
+        rejected { parseMcpObject("{\"a\":" + "[".repeat(70) + "0" + "]".repeat(70) + "}") }
+        assertEquals("one", parseMcpObject("""{"a":"one"}""").string("a"))
     }
 
     @Test fun toolErrorIsNotAutomaticallyRetried() = runTest {
