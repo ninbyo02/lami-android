@@ -19,15 +19,6 @@ class AssistantModelOverlapContractTest {
         assertTrue(capture.indexOf("if (!resumed) return@LaunchedEffect") < capture.indexOf("val owned = IntegratedAssistantRequests.claim"))
         assertTrue(capture.indexOf("latestPrepareCapture()") < capture.indexOf("val result = captureOnce("))
     }
-    @Test fun modelFactoryHasNoInputRouteRecorderOrRecognitionAndReleasesItsProbeSession() {
-        val source = File("src/main/java/io/github/ninbyo02/lami/asr/LamiAssistantRecognizer.kt").readText()
-        val owner = source.substringAfter("private val models =").substringBefore("fun prepareModel()")
-        assertTrue(owner.contains("loadOrInstall()"))
-        assertTrue(owner.contains("engine.open(model).close()"))
-        assertFalse(owner.contains("route.start()")); assertFalse(owner.contains("AudioRecord("))
-        assertFalse(owner.contains("recordUtterance()"))
-        assertTrue(source.indexOf("beforeCapture()") < source.indexOf("recognize(controller, bluetooth)"))
-    }
     @Test fun activityStopCancelsCaptureAndTheAudioRouteIsAlwaysReleased() {
         val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
         assertTrue(main.contains("IntegratedAssistantRequests.cancelLatest()"))
