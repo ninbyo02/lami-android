@@ -8,6 +8,11 @@ internal fun interface Ozaki2ResidueBackend {
     fun multiply(left: IntArray, right: IntArray, columns: Int, modulus: Int): IntArray?
 }
 
+/** Exact signed-grid provider: ordinary row-major right matrix. No quantization. */
+internal fun interface Ozaki2ExactGridBackend {
+    fun multiply(left: List<BigInteger>, right: List<BigInteger>, columns: Int): List<BigInteger>?
+}
+
 /**
  * CPU port of lami-ozaki2's signed CRT dot product (engine-core/src/modular.rs,
  * b6df2af). Decimal operands are scaled to integers exactly. Each residue is
@@ -27,7 +32,9 @@ internal object Ozaki2DotProduct {
         left: List<BigDecimal>,
         columns: List<List<BigDecimal>>,
         backend: Ozaki2ResidueBackend? = null,
+        exactGridBackend: Ozaki2ExactGridBackend? = null,
     ): List<BigDecimal>? {
+        require(backend == null || exactGridBackend == null)
         require(left.isNotEmpty() && columns.isNotEmpty() && columns.all { it.size == left.size })
         val leftScale = left.maxOf { it.stripTrailingZeros().scale() }
         val rightScale = columns.maxOf { column -> column.maxOf { it.stripTrailingZeros().scale() } }
@@ -35,6 +42,16 @@ internal object Ozaki2DotProduct {
         val width = columns.size
         val b = List(a.size * width) { index ->
             columns[index % width][index / width].movePointRight(rightScale).toBigIntegerExact()
+        }
+        // Explicit GPU/NPU requests must fail closed; never disguise a CPU result.
+        if (exactGridBackend != null) {
+            val candidate = exactGridBackend.multiply(a, b, width) ?: return null
+            if (candidate.size != width) return null
+            return candidate.mapIndexed { col, value ->
+                val exact = a.indices.fold(BigInteger.ZERO) { sum, k -> sum + a[k] * b[k * width + col] }
+                if (value != exact) return null
+                BigDecimal(value, leftScale + rightScale)
+            }
         }
         // Optional debug CPU provider only. Explicit HTP requests retain their own path.
         if (backend == null) {

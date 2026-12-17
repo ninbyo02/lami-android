@@ -570,17 +570,25 @@ androidComponents {
         // Explicit local ARM64 artifact only; never bundled in release/default builds.
         val ozakiRustDir = providers.gradleProperty("lami.ozaki2RustArtifactDir").orNull
         val ozakiRustEnabled = flavor == "standard" && variant.buildType == "debug" && ozakiRustDir != null
+        val ozakiAccelRequested = providers.gradleProperty("lami.ozaki2RustAccelerators").orNull == "true"
+        require(!ozakiAccelRequested || ozakiRustDir != null) { "Set lami.ozaki2RustArtifactDir for accelerator JNI" }
+        val ozakiAccelEnabled = ozakiRustEnabled && ozakiAccelRequested
         variant.buildConfigFields?.put("OZAKI2_RUST_GRID", BuildConfigField("Boolean", ozakiRustEnabled.toString(), "Opt-in exact signed Rust grid"))
+        variant.buildConfigFields?.put("OZAKI2_RUST_ACCELERATORS", BuildConfigField("Boolean", ozakiAccelEnabled.toString(), "Explicit experimental OpenCL/QNN Rust grid"))
+        val ozakiCpuLib = "liblami_ozaki2_rust_jni.so"
+        val ozakiAccelLibs = setOf("liblami_ozaki2_rust_accel_jni.so", "libozaki_mobile.so", "libozaki_mobile_opencl.so", "libozaki_mobile_qnn.so")
         if (ozakiRustEnabled) {
             val artifact = rootProject.file(requireNotNull(ozakiRustDir)).resolve("jniLibs")
-            val library = artifact.resolve("arm64-v8a/liblami_ozaki2_rust_jni.so")
-            require(library.isFile && artifact.walkTopDown().filter { it.isFile }.toList() == listOf(library)) {
-                "Build the isolated Ozaki2 ARM64 Rust JNI artifact first (no other files allowed)"
-            }
+            val expected = (setOf(ozakiCpuLib) + if (ozakiAccelEnabled) ozakiAccelLibs else emptySet())
+                .map { "arm64-v8a/$it" }.toSet()
+            val actual = artifact.walkTopDown().filter { it.isFile }
+                .map { it.relativeTo(artifact).invariantSeparatorsPath }.toSet()
+            require(actual == expected) { "Build the matching isolated Ozaki2 ARM64 JNI artifact; unexpected or missing files" }
             variant.sources.jniLibs?.addStaticSourceDirectory(artifact.absolutePath)
         } else {
-            variant.packaging.jniLibs.excludes.add("**/liblami_ozaki2_rust_jni.so")
+            variant.packaging.jniLibs.excludes.add("**/$ozakiCpuLib")
         }
+        if (!ozakiAccelEnabled) ozakiAccelLibs.forEach { variant.packaging.jniLibs.excludes.add("**/$it") }
 
         val tokenizerComparison = flavor == "standard" && variant.buildType == "debug" && tokenizerOnlyDiagnostic.get()
         // Keep these packaging switches out of Kotlin's inlined constant ABI so
