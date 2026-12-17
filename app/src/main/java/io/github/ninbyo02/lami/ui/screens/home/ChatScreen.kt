@@ -1,6 +1,11 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.mcp.McpService
+import io.github.ninbyo02.lami.mcp.McpChatDraft
+import io.github.ninbyo02.lami.mcp.mcpChatDraft
+import io.github.ninbyo02.lami.mcp.mcpChatIntent
+import io.github.ninbyo02.lami.ui.screens.task.McpSessionDialog
 import io.github.ninbyo02.lami.drive.isThreePhaseYSolveRequest
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
@@ -1196,6 +1201,7 @@ fun Home(
     var placeholder by rememberSaveable { mutableStateOf("Enter your prompt ...") }
     var attachSheetOpen by rememberSaveable { mutableStateOf(false) }
     var driveLiteVerificationOpen by rememberSaveable { mutableStateOf(false) }
+    var mcpPendingDraft by remember(effectiveChatId) { mutableStateOf<McpChatDraft?>(null) }
     var threePhaseYReview by remember(effectiveChatId) { mutableStateOf<ThreePhaseYReviewRequest?>(null) }
     var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
@@ -6200,6 +6206,14 @@ fun Home(
                         supportingContent = { Text("予約画像や文章からGoogleカレンダーに追加") },
                     )
                     ListItem(
+                        modifier = Modifier.testTag("mcp_chat_open").clickable(enabled = !hasComposerMedia) {
+                            attachSheetOpen = false
+                            mcpPendingDraft = McpChatDraft(McpService.DRIVE)
+                        },
+                        headlineContent = { Text("MCP 接続") },
+                        supportingContent = { Text("Google Workspace・HTTPS MCP") },
+                    )
+                    ListItem(
                         modifier = Modifier.testTag("drive_lite_open").clickable {
                             attachSheetOpen = false
                             driveLiteVerificationOpen = true
@@ -7099,6 +7113,18 @@ fun Home(
                                                 }
                                             }
                                             if (RemoteControlChatModelLease.normalDraining.value) return@send
+                                            val mcpDraft = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) mcpChatDraft(userPrompt) else null
+                                            if (mcpDraft != null) {
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                prompt = ""
+                                                userPrompt = ""
+                                                placeholder = "Enter your prompt..."
+                                                toggle = false
+                                                mcpPendingDraft = mcpDraft
+                                                return@send
+                                            }
                                             val motionQuestion = if (voiceQuestion == null && !webSearchMode && !hasComposerMedia) deviceMotionRequest(userPrompt) else null
                                             if (motionQuestion != null) {
                                                 val id = effectiveChatId ?: return@send
@@ -11710,6 +11736,7 @@ fun Home(
                                         val available = remoteCatalogLoaded && (
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                 resolveChatSendAvailability(
@@ -11824,6 +11851,7 @@ fun Home(
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
@@ -14463,6 +14491,9 @@ fun Home(
     CalendarScheduleDialog(calendarScheduling)
     attachmentSheetContent()
 
+    mcpPendingDraft?.let { draft ->
+        McpSessionDialog(initialDraft = draft, onDismiss = { mcpPendingDraft = null })
+    }
     if (driveLiteVerificationOpen) {
         DriveLiteVerificationDialog(
             onDismiss = { driveLiteVerificationOpen = false },
