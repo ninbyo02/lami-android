@@ -295,7 +295,7 @@ class LiveVisualSearchTest {
         val state = LiveVisualSearch(web)
         val followUp = owner.copy(draft = "それの開館時間をネットで調べて")
         val seed = LiveVisualSearchSeed(followUp.draft, textSubject = "それの開館時間", previousTopic = "中央図書館")
-        val lookup = async { state.lookupText(followUp, seed, { true }, {}) }
+        val lookup = async { state.lookupText(followUp, seed, isCurrent = { true }, onStage = {}) }
         try {
             val pending = withTimeout(5_000) {
                 while (web.pending == null) delay(10)
