@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
 import android.webkit.WebView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
@@ -626,7 +628,8 @@ class SpaceWorkspaceInstrumentedTest {
     private fun sendCurrent(): String {
         val send = compose.onNode(hasTestTag("chat-composer-send") and isEnabled())
         compose.waitUntil(20_000) { send.isDisplayed() }
-        send.performClick()
+        // The keyboard can move the composer between the visibility check and a touch event.
+        send.performSemanticsAction(SemanticsActions.OnClick)
         return currentPrompt(requireNotNull(backend.chatRequests.poll(20, TimeUnit.SECONDS)).body)
     }
 

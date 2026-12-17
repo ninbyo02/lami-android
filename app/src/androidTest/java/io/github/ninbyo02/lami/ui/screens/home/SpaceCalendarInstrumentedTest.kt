@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.CalendarContract.Events
 import android.webkit.WebView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.matcher.RootMatchers.withDecorView
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
@@ -113,7 +115,9 @@ class SpaceCalendarInstrumentedTest {
             waitForTitles("Added agenda item")
             assertEquals("true", evaluate("document.querySelector('body > section[data-lami-calendar] .lami-calendar-list') !== null"))
             clickEnabled("space-calendar-open")
-            clickEnabled("space-calendar-disconnect")
+            val disconnect = compose.onNode(hasTestTag("space-calendar-disconnect") and isEnabled())
+            compose.waitUntil(10_000) { disconnect.isDisplayed() }
+            disconnect.performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(10_000) { !compose.onNodeWithTag("space-calendar-disconnect").isDisplayed() }
             waitForTitles()
             assertNull(runBlocking { store.calendarLink(id).first() })

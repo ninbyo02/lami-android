@@ -6813,12 +6813,12 @@ internal fun Home(
         coroutineScope.launch { taskDrawerState.open() }
     }
 
-    fun navigateToTasks(taskId: String?) {
+    fun navigateToTasks(taskId: String?, closeDrawer: suspend () -> Unit = { taskDrawerState.close() }) {
         remoteConversation.cancel()
         val sourceChatId = effectiveChatId
         coroutineScope.launch {
             closeThenNavigate(
-                closeDrawer = { taskDrawerState.close() },
+                closeDrawer = closeDrawer,
                 navigate = {
                     navHostController.navigate(Routes.tasks(sourceChatId, taskId)) { launchSingleTop = true }
                 },
@@ -12377,6 +12377,10 @@ internal fun Home(
                         onClear = { chatSearchQuery = "" },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        onClick = { navigateToTasks(null) { closeDrawerForNavigation(drawerState) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.task_center_title)) }
                     SpaceDrawerButton {
                         coroutineScope.launch {
                             closeDrawerSafely(drawerState)
@@ -12518,7 +12522,7 @@ internal fun Home(
                         runtime = runtime,
                         onClose = { coroutineScope.launch { taskDrawerState.close() } },
                         onManage = { navigateToTasks(null) },
-                        onOpenTask = ::navigateToTasks,
+                        onOpenTask = { id -> navigateToTasks(id) },
                     )
                 }
             },
