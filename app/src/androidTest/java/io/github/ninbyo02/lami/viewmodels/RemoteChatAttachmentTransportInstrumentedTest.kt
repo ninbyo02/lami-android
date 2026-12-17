@@ -408,6 +408,8 @@ class RemoteChatAttachmentTransportInstrumentedTest {
 
     internal class LoopbackBackend(
         private val soundtrackTranscript: String? = null,
+        private val advertiseModel: Boolean = false,
+        private val beforeStreamEnd: (() -> Unit)? = null,
         private val streamingReply: (JSONObject) -> String = { REPLY },
     ) : Closeable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -452,11 +454,12 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 isOllama -> """{"model":"$MODEL","message":{"role":"assistant","content":$streamText},"done":false}""" +
                     "\n" + """{"model":"$MODEL","done":true}""" + "\n"
                 isCompatibleStream -> """data: {"model":"$MODEL","choices":[{"delta":{"content":$streamText},"finish_reason":null}]}""" +
-                    "\n\ndata: [DONE]\n\n"
+                    "\n\n"
                 isChat -> {
                     val content = JSONObject.quote(soundtrackTranscript.orEmpty())
                     """{"model":"$MODEL","choices":[{"message":{"role":"assistant","content":$content},"finish_reason":"stop"}]}"""
                 }
+                advertiseModel && path == "/v1/models" -> """{"data":[{"id":"$MODEL","context_length":32768}]}"""
                 else -> """{"parameters":"num_ctx 4096","data":[],"models":[]}"""
             }.toByteArray(Charsets.UTF_8)
             val type = when {
@@ -464,10 +467,17 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 isCompatibleStream -> "text/event-stream"
                 else -> "application/json"
             }
-            val responseHeaders = "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+            val streamEnd = if (isCompatibleStream) "data: [DONE]\n\n".toByteArray(Charsets.US_ASCII) else byteArrayOf()
+            val contentLength = body.size + streamEnd.size
+            val responseHeaders = "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $contentLength\r\nConnection: close\r\n\r\n"
             client.getOutputStream().apply {
                 write(responseHeaders.toByteArray(Charsets.US_ASCII))
                 write(body)
+                if (isCompatibleStream && beforeStreamEnd != null) {
+                    flush()
+                    beforeStreamEnd.invoke()
+                }
+                write(streamEnd)
                 flush()
             }
         }
