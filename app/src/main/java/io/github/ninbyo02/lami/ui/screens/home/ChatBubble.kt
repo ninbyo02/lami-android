@@ -98,6 +98,9 @@ import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
 import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
 import io.github.ninbyo02.lami.math.LatexMath
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlFile
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.math.findLatexMath
 import io.github.ninbyo02.lami.math.keepTrailingMathLineBreak
 import io.github.ninbyo02.lami.math.shouldPrepareLatexMath
@@ -709,7 +712,7 @@ private fun decodeAttachmentUriStrings(attachmentUriStringsJson: String?): List<
 }
 
 @Composable
-fun PlainAssistantMessage(
+internal fun PlainAssistantMessage(
     message: String,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     isStreaming: Boolean = false,
@@ -728,6 +731,8 @@ fun PlainAssistantMessage(
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
         shouldEnableAssistantTextSelection(
             message = message,
             isStreaming = isStreaming,
@@ -808,6 +813,8 @@ fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
+            codexHtmlMessage = codexHtmlMessage,
+            codexHtmlClient = codexHtmlClient,
         if (proseChecks.isNotEmpty()) DriveLiteChatVerification(proseChecks)
         if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
@@ -1210,6 +1217,8 @@ private fun MessageSegments(
                                 isTextSelectable = enableTextSelection,
                                 syntaxHighlightColor = inlineCodeBg,
                                 beforeSetMarkdown = { textView, spanned ->
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
                                     if (spanned is Spannable) {
                                         replaceInlineCodeSpans(
                                             textView = textView,
@@ -1218,6 +1227,19 @@ private fun MessageSegments(
                                         )
                                     }
                                 }
+    val codexFiles = remember(segments, codexHtmlMessage, codexHtmlClient, isStreaming) {
+        if (codexHtmlMessage == null || codexHtmlClient == null || isStreaming) emptyMap()
+        else {
+            val attachmentPositions = segments.mapIndexedNotNull { index, segment ->
+                (segment as? Segment.Code)?.pcHtmlPath?.let { it to index }
+            }.toMap()
+            codexHtmlMessage.artifacts.mapNotNull { artifact ->
+                attachmentPositions[artifact.path]?.let { index ->
+                    index to CodexHtmlFile(codexHtmlClient, codexHtmlMessage.bridgeUrl, artifact)
+                }
+            }.toMap()
+        }
+    }
                             )
                         }
                         val formulas = remember(markdown) { findLatexMath(markdown) }
@@ -1293,6 +1315,7 @@ internal fun shouldEnableAssistantTextSelection(
     message.length <= ASSISTANT_TEXT_SELECTION_MAX_CHARS &&
     !message.contains("```")
 
+                        codexFile = codexFiles[index],
 internal fun shouldShowCodeLineNumbers(
     isStreaming: Boolean,
 ): Boolean = !isStreaming
@@ -1462,6 +1485,7 @@ private fun CodeBlockCard(
         modifier = Modifier.border(
             width = 1.dp,
             color = MaterialTheme.colorScheme.primary,
+    codexFile: CodexHtmlFile? = null,
             shape = RoundedCornerShape(12.dp)
         )
     ) {
@@ -1494,7 +1518,8 @@ private fun CodeBlockCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = lang?.takeIf { it.isNotBlank() } ?: "Code",
+                                text = codexFile?.artifact?.let { "${it.fileName} · v${it.version}" }
+                                    ?: (lang?.takeIf { it.isNotBlank() } ?: "Code"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = lerp(
                                     MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1514,6 +1539,7 @@ private fun CodeBlockCard(
                             modifier = Modifier
                                 .clickable { clipboardManager.setText(AnnotatedString(code)) }
                         ) {
+                            modifier = Modifier.weight(1f, fill = false),
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
                                 contentDescription = "コードをコピー",
@@ -1527,7 +1553,7 @@ private fun CodeBlockCard(
                         }
                     }
                     if (allowHtmlDownload && isHtml) {
-                        HtmlCodeDownloadActions(code, htmlFileName)
+                        HtmlCodeDownloadActions(code, htmlFileName, codexFile)
                     }
                     if (!showLineNumbers) {
                         Row(

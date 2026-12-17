@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.db.repository
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.room.withTransaction
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
@@ -143,6 +144,7 @@ class ChatRepository private constructor(
         message: String,
         updatedAtEpochMs: Long = System.currentTimeMillis(),
     ): Boolean {
+        titleChatFromCodexHtml(message)
         return messageDao.completeInFlightAssistantMessage(
             messageId = messageId,
             message = message,
@@ -219,7 +221,7 @@ class ChatRepository private constructor(
             "insertAssistantMessageAndAutoTitleAndReturnId accepts assistant messages only"
         }
         val insertedId = messageDao.insertMessageAndReturnId(message)
-        autoTitleFromHistory(message.chatId)
+        if (!titleChatFromCodexHtml(message)) autoTitleFromHistory(message.chatId)
         return insertedId
     }
 
@@ -241,6 +243,17 @@ class ChatRepository private constructor(
 
     suspend fun insertAssistantMessageAndAutoTitle(message: Message) {
         insertAssistantMessageAndAutoTitleAndReturnId(message)
+    }
+
+    private suspend fun titleChatFromCodexHtml(message: Message): Boolean {
+        if (message.isSendbyMe || message.status != MessageStatus.COMPLETED) return false
+        val fileName = CodexHtmlMessage.decode(message.codexHtmlManifest)
+            ?.artifacts?.firstOrNull()?.fileName ?: return false
+        val chat = chatDao.getChatById(message.chatId) ?: return true
+        if (chat.titleSource == TitleSource.TEMP || chat.titleSource == TitleSource.AUTO) {
+            chatDao.updateChatTitle(chat.chatId, fileName, TitleSource.CODEX_HTML, chat.titleSource)
+        }
+        return true
     }
 
     suspend fun delete(message: Message) {

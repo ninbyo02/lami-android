@@ -144,6 +144,7 @@ internal data class OpenAiCompatibleStreamChunk(
     val toolCalls: JSONArray? = null,
     val usage: OpenAiCompatibleStreamUsage? = null,
     val codexReport: String? = null,
+    val codexHtmlArtifacts: JSONArray? = null,
 )
 
 internal data class OpenAiCompatibleStreamUsage(
@@ -366,6 +367,7 @@ internal fun parseOpenAiCompatibleStreamingLine(line: String): OpenAiCompatibleS
             decodeTokensPerSecond = timings?.optDouble("predicted_per_second")?.takeIf { it.isFinite() && it > 0.0 },
         ) else null,
         codexReport = if (finishReason != null) json.opt("lami_codex_report") as? String else null,
+        codexHtmlArtifacts = if (finishReason != null) json.optJSONArray("lami_codex_html") else null,
     )
 }
 
