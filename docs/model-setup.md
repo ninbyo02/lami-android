@@ -1,6 +1,6 @@
 # モデルのダウンロードとセットアップ
 
-2026-12-14更新。GGUFに加え、Light5の基本セットとGPU・NPU用追加データを、通常の設定画面から取り込めます。Layaのモデル取り込みはDebug版だけに表示します。この案内ではLight5とLayaのHugging Face公開リビジョンをまだ固定していません。アプリ内の自動ダウンロードは含まず、取得済みの配布フォルダまたはZIPを選ぶ方式です。
+2026-12-14更新。GGUFに加え、Light5の基本セットとGPU・NPU用追加データを、通常の設定画面から取り込めます。Layaのモデル取り込みはDebug版だけに表示します。この案内ではLight5とLayaのHugging Face公開リビジョンをまだ固定していません。アプリ内の自動ダウンロードは含まず、取得済みの配布フォルダまたはZIPを選ぶ方式です。 [Hugging Faceのプロフィール](https://huggingface.co/ninbyo02)
 
 ## どのモデルが必要か
 
@@ -41,7 +41,7 @@ GGUFだけを取得する場合は`--text-only`を追加します。取得はHub
 
 ## Light5
 
-配布予定のリポジトリ名は`takaX15/lami-supertonic3-light5`です。4つのONNXと`tts.json`、`unicode_indexer.bin`、学習済み`voice.bin`、検証用`manifest.json`を一式で配置します。1つのONNXや話者ファイルだけでは合成できません。
+配布予定のリポジトリ名は`ninbyo02/lami-supertonic3-light5`です。4つのONNXと`tts.json`、`unicode_indexer.bin`、学習済み`voice.bin`、検証用`manifest.json`を一式で配置します。1つのONNXや話者ファイルだけでは合成できません。
 
 アップロード後、確定したコミットSHAを使って取得・検証できます。
 
@@ -79,7 +79,7 @@ NPU版は別追加データが必要です。カタログには必要な2本の�
 
 ## Layaと音声認識
 
-Layaの配布予定名は`takaX15/lami-laya-sm8750`です。SM8750 HTP v79、QAIRT 2.50.40.260831に固定します。Light5 NPU版はQAIRT 2.44.0.260225なので、両者のランタイムを混ぜて扱わないでください。
+Layaの配布予定名は`ninbyo02/lami-laya-sm8750`です。SM8750 HTP v79、QAIRT 2.50.40.260831に固定します。Light5 NPU版はQAIRT 2.44.0.260225なので、両者のランタイムを混ぜて扱わないでください。
 
 Debug版では、同じ取り込み画面からモデル・context-info・tokenizerの3ファイルを保存できます。QAIRTランタイムの導入やLayaの試験設定の有効化は行いません。既存のLayaディレクトリが異なる内容なら、モデル以外のランタイムや設定も含めて上書きせず競合を表示します。Release版にはLayaサービス・JNIの組み込みが揃っていないため、この取り込み候補を表示しません。[開発用バンドルの手順](laya-qairt250-migration.md)を参照してください。
 

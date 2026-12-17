@@ -17,6 +17,7 @@ import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
@@ -808,6 +809,7 @@ class OllamaViewModel(
                     outputText = finalText,
                     codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
                     codexSpeechText = streamingResult.codexSpeechText,
+                    codexHtmlManifest = streamingResult.codexHtmlManifest,
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != 0L) {
                     scheduleLemonadeAutoUnloadIfNeeded(
@@ -1043,6 +1045,7 @@ class OllamaViewModel(
         var finishReason: String
         var finalUsage: OpenAiCompatibleStreamUsage? = null
         var codexReport: String? = null
+        var codexHtmlManifest: String? = null
         var responseModel: String? = null
         var timeToFirstTokenMs: Long? = null
         var assistantUpdateCount = 0
@@ -1095,6 +1098,9 @@ class OllamaViewModel(
                         if (chunk.done) {
                             finalUsage = chunk.usage
                             codexReport = chunk.codexReport
+                            if (codexSettings != null) {
+                                codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
+                            }
                             streamFinishReason = chunk.finishReason ?: "stop"
                             break
                         }
@@ -1147,6 +1153,7 @@ class OllamaViewModel(
             assistantUpdateCount = assistantUpdateCount,
             codexReport = codexReport,
             codexSpeechText = codexSpeech?.finish(codexReport),
+            codexHtmlManifest = codexHtmlManifest,
         )
     }
 
@@ -1747,6 +1754,7 @@ class OllamaViewModel(
         val assistantUpdateCount: Int = 0,
         val codexReport: String? = null,
         val codexSpeechText: String? = null,
+        val codexHtmlManifest: String? = null,
     )
 
     private data class StreamChunk(

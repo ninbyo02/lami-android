@@ -36,6 +36,30 @@ class LamiSupertonicJapaneseTextTest {
             assertEquals(expected, SpeechJapaneseDateTime.cardinal(amount))
     }
 
+    @Test fun kilometerAndYenQuantitiesKeepEveryPlaceAndTheUnit() {
+        val source = "手前側が約70 km、奥側が約１００ｋｍです。合計1,980円です。"
+        val expected = "手前側が約ななじゅうキロメートル、奥側が約ひゃっキロメートルです。合計せんきゅうひゃくハチじゅうえんです。"
+        assertEquals(expected, LamiSupertonicJapaneseText.normalize(source))
+        assertEquals(expected, LamiSupertonicJapaneseText.normalize(expected))
+        val literals = "`70 km` https://example.test/100km A70km、70 km/h、`1,980円`"
+        assertEquals(literals, LamiSupertonicJapaneseText.normalize(literals))
+        assertEquals("ひゃくてんごキロメートルとひゃくメートル",
+            LamiSupertonicJapaneseText.normalize("100.5 kmと100メートル"))
+    }
+
+    @Test fun streamedDistanceAndThousandsSeparatorKeepTheQuantityTogether() {
+        val yen = JapaneseSpeechStream()
+        val yenParts = yen.append("合計1,") + yen.append("980円です。", final = true)
+        assertEquals("合計1,980円です。", yenParts.joinToString(""))
+        assertTrue(yenParts.any { "1,980円" in it })
+        val distance = JapaneseSpeechStream()
+        val distanceParts = distance.append("約70 ") + distance.append("k") + distance.append("mです。", final = true)
+        assertEquals("約70 kmです。", distanceParts.joinToString(""))
+        assertTrue(distanceParts.any { "70 km" in it })
+        val reply = "この区間の運賃は通常より高いものの、" + "1,980円ほどです。"
+        assertTrue(QwenRealtimePhrasePolicy.split(reply, shortPhrases = true).any { "1,980円" in it })
+    }
+
     @Test fun generalJapaneseWordsRemainWholeAtTheSynthesisLimit() {
         val prefix = "この話を".repeat(19) + "それで"
         assertEquals(79, prefix.length)

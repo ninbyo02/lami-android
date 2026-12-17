@@ -37,9 +37,10 @@ internal fun prepareHtmlAttachments(segments: List<Segment>): List<Segment> {
         val lines = prose.text.trimEnd().lines()
         val heading = htmlArtifactHeading.matchEntire(lines.last().trim()) ?: continue
         val headingContents = heading.groupValues.drop(1)
-        val fileName = heading.groupValues[2].substringAfterLast('/').substringAfterLast('\\')
+        val path = heading.groupValues[2]
+        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
         if (fileName.substringBeforeLast('.').isNotBlank() && fileName.none(Char::isISOControl)) {
-            result[index] = code.copy(htmlFileName = fileName)
+            result[index] = code.copy(htmlFileName = fileName, pcHtmlPath = path)
         }
 
         var firstHeading = lines.lastIndex

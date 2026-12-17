@@ -21,7 +21,7 @@ private const val MESSAGE_COLUMNS = """
     evalDurationNs, loadDurationNs, promptEvalDurationNs, modelName, inputTokens, totalTokens, tokensPerSecond,
     charsPerSecond, tokenCountMode, inferenceNotes, inferenceTimeSec, decodeDurationMs, totalDurationMs,
     finishReason, localSourceSummary, timeToFirstTokenMs, imageInputCount, createdAtEpochMs, status,
-    errorCode, updatedAtEpochMs, localWeatherMemory
+    errorCode, updatedAtEpochMs, localWeatherMemory, codexHtmlManifest
 """
 private const val MESSAGE_BODY_BYTES = "length(CAST(message AS BLOB))"
 private const val BOUNDED_MESSAGE_COLUMNS = """

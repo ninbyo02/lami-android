@@ -413,7 +413,7 @@ internal fun AcControlRouteOptions(compatibleIr: Boolean, enabled: Boolean, onCh
         Text(if (compatibleIr) "0.5℃刻み（互換操作）" else "Nature Homeに登録した操作",
             modifier = Modifier.testTag("nature-ac-control-route-label"), style = LamiTypographyTokens.bodyReadable())
         Text(if (compatibleIr)
-            "17.0〜30.0℃を0.5℃刻みで操作します。Nature Remo選択時、温度・風量の変更は互換操作、整数温度での起動と停止はNature Homeに登録した操作を使います。0.5℃を保持する起動は互換操作です。互換操作の変更はNature Home側の表示に反映されません。"
+            "17.0〜30.0℃を0.5℃刻みで操作します。Nature Remo選択時は、停止や整数温度での起動、会話で温度と風量をまとめて変えるときに、連携したNature Homeの操作を使えます。0.5℃刻みの設定は互換操作で送り、Nature Home側の表示に反映されません。"
             else "Nature Homeの温度設定を使います。0.5℃刻みは互換操作で利用できます。",
             style = LamiTypographyTokens.bodyReadable())
         OutlinedButton(enabled = enabled, onClick = { onChange(!compatibleIr) },

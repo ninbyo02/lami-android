@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "prepared_at": "2026-12-10",
-  "namespace": "takaX15",
+  "namespace": "ninbyo02",
   "components": {
     "supertonic3-light5": {
-      "repo_id": "takaX15/lami-supertonic3-light5",
+      "repo_id": "ninbyo02/lami-supertonic3-light5",
       "card": "supertonic3-light5.md",
       "status": "local_candidate",
       "license": "openrail",
@@ -87,7 +87,7 @@
       }
     },
     "laya-sm8750": {
-      "repo_id": "takaX15/lami-laya-sm8750",
+      "repo_id": "ninbyo02/lami-laya-sm8750",
       "card": "laya-sm8750.md",
       "status": "local_candidate",
       "license": "apache-2.0",

@@ -22,7 +22,7 @@ LAMI向けに学習した話者スタイルと、Supertonic 3のINT8 ONNXラン�
 
 | 項目 | 内容 |
 | --- | --- |
-| 配布者 | takaX15 / LAMI |
+| 配布者 | ninbyo02 / LAMI |
 | 用途 | 日本語テキストから音声を生成 |
 | 音声の調整 | sid0の学習済みLAMI話者スタイル |
 | 基本構成 | INT8 ONNX 4ファイル＋設定・文字インデックス・話者データ |
@@ -42,7 +42,7 @@ LAMI向けに学習した話者スタイルと、Supertonic 3のINT8 ONNXラン�
 アップロード後は、Hugging Face CLIの`hf`を使って取得できます。`REVISION`は配布時に案内する40文字のコミットSHAに置き換えてください。非公開の候補には配布先へのアクセス権も必要です。
 
 ```bash
-hf download takaX15/lami-supertonic3-light5 \
+hf download ninbyo02/lami-supertonic3-light5 \
   --revision REVISION --local-dir ./lami-supertonic3-light5
 
 cd lami-supertonic3-light5

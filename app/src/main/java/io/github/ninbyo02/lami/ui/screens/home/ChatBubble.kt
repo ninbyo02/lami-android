@@ -95,6 +95,9 @@ import io.github.ninbyo02.lami.ui.text.canDownloadHtml
 import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlFile
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
 import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
@@ -710,7 +713,7 @@ private fun decodeAttachmentUriStrings(attachmentUriStringsJson: String?): List<
 }
 
 @Composable
-fun PlainAssistantMessage(
+internal fun PlainAssistantMessage(
     message: String,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     isStreaming: Boolean = false,
@@ -725,6 +728,8 @@ fun PlainAssistantMessage(
     onInferenceStatsClick: (() -> Unit)? = null,
     verifyNumbers: Boolean = false,
     verificationQuestion: String? = null,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
     messageContent: (@Composable () -> Unit)? = null,
 ) {
@@ -789,6 +794,8 @@ fun PlainAssistantMessage(
                 isStreaming = isStreaming,
                 formulaChecks = formulaChecks,
                 verifyStreamingMath = canVerifyNumbers && isStreaming,
+                codexHtmlMessage = codexHtmlMessage,
+                codexHtmlClient = codexHtmlClient,
             )
         }
         val unstableTail = streamingSplit.unstable
@@ -1192,6 +1199,8 @@ private fun MessageSegments(
     isStreaming: Boolean = false,
     formulaChecks: Map<String, List<DriveLiteChatCheck>> = emptyMap(),
     verifyStreamingMath: Boolean = false,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
 ) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val markdownTextStyle = bodyMedium.copy(
@@ -1200,6 +1209,19 @@ private fun MessageSegments(
     )
     val inlineCodeBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
     val resources = LocalContext.current.resources
+    val codexFiles = remember(segments, codexHtmlMessage, codexHtmlClient, isStreaming) {
+        if (codexHtmlMessage == null || codexHtmlClient == null || isStreaming) emptyMap()
+        else {
+            val attachmentPositions = segments.mapIndexedNotNull { index, segment ->
+                (segment as? Segment.Code)?.pcHtmlPath?.let { it to index }
+            }.toMap()
+            codexHtmlMessage.artifacts.mapNotNull { artifact ->
+                attachmentPositions[artifact.path]?.let { index ->
+                    index to CodexHtmlFile(codexHtmlClient, codexHtmlMessage.bridgeUrl, artifact)
+                }
+            }.toMap()
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEachIndexed { index, segment ->
@@ -1275,6 +1297,7 @@ private fun MessageSegments(
                         showLineNumbers = shouldShowCodeLineNumbers,
                         allowHtmlDownload = canDownloadHtml(segment, isStreaming),
                         htmlFileName = segment.htmlFileName,
+                        codexFile = codexFiles[index],
                     )
                 }
             }
@@ -1444,6 +1467,7 @@ private fun CodeBlockCard(
     showLineNumbers: Boolean = true,
     allowHtmlDownload: Boolean = false,
     htmlFileName: String? = null,
+    codexFile: CodexHtmlFile? = null,
 ) {
     val clipboardManager = LocalClipboardManager.current
     val isHtml = remember(lang, code) { isHtmlCode(lang, code) }
@@ -1496,11 +1520,13 @@ private fun CodeBlockCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f, fill = false),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = lang?.takeIf { it.isNotBlank() } ?: "Code",
+                                text = codexFile?.artifact?.let { "${it.fileName} · v${it.version}" }
+                                    ?: (lang?.takeIf { it.isNotBlank() } ?: "Code"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = lerp(
                                     MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1532,8 +1558,8 @@ private fun CodeBlockCard(
                             )
                         }
                     }
-                    if (allowHtmlDownload && isHtml && !hasSpaceTypeScript(code)) {
-                        HtmlCodeDownloadActions(code, htmlFileName)
+                    if (allowHtmlDownload && isHtml && (codexFile != null || !hasSpaceTypeScript(code))) {
+                        HtmlCodeDownloadActions(code, htmlFileName, codexFile)
                     }
                     if (!showLineNumbers) {
                         Row(

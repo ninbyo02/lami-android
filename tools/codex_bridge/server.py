@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import signal
 import socket
 import sqlite3
@@ -24,13 +25,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from sources import Source, SourceError, canonical_url, codex_arguments, model_context, resolve_source, validate_gpu_admission
 from chat_responses import ChatResponsesAdapter
 from execution import BridgeError, ExecutionBudget, ReadLoopGuard, RECOVER_READ_LOOP
-from artifacts import checked_html, has_unexecuted_tool_call, html_downloads, html_snapshot
+from artifacts import checked_html, has_unexecuted_tool_call, html_downloads, html_snapshot, is_html_backup, read_html_bytes
+from html_revisions import HtmlRevisionError, HtmlRevisions, conversation_key
 from verify_html import verify_html
 from yasakani_checkpoint import Checkpoint
 from yasakani_work import WorkState, UnloadPending, RECOVERY_INSTRUCTION
 from siwc_development import CAPABILITIES_PATH, RouteUnavailable, capabilities, require_registered_route
 
 MAX_BODY = 8 * 1024 * 1024
+HTML_ARTIFACT_PATH = re.compile(r"/v1/html-artifacts/([0-9a-f]{32})(?:/(latest|[1-9][0-9]{0,15}|restore))?")
 CLIENT_INFO = {"clientInfo": {"name": "lami_pc_bridge", "version": "0.1.0"}}
 BASE_INSTRUCTIONS = (
     "You are Codex, a coding agent running on the user's PC. The selected local model "
@@ -46,7 +49,8 @@ INSTRUCTIONS = (
     "workspace. Execute requested work and report actual results. For a standalone "
     "HTML program, write the complete standalone HTML file with inline CSS and JavaScript "
     "using actual tools, including after revisions. The bridge attaches the saved file "
-    "with its own download heading. Give the filename in a concise summary, without a download "
+    "with its own download heading and records verified revisions. Edit the same path when revising; "
+    "choose an unused path for a new program. Give the filename in a concise summary, without a download "
     "heading or the full source. Use only tools actually provided (such as exec_command); never "
     "write <tool_call>, <function=write>, or <parameter=> markup in an assistant message. "
     "Before revising a file, read its current on-disk contents: it may have been updated "
@@ -245,6 +249,7 @@ class Bridge:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (conversation TEXT PRIMARY KEY, thread TEXT NOT NULL)")
             if self.work:
                 Checkpoint.create_table(db)
+        self.html_revisions = HtmlRevisions(self.db, config["workspace"])
 
     def check_codex_startup(self):
         # Use the normal sandbox and transport with isolated state and no model request.
@@ -275,18 +280,18 @@ class Bridge:
         state = self.work.request_unload() if action == "unload" else self.work.unload_status()
         return {"model": model, "status": state["status"], "id": state.get("id")}
 
-    def run(self, payload, emit, heartbeat):
+    def run(self, payload, emit, heartbeat, *, html_attachments=None):
         source = resolve_source(self.config, payload)
         if (self.work and source.base_url.rstrip("/") == self.yasakani["base_url"].rstrip("/")
                 and payload["model"] == self.yasakani["model"]):
             try:
                 with self.work.admit() as work_fd:
-                    return self._run(payload, emit, heartbeat, source, work_fd=work_fd)
+                    return self._run(payload, emit, heartbeat, source, work_fd=work_fd, html_attachments=html_attachments)
             except UnloadPending as error:
                 raise BridgeError(str(error)) from error
-        return self._run(payload, emit, heartbeat, source)
+        return self._run(payload, emit, heartbeat, source, html_attachments=html_attachments)
 
-    def _run(self, payload, emit, heartbeat, source, *, work_fd=None):
+    def _run(self, payload, emit, heartbeat, source, *, work_fd=None, html_attachments=None):
         recoverable = work_fd is not None
         model = payload["model"]
         context = model_context(source, model)
@@ -297,7 +302,9 @@ class Bridge:
         if user is not None and (not isinstance(user, str) or not 1 <= len(user) <= 256):
             raise BridgeError("会話IDが不正です。")
         key = hashlib.sha256(json.dumps(["local-v1", user, source.name, source.base_url, model]).encode()).hexdigest() if user else None
-        before = html_snapshot(self.config["workspace"], complete_only=False)
+        html_chat = conversation_key(user) if user else None
+        workspace = self.html_revisions.workspace
+        before = html_snapshot(workspace, complete_only=False)
         deadline = ExecutionBudget(self.config)
         loop_guard = ReadLoopGuard(self.config["workspace"])
         checkpoint = None
@@ -426,16 +433,29 @@ class Bridge:
                     publish("編集をやり直しています…")
                     items = [{"type": "text", "text": RETRY_TOOL_CALL}]
                     continue
-                changed = {name: contents for name, contents in html_snapshot(self.config["workspace"], complete_only=False).items()
+                after = html_snapshot(workspace, complete_only=False)
+                changed = {name: contents[0] for name, contents in after.items()
                            if before.get(name, (None,))[0] != contents[0] and
-                           not any(part in name.lower() for part in (".backup.", ".bak.", ".before-"))}
+                           not is_html_backup(name)}
+                candidates = {name: digest for name, digest in checked.items() if not is_html_backup(name)}
+                candidates.update(changed)
                 invalid = {}
-                for name in changed:
+                verified = {}
+                for name, digest in candidates.items():
                     heartbeat()
-                    errors = verify_html(Path(self.config["workspace"]) / name, self.config.get("html_validation"),
-                        sandbox=(self.config["workspace"], self.config["state_dir"]), heartbeat=heartbeat)
+                    path = workspace / name
+                    contents = read_html_bytes(workspace, path)
+                    if contents is None or hashlib.sha256(contents).hexdigest() != digest:
+                        errors = ["検証の前にHTMLファイルが変更されました。"]
+                    else:
+                        errors = verify_html(path, self.config.get("html_validation"),
+                            sandbox=(workspace, self.config["state_dir"]), heartbeat=heartbeat)
+                        if not errors and read_html_bytes(workspace, path) != contents:
+                            errors = ["検証中にHTMLファイルが変更されました。"]
                     if errors:
                         invalid[name] = errors
+                    elif html_chat and name.isprintable() and not any(char in name for char in ("\\", "`")):
+                        verified[name] = digest, contents
                 if invalid and attempt < 2 and not malformed:
                     publish("HTMLの検証で問題が見つかったため、修正しています…")
                     items = [{"type": "text", "text": "The saved HTML failed validation. Read the actual files, fix these errors using real tools, "
@@ -452,12 +472,27 @@ class Bridge:
                 publish(bridge_report)
                 if not answers:
                     raise BridgeError("Codexから回答がありませんでした。")
-                attachment = html_downloads(self.config["workspace"], before, "\n\n".join(answers),
-                    incomplete=malformed or bool(invalid), references="\n".join(rejected) + "\n" + "\n".join(invalid),
-                    invalid_names=invalid, checked=checked)
+                answer = "\n\n".join(answers)
+                incomplete = malformed or bool(invalid)
+                rejected_names = (set(changed) | invalid.keys()) if incomplete else set()
+                managed, refs = {}, {}
+                if html_chat:
+                    if not incomplete:
+                        refs = self.html_revisions.record(html_chat, verified)
+                        managed = {name: (digest, data.decode("utf-8-sig")) for name, (digest, data) in verified.items()}
+                    referenced = {name for name in after if name in answer or Path(name).name in answer}
+                    for name, (ref, source) in self.html_revisions.saved(
+                        html_chat, (referenced | rejected_names) - refs.keys(),
+                    ).items():
+                        refs[name], managed[name] = ref, source
+                attachment = html_downloads(workspace, before, answer, incomplete=incomplete,
+                    references="\n".join(rejected) + "\n" + "\n".join(invalid), invalid_names=rejected_names,
+                    checked=checked, managed=managed)
                 if attachment:
                     emit(attachment)
-                completed_run = not malformed and not invalid
+                if html_attachments is not None:
+                    html_attachments.extend(refs.values())
+                completed_run = not incomplete
                 return bridge_report or report or last_unclassified_answer
         finally:
             try:
@@ -497,6 +532,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def html_conversation(self):
+        user = self.headers.get("X-LAMI-Conversation", "")
+        if not 1 <= len(user) <= 256:
+            raise HtmlRevisionError(400, "会話IDが不正です。")
+        return conversation_key(user)
+
     def do_GET(self):
         if not self.authorized():
             return
@@ -515,20 +556,34 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(200, capabilities())
         elif self.path == "/v1/models":
             self.json_response(200, {"object": "list", "data": [], "execution_service": "codex"})
+        elif (match := HTML_ARTIFACT_PATH.fullmatch(self.path)) and match[2] != "restore":
+            self.serve_html_revision(match[1], match[2])
         else:
             self.json_response(404, {"error": {"message": "Not found"}})
+
+    def serve_html_revision(self, artifact, version):
+        try:
+            result = self.server.bridge.html_revisions.read(self.html_conversation(), artifact, version)
+        except HtmlRevisionError as error:
+            self.json_response(error.status, {"error": {"message": str(error)}})
+        except sqlite3.Error:
+            self.json_response(500, {"error": {"message": "HTML履歴を読み込めませんでした。"}})
+        else:
+            self.json_response(200, result)
 
     def do_POST(self):
         if not self.authorized():
             return
         release = self.path == "/v1/model-release"
-        if not release and self.path != "/v1/chat/completions":
+        html_request = HTML_ARTIFACT_PATH.fullmatch(self.path)
+        restore = html_request and html_request[2] == "restore"
+        if not release and not restore and self.path != "/v1/chat/completions":
             self.json_response(404, {"error": {"message": "Not found"}})
             return
         try:
             self.connection.settimeout(20)
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= (4096 if release else MAX_BODY) or self.headers.get("Transfer-Encoding"):
+            if not 0 < length <= (4096 if release or restore else MAX_BODY) or self.headers.get("Transfer-Encoding"):
                 raise BridgeError("依頼が空か、添付ファイルが大きすぎます。")
             raw = self.rfile.read(length)
             if len(raw) != length:
@@ -539,6 +594,8 @@ class Handler(BaseHTTPRequestHandler):
             require_registered_route(payload)
             if release:
                 return self.json_response(200, self.server.bridge.model_release(payload))
+            if restore:
+                return self.restore_html_revision(html_request[1], payload)
             input_items(payload.get("messages"))
             resolve_source(self.server.bridge.config, payload)
             if payload.get("tools"):
@@ -559,6 +616,7 @@ class Handler(BaseHTTPRequestHandler):
         created = int(time.time())
         last_heartbeat = time.monotonic()
         answer = []
+        html_attachments = []
 
         def event(value):
             self.wfile.write(("data: " + json.dumps(value, ensure_ascii=False) + "\n\n").encode())
@@ -590,15 +648,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.flush()
                 self.close_connection = True
-            report = bridge.run(payload, emit, heartbeat)
+            report = bridge.run(payload, emit, heartbeat, html_attachments=html_attachments)
+            metadata = {"lami_codex_html": html_attachments} if html_attachments else {}
             if streaming:
                 event({"id": identity, "object": "chat.completion.chunk", "created": created, "model": payload["model"],
-                       "lami_codex_report": report,
+                       "lami_codex_report": report, **metadata,
                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
             else:
-                self.json_response(200, {"id": identity, "object": "chat.completion", "model": payload["model"],
+                self.json_response(200, {"id": identity, "object": "chat.completion", "model": payload["model"], **metadata,
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(answer)}, "finish_reason": "stop"}]})
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -612,6 +671,24 @@ class Handler(BaseHTTPRequestHandler):
                     self.json_response(502, {"error": {"message": message}})
             except OSError:
                 pass
+        finally:
+            bridge.lock.release()
+
+    def restore_html_revision(self, artifact, payload):
+        bridge = self.server.bridge
+        version, expected = payload.get("version"), payload.get("expected_version")
+        if any(type(value) is not int or not 1 <= value < 10**16 for value in (version, expected)):
+            raise BridgeError("HTMLの版番号が不正です。")
+        if not bridge.lock.acquire(blocking=False):
+            return self.json_response(409, {"error": {"message": "PCのCodexが実行中です。完了後に復元してください。"}})
+        try:
+            result = bridge.html_revisions.restore(self.html_conversation(), artifact, version, expected)
+        except HtmlRevisionError as error:
+            self.json_response(error.status, {"error": {"message": str(error)}})
+        except (OSError, sqlite3.Error):
+            self.json_response(500, {"error": {"message": "HTMLの復元を保存できませんでした。"}})
+        else:
+            self.json_response(200, result)
         finally:
             bridge.lock.release()
 

@@ -177,7 +177,7 @@ Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメ�
 
 ## モデルのダウンロードとセットアップ
 
-NemotronのGGUF・mmproj、日本語音声認識、LAMI Supertonic 3 Light5とLayaの配布準備状況は、[モデルのセットアップ](docs/model-setup.md)を参照してください。`takaX15`向けのHugging Face配布資料は[distribution/huggingface](distribution/huggingface/README.md)にあります。
+セットアップガイドでは、版を固定したNemotronのGGUF・mmprojと日本語音声認識モデルの入手方法を案内しています。LAMI Supertonic 3 Light5とLaya SM8750は、GitHubと同じアカウント名 `ninbyo02` で配布を準備中です。 [モデルのセットアップ](docs/model-setup.md) · [Hugging Faceのプロフィール](https://huggingface.co/ninbyo02) · [配布資料](distribution/huggingface/README.md)
 
 Light5の基本セットとGPU・NPU用追加データは、**設定 → 音声・補助モデルの取り込み**からフォルダまたはZIPを選んで取り込めます。保存後は音声モデル試聴で確認し、チャットの読み上げに適用します。対応端末・ランタイムの条件はセットアップ案内を参照してください。Layaの取り込みはDebug版のみです。
 
