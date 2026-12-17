@@ -25,6 +25,7 @@ class CodexExecutionSettingsTest {
             val endpoint = prepareCodexRequest(request, provider, source, settings, "phone:chat1")
             assertEquals("chosen-local-model", request.getString("model"))
             assertEquals(provider.storageValue, request.getJSONObject("lami_codex").getString("provider"))
+            assertEquals(CODEX_REGISTERED_PROVIDER_ROUTE, request.getJSONObject("lami_codex").getString("billing_route"))
             assertEquals(source.baseUrl, request.getJSONObject("lami_codex").getString("base_url"))
             assertEquals("https://pc.test:18081/v1/", endpoint.baseUrl)
             assertEquals("pc-fixture", endpoint.defaultApiKey)
@@ -57,3 +58,4 @@ class CodexExecutionSettingsTest {
         }
     }
 }
+
