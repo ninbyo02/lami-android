@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveConversationEndpointPolicyTest {
+    @Test fun haasOnlyShortensPausesAfterASpokenEnding() {
+        for (text in listOf("これは何ですか？", "電気を消してください。", "恐竜に似ています", "そうでしたね。")) {
+            assertEquals(text, 650L, LiveConversationEndpointPolicy.haasShortSilenceMs(text))
+        }
+        for (text in listOf("", "えーと。", "京都について？", "スパイスをベースに。", "聞こえましたが。", "わかりますから。")) {
+            assertNull(text, LiveConversationEndpointPolicy.haasShortSilenceMs(text))
+        }
+    }
+
     @Test fun completeCommandsAndQuestionsDoNotWaitForTheFormerFiveSecondFloor() {
         for (text in listOf("エアコンを25度にして。", "これは何ですか？", "こんにちは。", "こんばんは", "ラミィ、こんにちは", "うん", "なんで？", "どこ", "ラミィ、照明を消して")) {
             assertEquals(text, 650L, LiveConversationEndpointPolicy.silenceMs(text))

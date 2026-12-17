@@ -9,6 +9,7 @@ sealed class Segment {
         val code: String,
         val isClosed: Boolean = true,
         val htmlFileName: String? = null,
+        val pcHtmlPath: String? = null,
     ) : Segment()
 }
 

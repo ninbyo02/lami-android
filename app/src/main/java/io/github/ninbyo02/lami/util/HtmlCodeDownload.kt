@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.util
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
@@ -19,6 +20,50 @@ internal object HtmlCodeDownload {
 
     fun save(resolver: ContentResolver, code: String, fileName: String? = null): Uri =
         saveDownload(resolver, htmlFileName(fileName), MIME_TYPE) { writeHtml(it, code) }
+
+    @Synchronized
+    fun saveVersioned(context: Context, artifactId: String, version: Long, code: String, fileName: String): Uri {
+        require(code.isNotBlank())
+        val preferences = context.getSharedPreferences("codex_html_downloads", Context.MODE_PRIVATE)
+        val resolver = context.contentResolver
+        val saved = preferences.getString(artifactId, null)?.let(Uri::parse)
+        val pending = saved?.let {
+            val cursor = resolver.query(it, arrayOf(MediaStore.Downloads.IS_PENDING), null, null, null)
+                ?: throw IOException("Unable to read the saved HTML download")
+            cursor.use {
+                if (cursor.moveToFirst()) cursor.getInt(0) != 0 else null
+            }
+        }
+        val versionKey = "$artifactId.version"
+        if (saved != null && pending != null) {
+            if (!pending && preferences.getLong(versionKey, 0) > version) return saved
+            val before = if (pending) null else {
+                resolver.openInputStream(saved)?.use { it.readBytes() }
+                    ?: throw IOException("Unable to read the saved HTML download")
+            }
+            try {
+                openDownloadForWrite(resolver, saved).use { writeHtml(it, code) }
+                if (pending) publishDownload(resolver, saved)
+            } catch (failure: Exception) {
+                if (before != null) {
+                    runCatching { openDownloadForWrite(resolver, saved).use { it.write(before) } }
+                }
+                throw failure
+            }
+            preferences.edit().putLong(versionKey, version).apply()
+            return saved
+        }
+        return saveDownload(
+            resolver,
+            htmlFileName(fileName),
+            MIME_TYPE,
+            onPending = { uri ->
+                if (!preferences.edit().putString(artifactId, uri.toString()).remove(versionKey).commit()) {
+                    throw IOException("Unable to remember the HTML download")
+                }
+            },
+        ) { writeHtml(it, code) }.also { preferences.edit().putLong(versionKey, version).apply() }
+    }
 
     fun saveShareArchive(resolver: ContentResolver, code: String, fileName: String?): Uri {
         val entryName = htmlFileName(fileName)
@@ -52,6 +97,7 @@ internal object HtmlCodeDownload {
         resolver: ContentResolver,
         displayName: String,
         mimeType: String,
+        onPending: (Uri) -> Unit = {},
         write: (OutputStream) -> Unit,
     ): Uri {
         val values = ContentValues().apply {
@@ -63,17 +109,23 @@ internal object HtmlCodeDownload {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("Unable to create the HTML download")
         try {
-            val output = resolver.openOutputStream(uri, "w")
-                ?: throw IOException("Unable to write the HTML download")
-            output.use(write)
-            val published = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-            if (resolver.update(uri, published, null, null) != 1) {
-                throw IOException("Unable to publish the HTML download")
-            }
+            onPending(uri)
+            openDownloadForWrite(resolver, uri).use(write)
+            publishDownload(resolver, uri)
             return uri
         } catch (failure: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw failure
+        }
+    }
+
+    private fun openDownloadForWrite(resolver: ContentResolver, uri: Uri): OutputStream =
+        resolver.openOutputStream(uri, "rwt") ?: throw IOException("Unable to write the HTML download")
+
+    private fun publishDownload(resolver: ContentResolver, uri: Uri) {
+        val published = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+        if (resolver.update(uri, published, null, null) != 1) {
+            throw IOException("Unable to publish the HTML download")
         }
     }
 

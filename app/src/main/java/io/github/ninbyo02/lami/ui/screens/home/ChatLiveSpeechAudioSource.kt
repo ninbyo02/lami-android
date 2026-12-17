@@ -21,9 +21,10 @@ import kotlinx.coroutines.withContext
 
 /** An explicit PCM format avoids recognizer services misreading the device's native microphone format. */
 internal class ChatLiveSpeechAudioSource private constructor(
-    val descriptor: ParcelFileDescriptor,
-    private val writer: ParcelFileDescriptor,
+    private val reader: ParcelFileDescriptor?,
+    private val writer: ParcelFileDescriptor?,
 ) : AutoCloseable {
+    val descriptor: ParcelFileDescriptor get() = checkNotNull(reader)
     private val ending = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
@@ -76,7 +77,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
                 onPcm?.invoke(buffer, count)
                 activity?.accept(buffer, count)?.let { feedback?.onSpeechActivity?.invoke(it) }
                 var offset = 0
-                while (offset < count && !closed.get() && !ending.get() && SystemClock.elapsedRealtime() < deadline) {
+                while (writer != null && offset < count && !closed.get() && !ending.get() && SystemClock.elapsedRealtime() < deadline) {
                     currentCoroutineContext().ensureActive()
                     try {
                         offset += Os.write(writer.fileDescriptor, buffer, offset, count - offset)
@@ -96,7 +97,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
             } finally {
                 recorder.release()
-                runCatching { writer.close() } // EOF completes the recognizer's segmented input session.
+                runCatching { writer?.close() } // EOF completes the recognizer's segmented input session.
             }
         }
     }
@@ -106,14 +107,16 @@ internal class ChatLiveSpeechAudioSource private constructor(
     override fun close() {
         ending.set(true)
         if (closed.compareAndSet(false, true)) {
-            runCatching { writer.close() }
-            runCatching { descriptor.close() }
+            runCatching { writer?.close() }
+            runCatching { reader?.close() }
         }
     }
 
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val MAX_CAPTURE_MS = 20_000L
+
+        fun openLocal() = ChatLiveSpeechAudioSource(null, null)
 
         fun open(): ChatLiveSpeechAudioSource {
             val pipe = ParcelFileDescriptor.createPipe()

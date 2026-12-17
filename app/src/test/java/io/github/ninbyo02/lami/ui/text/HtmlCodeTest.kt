@@ -66,7 +66,10 @@ class HtmlCodeTest {
         val source = "<html>ゲーム</html>"
         val text = "操作を確認しました。\n\n$heading\n\n$heading\n\n```html\n$source\n```"
         assertEquals(
-            listOf(Segment.Text("操作を確認しました。\n\n$heading"), Segment.Code("html", source, htmlFileName = "落ちもの.html")),
+            listOf(
+                Segment.Text("操作を確認しました。\n\n$heading"),
+                Segment.Code("html", source, htmlFileName = "落ちもの.html", pcHtmlPath = path),
+            ),
             prepareHtmlAttachments(parseFencedCodeSegments(text)),
         )
     }

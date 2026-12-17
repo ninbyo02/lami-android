@@ -14,6 +14,7 @@ internal object LamiContextualPronunciation {
         before: List<String> = emptyList(),
         after: List<String>,
         val allowPhraseEnd: Boolean = false,
+        val requireRightBoundary: Boolean = false,
     ) {
         val before = before.sortedByDescending(String::length)
         val after = after.sortedByDescending(String::length)
@@ -48,6 +49,7 @@ internal object LamiContextualPronunciation {
         Rule("人気", "ひとけ", listOf("周囲に", "周囲には", "辺りに", "辺りには", "あたりに", "あたりには"),
             listOf("がなく静か", "がなくて静か", "がなくひっそり", "がなく誰も")),
         Rule("人気", "ひとけ", after = listOf("のない夜道", "のない暗い路地", "のない廃墟")),
+        Rule("人気", "ひとけ", after = listOf("のない道"), requireRightBoundary = true),
         Rule("一行", "いちぎょう", writing, listOf("だけ", "ずつ", "目", "分", "に書", "にまと", "を削除"), allowPhraseEnd = true),
         Rule("一行", "いちぎょう", listOf("第"), listOf("目")),
         Rule("一行", "いちぎょう", after = listOf("目", "だけ書", "ずつ入力", "ずつ読", "にまとめ", "に収め", "を削除", "を挿入")),
@@ -78,12 +80,17 @@ internal object LamiContextualPronunciation {
                 if (left == null && before == start &&
                     (continuesCompound(text, start) || text.startsWith("真っ", start - 2))) continue
                 val contextStart = if (left == null) start else before - left.length
-                val right = rule.after.firstOrNull { text.startsWith(it, after) }
+                val right = rule.after.firstOrNull { cue ->
+                    val boundary = after + cue.length
+                    text.startsWith(cue, after) && (!rule.requireRightBoundary || boundary == text.length ||
+                        !compoundCodePoint(text.codePointAt(boundary)))
+                }
                 val contextEnd = if (right == null) end else after + right.length
                 val context = contextStart until contextEnd
                 if (literals.any { it.overlaps(context) }) continue
-                if (keepPending && rule.after.any { text.length - after < it.length &&
-                        text.regionMatches(after, it, 0, text.length - after) }) {
+                if (keepPending && (rule.requireRightBoundary && right != null && contextEnd == text.length ||
+                        rule.after.any { text.length - after < it.length &&
+                            text.regionMatches(after, it, 0, text.length - after) })) {
                     pending = minOf(pending ?: contextStart, contextStart)
                 }
                 val isPhraseEnd = after == text.length || text[after] in phraseEnd
@@ -125,12 +132,13 @@ internal object LamiContextualPronunciation {
     }
 
     private fun continuesCompound(text: String, index: Int): Boolean {
-        if (index == 0) return false
-        val preceding = text.codePointBefore(index)
-        return Character.isDigit(preceding) || Character.UnicodeScript.of(preceding) in listOf(
+        return index > 0 && compoundCodePoint(text.codePointBefore(index))
+    }
+
+    private fun compoundCodePoint(point: Int): Boolean =
+        Character.isDigit(point) || Character.UnicodeScript.of(point) in listOf(
             Character.UnicodeScript.HAN, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.LATIN,
         )
-    }
 
     private fun IntRange.overlaps(other: IntRange) = first <= other.last && last >= other.first
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.ninbyo02.lami.codex.CodexHtmlFile
 import io.github.ninbyo02.lami.util.HtmlBrowserPlayer
 import io.github.ninbyo02.lami.util.HtmlCodeDownload
 import kotlinx.coroutines.CancellationException
@@ -38,7 +39,7 @@ private enum class HtmlFileAction { DOWNLOAD, SHARE }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
+internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile: CodexHtmlFile? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var fileAction by remember(code, fileName) { mutableStateOf<HtmlFileAction?>(null) }
@@ -47,6 +48,7 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
     var status by remember(code, fileName) { mutableStateOf<String?>(null) }
     var showSensorDiagnostics by remember { mutableStateOf(false) }
     var openingPlayer by remember { mutableStateOf(false) }
+    var showHistory by remember(codexFile) { mutableStateOf(false) }
 
     fun exportHtml(action: HtmlFileAction) {
         if (fileAction != null) return
@@ -56,8 +58,20 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
         val existingUri = if (sharing) sharedZipUri else savedUri
         scope.launch {
             try {
+                val latest = codexFile?.takeUnless { sharing }?.let {
+                    it.client.source(it.bridgeUrl, it.artifact)
+                }
                 val uri = withContext(Dispatchers.IO) {
                     val resolver = context.contentResolver
+                    if (latest != null) {
+                        return@withContext HtmlCodeDownload.saveVersioned(
+                            context,
+                            codexFile.artifact.id,
+                            latest.version,
+                            latest.source,
+                            codexFile.artifact.fileName,
+                        )
+                    }
                     val reusableUri = existingUri?.takeIf {
                         runCatching { resolver.openFileDescriptor(it, "r")?.use { true } }.getOrNull() == true
                     }
@@ -73,13 +87,16 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
                     status = "受け取ったZIPを展開し、HTMLをブラウザで開いてください。"
                 } else {
                     savedUri = uri
-                    status = "ダウンロード → LAMI にHTMLを保存しました。"
+                    status = latest?.let { "ダウンロード → LAMI に v${it.version} を保存しました。" }
+                        ?: "ダウンロード → LAMI にHTMLを保存しました。"
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 Log.w("HtmlCodeDownload", "Unable to export HTML for $action", failure)
-                status = if (sharing) {
+                status = if (!sharing && codexFile != null && failure is java.io.IOException) {
+                    failure.message ?: "HTMLの保存に失敗しました。もう一度お試しください。"
+                } else if (sharing) {
                     "ZIPの共有に失敗しました。もう一度お試しください。"
                 } else {
                     "HTMLの保存に失敗しました。もう一度お試しください。"
@@ -91,6 +108,9 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
     }
 
     if (showSensorDiagnostics) HtmlSensorDiagnosticsDialog { showSensorDiagnostics = false }
+    if (showHistory && codexFile != null) {
+        CodexHtmlHistoryDialog(codexFile, onDismiss = { showHistory = false })
+    }
 
     Column {
         FlowRow {
@@ -101,7 +121,17 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?) {
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (fileAction == HtmlFileAction.DOWNLOAD) "保存中…" else "ダウンロード")
+                Text(when {
+                    fileAction == HtmlFileAction.DOWNLOAD -> "保存中…"
+                    codexFile != null -> "最新版をダウンロード"
+                    else -> "ダウンロード"
+                })
+            }
+            if (codexFile != null) {
+                TextButton(
+                    modifier = Modifier.testTag("codexHtmlHistory"),
+                    onClick = { showHistory = true },
+                ) { Text("履歴") }
             }
             TextButton(
                 enabled = fileAction == null,

@@ -10,23 +10,25 @@ internal class JapaneseSpeechStream(private val protectMorphology: Boolean = tru
         pending = ""
         if (joined.isEmpty()) return emptyList()
         val dateStart = if (protectMorphology) SpeechJapaneseDateTime.pendingStart(joined) else null
+        val quantityStart = if (protectMorphology) LamiSupertonicJapaneseText.pendingQuantityStart(joined) else null
         val nameStart = LamiPostalPronunciation.pendingNameCueStart(joined)
-        if (final || nameStart == null && (joined.last() in "\r\n。.!！?？、，,;；（()）「」『』【】［］[]" ||
+        if (final || quantityStart == null && nameStart == null && (joined.last() in "\r\n。.!！?？、，,;；（()）「」『』【】［］[]" ||
             joined.last() in ":：" && dateStart == null)) return listOf(joined)
         val placeNames = LamiPostalPronunciation.scanIfPrepared(joined, keepPending = true)
         val contextual = LamiContextualPronunciation.scan(joined, keepPending = true)
         val learnedStart = if (protectMorphology) learned.pendingStart(joined) else null
-        if (joined.last().isWhitespace() && placeNames.pendingStart == null && nameStart == null &&
+        if (joined.last().isWhitespace() && quantityStart == null && placeNames.pendingStart == null && nameStart == null &&
             contextual.pendingStart == null && learnedStart == null)
             return listOf(joined)
         val wordStart = if (protectMorphology) LamiUniDicPronunciation.pendingStreamWordStart(joined) else null
-        var start = listOfNotNull(dateStart, wordStart, learnedStart, nameStart, placeNames.pendingStart, contextual.pendingStart).minOrNull()
+        var start = listOfNotNull(dateStart, quantityStart, wordStart, learnedStart, nameStart, placeNames.pendingStart, contextual.pendingStart).minOrNull()
             ?: return listOf(joined)
         // Numeric dates have already expanded to kana on this worker. Morphology can
         // retain only ゅうにじ while releasing にじ from the same 22時. Retain the
         // whole spoken counter (and month/day pair), including overlapping ranges.
-        val protected = SpeechJapaneseDateTime.spokenTokenRanges(joined) + placeNames.places.map { it.start until it.end } +
-            contextual.readings.map { it.context }
+        val quantities = if (protectMorphology) LamiSupertonicJapaneseText.quantityRanges(joined) else emptyList()
+        val protected = SpeechJapaneseDateTime.spokenTokenRanges(joined) + quantities +
+            placeNames.places.map { it.start until it.end } + contextual.readings.map { it.context }
         while (true) {
             val whole = protected.filter { start > it.first && start <= it.last }.minOfOrNull { it.first } ?: break
             start = whole

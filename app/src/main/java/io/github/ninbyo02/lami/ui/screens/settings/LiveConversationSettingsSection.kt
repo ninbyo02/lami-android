@@ -25,12 +25,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.tts.supportsLiveEarlyPlayback
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
     val context = LocalContext.current
+    val haas = remember(context) { LiveHaasAsrPreference(context) }
+    val haasEnabled by haas.enabled.collectAsState(initial = false)
+    val haasSupported = remember(context) { LamiHaasAsr.supported(context) }
+    val haasInstalled = remember(context) { LamiHaasAsr.installed(context) }
     val comparison = remember(context) { LiveTurnComparisonPreferences(context) }
     val replyPreparation = remember(context) { LiveReplyPreparationPreference(context) }
     val prepareReply by replyPreparation.enabled.collectAsState(initial = false)
@@ -79,6 +84,18 @@ internal fun LiveConversationSettingsSection(preferences: SettingsPreferences) {
                         Text(option.displayName, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+            }
+            if (haasSupported) {
+                SettingsToggleRowItem(
+                    headline = "Haas-ja-v1.0で聞き取る（試験）",
+                    supporting = if (haasInstalled) "発話が終わると日本語を端末内で文字起こしします。"
+                        else "試験用のHaasモデルを配置すると使えます。",
+                    leadingIcon = null,
+                    checked = haasEnabled && haasInstalled,
+                    enabled = haasInstalled,
+                    modifier = Modifier.testTag("live-conversation-haas-asr"),
+                    onCheckedChange = { checked -> scope.launch { haas.setEnabled(checked) } },
+                )
             }
             SettingsToggleRowItem(
                 headline = "開始時にカメラを使う",

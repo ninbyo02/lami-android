@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import io.github.ninbyo02.lami.db.entity.Chat
+import io.github.ninbyo02.lami.db.entity.TitleSource
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -33,7 +34,10 @@ interface ChatDao {
         SET title = :title, titleSource = :newSource
         WHERE chatId = :chatId
           AND titleSource = :expectedSource
-          AND (TRIM(title) = '' OR LOWER(TRIM(title)) IN ('new chat', 'newchat'))
+          AND (
+              (:newSource = '${TitleSource.CODEX_HTML}' AND titleSource IN ('${TitleSource.TEMP}', '${TitleSource.AUTO}'))
+              OR (:newSource != '${TitleSource.CODEX_HTML}' AND (TRIM(title) = '' OR LOWER(TRIM(title)) IN ('new chat', 'newchat')))
+          )
         """
     )
     suspend fun updateChatTitle(chatId: Int, title: String, newSource: String, expectedSource: String): Int

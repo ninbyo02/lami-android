@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import os
+import shlex
 import tempfile
 import unittest
 
@@ -91,6 +92,24 @@ class HtmlArtifactsTest(unittest.TestCase):
             self.assertIsNone(checked_html(workspace, {**item, 'exitCode': 1}))
             path.write_text('<html>different revision</html>')
             self.assertEqual('', html_downloads(workspace, before, '検証しました。', checked={name: digest}))
+
+    def test_check_accepts_a_tool_call_that_writes_and_validates_the_document(self):
+        with tempfile.TemporaryDirectory() as d:
+            workspace = Path(d)
+            source = '<html>saved and checked</html>'
+            (workspace / 'game.html').write_text(source)
+            check = 'python3 .lami/check_html.py game.html'
+            report = json.dumps({'ok': True, 'errors': [], 'file': 'game.html'}, indent=2)
+            for script, stdout in (
+                (f"cat > game.html <<'EOF'\n{source}\nEOF\n{check}", report),
+                (f"sed -i 's/old/saved/g' game.html && grep -n saved game.html && {check}", f'1:{source}\n{report}'),
+            ):
+                with self.subTest(script=script):
+                    item = {
+                        'type': 'commandExecution', 'status': 'completed', 'exitCode': 0, 'cwd': d,
+                        'command': '/bin/bash -lc ' + shlex.quote(script), 'aggregatedOutput': stdout,
+                    }
+                    self.assertEqual(('game.html', html_snapshot(workspace)['game.html'][0]), checked_html(workspace, item))
 
 
 if __name__ == '__main__':
