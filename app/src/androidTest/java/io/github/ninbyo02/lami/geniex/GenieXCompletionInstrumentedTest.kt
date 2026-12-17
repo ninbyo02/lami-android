@@ -1,10 +1,13 @@
 package io.github.ninbyo02.lami.geniex
 
+import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.datastore.preferences.PreferencesProto
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.tts.QwenBenchmarkForeground
+import io.github.ninbyo02.lami.ui.text.Segment
+import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -20,11 +23,7 @@ class GenieXCompletionInstrumentedTest {
         assumeTrue("Pass -e genieXLongCompletion true", args.getString("genieXLongCompletion") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val stored = context.filesDir.resolve("datastore/ollama_settings.preferences_pb").inputStream()
-            .use { PreferencesProto.PreferenceMap.parseFrom(it) }
-        val path = stored.getPreferencesOrThrow("geniex_selected_model_path").string
-        val model = GenieXModel.fromJson(JSONObject(stored.getPreferencesOrThrow("geniex_models").string).getJSONObject(path))
-        val route = GenieXRoute(model, ComputeTarget.NPU)
+        val route = GenieXRoute(selectedGenieXModel(context), ComputeTarget.NPU)
         val foreground = QwenBenchmarkForeground.launch(context)
         val client = GenieXClient(context)
         val fragments = StringBuilder()
@@ -66,5 +65,64 @@ class GenieXCompletionInstrumentedTest {
         } finally {
             foreground.close()
         }
+    }
+
+    @Test fun nemotronChatStreamsACompleteBreakoutHtmlFile() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue("Pass -e genieXBreakout true", args.getString("genieXBreakout") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val model = if (args.getString("genieXStagedBolt") == "true") {
+            val staged = context.filesDir.resolve("local_models/geniex/${GenieXModelPair.BOLT.modelSha256}.gguf")
+            check(staged.isFile) { "Stage the Nemotron Bolt GGUF in the isolated app's model directory" }
+            GenieXModel("NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf", staged.path, canRequestNpu = true)
+        } else {
+            selectedGenieXModel(context)
+        }
+        assertTrue(
+            "Select a Nemotron GGUF before running the test",
+            model.displayName.contains("Nemotron", ignoreCase = true) ||
+                model.modelFile.nameWithoutExtension == GenieXModelPair.BOLT.modelSha256,
+        )
+        val compute = args.getString("genieXCompute", "npu")
+        val route = GenieXRoute(model, ComputeTarget.entries.single { it.value.equals(compute, ignoreCase = true) })
+        val prompt = """
+            スマホとPCで遊べるブロック崩しを作ってください。HTML・CSS・JavaScriptを
+            外部依存なしのindex.html 1ファイルに収めてください。Canvasで描画し、
+            キーボードと画面タッチでパドル操作、ブロックの判定、得点、残機、
+            全ブロックを壊すとクリア、残機が尽きるとゲームオーバーにしてください。
+            開始・一時停止・再開用の画面ボタンと、クリア後も失敗後も使える
+            リスタートボタンを付けてください。alertは使わないでください。
+            閉じタグまで含め、HTMLだけを出力してください。
+        """.trimIndent().replace("\n", "")
+        val streamed = StringBuilder()
+        val reply = GenieXClient(context).generateChatReplyTraced(
+            route, listOf(GenieXTurn("user", prompt)), onRequestSubmitted = {},
+            onToken = { streamed.append(it) },
+        )
+        val evidenceDir = context.getExternalFilesDir(null)
+        File(evidenceDir, "geniex-nemotron-breakout.json").writeText(
+            JSONObject().put("answer", reply.text)
+                .put("finish_reason", reply.completion?.finishReason ?: JSONObject.NULL)
+                .put("input_tokens", reply.completion?.inputTokens ?: JSONObject.NULL)
+                .put("output_tokens", reply.completion?.outputTokens ?: JSONObject.NULL)
+                .put("compute", reply.compute?.value ?: JSONObject.NULL)
+                .put("streamed_text_matches", streamed.toString().trim() == reply.text)
+                .toString(2),
+        )
+        assertEquals(streamed.toString().trim(), reply.text)
+        assertEquals("stop", reply.completion?.finishReason)
+        val html = parseFencedCodeSegments(reply.text).filterIsInstance<Segment.Code>()
+            .single { it.lang.equals("html", ignoreCase = true) && it.isClosed }.code
+        assertTrue(html.contains("<canvas", ignoreCase = true))
+        assertTrue(html.contains("</script>", ignoreCase = true))
+        assertTrue(html.trimEnd().endsWith("</html>", ignoreCase = true))
+        File(evidenceDir, "geniex-nemotron-breakout.html").writeText(html)
+    }
+
+    private fun selectedGenieXModel(context: Context): GenieXModel {
+        val stored = context.filesDir.resolve("datastore/ollama_settings.preferences_pb").inputStream()
+            .use { PreferencesProto.PreferenceMap.parseFrom(it) }
+        val path = stored.getPreferencesOrThrow("geniex_selected_model_path").string
+        return GenieXModel.fromJson(JSONObject(stored.getPreferencesOrThrow("geniex_models").string).getJSONObject(path))
     }
 }

@@ -28,10 +28,10 @@ class HuggingFaceModelsTest(unittest.TestCase):
         (distribution / "licenses" / "license.txt").write_text("License\n")
         row = models.file_entry(self.source / "router.bin", "router.bin")
         row.update(source="model", source_path="router.bin")
-        self.recipe = {"repo_id": "takaX15/test-model", "files": [row], "card": "tiny.md",
+        self.recipe = {"repo_id": "ninbyo02/test-model", "files": [row], "card": "tiny.md",
                        "licenses": ["license.txt"], "runtime": {"soc": "test"},
                        "status": "candidate", "provenance": {"base_checkpoint_revision": None}}
-        patch = mock.patch.object(models, "CATALOG", {"namespace": "takaX15", "components": {"tiny": self.recipe}})
+        patch = mock.patch.object(models, "CATALOG", {"namespace": "ninbyo02", "components": {"tiny": self.recipe}})
         patch.start()
         self.addCleanup(patch.stop)
         patch = mock.patch.object(models, "DISTRIBUTION", distribution)
@@ -44,7 +44,7 @@ class HuggingFaceModelsTest(unittest.TestCase):
 
     def test_packages_only_allowlisted_bytes_and_keeps_originals(self):
         manifest = self.prepare()
-        self.assertEqual(manifest["repo_id"], "takaX15/test-model")
+        self.assertEqual(manifest["repo_id"], "ninbyo02/test-model")
         self.assertFalse((self.output / "secret.env").exists())
         self.assertFalse((self.output / "runtime").exists())
         self.assertTrue((self.source / "runtime" / "vendor.so").exists())
@@ -91,7 +91,7 @@ class HuggingFaceModelsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlink"):
             models.verify(self.output, "tiny")
 
-    def fake_hub(self, private=True, username="takaX15"):
+    def fake_hub(self, private=True, username="ninbyo02"):
         api = mock.Mock()
         api.whoami.return_value = {"name": username}
         api.repo_info.return_value = SimpleNamespace(private=private)
@@ -101,7 +101,7 @@ class HuggingFaceModelsTest(unittest.TestCase):
 
     def test_public_repo_and_wrong_account_are_rejected_without_writes(self):
         self.prepare()
-        for private, username in [(False, "takaX15"), (True, "different-user")]:
+        for private, username in [(False, "ninbyo02"), (True, "different-user")]:
             library, api = self.fake_hub(private, username)
             with self.subTest(private=private, username=username), mock.patch.object(models, "hub", return_value=library):
                 with self.assertRaises(ValueError):
@@ -115,7 +115,7 @@ class HuggingFaceModelsTest(unittest.TestCase):
         with mock.patch.object(models, "hub", return_value=library):
             result = models.upload("tiny", self.output)
         self.assertEqual(result["revision"], "a" * 40)
-        api.create_repo.assert_called_once_with(repo_id="takaX15/test-model", repo_type="model", private=True, exist_ok=True)
+        api.create_repo.assert_called_once_with(repo_id="ninbyo02/test-model", repo_type="model", private=True, exist_ok=True)
         allowed = set(api.upload_folder.call_args.kwargs["allow_patterns"])
         actual = {path.relative_to(self.output).as_posix() for path in self.output.rglob("*") if path.is_file()}
         self.assertEqual(allowed, actual)

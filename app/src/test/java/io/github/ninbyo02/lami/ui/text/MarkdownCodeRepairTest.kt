@@ -1599,6 +1599,21 @@ class MarkdownCodeRepairTest {
 
 
     @Test
+    fun outsideFence_preservesDecimalOperandsAndEmphasis() {
+        val input = """
+            0.1 + 0.2 は **0.3** です。
+            **1. 通分を見つける**
+            **答え**
+            *約0.3*
+            ***正確な値***: 0.3
+            結果は次のとおり。0.1 + 0.2 = 0.3
+            ## 比率 0.75 の計算
+        """.trimIndent()
+
+        assertEquals(input, MarkdownCodeRepair.repair(input))
+    }
+
+    @Test
     fun outsideFence_tripleAsteriskBulletIsNormalized() {
         val input = """
             ***イベント処理**:

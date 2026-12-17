@@ -209,6 +209,9 @@ import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
+import io.github.ninbyo02.lami.codex.codexConversationId
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
 import io.github.ninbyo02.lami.db.entity.isInferenceStatsMissing
 import io.github.ninbyo02.lami.db.entity.TitleSource
@@ -4338,15 +4341,20 @@ internal fun Home(
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
     ): Int? {
-        val finalizedResponseForPersist = buildFinalizedStreamingResponseForPersist(
-            response = response,
-            markdownStreamingMode = markdownStreamingMode,
-            onMarkdownRepair = {
-                if (BuildConfig.DEBUG) {
-                    localStreamingUiMetricsForDev.recordMarkdownRepair()
-                }
-            },
-        )
+        val finalizedResponseForPersist = if (codexHtmlManifest != null) {
+            response.trim()
+        } else {
+            buildFinalizedStreamingResponseForPersist(
+                response = response,
+                markdownStreamingMode = markdownStreamingMode,
+                onMarkdownRepair = {
+                    if (BuildConfig.DEBUG) {
+                        localStreamingUiMetricsForDev.recordMarkdownRepair()
+                    }
+                },
+            )
+        }
+        codexHtmlManifest: String? = null,
         if (finalizedResponseForPersist.isBlank()) return streamingAssistantMessageId
         if (finalizedResponseForPersist == "コード生成中…") {
             logStreamTrace("STREAM final skip displayOnlyText")
@@ -4365,7 +4373,10 @@ internal fun Home(
                 localSourceSummary = localSourceSummary,
                 imageInputCount = imageInputCount,
                 generationTimeMs = generationTimeMs,
-            ).copy(localWeatherMemory = replyContext?.turnMemory()?.encode()),
+            ).copy(
+                localWeatherMemory = replyContext?.turnMemory()?.encode(),
+                codexHtmlManifest = codexHtmlManifest,
+            ),
         )
         result.messageId?.let { messageId -> streamingAssistantMessageId = messageId }
         logStreamTrace(
@@ -4424,6 +4435,7 @@ internal fun Home(
         val terminalMessageId = if (imageRunLease == null) persist() else imageRunLease.persistTerminal { persist() }
         releaseStreamingAssistantLifecycleOwnership(
             terminalMessageId = terminalMessageId,
+        codexHtmlManifest: String? = null,
             reason = "completed",
         )
         terminalMessageId
@@ -4435,6 +4447,7 @@ internal fun Home(
         speakReply: ((String, Boolean) -> Unit)? = null,
         allowReadingResume: Boolean = false,
     ): Boolean {
+            codexHtmlManifest = codexHtmlManifest,
         val sessionId = question?.conversationSessionId ?: return false
         if (sessionId != liveConversation.sessionId || liveConversation.turn !== question ||
             effectiveChatId != question.chatId || localStopRequested || reply.isBlank()
@@ -4972,7 +4985,7 @@ internal fun Home(
                                     localInferenceEngineHolder.clear(reason = "geniex-model-selected")
                                     if (residentVision != null) residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
                                     else if (live) genieXClient.generateLiveReplyTraced(route.route, conversation, submitted, emit)
-                                    else genieXClient.generateReplyTraced(route.route, conversation, submitted, emit)
+                                    else genieXClient.generateChatReplyTraced(route.route, conversation, submitted, emit)
                                 }
                             }
                             val response = if (speechGenieXNpu == null) generateReply()
@@ -5514,6 +5527,7 @@ internal fun Home(
                         question?.timing?.mark("inference_finished")
                         if (assistantId != null) publishLiveConversationAnswer(question, response, allowReadingResume = true)
                         finishLiveConversationTurn(question)
+                            codexHtmlManifest = success.codexHtmlManifest,
                     } else if (
                         streamingSpeechState.streamingSpeechLastConsumedLength > 0 ||
                         effectiveStreamingSentenceTtsEnabled && (success.codexSpeechText != null || success.codexReport == null)
@@ -7459,7 +7473,7 @@ internal fun Home(
                                                                         voiceQuestion.memoryTurn?.context,
                                                                         voiceQuestion.replyPrompt(if (liveAttachments.isEmpty()) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt)),
                                                                     chatId = currentChatId,
-                                                                    conversationId = "lami:${android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)}:$currentChatId" +
+                                                                    conversationId = codexConversationId(context, currentChatId) +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
                                                                     replyContext = preparedWebSearch,
                                                                     model = requestModel,
@@ -12734,8 +12748,17 @@ internal fun Home(
                                             val assistantTextForRow = streamingResponseTextForRenderValue
                                                 ?.takeIf { isStreamingMessageRow && it.isNotBlank() }
                                                 ?: message.message
-                                            val assistantDisplayMessage = remember(assistantTextForRow, isStreamingMessageRow) {
-                                                sanitizeAssistantMessageForDisplay(assistantTextForRow, isStreamingMessageRow)
+                                            val codexHtml = remember(message.codexHtmlManifest) {
+                                                CodexHtmlMessage.decode(message.codexHtmlManifest)
+                                            }.takeUnless { isStreamingMessageRow }
+                                            val codexHtmlClient = if (codexHtml != null) {
+                                                remember(settingsPreferences, message.chatId) {
+                                                    CodexHtmlClient(settingsPreferences, codexConversationId(context, message.chatId))
+                                                }
+                                            } else null
+                                            val assistantDisplayMessage = remember(assistantTextForRow, isStreamingMessageRow, codexHtml) {
+                                                if (codexHtml != null) assistantTextForRow
+                                                else sanitizeAssistantMessageForDisplay(assistantTextForRow, isStreamingMessageRow)
                                             }
                                             PlainAssistantMessage(
                                                 message = if (isStreamingMessageRow && assistantDisplayMessage.isBlank()) {
@@ -12952,6 +12975,8 @@ internal fun Home(
                                                         buildNpuS1RepeatedRunSummaryCopyText(npuS1RepeatedRunState),
                                                     ),
                                                 )
+                                                codexHtmlMessage = codexHtml,
+                                                codexHtmlClient = codexHtmlClient,
                                             },
                                             onCopyStabilitySummary = {
                                                 clipboardManager.setText(

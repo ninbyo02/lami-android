@@ -133,9 +133,16 @@ private val connectionOverview = Regex("""Y\s*結線\s*[・/]\s*(?:Δ|∆|デル
 private val balanced = Regex("""平衡|対称|各相同一|\bbalanced\b""", RegexOption.IGNORE_CASE)
 private val unsupported = Regex("""不平衡|非対称|並列|\bunbalanced\b|\bparallel\b""", RegexOption.IGNORE_CASE)
 private val solveIntent = Regex("""解いて|解き方|求めて|計算して|検算|\bsolve\b|\bcalculate\b""", RegexOption.IGNORE_CASE)
+private val requestedQuantity = Regex("""相電圧|線電流|相電流|有効電力|消費電力""")
+private val quantityQuestion = Regex("""いくつ|どれくらい|どのくらい|何\s*(?:V|A|W|ボルト|アンペア|ワット|ですか)|いくら|教えて""", RegexOption.IGNORE_CASE)
 
-internal fun isThreePhaseYSolveRequest(prompt: String, imageCount: Int): Boolean =
-    solveIntent.containsMatchIn(prompt) && (imageCount == 1 || (imageCount == 0 && readThreePhaseYFields(prompt) != null))
+internal fun isThreePhaseYSolveRequest(prompt: String, imageCount: Int): Boolean {
+    if (imageCount !in 0..1) return false
+    val explicit = solveIntent.containsMatchIn(prompt)
+    if (explicit && imageCount == 1) return true
+    return readThreePhaseYFields(prompt) != null &&
+        (explicit || requestedQuantity.containsMatchIn(prompt) && quantityQuestion.containsMatchIn(prompt))
+}
 
 private val voltageValues = quantityPattern(
     """線間電圧(?:\s*\(?\s*V(?:\s*_?\s*[Lℓ])?\s*\)?)?|(?<![A-Z])V\s*_\s*[Lℓ]|line[- ]to[- ]line voltage""",

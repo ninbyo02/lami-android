@@ -167,6 +167,7 @@ val imageBenchmark = providers.gradleProperty("lami.imageBenchmark")
 val tokenizerOnlyDiagnostic = providers.gradleProperty("lami.tokenizerOnlyDiagnostic")
     .map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyArtifactDir = providers.gradleProperty("lami.tokenizerOnlyArtifactDir")
+val haasJniDir = providers.gradleProperty("lami.haasJniDir")
 val tokenizerOnlyGpuEnabled = providers.gradleProperty("lami.tokenizerOnlyGpuEnabled").map { it.toBooleanStrict() }.orElse(true)
 val tokenizerOnlyForceFallback = providers.gradleProperty("lami.tokenizerOnlyForceFallback").map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyPackaged = tokenizerOnlyDiagnostic.get() || (tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent)
@@ -515,6 +516,13 @@ android {
             jniLibs.srcDir("src/npuExperimentDebug/jniLibs")
         }
         create("galleryStackExperimentDebug") {
+            haasJniDir.orNull?.let { path ->
+                val directory = file(path)
+                require(directory.resolve("x86_64/liblami_haas_asr_jni.so").isFile) {
+                    "Build the Haas emulator JNI before setting lami.haasJniDir"
+                }
+                jniLibs.srcDir(directory)
+            }
             java.srcDir("src/npuExperimentDebug/java")
             manifest.srcFile("src/npuExperimentDebug/AndroidManifest.xml")
             jniLibs.srcDir("src/galleryStackExperimentDebug/jniLibs")

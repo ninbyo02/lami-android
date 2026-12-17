@@ -37,6 +37,7 @@ import io.github.ninbyo02.lami.tts.LamiSupertonicGpuBundle
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
+import io.github.ninbyo02.lami.viewmodels.OpenAiCompatibleConfig
 import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
 import io.github.ninbyo02.lami.viewmodels.resolveErrorKey
 import kotlinx.coroutines.flow.Flow
@@ -920,6 +921,19 @@ class SettingsPreferences(private val context: Context) {
         }.distinctUntilChanged()
 
     internal suspend fun legacyServerSettings(): LegacyServerSettings = legacyServerSettingsFlow.first()
+
+    internal suspend fun codexConnectionForBridge(bridgeUrl: String): OpenAiCompatibleConfig? {
+        fun StrataConnectionSettings.config(): OpenAiCompatibleConfig? {
+            if (baseUrl.isBlank() || apiKey.isBlank()) return null
+            val config = RemoteProvider.CODEX.toOpenAiCompatibleConfig(baseUrl, this)
+            return config.takeIf { it.baseUrl == bridgeUrl && !it.defaultApiKey.isNullOrBlank() }
+        }
+        remoteConnectionProfileFlow.first().codex.connection.config()?.let { return it }
+        val registered = serverProfilesDao.hosts().firstNotNullOfOrNull { host ->
+            StrataConnectionSettings(host.codexUrl, host.codexKey).config()
+        }
+        return registered ?: legacyServerSettings().codex.connection.config()
+    }
 
     internal suspend fun remoteProfileFor(baseUrl: String, fallback: RemoteProvider? = null): RemoteConnectionProfile {
         val legacy = legacyServerSettings()
@@ -3196,6 +3210,17 @@ internal class LiveTurnComparisonPreferences(context: Context) {
     val smartTurnWaiting: Flow<Boolean> = store.data.map { it[waitingKey] ?: true }.distinctUntilChanged()
     val smartTurnEarlyEnd: Flow<Boolean> = store.data.map { it[earlyEndKey] ?: false }.distinctUntilChanged()
 
+        store.edit { it[key] = value }
+    }
+}
+
+internal class LiveHaasAsrPreference(context: Context) {
+    private val store = context.applicationContext.dataStore
+    private val key = booleanPreferencesKey("live_haas_asr_enabled")
+
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+
+    suspend fun setEnabled(value: Boolean) {
     suspend fun setEnabled(value: Boolean) {
         store.edit { it[key] = value }
     }

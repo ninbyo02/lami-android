@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LamiContextualPronunciationTest {
+    @Test fun peopleOnAnEmptyRoadUseTheContextualReading() {
+        val sentence = "人気のない道を歩きました。"
+        assertEquals("ひとけのない道を歩きました。", LamiContextualPronunciation.render(sentence))
+        assertEquals("ヒトケのない道を歩きました。", LamiSupertonicJapaneseText.nativeInput(sentence))
+        assertEquals("ひとけのない道", LamiContextualPronunciation.render("人気のない道"))
+        assertEquals("人気のない道具を片づけます。", LamiContextualPronunciation.render("人気のない道具を片づけます。"))
+        assertEquals("人気のある道です。", LamiContextualPronunciation.render("人気のある道です。"))
+        val stream = JapaneseSpeechStream(protectMorphology = false)
+        assertEquals(emptyList<String>(), stream.append("人気のない道"))
+        assertEquals(listOf(sentence), stream.append("を歩きました。", final = true))
+    }
+
     @Test fun resolvesReadingsFromStageFoodPlaceAndWritingCues() {
         val cases = mapOf(
             "舞台の上手から出ます。" to "舞台のかみてから出ます。",
