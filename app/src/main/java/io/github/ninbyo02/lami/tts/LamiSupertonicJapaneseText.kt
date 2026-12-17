@@ -8,9 +8,14 @@ internal object LamiSupertonicJapaneseText {
     private const val END = "(?![$ALNUM]|[.,:．，：]$DIGIT)"
     private const val SIGN = "[+＋−－-]"
     private const val WHOLE = "(?:$DIGIT{1,3}(?:[,，]$DIGIT{3})+|$DIGIT+)"
+    private const val KM = "[kKｋＫ][mMｍＭ]"
 
     private val protectedSpans = speechLiteralSpans
-    private val quantity = Regex("$START($SIGN?)(?=$DIGIT|[.．]$DIGIT)($WHOLE)?(?:[.．]($DIGIT+))?[ \\t　]*([VＶAＡWＷ](?![型形版])|[%％](?![ \\t]*[$ALNUM])|メートル|℃|°[ \\t]*[CcＣｃ])$END")
+    private val quantity = Regex("$START($SIGN?)(?=$DIGIT|[.．]$DIGIT)($WHOLE)?(?:[.．]($DIGIT+))?[ \\t　]*" +
+        "([VＶAＡWＷ](?![型形版])|[%％](?![ \\t]*[$ALNUM])|$KM(?![ \\t　]*[/／²³])|キロメートル|メートル|円|℃|°[ \\t]*[CcＣｃ])$END")
+    private val kilometer = Regex(KM)
+    private val quantityPrefix = Regex("$START$SIGN?$DIGIT+(?:[,，]$DIGIT{0,3})*(?:[.．]$DIGIT*)?" +
+        "(?:[ \\t　]*[kKｋＫ][mMｍＭ]?)?[ \\t　]*$")
     private val digits = listOf("ゼロ", "イチ", "ニ", "サン", "ヨン", "ゴ", "ロク", "ナナ", "ハチ", "キュウ")
     private val counterSpellings = listOf("17日", "１７日", "1７日", "１7日",
         "0分", "０分", "00分", "００分", "0０分", "０0分")
@@ -61,7 +66,8 @@ internal object LamiSupertonicJapaneseText {
     private const val WRITING_READING = "ぶんしょうのさくせい"
     private val particles = "のをにがはともでへや"
     private val ideaDraftingReadings = listOf("アイデア出し", "アイデアだし", "アイデアダシ", "あいであだし")
-    private val nativeReadingWords = Regex("ユウうつ|ジョウホウケンサク|アイデア(?:出し|だし|ダシ)|てつだって")
+    private val nativeReadingWords = Regex("ユウうつ|ジョウホウケンサク|アイデア(?:出し|だし|ダシ)|てつだって|" +
+        "ひとけ(?=のない道(?![\\p{sc=Han}\\p{sc=Katakana}]))")
     private fun connectedReadings(words: Collection<String>): List<String> = buildList {
         addAll(words)
         for (word in words.distinct()) {
@@ -81,6 +87,10 @@ internal object LamiSupertonicJapaneseText {
         SpeechUnits.splitsReading(text, boundary) ||
         SpeechQualityRuntime.currentSnapshot.splits(text, boundary) ||
         LamiUniDicPronunciation.protectsBoundaryIfPrepared(text, boundary)
+
+    fun quantityRanges(text: String): List<IntRange> = quantity.findAll(text).map { it.range }.toList()
+
+    fun pendingQuantityStart(text: String): Int? = quantityPrefix.find(text)?.range?.first
 
     internal fun hasIdeaDraftingReading(text: String): Boolean = ideaDraftingReadings.any(text::contains)
 
@@ -153,6 +163,7 @@ internal object LamiSupertonicJapaneseText {
             else when (match.value) {
                 "ジョウホウケンサク" -> "じょうほうケンサク"
                 "ユウうつ" -> reading
+                "ひとけ" -> "ヒトケ"
                 // The dictionary's kana verb produced an isolated unvoiced
                 // prelude on this voice. Its native kanji keeps /te/ complete.
                 "てつだって" -> "手伝って"
@@ -236,14 +247,23 @@ internal object LamiSupertonicJapaneseText {
                 "A", "Ａ" -> "アンペア"
                 "W", "Ｗ" -> "ワット"
                 "%", "％" -> "パーセント"
-                "メートル" -> "メートル"
-                else -> "度"
+                "メートル", "キロメートル" -> unit
+                "円" -> "えん"
+                else -> if (kilometer.matches(unit)) "キロメートル" else "度"
             }
             val fractionReading = if (fraction.isEmpty()) "" else "点" + fraction.map { digits[it.digitToInt()] }.joinToString("")
-            // Written digits and kanji dropped places before this unit on the
-            // accepted voice. Keep its saved unit reading and spell out the number.
-            val amountReading = if (unit == "メートル") {
-                SpeechJapaneseDateTime.cardinal(amount) + if (fraction.isEmpty()) "" else
+            // Keeping the place values explicit also removes a grouping comma before phrase splitting.
+            val amountReading = if (unitReading == "メートル" || unitReading == "キロメートル" || unitReading == "えん") {
+                val cardinal = SpeechJapaneseDateTime.cardinal(amount)
+                val wholeReading = when {
+                    // Use the connected reading before /k/ for exact hundreds of kilometres.
+                    unitReading == "キロメートル" && fraction.isEmpty() && amount % 100 == 0L && amount % 1000 != 0L ->
+                        cardinal.dropLast(1) + "っ"
+                    // A script boundary preserves the initial /h/ of 八 in a spoken amount.
+                    unitReading == "えん" -> cardinal.replace("はち", "ハチ")
+                    else -> cardinal
+                }
+                wholeReading + if (fraction.isEmpty()) "" else
                     "てん" + fraction.map { SpeechJapaneseDateTime.cardinal(it.digitToInt().toLong()) }.joinToString("")
             } else kanjiNumber(amount) + fractionReading
             "$signReading$amountReading$unitReading"

@@ -122,7 +122,7 @@ Sprite Settings provides per-state frame sequences, timing, insertion animations
 
 ## Model downloads and setup
 
-See [model downloads and setup](docs/model-setup.md) for the pinned Nemotron GGUF/mmproj downloads, Japanese ASR, and the preparation status of the LAMI Supertonic 3 Light5 and Laya distributions. Hugging Face release materials for `takaX15` are in [distribution/huggingface](distribution/huggingface/README.md).
+The setup guide covers pinned Nemotron GGUF/mmproj downloads and Japanese ASR. LAMI Supertonic 3 Light5 and Laya SM8750 are being prepared for distribution under `ninbyo02`, the same name used on GitHub. [Model setup (Japanese)](docs/model-setup.md) · [Hugging Face profile](https://huggingface.co/ninbyo02) · [Release materials](distribution/huggingface/README.md)
 
 Import the Light5 base bundle and optional GPU/NPU data from **Settings → 音声・補助モデルの取り込み** using a folder or ZIP. Preview the imported voice before applying it to chat. The setup guide lists the device and runtime requirements. Laya model import is available only in Debug builds.
 

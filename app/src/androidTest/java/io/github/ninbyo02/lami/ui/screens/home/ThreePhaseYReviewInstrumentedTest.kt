@@ -45,7 +45,7 @@ class ThreePhaseYReviewInstrumentedTest {
             val chatEntry = compose.onNodeWithText(chat.title)
             compose.waitUntil(15_000) { chatEntry.isDisplayed() }
             chatEntry.performClick()
-            val question = "平衡三相Y結線。線間電圧200 V、R=6 Ω、X_L=8 Ω。相電圧と電流と電力を求めてください。"
+            val question = "平衡三相Y結線。線間電圧200 V、R=6 Ω、X_L=8 Ω。相電圧、線電流、有効電力はそれぞれいくつですか？"
             compose.onNodeWithTag("chat-composer-input").performTextReplacement(question)
             val send = compose.onNodeWithTag("chat-composer-send")
             send.assertIsEnabled().performClick()

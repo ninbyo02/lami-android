@@ -47,6 +47,21 @@ class ThreePhaseYProblemTest {
     }
 
     @Test
+    fun naturalQuestionUsesTheBalancedYSolverAndRejectsTheRecordedWrongValues() {
+        val prompt = "平衡三相Y結線で、線間電圧は400 V、各相の抵抗は12 Ω、リアクタンスは9 Ωです。" +
+            "相電圧、線電流、有効電力はそれぞれいくつですか？"
+        assertTrue(isThreePhaseYSolveRequest(prompt, 0))
+        assertFalse(isThreePhaseYSolveRequest(prompt.replace("平衡", "不平衡"), 0))
+        assertFalse(isThreePhaseYSolveRequest(prompt.replace("Y結線", "Δ結線"), 0))
+        assertFalse(isThreePhaseYSolveRequest("平衡三相Y結線の例はいくつありますか？", 0))
+        val solution = solveThreePhaseY(requireNotNull(readThreePhaseYFields(prompt)?.conditions()))
+        assertEquals(ThreePhaseYAnswer(BigDecimal("230.94"), BigDecimal("15.40"), BigDecimal("8533.33")), solution.answer)
+        assertEquals(ThreePhaseYVerification.VERIFIED, solution.verification)
+        val recorded = ThreePhaseYAnswer(BigDecimal("231.01"), BigDecimal("26.49"), BigDecimal("10000"))
+        assertEquals(ThreePhaseYVerification.MISMATCH, verifyThreePhaseY(solution.conditions, recorded))
+    }
+
+    @Test
     fun checksExactHalfUpRoundingAndValidatesInputs() {
         val conditions = requireNotNull(ThreePhaseYFields("1", "200", "0").conditions())
         val solution = solveThreePhaseY(conditions)

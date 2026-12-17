@@ -64,12 +64,19 @@ internal object ChatLiveSpeechRecognizer {
         useSmartTurnWaiting: Boolean = false,
         preferAddressedSpeech: Boolean = false,
         mayEndEarly: () -> Boolean = { false },
+        localRecognition: ChatLiveSpeechRecognition? = null,
         mayCompare: () -> Boolean,
     ): ChatLiveSpeechResult = sessionMutex.withLock { withContext(Dispatchers.Main.immediate) {
         val priority = io.github.ninbyo02.lami.tts.SpeechQualityRuntime.prioritize()
         try {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 return@withContext ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE)
+            }
+            if (localRecognition != null) {
+                return@withContext localRecognition.recognize(ChatLiveSpeechCallbacks(
+                    onListening, onSpeechStart, onSpeechEnd, onPartialTranscript,
+                    audioFeedback ?: ChatLiveSpeechAudioFeedback(),
+                ))
             }
             val recognizer = try {
                 if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {

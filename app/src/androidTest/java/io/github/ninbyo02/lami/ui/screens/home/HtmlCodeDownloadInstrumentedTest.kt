@@ -12,16 +12,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.codex.CodexHtmlArtifact
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.text.Segment
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.util.HtmlCodeDownload
+import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.UUID
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -257,6 +269,117 @@ class HtmlCodeDownloadInstrumentedTest {
         }
         composeTestRule.onNodeWithText("編集指示が実行されませんでした。この出力は完成したHTMLではありません。").assertIsDisplayed()
         composeTestRule.onNodeWithTag("downloadHtmlCode").assertDoesNotExist()
+    }
+
+    @Test
+    fun restoredCodexVersionDownloadsToTheSameItem() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val settings = SettingsPreferences(context)
+        val originalConnection = runBlocking { settings.legacyServerSettings().codex.connection }
+        val artifact = CodexHtmlArtifact(
+            id = UUID.randomUUID().toString().replace("-", ""),
+            path = "games/codex-${System.nanoTime()}.html",
+            version = 2,
+        )
+        val second = "<html><p>Version 2 has a longer file.</p></html>"
+        val first = "<html>初版</html>"
+        val restoreRequest = AtomicReference<JSONObject>()
+        val before = downloads()
+
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val bridgeUrl = "http://127.0.0.1:${server.localPort}/v1/"
+            val prefix = "/v1/html-artifacts/${artifact.id}"
+            val worker = thread(isDaemon = true) {
+                while (!server.isClosed) {
+                    val socket = try { server.accept() } catch (_: java.net.SocketException) { break }
+                    socket.use {
+                        val reader = it.getInputStream().bufferedReader(Charsets.UTF_8)
+                        val requestLine = reader.readLine().orEmpty()
+                        val headers = generateSequence { reader.readLine()?.takeIf(String::isNotEmpty) }
+                            .associate { header -> header.substringBefore(':').lowercase() to header.substringAfter(':').trim() }
+                        val path = requestLine.split(' ').getOrNull(1)
+                        val result = when (path) {
+                            "$prefix/restore" -> {
+                                val body = CharArray(headers.getValue("content-length").toInt())
+                                for (index in body.indices) body[index] = reader.read().toChar()
+                                restoreRequest.set(JSONObject(String(body)))
+                                JSONObject().put("version", 3)
+                            }
+                            "$prefix/latest" -> JSONObject()
+                                .put("version", if (restoreRequest.get() == null) 2 else 3)
+                                .put("source", if (restoreRequest.get() == null) second else first)
+                            prefix -> {
+                                val versionList = JSONArray()
+                                if (restoreRequest.get() != null) versionList.put(JSONObject().put("version", 3)
+                                    .put("created_at", 3000).put("restored_from", 1))
+                                versionList.put(JSONObject().put("version", 2).put("created_at", 2000))
+                                versionList.put(JSONObject().put("version", 1).put("created_at", 1000))
+                                JSONObject().put("versions", versionList)
+                            }
+                            else -> JSONObject()
+                        }
+                        val allowed = headers["authorization"] == "Bearer fixture-key" &&
+                            headers["x-lami-conversation"] == "fixture:chat"
+                        val bytes = result.toString().toByteArray(Charsets.UTF_8)
+                        val status = if (allowed) "200 OK" else "401 Unauthorized"
+                        val output = it.getOutputStream()
+                        output.write("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        output.write(bytes)
+                        output.flush()
+                    }
+                }
+            }
+            try {
+                runBlocking { settings.saveCodexConnectionSettings(StrataConnectionSettings(bridgeUrl, "fixture-key")) }
+                val client = CodexHtmlClient(settings, "fixture:chat")
+                val completeMessage = "ダウンロード用HTML（PCの保存ファイル）: ${artifact.path}\n\n```html\n$second\n```"
+                composeTestRule.setContent {
+                    MaterialTheme {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlainAssistantMessage(
+                                completeMessage,
+                                codexHtmlMessage = CodexHtmlMessage(bridgeUrl, listOf(artifact)),
+                                codexHtmlClient = client,
+                            )
+                        }
+                    }
+                }
+                composeTestRule.onNodeWithTag("downloadHtmlCode").performClick()
+                composeTestRule.waitUntil(10_000) {
+                    composeTestRule.onAllNodes(hasText("ダウンロード → LAMI に v2 を保存しました。"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                val saved = (downloads() - before).single()
+                assertEquals("\uFEFF$second", resolver.openInputStream(saved)!!.bufferedReader().use { it.readText() })
+
+                composeTestRule.onNodeWithTag("codexHtmlHistory").performClick()
+                composeTestRule.waitUntil(10_000) {
+                    composeTestRule.onAllNodes(hasText("v2 · 最新版")).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeTestRule.onNodeWithTag("restoreCodexHtmlVersion1").performScrollTo().performClick()
+                composeTestRule.onNodeWithTag("confirmCodexHtmlRestore").performClick()
+                composeTestRule.waitUntil(10_000) {
+                    composeTestRule.onAllNodes(hasText("v3 · 最新版")).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(1, restoreRequest.get().getInt("version"))
+                assertEquals(2, restoreRequest.get().getInt("expected_version"))
+                composeTestRule.onNodeWithText("閉じる").performClick()
+                composeTestRule.onNodeWithTag("downloadHtmlCode").performClick()
+                composeTestRule.waitUntil(10_000) {
+                    composeTestRule.onAllNodes(hasText("ダウンロード → LAMI に v3 を保存しました。"))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(setOf(saved), downloads() - before)
+                assertEquals("\uFEFF$first", resolver.openInputStream(saved)!!.bufferedReader().use { it.readText() })
+            } finally {
+                (downloads() - before).forEach { resolver.delete(it, null, null) }
+                context.getSharedPreferences("codex_html_downloads", android.content.Context.MODE_PRIVATE).edit()
+                    .remove(artifact.id).remove("${artifact.id}.version").apply()
+                runBlocking { settings.saveCodexConnectionSettings(originalConnection) }
+                server.close()
+                worker.join(2_000)
+            }
+        }
     }
 
     private fun downloads(mimeType: String = HtmlCodeDownload.MIME_TYPE): Set<Uri> {

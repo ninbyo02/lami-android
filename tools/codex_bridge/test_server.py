@@ -523,7 +523,7 @@ print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}),
         thread.start()
         try:
             with patch.object(server, "Rpc", ReportingRpc), contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=3)) as client:
-                client.request("POST", "/v1/chat/completions", json.dumps(self.payload(stream=True)), {
+                client.request("POST", "/v1/chat/completions", json.dumps(self.payload(stream=True, user="phone:checked")), {
                     "Authorization": "Bearer " + self.config["token"],
                     "Content-Type": "application/json",
                 })
@@ -537,10 +537,80 @@ print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}),
             self.assertTrue(all("lami_codex_report" not in chunk for chunk in chunks[:-1]))
             self.assertEqual("stop", chunks[-1]["choices"][0]["finish_reason"])
             self.assertEqual("検証が完了しました。", chunks[-1]["lami_codex_report"])
+            self.assertTrue(all("lami_codex_html" not in chunk for chunk in chunks[:-1]))
+            self.assertEqual("game.html", chunks[-1]["lami_codex_html"][0]["path"])
+            self.assertEqual(1, chunks[-1]["lami_codex_html"][0]["version"])
         finally:
             httpd.shutdown()
             httpd.server_close()
             thread.join()
+
+    def test_verified_html_history_download_and_restore_through_bridge_routes(self):
+        workspace = Path(self.directory.name)
+        game = workspace / "game.html"
+        original = b"\xef\xbb\xbf<html>\r\n<p>first</p>\r\n</html>"
+        broken = b"<html><script>const = ;</script></html>"
+
+        class EditingRpc(FakeRpc):
+            contents = original
+
+            def call(self, method, params, *args):
+                result = super().call(method, params, *args)
+                if method == "turn/start":
+                    game.write_bytes(self.contents)
+                    self.events = iter([
+                        {"method": "item/completed", "params": {"item": {
+                            "type": "agentMessage", "id": "answer", "text": "game.html を更新しました。",
+                        }}},
+                        {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+                    ])
+                return result
+
+        with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            httpd.bridge = self.bridge
+            worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            worker.start()
+
+            def request(method, path, payload=None, chat="phone:versions"):
+                headers = {"Authorization": "Bearer " + self.config["token"], "X-LAMI-Conversation": chat}
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=6)) as client:
+                    client.request(method, path, None if payload is None else json.dumps(payload), headers)
+                    response = client.getresponse()
+                    return response.status, json.loads(response.read())
+
+            def edit(contents):
+                EditingRpc.contents = contents
+                status, response = request("POST", "/v1/chat/completions", self.payload(user="phone:versions"))
+                self.assertEqual(200, status)
+                return response
+
+            try:
+                with patch.object(server, "Rpc", EditingRpc):
+                    first = edit(original)["lami_codex_html"][0]
+                    self.assertEqual({"id": first["id"], "path": "game.html", "version": 1}, first)
+                    self.assertEqual(first, edit(original)["lami_codex_html"][0])
+                    second = edit(b"<html>second</html>")["lami_codex_html"][0]
+                    self.assertEqual({**first, "version": 2}, second)
+                    failed = edit(broken)
+                    self.assertEqual(second, failed["lami_codex_html"][0])
+                    self.assertIn("<html>second</html>", failed["choices"][0]["message"]["content"])
+                    self.assertNotIn("const = ;", failed["choices"][0]["message"]["content"])
+
+                api = "/v1/html-artifacts/" + first["id"]
+                self.assertEqual(404, request("GET", api, chat="other:chat")[0])
+                self.assertEqual([2, 1], [row["version"] for row in request("GET", api)[1]["versions"]])
+                self.assertEqual((200, {"version": 2, "source": "<html>second</html>"}), request("GET", api + "/latest"))
+                self.assertEqual((200, {"version": 1, "source": original.decode()}), request("GET", api + "/1"))
+                self.assertEqual(409, request("POST", api + "/restore", {"version": 1, "expected_version": 1})[0])
+                self.assertEqual(broken, game.read_bytes())
+                self.assertEqual((200, {"version": 3}), request("POST", api + "/restore", {"version": 1, "expected_version": 2}))
+                self.assertEqual(original, game.read_bytes())
+                self.assertEqual([game], list(workspace.glob("*.html")))
+                self.assertEqual(1, request("GET", api)[1]["versions"][0]["restored_from"])
+                self.assertEqual((200, {"version": 3, "source": original.decode()}), request("GET", api + "/latest"))
+            finally:
+                httpd.shutdown()
+                worker.join()
 
     def test_kernel_write_boundary_blocks_sibling_and_symlink_writes(self):
         root = Path(self.directory.name)

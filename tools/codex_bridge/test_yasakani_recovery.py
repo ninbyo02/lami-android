@@ -20,6 +20,7 @@ class YasakaniRecoveryTest(unittest.TestCase):
             model = "test-yasakani"
             bridge = server.Bridge({
                 "state_dir": directory,
+                "workspace": directory,
                 "sources": {"openai_compatible": {"base_url": base, "client_base_urls": [client]}},
                 "yasakani_work": {"state_dir": directory, "base_url": base, "model": model},
             })
