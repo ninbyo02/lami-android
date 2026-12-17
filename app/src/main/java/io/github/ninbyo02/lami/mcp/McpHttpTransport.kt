@@ -1,7 +1,6 @@
 package io.github.ninbyo02.lami.mcp
 
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -127,8 +126,7 @@ private fun readBounded(input: InputStream): String {
 
 /** Return null only for server notifications; server requests (including elicitation) fail closed. */
 internal fun decodeEnvelope(text: String, requestId: Int): JsonObject? {
-    val envelope = JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
-        ?: throw McpFailure("MCP の JSON-RPC 応答が不正です。")
+    val envelope = parseMcpJsonObject(text)
     if (envelope.string("jsonrpc") != "2.0") throw McpFailure("JSON-RPC バージョンが不正です。")
     if (envelope.has("method")) {
         if (envelope.has("id")) throw McpFailure("サーバーからの追加要求には未対応です。承認を回避して続行しません。")

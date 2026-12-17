@@ -1,7 +1,14 @@
 package io.github.ninbyo02.lami.mcp
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.StringReader
+import java.math.BigDecimal
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -53,12 +60,50 @@ internal class McpEndpoint private constructor(val service: McpService, val url:
 
 internal class McpFailure(message: String) : Exception(message)
 
+/** Strict bounded JSON, compatible with the existing Gson dependency. Reject ambiguous duplicate keys. */
+internal fun parseMcpJsonObject(text: String): JsonObject {
+    try {
+        return JsonReader(StringReader(text)).use { reader ->
+            reader.isLenient = false
+            var nodes = 0
+            fun read(depth: Int): JsonElement {
+                if (depth > 64 || ++nodes > 32_768) throw McpFailure("JSON の構造が大きすぎます。")
+                return when (reader.peek()) {
+                    JsonToken.BEGIN_OBJECT -> JsonObject().apply {
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            val name = reader.nextName()
+                            if (has(name)) throw McpFailure("JSON のキーが重複しています。")
+                            add(name, read(depth + 1))
+                        }
+                        reader.endObject()
+                    }
+                    JsonToken.BEGIN_ARRAY -> JsonArray().apply {
+                        reader.beginArray()
+                        while (reader.hasNext()) add(read(depth + 1))
+                        reader.endArray()
+                    }
+                    JsonToken.STRING -> JsonPrimitive(reader.nextString())
+                    JsonToken.NUMBER -> JsonPrimitive(BigDecimal(reader.nextString()))
+                    JsonToken.BOOLEAN -> JsonPrimitive(reader.nextBoolean())
+                    JsonToken.NULL -> { reader.nextNull(); JsonNull.INSTANCE }
+                    else -> throw McpFailure("JSON の構造が不正です。")
+                }
+            }
+            val value = read(0)
+            if (reader.peek() != JsonToken.END_DOCUMENT || !value.isJsonObject) {
+                throw McpFailure("JSON オブジェクトを指定してください。")
+            }
+            value.asJsonObject
+        }
+    } catch (failure: McpFailure) {
+        throw failure
+    } catch (_: Exception) {
+        throw McpFailure("JSON オブジェクトが不正です。")
+    }
+}
+
 internal fun parseMcpObject(text: String): JsonObject {
     if (text.length > 32_768) throw McpFailure("入力 JSON が大きすぎます。")
-    return try {
-        JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
-            ?: throw McpFailure("JSON オブジェクトを入力してください。")
-    } catch (_: Exception) {
-        throw McpFailure("JSON オブジェクトを入力してください。")
-    }
+    return parseMcpJsonObject(text)
 }
