@@ -4,16 +4,45 @@ Requires pinned tools on PATH, JAVA_HOME=JDK21, Android SDK36 and the pinned NDK
 No device, production model, private runtime or secret is needed.
 """
 import argparse
+from functools import partial
 import json
-import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import time
 from build_tokenizer_only import PIN
 from verify_tokenizer_ci import artifact_files, digest, distributable_snapshot, elf, verify_apk
 
 ROOT=Path(__file__).resolve().parents[1]
+MAVEN_CENTRAL_RATE_LIMIT = re.compile(
+    r"Could not (?:GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^'\n]+'"
+    r"\. Received status code 429\b"
+)
+
+
+def run_step(out, label, command, *, retry_maven_rate_limit=False):
+    command = list(map(str, command))
+    retry_delays = (30, 60, None) if retry_maven_rate_limit else (None,)
+    for attempt, retry_delay in enumerate(retry_delays, start=1):
+        step_name = label if attempt == 1 else f"{label}-attempt-{attempt}"
+        log_path = out / f"{step_name}.log"
+        print(f"START {step_name}", flush=True)
+        try:
+            with log_path.open("w") as log:
+                subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
+        except subprocess.CalledProcessError:
+            if retry_delay is None or not MAVEN_CENTRAL_RATE_LIMIT.search(
+                log_path.read_text(errors="replace")
+            ):
+                raise
+            print(f"Maven Central returned HTTP 429 in {step_name}. Retrying in {retry_delay}s.", flush=True)
+            time.sleep(retry_delay)
+        else:
+            print(f"PASS {step_name}", flush=True)
+            return
+
 
 def main():
     parser=argparse.ArgumentParser()
@@ -23,11 +52,7 @@ def main():
     args=parser.parse_args();out=args.output.resolve();source=args.sentencepiece_source.resolve();ndk=args.ndk.resolve()
     if out.exists() and any(out.iterdir()):parser.error('--output must be new or empty')
     out.mkdir(parents=True,exist_ok=True)
-    def run(label,command):
-        print('START '+label,flush=True)
-        with (out/(label+'.log')).open('w') as log:
-            subprocess.run(list(map(str,command)),cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
-        print('PASS '+label,flush=True)
+    run = partial(run_step, out)
     run('verifier-tests',[sys.executable,'-m','unittest','discover','-s','scripts/tests','-p','test_tokenizer_ci.py','-v'])
     run('clone-second-source',['git','clone','--no-local',source,out/'source-two'])
     # Match the requested source commit even if its branch name differs.
@@ -46,21 +71,29 @@ def main():
     (out/'reproducibility.json').write_text(json.dumps(report,indent=2)+'\n')
     gradle=[ROOT/'gradlew','--no-daemon','--max-workers=2','-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
             '-Pkotlin.compiler.execution.strategy=in-process','-Plami.allowMissingQairt244Jni=true','--console=plain']
+    run_apk = partial(run, retry_maven_rate_limit=True)
     enabled=['-Plami.tokenizerOnlyArtifactDir='+str(one)]
     apk=ROOT/'app/build/outputs/apk/standard/debug/app-standard-debug.apk'
-    run('apk-enabled',gradle+enabled+['-I',ROOT/'scripts/tokenizer-ci.init.gradle','-PtokenizerCiClasspathOutput='+str(out/'stdlib-path.txt'),':app:assembleStandardDebug',':app:writeTokenizerCiClasspath'])
+    run_apk(
+        'apk-enabled',
+        gradle + enabled + [
+            '-I', ROOT/'scripts/tokenizer-ci.init.gradle',
+            '-PtokenizerCiClasspathOutput=' + str(out/'stdlib-path.txt'),
+            ':app:assembleStandardDebug', ':app:writeTokenizerCiClasspath',
+        ],
+    )
     shutil.copy2(apk,out/'enabled.apk')
     report['packages']['enabled']=verify_apk(out/'enabled.apk',one,True)
     run('jni-fixture',[sys.executable,ROOT/'scripts/run_tokenizer_ci_jni.py','--library',artifacts['host']/'jniLibs/host/liblami_tokenizer_only.so',
         '--kotlin-classes',ROOT/'app/build/tmp/kotlin-classes/standardDebug','--kotlin-stdlib',(out/'stdlib-path.txt').read_text().strip(),'--output',out/'fixture'])
-    run('apk-disabled',gradle+['-Plami.tokenizerOnlyGpuEnabled=false',':app:assembleStandardDebug'])
+    run_apk('apk-disabled', gradle + ['-Plami.tokenizerOnlyGpuEnabled=false', ':app:assembleStandardDebug'])
     shutil.copy2(apk,out/'disabled.apk')
     report['packages']['disabled']=verify_apk(out/'disabled.apk',one,False)
     report['packages']['enabled']=verify_apk(out/'enabled.apk',one,True,out/'disabled.apk')
-    run('apk-reenabled',gradle+enabled+[':app:assembleStandardDebug'])
+    run_apk('apk-reenabled', gradle + enabled + [':app:assembleStandardDebug'])
     shutil.copy2(apk,out/'reenabled.apk')
     report['packages']['reenabled']=verify_apk(out/'reenabled.apk',one,True,out/'disabled.apk')
-    run('apk-release',gradle+enabled+[':app:assembleStandardRelease'])
+    run_apk('apk-release', gradle + enabled + [':app:assembleStandardRelease'])
     release=list((ROOT/'app/build/outputs/apk/standard/release').glob('*.apk'))
     if len(release)!=1:raise ValueError('expected exactly one release APK')
     shutil.copy2(release[0],out/'release.apk')

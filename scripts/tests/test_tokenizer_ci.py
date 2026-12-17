@@ -2,14 +2,17 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import call, patch
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from build_tokenizer_only import PIN, NDK_VERSION
 from verify_tokenizer_ci import LIB, artifact_files, distributable_snapshot, verify_apk
 from make_tokenizer_ci_fixture import generate
+from run_tokenizer_ci import run_step
 
 class TokenizerCiTest(unittest.TestCase):
     def setUp(self):
@@ -52,5 +55,45 @@ class TokenizerCiTest(unittest.TestCase):
         a=self.root/'one';b=self.root/'two';self.assertEqual(generate(a),generate(b))
         self.assertEqual((a/'tiny.litertlm').read_bytes(),(b/'tiny.litertlm').read_bytes())
         self.assertLess((a/'tiny.model').stat().st_size,4096)
+
+
+class GradleRateLimitRetryTest(unittest.TestCase):
+    def test_apk_build_rate_limit_retries_are_bounded_and_use_the_latest_log(self):
+        rate_limit = (
+            "Could not GET 'https://repo.maven.apache.org/maven2/sample-dependency.pom'. "
+            "Received status code 429 from server: Too Many Requests"
+        )
+        cases = (
+            ("recovers", [rate_limit], [30], True),
+            ("still limited", [rate_limit] * 3, [30, 60], False),
+            ("compiler failure on retry", [rate_limit, "Compilation failed"], [30], False),
+            ("different repository", [rate_limit.replace("repo.maven.apache.org", "example.org")], [], False),
+            ("missing dependency", [rate_limit.replace("429", "404")], [], False),
+        )
+        for name, errors, delays, succeeds in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory)
+                pending_errors = iter(errors)
+
+                def run_gradle(command, *, stdout, **kwargs):
+                    error = next(pending_errors, None)
+                    if error is not None:
+                        stdout.write(error)
+                        raise subprocess.CalledProcessError(1, command)
+
+                with (
+                    patch("run_tokenizer_ci.subprocess.run", side_effect=run_gradle) as run,
+                    patch("run_tokenizer_ci.time.sleep") as sleep,
+                ):
+                    if succeeds:
+                        run_step(out, "apk-enabled", ["gradlew"], retry_maven_rate_limit=True)
+                    else:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            run_step(out, "apk-enabled", ["gradlew"], retry_maven_rate_limit=True)
+
+                self.assertEqual(run.call_count, len(delays) + 1)
+                self.assertEqual(sleep.call_args_list, [call(delay) for delay in delays])
+                self.assertEqual((out / "apk-enabled.log").read_text(), errors[0])
+
 
 if __name__=='__main__':unittest.main()
