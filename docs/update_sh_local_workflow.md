@@ -60,8 +60,8 @@ python3 scripts/local_ci.py promote
 ローカルCIはLinux、JDK 21、Android SDK 36、Build Tools 36.0.0、NDK 28.2.13676358、Python 3.11以降、Cargo/Rust、Git、GitHub CLIを使う。Tokenizerのネイティブ検証には既存の固定CMake・Ninjaも必要となる。
 
 - GitHubのPRテストマージコミットを専用のdetached worktreeで検証する。通常の作業checkoutとは別に、元のcheckoutの隣に `<repo>-local-ci` を作る。
-- 1つの共通Gitディレクトリにつき公式CIの同時実行は1つ。Gradleデーモンとビルドキャッシュを有効にし、DebugとReleaseのタスクをまとめて実行する。
-- Gradleワーカー数は既定4、`--workers 1` から `4` で調整する。Gradleのヒープ上限は6GiB。実行中に空き容量25GiBを確保できなくなった場合は失敗として停止する。
+- 1つの共通Gitディレクトリにつき公式CIの同時実行は1つ。Gradleデーモンとビルドキャッシュを有効にし、各ビルド種別のテスト・Lintを1回、パッケージ作成を別の1回にまとめる。
+- Gradleワーカー数は既定4、`--workers 1` から `4` で調整する。Gradleのヒープ上限は既定8GiBで、`--heap-gib 4` から `12` で調整する。実行中に空き容量25GiBを確保できなくなった場合は失敗として停止する。
 - 既定の総時間上限はquick 20分、integration 60分、promotion 135分。Tokenizer対象のpromotionは225分。`--timeout-minutes` で短くできる。待機やタイムアウトを合格として扱わない。
 - `--offline` はキャッシュ済み依存を使う。初回や依存更新時はオンラインで実行する。既存の固定音声資産・ネイティブソースは専用worktreeで再利用する。
 - 検証ログと `result.json` は共通Gitディレクトリの `lami-local-ci/` に保存する。直近10回のログを保持し、Tokenizerの一時APKは検証結果の保存後に破棄する。APK/AABの自動アップロードは行わない。

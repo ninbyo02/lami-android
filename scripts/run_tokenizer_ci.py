@@ -51,6 +51,7 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--local-ci', action='store_true', help='Reuse the bounded local Gradle daemon and cache')
     parser.add_argument('--max-workers', type=int, choices=range(1, 5), default=2)
+    parser.add_argument('--heap-gib', type=int, choices=range(4, 13), default=8)
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--ci-state', type=Path)
     parser.add_argument('--build-pr', type=int)
@@ -82,7 +83,7 @@ def main():
               '-Plami.allowMissingQairt244Jni=true', '--console=plain']
     if args.local_ci:
         gradle[1] = '--daemon'
-        gradle[3] = '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+        gradle[3] = f'-Dorg.gradle.jvmargs=-Xmx{args.heap_gib}g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
         gradle += ['--build-cache', '-Plami.standardNpuRuntimeEnabled=false',
                    '-Plami.standardQairtNativeDir=' + str(args.ci_state.resolve()/'no-qairt'),
                    '-Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar']

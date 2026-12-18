@@ -201,7 +201,7 @@ class Runner:
         self.gradle = [
             "./gradlew", "--daemon", "--build-cache", "--console=plain",
             f"--max-workers={args.workers}",
-            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8",
+            f"-Dorg.gradle.jvmargs=-Xmx{args.heap_gib}g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8",
             "-Pkotlin.compiler.execution.strategy=in-process",
             "-Plami.allowMissingQairt244Jni=true", "-Plami.standardNpuRuntimeEnabled=false",
             f"-Plami.standardQairtNativeDir={state / 'no-qairt'}",
@@ -331,7 +331,7 @@ class Runner:
             args = [sys.executable, "scripts/run_tokenizer_ci.py",
                     "--sentencepiece-source", source, "--ndk", self.sdk / "ndk/28.2.13676358",
                     "--output", temporary, "--local-ci", "--max-workers", self.args.workers,
-                    "--ci-state", self.state]
+                    "--ci-state", self.state, "--heap-gib", self.args.heap_gib]
             if self.args.offline:
                 args.append("--offline")
             if self.pr:
@@ -377,15 +377,20 @@ class Runner:
         self.host_checks()
         if matches(paths, SIWC_PATHS):
             self.siwc()
-        tasks = [":app:testStandardDebugUnitTest", ":app:lintStandardDebug",
-                 ":app:assembleStandardDebug", ":geniex-engine:assembleDebug"]
-        if self.mode == "promote":
-            tasks += [":app:testStandardReleaseUnitTest", ":app:lintStandardRelease",
-                      ":app:assembleStandardRelease", ":app:bundleStandardRelease"]
-        self.step("android", *self.gradle, *tasks)
+        # Packaging very large APKs after the compiler and lint in one Gradle
+        # build exhausted a 6 GiB heap. Separate invocations reuse the daemon
+        # and incremental outputs while allowing it to release build state.
+        self.step("debug-checks", *self.gradle, ":app:testStandardDebugUnitTest",
+                  ":app:lintStandardDebug")
         self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
+        self.step("debug-package", *self.gradle, ":app:assembleStandardDebug",
+                  ":geniex-engine:assembleDebug")
         self.artifacts()
         if self.mode == "promote":
+            self.step("release-checks", *self.gradle, ":app:testStandardReleaseUnitTest",
+                      ":app:lintStandardRelease")
+            self.step("release-package", *self.gradle, ":app:assembleStandardRelease",
+                      ":app:bundleStandardRelease")
             self.artifacts(release=True)
             if matches(paths, TOKENIZER_PATHS):
                 self.tokenizer()
@@ -403,6 +408,7 @@ def parse_args():
     parser.add_argument("number", type=int, nargs="?", help="PR number for mode pr")
     parser.add_argument("--tests", action="append", help="JUnit test pattern (quick only)")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--heap-gib", type=int, choices=range(4, 13), default=8)
     parser.add_argument("--min-free-gib", type=int, default=25)
     parser.add_argument("--timeout-minutes", type=int, help="Total time budget, at most 225 minutes")
     parser.add_argument("--offline", action="store_true", help="Use cached Gradle dependencies")

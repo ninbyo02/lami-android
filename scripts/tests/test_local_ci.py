@@ -88,7 +88,8 @@ class LocalCiTest(unittest.TestCase):
         with patch("local_ci.require_clean"):
             local_ci.Runner.run(runner, "base", [])
         names = [call.args[0] for call in runner.step.call_args_list]
-        self.assertLess(names.index("android"), names.index("rust-jni"))
+        self.assertLess(names.index("debug-checks"), names.index("rust-jni"))
+        self.assertLess(names.index("rust-jni"), names.index("debug-package"))
 
     def test_tokenizer_paths(self):
         self.assertTrue(local_ci.matches(["app/build.gradle.kts"], local_ci.TOKENIZER_PATHS))
