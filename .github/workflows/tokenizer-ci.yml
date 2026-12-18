@@ -1,31 +1,7 @@
 name: Tokenizer native CI
 
+# Local CI is the normal merge gate. Hosted verification is manual only.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/tokenizer-ci.yml'
-      - 'native/tokenizer_only/**'
-      - 'scripts/*tokenizer*'
-      - 'scripts/tests/test_tokenizer_ci.py'
-      - 'app/build.gradle.kts'
-      - 'app/src/**/Standalone*'
-      - 'app/src/**/LitertLmSentencePieceSection*'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-  push:
-    branches: [main, future, stable]
-    paths:
-      - '.github/workflows/tokenizer-ci.yml'
-      - 'native/tokenizer_only/**'
-      - 'scripts/*tokenizer*'
-      - 'scripts/tests/test_tokenizer_ci.py'
-      - 'app/build.gradle.kts'
-      - 'app/src/**/Standalone*'
-      - 'app/src/**/LitertLmSentencePieceSection*'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
   workflow_dispatch:
 
 permissions:

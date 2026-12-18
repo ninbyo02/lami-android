@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Run LAMI CI on a local checkout and report verified PR merge commits."""
+import argparse
+from collections import deque
+from dataclasses import asdict, dataclass
+import fnmatch
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+GIB = 1024 ** 3
+CONTEXTS = {"future": "Local CI / integration", "main": "Local CI / promotion"}
+TOKENIZER_PATHS = (
+    ".github/workflows/tokenizer-ci.yml", "native/tokenizer_only/**",
+    "scripts/*tokenizer*", "scripts/tests/test_tokenizer_ci.py",
+    "app/build.gradle.kts", "app/src/**/Standalone*",
+    "app/src/**/LitertLmSentencePieceSection*", "gradle/**",
+    "build.gradle.kts", "settings.gradle.kts",
+)
+SIWC_PATHS = (
+    "tools/codex_bridge/siwc_*.py", "tools/codex_bridge/test_siwc*.py",
+    "tools/codex_bridge/server.py", "tools/codex_bridge/sources.py",
+    "tools/codex_bridge/chat_responses.py", "tools/codex_bridge/requirements-siwc.txt",
+    ".github/workflows/codex-siwc.yml",
+)
+
+
+def output(args, cwd):
+    return subprocess.check_output(
+        [str(arg) for arg in args], cwd=cwd, text=True, timeout=90
+    ).strip()
+
+
+def git(root, *args):
+    return output(["git", *args], root)
+
+
+def gh_json(root, endpoint):
+    return json.loads(output(["gh", "api", endpoint], root))
+
+
+def repository(root):
+    url = git(root, "remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:git@github\.com:|https://github\.com/|ssh://git@github\.com/)"
+                         r"([\w.-]+/[\w.-]+?)(?:\.git)?", url)
+    if not match:
+        raise ValueError("origin must be a GitHub repository")
+    return match[1]
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    base: str
+    base_sha: str
+    head: str
+    head_sha: str
+    merge_sha: str
+
+    @property
+    def context(self):
+        return CONTEXTS[self.base]
+
+    @property
+    def mode(self):
+        return "promote" if self.base == "main" else "integration"
+
+
+def validate_pr(data, repo):
+    if data["state"] != "open" or data["base"]["repo"]["full_name"] != repo:
+        raise ValueError("Expected an open pull request in the origin repository")
+    base, head = data["base"], data["head"]
+    if base["ref"] not in CONTEXTS:
+        raise ValueError("Local CI accepts PRs targeting future or main")
+    if not head["repo"] or head["repo"]["full_name"] != repo:
+        raise ValueError("Review fork changes and import them into a trusted local branch first")
+    if base["ref"] == "main" and head["ref"] != "future":
+        raise ValueError("Only the repository's future branch may be promoted to main")
+    if data["mergeable"] is not True or not data["merge_commit_sha"]:
+        raise ValueError("Pull request must have a conflict-free test merge commit")
+    return PullRequest(data["number"], base["ref"], base["sha"], head["ref"],
+                       head["sha"], data["merge_commit_sha"])
+
+
+def read_pr(root, repo, number):
+    for _ in range(5):
+        data = gh_json(root, f"repos/{repo}/pulls/{number}")
+        if data["mergeable"] is not None:
+            break
+        time.sleep(2)
+    return validate_pr(data, repo)
+
+
+def fetch_merge(root, pr):
+    ref = f"refs/lami-local-ci/pull/{pr.number}"
+    git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin",
+        f"+refs/pull/{pr.number}/merge:{ref}")
+    sha = git(root, "rev-parse", ref)
+    parents = git(root, "show", "-s", "--format=%P", sha).split()
+    if sha != pr.merge_sha or parents != [pr.base_sha, pr.head_sha]:
+        raise ValueError("PR changed while fetching its test merge commit; retry")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", pr.base_sha, pr.head_sha],
+                      cwd=root, check=False).returncode != 0:
+        raise ValueError(f"Update the PR branch from {pr.base} before running local CI")
+
+
+def post_status(root, repo, pr, state, description):
+    # Statuses are scoped to GitHub's PR test merge commit (the base AND head).
+    # Posting to head_sha would allow a result from another base to be reused.
+    subprocess.run(
+        ["gh", "api", "--method", "POST",
+         f"repos/{repo}/statuses/{pr.merge_sha}",
+         "--silent", "-f", f"state={state}", "-f", f"context={pr.context}",
+         "-f", f"description={description[:140]}"],
+        cwd=root, check=True, timeout=90,
+    )
+
+
+def require_clean(root):
+    if git(root, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError(f"CI checkout has local changes: {root}")
+
+
+def checkout_ci(root, common, sha):
+    # This is the sole persistent CI worktree. Never switch the user's worktree.
+    workspace = common.parent.with_name(common.parent.name + "-local-ci")
+    if not workspace.exists():
+        git(root, "worktree", "add", "--detach", workspace, sha)
+    else:
+        if (Path(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+                != common
+                or subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=workspace,
+                                  stdout=subprocess.DEVNULL).returncode == 0):
+            raise ValueError(f"Existing path is not the detached CI worktree: {workspace}")
+        require_clean(workspace)
+        git(workspace, "switch", "--detach", sha)
+    require_clean(workspace)
+    return workspace
+
+
+def matches(paths, patterns):
+    return any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns)
+
+
+def sdk_path(root):
+    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        value = os.environ.get(key)
+        if value and Path(value, "platforms/android-36/android.jar").is_file():
+            return Path(value)
+    properties = root / "local.properties"
+    if properties.is_file():
+        for line in properties.read_text().splitlines():
+            if line.startswith("sdk.dir="):
+                sdk = Path(line.removeprefix("sdk.dir="))
+                if (sdk / "platforms/android-36/android.jar").is_file():
+                    return sdk
+    sdk = Path.home() / "Android/Sdk"
+    if (sdk / "platforms/android-36/android.jar").is_file():
+        return sdk
+    raise ValueError("Set ANDROID_HOME to the installed Android SDK 36")
+
+
+class Runner:
+    def __init__(self, root, state, run_dir, args, sdk, mode, pr=None):
+        self.root = root
+        self.state = state
+        self.log_dir = run_dir
+        self.args = args
+        self.sdk = sdk
+        self.mode = mode
+        self.pr = pr
+        self.steps = []
+        self.started = time.monotonic()
+        self.deadline = self.started + 60 * args.timeout_minutes
+        self.env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
+                        CARGO_BUILD_JOBS=str(args.workers))
+        analyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
+        if analyzer.is_file():
+            self.env["APK_ANALYZER"] = str(analyzer)
+            self.env["PATH"] = str(analyzer.parent) + os.pathsep + self.env["PATH"]
+        # Explicitly use the checked-in stock runtime. The application otherwise
+        # discovers custom voice AARs from the developer's primary checkout.
+        self.gradle = [
+            "./gradlew", "--daemon", "--build-cache", "--console=plain",
+            f"--max-workers={args.workers}",
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8",
+            "-Pkotlin.compiler.execution.strategy=in-process",
+            "-Plami.allowMissingQairt244Jni=true", "-Plami.standardNpuRuntimeEnabled=false",
+            f"-Plami.standardQairtNativeDir={state / 'no-qairt'}",
+            "-Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar",
+            "--stacktrace",
+        ]
+        if pr:
+            self.gradle.append(f"-PbuildPr={pr.number}")
+        if args.offline:
+            self.gradle.append("--offline")
+
+    def check_budget(self):
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError("Local CI time budget exhausted")
+        for path in (self.root, self.state, Path(tempfile.gettempdir()),
+                     Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))):
+            if path.exists() and shutil.disk_usage(path).free < self.args.min_free_gib * GIB:
+                raise OSError(f"Local CI disk reserve exhausted at {path}")
+
+    def step(self, name, *command, cwd=None):
+        self.check_budget()
+        started = time.monotonic()
+        log = self.log_dir / f"{name}.log"
+        print(f"START {name} ({log})", flush=True)
+        returncode = -1
+        try:
+            with log.open("w") as stream:
+                proc = subprocess.Popen([str(arg) for arg in command],
+                                        cwd=cwd or self.root, env=self.env,
+                                        stdout=stream, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+                try:
+                    while True:
+                        self.check_budget()
+                        try:
+                            returncode = proc.wait(timeout=1)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                    if returncode:
+                        raise subprocess.CalledProcessError(returncode, command)
+                except BaseException:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                        try:
+                            proc.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            proc.wait()
+                    raise
+        except BaseException:
+            if log.is_file():
+                with log.open(errors="replace") as stream:
+                    print("".join(deque(stream, maxlen=25)), file=sys.stderr)
+            raise
+        finally:
+            elapsed = round(time.monotonic() - started, 2)
+            self.steps.append({"name": name, "seconds": elapsed, "exit": returncode})
+            print(f"{'PASS' if returncode == 0 else 'FAIL'} {name} ({elapsed:.1f}s)",
+                  flush=True)
+
+    def host_checks(self):
+        self.step("native-binaries", "bash", "scripts/tests/test_no_tracked_native_binaries.sh")
+        for script in ("test_npu_conversation_policy_artifact_verification",
+                       "test_npu_conversation_policy_device_validation",
+                       "test_npu_conversation_policy_device_summary",
+                       "test_standard_release_automated_conversation_suite",
+                       "test_conversation_api_ab_harness"):
+            self.step(script, "bash", f"scripts/tests/{script}.sh")
+        self.step("voice-matrix", sys.executable, "scripts/check_voice_matrix_kernel.py")
+        self.step("voice-export-syntax", sys.executable, "-m", "py_compile",
+                  "scripts/voice/export_main_cache.py")
+        self.step("voice-profile-syntax", "bash", "-n", "scripts/voice/build_profile_runtime.sh")
+        self.step("evaluation", sys.executable, "-m", "unittest", "-v",
+                  "test_live_measurement", "test_geniex_latency", "test_pcm_preparation_latency",
+                  cwd=self.root / "tools/evaluation")
+        self.step("voice-helpers", sys.executable, "-m", "unittest", "discover",
+                  "-s", "scripts/voice", "-p", "test_*.py", "-v")
+        self.step("host-tests", sys.executable, "-m", "unittest", "-v",
+                  "scripts.tests.test_cp_capture_guards", "scripts.tests.test_standard_gpu_opencl",
+                  "scripts.tests.test_build_tts_integrated", "scripts.tests.test_gpu_token_stage_identity",
+                  "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
+                  "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
+                  "scripts.tests.test_local_ci")
+        manifest = "diagnostics/resident-cp-rust/Cargo.toml"
+        self.step("rust-test", "cargo", "test", "--offline", "--locked",
+                  "--manifest-path", manifest, "--features", "ffi-host-test")
+        self.step("rust-clippy", "cargo", "clippy", "--offline", "--locked",
+                  "--manifest-path", manifest, "--features", "ffi-host-test",
+                  "--all-targets", "--", "-D", "warnings")
+        self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
+
+    def siwc(self):
+        venv = self.state / "siwc-venv"
+        requirements = self.root / "tools/codex_bridge/requirements-siwc.txt"
+        stamp = venv / "requirements.txt"
+        if not (venv / "bin/python").is_file():
+            self.step("siwc-venv", sys.executable, "-m", "venv", venv)
+        python = venv / "bin/python"
+        if not stamp.is_file() or stamp.read_bytes() != requirements.read_bytes():
+            if self.args.offline:
+                raise ValueError("SIWC test dependencies are missing; run once online")
+            self.step("siwc-dependencies", python, "-m", "pip", "install", "-r", requirements)
+            shutil.copyfile(requirements, stamp)
+        self.step("siwc-offline-tests", python, "-m", "unittest", "-v",
+                  "test_siwc", "test_siwc_development", "test_siwc_tool_boundary",
+                  cwd=self.root / "tools/codex_bridge")
+
+    def tokenizer(self):
+        pin = output([sys.executable, "-c", "from build_tokenizer_only import PIN; print(PIN)"],
+                     self.root / "scripts")
+        if not re.fullmatch(r"[0-9a-f]{40}", pin):
+            raise ValueError("Invalid pinned SentencePiece commit")
+        source = self.state / "sentencepiece"
+        if not source.is_dir():
+            self.step("sentencepiece-clone", "git", "init", source)
+        if not (source / ".git").is_dir():
+            raise ValueError("Invalid local SentencePiece cache")
+        if subprocess.run(["git", "cat-file", "-e", pin + "^{commit}"], cwd=source,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            if self.args.offline:
+                raise ValueError("The pinned SentencePiece source is not cached")
+            self.step("sentencepiece-fetch", "git", "fetch", "--depth=1",
+                      "https://github.com/google/sentencepiece.git", pin, cwd=source)
+        require_clean(source)
+        self.step("sentencepiece-checkout", "git", "checkout", "--detach", pin, cwd=source)
+        with tempfile.TemporaryDirectory(prefix="tokenizer-", dir=self.state) as temporary:
+            args = [sys.executable, "scripts/run_tokenizer_ci.py",
+                    "--sentencepiece-source", source, "--ndk", self.sdk / "ndk/28.2.13676358",
+                    "--output", temporary, "--local-ci", "--max-workers", self.args.workers,
+                    "--ci-state", self.state]
+            if self.args.offline:
+                args.append("--offline")
+            if self.pr:
+                args.extend(["--build-pr", self.pr.number])
+            try:
+                self.step("tokenizer-native", *args)
+            finally:
+                evidence = self.log_dir / "tokenizer-evidence"
+                evidence.mkdir(exist_ok=True)
+                for path in Path(temporary).rglob("*"):
+                    if path.is_file() and path.suffix in {".json", ".log"} and (
+                        path.parent == Path(temporary) or path.name in {"manifest.json", "result.json"}
+                    ):
+                        target = evidence / path.relative_to(temporary)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(path, target)
+
+    def artifacts(self, release=False):
+        if not release:
+            self.step("debug-manifest", sys.executable, "scripts/verify_manifest_processes.py",
+                      "app/build/outputs/apk/standard/debug/app-standard-debug.apk")
+            return
+        self.step("release-artifacts", "bash", "scripts/verify_local_release_artifacts.sh")
+
+    def run(self, base, paths):
+        self.step("diff-check", "git", "diff", "--check", base, "HEAD")
+        if self.mode == "quick":
+            self.step("working-diff-check", "git", "diff", "--check", "HEAD")
+            if self.args.tests:
+                tests = [item for name in self.args.tests for item in ("--tests", name)]
+                self.step("quick", *self.gradle, ":app:testStandardDebugUnitTest", *tests)
+            else:
+                self.step("quick", *self.gradle, ":app:compileStandardDebugKotlin")
+            return
+
+        # The back-sync PR after a promotion changes Git history only.
+        # Both branches already contain the same verified source tree.
+        if self.pr and self.pr.base == "future" and self.pr.head == "main" and not paths:
+            self.step("sync-tree", "git", "diff", "--exit-code", self.pr.head_sha, "HEAD")
+            require_clean(self.root)
+            return
+
+        self.host_checks()
+        if matches(paths, SIWC_PATHS):
+            self.siwc()
+        tasks = [":app:testStandardDebugUnitTest", ":app:lintStandardDebug",
+                 ":app:assembleStandardDebug", ":geniex-engine:assembleDebug"]
+        if self.mode == "promote":
+            tasks += [":app:testStandardReleaseUnitTest", ":app:lintStandardRelease",
+                      ":app:assembleStandardRelease", ":app:bundleStandardRelease"]
+        self.step("android", *self.gradle, *tasks)
+        self.artifacts()
+        if self.mode == "promote":
+            self.artifacts(release=True)
+            if matches(paths, TOKENIZER_PATHS):
+                self.tokenizer()
+        self.step("room-schema-history", "bash", "-ec",
+                  'test -f app/schemas/io.github.ninbyo02.lami.db.ChatDatabase/13.json; '
+                  'test -f app/schemas/io.github.ninbyo02.lami.db.ChatDatabase/14.json; '
+                  'git diff --exit-code -- app/schemas; '
+                  'test -z "$(git status --porcelain --untracked-files=all -- app/schemas)"')
+        require_clean(self.root)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("quick", "integration", "promote", "pr"))
+    parser.add_argument("number", type=int, nargs="?", help="PR number for mode pr")
+    parser.add_argument("--tests", action="append", help="JUnit test pattern (quick only)")
+    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--min-free-gib", type=int, default=25)
+    parser.add_argument("--timeout-minutes", type=int, help="Total time budget, at most 225 minutes")
+    parser.add_argument("--offline", action="store_true", help="Use cached Gradle dependencies")
+    args = parser.parse_args()
+    if (args.mode == "pr") != (args.number is not None) or (args.number is not None and args.number <= 0):
+        parser.error("pr requires a positive PR number; other modes take no number")
+    if args.tests and args.mode != "quick":
+        parser.error("--tests is available only for quick")
+    if args.min_free_gib < 1 or (args.timeout_minutes is not None and not 1 <= args.timeout_minutes <= 225):
+        parser.error("free-space reserve must be positive; time budget must be 1–225 minutes")
+    return args
+
+
+def main():
+    args = parse_args()
+    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    state = common / "lami-local-ci"
+    state.mkdir(exist_ok=True)
+    with (state / "run.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another local CI run is active; wait for it to complete")
+        run_ci(args, root, common, state)
+
+
+def run_ci(args, root, common, state):
+    pr = None
+    repo = None
+    mode = args.mode
+    if mode == "pr":
+        repo = repository(root)
+        pr = read_pr(root, repo, args.number)
+        fetch_merge(root, pr)
+        workspace = checkout_ci(root, common, pr.merge_sha)
+        mode = pr.mode
+        base = pr.base_sha
+    else:
+        workspace = root
+        if mode != "quick":
+            require_clean(workspace)
+        target = "origin/main" if mode == "promote" else "origin/future"
+        base = git(root, "merge-base", "HEAD", target)
+
+    sha = git(workspace, "rev-parse", "HEAD")
+    paths = git(workspace, "diff", "--name-only", base, sha).splitlines()
+    if args.timeout_minutes is None:
+        args.timeout_minutes = {"quick": 20, "integration": 60, "promote": 135}[mode]
+        if mode == "promote" and matches(paths, TOKENIZER_PATHS):
+            args.timeout_minutes += 90
+    sdk = sdk_path(root)
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{sha[:12]}-{mode}-", dir=state))
+    runner = Runner(workspace, state, run_dir, args, sdk, mode, pr)
+    result = {"sha": sha, "base_sha": base, "mode": mode,
+              "pr": asdict(pr) if pr else None, "passed": False}
+    try:
+        if pr:
+            post_status(root, repo, pr, "pending", "Local CI started on test merge commit")
+        runner.run(base, paths)
+        if pr:
+            # A new push, base change or PR retarget must require a new run.
+            if read_pr(root, repo, pr.number) != pr:
+                raise ValueError("PR changed while local CI was running; rerun on the new merge commit")
+            post_status(root, repo, pr, "success", f"Local {mode} passed ({time.monotonic() - runner.started:.0f}s)")
+        result["passed"] = True
+    except BaseException:
+        if pr:
+            post_status(root, repo, pr, "failure", "Local CI failed or PR changed; inspect local logs")
+        raise
+    finally:
+        result["seconds"] = round(time.monotonic() - runner.started, 2)
+        result["steps"] = runner.steps
+        (run_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        print(f"Result: {run_dir / 'result.json'}", flush=True)
+        # Only discard this script's obsolete run logs. The CI checkout and
+        # developer worktrees, build outputs, and model caches stay intact.
+        old_runs = sorted((p for p in state.iterdir() if p.is_dir()
+                           and re.fullmatch(r"[0-9a-f]{12}-(quick|integration|promote)-.+", p.name)),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in old_runs[10:]:
+            shutil.rmtree(old)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Local CI: {exc}", file=sys.stderr)
+        sys.exit(1)

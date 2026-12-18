@@ -1,0 +1,87 @@
+"""Regression checks for local PR identity and branch policy."""
+import copy
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import local_ci
+
+
+REPO = "ninbyo02/lami-android"
+
+
+def pull(base="future", head="feature/test"):
+    return {
+        "number": 1, "state": "open", "mergeable": True,
+        "merge_commit_sha": "c" * 40,
+        "base": {"ref": base, "sha": "a" * 40, "repo": {"full_name": REPO}},
+        "head": {"ref": head, "sha": "b" * 40, "repo": {"full_name": REPO}},
+    }
+
+
+class LocalCiTest(unittest.TestCase):
+    def test_integration_requires_matching_repo(self):
+        data = pull()
+        self.assertEqual(local_ci.validate_pr(data, REPO).context, "Local CI / integration")
+        data["head"]["repo"]["full_name"] = "outside/fork"
+        with self.assertRaises(ValueError):
+            local_ci.validate_pr(data, REPO)
+
+    def test_main_only_accepts_future(self):
+        with self.assertRaises(ValueError):
+            local_ci.validate_pr(pull("main", "feature/test"), REPO)
+        pr = local_ci.validate_pr(pull("main", "future"), REPO)
+        self.assertEqual(pr.context, "Local CI / promotion")
+        self.assertEqual(pr.mode, "promote")
+
+    def test_missing_merge_commit_fails(self):
+        data = pull()
+        for key, value in (("mergeable", False), ("merge_commit_sha", None), ("state", "closed")):
+            invalid = copy.deepcopy(data)
+            invalid[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                local_ci.validate_pr(invalid, REPO)
+
+    def test_status_published_to_merge_sha_only(self):
+        pr = local_ci.validate_pr(pull(), REPO)
+        with patch("local_ci.subprocess.run") as run:
+            local_ci.post_status(Path("."), REPO, pr, "success", "passed")
+            command = run.call_args.args[0]
+        self.assertIn(f"repos/{REPO}/statuses/{pr.merge_sha}", command)
+        self.assertNotIn(f"repos/{REPO}/statuses/{pr.head_sha}", command)
+
+    def test_changed_merge_parents_rejected(self):
+        pr = local_ci.validate_pr(pull(), REPO)
+        with patch("local_ci.git", side_effect=["", pr.merge_sha, pr.head_sha + " " + pr.base_sha]):
+            with self.assertRaises(ValueError):
+                local_ci.fetch_merge(Path("."), pr)
+
+    def test_stale_base_rejected(self):
+        pr = local_ci.validate_pr(pull(), REPO)
+        with patch("local_ci.git", side_effect=["", pr.merge_sha, pr.base_sha + " " + pr.head_sha]), \
+             patch("local_ci.subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaises(ValueError):
+                local_ci.fetch_merge(Path("."), pr)
+
+    def test_tokenizer_paths(self):
+        self.assertTrue(local_ci.matches(["app/build.gradle.kts"], local_ci.TOKENIZER_PATHS))
+        self.assertTrue(local_ci.matches(["native/tokenizer_only/src/main.cpp"], local_ci.TOKENIZER_PATHS))
+        self.assertFalse(local_ci.matches(["README_ja.md"], local_ci.TOKENIZER_PATHS))
+
+    def test_dirty_checkout_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            local_ci.require_clean(root)
+            (root / "unsaved.txt").write_text("keep this")
+            with self.assertRaises(ValueError):
+                local_ci.require_clean(root)
+            self.assertEqual((root / "unsaved.txt").read_text(), "keep this")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,18 +1,7 @@
 name: Android CI
 
+# Local CI is the normal merge gate. Hosted verification is manual only.
 on:
-  pull_request:
-    branches: [main, future, stable]
-  push:
-    branches:
-      - main
-      - future
-      - stable
-      - 'feature/**'
-      - 'feat/**'
-      - 'fix/**'
-      - 'codex/**'
-      - 'ci/**'
   workflow_dispatch:
     inputs:
       upload_artifacts:
