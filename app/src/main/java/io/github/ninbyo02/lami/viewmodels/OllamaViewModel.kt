@@ -64,6 +64,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Call as OkHttpCall
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -255,6 +257,11 @@ class OllamaViewModel(
 
     private val _chats = MutableStateFlow<List<Chat>>(emptyList())
     val chats: StateFlow<List<Chat>> = _chats
+    // Claiming a chat and deleting an abandoned placeholder must not overlap.
+    private val emptyChatCleanupMutex = Mutex()
+    private val displayedChats = mutableMapOf<Any, Int>()
+    private val scheduledEmptyChatDeletes = mutableMapOf<Int, Job>()
+    private var initialEmptyChatCleanupDone = false
     private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
     val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
     private val _isLoadingModels = MutableStateFlow(false)
@@ -338,9 +345,6 @@ class OllamaViewModel(
             chatRepository.allChats.collect {
                 _chats.value = it
             }
-        }
-        viewModelScope.launch {
-            chatRepository.cleanupEmptyTempPlaceholderChats()
         }
         viewModelScope.launch {
             chatRepository.interruptInFlightAssistantMessagesAfterRestart(
@@ -478,18 +482,59 @@ class OllamaViewModel(
         }
     }
 
-    suspend fun insertChatAndReturnId(chat: Chat): Int {
+    suspend fun insertChatAndReturnId(chat: Chat, displayOwner: Any? = null): Int = emptyChatCleanupMutex.withLock {
         val chatId = chatRepository.newChat(chat)
-        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
+        if (displayOwner != null) {
+            registerDisplayedChat(displayOwner, chatId)
+        } else if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
             scheduleAutoDeleteForEmptyTempChat(chatId)
         }
-        return chatId
+        chatId
+    }
+
+    internal suspend fun retainDisplayedChat(owner: Any, chatId: Int): Boolean = emptyChatCleanupMutex.withLock {
+        if (chatRepository.getChatById(chatId) == null) return@withLock false
+        registerDisplayedChat(owner, chatId)
+        true
+    }
+
+    internal fun releaseDisplayedChat(owner: Any) = viewModelScope.launch {
+        emptyChatCleanupMutex.withLock {
+            scheduleCleanupAfterDisplay(displayedChats.remove(owner))
+        }
+    }
+
+    private suspend fun registerDisplayedChat(owner: Any, chatId: Int) {
+        scheduledEmptyChatDeletes.remove(chatId)?.cancel()
+        val previous = displayedChats.put(owner, chatId)
+        if (previous != chatId) scheduleCleanupAfterDisplay(previous)
+
+        // Wait for the first screen to claim its restored or newly created chat
+        // before removing placeholders left behind by an earlier application session.
+        if (!initialEmptyChatCleanupDone) {
+            chatRepository.cleanupEmptyTempPlaceholderChats(displayedChats.values.toSet())
+            initialEmptyChatCleanupDone = true
+        }
+    }
+
+    private suspend fun scheduleCleanupAfterDisplay(chatId: Int?) {
+        if (chatId == null || chatId in displayedChats.values) return
+        val chat = chatRepository.getChatById(chatId) ?: return
+        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title)) {
+            scheduleAutoDeleteForEmptyTempChat(chatId)
+        }
     }
 
     private fun scheduleAutoDeleteForEmptyTempChat(chatId: Int) {
-        viewModelScope.launch {
+        scheduledEmptyChatDeletes.remove(chatId)?.cancel()
+        scheduledEmptyChatDeletes[chatId] = viewModelScope.launch {
             delay(AUTO_DELETE_DELAY_MS)
-            chatRepository.deleteChatIfStillEmptyTempPlaceholder(chatId)
+            emptyChatCleanupMutex.withLock {
+                scheduledEmptyChatDeletes.remove(chatId)
+                if (chatId !in displayedChats.values) {
+                    chatRepository.deleteChatIfStillEmptyTempPlaceholder(chatId)
+                }
+            }
         }
     }
 

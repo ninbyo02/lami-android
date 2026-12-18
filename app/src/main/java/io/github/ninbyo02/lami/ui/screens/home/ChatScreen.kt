@@ -1165,6 +1165,12 @@ internal fun Home(
     val uiState by viewModel.uiState.collectAsState()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     var effectiveChatId by rememberSaveable { mutableStateOf<Int?>(chatId) }
+    val displayedChatOwner = remember { Any() }
+    var displayedChatId by remember { mutableStateOf<Int?>(null) }
+    val displayedChatReady = displayedChatId != null && displayedChatId == effectiveChatId
+    DisposableEffect(viewModel, displayedChatOwner) {
+        onDispose { viewModel.releaseDisplayedChat(displayedChatOwner) }
+    }
     val assistantMessageLifecycleCoordinator = remember(viewModel, effectiveChatId) {
         AssistantMessageLifecycleCoordinator(
             OllamaViewModelAssistantMessageLifecycleStore(viewModel),
@@ -1819,7 +1825,7 @@ internal fun Home(
     val currentLocalSendModel by rememberUpdatedState(localSendModel)
     fun currentLocalSendDestination(): LocalSendDestination? {
         val currentChatId = effectiveChatId ?: return null
-        if (selectedInferenceTarget != InferenceTarget.LOCAL ||
+        if (displayedChatId != currentChatId || selectedInferenceTarget != InferenceTarget.LOCAL ||
             pendingNavigateChatId?.let { it != currentChatId } == true
         ) return null
         return LocalSendDestination(currentChatId, currentLocalSendModel)
@@ -5486,26 +5492,36 @@ internal fun Home(
     // Catalog/title updates must not cancel creation or discard this screen's ID.
     LaunchedEffect(chatId) {
         val resolvedChatId = chatId ?: effectiveChatId
-        if (resolvedChatId != null) {
-            effectiveChatId = resolvedChatId
-            isCreatingChat = false
-            suppressAutoNewChat = false
-        } else if (shouldAutoCreateNewChat(suppressAutoNewChat, resolvedChatId, isCreatingChat)) {
-            isCreatingChat = true
-            try {
-                effectiveChatId = withContext(Dispatchers.IO) {
-                    viewModel.insertChatAndReturnId(Chat(title = "New chat", titleSource = TitleSource.TEMP))
+        try {
+            if (resolvedChatId != null && viewModel.retainDisplayedChat(displayedChatOwner, resolvedChatId)) {
+                effectiveChatId = resolvedChatId
+                displayedChatId = resolvedChatId
+                suppressAutoNewChat = false
+            } else {
+                // A restored empty chat can already have been removed by an earlier app version.
+                effectiveChatId = null
+                displayedChatId = null
+                if (resolvedChatId != null) suppressAutoNewChat = false
+                if (shouldAutoCreateNewChat(suppressAutoNewChat, effectiveChatId, isCreatingChat)) {
+                    isCreatingChat = true
+                    effectiveChatId = withContext(Dispatchers.IO) {
+                        viewModel.insertChatAndReturnId(
+                            Chat(title = "New chat", titleSource = TitleSource.TEMP),
+                            displayOwner = displayedChatOwner,
+                        )
+                    }
+                    displayedChatId = effectiveChatId
+                    // Keep Home and its inference scope alive. Navigation is reserved
+                    // for an explicit thread switch, including the New chat button.
                 }
-                // Keep Home and its inference scope alive. Navigation is reserved
-                // for an explicit thread switch, including the New chat button.
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                android.util.Log.e("LamiChat", "Unable to create chat", failure)
-                snackbarHostState.showSnackbar("チャットを作成できませんでした。新しいチャットを開いて、もう一度お試しください。")
-            } finally {
-                isCreatingChat = false
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.e("LamiChat", "Unable to prepare chat", failure)
+            snackbarHostState.showSnackbar("チャットを作成できませんでした。新しいチャットを開いて、もう一度お試しください。")
+        } finally {
+            isCreatingChat = false
         }
     }
 
@@ -6232,7 +6248,7 @@ internal fun Home(
         coroutineScope.launch { settingsPreferences.saveInferenceTarget(target) }
     }
     val canUseLocalLiveConversation = liveConversationAvailable(selectedInferenceTarget, savedInferenceTarget,
-        effectiveChatId != null, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
+        displayedChatReady, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
     val canStartLocalCameraQuestion = canUseLocalLiveConversation && localSendOwner.request == null &&
         !isComposerStopActive && !isLocalRunningRaw && !isServerRunningRaw &&
         !localImageRunState.busy && !liveConversation.remoteControl.active && !sesameChat.busy &&
@@ -6336,9 +6352,11 @@ internal fun Home(
         remoteConversation.cancel()
         coroutineScope.launch {
             val newChatId = viewModel.insertChatAndReturnId(
-                Chat(title = "New chat", titleSource = TitleSource.TEMP)
+                Chat(title = "New chat", titleSource = TitleSource.TEMP),
+                displayOwner = displayedChatOwner,
             )
             effectiveChatId = newChatId
+            displayedChatId = newChatId
             pendingNavigateChatId = newChatId
         }
     }
@@ -7241,6 +7259,7 @@ internal fun Home(
                                     }
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
+                                            if (!displayedChatReady) return@send
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
@@ -11944,7 +11963,7 @@ internal fun Home(
                                                 }
                                             }
                                         }
-                                    val webSearchOwner = if (effectiveChatId != null) {
+                                    val webSearchOwner = if (displayedChatReady) {
                                         WebSearchOwner(requireNotNull(effectiveChatId), userPrompt,
                                             webSearchDestination(selectedInferenceTarget, composerLocalModelPath, baseUrl, activeRemoteProvider.storageValue, selectedModel))
                                     } else null
@@ -11973,7 +11992,7 @@ internal fun Home(
                                             assistantRequests.isBusy || pendingAssistantSubmission != null
                                     }
                                     // A fresh chat may still be obtaining its ID. Do not discard its request.
-                                    if (effectiveChatId != null) {
+                                    if (displayedChatReady) {
                                         val captureDestinationId = (LocalLifecycleOwner.current as? androidx.navigation.NavBackStackEntry)?.id
                                         val captureRequestId = (assistantRequests.active ?: assistantRequests.pending)
                                             ?.takeIf { assistantRequests.captureDestinationId == captureDestinationId }?.id
@@ -12001,10 +12020,10 @@ internal fun Home(
                                             },
                                         )
                                     }
-                                    LaunchedEffect(pendingAssistantSubmission, assistantExternalBusy, remoteCatalogLoaded,
+                                    LaunchedEffect(pendingAssistantSubmission, assistantExternalBusy, remoteCatalogLoaded, displayedChatReady,
                                         assistantComposer, assistantRequests.latestId, assistantRequests.latestRequestCancelled) {
                                         val submission = pendingAssistantSubmission ?: return@LaunchedEffect
-                                        val available = remoteCatalogLoaded && (
+                                        val available = displayedChatReady && remoteCatalogLoaded && (
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
@@ -12121,7 +12140,7 @@ internal fun Home(
                                         enabled = !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
                                             spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
-                                            remoteCatalogLoaded && effectiveChatId != null &&
+                                            remoteCatalogLoaded && displayedChatReady &&
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
@@ -12327,7 +12346,7 @@ internal fun Home(
         }
     }
 
-    val canAuthorSpace = effectiveChatId != null && spaceWorkspace.draftReady &&
+    val canAuthorSpace = displayedChatReady && spaceWorkspace.draftReady &&
         !isInferenceRunningUi && spaceWorkspace.status != SpaceStatus.Checking
     val prepareSpaceRepair: (String) -> Unit = { instruction ->
         if (instruction !in userPrompt) {
