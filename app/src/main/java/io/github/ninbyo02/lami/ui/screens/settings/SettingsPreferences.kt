@@ -1261,6 +1261,14 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
+    internal suspend fun registerGenieXModel(model: GenieXModel) {
+        context.dataStore.edit { preferences ->
+            require(isGgufModelName(model.path))
+            preferences[genieXModelsKey] = readGenieXModels(preferences)
+                .put(model.path, model.toJson()).toString()
+        }
+    }
+
     internal suspend fun saveSharedGenieXModel(path: String, model: GenieXModel? = null) {
         context.dataStore.edit { preferences ->
             require(isGgufModelName(path) && (model == null || model.path == path))

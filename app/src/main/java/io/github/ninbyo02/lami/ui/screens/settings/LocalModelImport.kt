@@ -11,6 +11,9 @@ import io.github.ninbyo02.lami.geniex.GgufProjectorCapabilities
 import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.geniex.isLiteRtModelName
 import io.github.ninbyo02.lami.geniex.isLocalModelName
+import io.github.ninbyo02.lami.models.DownloadedModelFile
+import io.github.ninbyo02.lami.models.ModelPackage
+import io.github.ninbyo02.lami.models.PinnedModelDownloader
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -143,6 +146,76 @@ internal object LocalModelImport {
             } finally {
                 if (!committed) published.forEach(File::delete)
                 staging.deleteRecursively()
+            }
+        }
+    }
+
+    /** Same registry, paths and compatibility checks as SAF, without a second multi-GB copy.
+     * Downloaded models are registered but not selected; an existing voice or model remains active.
+     */
+    suspend fun registerDownload(
+        context: Context,
+        prefs: SettingsPreferences,
+        model: ModelPackage,
+        files: List<DownloadedModelFile>,
+    ) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            require(files.map { it.pin } == model.files(files.size == 2))
+            val root = context.filesDir.resolve("local_models")
+            val geniex = root.resolve("geniex")
+            check(geniex.isDirectory || geniex.mkdirs()) { "モデルの保存先を作成できません" }
+            val staging = context.noBackupFilesDir.resolve("model-downloads/${model.id}/${model.revision}").canonicalFile
+            val copied = files.map { download ->
+                val source = download.file
+                val installedBody = geniex.resolve(model.body.sha256 + ".gguf")
+                val installedSource = download.pin == model.body && source.canonicalFile == installedBody.canonicalFile
+                check((source.parentFile?.canonicalFile == staging && source.canonicalFile == source.absoluteFile &&
+                    source.name == download.pin.name + ".part") ||
+                    installedSource) { "無効なモデル保存元です" }
+                check(source.isFile && source.length() == download.pin.bytes)
+                CopiedModel(LocalModelDocument(Uri.fromFile(source), download.pin.name, download.pin.bytes),
+                    source, download.pin.sha256)
+            }
+            val known = prefs.genieXModelsFlow.first()
+            val prepared = prepareModel(copied, known, LocalModelSlot.GenieXShared, root, geniex)
+            val candidate = checkNotNull(prepared.genieX)
+            val old = known[candidate.path]
+            val entry = if (old == null) candidate else candidate.copy(displayName = old.displayName)
+            // Never replace an existing projector association from a different import.
+            if (prepared.projector != null && old?.projectorStorageFile() != null) {
+                check(old.projectorStorageFile() == entry.projectorStorageFile()) {
+                    "別のmmprojが登録されています。既存の設定を確認してください"
+                }
+            }
+            val moves = mutableListOf<Pair<File, File>>()
+            val targets = listOf(prepared.body to prepared.file) +
+                listOfNotNull(prepared.projector?.let { it to checkNotNull(entry.projectorStorageFile()) })
+            for ((source, target) in targets) {
+                check(target.canonicalFile == checkNotNull(target.parentFile).canonicalFile.resolve(target.name)) { "無効な保存先です" }
+                if (target.exists()) {
+                    check(target.isFile && target.length() == source.file.length() &&
+                        (target.canonicalFile == source.file.canonicalFile ||
+                            PinnedModelDownloader.sha256(target) == source.sha256)) {
+                        "既存モデルの内容が異なります。上書きしません"
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                try {
+                    for ((source, target) in targets) {
+                        if (!target.exists()) {
+                            check(source.file.renameTo(target)) { "検証済みモデルを保存できません" }
+                            moves += source.file to target
+                        }
+                    }
+                    prefs.registerGenieXModel(entry)
+                } catch (failure: Exception) {
+                    moves.asReversed().forEach { (source, target) -> target.renameTo(source) }
+                    throw failure
+                }
+                // Registration is committed; only these verified staging files may be removed.
+                files.filter { it.file.parentFile?.canonicalFile == staging }.forEach { it.file.delete() }
             }
         }
     }

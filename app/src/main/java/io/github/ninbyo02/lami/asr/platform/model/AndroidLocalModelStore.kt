@@ -58,6 +58,15 @@ internal class AndroidLocalModelStore(private val context: Context) {
             },
         ).also { clearStagingFiles() }
 
+    /** The build already pins these exact files. Use the same approved installer and
+     * manifest checks, rather than asking the user to download a second copy.
+     */
+    fun importBundled(): VerifiedModel =
+        install(ModelArtifactSource { relativePath ->
+            require(relativePath in ReazonSpeechModel.requiredFileNames)
+            context.assets.open("speech_quality/asr/$relativePath")
+        })
+
     fun importSelected(uris: List<Uri>): VerifiedModel {
         val fileNames = uris.map(::displayName)
         ReazonSpeechModel.requireExactSelection(fileNames)

@@ -43,6 +43,27 @@ class PublicModelCatalogTest {
         assertEquals(529_548_371L, PublicModelBundle.LAYA_SM8750.totalBytes)
     }
 
+    @Test fun automaticGgufPackagePinsMatchDistributionCatalogue() {
+        val file = listOf(File("distribution/huggingface/catalog.json"), File("../distribution/huggingface/catalog.json"))
+            .first { it.isFile }
+        val upstream = JSONObject(file.readText()).getJSONObject("upstream_models")
+        for (pkg in ModelCenterCatalog.packages) {
+            val row = upstream.getJSONObject(pkg.id)
+            assertEquals(ModelRole.LLM, pkg.role)
+            assertEquals(row.getString("repo_id"), pkg.repository)
+            assertEquals(row.getString("revision"), pkg.revision)
+            val files = row.getJSONArray("files")
+            assertEquals(files.length(), pkg.files(true).size)
+            repeat(files.length()) { index ->
+                val expected = files.getJSONObject(index)
+                val pin = pkg.files(true)[index]
+                assertEquals(expected.getString("name"), pin.name)
+                assertEquals(expected.getLong("bytes"), pin.bytes)
+                assertEquals(expected.getString("sha256"), pin.sha256)
+            }
+        }
+    }
+
     @Test fun `CPU legacy metadata accepts omitted options but rejects conflicts in any scope`() {
         val directory = temporary.newFolder().canonicalFile
         val recipe = PublicModelCatalog.recipe(PublicModelBundle.LIGHT5)
