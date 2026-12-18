@@ -15,6 +15,8 @@ import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -186,6 +188,93 @@ class LamiChatReplySpeechInstrumentedTest {
             }
         } finally {
             withContext(NonCancellable) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
+    fun assistantMicrophoneKeepsIdleLight5GpuButWaitsForActivePlaybackCleanup() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val modelId = LamiSupertonicGpuBundle.MODEL_ID
+        val prepared = Channel<Int>(Channel.UNLIMITED)
+        val generated = Channel<Int>(Channel.UNLIMITED)
+        val sessions = AtomicInteger()
+        val closes = AtomicInteger()
+        val holdPlayback = AtomicBoolean()
+        val playbackHeld = CompletableDeferred<Unit>()
+        val cleanupStarted = CompletableDeferred<Unit>()
+        val allowCleanup = CompletableDeferred<Unit>()
+        val voice = LamiSelectedVoiceEngine(MutableStateFlow(modelId), create = {
+            LamiChatModelVoiceEngine(
+                context, modelId,
+                fallback = { error("The local test voice is available") },
+                resolveModel = {
+                    VoiceAuditionModel(modelId, "Fixture", "Fixture", null, open = {
+                        val id = sessions.incrementAndGet()
+                        object : LamiResidentPcmSession, LamiGpuExperimentSession {
+                            override val gpuPreparationState = 1
+                            override suspend fun refreshGpuPreparation() = Unit
+                            override suspend fun releaseGpuMemory() = Unit
+                            override suspend fun prewarm() { prepared.send(id) }
+                            override suspend fun synthesize(text: String): FloatArray {
+                                generated.send(id)
+                                return floatArrayOf(0.1f)
+                            }
+                            override suspend fun close() { closes.incrementAndGet() }
+                        }
+                    })
+                },
+                idleRetentionMillis = chatVoiceIdleRetentionMillis(modelId),
+                captureFactory = { _, _ -> null },
+                playPcm = { chunks, started ->
+                    for (chunk in chunks) started.complete(SystemClock.elapsedRealtime())
+                    if (holdPlayback.get()) {
+                        playbackHeld.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cleanupStarted.complete(Unit)
+                            withContext(NonCancellable) { allowCleanup.await() }
+                        }
+                    }
+                },
+            )
+        })
+        try {
+            withTimeout(15_000) {
+                voice.prepareForReply()
+                assertEquals(1, prepared.receive())
+                repeat(3) {
+                    // The assistant first clears previous speech, then waits before opening the mic.
+                    voice.stopForNewReply()
+                    voice.stopForVoiceInput()
+                    assertEquals(0, closes.get())
+                    assertFalse(voice.isSpeaking.value)
+
+                    voice.speakQueued(FIRST)
+                    assertEquals("The next answer uses the same GPU session", 1, generated.receive())
+                    voice.isSpeaking.first { !it }
+                }
+                assertEquals(1, sessions.get())
+
+                holdPlayback.set(true)
+                voice.speakQueued(FIRST)
+                assertEquals(1, generated.receive())
+                playbackHeld.await()
+                val microphone = async {
+                    voice.stopForNewReply()
+                    voice.stopForVoiceInput()
+                }
+                cleanupStarted.await()
+                assertFalse("The microphone must wait for active audio cleanup", microphone.isCompleted)
+                assertEquals(0, closes.get())
+                allowCleanup.complete(Unit)
+                microphone.await()
+                assertEquals(1, closes.get())
+                assertFalse(voice.isSpeaking.value)
+            }
+        } finally {
+            allowCleanup.complete(Unit)
+            withContext(NonCancellable) { voice.shutdownAndAwait() }
         }
     }
 

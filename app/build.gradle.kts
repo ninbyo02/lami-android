@@ -242,6 +242,9 @@ android {
             // Preserve learned readings after the memory mapping and code summary changes.
             "307c6854f7ce2b9d6ae199846aaf3f88c6336e45da8b0f9236685a53889bfaba" ->
                 "786a31c44cbe27eed209bd379e078c25bd73119c68f16aa5982561f028b8d9d3"
+            // Retaining an idle GPU session for microphone capture preserves the pronunciation rules.
+            "1e4da227bd91184ab81a9ef3ada10dec6dbf0c2b8d2b0e0d055d34b4903bc6bc" ->
+                "29401b5024579e93404866c2657f66aa14d89700a3b1765e0d04b3c2261893e6"
             else -> revision
         }
         buildConfigField("String", "SPEECH_QUALITY_FRONTEND_SHA", "\"$speechFrontend\"")
@@ -1621,9 +1624,21 @@ val localAutoLanguageSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu6.aar").asFile
 val localGpuStreamingSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar").asFile
+val localVoiceAuditionSherpas = listOf(localAutoLanguageSherpa, localGpuStreamingSherpa, localStreamingSherpa)
 val voiceAuditionSherpaOverride = providers.gradleProperty("lami.voiceAuditionSherpaAar").map { rootProject.file(it) }
     .orElse(providers.provider {
-        listOf(localAutoLanguageSherpa, localGpuStreamingSherpa, localStreamingSherpa).firstOrNull { it.isFile }
+        localVoiceAuditionSherpas.firstOrNull { it.isFile } ?: runCatching {
+            // Linked worktrees can share the main checkout's locally built voice runtime.
+            val commonDir = providers.exec {
+                commandLine("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().trim()
+            val checkout = File(commonDir).takeIf { it.name == ".git" && it.isDirectory }?.parentFile
+            checkout?.let { directory ->
+                localVoiceAuditionSherpas.map { directory.resolve("artifacts/voice-audition/${it.name}") }
+                    .firstOrNull { it.isFile }
+            }
+        }.getOrNull()
     })
 val voiceAuditionSherpaAar = layout.buildDirectory.file("generated/voice-audition/sherpa-onnx-1.13.6.aar")
 val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {

@@ -11983,7 +11983,7 @@ internal fun Home(
                                                 (captureRequestId != null && !captureOwner.acceptsTranscript(assistantComposer)),
                                             microphone = conversationAudio.microphone,
                                             prepareCapture = {
-                                                stopTtsWithCleanup(currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                stopTtsWithCleanup(currentSpeakingAssistantMessageId, armTapGuards = false, keepIdleVoice = true)
                                                 ttsController.stopForVoiceInput()
                                             },
                                             onTranscript = { text, autoSubmit, id ->
