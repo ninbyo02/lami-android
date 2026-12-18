@@ -148,6 +148,8 @@ EOF
   pr_url=$(gh pr create --repo "$repo" --base "$BASE_BRANCH" --head "$branch" \
     --title "$commit_subject" --body-file "$artifacts/pr-body.md")
   echo "Created review-gated refactor PR: $pr_url"
-  pr_number=$(gh pr view "$pr_url" --json number --jq .number)
-  python3 scripts/local_ci.py pr "$pr_number"
+  if [[ "$BASE_BRANCH" == future ]]; then
+    pr_number=$(gh pr view "$pr_url" --json number --jq .number)
+    python3 scripts/local_ci.py pr "$pr_number"
+  fi
 )

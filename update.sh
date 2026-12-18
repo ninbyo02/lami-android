@@ -841,7 +841,7 @@ cmd_publish() {
   if [[ -z "$branch" ]]; then
     branch="$cur"
   fi
-  if [[ "$remote" == "$REMOTE_NAME" && "$no_push" -eq 0 &&
+  if [[ "$remote" == "$REMOTE_NAME" && "$no_push" -eq 0 && "$dry_run" -eq 0 &&
         ( "$branch" == "main" || "$branch" == "future" ) ]]; then
     die "Use a work branch and a locally verified PR to update $branch."
   fi
@@ -1028,6 +1028,7 @@ cmd_switch() {
 }
 
 cmd_test() {
+  local phone_host="$DEFAULT_PHONE_HOST"
   local pr=""
   local commit=""
   local port="$DEFAULT_PORT"
@@ -1220,7 +1221,7 @@ cmd_promote() {
       --wip) die "Commit changes on a work branch and merge its PR into future first." ;;
       --no-wip) shift ;;
       --install) do_install=1; shift ;;
-      --port|-p) port="$(validate_port "${2:?Missing port}")"; shift 2 ;;
+      --port|-p) port="$(validate_adb_port "${2:?Missing port}")"; shift 2 ;;
       --flavor) flavor="$(normalize_android_flavor "${2:?Missing flavor name}")"; shift 2 ;;
       --clean-install|-c) clean=1; shift ;;
       --message) msg="${2:?Missing message}"; shift 2 ;;
