@@ -77,14 +77,17 @@ def main():
         raise ValueError('Android clean distributable artifacts differ')
     report={'two_android_builds_identical':True,'android_sha256':digest(first[0]),'elf':elf(one),'packages':{}}
     (out/'reproducibility.json').write_text(json.dumps(report,indent=2)+'\n')
-    gradle = [ROOT/'gradlew', '--no-daemon', f'--max-workers={args.max_workers}',
-              '-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
-              '-Pkotlin.compiler.execution.strategy=in-process',
+    strategy = 'daemon' if args.local_ci else 'in-process'
+    heap = f'{args.heap_gib}g' if args.local_ci else '4096m'
+    gradle = [ROOT/'gradlew', '--daemon' if args.local_ci else '--no-daemon',
+              f'--max-workers={args.max_workers}',
+              f'-Dorg.gradle.jvmargs=-Xmx{heap} -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8',
+              f'-Pkotlin.compiler.execution.strategy={strategy}',
               '-Plami.allowMissingQairt244Jni=true', '--console=plain']
     if args.local_ci:
-        gradle[1] = '--daemon'
-        gradle[3] = f'-Dorg.gradle.jvmargs=-Xmx{args.heap_gib}g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
         gradle += ['--build-cache', '-Plami.standardNpuRuntimeEnabled=false',
+                   f'-Pkotlin.daemon.jvmargs=-Xmx{args.heap_gib}g -XX:MaxMetaspaceSize=1g',
+                   '-Pkotlin.daemon.useFallbackStrategy=false',
                    '-Plami.standardQairtNativeDir=' + str(args.ci_state.resolve()/'no-qairt'),
                    '-Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar']
     if args.offline:
