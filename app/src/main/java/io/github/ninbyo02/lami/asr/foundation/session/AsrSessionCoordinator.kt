@@ -65,6 +65,11 @@ class AsrSessionCoordinator(
         }
     }
 
+    /**
+     * Takes ownership of [source] once the operation is admitted and the start checks pass,
+     * before initializing VAD or reopening the session. The caller remains responsible for
+     * closing [source] if start is rejected during admission or validation.
+     */
     suspend fun start(
         source: AudioFrameSource,
         vad: VadEngine? = null,

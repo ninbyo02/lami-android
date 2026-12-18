@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureEvent
+import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureInput
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureObserver
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioFrameSource
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioRecordFrameSource
@@ -81,7 +82,7 @@ internal class PrivacyLocalAsrController(
     private val listeningSettings: AsrListeningSettings = AsrListeningSettings(),
     private val engine: io.github.ninbyo02.lami.asr.foundation.asr.AsrEngine = SherpaOfflineAsrEngine(),
     private val preparedModel: io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel? = null,
-    private val captureSourceFactory: ((Int) -> AudioRecordFrameSource)? = null,
+    private val captureInputFactory: (() -> AudioCaptureInput)? = null,
 ) : PrivacyAsrSession {
     private val appContext = context.applicationContext
     private val modelStore = AndroidLocalModelStore(appContext)
@@ -325,10 +326,10 @@ internal class PrivacyLocalAsrController(
 
     @SuppressLint("MissingPermission")
     private fun createCaptureSource(capacityFrames: Int): AudioRecordFrameSource {
-        captureSourceFactory?.let { return it(capacityFrames) }
         val permissionGate = AndroidMicrophonePermissionGate(appContext)
         check(permissionGate.isGranted()) { "microphone permission is not granted" }
-        val platformInput = AndroidAudioRecordInput.create(source = audioInputSource)
+        GainAudioCaptureInput.requireValidGain(audioInputGain)
+        val platformInput = captureInputFactory?.invoke() ?: AndroidAudioRecordInput.create(source = audioInputSource)
         return AudioRecordFrameSource(
             input = if (audioInputGain == 1.0) {
                 platformInput
