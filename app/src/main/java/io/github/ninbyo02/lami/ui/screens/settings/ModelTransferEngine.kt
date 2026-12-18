@@ -8,6 +8,10 @@ import io.github.ninbyo02.lami.models.DownloadedModelFile
 import io.github.ninbyo02.lami.models.ModelDownloadProgress
 import io.github.ninbyo02.lami.models.ModelPackage
 import io.github.ninbyo02.lami.models.PinnedModelDownloader
+import io.github.ninbyo02.lami.models.PinnedModelFile
+import kotlinx.coroutines.flow.first
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +24,33 @@ internal fun modelDownloadDirectory(app: Context, model: ModelPackage): java.io.
     val expected = root.resolve("model-downloads/${model.id}/${model.revision}")
     check(expected.canonicalFile == expected) { "無効なダウンロード保存先です" }
     return expected
+}
+
+/** Exactly the content-addressed locations used by LocalModelImport. */
+internal fun installedModelArtifact(filesRoot: File, model: ModelPackage, pin: PinnedModelFile): File {
+    require(pin in model.artifacts)
+    val root = filesRoot.canonicalFile.resolve("local_models/geniex")
+    val name = if (pin == model.body) "${pin.sha256}.gguf"
+        else "${model.body.sha256}-${pin.sha256}.mmproj.gguf"
+    val expected = root.resolve(name)
+    check(expected.canonicalFile == expected && !Files.isSymbolicLink(expected.toPath())) { "無効なモデル保存先です" }
+    return expected
+}
+
+/** Reuse only complete matching content, never trust a name or a length alone. */
+internal suspend fun verifiedInstalledArtifacts(
+    filesRoot: File, model: ModelPackage, pins: List<PinnedModelFile>,
+    onVerifying: () -> Unit = {},
+): Map<PinnedModelFile, File> = buildMap {
+    for (pin in pins) {
+        val file = installedModelArtifact(filesRoot, model, pin)
+        if (!file.exists()) continue
+        onVerifying()
+        check(file.isFile && file.length() == pin.bytes && PinnedModelDownloader.sha256(file) == pin.sha256) {
+            "既存モデルのサイズまたはSHA-256が一致しません。上書きしません"
+        }
+        put(pin, file)
+    }
 }
 
 /** No network I/O is started until the scheduler assigns a network to the confirmed request. */
@@ -42,22 +73,28 @@ internal object ModelTransferEngine {
             val total = files.sumOf { it.bytes }
             val staging = modelDownloadDirectory(app, model)
             check(staging.isDirectory || staging.mkdirs()) { "ダウンロード保存先を作成できません" }
-            val body = app.filesDir.resolve("local_models/geniex/${model.body.sha256}.gguf")
-            val reused = if (body.isFile && body.length() == model.body.bytes) {
-                onProgress(ModelDownloadProgress(0, total, "既存モデルを検証中"))
-                check(PinnedModelDownloader.sha256(body) == model.body.sha256) {
-                    "既存モデルのSHA-256が一致しません。上書きしません"
+            val installed = files.associateWith { installedModelArtifact(app.filesDir, model, it) }
+            // An existing different pairing is neither replaced nor downloaded again.
+            if (request.withProjector) {
+                val body = installed.getValue(model.body)
+                val expectedProjector = installed.getValue(requireNotNull(model.projector))
+                val current = prefs.genieXModelsFlow.first().values.filter { it.modelFile.canonicalFile == body }
+                check(current.mapNotNull { it.projectorStorageFile() }.all { it.canonicalFile == expectedProjector }) {
+                    "別のmmprojが登録されています。既存の設定を確認してください"
                 }
-                true
-            } else false
+            }
+            val reused = verifiedInstalledArtifacts(app.filesDir, model, files) {
+                onProgress(ModelDownloadProgress(0, total, "既存モデルを検証中"))
+            }
             val required = files.sumOf { pin ->
-                if (pin == model.body && reused) 0L
+                if (pin in reused) 0L
                 else (pin.bytes - staging.resolve(pin.name + ".part").length().coerceAtMost(pin.bytes))
             }
             check(required <= staging.usableSpace) { "モデルを保存する空き容量がありません" }
             var completed = 0L
             val downloads = files.map { pin ->
-                val result = if (pin == model.body && reused) DownloadedModelFile(pin, body)
+                val existing = reused[pin]
+                val result = if (existing != null) DownloadedModelFile(pin, existing)
                 else downloader.fetch(model, pin, staging, { checkNetwork(app, network, request.unmeteredOnly) }) { bytes, phase ->
                     onProgress(ModelDownloadProgress(completed + bytes, total, phase))
                 }

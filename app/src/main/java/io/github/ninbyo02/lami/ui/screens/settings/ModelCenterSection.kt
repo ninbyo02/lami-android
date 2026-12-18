@@ -67,8 +67,9 @@ internal fun ModelCenterSection(controller: ModelCenterController, prefs: Settin
     var projector by rememberSaveable { mutableStateOf(false) }
     var unmeteredOnly by rememberSaveable { mutableStateOf(true) }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var showInventory by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.activeModelId, state.activeWithProjector, state.activeUnmeteredOnly) {
-        state.activeModelId?.let { selectedId = it }
+        state.activeModelId?.takeIf { id -> ModelCenterCatalog.packages.any { it.id == id } }?.let { selectedId = it }
         state.activeWithProjector?.let { projector = it }
         state.activeUnmeteredOnly?.let { unmeteredOnly = it }
     }
@@ -85,6 +86,7 @@ internal fun ModelCenterSection(controller: ModelCenterController, prefs: Settin
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("モデルセンター", style = MaterialTheme.typography.titleMedium)
             Text("会話モデルの取得・登録", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { showInventory = true }) { Text("保存済みモデル・容量を管理") }
             OutlinedButton(onClick = { setup = true }, enabled = !state.running) { Text("かんたんセットアップ") }
             snapshot?.first?.let { device ->
                 Text("端末 SoC：${device.soc} · 搭載RAM（OS表示）${formatModelCenterSize(device.totalRamBytes)}", style = MaterialTheme.typography.bodySmall)
@@ -140,7 +142,8 @@ internal fun ModelCenterSection(controller: ModelCenterController, prefs: Settin
                         modifier = Modifier.fillMaxWidth())
                     Text("${progress.phase} · ${formatModelCenterSize(progress.received)} / ${formatModelCenterSize(progress.total)}")
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
-                OutlinedButton(onClick = controller::pause, enabled = !state.stopping) { Text(if (state.stopping) "停止中" else "一時停止") }
+                if (state.activeModelId == "inventory-delete") Text("モデルを削除中…")
+                else OutlinedButton(onClick = controller::pause, enabled = !state.stopping) { Text(if (state.stopping) "停止中" else "一時停止") }
             } else {
                 Button(onClick = { confirm = true }, modifier = Modifier.testTag("model-center-download")) {
                     Text("取得・登録 / 再開")
@@ -156,7 +159,10 @@ internal fun ModelCenterSection(controller: ModelCenterController, prefs: Settin
                 style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (setup && !state.running) {
+    if (showInventory) {
+        ModelInventoryDialog(controller, prefs, onClose = { showInventory = false })
+    }
+    if (setup && !state.running && !showInventory) {
         ModelCenterSetupDialog(snapshot, onClose = ::closeSetup, onServer = {
             closeSetup()
             onServerSettings()

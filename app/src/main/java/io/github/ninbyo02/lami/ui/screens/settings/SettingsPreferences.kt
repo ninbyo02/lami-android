@@ -855,6 +855,26 @@ class SettingsPreferences(private val context: Context) {
     internal val genieXModelsFlow: Flow<Map<String, GenieXModel>> =
         context.dataStore.data.map(::readRegisteredGenieXModels).distinctUntilChanged()
 
+    /** Raw selection paths are deliberately included even for missing/legacy registrations. */
+    internal val modelInventoryRegistryFlow: Flow<ModelInventoryRegistry> = context.dataStore.data.map { preferences ->
+        ModelInventoryRegistry(
+            registered = readRegisteredGenieXModels(preferences),
+            protectedPaths = listOfNotNull(
+                preferences[genieXSelectedModelPathKey], preferences[localBaseModelFilePathKey],
+                preferences[localGenericModelFilePathKey], preferences[legacyNpuGenieXPathKey],
+                preferences[legacyGenericGenieXPathKey],
+            ).filter { it.isNotBlank() }.toSet(),
+            liteRtModels = listOfNotNull(
+                preferences[localBaseModelFilePathKey]?.takeIf(::isLiteRtModelName)?.let {
+                    it to (preferences[localBaseModelDisplayNameKey] ?: "LiteRT-LM（NPU）")
+                },
+                preferences[localGenericModelFilePathKey]?.takeIf(::isLiteRtModelName)?.let {
+                    it to (preferences[localGenericModelDisplayNameKey] ?: "LiteRT-LM")
+                },
+            ).toMap(),
+        )
+    }.distinctUntilChanged()
+
     internal val genieXModelSelectionFlow: Flow<GenieXModelSelection> =
         context.dataStore.data.map(::readGenieXSelection).distinctUntilChanged()
 

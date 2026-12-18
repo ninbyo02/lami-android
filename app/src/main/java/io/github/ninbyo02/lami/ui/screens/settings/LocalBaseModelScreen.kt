@@ -358,7 +358,7 @@ internal fun LocalModelSlotCard(slot: LocalModelSlot, highlighted: Boolean = fal
             confirmButton = {
                 TextButton(onClick = {
                     deleteModel = null
-                    runModelAction { LocalModelImport.deleteGguf(prefs, model) }
+                    runModelAction { LocalModelImport.deleteGguf(context, prefs, model) }
                 }) { Text("削除") }
             },
             dismissButton = { TextButton(onClick = { deleteModel = null }) { Text("キャンセル") } },

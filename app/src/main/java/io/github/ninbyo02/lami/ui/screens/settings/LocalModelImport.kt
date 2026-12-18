@@ -167,8 +167,8 @@ internal object LocalModelImport {
             val staging = context.noBackupFilesDir.resolve("model-downloads/${model.id}/${model.revision}").canonicalFile
             val copied = files.map { download ->
                 val source = download.file
-                val installedBody = geniex.resolve(model.body.sha256 + ".gguf")
-                val installedSource = download.pin == model.body && source.canonicalFile == installedBody.canonicalFile
+                val installed = installedModelArtifact(context.filesDir, model, download.pin)
+                val installedSource = source.absoluteFile == installed && source.canonicalFile == installed
                 check((source.parentFile?.canonicalFile == staging && source.canonicalFile == source.absoluteFile &&
                     source.name == download.pin.name + ".part") ||
                     installedSource) { "無効なモデル保存元です" }
@@ -355,12 +355,24 @@ internal object LocalModelImport {
         }
     }
 
-    suspend fun deleteGguf(prefs: SettingsPreferences, model: GenieXModel) = lock.withLock {
+    suspend fun deleteGguf(context: Context, prefs: SettingsPreferences, model: GenieXModel) = lock.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
-            check(prefs.genieXModelsFlow.first()[model.path] == model) { "モデルの設定が変わりました。選び直してください" }
+            val registry = prefs.modelInventoryRegistryFlow.first()
+            check(registry.registered[model.path] == model) { "モデルの設定が変わりました。選び直してください" }
+            check(!registry.isProtected(model.path)) { "選択中のモデルは削除できません" }
+            val files = checkNotNull(managedGgufFiles(context.filesDir, model)) { "アプリ管理対象外のモデルは削除できません" }
+            // A legacy projector can be shared by multiple registrations. Never unlink a referenced file.
+            val references = registry.registered.values.filter { it.path != model.path }
+                .flatMap { listOfNotNull(it.modelFile, it.projectorStorageFile()) }.map { it.canonicalFile }.toSet()
+            val removable = files.filterNot { it in references }
+            check(model.modelFile.canonicalFile in removable) { "別の登録から参照中のモデルです" }
+            // Atomic preferences edit also rechecks all current and legacy selected paths.
             prefs.removeUnusedGenieXModel(model.path)
-            model.projectorStorageFile()?.delete()
-            model.modelFile.delete()
+            var failed = false
+            for (file in removable) {
+                if (file.exists() && !file.delete()) failed = true
+            }
+            check(!failed) { "登録は解除しましたが一部のファイルを削除できませんでした。容量一覧を再確認してください" }
         }
     }
 

@@ -57,8 +57,8 @@ internal class ModelCenterController(
                 val staging = modelDownloadDirectory(app, model)
                 for (pin in model.artifacts) {
                     val part = staging.resolve(pin.name + ".part")
-                    val body = app.filesDir.resolve("local_models/geniex/${pin.sha256}.gguf")
-                    val size = if (pin == model.body && body.isFile && body.length() == pin.bytes) pin.bytes
+                    val installed = installedModelArtifact(app.filesDir, model, pin)
+                    val size = if (installed.isFile && installed.length() == pin.bytes) pin.bytes
                         else if (part.isFile && part.canonicalFile == part.absoluteFile) part.length().coerceAtMost(pin.bytes)
                         else 0L
                     put(pin.sha256, size)
@@ -66,6 +66,30 @@ internal class ModelCenterController(
             }
         }
         return device to present
+    }
+
+    fun inventory(registry: ModelInventoryRegistry, checkCancellation: () -> Unit): ModelInventorySnapshot =
+        ModelInventory.read(app.filesDir, app.noBackupFilesDir, registry, io.github.ninbyo02.lami.BuildConfig.DEBUG, checkCancellation)
+
+    fun deleteRegistered(model: io.github.ninbyo02.lami.geniex.GenieXModel) {
+        ModelDownloadJobs.refresh(app)
+        val token = UUID.randomUUID().toString()
+        val session = ModelDownloadJobs.session
+        if (!session.reserve(token, "inventory-delete") ||
+            !session.activate(token, "inventory-delete")) return
+        discardJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            var result = ModelCenterState(message = "使用していない登録済みモデルを削除しました。")
+            try {
+                LocalModelImport.deleteGguf(app, SettingsPreferences(app), model)
+            } catch (cancelled: CancellationException) {
+                result = ModelCenterState(message = "削除処理を終了しました。保存状態を確認してください。")
+                throw cancelled
+            } catch (failure: Exception) {
+                result = ModelCenterState(message = failure.message?.take(180) ?: "モデルを削除できませんでした。", failed = true)
+            } finally {
+                session.finish(token, result)
+            }
+        }
     }
 
     fun pause() {
