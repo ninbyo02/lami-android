@@ -91,12 +91,21 @@ def validate_pr(data, repo):
 
 
 def read_pr(root, repo, number):
-    for _ in range(5):
+    # The REST PR object and synthetic merge ref can lag behind a just-pushed
+    # branch. Check the actual remote refs before and after verification.
+    for _ in range(10):
         data = gh_json(root, f"repos/{repo}/pulls/{number}")
         if data["mergeable"] is not None:
-            break
+            pr = validate_pr(data, repo)
+            expected = {f"refs/heads/{pr.base}": pr.base_sha,
+                        f"refs/heads/{pr.head}": pr.head_sha,
+                        f"refs/pull/{pr.number}/merge": pr.merge_sha}
+            remote = {ref: sha for sha, ref in
+                      (line.split() for line in git(root, "ls-remote", "origin", *expected).splitlines())}
+            if all(remote.get(ref) == sha for ref, sha in expected.items()):
+                return pr
         time.sleep(2)
-    return validate_pr(data, repo)
+    raise ValueError("GitHub has not prepared the current PR merge commit; retry")
 
 
 def fetch_merge(root, pr):
@@ -151,21 +160,22 @@ def matches(paths, patterns):
 
 
 def sdk_path(root):
-    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-        value = os.environ.get(key)
-        if value and Path(value, "platforms/android-36/android.jar").is_file():
-            return Path(value)
-    properties = root / "local.properties"
-    if properties.is_file():
-        for line in properties.read_text().splitlines():
-            if line.startswith("sdk.dir="):
-                sdk = Path(line.removeprefix("sdk.dir="))
-                if (sdk / "platforms/android-36/android.jar").is_file():
-                    return sdk
-    sdk = Path.home() / "Android/Sdk"
-    if (sdk / "platforms/android-36/android.jar").is_file():
-        return sdk
-    raise ValueError("Set ANDROID_HOME to the installed Android SDK 36")
+    candidates = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
+                  if os.environ.get(key)]
+    for checkout in (root, Path(git(root, "rev-parse", "--path-format=absolute",
+                                    "--git-common-dir")).parent):
+        properties = checkout / "local.properties"
+        if properties.is_file():
+            for line in properties.read_text().splitlines():
+                if line.startswith("sdk.dir="):
+                    candidates.append(Path(line.removeprefix("sdk.dir=")))
+    candidates.append(Path.home() / "Android/Sdk")
+    required = ("platforms/android-36/android.jar", "build-tools/36.0.0/zipalign",
+                "ndk/28.2.13676358/source.properties")
+    for sdk in candidates:
+        if all((sdk / path).is_file() for path in required):
+            return sdk
+    raise ValueError("Set ANDROID_HOME to a complete Android SDK 36, Build Tools 36.0.0 and NDK 28.2.13676358")
 
 
 class Runner:

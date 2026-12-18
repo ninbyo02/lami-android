@@ -54,6 +54,18 @@ class LocalCiTest(unittest.TestCase):
         self.assertIn(f"repos/{REPO}/statuses/{pr.merge_sha}", command)
         self.assertNotIn(f"repos/{REPO}/statuses/{pr.head_sha}", command)
 
+    def test_read_pr_waits_for_actual_remote_refs(self):
+        data = pull()
+        pr = local_ci.validate_pr(data, REPO)
+        stale = f"{pr.base_sha} refs/heads/{pr.base}\n" + f"{'d' * 40} refs/heads/{pr.head}"
+        current = (f"{pr.base_sha} refs/heads/{pr.base}\n"
+                   f"{pr.head_sha} refs/heads/{pr.head}\n"
+                   f"{pr.merge_sha} refs/pull/{pr.number}/merge")
+        with patch("local_ci.gh_json", return_value=data), \
+             patch("local_ci.git", side_effect=[stale, current]), \
+             patch("local_ci.time.sleep"):
+            self.assertEqual(local_ci.read_pr(Path("."), REPO, pr.number), pr)
+
     def test_changed_merge_parents_rejected(self):
         pr = local_ci.validate_pr(pull(), REPO)
         with patch("local_ci.git", side_effect=["", pr.merge_sha, pr.head_sha + " " + pr.base_sha]):
