@@ -73,7 +73,7 @@ class LocalModelImportTest {
         assertTrue(sharedModel.imageInputSupported)
         assertEquals(liteRtBefore.npuModelPath, bothConfigured.npuModelPath)
         assertEquals(liteRtBefore.genericModelPath, bothConfigured.genericModelPath)
-        assertTrue(runCatching { LocalModelImport.deleteGguf(prefs, sharedModel) }.isFailure)
+        assertTrue(runCatching { LocalModelImport.deleteGguf(context, prefs, sharedModel) }.isFailure)
 
         prefs.saveLocalModelEngine(LocalModelEngine.GENIEX)
         assertEquals(LocalModelEngine.GENIEX, prefs.localModelRoutingSettingsFlow.first().selectedEngine)
@@ -115,6 +115,29 @@ class LocalModelImportTest {
         assertNull(prefs.localGenericModelFilePathFlow.first())
         assertTrue(firstModel.modelFile.isFile)
         assertEquals(existingRegistrations + setOf(firstModel.path, secondModel.path), prefs.genieXModelsFlow.first().keys)
+    }
+
+    @Test
+    fun unusedManagedModelCanBeRemovedButExternalFilesAreProtected() = runBlocking {
+        val sharedSlot = LocalModelSlot.GenieXShared
+        LocalModelImport.register(context, prefs, sharedSlot,
+            listOf(document("weights.gguf", gguf("gemma3n", embeddingLength = 1536)),
+                document("mmproj.gguf", gguf("clip", hasImage = true, embeddingLength = 1536)))) {}
+        val model = requireNotNull(prefs.localModelRoutingSettingsFlow.first().genieX.shared)
+        val projector = requireNotNull(model.projectorFile())
+        assertTrue(runCatching { LocalModelImport.deleteGguf(context, prefs, model) }.isFailure)
+        LocalModelImport.clear(context, prefs, sharedSlot)
+        LocalModelImport.deleteGguf(context, prefs, model)
+        assertFalse(model.modelFile.exists())
+        assertFalse(projector.exists())
+        assertFalse(prefs.genieXModelsFlow.first().containsKey(model.path))
+
+        val external = context.filesDir.resolve("not-managed.gguf").apply { writeBytes(byteArrayOf(1, 2)) }
+        val externalModel = GenieXModel("external", external.absolutePath, false)
+        prefs.registerGenieXModel(externalModel)
+        assertTrue(runCatching { LocalModelImport.deleteGguf(context, prefs, externalModel) }.isFailure)
+        assertTrue(external.isFile)
+        assertTrue(prefs.genieXModelsFlow.first().containsKey(externalModel.path))
     }
 
     @Test

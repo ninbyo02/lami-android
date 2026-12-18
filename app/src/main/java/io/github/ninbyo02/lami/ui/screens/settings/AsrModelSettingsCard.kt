@@ -139,7 +139,7 @@ internal fun AsrModelSettingsCard() {
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "日本語の端末内音声認識に使用します",
+                        text = "ReazonSpeechローカル認識用（現在のチャット既定の音声認識は変更しません）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -174,6 +174,24 @@ internal fun AsrModelSettingsCard() {
                         }
                     }
                 }
+            }
+            if (state == AsrModelUiState.NOT_INSTALLED || state == AsrModelUiState.ERROR) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            state = AsrModelUiState.IMPORTING
+                            errorDetail = null
+                            val result = withContext(Dispatchers.IO) { runCatching { store.importBundled() } }
+                            if (result.isSuccess) state = AsrModelUiState.INSTALLED
+                            else {
+                                state = AsrModelUiState.ERROR
+                                errorDetail = "同梱データを検証・導入できませんでした。空き容量やアプリ版を確認してください。"
+                            }
+                        }
+                    },
+                ) { Text("同梱モデルから導入（通信不要）") }
+                Text("保存容量 約169 MB。対応するファイルをSHA-256で検証します。",
+                    style = MaterialTheme.typography.bodySmall)
             }
             errorDetail?.let { detail ->
                 Text(

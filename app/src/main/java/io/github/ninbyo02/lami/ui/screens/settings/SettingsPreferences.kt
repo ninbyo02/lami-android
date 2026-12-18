@@ -516,6 +516,13 @@ class SettingsPreferences(private val context: Context) {
     private val localGenericModelDisplayNameKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_DISPLAY_NAME_DATASTORE_KEY)
     private val localGenericModelFilePathKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_FILE_PATH_DATASTORE_KEY)
     private val genieXModelsKey = stringPreferencesKey("geniex_models")
+    private val modelCenterSetupSeenKey = booleanPreferencesKey("model_center_setup_seen")
+    internal val modelCenterSetupSeenFlow: Flow<Boolean> =
+        context.dataStore.data.map { it[modelCenterSetupSeenKey] ?: false }.distinctUntilChanged()
+    internal suspend fun markModelCenterSetupSeen() {
+        context.dataStore.edit { it[modelCenterSetupSeenKey] = true }
+    }
+
     private val genieXSelectedModelPathKey = stringPreferencesKey("geniex_selected_model_path")
     private val legacyNpuGenieXPathKey = stringPreferencesKey("geniex_legacy_npu_model_path")
     private val legacyGenericGenieXPathKey = stringPreferencesKey("geniex_legacy_generic_model_path")
@@ -847,6 +854,26 @@ class SettingsPreferences(private val context: Context) {
 
     internal val genieXModelsFlow: Flow<Map<String, GenieXModel>> =
         context.dataStore.data.map(::readRegisteredGenieXModels).distinctUntilChanged()
+
+    /** Raw selection paths are deliberately included even for missing/legacy registrations. */
+    internal val modelInventoryRegistryFlow: Flow<ModelInventoryRegistry> = context.dataStore.data.map { preferences ->
+        ModelInventoryRegistry(
+            registered = readRegisteredGenieXModels(preferences),
+            protectedPaths = listOfNotNull(
+                preferences[genieXSelectedModelPathKey], preferences[localBaseModelFilePathKey],
+                preferences[localGenericModelFilePathKey], preferences[legacyNpuGenieXPathKey],
+                preferences[legacyGenericGenieXPathKey],
+            ).filter { it.isNotBlank() }.toSet(),
+            liteRtModels = listOfNotNull(
+                preferences[localBaseModelFilePathKey]?.takeIf(::isLiteRtModelName)?.let {
+                    it to (preferences[localBaseModelDisplayNameKey] ?: "LiteRT-LM（NPU）")
+                },
+                preferences[localGenericModelFilePathKey]?.takeIf(::isLiteRtModelName)?.let {
+                    it to (preferences[localGenericModelDisplayNameKey] ?: "LiteRT-LM")
+                },
+            ).toMap(),
+        )
+    }.distinctUntilChanged()
 
     internal val genieXModelSelectionFlow: Flow<GenieXModelSelection> =
         context.dataStore.data.map(::readGenieXSelection).distinctUntilChanged()
@@ -1258,6 +1285,14 @@ class SettingsPreferences(private val context: Context) {
             if (!isLiteRtModelName(preferences[localBaseModelFilePathKey])) {
                 clearEngineOverride(preferences, LocalModelEngine.LITERT_LM)
             }
+        }
+    }
+
+    internal suspend fun registerGenieXModel(model: GenieXModel) {
+        context.dataStore.edit { preferences ->
+            require(isGgufModelName(model.path))
+            preferences[genieXModelsKey] = readGenieXModels(preferences)
+                .put(model.path, model.toJson()).toString()
         }
     }
 
