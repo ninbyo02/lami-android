@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import local_ci
@@ -66,6 +66,17 @@ class LocalCiTest(unittest.TestCase):
              patch("local_ci.subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
             with self.assertRaises(ValueError):
                 local_ci.fetch_merge(Path("."), pr)
+
+    def test_jni_smoke_follows_android_compilation(self):
+        runner = Mock(spec=local_ci.Runner)
+        runner.mode = "integration"
+        runner.pr = None
+        runner.gradle = ["./gradlew"]
+        runner.root = Path(".")
+        with patch("local_ci.require_clean"):
+            local_ci.Runner.run(runner, "base", [])
+        names = [call.args[0] for call in runner.step.call_args_list]
+        self.assertLess(names.index("android"), names.index("rust-jni"))
 
     def test_tokenizer_paths(self):
         self.assertTrue(local_ci.matches(["app/build.gradle.kts"], local_ci.TOKENIZER_PATHS))

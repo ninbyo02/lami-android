@@ -282,7 +282,6 @@ class Runner:
         self.step("rust-clippy", "cargo", "clippy", "--offline", "--locked",
                   "--manifest-path", manifest, "--features", "ffi-host-test",
                   "--all-targets", "--", "-D", "warnings")
-        self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
 
     def siwc(self):
         venv = self.state / "siwc-venv"
@@ -374,6 +373,7 @@ class Runner:
             tasks += [":app:testStandardReleaseUnitTest", ":app:lintStandardRelease",
                       ":app:assembleStandardRelease", ":app:bundleStandardRelease"]
         self.step("android", *self.gradle, *tasks)
+        self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
         self.artifacts()
         if self.mode == "promote":
             self.artifacts(release=True)
