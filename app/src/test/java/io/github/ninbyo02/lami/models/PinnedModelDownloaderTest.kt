@@ -4,6 +4,14 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -83,6 +91,24 @@ class PinnedModelDownloaderTest {
             val downloader = downloader { request -> response(request, data) }
             assertTrue(runCatching { downloader.fetch(model, pin, dir, {}, { _, _ -> }) }.isFailure)
         }
+    }
+
+    @Test fun cancellingTransferCancelsBlockingHttpCall() = runBlocking {
+        val dir = temp.newFolder().canonicalFile
+        val reachedNetwork = CountDownLatch(1)
+        val cancelled = AtomicBoolean(false)
+        val downloader = PinnedModelDownloader(OkHttpClient.Builder().addInterceptor { chain ->
+            reachedNetwork.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!chain.call().isCanceled() && System.nanoTime() < deadline) Thread.sleep(5)
+            cancelled.set(chain.call().isCanceled())
+            throw IOException("interrupted test call")
+        }.build())
+        val transfer = async(Dispatchers.IO) { downloader.fetch(model, pin, dir, {}, { _, _ -> }) }
+        assertTrue(withContext(Dispatchers.IO) { reachedNetwork.await(5, TimeUnit.SECONDS) })
+        withTimeout(3_000) { transfer.cancelAndJoin() }
+        assertTrue(cancelled.get())
+        assertFalse(dir.resolve(pin.name + ".part").exists())
     }
 
     @Test fun onlyOwnProjectorCanBeRequested() {

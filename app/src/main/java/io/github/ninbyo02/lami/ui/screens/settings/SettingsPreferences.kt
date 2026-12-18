@@ -516,6 +516,13 @@ class SettingsPreferences(private val context: Context) {
     private val localGenericModelDisplayNameKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_DISPLAY_NAME_DATASTORE_KEY)
     private val localGenericModelFilePathKey = stringPreferencesKey(LOCAL_GENERIC_MODEL_FILE_PATH_DATASTORE_KEY)
     private val genieXModelsKey = stringPreferencesKey("geniex_models")
+    private val modelCenterSetupSeenKey = booleanPreferencesKey("model_center_setup_seen")
+    internal val modelCenterSetupSeenFlow: Flow<Boolean> =
+        context.dataStore.data.map { it[modelCenterSetupSeenKey] ?: false }.distinctUntilChanged()
+    internal suspend fun markModelCenterSetupSeen() {
+        context.dataStore.edit { it[modelCenterSetupSeenKey] = true }
+    }
+
     private val genieXSelectedModelPathKey = stringPreferencesKey("geniex_selected_model_path")
     private val legacyNpuGenieXPathKey = stringPreferencesKey("geniex_legacy_npu_model_path")
     private val legacyGenericGenieXPathKey = stringPreferencesKey("geniex_legacy_generic_model_path")

@@ -212,7 +212,7 @@ fun Settings(
     val snackbarHostState = LocalAppSnackbarHostState.current
     val settingsPreferences = remember { SettingsPreferences(context) }
     val modelCenterController = remember(context, scope, settingsPreferences) {
-        ModelCenterController(context, scope, settingsPreferences)
+        ModelCenterController(context, scope)
     }
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
     val savedLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow
@@ -1083,7 +1083,9 @@ fun Settings(
                 LiveConversationSettingsSection(settingsPreferences)
             }
             item(key = "public-model-import") {
-                ModelCenterSection(modelCenterController, settingsPreferences)
+                ModelCenterSection(modelCenterController, settingsPreferences) {
+                    navgationController.navigate(SettingsRoute.ServerSettings.route)
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 PublicModelImportSettingsSection(publicModelImportController)
                 Spacer(modifier = Modifier.height(8.dp))

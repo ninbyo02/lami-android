@@ -59,6 +59,10 @@
             android:authorities="${applicationId}.speech-quality-init"
             android:exported="false" />
         <service
+            android:name=".ui.screens.settings.ModelDownloadJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <service
             android:name=".tts.SpeechQualityJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:process=":speech_quality"
@@ -201,4 +205,5 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 </manifest>

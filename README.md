@@ -123,7 +123,7 @@ Sprite Settings provides per-state frame sequences, timing, insertion animations
 
 ## Model downloads and setup
 
-In **Settings → モデルセンター** (Model Center), reviewed Nemotron GGUF packages can be downloaded and registered, with a matching optional mmproj and SHA-256 verification. The download can be paused and resumed; it does not change the active model. Bundled Japanese ASR can be installed without network access. Light5 and Laya still require manually imported bundles until their distribution revisions are confirmed.
+In **Settings → モデルセンター** (Model Center), reviewed Nemotron GGUF packages can be downloaded and registered, with a matching optional mmproj and SHA-256 verification. The optional setup assistant recommends candidates using device RAM, storage and bundled runtime availability. User-confirmed transfers can continue outside Settings, and can be paused and explicitly resumed; they do not change the active model. Recommendations are not runtime guarantees. Bundled Japanese ASR can be installed without network access. Light5 and Laya still require manually imported bundles until their distribution revisions are confirmed.
 
 The setup guide covers pinned Nemotron GGUF/mmproj downloads and Japanese ASR. LAMI Supertonic 3 Light5 and Laya SM8750 are being prepared for distribution under `ninbyo02`, the same name used on GitHub. [Model setup (Japanese)](docs/model-setup.md) · [Hugging Face profile](https://huggingface.co/ninbyo02) · [Release materials](distribution/huggingface/README.md)
 
