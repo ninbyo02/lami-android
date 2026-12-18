@@ -76,6 +76,8 @@ class ChatRepository private constructor(
         return chatDao.insertChat(chat).toInt()
     }
 
+    internal suspend fun getChatById(chatId: Int): Chat? = chatDao.getChatById(chatId)
+
     suspend fun deleteChat(chat: Chat) {
         deleteAndDetach { chatDao.deleteChat(chat) }
     }
@@ -90,14 +92,14 @@ class ChatRepository private constructor(
         return deletedRows == 1
     }
 
-    suspend fun cleanupEmptyTempPlaceholderChats(): Int {
-        val draftChatIds = chatsWithSpaceDrafts()
+    suspend fun cleanupEmptyTempPlaceholderChats(displayedChatIds: Set<Int> = emptySet()): Int {
+        val retainedChatIds = chatsWithSpaceDrafts() + displayedChatIds
         return deleteAndDetach {
-            if (draftChatIds.isEmpty()) {
+            if (retainedChatIds.isEmpty()) {
                 chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
             } else {
                 allChats.first().count { chat ->
-                    chat.titleSource == TitleSource.TEMP && chat.chatId !in draftChatIds &&
+                    chat.titleSource == TitleSource.TEMP && chat.chatId !in retainedChatIds &&
                         chatDao.deleteChatIfStillEmptyTempPlaceholder(chat.chatId, TitleSource.TEMP) == 1
                 }
             }
