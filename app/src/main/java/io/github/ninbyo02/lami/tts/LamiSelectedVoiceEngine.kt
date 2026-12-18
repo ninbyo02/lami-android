@@ -92,7 +92,12 @@ internal class LamiSelectedVoiceEngine(
                         try {
                             finishReply()
                             queueStopped = true
-                            disposeDelegate()
+                            val local = delegate as? LamiChatModelVoiceEngine
+                            if (activeModelId == preferred.value && local?.retainPreparedGpuForVoiceInput() == true) {
+                                playback.clear()
+                            } else {
+                                disposeDelegate()
+                            }
                             publishBusy(false)
                             command.finished.complete(Unit)
                         } catch (error: Throwable) {

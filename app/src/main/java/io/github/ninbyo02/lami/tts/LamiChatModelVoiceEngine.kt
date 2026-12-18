@@ -681,6 +681,24 @@ internal class LamiChatModelVoiceEngine(
         if (!retainsIdleSession || queue.isBusy || playbackJobs.isNotEmpty()) stop()
     }
 
+    /** An idle Light5 GPU session owns model resources, but no audio output. */
+    suspend fun retainPreparedGpuForVoiceInput(): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (modelId != LamiSupertonicGpuBundle.MODEL_ID || !retainsIdleSession || closed || releaseOnIdle ||
+            queue.isBusy || playbackJobs.isNotEmpty() || shortClipPreparation != null || fallbackEngine != null ||
+            openingPreparation != null || openingPreparationJob?.isActive == true
+        ) return@withContext false
+        val gpu = session as? LamiGpuExperimentSession
+        val reusable = gpu?.gpuPreparationState?.let { it >= 0 }
+            ?: (session == null && prewarmJob?.isActive == true)
+        if (!reusable) return@withContext false
+
+        // The microphone can be used while the model stays prepared for the next reply.
+        cancelIdleRelease()
+        scheduleIdleRelease()
+        Log.i(TAG, "selected_model=$modelId microphone_preparation=retained gpu_state=${gpu?.gpuPreparationState ?: 0}")
+        true
+    }
+
     fun releaseResidentModel() = onMain {
         if (closed || (!keepResident && !retainsIdleSession)) return@onMain
         stopPlayback()

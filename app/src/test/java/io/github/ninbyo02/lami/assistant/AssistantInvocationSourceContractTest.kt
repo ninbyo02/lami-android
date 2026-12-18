@@ -26,6 +26,7 @@ class AssistantInvocationSourceContractTest {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
         val preparation = source.substringAfter("prepareCapture = {").substringBefore("onTranscript =")
         assertTrue(preparation.contains("stopTtsWithCleanup("))
+        assertTrue(preparation.contains("keepIdleVoice = true"))
         assertTrue(preparation.contains("ttsController.stopForVoiceInput()"))
         val body = capture().substringAfter("val owned = IntegratedAssistantRequests.claim")
         assertTrue(body.indexOf("latestPrepareCapture()") < body.indexOf("captureOnce(context"))
