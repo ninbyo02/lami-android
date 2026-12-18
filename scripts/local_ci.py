@@ -463,6 +463,7 @@ def run_ci(args, root, common, state):
         if pr:
             post_status(root, repo, pr, "pending", "Local CI started on test merge commit")
         runner.run(base, paths)
+        runner.check_budget()
         if pr:
             # A new push, base change or PR retarget must require a new run.
             if read_pr(root, repo, pr.number) != pr:
@@ -487,9 +488,18 @@ def run_ci(args, root, common, state):
             shutil.rmtree(old)
 
 
+def interrupted(signum, frame):
+    raise KeyboardInterrupt(f"Local CI interrupted by signal {signum}")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGHUP, interrupted)
     try:
         main()
+    except KeyboardInterrupt:
+        print("Local CI interrupted; rerun the PR check", file=sys.stderr)
+        sys.exit(130)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"Local CI: {exc}", file=sys.stderr)
         sys.exit(1)
