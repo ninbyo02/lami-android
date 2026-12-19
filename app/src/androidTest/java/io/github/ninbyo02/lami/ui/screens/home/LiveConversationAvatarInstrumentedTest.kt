@@ -376,28 +376,43 @@ class LiveConversationAvatarInstrumentedTest {
     }
 
     @Test fun turningCharacterAnimationOffStopsTheSpriteAndNodWithoutHidingState() {
+        val savedCalm = runBlocking { preferences.spriteAnimationJsonFlow(SpriteState.TALK_CALM).first() }
+        runBlocking {
+            // Keep the first frame consistent while the settings flow replaces the fallback animation.
+            preferences.saveSpriteAnimationJson(SpriteState.TALK_CALM, """
+                {"animationKey":"TalkCalm","base":{"frames":[7,4,8],"intervalMs":120},
+                 "insertion":{"enabled":false}}
+            """.trimIndent())
+        }
         var serial by mutableStateOf(0L)
         var animations by mutableStateOf(true)
         compose.mainClock.autoAdvance = false
-        compose.setContent { MaterialTheme { LiveConversationListeningAvatar(serial, "大変だね。",
-            LiveConversationAvatarPhase.HEARING, animationsEnabled = animations) } }
-        compose.runOnIdle { serial++ }
-        compose.mainClock.advanceTimeBy(120)
-        compose.runOnIdle { animations = false }
-        compose.mainClock.advanceTimeByFrame()
-        compose.runOnIdle { serial++ }
-        compose.mainClock.advanceTimeBy(80)
-        compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("大変だね")
-        assertPhase(LiveConversationAvatarPhase.HEARING)
-        fun pixels(): IntArray {
-            val bitmap = compose.onNodeWithTag("live-conversation-listening-avatar").captureToImage().asAndroidBitmap()
-            return IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalAllowSpriteAnimationsInTests provides true) {
+                        LiveConversationListeningAvatar(serial, "大変だね。", LiveConversationAvatarPhase.HEARING,
+                            animationsEnabled = animations)
+                    }
+                }
+            }
+            compose.runOnIdle { serial++ }
+            compose.mainClock.advanceTimeBy(120)
+            compose.runOnIdle { animations = false }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { serial++ }
+            compose.mainClock.advanceTimeBy(80)
+            compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("大変だね")
+            assertPhase(LiveConversationAvatarPhase.HEARING)
+            val first = avatarPixels()
+            compose.mainClock.advanceTimeBy(500)
+            assertArrayEquals(first, avatarPixels())
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("")
+        } finally {
+            compose.mainClock.autoAdvance = true
+            runBlocking { preferences.saveSpriteAnimationJson(SpriteState.TALK_CALM, savedCalm.orEmpty()) }
         }
-        val first = pixels()
-        compose.mainClock.advanceTimeBy(500)
-        assertArrayEquals(first, pixels())
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("")
     }
 
     @Test fun errorAvatarFollowsTheSelectedErrorAnimation() {
