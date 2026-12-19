@@ -181,13 +181,16 @@ def find_debug_receipt(root, state, sha, sdk):
         age = time.time() - path.stat().st_mtime
         if not 0 <= age <= 24 * 60 * 60:
             continue
-        result = json.loads(path.read_text())
+        try:
+            result = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
         checked = result.get("sha", "")
         if not result.get("passed") or not result.get("pr") or not re.fullmatch(r"[0-9a-f]{40}", checked):
             continue
         if result.get("sdk", str(sdk)) != str(sdk):
             continue
-        passed_steps = {step["name"] for step in result["steps"] if step["exit"] == 0}
+        passed_steps = {step["name"] for step in result.get("steps", []) if step["exit"] == 0}
         if not DEBUG_PROOF_STEPS.issubset(passed_steps):
             continue
         if not all((path.parent / f"{name}.log").is_file() for name in DEBUG_PROOF_STEPS):
