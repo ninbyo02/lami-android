@@ -67,6 +67,7 @@ internal data class LiteRtLmMediaRoute(
         initialTurns: List<LocalConversationTurn>,
         imageFiles: List<File>,
         audioFile: File?,
+        claimRetry: ((Exception) -> Boolean)? = null,
         onPartial: (String) -> Unit,
     ): LiteRtMediaReply = withContext(Dispatchers.IO) {
         val usesImages = imageFiles.isNotEmpty() || initialTurns.any { it.imageFilePaths.isNotEmpty() }
@@ -80,6 +81,10 @@ internal data class LiteRtLmMediaRoute(
         var failure: Exception? = null
 
         for (backend in textBackends) {
+            val previousFailure = failure
+            if (previousFailure != null && claimRetry != null &&
+                !withContext(Dispatchers.Main.immediate) { claimRetry(previousFailure) }
+            ) throw previousFailure
             val answer = StringBuilder()
             try {
                 val cacheDir = context.cacheDir.resolve("litertlm_media").apply { mkdirs() }

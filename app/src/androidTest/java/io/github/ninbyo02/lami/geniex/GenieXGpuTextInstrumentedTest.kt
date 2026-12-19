@@ -191,7 +191,7 @@ class GenieXGpuTextInstrumentedTest {
                 killInferenceProcess(serviceProcess)
                 check(interrupted.await() is IOException && partialAttempts == 1)
 
-                val next = client.generateLiveReplyTraced(route, echo("R822"), {}, {})
+                val next = client.generateLiveReplyTraced(route, echo("R822"), {}, onToken = {})
                 check(next.compute == ComputeTarget.NPU && "R822" in next.text)
             }
         }
