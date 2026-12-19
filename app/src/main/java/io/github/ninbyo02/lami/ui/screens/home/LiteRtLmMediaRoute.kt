@@ -6,6 +6,7 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.local.LocalLiteRtContexts
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
@@ -101,23 +102,28 @@ internal data class LiteRtLmMediaRoute(
                     } else {
                         engine.initialize()
                     }
-                    engine.createConversation(conversationConfig).use { conversation ->
-                        try {
-                            conversation.sendMessageAsync(contents, LocalConversationPolicy.generationExtraContext)
-                                .collect { message ->
-                                    currentCoroutineContext().ensureActive()
-                                    val chunk = message.contents.contents.filterIsInstance<Content.Text>()
-                                        .joinToString(separator = "") { it.text }
-                                    if (chunk.isNotEmpty()) {
-                                        answer.append(chunk)
-                                        withContext(Dispatchers.Main.immediate) { onPartial(chunk) }
+                    LocalLiteRtContexts.track(engine)
+                    try {
+                        engine.createConversation(conversationConfig).use { conversation ->
+                            try {
+                                conversation.sendMessageAsync(contents, LocalConversationPolicy.generationExtraContext)
+                                    .collect { message ->
+                                        currentCoroutineContext().ensureActive()
+                                        val chunk = message.contents.contents.filterIsInstance<Content.Text>()
+                                            .joinToString(separator = "") { it.text }
+                                        if (chunk.isNotEmpty()) {
+                                            answer.append(chunk)
+                                            withContext(Dispatchers.Main.immediate) { onPartial(chunk) }
+                                        }
                                     }
-                                }
-                        } catch (cancelled: CancellationException) {
-                            runCatching { conversation.cancelProcess() }
-                            throw cancelled
+                            } catch (cancelled: CancellationException) {
+                                runCatching { conversation.cancelProcess() }
+                                throw cancelled
+                            }
+                            if (answer.isNotBlank()) conversation.completedDecodeMetrics() else null
                         }
-                        if (answer.isNotBlank()) conversation.completedDecodeMetrics() else null
+                    } finally {
+                        LocalLiteRtContexts.untrack(engine)
                     }
                 }
                 val reply = answer.toString().trim()

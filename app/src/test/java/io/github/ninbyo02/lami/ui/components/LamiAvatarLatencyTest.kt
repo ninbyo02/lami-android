@@ -115,16 +115,45 @@ class LamiAvatarLatencyTest {
     fun unconfiguredServerHasNoLatency() = runBlocking {
         assertNull(measureConnectionLatency(" ", RemoteProvider.STRATA))
     }
+
+    @Test
+    fun yasakaniHealthReportsFullVramCountersAndTheLoadedContext() = runBlocking {
+        val body = """{
+            "component":"yasakani-gpu-adapter",
+            "gpu_memory":{"total_bytes":34208743424,"used_bytes":28521267200},
+            "context":{"limit_tokens":786432,"active_tokens":524288,"automatic":true}
+        }""".trimIndent()
+        LatencyServer(body = body).use { server ->
+            val baseUrl = "${server.origin}/gateway/v1"
+            val settings = StrataConnectionSettings(baseUrl, "yasakani-fixture-key", exactApiPath = true)
+            val status = readYasakaniGpuStatus(baseUrl, settings)
+            assertEquals(YasakaniGpuStatus(28521267200L, 34208743424L, 786432, 524288, true), status)
+            val request = server.nextRequest()
+            assertEquals("GET /gateway/v1/health HTTP/1.1", request.line)
+            assertEquals("Bearer yasakani-fixture-key", request.headers["authorization"])
+            assertEquals(1, server.requests.get())
+        }
+    }
+
+    @Test
+    fun yasakaniConnectionWithoutVramTelemetryDoesNotDisplayZeroUsage() = runBlocking {
+        LatencyServer(body = """{"component":"yasakani-gpu-adapter","loaded":false}""").use { server ->
+            val settings = StrataConnectionSettings(server.origin, "yasakani-fixture-key")
+            assertNull(readYasakaniGpuStatus(server.origin, settings))
+            assertEquals("GET /v1/health HTTP/1.1", server.nextRequest().line)
+        }
+    }
 }
 
 private data class LatencyRequest(val line: String, val headers: Map<String, String>)
 
-private class LatencyServer(status: Int = 200, headers: String = "") : AutoCloseable {
+private class LatencyServer(status: Int = 200, headers: String = "", body: String = "{\"data\":[]}") : AutoCloseable {
     private val listener = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     val origin = "http://127.0.0.1:${listener.localPort}"
     val requests = AtomicInteger()
     private val captured = LinkedBlockingQueue<LatencyRequest>()
     private val failure = AtomicReference<Throwable?>()
+    private val bodyBytes = body.toByteArray(Charsets.UTF_8)
     private val worker = Thread({
         try {
             while (!listener.isClosed) {
@@ -142,7 +171,8 @@ private class LatencyServer(status: Int = 200, headers: String = "") : AutoClose
                     captured.put(LatencyRequest(line, requestHeaders))
                     socket.getOutputStream().apply {
                         write(("HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
-                            "Content-Length: 11\r\nConnection: close\r\n$headers\r\n{\"data\":[]}").toByteArray(Charsets.US_ASCII))
+                            "Content-Length: ${bodyBytes.size}\r\nConnection: close\r\n$headers\r\n").toByteArray(Charsets.US_ASCII))
+                        write(bodyBytes)
                         flush()
                     }
                 }

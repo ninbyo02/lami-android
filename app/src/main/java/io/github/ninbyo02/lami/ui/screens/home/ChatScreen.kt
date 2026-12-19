@@ -6937,6 +6937,7 @@ internal fun Home(
                                 selectedInferenceTarget = selectedInferenceTarget,
                                 onSelectInferenceTarget = ::selectInferenceTarget,
                                 localBaseModelDisplayName = controlLocalModelName,
+                                localModelPath = modelCheckHistorySubject?.modelId,
                                 modelInputCapabilities = selectedModelCapabilities,
                                 videoCheck = localVideoCheckUi ?: remoteVideo.checkUi?.let {
                                     if (canCheckModel) it else it.copy(onCheck = null)
