@@ -25,6 +25,15 @@ TOKENIZER_PATHS = (
     "app/src/**/LitertLmSentencePieceSection*", "gradle/**",
     "build.gradle.kts", "settings.gradle.kts",
 )
+# These files are not inputs to the Android Gradle project or native builds.
+# All host checks still run when the CI implementation itself changes.
+DEBUG_REUSE_FILES = frozenset((
+    "AGENTS.md", "docs/update_sh_local_workflow.md",
+    "scripts/local_ci.py", "scripts/tests/test_local_ci.py",
+))
+DEBUG_PROOF_STEPS = frozenset((
+    "debug-checks", "rust-jni", "debug-package", "debug-manifest", "room-schema-history",
+))
 SIWC_PATHS = (
     "tools/codex_bridge/siwc_*.py", "tools/codex_bridge/test_siwc*.py",
     "tools/codex_bridge/server.py", "tools/codex_bridge/sources.py",
@@ -164,6 +173,35 @@ def matches(paths, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 
 
+def find_debug_receipt(root, state, sha, sdk):
+    """Reuse a recent actual Debug pass only for identical Android inputs."""
+    reports = sorted(state.glob("*-*/result.json"),
+                     key=lambda path: path.stat().st_mtime, reverse=True)
+    for path in reports:
+        age = time.time() - path.stat().st_mtime
+        if not 0 <= age <= 24 * 60 * 60:
+            continue
+        result = json.loads(path.read_text())
+        checked = result.get("sha", "")
+        if not result.get("passed") or not result.get("pr") or not re.fullmatch(r"[0-9a-f]{40}", checked):
+            continue
+        if result.get("sdk", str(sdk)) != str(sdk):
+            continue
+        passed_steps = {step["name"] for step in result["steps"] if step["exit"] == 0}
+        if not DEBUG_PROOF_STEPS.issubset(passed_steps):
+            continue
+        if not all((path.parent / f"{name}.log").is_file() for name in DEBUG_PROOF_STEPS):
+            continue
+        try:
+            changed = set(git(root, "diff", "--no-renames", "--name-only", checked, sha).splitlines())
+        except subprocess.CalledProcessError:
+            # A former synthetic merge commit may have been garbage collected.
+            continue
+        if changed.issubset(DEBUG_REUSE_FILES):
+            return {"sha": checked, "report": str(path), "changed_ci_files": sorted(changed)}
+    return None
+
+
 def sdk_path(root):
     candidates = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
                   if os.environ.get(key)]
@@ -192,6 +230,7 @@ class Runner:
         self.sdk = sdk
         self.mode = mode
         self.pr = pr
+        self.reused_debug = None
         self.steps = []
         self.started = time.monotonic()
         self.deadline = self.started + 60 * args.timeout_minutes
@@ -384,15 +423,20 @@ class Runner:
         self.host_checks()
         if matches(paths, SIWC_PATHS):
             self.siwc()
-        # Packaging very large APKs after the compiler and lint in one Gradle
-        # build exhausted a 6 GiB heap. Separate invocations reuse the daemon
-        # and incremental outputs while allowing it to release build state.
-        self.step("debug-checks", *self.gradle, ":app:testStandardDebugUnitTest",
-                  ":app:lintStandardDebug")
-        self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
-        self.step("debug-package", *self.gradle, ":app:assembleStandardDebug",
-                  ":geniex-engine:assembleDebug")
-        self.artifacts()
+        if self.reused_debug:
+            print(f"REUSE Debug verification of {self.reused_debug['sha']} "
+                  f"({self.reused_debug['report']})", flush=True)
+            self.step("debug-reused-inputs", "git", "diff", "--no-renames",
+                      "--name-only", self.reused_debug["sha"], "HEAD")
+        else:
+            # Separate invocations reuse the compiler daemon while allowing
+            # Gradle to release build state before large APK packaging.
+            self.step("debug-checks", *self.gradle, ":app:testStandardDebugUnitTest",
+                      ":app:lintStandardDebug")
+            self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
+            self.step("debug-package", *self.gradle, ":app:assembleStandardDebug",
+                      ":geniex-engine:assembleDebug")
+            self.artifacts()
         if self.mode == "promote":
             self.step("release-checks", *self.gradle, ":app:testStandardReleaseUnitTest",
                       ":app:lintStandardRelease")
@@ -419,6 +463,7 @@ def parse_args():
     parser.add_argument("--min-free-gib", type=int, default=25)
     parser.add_argument("--timeout-minutes", type=int, help="Total time budget, at most 225 minutes")
     parser.add_argument("--offline", action="store_true", help="Use cached Gradle dependencies")
+    parser.add_argument("--fresh-debug", action="store_true", help="Run Debug verification even when inputs match a recent pass")
     args = parser.parse_args()
     if (args.mode == "pr") != (args.number is not None) or (args.number is not None and args.number <= 0):
         parser.error("pr requires a positive PR number; other modes take no number")
@@ -470,8 +515,11 @@ def run_ci(args, root, common, state):
     sdk = sdk_path(root)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{sha[:12]}-{mode}-", dir=state))
     runner = Runner(workspace, state, run_dir, args, sdk, mode, pr)
+    if mode != "quick" and not args.fresh_debug:
+        runner.reused_debug = find_debug_receipt(workspace, state, sha, sdk)
     result = {"sha": sha, "tree_sha": git(workspace, "rev-parse", "HEAD^{tree}"),
-              "base_sha": base, "mode": mode,
+              "base_sha": base, "mode": mode, "sdk": str(sdk),
+              "reused_debug_from": runner.reused_debug,
               "pr": asdict(pr) if pr else None, "passed": False}
     try:
         if pr:
@@ -482,7 +530,9 @@ def run_ci(args, root, common, state):
             # A new push, base change or PR retarget must require a new run.
             if read_pr(root, repo, pr.number) != pr:
                 raise ValueError("PR changed while local CI was running; rerun on the new merge commit")
-            post_status(root, repo, pr, "success", f"Local {mode} passed ({time.monotonic() - runner.started:.0f}s)")
+            reused = f"; Debug reused {runner.reused_debug['sha'][:12]}" if runner.reused_debug else ""
+            post_status(root, repo, pr, "success",
+                        f"Local {mode} passed ({time.monotonic() - runner.started:.0f}s){reused}")
         result["passed"] = True
     except BaseException:
         if pr:

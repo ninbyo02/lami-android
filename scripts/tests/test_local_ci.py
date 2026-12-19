@@ -1,5 +1,6 @@
 """Regression checks for local PR identity and branch policy."""
 import copy
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -91,6 +92,7 @@ class LocalCiTest(unittest.TestCase):
         runner = Mock(spec=local_ci.Runner)
         runner.mode = "integration"
         runner.pr = None
+        runner.reused_debug = None
         runner.gradle = ["./gradlew"]
         runner.root = Path(".")
         with patch("local_ci.require_clean"):
@@ -103,6 +105,26 @@ class LocalCiTest(unittest.TestCase):
         self.assertTrue(local_ci.matches(["app/build.gradle.kts"], local_ci.TOKENIZER_PATHS))
         self.assertTrue(local_ci.matches(["native/tokenizer_only/src/main.cpp"], local_ci.TOKENIZER_PATHS))
         self.assertFalse(local_ci.matches(["README_ja.md"], local_ci.TOKENIZER_PATHS))
+
+    def test_reuse_requires_completed_debug_proof_and_equivalent_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "verified-integration-run"
+            run.mkdir()
+            report = run / "result.json"
+            data = {"sha": "a" * 40, "passed": True, "pr": {"number": 1},
+                    "steps": [{"name": name, "exit": 0} for name in local_ci.DEBUG_PROOF_STEPS]}
+            for name in local_ci.DEBUG_PROOF_STEPS:
+                (run / f"{name}.log").write_text("passed")
+            report.write_text(json.dumps(data))
+            with patch("local_ci.git", return_value="AGENTS.md\nscripts/local_ci.py"):
+                self.assertEqual(local_ci.find_debug_receipt(root, root, "b" * 40, root)["sha"], "a" * 40)
+            with patch("local_ci.git", return_value="app/build.gradle.kts"):
+                self.assertIsNone(local_ci.find_debug_receipt(root, root, "b" * 40, root))
+            data["steps"].pop()
+            report.write_text(json.dumps(data))
+            with patch("local_ci.git", return_value=""):
+                self.assertIsNone(local_ci.find_debug_receipt(root, root, "b" * 40, root))
 
     def test_dirty_checkout_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

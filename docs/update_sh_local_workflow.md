@@ -71,3 +71,5 @@ GitHubの必須ステータスはfutureの `Local CI / integration` とmainの `
 GitHub-hostedのAndroid、Tokenizer、SIWC、Refactor Loopは例外時の手動実行用として残す。通常運用では無効化し、古いブランチからの重複実行も防ぐ。公開リポジトリなので開発PCに外部PRを自動実行するセルフホストランナーを登録しない。
 
 Kotlin 2.3.0のローカルCIは、差分コンパイルを使えるKotlinデーモンで起動する。コミットSHAとPR番号はAPKのBuildConfigに保持し、コンパイル時定数としてアプリ全体に埋め込まない。
+
+Debugの重複実行を避けるため、直近24時間の実際の合格記録にDebugテスト・Lint、JNI検証、APK、マニフェスト、Room検証の成功ログが揃い、Gitの差分が空またはCI制御スクリプトとそのテスト・手順書・AGENTS.mdだけに限られる場合は、Debugの合格記録を再利用する。その他の変更ではDebugを再実行する。ホスト検証とmain向けRelease・必要なTokenizer検証は省略しない。再利用元のSHAと結果への参照を新しいCI結果に記録する。全Debug検証を改めて行いたい場合は `--fresh-debug` を指定する。

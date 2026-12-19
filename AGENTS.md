@@ -12,7 +12,8 @@
 
 - 通常の開発中は `python3 scripts/local_ci.py quick`。関連テストを指定する場合は `--tests '*TestClass*'` を使う。
 - `future` 向けPRは `python3 scripts/local_ci.py pr <番号>` でStandard Debugのテスト、Lint、APK、ホスト検証を実行する。
-- `main` 向けPRは同じコマンドでStandard Debug・Releaseの全テスト、Lint、APK・AAB、パッケージ検証を実行する。Tokenizerの入力・ビルド構成への変更は再現性・JNI・APK検証も実行する。
+- `main` 向けPRは同じコマンドでStandard Debug・Releaseの全テスト、Lint、APK・AAB、パッケージ検証を合格条件にする。Tokenizerの入力・ビルド構成への変更は再現性・JNI・APK検証も実行する。
+- Debug検証は24時間以内の実際の合格記録があり、ソースツリーが一致するかCI制御・手順書だけの差分である場合に再利用できる。Releaseは昇格時の対象コミットで実行する。
 - PRの合格ステータスはローカルCIがGitHubのテストマージコミットと、ソースツリーの一致を確認したheadコミットに送信する。実際に合格した検証だけを記録し、手動で成功ステータスを設定しない。
 - 1つの専用CI worktree、共有Gradleキャッシュ、デーモンを再利用する。通常はcleanや全タスクの強制再実行を行わない。ローカルCIの同時実行数、時間、空き容量の制限を守る。
 - GitHub-hostedの重いCIは明示的な例外時のみ利用する。APK、AAB、モデル、QAIRT等のローカル資産を通常CIでGitHub Actionsにアップロードしない。
