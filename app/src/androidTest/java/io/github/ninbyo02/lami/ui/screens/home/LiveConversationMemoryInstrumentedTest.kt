@@ -168,7 +168,13 @@ class LiveConversationMemoryInstrumentedTest {
             }
             compose.waitForIdle()
         }
-        fun query(index: Int): Query { compose.waitUntil(8_000) { queries.size > index }; return queries[index] }
+        fun approveQuery(index: Int): Query {
+            compose.waitUntil(8_000) { search.web.pending?.stage == WebSearchStage.AWAITING_APPROVAL }
+            compose.runOnIdle { assertEquals(index, queries.size) }
+            compose.onNodeWithTag("web-search-approve").assertIsDisplayed().performClick()
+            compose.waitUntil(8_000) { queries.size > index }
+            return compose.runOnIdle { queries[index] }
+        }
         fun say(text: String): LiveMemoryRequest {
             val count = compose.runOnIdle { delivered.size }
             val capture = recognition.next()
@@ -183,12 +189,12 @@ class LiveConversationMemoryInstrumentedTest {
         val f = Fixture(); f.show()
         try {
             compose.runOnIdle { f.start("予算1万円以下で日本製の照明の候補を探して", f.original) }
-            val first = f.query(0)
+            val first = f.approveQuery(0)
             compose.runOnIdle { first.finish("最初の候補") }
             compose.waitUntil(8_000) { f.answer == "最初の候補" && !f.busy }
             val followUp = f.recognition.next()
             compose.runOnIdle { followUp.say("ラミィ、もう少し安い候補を探して") }
-            val second = f.query(1)
+            val second = f.approveQuery(1)
             assertTrue(second.request.query.contains("1万円以下 日本製 価格の安い順"))
             compose.runOnIdle {
                 assertEquals(1, f.descriptions)
@@ -312,11 +318,11 @@ class LiveConversationMemoryInstrumentedTest {
         val f = Fixture(deferImageLookup = true); f.show()
         try {
             compose.runOnIdle { f.start("予算は1万円まで、この写真に似た照明の候補を探して", f.original) }
-            val initial = f.query(0)
+            val initial = f.approveQuery(0)
             compose.onNodeWithTag("live-search-refinement-hint").assertTextContains("検索中も質問や条件の変更ができます。")
             val change = f.recognition.next()
             compose.runOnIdle { change.say("ラミィ、予算は五千円まで") }
-            val latest = f.query(1)
+            val latest = f.approveQuery(1)
             assertTrue(latest.request.query.contains("照明器具 丸型"))
             assertTrue(latest.request.query.contains("五千円以下"))
 

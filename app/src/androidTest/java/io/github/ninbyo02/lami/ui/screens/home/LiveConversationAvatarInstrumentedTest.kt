@@ -37,6 +37,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.sprite.LamiSpriteSheetRepository
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveVoiceMouth
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
@@ -226,10 +229,15 @@ class LiveConversationAvatarInstrumentedTest {
 
     @Test fun livePlaybackUsesTheSavedSpeakingFramesAndRestsBetweenSentences() {
         val savedSpeaking = runBlocking { preferences.spriteAnimationJsonFlow(SpriteState.SPEAKING).first() }
-        val savedSheet = runBlocking { preferences.spriteCurrentSheetOverrideEnabled.first() }
+        val savedSelection = runBlocking { preferences.spriteSheetSelection.first() }
         runBlocking {
             preferences.setCharacterAnimationEnabled(true)
-            if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(false)
+            // Exercise the saved full-sprite animation mode. Mouth-region composition has separate pixel tests.
+            preferences.saveSpriteSheetSelection(savedSelection.copy(
+                config = SpriteSheetConfig.default3x3().copy(mouthMode = SpriteMouthMode.STATE_ANIMATION),
+                overrideEnabled = false,
+            ))
+            LamiSpriteSheetRepository.reload(compose.activity.applicationContext)
             preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, """
                 {"animationKey":"TalkDefault","base":{"frames":[2,3],"intervalMs":120},
                  "insertion":{"enabled":true,"patterns":[{"frames":[4],"weight":1,"intervalMs":120}],
@@ -332,7 +340,8 @@ class LiveConversationAvatarInstrumentedTest {
             compose.mainClock.autoAdvance = true
             runBlocking {
                 preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, savedSpeaking.orEmpty())
-                if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(true)
+                preferences.saveSpriteSheetSelection(savedSelection)
+                LamiSpriteSheetRepository.reload(compose.activity.applicationContext)
             }
         }
     }
