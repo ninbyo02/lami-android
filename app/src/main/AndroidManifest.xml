@@ -34,6 +34,9 @@
         <processes>
             <process />
             <process android:process=":geniex" />
+            <process android:process=":haas">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
             <process android:process=":conversation_ab_gpu" />
             <process android:process=":gpu_benchmark_probe" />
             <process android:process=":generic_benchmark" />
@@ -102,6 +105,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/chat_camera_file_paths" />
         </provider>
+        <service
+            android:name=".asr.platform.haas.HaasRecognitionService"
+            android:exported="false"
+            android:process=":haas" />
         <service
             android:name=".geniex.GenieXService"
             android:exported="false"

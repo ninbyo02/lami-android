@@ -11,13 +11,19 @@ internal data class GgufProjectorCapabilities(
     val audioProjectionDim: Long? = null,
 )
 
+internal const val GENIEX_NPU_COMPATIBILITY_REVISION = 1
+
 /** Read the GGUF directory without allocating tensors or tokenizer arrays. */
 internal object GgufModelPolicy {
     private const val MAGIC = 0x47475546
     private const val STRING = 8L
     private const val ARRAY = 9L
     private const val FILE_TYPE_Q4_0 = 2L
+    private const val FILE_TYPE_Q4_K_M = 15L
     private const val TENSOR_TYPE_Q4_0 = 2L
+    private const val TENSOR_TYPE_Q4_K = 12L
+    private const val TENSOR_TYPE_Q6_K = 14L
+    private val gemma3KQuantTypes = setOf(0L, 1L, 30L, TENSOR_TYPE_Q4_K, TENSOR_TYPE_Q6_K)
 
     fun checkPrefix(stream: DataInputStream) {
         require(stream.readInt() == MAGIC) { "GGUFファイルを選択してください" }
@@ -29,7 +35,7 @@ internal object GgufModelPolicy {
     fun requireUsableModel(model: File, target: ComputeTarget): Boolean {
         val canRequestNpu = inspectNpuCompatibility(model)
         require(target != ComputeTarget.NPU || canRequestNpu) {
-            "NPU指定にはQ4_0のGGUFが必要です"
+            "NPU指定にはQ4_0、またはGemma 3のQ4_K_MのGGUFが必要です"
         }
         return canRequestNpu
     }
@@ -128,7 +134,14 @@ internal object GgufModelPolicy {
         val tensorTypes = cursor.inspectTensorTypes(header)
         val q4Count = tensorTypes[TENSOR_TYPE_Q4_0] ?: 0L
         val otherCount = tensorTypes.filterKeys { it != TENSOR_TYPE_Q4_0 }.values.maxOrNull() ?: 0L
-        q4Count > 0 && (header.fileType == FILE_TYPE_Q4_0 || (header.fileType == null && q4Count > otherCount))
+        val q4Compatible = q4Count > 0 &&
+            (header.fileType == FILE_TYPE_Q4_0 || (header.fileType == null && q4Count > otherCount))
+        // The pinned Hexagon runtime has Q4_K/Q6_K kernels. The Gemma 3
+        // Q4_K_M mix was verified with the text-model weights on SM8750.
+        val gemma3KCompatible = header.architecture == "gemma3" &&
+            header.fileType == FILE_TYPE_Q4_K_M && (tensorTypes[TENSOR_TYPE_Q4_K] ?: 0L) > 0 &&
+            tensorTypes.keys.all { it in gemma3KQuantTypes }
+        q4Compatible || gemma3KCompatible
     }
 
     private fun Cursor.inspectTensorTypes(header: Header): Map<Long, Long> {

@@ -52,6 +52,8 @@ import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
 import io.github.ninbyo02.lami.ui.screens.settings.LiveReplyPreparationPreference
 import io.github.ninbyo02.lami.ui.screens.settings.LiveTurnComparisonPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.LiveHaasAsrPreference
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveConversationLatency
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
@@ -105,6 +107,7 @@ internal data class ChatLiveConversationConfig(
     val calendarRead: LiveCalendarReadControls? = null,
     val captureSuspended: Boolean = false,
     val sesameClarificationPending: Boolean = false,
+    val onLinkTestQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val sesameResultContent: (@Composable () -> Unit)? = null,
 )
@@ -162,13 +165,19 @@ internal fun ChatLiveConversationControls(
     val latestRequireAddress by rememberUpdatedState(requireAddress)
     val scope = rememberCoroutineScope()
     val recognitionOverride = recognition ?: LocalLiveSpeechRecognition.current
+    val haasEnabled by remember(context) { LiveHaasAsrPreference(context) }.enabled.collectAsState(initial = false)
+    val useHaas = haasEnabled && resumed && config.enabled && recognitionOverride == null
+    val haasRecognition = remember(context, useHaas) {
+        if (useHaas && LamiHaasAsr.installed(context)) HaasLiveSpeechRecognition(context.applicationContext) else null
+    }
+    DisposableEffect(haasRecognition) { onDispose { haasRecognition?.close() } }
     val runSmartTurn = (turnComparisonEnabled || smartTurnWaiting || smartTurnEarlyEnd) &&
-        resumed && config.enabled && recognitionOverride == null
+        resumed && config.enabled && recognitionOverride == null && haasRecognition == null
     val comparison = remember(context, scope, runSmartTurn) {
         if (runSmartTurn) LiveTurnComparison(context.assets, scope) else null
     }
     DisposableEffect(comparison) { onDispose { comparison?.close() } }
-    val recognizer = recognitionOverride ?: remember(context, comparison, smartTurnWaiting, smartTurnEarlyEnd, requireAddress) {
+    val recognizer = recognitionOverride ?: remember(context, comparison, smartTurnWaiting, smartTurnEarlyEnd, requireAddress, haasRecognition) {
         ChatLiveSpeechRecognition { callbacks ->
             ChatLiveSpeechRecognizer.recognizeWithComparison(context, callbacks.onListening, callbacks.onSpeechStart,
                 callbacks.onSpeechEnd, callbacks.onPartialTranscript, callbacks.audioFeedback,
@@ -176,6 +185,7 @@ internal fun ChatLiveConversationControls(
                 vocabulary = if (requireAddress) listOf("ラミィ") else emptyList(),
                 useSmartTurnWaiting = smartTurnWaiting,
                 preferAddressedSpeech = requireAddress,
+                localRecognition = haasRecognition,
                 mayEndEarly = {
                     val current = latestConfig
                     smartTurnEarlyEnd && current.enabled && current.camera?.enabled != true &&
@@ -394,9 +404,11 @@ internal fun ChatLiveConversationControls(
                                 continued = captured.continued,
                                 suspended = configAtDelivery.captureSuspended,
                             ) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            configAtDelivery.onSesameQuestion?.invoke(
+                            (configAtDelivery.onLinkTestQuestion?.invoke(
                                 result.text, LiveSpeechRequest(captured.timing, decision.address),
-                            ) == true
+                            ) == true || configAtDelivery.onSesameQuestion?.invoke(
+                                result.text, LiveSpeechRequest(captured.timing, decision.address),
+                            ) == true)
                         ) {
                             replyPreparation?.close()
                             followUp?.close()

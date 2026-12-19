@@ -13,6 +13,12 @@ class BundledAgentSkillsTest {
         assertTrue(loader.readReference("device-motion", "references/android.md").contains("TYPE_ACCELEROMETER"))
         assertEquals(listOf("device-motion"), loader.activeCatalog(setOf("device-motion")).map { it.name })
     }
+    @Test fun linkTestPaymentSkillAndNativeContractAreBundled() {
+        val loader = BundledAgentSkills { path -> java.io.File("../$path").readText() }
+        assertEquals("link-test-payment", loader.load("link-test-payment").name)
+        assertTrue(loader.readReference("link-test-payment", "references/android.md").contains("--test"))
+        assertEquals(listOf("link-test-payment"), loader.activeCatalog(setOf("link-test-payment")).map { it.name })
+    }
     private val document = "---\nname: web-search\ndescription: Explicit public search.\n---\nUse web_search."
 
     @Test fun calendarSkillAndAndroidContractAreBundledAlongsideSearch() {

@@ -12,6 +12,8 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.local.LocalLiteRtContexts
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -217,7 +219,8 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     )
                     engine = activeEngine
                     enableLiteRtLmBenchmarkMetrics()
-                    activeEngine.initialize()
+                    LocalModelImport.initializeNpuModel(context, modelPath, activeEngine::initialize)
+                    LocalLiteRtContexts.track(activeEngine)
                     engineModelPath = modelPath
                     engineVisionEnabled = visionEnabled
                     engineAudioEnabled = audioEnabled
@@ -448,6 +451,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 )
                 enableLiteRtLmBenchmarkMetrics()
                 candidate.initialize()
+                LocalLiteRtContexts.track(candidate)
                 trace(
                     "$ROUTE_ID engine_created_ms=${SystemClock.elapsedRealtime() - startedAt} " +
                         "attempt=$attemptNumber retried=${attemptNumber > 1}",
@@ -607,6 +611,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     ) {
         closeConversationLocked(reason, trace)
         val activeEngine = engine
+        LocalLiteRtContexts.untrack(activeEngine)
         engine = null
         engineModelPath = null
         engineVisionEnabled = false

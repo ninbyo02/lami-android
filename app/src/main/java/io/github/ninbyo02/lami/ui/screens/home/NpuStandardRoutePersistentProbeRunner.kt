@@ -3,10 +3,14 @@ package io.github.ninbyo02.lami.ui.screens.home
 import android.content.Context
 import android.os.SystemClock
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
 import io.github.ninbyo02.lami.npu.NpuStandardRouteNativeContract
 import io.github.ninbyo02.lami.npu.NpuStandardRouteNativeDisplay
 import io.github.ninbyo02.lami.npu.NpuStandardRouteNativeRequest
 import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
+import java.io.File
+import kotlinx.coroutines.runBlocking
 
 internal fun npuStandardRouteNativeLoadOrder(
     debugBuild: Boolean = BuildConfig.DEBUG,
@@ -37,11 +41,9 @@ internal object NpuStandardRoutePersistentProbeRunner {
                 nativeErrorMessage = modelResolution.reasonCode,
             )
         }
-        request.selectedModelFile?.let { selectedModelPath ->
-            Qairt244ModelPathResolver.cleanupOrphanedCompatibleCopies(
-                localModelsDir = appContext.filesDir.resolve("local_models"),
-                selectedModelPath = selectedModelPath,
-            )
+        if (!LiteRtLmModelCapabilities.hasCompleteContainer(File(modelPath))) {
+            val reason = Qairt244ModelPathResolver.REASON_MODEL_FILE_INVALID
+            return failureDisplay(request, reason = reason, nativeErrorMessage = reason)
         }
         val templateVerification = ModelOwnedChatTemplate.verify(modelPath)
         if (!templateVerification.supported) {
@@ -58,6 +60,7 @@ internal object NpuStandardRoutePersistentProbeRunner {
             userPrompt = request.userPrompt,
             promptTailVariant = request.promptTailVariant,
         )
+        val modelBeforeLoad = Qairt244ModelPathResolver.snapshotBeforeLoad(modelPath)
         val startedAt = SystemClock.elapsedRealtime()
         val nativeResult = Qairt244ShortMultitokenSmoke.runPersistentProbe(
             context = appContext,
@@ -73,6 +76,9 @@ internal object NpuStandardRoutePersistentProbeRunner {
                 appContext.applicationInfo.nativeLibraryDir,
                 appContext.cacheDir.absolutePath,
                 request.maxOutputTokens.toString(),
+                modelBeforeLoad?.size?.toString().orEmpty(),
+                modelBeforeLoad?.lastModified?.toString().orEmpty(),
+                modelBeforeLoad?.fileKey?.toString().orEmpty(),
             ).joinToString(separator = "|"),
             nativeProbeMode = NATIVE_PROBE_MODE_STANDARD_ROUTE_REUSE_ONCE,
             promptValidationMode = NpuDiagnosticPromptValidator.UTF8_HIDDEN_TEMPLATE_EXPERIMENT_MODE,
@@ -109,6 +115,9 @@ internal object NpuStandardRoutePersistentProbeRunner {
                 ?: "standard_route_reuse_once_failure"
         }
         val finishedAt = SystemClock.elapsedRealtime()
+        if (success && modelBeforeLoad != null && !request.selectedModelFile.isNullOrBlank()) {
+            runBlocking { LocalModelImport.cleanupAfterNpuModelLoad(appContext, modelBeforeLoad) }
+        }
         return NpuStandardRouteNativeDisplay(
             text = buildString {
                 appendLine("NPU STANDARD ROUTE S1 PERSISTENT")

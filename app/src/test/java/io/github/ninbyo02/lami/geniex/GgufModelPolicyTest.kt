@@ -85,7 +85,27 @@ class GgufModelPolicyTest {
         assertThrows(IllegalArgumentException::class.java) { GgufModelPolicy.inspectProjector(projector) }
     }
 
-    private fun gguf(name: String, vararg metadata: Pair<String, Any>, includeTensor: Boolean = true): File {
+    @Test
+    fun `Gemma 3 Q4_K_M reaches the NPU selection while other K-quant architectures remain gated`() {
+        val gemma = gguf("gemma.gguf", "general.architecture" to "gemma3", "general.file_type" to 15, tensorType = 12)
+        val other = gguf("other.gguf", "general.architecture" to "llama", "general.file_type" to 15, tensorType = 12)
+        assertEquals(true, GgufModelPolicy.requireUsableModel(gemma, ComputeTarget.NPU))
+        assertEquals(false, GgufModelPolicy.requireUsableModel(other, ComputeTarget.CPU))
+        assertThrows(IllegalArgumentException::class.java) { GgufModelPolicy.requireUsableModel(other, ComputeTarget.NPU) }
+    }
+
+    @Test
+    fun `ordinary Q4_0 GGUF remains NPU selectable`() {
+        val model = gguf("q4.gguf", "general.architecture" to "llama", "general.file_type" to 2, tensorType = 2)
+        assertEquals(true, GgufModelPolicy.requireUsableModel(model, ComputeTarget.NPU))
+    }
+
+    private fun gguf(
+        name: String,
+        vararg metadata: Pair<String, Any>,
+        includeTensor: Boolean = true,
+        tensorType: Int = 0,
+    ): File {
         val contents = ByteArrayOutputStream().apply {
             fun int(value: Int) = write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array())
             fun long(value: Long) = write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array())
@@ -119,11 +139,19 @@ class GgufModelPolicyTest {
             }
             string("weight")
             int(1)
-            long(1)
-            int(0)
+            long(when (tensorType) {
+                2 -> 32
+                12 -> 256
+                else -> 1
+            })
+            int(tensorType)
             long(0)
             write(ByteArray((32 - size() % 32) % 32))
-            if (includeTensor) int(0)
+            if (includeTensor) write(ByteArray(when (tensorType) {
+                2 -> 18
+                12 -> 144
+                else -> 4
+            }))
         }.toByteArray()
         return folder.newFile(name).apply { writeBytes(contents) }
     }

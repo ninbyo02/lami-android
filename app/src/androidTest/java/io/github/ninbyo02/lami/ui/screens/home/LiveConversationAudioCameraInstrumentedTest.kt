@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -100,6 +101,7 @@ class LiveConversationAudioCameraInstrumentedTest {
         var busy by mutableStateOf(initiallyBusy)
         var speaking by mutableStateOf(false)
         var answer by mutableStateOf<String?>(null)
+        var error by mutableStateOf<String?>(null)
         var binds = 0; var releases = 0; var interrupts = 0
         fun show() {
             compose.activity.runOnUiThread { compose.activity.setShowWhenLocked(true); compose.activity.setTurnScreenOn(true) }
@@ -107,8 +109,13 @@ class LiveConversationAudioCameraInstrumentedTest {
                 MaterialTheme {
                     ChatLiveCameraDialog(onDismiss = { enabled = false }, onFramesSelected = {}, maxFrames = 1,
                         conversation = ChatLiveConversationConfig(enabled, busy, LiveConversationMicPreference.AUTO,
-                            onQuestion = { frames, text, _ -> requests += text to frames; answer = "音声だけの回答です。"; true },
-                            answer = answer, speaking = speaking, camera = camera, cameraAvailable = cameraAvailable, backchannelVoice = noticeVoice,
+                            onQuestion = { frames, text, _ ->
+                                requests += text to frames
+                                error = null
+                                answer = "音声だけの回答です。"
+                                true
+                            },
+                            answer = answer, turnError = error, speaking = speaking, camera = camera, cameraAvailable = cameraAvailable, backchannelVoice = noticeVoice,
                             onCameraChanged = { transitions += it }, onInterrupt = { interrupts++; busy = false; true }),
                         recognition = recognition,
                         previewContent = {
@@ -137,6 +144,21 @@ class LiveConversationAudioCameraInstrumentedTest {
             File(compose.activity.filesDir, "live-audio-only.png").outputStream().use {
                 compose.onNodeWithTag("chat-live-conversation-panel").captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
             }
+        } finally { f.close() }
+    }
+
+    @Test fun aFailedAnswerKeepsListeningWithoutSendingStandaloneUn() {
+        val f = Fixture(cameraAvailable = false)
+        f.error = LIVE_ANSWER_FAILED
+        f.show()
+        try {
+            compose.onNodeWithText(LIVE_ANSWER_FAILED).assertIsDisplayed()
+            f.say("うん。")
+            f.say("次のニュースを教えて")
+            compose.waitUntil(5_000) { f.requests.isNotEmpty() }
+            compose.runOnIdle { assertEquals(listOf("次のニュースを教えて"), f.requests.map { it.first }) }
+            compose.onNodeWithText(LIVE_ANSWER_FAILED).assertDoesNotExist()
+            compose.onNodeWithText("音声だけの回答です。").assertIsDisplayed()
         } finally { f.close() }
     }
 

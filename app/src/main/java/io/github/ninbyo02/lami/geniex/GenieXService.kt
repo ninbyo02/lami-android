@@ -62,7 +62,15 @@ class GenieXService : Service() {
     private var generation: Job? = null
     private var preparation: Preparation? = null
 
+    @Volatile
+    private var loadedModelPath: String? = null
+
     private val binder = object : IGenieXService.Stub() {
+        override fun getLoadedContextTokens(modelPath: String): Int {
+            val canonicalPath = runCatching { File(modelPath).canonicalPath }.getOrNull()
+            return if (canonicalPath != null && loadedModelPath == canonicalPath) GENIEX_CONTEXT_TOKENS else 0
+        }
+
         override fun generate(
             requestId: Long,
             modelPath: String,
@@ -233,6 +241,7 @@ class GenieXService : Service() {
     }
 
     override fun onDestroy() {
+        loadedModelPath = null
         cancelPreparation()
         scope.cancel()
         CoroutineScope(Dispatchers.IO).launch { releaseIdleResident() }
@@ -269,6 +278,7 @@ class GenieXService : Service() {
     private fun closeResident() {
         val resident = residentSession ?: return
         residentSession = null
+        loadedModelPath = null
         resident.session.close()
         logGenieXTiming(resident.requestId, "geniex_session_released")
     }
@@ -277,6 +287,7 @@ class GenieXService : Service() {
     private fun retainResident(key: ResidentKey, session: Closeable, requestId: Long, needsReset: Boolean) {
         val resident = ResidentSession(serviceToken, key, session, requestId, needsReset)
         residentSession = resident
+        loadedModelPath = key.model.file.path
         scope.launch {
             val idleTimeout = if (key.projector == null && key.target == ComputeTarget.NPU) TEXT_RESIDENT_IDLE_TIMEOUT_MS
                 else RESIDENT_IDLE_TIMEOUT_MS
@@ -473,6 +484,7 @@ class GenieXService : Service() {
                                 throw failure
                             }
                             wrapper = null
+                            loadedModelPath = null
                             retained.session.close()
                             logGenieXTiming(requestId, "geniex_session_reset_failed")
                         }
@@ -489,6 +501,7 @@ class GenieXService : Service() {
                     }
                     logGenieXTiming(requestId, "geniex_session_open_end")
                 }
+                loadedModelPath = model.path
             }
             currentCoroutineContext().ensureActive()
             val output = StringBuilder()
@@ -596,7 +609,10 @@ class GenieXService : Service() {
             ) throw GpuTextBackendFailure(failure)
             throw failure
         } finally {
-            wrapper?.close()
+            wrapper?.let {
+                loadedModelPath = null
+                it.close()
+            }
         }
     }
 

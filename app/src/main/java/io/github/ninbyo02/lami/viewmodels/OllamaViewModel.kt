@@ -31,6 +31,8 @@ import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerAttempt
+import io.github.ninbyo02.lami.ui.screens.home.generateLiveAnswer
 import io.github.ninbyo02.lami.ui.screens.home.NpuImageInputPolicy
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
@@ -613,6 +615,7 @@ class OllamaViewModel(
         isLiveConversation: Boolean = false,
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
+        onLiveAnswerRetry: (() -> Unit)? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -745,13 +748,12 @@ class OllamaViewModel(
             onInferenceStarting?.invoke()
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
-            val generationStartedAtMs = SystemClock.elapsedRealtime()
-            val progress = LiveInferenceProgress(generationStartedAtMs)
-            val requestProgress = RemoteInferenceProgress(chatId, progress)
+            var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
+            var requestProgress = RemoteInferenceProgress(chatId, progress)
             _remoteInferenceProgress.value = requestProgress
             val contextWindowFetchState = resolveContextWindowFetchState(modelKey)
             prefetchEffectiveContextWindow(modelKey, profile.connection)
-            val streamingResult = withContext(Dispatchers.IO) {
+            suspend fun collectAnswer(attempt: LiveAnswerAttempt?): StreamingResult =
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
                         val videoTranscript = transcribeLemonadeVideoAudio(
@@ -782,6 +784,7 @@ class OllamaViewModel(
                         codexSettings = codexSettings.takeIf { useCodex },
                         connectionSettings = profile.connection,
                         unloadMode = profile.unloadMode,
+                        liveAttempt = attempt,
                     )
                 } else {
                     val request = OllamaRequest(
@@ -791,8 +794,26 @@ class OllamaViewModel(
                         options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
                         keepAlive = if (activeRemoteProvider == RemoteProvider.OLLAMA) profile.unloadMode.ollamaKeepAlive() else null,
                     )
-                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress)
+                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress, attempt)
                 }
+            val streamingResult = withContext(Dispatchers.IO) {
+                if (isLiveConversation && !useCodex) generateLiveAnswer(
+                    isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
+                    onRetry = { failure ->
+                        Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
+                        progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
+                        requestProgress = RemoteInferenceProgress(chatId, progress)
+                        _remoteInferenceProgress.value = requestProgress
+                        onLiveAnswerRetry?.invoke()
+                    },
+                    cancelGeneration = {
+                        if (isRemoteRequestGenerationActive(requestGeneration)) {
+                            activeRemoteCall?.cancel()
+                            activeOpenAiCompatibleCall?.cancel()
+                        }
+                    },
+                    generate = ::collectAnswer,
+                ) else collectAnswer(null)
             }
             ensureRemoteRequestGenerationActive(requestGeneration)
             val finalText = replyContext?.finalReply(streamingResult.text) ?: streamingResult.text
@@ -924,6 +945,7 @@ class OllamaViewModel(
         request: OllamaRequest,
         requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
+        liveAttempt: LiveAnswerAttempt?,
     ): StreamingResult {
         val progress = requestProgress.progress
         val call = api.generateTextStream(request)
@@ -996,7 +1018,7 @@ class OllamaViewModel(
                                 currentText.lastOrNull() in priorityFlushChars
                         if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
                             ensureRemoteRequestGenerationActive(requestGeneration)
-                            publishStreamingText(requestProgress, currentText)
+                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             lastUiUpdateAtMs = nowMs
                             latestFlushedText = currentText
@@ -1010,7 +1032,7 @@ class OllamaViewModel(
                             MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
                         }
                         if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                            publishStreamingText(requestProgress, currentText)
+                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             latestFlushedText = currentText
                         }
@@ -1032,7 +1054,7 @@ class OllamaViewModel(
             }
             if (latestFlushedText != finalizedTextForPersist) {
                 ensureRemoteRequestGenerationActive(requestGeneration)
-                publishStreamingText(requestProgress, finalizedTextForPersist)
+                publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
                 assistantUpdateCount += 1
             }
             return StreamingResult(
@@ -1068,6 +1090,7 @@ class OllamaViewModel(
         codexSettings: CodexExecutionSettings? = null,
         connectionSettings: StrataConnectionSettings,
         unloadMode: LemonadeAutoUnloadMode,
+        liveAttempt: LiveAnswerAttempt? = null,
     ): StreamingResult {
         val progress = requestProgress.progress
         val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, connectionSettings)
@@ -1138,7 +1161,7 @@ class OllamaViewModel(
                                 chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
                             if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
                                 ensureRemoteRequestGenerationActive(requestGeneration)
-                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text)
+                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
                                 assistantUpdateCount += 1
                                 latestFlushedText = currentText
                                 lastUiUpdateAtMs = nowMs
@@ -1172,7 +1195,7 @@ class OllamaViewModel(
         }
         if (latestFlushedText != finalText) {
             ensureRemoteRequestGenerationActive(requestGeneration)
-            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text)
+            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
             assistantUpdateCount += 1
         }
         if (provider == RemoteProvider.LEMONADE && codexSettings == null && unloadMode.delayMs == 0L) {
@@ -1206,7 +1229,13 @@ class OllamaViewModel(
         )
     }
 
-    private fun publishStreamingText(requestProgress: RemoteInferenceProgress, text: String, codexSpeechText: String? = null) {
+    private fun publishStreamingText(
+        requestProgress: RemoteInferenceProgress,
+        text: String,
+        codexSpeechText: String? = null,
+        liveAttempt: LiveAnswerAttempt? = null,
+    ) {
+        if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return
         requestProgress.publishText(text, SystemClock.elapsedRealtime())
         onResponseReceived(text.length)
         _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)

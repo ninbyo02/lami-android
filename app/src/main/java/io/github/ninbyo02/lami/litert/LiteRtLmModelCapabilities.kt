@@ -18,16 +18,21 @@ internal data class LiteRtLmModelCapabilities(
     val imageRequiresAcceleratorDispatch: Boolean,
 ) {
     companion object {
-        fun inspect(file: File): LiteRtLmModelCapabilities? = try {
-            RandomAccessFile(file, "r").use(::readCapabilities)
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
+        fun inspect(file: File): LiteRtLmModelCapabilities? = readModel(file, ::readCapabilities)
+
+        /** Checks the header and declared section bounds before opening the native engine. */
+        fun hasCompleteContainer(file: File): Boolean = readModel(file, ::readContainerSections) != null
     }
+}
+
+private fun <T> readModel(file: File, read: (RandomAccessFile) -> T?): T? = try {
+    RandomAccessFile(file, "r").use(read)
+} catch (_: IOException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: SecurityException) {
+    null
 }
 
 private const val HEADER_PREFIX_SIZE = 32L
@@ -40,31 +45,38 @@ private const val TFLITE_CUSTOM_OPERATOR = 32
 private const val BUILD_STAMP_FIELD_SIZE = 125
 
 // The ordinals below follow LiteRT-LM's litertlm_header_schema.fbs and TFLite schema.fbs.
-private fun readCapabilities(file: RandomAccessFile): LiteRtLmModelCapabilities? {
+private fun readContainerSections(file: RandomAccessFile): List<FlatBuffer.Table>? {
     val magic = ByteArray(8)
     file.readFully(magic)
     if (magic.decodeToString() != "LITERTLM" || Integer.reverseBytes(file.readInt()) != 1) return null
     file.seek(24)
     val headerEnd = java.lang.Long.reverseBytes(file.readLong())
-    require(headerEnd in (HEADER_PREFIX_SIZE + 4)..minOf(file.length(), MAX_HEADER_SIZE))
+    val fileLength = file.length()
+    require(headerEnd in (HEADER_PREFIX_SIZE + 4)..minOf(fileLength, MAX_HEADER_SIZE))
     val header = FlatBuffer(file, HEADER_PREFIX_SIZE, headerEnd)
-    val sectionMetadata = header.root().reference(1) ?: return null
-    val sections = header.table(sectionMetadata).tables(0, MAX_METADATA_ENTRIES).mapNotNull { section ->
-        val begin = section.long(1)
+    val sections = header.root().childTable(1)?.tables(0, MAX_METADATA_ENTRIES) ?: return null
+    sections.forEach { section ->
         val end = section.long(2)
-        require(begin in headerEnd..end && end <= file.length())
+        require(section.long(1) in headerEnd..end && end <= fileLength)
+    }
+    return sections.takeIf { it.isNotEmpty() }
+}
+
+private fun readCapabilities(file: RandomAccessFile): LiteRtLmModelCapabilities? {
+    val containerSections = readContainerSections(file) ?: return null
+    val sections = containerSections.mapNotNull { section ->
         if (section.byte(3) != TFLITE_MODEL_SECTION) return@mapNotNull null
         val metadata = section.tables(0, MAX_METADATA_ENTRIES).mapNotNull metadataEntry@{ item ->
             val key = item.string(0)?.lowercase() ?: return@metadataEntry null
             if (item.byte(1) != STRING_METADATA_VALUE) return@metadataEntry null
-            val value = item.reference(2)?.let(header::table)?.string(0) ?: return@metadataEntry null
+            val value = item.childTable(2)?.string(0) ?: return@metadataEntry null
             key to value
         }.toMap()
         ModelSection(
             type = metadata["model_type"]?.lowercase() ?: "tf_lite_prefill_decode",
             backendConstraint = metadata["backend_constraint"]?.trim()?.lowercase()?.takeIf(String::isNotEmpty),
-            begin = begin,
-            end = end,
+            begin = section.long(1),
+            end = section.long(2),
         )
     }.associateBy(ModelSection::type)
 
@@ -162,6 +174,8 @@ private class FlatBuffer(private val file: RandomAccessFile, private val begin: 
         }
 
         fun reference(index: Int): Long? = field(index, 4)?.let(::offset)
+
+        fun childTable(index: Int): Table? = reference(index)?.let(this@FlatBuffer::table)
 
         fun byte(index: Int): Int = field(index, 1)?.let(::readByte) ?: 0
 

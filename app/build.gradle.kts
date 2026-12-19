@@ -42,7 +42,8 @@ abstract class StageBundledAgentSkills : DefaultTask() {
             from(sourceDirectory) {
                 include("web-search/SKILL.md", "web-search/references/**",
                     "google-calendar/SKILL.md", "google-calendar/references/**",
-                    "device-motion/SKILL.md", "device-motion/references/**")
+                    "device-motion/SKILL.md", "device-motion/references/**",
+                    "link-test-payment/SKILL.md", "link-test-payment/references/**")
                 into("skills")
             }
             into(outputDirectory)
@@ -56,6 +57,11 @@ abstract class StageOzaki2Htp : DefaultTask() {
     abstract val libraries: DirectoryProperty
     @get:OutputDirectory
     abstract val assets: DirectoryProperty
+}
+
+abstract class StageStandardQairt : Exec() {
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
 }
 
 /** Native-library elements from runtime AARs are not matched by manifest merger keys. */
@@ -523,19 +529,9 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     sourceSets {
-        maybeCreate("standardDebug").apply {
-            if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
-            haasJniDir.orNull?.let { path ->
-                val directory = file(path)
-                require(directory.resolve("x86_64/liblami_haas_asr_jni.so").isFile) {
-                    "Build the Haas emulator JNI before setting lami.haasJniDir"
-                }
-                jniLibs.srcDir(directory)
-            }
-        }
+        maybeCreate("standardDebug")
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {
-                jniLibs.srcDir(standardQairtReleaseJni)
                 java.srcDir("src/standardNpuRuntime/java")
                 manifest.srcFile("src/standardNpuRuntime/AndroidManifest.xml")
             }
@@ -1225,21 +1221,20 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchEx
 
     val capitalized = variant.name.replaceFirstChar(Char::uppercaseChar)
     val output = if (variant.buildType == "debug") standardQairtDebugJni else standardQairtReleaseJni
-    val stageRuntime = tasks.register<Exec>("stage${capitalized}Qairt250NativeLibs") {
+    val stageRuntime = tasks.register<StageStandardQairt>("stage${capitalized}Qairt250NativeLibs") {
         group = "build"
         inputs.file(standardQairtStager)
         inputs.file(standardQairtManifest)
         inputs.files(standardQairtSdk.map { sdk -> standardQairtSdkPaths.map(sdk::resolve) })
         inputs.dir(standardQairtNativeInputs)
-        outputs.dir(output)
+        libraries.set(output)
         doFirst {
             commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
-                "--native", standardQairtNativeInputs.get(), "--output", output.get().asFile)
+                "--native", standardQairtNativeInputs.get(), "--output", libraries.get().asFile)
         }
     }
-    tasks.matching { it.name == "merge${capitalized}JniLibFolders" }.configureEach {
-        dependsOn(stageRuntime)
-    }
+    // Register the producer with AGP so incremental builds track the selected variant's JNI inputs.
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(stageRuntime, StageStandardQairt::libraries)
 
     if (ozaki2HtpContext != null) {
         val source = layout.projectDirectory.file("src/main/cpp/lami_ozaki2_htp.cpp")
@@ -1654,6 +1649,37 @@ val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
         )
         voiceAuditionSherpaOverride.orNull?.let { args.addAll(listOf("--override", it.absolutePath)) }
         commandLine(args)
+    }
+}
+
+val haasJniRoot = layout.buildDirectory.dir("generated/haasAsrJniLibs")
+val haasAsrBuilder = rootProject.layout.projectDirectory.file("scripts/voice/build_haas_asr_android.sh")
+val haasAbis = listOf("arm64-v8a", "x86_64")
+val buildHaasAsrJni by tasks.registering(Exec::class) {
+    inputs.files(haasAsrBuilder, layout.projectDirectory.file("src/main/cpp/lami_haas_asr.cpp"),
+        layout.projectDirectory.file("src/main/cpp/lami_litert_gpu.h"))
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.files(haasJniRoot.map { directory ->
+        haasAbis.map { abi -> directory.file("$abi/liblami_haas_asr_jni.so") }
+    })
+    doFirst {
+        commandLine("bash", haasAsrBuilder.asFile.absolutePath,
+            genieXAndroidNdk.get().asFile.absolutePath, haasJniRoot.get().asFile.absolutePath)
+    }
+}
+val suppliedHaasJni = haasJniDir.orNull?.let { path ->
+    file(path).also { directory ->
+        require(haasAbis.any { directory.resolve("$it/liblami_haas_asr_jni.so").isFile }) {
+            "Build the Haas JNI before setting lami.haasJniDir"
+        }
+    }
+}
+if (suppliedHaasJni != null) {
+    android.sourceSets.getByName("main").jniLibs.srcDir(suppliedHaasJni)
+} else {
+    android.sourceSets.getByName("main").jniLibs.srcDir(haasJniRoot)
+    tasks.matching { it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs") }.configureEach {
+        dependsOn(buildHaasAsrJni)
     }
 }
 

@@ -2,6 +2,10 @@ package io.github.ninbyo02.lami.npu
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
 object Qairt244ModelPathResolver {
     const val CANONICAL_MODEL_BASENAME = "ninbyo02-gemma-4-E2B-it-SM8750-NPU.litertlm"
@@ -34,6 +38,13 @@ object Qairt244ModelPathResolver {
         val selectedPathValid: Boolean,
         val deletedPaths: List<String>,
         val failedPaths: List<String>,
+    )
+
+    internal data class ModelFileSnapshot(
+        val path: String,
+        val size: Long,
+        val lastModified: FileTime,
+        val fileKey: Any?,
     )
 
     fun resolve(
@@ -108,13 +119,29 @@ object Qairt244ModelPathResolver {
         return resolve(localModelsDir, executionCandidates.single().absolutePath)
     }
 
-    fun cleanupOrphanedCompatibleCopies(
+    internal fun snapshotBeforeLoad(modelPath: String): ModelFileSnapshot? {
+        if (!isRequiredSm8750ModelPath(modelPath)) return null
+        return try {
+            val file = File(modelPath).canonicalFile
+            val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+            if (!attributes.isRegularFile || attributes.size() <= 0L) return null
+            ModelFileSnapshot(file.path, attributes.size(), attributes.lastModifiedTime(), attributes.fileKey())
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    /** The caller must have successfully loaded the model captured by [loadedModel]. */
+    internal fun cleanupOrphanedCompatibleCopies(
         localModelsDir: File,
         selectedModelPath: String,
+        loadedModel: ModelFileSnapshot,
         protectedModelPath: String? = null,
     ): CleanupResult {
         val selectedResolution = resolve(localModelsDir, selectedModelPath)
-        if (!selectedResolution.resolved) {
+        if (selectedResolution.path?.let(::snapshotBeforeLoad) != loadedModel) {
             return CleanupResult(
                 selectedPathValid = false,
                 deletedPaths = emptyList(),
@@ -122,14 +149,13 @@ object Qairt244ModelPathResolver {
             )
         }
 
-        val selected = File(requireNotNull(selectedResolution.path)).canonicalFile
         val protected = protectedModelPath?.let { runCatching { File(it).canonicalFile }.getOrNull() }
         val orphaned = selectedResolution.candidates
             .map(::File)
             .filter { candidate ->
                 runCatching {
                     val canonical = candidate.canonicalFile
-                    canonical != selected && canonical != protected
+                    canonical.path != loadedModel.path && canonical != protected
                 }.getOrDefault(false)
             }
         val deleted = mutableListOf<String>()
