@@ -26,16 +26,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.github.ninbyo02.lami.data.SpriteMouthFrames
+import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
+import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
 import io.github.ninbyo02.lami.tts.LiveReplyExpression
 import io.github.ninbyo02.lami.tts.LiveVoiceMouth
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
 import io.github.ninbyo02.lami.tts.LiveVoicePlaybackState
 import io.github.ninbyo02.lami.ui.components.LamiSpriteStatus
 import io.github.ninbyo02.lami.ui.components.LamiStatusSprite
-import io.github.ninbyo02.lami.ui.components.LamiStatusSpriteLayout
+import io.github.ninbyo02.lami.ui.components.LiveAvatarSize
+import io.github.ninbyo02.lami.ui.components.liveAvatarLayout
+import io.github.ninbyo02.lami.ui.components.frameFor
+import io.github.ninbyo02.lami.ui.components.frameForPlayback
 import io.github.ninbyo02.lami.ui.components.LamiStatusSpriteOptions
 import io.github.ninbyo02.lami.ui.components.LamiStatusSpriteFrameOverrides
-import io.github.ninbyo02.lami.ui.components.spriteFrameIndex
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -61,7 +68,6 @@ internal fun LiveConversationListeningAvatar(
     playback: StateFlow<LiveVoicePlaybackState>? = null,
     output: LiveVoiceOutput? = null,
     preparingVoice: Boolean = false,
-    defaultSprite: Boolean = true,
 ) {
     val animate = animationsEnabled && phase != LiveConversationAvatarPhase.PAUSED
     val nod = remember { Animatable(0f) }
@@ -95,21 +101,34 @@ internal fun LiveConversationListeningAvatar(
     LaunchedEffect(replyCue) {
         if (replyCue != null) replyNod.nodOnce()
     }
-    val showSpeechPose = playbackState != null && phase != LiveConversationAvatarPhase.PAUSED &&
+    val canShowSpeechPose = phase != LiveConversationAvatarPhase.PAUSED &&
         phase != LiveConversationAvatarPhase.ERROR && phase != LiveConversationAvatarPhase.THINKING &&
+        playbackState != null
+    val showSpeechPose = canShowSpeechPose &&
         (output != null || preparingVoice || showReaction && phrase != null || phase == LiveConversationAvatarPhase.TRANSCRIBING)
     val sentencePause by remember(playbackState) {
         derivedStateOf { playbackState?.value?.isSentencePause == true }
     }
     val replyExpression = replyCue?.expression
-    val usePlaybackFrame = showSpeechPose && !speaking && defaultSprite && !sentencePause && output != LiveVoiceOutput.ANDROID_REPLY
-    val speechFrame = if (usePlaybackFrame) {
-        remember(playbackState, animate) {
-            { (if (animate) playbackState.value.mouth else LiveVoiceMouth.CLOSED).spriteFrameIndex }
+    val sheetState by rememberLamiSpriteSheetState()
+    val sheet = (sheetState as? SpriteSheetLoadResult.Success)?.data
+    val config = sheet?.config ?: SpriteSheetConfig.default3x3()
+    val mouthMode = config.effectiveMouthMode(sheet?.isOverride == true)
+    val mouthFrames = config.effectiveMouthFrames(sheet?.isOverride == true)
+    val usePlaybackFrame = showSpeechPose && !speaking && mouthMode == SpriteMouthMode.FULL_FRAME &&
+        mouthFrames != null && !sentencePause && output != LiveVoiceOutput.ANDROID_REPLY
+    val speechFrame = if (usePlaybackFrame && mouthFrames != null && playbackState != null) {
+        remember(playbackState, animate, mouthFrames) {
+            { mouthFrames.frameFor(if (animate) playbackState.value.mouth else LiveVoiceMouth.CLOSED) }
         }
     } else null
+    val mouthFrameProvider: ((SpriteMouthFrames) -> Int?)? = remember(playbackState, canShowSpeechPose, animate) {
+        if (canShowSpeechPose && playbackState != null) {
+            { frames: SpriteMouthFrames -> frames.frameForPlayback(playbackState.value, animate) }
+        } else null
+    }
     val still = showSpeechPose &&
-        (sentencePause || output == null || !speaking && !defaultSprite && playbackState.value.mouth == LiveVoiceMouth.CLOSED)
+        (sentencePause || output == null || !speaking && mouthFrames == null && playbackState.value.mouth == LiveVoiceMouth.CLOSED)
     val sprite = when {
         still && (phase.acceptsBackchannel || output != null) -> LamiSpriteStatus.Ready
         showReaction && phrase != null -> if (calmCue) LamiSpriteStatus.TalkCalm else LamiSpriteStatus.TalkShort
@@ -125,17 +144,20 @@ internal fun LiveConversationListeningAvatar(
         }
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(48.dp).testTag("live-conversation-listening-avatar")
+        Box(Modifier.size(LiveAvatarSize).testTag("live-conversation-listening-avatar")
             .semantics {
                 contentDescription = if (showReaction) "ラミィが相槌を返しています" else "ラミィ"
                 stateDescription = phase.description
             }) {
             LamiStatusSprite(
                 status = sprite,
-                layout = LamiStatusSpriteLayout(sizeDp = 48.dp),
+                layout = liveAvatarLayout(),
                 options = LamiStatusSpriteOptions(animationsEnabled = animate && !still && speechFrame == null,
                     debugOverlayEnabled = false),
-                frameOverrides = LamiStatusSpriteFrameOverrides(frameIndexProvider = speechFrame),
+                frameOverrides = LamiStatusSpriteFrameOverrides(
+                    frameIndexProvider = speechFrame,
+                    mouthFrameIndexProvider = mouthFrameProvider,
+                ),
                 errorCause = ErrorCause.LIGHT,
                 modifier = Modifier.graphicsLayer {
                     val reactionNod = if (animate && showReaction) nod.value else 0f

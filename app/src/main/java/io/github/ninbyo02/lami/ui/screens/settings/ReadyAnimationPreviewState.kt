@@ -6,19 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.boxesWithInternalIndex
 import io.github.ninbyo02.lami.data.isUninitialized
-import io.github.ninbyo02.lami.data.toInternalFrameIndex
-import io.github.ninbyo02.lami.ui.components.SpriteFrameRegion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.random.Random
 
 internal data class ReadyAnimationState(
-    val frameRegion: SpriteFrameRegion?,
+    val frameIndex: Int,
     val currentFramePosition: Int,
     val totalFrames: Int,
     val currentIntervalMs: Int,
@@ -100,15 +96,7 @@ internal fun rememberReadyAnimationState(
         ?: PreviewStep(frameIndex = baseFrames.first(), intervalMs = summary.intervalMs, isInsertion = false)
     val totalFrames = safeSteps.size.coerceAtLeast(1)
     val currentIntervalMs = currentStep.intervalMs.coerceAtLeast(16)
-    val currentFrameIndex = currentStep.frameIndex
-    val frameRegion = remember(normalizedConfig, currentFrameIndex) {
-        val internalIndex = normalizedConfig.toInternalFrameIndex(currentFrameIndex) ?: return@remember null
-        val box = normalizedConfig.boxes.getOrNull(internalIndex) ?: return@remember null
-        SpriteFrameRegion(
-            srcOffset = IntOffset(box.x, box.y),
-            srcSize = IntSize(box.width, box.height)
-        )
-    }
+    val currentFrameIndex = currentStep.frameIndex.coerceIn(0, (normalizedConfig.frameCount - 1).coerceAtLeast(0))
 
     LaunchedEffect(
         baseSteps,
@@ -169,7 +157,7 @@ internal fun rememberReadyAnimationState(
     }
 
     return ReadyAnimationState(
-        frameRegion = frameRegion,
+        frameIndex = currentFrameIndex,
         currentFramePosition = safeStepPosition,
         totalFrames = totalFrames,
         currentIntervalMs = currentIntervalMs,

@@ -37,7 +37,12 @@ internal fun publicWebSearchUrl(raw: String): HttpUrl? {
 internal fun duckDuckGoSearchUrl(query: String): String = "https://duckduckgo.com/".toHttpUrlOrNull()!!
     .newBuilder().addQueryParameter("q", query).addQueryParameter("kl", "jp-jp").build().toString()
 
-internal fun parseDuckDuckGoSnapshot(query: String, json: String): WebSearchSnapshot? {
+internal fun parseDuckDuckGoSnapshot(
+    query: String,
+    json: String,
+    maxResults: Int = WEB_SEARCH_MAX_RESULTS,
+    acceptEmpty: Boolean = false,
+): WebSearchSnapshot? {
     if (json.length > 131_072) return null
     val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
     if (root.optBoolean("challenge")) return null
@@ -51,10 +56,11 @@ internal fun parseDuckDuckGoSnapshot(query: String, json: String): WebSearchSnap
             val title = cleanWebSearchText(row.optString("title"), 160)
             if (title.isBlank() || !seen.add(url.toString())) continue
             add(WebSearchHit(title, url.toString(), cleanWebSearchText(row.optString("snippet"), 1200)))
-            if (size == WEB_SEARCH_MAX_RESULTS) break
+            if (size == maxResults) break
         }
     }
-    return hits.takeIf { it.isNotEmpty() }?.let { WebSearchSnapshot(query, it) }
+    return if (hits.isNotEmpty() || acceptEmpty && root.optBoolean("noResults") && rows.length() == 0)
+        WebSearchSnapshot(query, hits) else null
 }
 
 internal fun cleanWebSearchText(text: String, maxCodePoints: Int): String {

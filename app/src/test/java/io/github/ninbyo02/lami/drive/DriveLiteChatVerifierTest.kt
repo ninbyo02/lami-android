@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.drive
 
 import io.github.ninbyo02.lami.math.findLatexMath
+import io.github.ninbyo02.lami.ui.text.MarkdownCodeRepair
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -311,7 +312,7 @@ class DriveLiteChatVerifierTest {
         assertEquals(DriveLiteResult.Verified("false"), verify("3は2以下ではありません。").single().result)
         assertEquals(DriveLiteResult.Corrected("false"), verify("3は5以上です。").single().result)
         assertEquals(DriveLiteResult.Verified("true"), verify("はい。", "3は5未満ですか？").single().result)
-        assertTrue(verify("100 cm", "Convert 100 cm to m").isEmpty())
+        assertEquals(DriveLiteResult.Corrected("1"), verify("100 cm", "Convert 100 cm to m").single().result)
     }
 
     @Test
@@ -335,7 +336,7 @@ class DriveLiteChatVerifierTest {
     }
 
     @Test
-    fun keepsOneCheckPerClaimAndUsesExplicitEquationsBeforeConciseAnswers() {
+    fun keepsOneCheckPerRepeatedClaim() {
         val checks = verify(
             "12 × 8 = 95\n12 × 8 = 95",
             "別の式 1 + 1 は？",
@@ -344,5 +345,153 @@ class DriveLiteChatVerifierTest {
         assertEquals(DriveLiteResult.Corrected("96"), checks.single().result)
     }
 
-    private fun verify(reply: String, question: String? = null) = DriveLiteChatVerifier.verify(listOf(reply), question)
+    @Test
+    fun checksTheClaimAgainstTheQuestionEvenWhenTheDisplayedEquationIsCorrect() {
+        val review = review("6×5=30", "6×6はいくつですか？")
+        assertEquals(DriveLiteResult.Corrected("36"), finalResult(review))
+        assertEquals(DriveLiteResult.Verified("30"), review.steps.single().result)
+        assertEquals(DriveLiteResult.Verified("36"), finalResult(review("6×5+6=36", "6×6はいくつですか？")))
+    }
+
+    @Test
+    fun checksTheDeclaredAnswerEvenWhenTheStepsGiveTheRightValue() {
+        val question = "6×6を計算してください。"
+        for (reply in listOf(
+            "6×6=36\n答えは37です。",
+            "6×6=36。答えは37です。",
+            "**最終答え：37**\n\n6×6=36",
+            "6×6=36\n\n### 答え\n\n37",
+            "6×6=36. The final answer is 37.",
+        )) {
+            val result = review(reply, question)
+            assertEquals(reply, DriveLiteResult.Corrected("36"), finalResult(result))
+            assertEquals(reply, DriveLiteResult.Verified("36"), result.steps.single().result)
+        }
+    }
+
+    @Test
+    fun completedRepliesCheckTheNinthAndLaterSteps() {
+        val plain = (1..9).joinToString("\n") { n -> "$n + 1 = " + if (n == 9) "99" else (n + 1).toString() }
+        val checked = review(plain, "9+1は？")
+        assertEquals(9, checked.steps.size)
+        assertEquals(DriveLiteResult.Corrected("10"), checked.steps.last().result)
+        assertEquals(DriveLiteResult.Corrected("10"), finalResult(checked))
+
+        val aligned = "\\[\\begin{aligned}\n" +
+            (1..9).joinToString(" \\\\\n") { n -> "$n+1 &= " + if (n == 9) "99" else (n + 1).toString() } +
+            "\n\\end{aligned}\\]"
+        assertEquals(9, review(aligned).steps.size)
+        assertEquals(DriveLiteResult.Corrected("10"), review(aligned).steps.last().result)
+        assertEquals(DriveLiteResult.Corrected("10"), finalResult(review(aligned, "9+1は？")))
+
+        val blocks = (1..33).joinToString("\n") { n -> "\\[$n+1=" + if (n == 33) "99\\]" else (n + 1).toString() + "\\]" }
+        assertEquals(33, review(blocks).steps.size)
+        assertEquals(DriveLiteResult.Corrected("34"), review(blocks).steps.last().result)
+    }
+
+    @Test
+    fun usesTheRequestedUnitForTheFinalAnswer() {
+        assertEquals(DriveLiteResult.Corrected("100"), finalResult(review("1 m = 1000 mm", "1 mは何cm？")))
+        assertEquals(DriveLiteResult.Corrected("100"), finalResult(review("1 m → 1000 mm", "1 mは何cm？")))
+        assertEquals(DriveLiteResult.Corrected("100"), finalResult(review("100 mmです。", "1 mは何cm？")))
+        assertEquals(DriveLiteResult.Verified("100"), finalResult(review("100 cmです。", "1 mは何cm？")))
+        assertEquals(DriveLiteResult.Corrected("3300 V"), finalResult(review("3.3 kVです。", "3.3 kVは何V？")))
+        assertEquals(DriveLiteResult.Verified("3300 V"), finalResult(review("3300 Vです。", "3.3 kVは何V？")))
+        assertEquals(DriveLiteFinalAnswerCheck.Unverified.UNIT, review("100です。", "1 mは何cm？").finalAnswer)
+    }
+
+    @Test
+    fun checksLabeledCalculationTablesAndNaturalPhrasing() {
+        val table = """
+            | 計算 | 回答 |
+            | --- | --- |
+            | 6×6 | 35 |
+        """.trimIndent()
+        assertEquals(DriveLiteResult.Corrected("36"), review(table).steps.single().result)
+        assertEquals(DriveLiteResult.Corrected("36"), finalResult(review(table, "6×6は？")))
+        val sentence = "6×6の計算をすると、35になります。"
+        assertEquals(DriveLiteResult.Corrected("36"), review(sentence).steps.single().result)
+        assertEquals(DriveLiteResult.Corrected("36"), finalResult(review(sentence, "6×6は？")))
+    }
+
+    @Test
+    fun decimalOperandsAndFractionAnswerHeadingsSurviveMarkdownRepair() {
+        val decimal = review(MarkdownCodeRepair.repair("0.1 + 0.2 は **0.3** です。"), "0.1＋0.2はいくつですか？")
+        assertEquals(DriveLiteResult.Verified("0.3"), finalResult(decimal))
+        assertEquals(listOf(DriveLiteResult.Verified("0.3")), decimal.steps.map { it.result })
+
+        val fraction = "**答え**\n\n$$\\frac{17}{24} + \\frac{5}{18} = \\frac{71}{72}$$\n\n（分数で答える場合）"
+        assertEquals(
+            DriveLiteResult.Verified("71/72"),
+            finalResult(review(MarkdownCodeRepair.repair(fraction), "17/24＋5/18はいくつですか？")),
+        )
+    }
+
+    @Test
+    fun verifiesLabeledFinalTableValueAgainstTheCalculationBeforeAFormatInstruction() {
+        val question = "8673×749を計算してください。途中式と最終答えを表にしてください。"
+        val wrong = """
+            8673 × 9 = 78057
+
+            ### 最終結果
+
+            | 項目 | 内容 |
+            | :--- | :--- |
+            | **途中式** | 8673 × 9 |
+            | **最終答え** | **67,555,777** |
+
+            以上です。
+        """.trimIndent()
+        assertEquals(DriveLiteResult.Corrected("6496077"), finalResult(review(wrong, question)))
+        assertEquals(DriveLiteResult.Verified("78057"), review(wrong, question).steps.single().result)
+        assertEquals(DriveLiteResult.Verified("6496077"), finalResult(review(wrong.replace("67,555,777", "6,496,077"), question)))
+        assertEquals(
+            DriveLiteFinalAnswerCheck.Unverified.QUESTION,
+            review(wrong, "$question その結果に1を加えてください。").finalAnswer,
+        )
+    }
+
+    @Test
+    fun findsMixedDurationBeforeItsExplanationAndAppliesTheRequestedFormat() {
+        val question = "90分は何時間ですか？"
+        val reply = """
+            90分は**1時間と30分**です。
+
+            **計算方法:**
+
+            * 1時間は60分です。
+            * 90分を60分で割ると、1時間で30分が余ります ($90 \div 60 = 1$ あまり $30$)
+        """.trimIndent()
+        assertEquals(DriveLiteResult.Verified("1.5"), finalResult(review(reply, question)))
+        assertTrue(review(reply, question).steps.none { it.result is DriveLiteResult.Corrected })
+        assertEquals(DriveLiteResult.Corrected("1.5"), finalResult(review(reply.replace("1時間と30分", "1時間と15分"), question)))
+        assertEquals(DriveLiteResult.Corrected("1.5"), finalResult(review(reply, "${question}小数で答えてください。")))
+        assertEquals(DriveLiteResult.Corrected("1.5"), finalResult(review("1時間30分", "${question}時間だけで答えてください。")))
+        assertEquals(DriveLiteResult.Corrected("1.5"), finalResult(review("3/2時間", "${question}小数で答えてください。")))
+        assertEquals(DriveLiteResult.Verified("1.5"), finalResult(review("1.5時間", "${question}小数で答えてください。")))
+        assertEquals(DriveLiteResult.Corrected("5400"), finalResult(review("1時間30分", "90分は何秒ですか？")))
+    }
+
+    @Test
+    fun reportsUnverifiedAnswersAndStepsWithoutCertifyingAmbiguousClaims() {
+        val ambiguous = review("6×6=36\n答えは36または37です。", "6×6は？")
+        assertEquals(DriveLiteFinalAnswerCheck.Unverified.ANSWER, ambiguous.finalAnswer)
+        assertEquals(DriveLiteResult.Verified("36"), ambiguous.steps.single().result)
+        val codeOnly = DriveLiteChatVerifier.review(emptyList(), "6×6は？")
+        assertEquals(DriveLiteFinalAnswerCheck.Unverified.ANSWER, codeOnly.finalAnswer)
+        val trigonometry = review("""\[\sin(30^\circ)=0.6\]""", "sin(30°)を計算してください。")
+        assertEquals(DriveLiteFinalAnswerCheck.Unverified.QUESTION, trigonometry.finalAnswer)
+        assertTrue(trigonometry.hasUnparsedSteps)
+        assertTrue(review("6×6=35\n" + "あ".repeat(32768), "6×6は？").replyTooLong)
+    }
+
+    private fun review(reply: String, question: String? = null) = DriveLiteChatVerifier.review(listOf(reply), question)
+
+    private fun finalResult(review: DriveLiteChatReview) =
+        (review.finalAnswer as? DriveLiteFinalAnswerCheck.Checked)?.check?.result
+
+    private fun verify(reply: String, question: String? = null): List<DriveLiteChatCheck> {
+        val review = review(reply, question)
+        return listOfNotNull((review.finalAnswer as? DriveLiteFinalAnswerCheck.Checked)?.check) + review.steps
+    }
 }

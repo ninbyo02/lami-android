@@ -467,8 +467,8 @@ class OllamaViewModel(
     suspend fun updateGeneratingAssistantMessageContent(messageId: Int, message: String): Boolean =
         chatRepository.updateGeneratingAssistantMessageContent(messageId, message)
 
-    suspend fun completeAssistantMessage(messageId: Int, message: String): Boolean =
-        chatRepository.completeAssistantMessage(messageId, message)
+    suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String? = null): Boolean =
+        chatRepository.completeAssistantMessage(messageId, message, originalResponse = originalResponse)
 
     suspend fun cancelAssistantMessage(messageId: Int): Boolean =
         chatRepository.cancelAssistantMessage(messageId)
@@ -855,6 +855,7 @@ class OllamaViewModel(
                     codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
                     codexSpeechText = streamingResult.codexSpeechText,
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
+                    originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != 0L) {
                     scheduleLemonadeAutoUnloadIfNeeded(
@@ -943,6 +944,7 @@ class OllamaViewModel(
                 MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> null
             }
             val edgeGalleryTextBuilder = StringBuilder()
+            val originalResponse = StringBuilder()
             var doneReceived = false
             val streamingUiUpdateIntervalMs = 80L
             val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
@@ -968,6 +970,7 @@ class OllamaViewModel(
                         timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                     }
                     val chunkText = chunk.text
+                    if (chunkText != null) originalResponse.append(chunkText)
                     val shouldAppendChunk = when (activeMarkdownStreamingMode) {
                         MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
                             (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
@@ -1034,6 +1037,7 @@ class OllamaViewModel(
             }
             return StreamingResult(
                 text = finalizedTextForPersist,
+                originalResponse = originalResponse.toString().trim().takeUnless { it == finalizedTextForPersist },
                 finalChunk = finalChunk,
                 timeToFirstTokenMs = timeToFirstTokenMs,
                 assistantUpdateCount = assistantUpdateCount,
@@ -1794,6 +1798,7 @@ class OllamaViewModel(
 
     private data class StreamingResult(
         val text: String,
+        val originalResponse: String? = null,
         val finalChunk: StreamChunk? = null,
         val timeToFirstTokenMs: Long? = null,
         val assistantUpdateCount: Int = 0,
