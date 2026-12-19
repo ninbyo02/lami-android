@@ -108,7 +108,7 @@ class DriveLiteVerificationInstrumentedTest {
 
             val messages = compose.onNodeWithTag("chat-message-list")
             compose.waitUntil(15_000) { messages.isDisplayed() }
-            val correction = compose.activity.getString(R.string.drive_lite_chat_corrected, "12 × 8 = 96")
+            val correction = compose.activity.getString(R.string.drive_lite_chat_final_corrected, "12 × 8 = 96")
             messages.performScrollToNode(hasText(correction))
             compose.onNodeWithText(correction).assertIsDisplayed()
 
@@ -151,6 +151,66 @@ class DriveLiteVerificationInstrumentedTest {
                 database.chatDao().deleteChat(chat)
             }
         }
+    }
+
+    @Test
+    fun usesTheOriginalResponseForCompletedVerification() {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    PlainAssistantMessage(
+                        message = "0. 1 + 0.2 は **0.3** です。",
+                        verifyNumbers = true,
+                        verificationQuestion = "0.1＋0.2はいくつですか？",
+                        verificationResponse = "0.1 + 0.2 は **0.3** です。",
+                    )
+                }
+            }
+        }
+        val app = compose.activity
+        val verified = app.getString(R.string.drive_lite_chat_verified, "0.1 + 0.2 = 0.3")
+        val corrected = app.getString(R.string.drive_lite_chat_corrected, "1 + 0.2 = 1.2")
+        compose.waitUntil(15_000) { compose.onNodeWithText(verified).isDisplayed() }
+        compose.onNodeWithText(corrected).assertDoesNotExist()
+    }
+
+    @Test
+    fun showsFinalMismatchesLateStepErrorsAndUnverifiedAnswers() {
+        val question = mutableStateOf<String?>("6×6はいくつですか？")
+        val reply = mutableStateOf("6×5=30\n6×6=36\n答えは37です。")
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    PlainAssistantMessage(message = reply.value, verifyNumbers = true, verificationQuestion = question.value)
+                }
+            }
+        }
+        val app = compose.activity
+        val finalCorrection = app.getString(R.string.drive_lite_chat_final_corrected, "6 × 6 = 36")
+        val correctStep = app.getString(R.string.drive_lite_chat_verified, "6 × 5 = 30")
+        compose.waitUntil(15_000) { compose.onNodeWithText(finalCorrection).isDisplayed() }
+        compose.onNodeWithText(correctStep).assertIsDisplayed()
+
+        compose.runOnUiThread {
+            question.value = null
+            reply.value = (1..9).joinToString("\n") { n ->
+                "$n + 1 = " + if (n == 9) "99" else (n + 1).toString()
+            }
+        }
+        val ninthCorrection = app.getString(R.string.drive_lite_chat_corrected, "9 + 1 = 10")
+        compose.waitUntil(15_000) { compose.onNodeWithText(ninthCorrection).isDisplayed() }
+        compose.onNodeWithText(app.getString(R.string.drive_lite_chat_step_summary, 8, 1, 0, 8)).assertIsDisplayed()
+        compose.onNodeWithText(finalCorrection).assertDoesNotExist()
+
+        compose.runOnUiThread {
+            question.value = "6×6はいくつですか？"
+            reply.value = "6×6=36\n答えは36または37です。"
+        }
+        val unverified = app.getString(
+            R.string.drive_lite_chat_final_unavailable, app.getString(R.string.drive_lite_chat_answer_unrecognized),
+        )
+        compose.waitUntil(15_000) { compose.onNodeWithText(unverified).isDisplayed() }
+        compose.onNodeWithText(ninthCorrection).assertDoesNotExist()
     }
 
     @Test

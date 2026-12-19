@@ -13,15 +13,49 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
+import io.github.ninbyo02.lami.drive.DriveLiteChatReview
 import io.github.ninbyo02.lami.drive.DriveLiteExpressionRequest
+import io.github.ninbyo02.lami.drive.DriveLiteFinalAnswerCheck
 import io.github.ninbyo02.lami.drive.DriveLiteRequest
 import io.github.ninbyo02.lami.drive.DriveLiteResult
 import io.github.ninbyo02.lami.ui.text.LatexMathNote
 
+internal const val MAX_DRIVE_LITE_STEP_DETAILS = 8
+
 @Composable
-internal fun DriveLiteChatVerification(checks: List<DriveLiteChatCheck>) {
+internal fun DriveLiteChatVerification(
+    review: DriveLiteChatReview,
+    proseChecks: List<DriveLiteChatCheck>,
+    displayedSteps: Int,
+) {
     val resources = LocalContext.current.resources
-    DriveLiteVerificationNotes(checks.map { it.verificationNote(resources) })
+    val notes = buildList {
+        when (val final = review.finalAnswer) {
+            is DriveLiteFinalAnswerCheck.Checked -> add(final.check.verificationNote(resources, finalAnswer = true))
+            is DriveLiteFinalAnswerCheck.Unverified -> {
+                val reason = when (final) {
+                    DriveLiteFinalAnswerCheck.Unverified.QUESTION -> R.string.drive_lite_chat_question_unrecognized
+                    DriveLiteFinalAnswerCheck.Unverified.ANSWER -> R.string.drive_lite_chat_answer_unrecognized
+                    DriveLiteFinalAnswerCheck.Unverified.UNIT -> R.string.drive_lite_chat_answer_missing_unit
+                }
+                add(LatexMathNote(resources.getString(R.string.drive_lite_chat_final_unavailable, resources.getString(reason)), false))
+            }
+            null -> Unit
+        }
+        if (review.replyTooLong) add(LatexMathNote(resources.getString(R.string.drive_lite_chat_reply_too_long), false))
+        if (review.hasUnparsedSteps) add(LatexMathNote(resources.getString(R.string.drive_lite_chat_unparsed_steps), false))
+        if (displayedSteps < review.steps.size) {
+            val verified = review.steps.count { it.result is DriveLiteResult.Verified }
+            val corrected = review.steps.count { it.result is DriveLiteResult.Corrected }
+            val unavailable = review.steps.size - verified - corrected
+            add(LatexMathNote(
+                resources.getString(R.string.drive_lite_chat_step_summary, verified, corrected, unavailable, displayedSteps),
+                corrected > 0,
+            ))
+        }
+        addAll(proseChecks.map { it.verificationNote(resources) })
+    }
+    if (notes.isNotEmpty()) DriveLiteVerificationNotes(notes)
 }
 
 @Composable
@@ -45,16 +79,19 @@ internal fun DriveLiteVerificationNotes(notes: List<LatexMathNote>) {
     }
 }
 
-internal fun DriveLiteChatCheck.verificationNote(resources: Resources): LatexMathNote {
+internal fun DriveLiteChatCheck.verificationNote(resources: Resources, finalAnswer: Boolean = false): LatexMathNote {
     val text = when (val result = result) {
         is DriveLiteResult.Verified -> resources.getString(
-            R.string.drive_lite_chat_verified, verificationEquation(resources, request, result.expected, result.approximate),
+            if (finalAnswer) R.string.drive_lite_chat_final_verified else R.string.drive_lite_chat_verified,
+            verificationEquation(resources, request, result.expected, result.approximate),
         )
         is DriveLiteResult.Corrected -> resources.getString(
-            R.string.drive_lite_chat_corrected, verificationEquation(resources, request, result.expected, result.approximate),
+            if (finalAnswer) R.string.drive_lite_chat_final_corrected else R.string.drive_lite_chat_corrected,
+            verificationEquation(resources, request, result.expected, result.approximate),
         )
         is DriveLiteResult.CouldNotVerify -> resources.getString(
-            R.string.drive_lite_chat_unavailable, resources.getString(result.reason.messageResource),
+            if (finalAnswer) R.string.drive_lite_chat_final_unavailable else R.string.drive_lite_chat_unavailable,
+            resources.getString(result.reason.messageResource),
         )
     }
     return LatexMathNote(text, result is DriveLiteResult.Corrected)

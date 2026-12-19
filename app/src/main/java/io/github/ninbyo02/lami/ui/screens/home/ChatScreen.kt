@@ -4389,6 +4389,7 @@ internal fun Home(
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
         codexHtmlManifest: String? = null,
+        originalResponse: String? = null,
     ): Int? {
         val finalizedResponseForPersist = if (codexHtmlManifest != null) {
             response.trim()
@@ -4424,6 +4425,8 @@ internal fun Home(
             ).copy(
                 localWeatherMemory = replyContext?.turnMemory()?.encode(),
                 codexHtmlManifest = codexHtmlManifest,
+                originalResponse = (originalResponse ?: response).trim()
+                    .takeUnless { it == finalizedResponseForPersist },
             ),
         )
         result.messageId?.let { messageId -> streamingAssistantMessageId = messageId }
@@ -4470,6 +4473,7 @@ internal fun Home(
         replyContext: LocalReplyContext? = null,
         imageRunLease: LocalImageRunLease? = null,
         codexHtmlManifest: String? = null,
+        originalResponse: String? = null,
     ): Int? = streamingAssistantPersistMutex.withLock {
         if (imageRunLease != null && !imageRunLease.claimCompletion()) return@withLock null
         suspend fun persist() = finalizeStreamingAssistantMessage(
@@ -4481,6 +4485,7 @@ internal fun Home(
             generationTimeMs = generationTimeMs,
             replyContext = replyContext,
             codexHtmlManifest = codexHtmlManifest,
+            originalResponse = originalResponse,
         )
         val terminalMessageId = if (imageRunLease == null) persist() else imageRunLease.persistTerminal { persist() }
         releaseStreamingAssistantLifecycleOwnership(
@@ -5572,6 +5577,7 @@ internal fun Home(
                             latestInferenceStats = latestInferenceStats,
                             imageInputCount = pendingAssistantImageInputCount,
                             codexHtmlManifest = success.codexHtmlManifest,
+                            originalResponse = success.originalResponse,
                         )
                         if (assistantId != null) {
                             streamingSpeechState.streamingSpeechStartedForMessageId = assistantId
@@ -13093,6 +13099,11 @@ internal fun Home(
                                                 verificationQuestion = messagesForList.getOrNull(index - 1)
                                                     ?.takeIf { it.isSendbyMe }
                                                     ?.message,
+                                                verificationResponse = assistantTextForRow,
+                                                verificationRevision = message.updatedAtEpochMs,
+                                                loadVerificationResponse = {
+                                                    viewModel.getMessageById(message.messageID)?.let { it.originalResponse ?: it.message }
+                                                },
                                                 showMessageActions = true,
                                                 isReplaying =
                                                     canShowTtsActions &&
