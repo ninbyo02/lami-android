@@ -207,8 +207,10 @@ android {
         val buildPrNumber = resolveBuildPrNumber()
         buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
-        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
-        buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
+        // Keep commit and PR identifiers as runtime fields so a metadata-only
+        // change does not invalidate Kotlin's compile-time constant ABI.
+        buildConfigField("String", "GIT_SHA", "String.valueOf(\"$gitSha\")")
+        buildConfigField("String", "BUILD_PR_NUMBER", "String.valueOf(\"$buildPrNumber\")")
         buildConfigField("Boolean", "WORKSPACE_MCP_OAUTH", workspaceMcpOAuth.toString())
         buildConfigField("String", "HOTMAIL_CLIENT_ID", "\"$hotmailClientId\"")
         buildConfigField("String", "HOTMAIL_SIGNATURE_HASH", "\"$hotmailSignatureHash\"")
