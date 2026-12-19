@@ -9,6 +9,7 @@ import android.os.RemoteException
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -48,7 +49,12 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
 
     private suspend fun <T> request(action: (IHaasRecognitionService) -> T): T = calls.withLock {
         val current = connect()
-        val service = withTimeout(15_000) { current.service.await() }
+        val service = try {
+            withTimeout(15_000) { current.service.await() }
+        } catch (failure: CancellationException) {
+            disconnect(current)
+            throw failure
+        }
         withContext(Dispatchers.IO) {
             try {
                 action(service)
@@ -63,10 +69,15 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
         check(!closed) { "Haas recognition session is closed" }
         connection?.let { return@synchronized it }
         val next = Connection()
-        check(context.bindService(Intent(context, HaasRecognitionService::class.java), next, Context.BIND_AUTO_CREATE)) {
-            "Haas recognition service is unavailable"
-        }
         connection = next
+        try {
+            check(context.bindService(Intent(context, HaasRecognitionService::class.java), next, Context.BIND_AUTO_CREATE)) {
+                "Haas recognition service is unavailable"
+            }
+        } catch (failure: Exception) {
+            disconnect(next)
+            throw failure
+        }
         next
     }
 
@@ -74,7 +85,11 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
         if (connection !== current) return@synchronized
         connection = null
         current.service.completeExceptionally(IOException("Haas recognition process disconnected"))
-        context.unbindService(current)
+        try {
+            context.unbindService(current)
+        } catch (_: IllegalArgumentException) {
+            // The framework may already have removed a rejected binding.
+        }
     }
 
     override fun close() {

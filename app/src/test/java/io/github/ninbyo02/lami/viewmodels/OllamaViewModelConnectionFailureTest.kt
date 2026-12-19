@@ -677,11 +677,6 @@ class OllamaViewModelConnectionFailureTest {
             }
             out.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
         }
-        fun provider(address: String) = object : BaseUrlProvider {
-            override suspend fun getActiveOrFirst() = address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
-            override suspend fun getAll() = listOfNotNull(getActiveOrFirst())
-            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
-        }
         val previousUrl = RetrofitClient.currentBaseUrl()
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previousProvider = settings.remoteProviderFlow.first()
@@ -691,7 +686,7 @@ class OllamaViewModelConnectionFailureTest {
             val url = server.url
             settings.saveRemoteProvider(RemoteProvider.STRATA)
             settings.saveStrataConnectionSettings(StrataConnectionSettings(url, "fixture-key"))
-            RetrofitClient.initialize(provider(url))
+            RetrofitClient.initialize(selectedServer(url))
             val vm = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "fixture-model", MutableStateFlow(url), false)
             model = vm
@@ -717,7 +712,7 @@ class OllamaViewModelConnectionFailureTest {
             server.close()
             settings.saveRemoteProvider(previousProvider)
             settings.saveStrataConnectionSettings(previousStrata)
-            RetrofitClient.initialize(provider(previousUrl))
+            RetrofitClient.initialize(selectedServer(previousUrl))
         }
     }
 
