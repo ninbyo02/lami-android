@@ -59,6 +59,11 @@ abstract class StageOzaki2Htp : DefaultTask() {
     abstract val assets: DirectoryProperty
 }
 
+abstract class StageStandardQairt : Exec() {
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
+}
+
 /** Native-library elements from runtime AARs are not matched by manifest merger keys. */
 abstract class StripStandardReleaseFastRpcManifest : DefaultTask() {
     @get:InputFile
@@ -524,12 +529,9 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     sourceSets {
-        maybeCreate("standardDebug").apply {
-            if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
-        }
+        maybeCreate("standardDebug")
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {
-                jniLibs.srcDir(standardQairtReleaseJni)
                 java.srcDir("src/standardNpuRuntime/java")
                 manifest.srcFile("src/standardNpuRuntime/AndroidManifest.xml")
             }
@@ -1219,21 +1221,20 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchEx
 
     val capitalized = variant.name.replaceFirstChar(Char::uppercaseChar)
     val output = if (variant.buildType == "debug") standardQairtDebugJni else standardQairtReleaseJni
-    val stageRuntime = tasks.register<Exec>("stage${capitalized}Qairt250NativeLibs") {
+    val stageRuntime = tasks.register<StageStandardQairt>("stage${capitalized}Qairt250NativeLibs") {
         group = "build"
         inputs.file(standardQairtStager)
         inputs.file(standardQairtManifest)
         inputs.files(standardQairtSdk.map { sdk -> standardQairtSdkPaths.map(sdk::resolve) })
         inputs.dir(standardQairtNativeInputs)
-        outputs.dir(output)
+        libraries.set(output)
         doFirst {
             commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
-                "--native", standardQairtNativeInputs.get(), "--output", output.get().asFile)
+                "--native", standardQairtNativeInputs.get(), "--output", libraries.get().asFile)
         }
     }
-    tasks.matching { it.name == "merge${capitalized}JniLibFolders" }.configureEach {
-        dependsOn(stageRuntime)
-    }
+    // Register the producer with AGP so incremental builds track the selected variant's JNI inputs.
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(stageRuntime, StageStandardQairt::libraries)
 
     if (ozaki2HtpContext != null) {
         val source = layout.projectDirectory.file("src/main/cpp/lami_ozaki2_htp.cpp")
