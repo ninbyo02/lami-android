@@ -84,6 +84,9 @@ import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.spaces.hasSpaceTypeScript
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
 import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
+import io.github.ninbyo02.lami.drive.DriveLiteChatReview
+import io.github.ninbyo02.lami.drive.DriveLiteResult
+import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.text.PythonCodeSyntaxInspector
 import io.github.ninbyo02.lami.ui.text.PythonCodeWarning
@@ -728,6 +731,9 @@ internal fun PlainAssistantMessage(
     onInferenceStatsClick: (() -> Unit)? = null,
     verifyNumbers: Boolean = false,
     verificationQuestion: String? = null,
+    verificationResponse: String? = null,
+    verificationRevision: Long? = null,
+    loadVerificationResponse: (suspend () -> String?)? = null,
     codexHtmlMessage: CodexHtmlMessage? = null,
     codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
@@ -765,18 +771,41 @@ internal fun PlainAssistantMessage(
     }
     val generationLimitLabel = assistantGenerationLimitLabel(inferenceStats?.finishReason)
     val canVerifyNumbers = verifyNumbers && generationLimitLabel == null
-    val checks = if (canVerifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED) {
-        remember(segments, verificationQuestion) {
-            DriveLiteChatVerifier.verify(
-                prose = segments.filterIsInstance<Segment.Text>().map { it.text },
-                precedingQuestion = verificationQuestion.takeIf { segments.size == 1 },
-            )
+    val review = if (canVerifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED) {
+        val responseForVerification = verificationResponse ?: message
+        val state = remember(responseForVerification, verificationQuestion, verificationRevision) {
+            mutableStateOf<DriveLiteChatReview?>(null)
         }
+        LaunchedEffect(responseForVerification, verificationQuestion, verificationRevision) {
+            val storedResponse = try {
+                loadVerificationResponse?.invoke()
+            } catch (_: android.database.sqlite.SQLiteException) {
+                null
+            }
+            state.value = withContext(Dispatchers.Default) {
+                val original = (storedResponse ?: responseForVerification).substringBefore(WEB_SEARCH_SOURCE_DELIMITER)
+                val prose = if (original.length > DriveLiteChatVerifier.MAX_REPLY_LENGTH) listOf(original)
+                else parseFencedCodeSegments(original).filterIsInstance<Segment.Text>().map { it.text }
+                DriveLiteChatVerifier.review(prose = prose, precedingQuestion = verificationQuestion)
+            }
+        }
+        state.value
     } else {
-        emptyList()
+        null
     }
-    val (formulaChecks, proseChecks) = remember(checks) {
-        checks.filter { it.tex != null }.groupBy { it.tex.orEmpty() } to checks.filter { it.tex == null }
+    val visibleChecks = remember(review) {
+        val steps = review?.steps.orEmpty()
+        if (steps.size <= MAX_DRIVE_LITE_STEP_DETAILS) steps
+        else steps.sortedBy { it.result is DriveLiteResult.Verified }.take(MAX_DRIVE_LITE_STEP_DETAILS)
+    }
+    val (formulaChecks, proseChecks) = remember(visibleChecks, segments, messageContent == null) {
+        val renderedFormulas = if (messageContent == null && visibleChecks.any { it.tex != null }) {
+            segments.filterIsInstance<Segment.Text>().asSequence()
+                .flatMap { findLatexMath(normalizeJapaneseMarkdownEmphasis(it.text)).asSequence() }
+                .map(LatexMath::tex).toSet()
+        } else emptySet()
+        val (inline, belowReply) = visibleChecks.partition { it.tex in renderedFormulas }
+        inline.groupBy { it.tex.orEmpty() } to belowReply
     }
 
     Column(
@@ -821,7 +850,7 @@ internal fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
-        if (proseChecks.isNotEmpty()) DriveLiteChatVerification(proseChecks)
+        if (review != null) DriveLiteChatVerification(review, proseChecks, visibleChecks.size)
         if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(

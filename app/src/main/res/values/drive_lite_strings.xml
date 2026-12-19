@@ -30,6 +30,15 @@
     <string name="drive_lite_chat_verified">Checked · %1$s</string>
     <string name="drive_lite_chat_corrected">Correction · %1$s</string>
     <string name="drive_lite_chat_unavailable">Could not verify · %1$s</string>
+    <string name="drive_lite_chat_final_verified">Final answer matches the question · %1$s</string>
+    <string name="drive_lite_chat_final_corrected">Final answer differs · Expected %1$s</string>
+    <string name="drive_lite_chat_final_unavailable">Final answer unverified · %1$s</string>
+    <string name="drive_lite_chat_question_unrecognized">The calculation requested in the question could not be identified.</string>
+    <string name="drive_lite_chat_answer_unrecognized">The final answer could not be identified in the reply.</string>
+    <string name="drive_lite_chat_answer_missing_unit">The final answer is missing a unit.</string>
+    <string name="drive_lite_chat_reply_too_long">The reply is too long to verify.</string>
+    <string name="drive_lite_chat_unparsed_steps">Some equations could not be read for verification.</string>
+    <string name="drive_lite_chat_step_summary">Recognized equations · %1$d match, %2$d differ, %3$d unverified. Showing details for %4$d.</string>
     <string name="drive_lite_chat_predicate">%1$s is %2$s</string>
     <string name="three_phase_y_title">Three-phase Y circuit</string>
     <string name="three_phase_y_conditions_hint">Check the line-to-line voltage and the series resistance and reactance of each phase in the balanced Y load.</string>
