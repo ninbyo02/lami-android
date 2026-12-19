@@ -19,19 +19,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** PCM capture contract shared by the real microphone and deterministic recorded-input tests. */
+internal interface ChatLivePcmSource : AutoCloseable {
+    suspend fun stream(
+        feedback: ChatLiveSpeechAudioFeedback? = null,
+        onPcm: ((ByteArray, Int) -> Unit)? = null,
+        onStarted: suspend () -> Unit,
+    )
+    fun endInput()
+}
+
 /** An explicit PCM format avoids recognizer services misreading the device's native microphone format. */
 internal class ChatLiveSpeechAudioSource private constructor(
     private val reader: ParcelFileDescriptor?,
     private val writer: ParcelFileDescriptor?,
-) : AutoCloseable {
+) : ChatLivePcmSource {
     val descriptor: ParcelFileDescriptor get() = checkNotNull(reader)
     private val ending = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
     @SuppressLint("MissingPermission") // The recognizer checks permission before creating this session.
-    suspend fun stream(
-        feedback: ChatLiveSpeechAudioFeedback? = null,
-        onPcm: ((ByteArray, Int) -> Unit)? = null,
+    override suspend fun stream(
+        feedback: ChatLiveSpeechAudioFeedback?,
+        onPcm: ((ByteArray, Int) -> Unit)?,
         onStarted: suspend () -> Unit,
     ) = withContext(Dispatchers.IO) {
         val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -102,7 +112,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
         }
     }
 
-    fun endInput() { ending.set(true) }
+    override fun endInput() { ending.set(true) }
 
     override fun close() {
         ending.set(true)

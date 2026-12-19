@@ -19,6 +19,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.normalize
 import io.github.ninbyo02.lami.db.AppDatabase
@@ -3201,10 +3202,11 @@ internal class LiveReplyPreparationPreference(context: Context) {
 }
 
 internal class LiveHaasAsrPreference(context: Context) {
-    private val store = context.applicationContext.dataStore
+    private val appContext = context.applicationContext
+    private val store = appContext.dataStore
     private val key = booleanPreferencesKey("live_haas_asr_enabled")
 
-    val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: LamiHaasAsr.enabledByDefault(appContext) }.distinctUntilChanged()
 
     suspend fun setEnabled(value: Boolean) {
         store.edit { it[key] = value }
