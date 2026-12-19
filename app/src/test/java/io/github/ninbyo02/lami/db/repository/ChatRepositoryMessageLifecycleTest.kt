@@ -186,6 +186,24 @@ class ChatRepositoryMessageLifecycleTest {
     }
 
     @Test
+    fun `original response survives completion without entering bounded history queries`() = runTest {
+        val original = "x".repeat(262_142) + "🍀" + "あ".repeat(800_000)
+        val id = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = "", isSendbyMe = false, status = MessageStatus.GENERATING),
+        ).toInt()
+
+        assertTrue(repository.completeAssistantMessage(id, "final", originalResponse = original))
+        assertFalse(repository.completeAssistantMessage(id, "stale", originalResponse = "stale"))
+        assertEquals(null, repository.getMessages(1).first().single().originalResponse)
+        assertEquals(null, repository.getRecentModelMessages(1, 10).single().originalResponse)
+        val saved = requireNotNull(repository.getMessageById(id))
+        assertEquals("final", saved.message)
+        assertEquals(original, saved.originalResponse)
+        repository.updateMessage(saved.copy(localSourceSummary = "metadata"))
+        assertEquals(original, repository.getMessageById(id)?.originalResponse)
+    }
+
+    @Test
     fun `inference only loads the latest eligible chat rows in order`() = runTest {
         repository.insert(Message(chatId = 1, message = "old", isSendbyMe = true))
         repository.insert(Message(chatId = 1, message = "latest prompt", isSendbyMe = true))

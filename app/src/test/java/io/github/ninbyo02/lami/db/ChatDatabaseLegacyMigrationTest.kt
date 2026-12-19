@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
-class ChatDatabaseMigrationTo19Test {
+class ChatDatabaseLegacyMigrationTest {
     private lateinit var context: Context
 
     @Before fun setUp() {
@@ -192,7 +192,7 @@ class ChatDatabaseMigrationTo19Test {
 
     private fun assertPreserved(before: Map<String, List<List<Any?>>>, database: ChatDatabase) {
         val db = database.openHelper.writableDatabase
-        assertEquals(19, db.version)
+        assertEquals(20, db.version)
         before.forEach { (sql, expected) -> assertEquals(sql, expected, db.query(sql).use { it.values() }) }
         db.query("SELECT name FROM sqlite_master WHERE name IN ('agent_task','task_step','task_attempt','task_approval','task_event')")
             .use { assertEquals(5, it.count) }
@@ -200,7 +200,7 @@ class ChatDatabaseMigrationTo19Test {
 
     private inline fun withMigratedDatabase(assertions: (ChatDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ChatDatabase::class.java, DATABASE)
-            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19)
+            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19, ChatDatabase.MIGRATION_19_20)
             .allowMainThreadQueries().build()
         try {
             assertions(database)
@@ -226,6 +226,6 @@ class ChatDatabaseMigrationTo19Test {
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
     private companion object {
-        const val DATABASE = "chat-migration-to-19"
+        const val DATABASE = "chat-legacy-migration"
     }
 }
