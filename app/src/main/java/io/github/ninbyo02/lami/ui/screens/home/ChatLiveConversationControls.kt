@@ -152,7 +152,6 @@ internal fun ChatLiveConversationControls(
     val preferences = remember(context) { SettingsPreferences(context.applicationContext) }
     val backchannelEnabled by preferences.liveConversationBackchannelFlow.collectAsState(initial = true)
     val characterAnimation by preferences.characterAnimationEnabledFlow.collectAsState(initial = true)
-    val customSprite by preferences.spriteCurrentSheetOverrideEnabled.collectAsState(initial = false)
     val requireAddress by preferences.liveConversationRequireAddressFlow.collectAsState(initial = false)
     val followUpEnabled by preferences.liveConversationFollowUpFlow.collectAsState(initial = false)
     val showLatency by preferences.liveConversationLatencyFlow.collectAsState(initial = false)
@@ -610,7 +609,6 @@ internal fun ChatLiveConversationControls(
                     playback = playback,
                     output = output,
                     preparingVoice = preparingVoice,
-                    defaultSprite = !customSprite,
                 )
                 Text(
                     it,
