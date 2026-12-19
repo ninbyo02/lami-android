@@ -9,9 +9,12 @@ import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumen
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.Companion.testBaseUrl
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.Instrumentation
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -908,10 +911,31 @@ class HomeRemoteControlInstrumentedTest {
             currentLocationReply(CurrentLocationFix(12.345678, -45.678901, 18f, 1_795_921_200_000, 500, "gps", false), "検査県検査市")
         }
         fixture.enableResultSpeech()
-        show(); send("ここは何処ですか")
+        show(); send("ここどこ？")
         compose.waitUntil(5_000) { reads.get() == 1 && fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING }
         compose.onNodeWithTag(STATUS).assertTextContains("現在地を取得中", substring = true)
-        release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val openMap = compose.onNodeWithText("Google マップで開く")
+        openMap.assertDoesNotExist()
+        val launchedMap = AtomicReference<Intent>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW || intent.data?.host != "www.google.com") return null
+                launchedMap.set(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            compose.onNodeWithText("開くと、この地点の座標をGoogle マップに渡します。").assertIsDisplayed()
+            assertNull(launchedMap.get())
+            openMap.assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { launchedMap.get() != null }
+            assertEquals("https://www.google.com/maps/search/?api=1&query=12.345678%2C-45.678901", launchedMap.get().data.toString())
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
         val row = fixture.cards().single()
         assertTrue(row.message.contains("検査県検査市")); assertTrue(row.message.contains("12.345678"))
         val metadata = row.remoteControlCardMetadata()!!
@@ -939,6 +963,7 @@ class HomeRemoteControlInstrumentedTest {
         assertTrue(row.remoteControlCardMetadata()!!.currentLocation)
         compose.onNodeWithText("Androidの現在地").assertIsDisplayed()
         compose.onNodeWithText("アプリの権限を開く").assertIsDisplayed()
+        compose.onNodeWithText("Google マップで開く").assertDoesNotExist()
         assertFalse(row.message.contains("緯度")); assertFalse(row.message.contains("Nature Remo"))
         assertEquals(1, fixture.spokenResults.size)
         assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty()); assertEquals(0, fixture.models.get())
