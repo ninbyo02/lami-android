@@ -42,6 +42,7 @@ internal fun rememberLocalDeviceResources(modelPath: String?): State<LocalDevice
             val activityManager = context.getSystemService(ActivityManager::class.java)
             try {
                 while (true) {
+                    genieX?.ensureBound()
                     value = withContext(Dispatchers.IO) {
                         val memory = ActivityManager.MemoryInfo().also { activityManager?.getMemoryInfo(it) }
                         val total = memory.totalMem.takeIf { it > 0 }
@@ -68,6 +69,7 @@ private class ExistingGenieXConnection(private val context: Context) : Closeable
     private var service: IGenieXService? = null
     @Volatile
     private var closed = false
+    private var bindingRegistered = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -79,14 +81,27 @@ private class ExistingGenieXConnection(private val context: Context) : Closeable
         }
 
         override fun onBindingDied(name: ComponentName) {
-            service = null
+            releaseBinding()
+        }
+
+        override fun onNullBinding(name: ComponentName) {
+            releaseBinding()
         }
     }
 
     // Observing a model should never start the inference service or keep it resident.
-    private val bound = context.bindService(
-        Intent(context, GenieXService::class.java), connection, Context.BIND_WAIVE_PRIORITY,
-    )
+    fun ensureBound() {
+        if (closed || bindingRegistered) return
+        bindingRegistered = true
+        val bound = try {
+            context.bindService(
+                Intent(context, GenieXService::class.java), connection, Context.BIND_WAIVE_PRIORITY,
+            )
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!bound) releaseBinding()
+    }
 
     fun loadedContext(modelPath: String): LoadedLocalContext? = try {
         service?.getLoadedContextTokens(modelPath)?.takeIf { it > 0 }?.let(::LoadedLocalContext)
@@ -97,7 +112,18 @@ private class ExistingGenieXConnection(private val context: Context) : Closeable
     override fun close() {
         if (closed) return
         closed = true
+        releaseBinding()
+    }
+
+    private fun releaseBinding() {
         service = null
-        if (bound) context.unbindService(connection)
+        if (!bindingRegistered) return
+        bindingRegistered = false
+        try {
+            // Android also tracks failed binding attempts until unbindService is called.
+            context.unbindService(connection)
+        } catch (_: IllegalArgumentException) {
+            // A rejected binding may already have been removed by the framework.
+        }
     }
 }
