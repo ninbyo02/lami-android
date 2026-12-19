@@ -51,6 +51,18 @@ class LiveConversationTurnTakingPolicyTest {
         }
     }
 
+    @Test fun aStandaloneUnIsABackchannelAfterTheReplyHasFinished() {
+        val policy = LiveConversationTurnTakingPolicy()
+        for (text in listOf("うん。", "ウン。", "ラミィ、うん。")) {
+            val decision = policy.decide(text, final = true, requireAddress = false)
+            assertEquals(text, LiveSpeechIntent.BACKCHANNEL, decision.intent)
+            assertFalse(text, decision.interrupt)
+        }
+        assertEquals(LiveSpeechIntent.REQUEST, policy.decide("うん、次のニュースは？", true, false).intent)
+        assertEquals(LiveSpeechIntent.REQUEST, policy.decide("うん？", true, false).intent)
+        assertEquals(LiveSpeechIntent.IGNORE, policy.decide("うん。", true, true).intent)
+    }
+
     @Test fun anAcknowledgmentWithPlaybackEchoOrAnUnclearShortRevisionKeepsListening() {
         val policy = answering("京都なら嵐山がおすすめです。\nカメラはオフです。")
         assertFalse(policy.decide("うん、嵐山がおすすめです", final = true, requireAddress = false).interrupt)

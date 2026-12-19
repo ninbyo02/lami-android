@@ -284,6 +284,30 @@ class LiveConversationMemoryInstrumentedTest {
         } finally { f.close() }
     }
 
+    @Test fun anOlderSpokenTopicCanBeReopenedAndClearedAfterCompaction() {
+        val f = Fixture(audioOnly = true)
+        f.show()
+        try {
+            f.say("地熱発電の仕組みを説明して")
+            repeat(8) { f.say("会話練習${it + 1}の例を説明して") }
+            compose.runOnIdle {
+                assertTrue(f.memory.isSummaryDue())
+                f.scope.launch {
+                    f.memory.compactSummary()
+                    f.summary = f.memory.summary()
+                }
+            }
+            compose.waitUntil(8_000) { f.summary?.contains("要約した話題") == true }
+            compose.onNodeWithTag("live-conversation-memory").assertTextContains("要約した話題", substring = true)
+
+            val reopened = f.say("地熱発電の話に戻って")
+            assertTrue(reopened.turn!!.context.contains("以前の会話の要約"))
+            assertTrue(reopened.turn.context.contains("地熱発電"))
+            compose.onNodeWithTag("live-conversation-memory-clear").performClick()
+            assertNotNull(f.say("地熱発電の話に戻って").clarification)
+        } finally { f.close() }
+    }
+
     @Test fun cameraConversationAnswersAnAsideBeforeAnnouncingTheOriginalImagesLatestResults() {
         val f = Fixture(deferImageLookup = true); f.show()
         try {

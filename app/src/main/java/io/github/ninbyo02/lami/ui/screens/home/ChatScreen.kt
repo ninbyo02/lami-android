@@ -415,7 +415,7 @@ private data class LiveClarificationReading(
     val cameraEpoch: Long,
 )
 
-private class LocalLiveConversationState {
+private class LocalLiveConversationState(private val scope: CoroutineScope) {
     val remoteControl = LiveConversationRemoteControl()
     val memory = LiveConversationMemory(SystemClock::elapsedRealtime)
     val latency = LiveConversationLatency(SystemClock::elapsedRealtime)
@@ -426,6 +426,7 @@ private class LocalLiveConversationState {
     var lastTiming: LiveConversationTtsTrace? = null
     var calendarTiming: LiveConversationTtsTrace? = null
     var memorySummary by mutableStateOf<String?>(null)
+    private var summaryJob: Job? = null
     var modelKey: String? = null
     var pendingQuestion by mutableStateOf<LocalLiveVoiceQuestion?>(null)
     var sessionId by mutableStateOf<Long?>(null)
@@ -437,6 +438,24 @@ private class LocalLiveConversationState {
     var lastQuestion: String? = null
     var interruptedQuestion: String? = null
     var interruptedAt: Long = 0
+
+    fun refreshMemorySummary() {
+        memorySummary = memory.summary()
+        if (!memory.isSummaryDue() || summaryJob?.isActive == true) return
+        summaryJob = scope.launch {
+            while (memory.isSummaryDue()) {
+                memory.compactSummary()
+                memorySummary = memory.summary()
+            }
+        }
+    }
+
+    fun clearMemory() {
+        summaryJob?.cancel()
+        summaryJob = null
+        memory.clear()
+        memorySummary = null
+    }
 
     fun cancelBackgroundSearch(search: LiveVisualSearch) {
         val question = backgroundSearch ?: return
@@ -1228,8 +1247,9 @@ internal fun Home(
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
-    val liveConversation = remember(effectiveChatId) { LocalLiveConversationState() }
-    DisposableEffect(liveConversation) { onDispose { liveConversation.memory.clear(); liveConversation.latency.clear() } }
+    val coroutineScope = rememberCoroutineScope()
+    val liveConversation = remember(effectiveChatId) { LocalLiveConversationState(coroutineScope) }
+    DisposableEffect(liveConversation) { onDispose { liveConversation.clearMemory(); liveConversation.latency.clear() } }
     var remoteControlChatOpen by remember { mutableStateOf(false) }
     var expandDialogOpen by rememberSaveable { mutableStateOf(false) }
     val selectedModel by viewModel.selectedModel.collectAsState()
@@ -1240,7 +1260,6 @@ internal fun Home(
     val latestInferenceStats by viewModel.latestInferenceStats.collectAsState()
     val baseUrl by viewModel.baseUrl.collectAsState()
     val snackbarHostState = LocalAppSnackbarHostState.current
-    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val spaceWorkspace = remember(context.applicationContext, effectiveChatId) {
         SpaceWorkspace(SpaceStore.get(context), effectiveChatId)
@@ -4509,7 +4528,7 @@ internal fun Home(
         val completedReply = liveConversation.memory.complete(question.memoryTurn, reply)
         liveConversation.completedAddressedAnswer = completedReply?.takeIf { question.speechAddress != LiveSpeechAddress.NONE }
         val resumable = allowReadingResume && completedReply != null
-        liveConversation.memorySummary = liveConversation.memory.summary()
+        liveConversation.refreshMemorySummary()
         question.timing?.answerReady()
         liveConversation.answer = reply
         val audio = latestConversationAudio
@@ -4652,8 +4671,7 @@ internal fun Home(
         liveConversation.latency.clear()
         liveConversation.lastTiming = null
         liveConversation.modelKey = null
-        liveConversation.memory.clear()
-        liveConversation.memorySummary = null
+        liveConversation.clearMemory()
         liveConversation.lastQuestion = null
         liveConversation.interruptedQuestion = null
         liveConversation.remoteControl.cancel()
@@ -6301,7 +6319,7 @@ internal fun Home(
         if (liveConversation.sessionId == null) return@LaunchedEffect
         assistantLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                liveConversation.memorySummary = liveConversation.memory.summary()
+                liveConversation.refreshMemorySummary()
                 delay(30_000)
             }
         }
@@ -6464,10 +6482,9 @@ internal fun Home(
                             remoteConversation.cancel()
                             liveConversation.answer = null
                             liveConversation.turnError = null
-                            liveConversation.memory.clear()
+                            liveConversation.clearMemory()
                             liveConversation.latency.clear()
                             liveConversation.lastTiming = null
-                            liveConversation.memorySummary = null
                             liveConversation.camera.close()
                             if (liveConversation.preferredCamera && canAttachChatImage) liveConversation.camera.request(true)
                             liveConversation.modelKey = liveConversationModelKey
@@ -6684,7 +6701,7 @@ internal fun Home(
                             liveConversation.specificationDiscussion || latestConversationAudio.tts?.isSpeaking?.value == true
                         ) return@prepare null
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
-                            liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey)),
+                            liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey), question),
                             SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts)
                     },
                     onCancelBackgroundSearch = { token ->
@@ -6715,9 +6732,8 @@ internal fun Home(
                     onClearMemory = {
                         latestConversationAudio.tts?.discardReading()
                         liveConversation.cancelBackgroundSearch(webSearches.live)
-                        liveConversation.memory.clear()
+                        liveConversation.clearMemory()
                         liveConversation.completedAddressedAnswer = null
-                        liveConversation.memorySummary = null
                         liveConversation.lastQuestion = null
                         liveConversation.interruptedQuestion = null
                         webSearches.live.clear()

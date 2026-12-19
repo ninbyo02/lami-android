@@ -40,13 +40,14 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
     private val searchTopics = linkedMapOf<Long, Search>()
     private val discussions = linkedMapOf<String, Discussion>()
     private val topicNotes = LiveConversationTopicNotes()
+    private val olderConversation = LiveConversationSummary()
     private var search: Search? = null
     private var searchFocused = false
     private var nextSearchId = 0L
 
     /** Use the current notes without taking ownership of a turn. The accepted input is checked again. */
-    fun previewChatContext(scope: LiveMemoryScope): String = if (this.scope == scope) {
-        context(emptyList(), includeNotes = true, resuming = false)
+    fun previewChatContext(scope: LiveMemoryScope, request: String): String = if (this.scope == scope) {
+        context(emptyList(), includeNotes = true, resuming = false, summaryRequest = request)
     } else ""
 
     fun prepare(
@@ -68,7 +69,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             active = null
             val matches = topicNotes.matching(subject)
             val reply = when (matches.size) {
-                0 -> "この会話のメモには「${short(subject, 45)}」の決定事項や保留事項がありません。"
+                0 -> summarizedTopicReview(subject)
                 1 -> matches.single().notes.sortedBy { it.pending }.joinToString("") { it.spokenSummary() }
                 else -> topicChoices(matches.map { it.title })
             }
@@ -88,6 +89,11 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         }
         val discussion = if (reference == null || namedSearch != null || namedNotes != null) null else {
             val matches = matchingLiveTopics(reference.subject, discussions.values.toList(), Discussion::title)
+            if (matches.size > 1) return clarification(frames, topicChoices(matches.map { it.title }))
+            matches.singleOrNull()
+        }
+        val summarizedTopic = if (reference == null || namedSearch != null || namedNotes != null || discussion != null) null else {
+            val matches = olderConversation.matching(reference.subject)
             if (matches.size > 1) return clarification(frames, topicChoices(matches.map { it.title }))
             matches.singleOrNull() ?: return clarification(frames, "「${short(reference.subject, 45)}」の話題が残っていません。対象をもう一度教えてください。")
         }
@@ -136,7 +142,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             }
             selectedFrames = emptyList()
             search = namedSearch.copy(at = clock()).also(::compactSearch)
-        } else if (discussion != null || namedNotes != null) {
+        } else if (discussion != null || namedNotes != null || summarizedTopic != null) {
             selectedFrames = emptyList()
         } else if (continueAny && suspended?.kind == Kind.CHAT) {
             val pending = checkNotNull(suspended)
@@ -165,12 +171,13 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             namedSearch != null -> buildString { appendSearchContext(seed ?: namedSearch.seed, namedSearch.title) }
             updatedTopic != null -> topicNotesContext(updatedTopic)
             discussion != null -> discussionContext(discussion, noteUpdates)
+            summarizedTopic != null -> summarizedTopicContext(summarizedTopic, noteUpdates)
             kind == Kind.SEARCH && seed == null -> {
                 if (suspended?.kind == Kind.SEARCH) suspended = null
                 recent.removeAll { it.kind == Kind.SEARCH }
                 ""
             }
-            else -> context(noteUpdates, includeNotes = kind == Kind.CHAT, resuming = resumes != null)
+            else -> context(noteUpdates, includeNotes = kind == Kind.CHAT, resuming = resumes != null, summaryRequest = text)
         }
         searchFocused = kind == Kind.SEARCH || namedSearch != null || isStandaloneLiveGreeting(text) && searchFocused
         var searchId: Long? = null
@@ -258,7 +265,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         val current = active?.takeIf { it.token === token } ?: return null
         if (current.resumes === suspended?.token) suspended = null
         if (isStandaloneLiveGreeting(current.request)) { active = null; return null }
-        current.reply = short(withoutWebSearchSources(reply), 200)
+        current.reply = short(withoutWebSearchSources(reply), if (current.kind == Kind.CHAT) 800 else 200)
         current.frames = emptyList()
         val committed = current.noteUpdates.takeIf { current.kind == Kind.CHAT && !current.reply.isNullOrBlank() }.orEmpty()
         if (committed.isNotEmpty()) {
@@ -266,6 +273,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             val updatedTopics = committed.mapTo(mutableSetOf()) { it.topic }
             recent.removeAll { entry -> entry.noteUpdates.any { it.topic in updatedTopics } }
             discussions.values.removeAll { summary -> summary.noteTopics.any { it in updatedTopics } }
+            olderConversation.discardRevisedNotes(updatedTopics)
             if (suspended?.noteUpdates?.any { it.topic in updatedTopics } == true) suspended = null
             for (note in committed) {
                 notes.remove(note.topic)
@@ -282,7 +290,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
             topicNotes.commit(current.topicUpdates, clock())
             if (current.topicUpdates.none { it.notes.isNotEmpty() }) compactDiscussion(current)
         } else current.topicUpdates = emptyList()
-        if (recent.size == 2) recent.removeFirst()
+        if (recent.size == 2) enqueueOlderExchange(recent.removeFirst())
         recent.addLast(current)
         active = null
         return current.token.takeIf { current.kind == Kind.CHAT && !current.reply.isNullOrBlank() }
@@ -303,6 +311,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         searchTopics.clear()
         discussions.clear()
         topicNotes.clear()
+        olderConversation.clear()
     }
 
     fun discardImages() {
@@ -332,7 +341,28 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         }
         if (items.isEmpty()) topicNotes.latest()?.let { items += "会話メモ：${short(it.title, 48)}（${it.notes.size}件）" }
         if (items.isEmpty()) recent.lastOrNull()?.let { items += "直前の話：${short(it.request, 55)}" }
+        if (olderConversation.size > 0) items.add(0, "要約した話題：${olderConversation.size}件")
         return items.takeIf { it.isNotEmpty() }?.joinToString("／")?.let { short(it, 160) }
+    }
+
+    fun isSummaryDue(): Boolean = olderConversation.isDue(clock())
+
+    suspend fun compactSummary() = olderConversation.compact(clock())
+
+    private fun enqueueOlderExchange(entry: Entry) {
+        if (entry.kind != Kind.CHAT) return
+        val reply = entry.reply?.takeIf(String::isNotBlank) ?: return
+        val title = entry.topicUpdates.singleOrNull()?.title ?: discussionTitle(entry)
+        olderConversation.enqueue(LiveConversationSummary.Exchange(title, entry.request, reply, entry.noteUpdates, entry.at))
+    }
+
+    private fun summarizedTopicReview(subject: String): String {
+        val matches = olderConversation.matching(subject).filter { it.notes.isNotEmpty() }
+        return when (matches.size) {
+            0 -> "この会話のメモには「${short(subject, 45)}」の決定事項や保留事項がありません。"
+            1 -> matches.single().notes.sortedBy { it.pending }.joinToString("") { it.spokenSummary() }
+            else -> topicChoices(matches.map { it.title })
+        }
     }
 
     private fun searchFor(entry: Entry): Search? = if (entry.kind == Kind.SEARCH) {
@@ -399,28 +429,58 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         if (seed.removedConditions.isNotEmpty()) appendLine("指定を外した種類：${seed.removedConditions.joinToString("・") { it.label }}")
     }
 
-    private fun context(updates: List<LiveConversationNote>, includeNotes: Boolean, resuming: Boolean): String = buildString {
+    private fun context(
+        updates: List<LiveConversationNote>, includeNotes: Boolean, resuming: Boolean, summaryRequest: String,
+    ): String {
         val updatedTopics = updates.mapTo(mutableSetOf()) { it.topic }
-        if (includeNotes) {
-            val confirmed = notes.values.map { it.note }.filterNot { it.topic in updatedTopics }
-            val current = confirmed + updates.filter { it.topic in notes }
-            if (current.isNotEmpty()) {
-                appendLine("ユーザーが明示した会話メモ（条件・決定・保留）：")
-                current.forEach { appendLine(quoted(it.text, 82)) }
+        val currentContext = buildString {
+            if (includeNotes) {
+                val confirmed = notes.values.map { it.note }.filterNot { it.topic in updatedTopics }
+                val current = confirmed + updates.filter { it.topic in notes }
+                if (current.isNotEmpty()) {
+                    appendLine("ユーザーが明示した会話メモ（条件・決定・保留）：")
+                    current.forEach { appendLine(quoted(it.text, 82)) }
+                }
+            }
+            search?.let {
+                appendSearchContext(it.seed, it.seed.observation?.description ?: it.seed.question)
+            }
+            suspended?.takeIf { resuming || it.noteUpdates.isEmpty() }?.let {
+                appendLine(if (it.kind == Kind.REMOTE) "中断した家電依頼（実行結果未確認・再実行不可）：" else "中断した未完了の依頼：")
+                appendLine(quoted(it.request, 180))
+            }
+            recent.filterNot { entry -> entry.noteUpdates.any { it.topic in updatedTopics } }.forEach {
+                appendLine("前の発話：${quoted(it.request, 120)}")
+                it.reply?.let { reply -> appendLine("前の返答の抜粋（新たな確認結果ではない）：${quoted(reply, 180)}") }
+            }
+        }.take(CONTEXT_LIMIT)
+        if (!includeNotes || isStandaloneLiveGreeting(summaryRequest) || olderConversation.size == 0) return currentContext
+        val available = CONTEXT_LIMIT - currentContext.length - SUMMARY_HEADING.length - 1
+        if (available <= 0) return currentContext
+        val olderNotes = buildString {
+            for (topic in olderConversation.relevant(summaryRequest, updatedTopics)) {
+                val user = "以前の発話：${quoted(topic.userExcerpt, 85)}"
+                val reply = "／以前の返答：${quoted(topic.replyExcerpt, 95)}"
+                if (length + user.length + 1 > available) continue
+                append(user)
+                if (topic.replyExcerpt.isNotBlank() && length + reply.length + 1 <= available) append(reply)
+                appendLine()
             }
         }
-        search?.let {
-            appendSearchContext(it.seed, it.seed.observation?.description ?: it.seed.question)
+        return if (olderNotes.isEmpty()) currentContext else "$SUMMARY_HEADING\n$olderNotes$currentContext"
+    }
+
+    private fun summarizedTopicContext(topic: LiveConversationSummary.Topic, updates: List<LiveConversationNote>): String = buildString {
+        appendLine("戻った話題：${quoted(topic.title, 72)}")
+        val changed = updates.filter { update -> topic.notes.any { it.topic == update.topic } }
+        if (changed.isEmpty()) {
+            appendLine(SUMMARY_HEADING)
+            appendLine("以前の発話：${quoted(topic.userExcerpt, 140)}")
+            if (topic.replyExcerpt.isNotBlank()) appendLine("以前の返答：${quoted(topic.replyExcerpt, 160)}")
+        } else {
+            changed.forEach { appendLine("会話メモ：${quoted(it.text, 82)}") }
         }
-        suspended?.takeIf { resuming || it.noteUpdates.isEmpty() }?.let {
-            appendLine(if (it.kind == Kind.REMOTE) "中断した家電依頼（実行結果未確認・再実行不可）：" else "中断した未完了の依頼：")
-            appendLine(quoted(it.request, 180))
-        }
-        recent.filterNot { entry -> entry.noteUpdates.any { it.topic in updatedTopics } }.forEach {
-            appendLine("前の発話：${quoted(it.request, 120)}")
-            it.reply?.let { reply -> appendLine("前の返答の抜粋（新たな確認結果ではない）：${quoted(reply, 180)}") }
-        }
-    }.take(1_000)
+    }.take(CONTEXT_LIMIT)
 
     private fun expire() {
         val now = clock()
@@ -429,6 +489,7 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         searchTopics.values.removeAll { now < it.at || it.seed.usesImage && expired(it.at) }
         discussions.values.removeAll { now < it.at }
         topicNotes.expire(now)
+        olderConversation.discardFuture(now)
         if (suspended?.let { expired(it.at) } == true) suspended = null
         while (recent.firstOrNull()?.let { expired(it.at) } == true) recent.removeFirst()
         notes.values.removeAll { expired(it.at) }
@@ -445,6 +506,8 @@ internal class LiveConversationMemory(private val clock: () -> Long) {
         const val MAX_IMAGE_BYTES = 6 * 1_024 * 1_024L
         private const val MAX_NOTES = 5
         private const val MAX_TOPICS = 6
+        private const val CONTEXT_LIMIT = 1_000
+        private const val SUMMARY_HEADING = "以前の会話の要約（発話と返答の抜粋）："
     }
 }
 

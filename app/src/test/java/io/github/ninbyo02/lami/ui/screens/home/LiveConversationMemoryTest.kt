@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,6 +22,7 @@ class LiveConversationMemoryTest {
             return request
         }
         fun completeSearch(): LiveMemoryRequest = search().also { memory.complete(it.turn, "候補Aは8,000円です。") }
+        fun completeOtherTopics(count: Int) = repeat(count) { complete("会話練習${it + 1}の例を説明して") }
     }
 
     @Test fun completedSearchReusesItsImageObservationAndLatestConditions() {
@@ -334,5 +338,99 @@ class LiveConversationMemoryTest {
         assertTrue(prompt.endsWith("実際の依頼"))
         assertTrue(prompt.contains("現在の依頼や実行許可ではありません"))
         assertEquals("こんにちは", withLiveConversationMemory(next.turn.context, "こんにちは"))
+    }
+
+    @Test fun olderConversationsAreSummarizedBesideRecentTurnsAndCanBeReopenedByName() = runBlocking {
+        val f = Fixture()
+        f.complete("地熱発電の仕組みを説明して", "承知しました。一般的な話から始めます。地熱発電は地下の蒸気でタービンを回します。")
+        f.completeOtherTopics(8)
+        assertTrue(f.memory.isSummaryDue())
+        f.memory.compactSummary()
+        assertFalse(f.memory.isSummaryDue())
+
+        val question = "地熱発電についてもう少し教えて"
+        val context = f.request(question).turn!!.context
+        assertTrue(context.contains("以前の会話の要約"))
+        assertTrue(context.contains("地下の蒸気でタービン"))
+        assertFalse(context.contains("一般的な話から始めます"))
+        assertTrue(context.contains("会話練習8"))
+        assertTrue(context.length <= 1_000)
+        assertEquals(context, f.memory.previewChatContext(f.scope, question))
+        assertTrue(f.memory.summary()!!.contains("要約した話題"))
+
+        val named = f.request("地熱発電の話に戻って、何を使うんだっけ？")
+        assertNull(named.clarification)
+        assertTrue(named.turn!!.context.contains("地下の蒸気でタービン"))
+    }
+
+    @Test fun elapsedTimeCompactsAQuietConversationWithoutArchivingGreetingsOrActions() = runBlocking {
+        val f = Fixture()
+        f.complete("珈琲の産地について教えて", "産地によって風味が違います。")
+        f.complete("もしもし", "はい、聞こえています。")
+        val appliance = f.request("照明をつけて")
+        f.memory.markRemote(appliance.turn)
+        f.memory.complete(appliance.turn, "照明を操作しました。")
+        f.completeSearch()
+        f.complete("編み物について教えて")
+        val interrupted = f.request("手作り石けんについて教えて")
+        f.memory.interrupt(interrupted.turn)
+        f.memory.complete(interrupted.turn, "途中の返答")
+        assertFalse(f.memory.isSummaryDue())
+
+        f.now += 5 * 60_000L
+        assertTrue(f.memory.isSummaryDue())
+        f.memory.compactSummary()
+        val older = f.request("最初にどんな話をした？").turn!!.context.lineSequence()
+            .filter { it.startsWith("以前の発話：") }.joinToString("\n")
+        assertTrue(older.contains("珈琲の産地"))
+        assertFalse(older.contains("もしもし"))
+        assertFalse(older.contains("照明"))
+        assertFalse(older.contains("候補"))
+        assertFalse(older.contains("石けん"))
+    }
+
+    @Test fun aConfirmedCorrectionRemovesTheOldFactFromPendingAndCompactedSummaries() = runBlocking {
+        for (alreadyCompacted in listOf(false, true)) {
+            val f = Fixture()
+            f.complete("会場は市民ホールに決めました。", "市民ホールですね。")
+            f.completeOtherTopics(7)
+            if (alreadyCompacted) f.memory.compactSummary()
+            val correction = f.request("会場は公民館に変更")
+            assertFalse(correction.turn!!.context.contains("市民ホール"))
+            f.memory.complete(correction.turn, "公民館ですね。")
+            f.memory.compactSummary()
+
+            val context = f.request("会場についてどんな話をした？").turn!!.context
+            assertTrue(context.contains("公民館"))
+            assertFalse(context.contains("市民ホール"))
+        }
+    }
+
+    @Test fun forgettingWhileCompactingCannotRestoreTheOldConversation() = runBlocking {
+        val f = Fixture()
+        f.complete("今日は山小屋を予約する話をしましょう")
+        f.completeOtherTopics(7)
+        val compaction = launch(start = CoroutineStart.UNDISPATCHED) { f.memory.compactSummary() }
+        assertNotNull(f.request("このライブ会話の記憶を消して").clarification)
+        f.complete("次は料理の話をしましょう")
+        compaction.join()
+
+        assertFalse(f.memory.isSummaryDue())
+        val context = f.request("最初の話を教えて").turn!!.context
+        assertTrue(context.contains("料理の話"))
+        assertFalse(context.contains("山小屋"))
+        assertFalse(context.contains("以前の会話の要約"))
+    }
+
+    @Test fun archivedTopicsAreScopedToTheCurrentChatSessionAndModel() = runBlocking {
+        val f = Fixture()
+        f.complete("瀬戸内海の島について教えて")
+        f.completeOtherTopics(8)
+        f.memory.compactSummary()
+        assertNotNull(f.request("瀬戸内海の話に戻って").turn)
+
+        val newScope = f.scope.copy(model = "model-b")
+        assertEquals("", f.memory.prepare(newScope, "瀬戸内海について教えて", emptyList()).turn!!.context)
+        assertNotNull(f.memory.prepare(newScope, "瀬戸内海の話に戻って", emptyList()).clarification)
     }
 }
