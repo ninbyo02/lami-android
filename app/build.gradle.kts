@@ -42,7 +42,8 @@ abstract class StageBundledAgentSkills : DefaultTask() {
             from(sourceDirectory) {
                 include("web-search/SKILL.md", "web-search/references/**",
                     "google-calendar/SKILL.md", "google-calendar/references/**",
-                    "device-motion/SKILL.md", "device-motion/references/**")
+                    "device-motion/SKILL.md", "device-motion/references/**",
+                    "link-test-payment/SKILL.md", "link-test-payment/references/**")
                 into("skills")
             }
             into(outputDirectory)

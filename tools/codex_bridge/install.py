@@ -23,7 +23,11 @@ def main():
     parser.add_argument("--bridge-url", help="HTTPS URL ending in /v1 advertised in the registration QR")
     parser.add_argument("--workspace", type=Path)
     parser.add_argument("--playwright-module", type=Path, help="Installed Playwright module for automatic mobile HTML checks")
+    parser.add_argument("--link-cli", type=Path, help="Installed Stripe Link CLI for test payments")
+    parser.add_argument("--link-auth-file", type=Path, help="Private Link CLI authentication file for test payments")
     args = parser.parse_args()
+    if (args.link_cli is None) != (args.link_auth_file is None):
+        parser.error("--link-cli and --link-auth-file must be supplied together")
     os.umask(0o077)
     codex = shutil.which("codex")
     if not codex:
@@ -69,6 +73,12 @@ def install_bridge(args, codex, config_dir):
         if not node or not chrome or not (args.playwright_module / "package.json").is_file():
             raise SystemExit("HTML browser checks need Node.js, Chrome/Chromium, and the installed Playwright module")
         config["html_validation"] = {"node": node, "chrome": chrome, "playwright": str(args.playwright_module.resolve())}
+    if args.link_cli is not None:
+        node = shutil.which("node")
+        cli, auth = args.link_cli.absolute(), args.link_auth_file.absolute()
+        if not node or not cli.is_file() or not os.access(cli, os.X_OK) or not auth.is_file():
+            raise SystemExit("Link test payments need Node.js, an installed Link CLI and a logged-in Link auth file")
+        config["link_test"] = {"cli": str(cli), "node": node, "auth_file": str(auth)}
     write_private_file(config_path, (json.dumps(config, indent=2) + "\n").encode())
     script = Path(__file__).resolve().with_name("server.py")
     unit = Path.home() / ".config/systemd/user/lami-codex-bridge.service"
