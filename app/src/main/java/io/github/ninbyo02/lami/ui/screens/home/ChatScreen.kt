@@ -12,6 +12,7 @@ import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
+import io.github.ninbyo02.lami.skills.web.localResearchCommand
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
 import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
 import io.github.ninbyo02.lami.skills.calendar.isCalendarScheduleRequest
@@ -5750,7 +5751,7 @@ internal fun Home(
     val imeOnlyPx = (imeBottomPx - navBottomPx).coerceAtLeast(0)
     val bottomDp = with(density) { imeOnlyPx.toDp() }
 
-    fun createRemoteControlModel(): RemoteControlChatModel {
+    fun createToolModel(genieXMaxOutputTokens: Int): RemoteControlChatModel {
         val requestInferenceTarget = selectedInferenceTarget
         val requestGenieXRoute = genieXRoute
         val requestSelectedModel = selectedModel
@@ -5795,7 +5796,9 @@ internal fun Home(
                         prepared = true
                     }
                     if (requestGenieXRoute != null) {
-                        return@withContext generateRemoteControlGenieXPlan(genieXClient, requestGenieXRoute, plan)
+                        return@withContext generateRemoteControlGenieXPlan(
+                            genieXClient, requestGenieXRoute, plan, maxOutputTokens = genieXMaxOutputTokens,
+                        )
                     }
                     val backends = chosenBackend?.let(::listOf) ?: if (requestBackendSetting == PreferredBackendDryRunSetting.DEFAULT)
                         requestBackendPlan.filter { it != ResidentInferenceBackend.SERVER }
@@ -5862,6 +5865,8 @@ internal fun Home(
             }
         }
     }
+
+    fun createRemoteControlModel() = createToolModel(io.github.ninbyo02.lami.geniex.GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS)
 
     val remoteConversationPolicy = remember(effectiveChatId) { RemoteControlConversationPolicy() }
     val remoteLifecycleOwner = LocalLifecycleOwner.current
@@ -6312,6 +6317,16 @@ internal fun Home(
     }
     val liveConversationModelKey = if (selectedInferenceTarget == InferenceTarget.LOCAL)
         "${composerLocalModelPath.orEmpty()}:${genieXRoute?.compute?.name.orEmpty()}" else "server:${activeRemoteProvider.storageValue}:$baseUrl:$selectedModel"
+    var localResearchTopic by remember(effectiveChatId, liveConversationModelKey, preferredBackendDryRunSetting) {
+        mutableStateOf<String?>(null)
+    }
+    fun canStartLocalResearch(): Boolean =
+        selectedInferenceTarget == InferenceTarget.LOCAL && !isInferenceRunningUi &&
+            !isLocalRunningRaw && !isServerRunningRaw && !localSendStarting && !localImageRunState.busy &&
+            liveConversation.sessionId == null && !inlineRemoteState.busy && !remoteControlChatOpen &&
+            mcpPendingDraft == null && !isRemoteControlModelBusy && !isRemoteControlNormalDraining && !webSearches.composer.busy &&
+            !preferredBackendManualRecreateInProgress && localInferenceEngineState != LocalInferenceEngineState.PREPARING &&
+            localInferenceJob?.isCompleted != false && remoteRequestJob?.isCompleted != false
     LaunchedEffect(canUseLocalLiveConversation, liveConversation.sessionId, liveConversationModelKey) {
         if (!canUseLocalLiveConversation || liveConversation.sessionId != null && liveConversation.modelKey != liveConversationModelKey) endLiveConversation()
     }
@@ -6390,6 +6405,16 @@ internal fun Home(
                 onDismissRequest = { attachSheetOpen = false },
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (selectedInferenceTarget == InferenceTarget.LOCAL) {
+                        ListItem(
+                            modifier = Modifier.testTag("local-research-open").clickable {
+                                attachSheetOpen = false
+                                localResearchTopic = userPrompt
+                            },
+                            headlineContent = { Text("深掘り調査") },
+                            supportingContent = { Text("検索記録と照合済みの引用を保存") },
+                        )
+                    }
                     ListItem(
                         modifier = Modifier.testTag("remote-control-chat-open").clickable(enabled =
                             !isLocalRunningRaw && !isServerRunningRaw && !isRemoteControlModelBusy && !isRemoteControlNormalDraining &&
@@ -7476,6 +7501,14 @@ internal fun Home(
                                                 toggle = false
                                                 mcpPendingDraft = mcpDraft
                                                 return@send
+                                            }
+                                            if (plainChat && selectedInferenceTarget == InferenceTarget.LOCAL) {
+                                                localResearchCommand(userPrompt)?.let { topic ->
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    localResearchTopic = topic
+                                                    return@send
+                                                }
                                             }
                                             if (plainChat) {
                                                 val id = effectiveChatId ?: return@send
@@ -14955,6 +14988,19 @@ internal fun Home(
     liveConversationDialog()
     // Emit after the live dialog so confirmation/authentication is the foreground modal.
     SesameConversationDialogs(sesameChat)
+
+    localResearchTopic?.let { topic ->
+        LocalResearchDialog(
+            initialTopic = topic,
+            modelAvailable = localInferenceAvailable,
+            canStart = ::canStartLocalResearch,
+            newModel = {
+                check(selectedInferenceTarget == InferenceTarget.LOCAL)
+                createToolModel(genieXMaxOutputTokens = 768)
+            },
+            onDismiss = { localResearchTopic = null },
+        )
+    }
 
     if (remoteControlChatOpen) {
         RemoteControlChatSheet(
