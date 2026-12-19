@@ -47,7 +47,7 @@ class LocalModelResourceDeviceInstrumentedTest {
         val observed = AtomicReference(LocalDeviceResources())
         compose.setContent {
             MaterialTheme {
-                val resources by rememberLocalDeviceResources(null)
+                val resources = rememberLocalDeviceResources(null).value
                 SideEffect { observed.set(resources) }
                 Text("Device memory validation")
             }
@@ -88,7 +88,7 @@ class LocalModelResourceDeviceInstrumentedTest {
         var displayedPath by mutableStateOf(path)
         compose.setContent {
             MaterialTheme {
-                val resources by rememberLocalDeviceResources(displayedPath)
+                val resources = rememberLocalDeviceResources(displayedPath).value
                 SideEffect { observed.set(resources) }
                 Text("NPU context validation")
             }
