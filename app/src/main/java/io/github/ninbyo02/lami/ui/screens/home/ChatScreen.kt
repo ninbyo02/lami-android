@@ -22,6 +22,7 @@ import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
 import io.github.ninbyo02.lami.skills.web.webSearchSubject
 import io.github.ninbyo02.lami.skills.motion.AndroidDeviceAccelerationSource
 import io.github.ninbyo02.lami.skills.motion.deviceMotionRequest
+import io.github.ninbyo02.lami.skills.payment.linkTestCommand
 import io.github.ninbyo02.lami.spaces.SpaceRequest
 import io.github.ninbyo02.lami.spaces.SpaceLocation
 import io.github.ninbyo02.lami.spaces.SpaceStore
@@ -5899,6 +5900,17 @@ internal fun Home(
     }
     DisposableEffect(calendarScheduling) { onDispose { calendarScheduling.close() } }
     DisposableEffect(calendarReading) { onDispose { calendarReading.close() } }
+    var linkPaymentDialog by remember(effectiveChatId) { mutableStateOf<LinkTestDialogRequest?>(null) }
+    fun openLinkTest(text: String, sessionId: Long? = null): Boolean {
+        val command = linkTestCommand(text) ?: return false
+        val chatId = effectiveChatId ?: return false
+        if (linkPaymentDialog != null) return false
+        cancelAssistantCapture()
+        stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+        latestConversationAudio.tts?.discardReading()
+        linkPaymentDialog = linkTestDialogRequest(chatId, text, command, activeRemoteProfile?.codex, sessionId)
+        return true
+    }
     val motionView = androidx.compose.ui.platform.LocalView.current
     val deviceMotion = remember(effectiveChatId, viewModel, coroutineScope) {
         DeviceMotionConversation(
@@ -6411,6 +6423,18 @@ internal fun Home(
                         supportingContent = { Text("Google Workspace・HTTPS MCP") },
                     )
                     ListItem(
+                        modifier = Modifier.testTag("link-test-compose").clickable(enabled = !hasComposerMedia &&
+                            !isInferenceRunningUi && !inlineRemoteState.busy && linkPaymentDialog == null &&
+                            !deviceMotion.active && !calendarScheduling.active && !calendarReading.active && !sesameChat.busy &&
+                            !webSearches.composer.busy && liveConversation.sessionId == null) {
+                            attachSheetOpen = false
+                            webSearchMode = false
+                            openLinkTest("Linkで100円のテスト決済")
+                        },
+                        headlineContent = { Text("Linkテスト決済") },
+                        supportingContent = { Text("Linkの登録カードで、実請求のない決済テスト") },
+                    )
+                    ListItem(
                         modifier = Modifier.testTag("drive_lite_open").clickable {
                             attachSheetOpen = false
                             driveLiteVerificationOpen = true
@@ -6604,6 +6628,22 @@ internal fun Home(
         ))
     }
 
+    fun submitLinkTestLiveQuestion(sessionId: Long, transcript: String, speech: LiveSpeechRequest): Boolean {
+        if (sessionId != liveConversation.sessionId || !canStartLocalCameraQuestion ||
+            liveConversation.turn != null || liveConversation.pendingQuestion != null ||
+            liveConversation.backgroundSearch != null || liveConversation.specificationDiscussion ||
+            webSearchMode || hasComposerMedia || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+        if (!openLinkTest(transcript, sessionId)) return false
+        speech.preparedReply?.close()
+        cancelLiveCalendarRead()
+        liveConversation.remoteControl.clearResult()
+        webSearches.live.clear()
+        liveConversation.lastQuestion = transcript
+        liveConversation.answer = null
+        liveConversation.turnError = null
+        return true
+    }
+
     // The live dialog owns its captures so the drawer content stays below the JVM parameter limit.
     val liveConversationDialog: @Composable () -> Unit = {
         liveConversation.sessionId?.let { sessionId ->
@@ -6632,8 +6672,11 @@ internal fun Home(
                         liveConversation.pendingQuestion?.conversationSessionId == sessionId ||
                         calendarRequest?.stage == CalendarReadingStage.PERMISSION,
                     microphone = conversationAudio.microphone,
-                    captureSuspended = sesameChat.captureSuspended(sessionId),
+                    captureSuspended = sesameChat.captureSuspended(sessionId) || linkPaymentDialog?.sessionId == sessionId,
                     sesameClarificationPending = sesameChat.clarificationPending,
+                    onLinkTestQuestion = if (liveConversation.specificationDiscussion) null else { transcript, speech ->
+                        submitLinkTestLiveQuestion(sessionId, transcript, speech)
+                    },
                     onSesameQuestion = if (liveConversation.specificationDiscussion) null else { transcript, speech ->
                         submitSesameLiveQuestion(sessionId, transcript, speech)
                     },
@@ -7263,7 +7306,7 @@ internal fun Home(
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
-                                            if (sesameChat.busy) return@send
+                                            if (sesameChat.busy || linkPaymentDialog != null) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
@@ -7453,6 +7496,15 @@ internal fun Home(
                                                 placeholder = "Enter your prompt..."
                                                 toggle = false
                                                 mcpPendingDraft = mcpDraft
+                                                return@send
+                                            }
+                                            if (plainChat && openLinkTest(userPrompt)) {
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                prompt = ""
+                                                userPrompt = ""
+                                                placeholder = "Enter your prompt..."
+                                                toggle = false
                                                 return@send
                                             }
                                             if (plainChat) {
@@ -11972,7 +12024,7 @@ internal fun Home(
                                         if (webSearches.composer.ready?.owner == webSearchOwner && webSearches.composer.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantExternalBusy = sesameChat.busy || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
+                                    val assistantExternalBusy = sesameChat.busy || linkPaymentDialog != null || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
@@ -12133,7 +12185,7 @@ internal fun Home(
                                     val canReviewThreePhaseY = spaceWorkspace.draft == null && threePhaseYSolveRequested && threePhaseYReview == null &&
                                         !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
                                         !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
-                                        !isComposerStopActive && !sesameChat.busy && !deviceMotion.active &&
+                                        !isComposerStopActive && !sesameChat.busy && linkPaymentDialog == null && !deviceMotion.active &&
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
@@ -14843,6 +14895,25 @@ internal fun Home(
     }
 
     DeviceMotionDialog(deviceMotion)
+    linkPaymentDialog?.let { request ->
+        LinkTestChatDialog(
+            request = request,
+            settings = settingsPreferences,
+            onReport = { result ->
+                coroutineScope.launch {
+                    try {
+                        viewModel.insertCompletedTurn(request.chatId, request.prompt, result)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbarHostState.showSnackbar("Linkテスト決済の結果を履歴に保存できませんでした。")
+                    }
+                }
+                if (request.sessionId != null && request.sessionId == liveConversation.sessionId) liveConversation.answer = result
+            },
+            onDismiss = { linkPaymentDialog = null },
+        )
+    }
     CalendarReadDialog(calendarReading)
     CalendarReadPermissionEffect(liveCalendarReading)
     CalendarScheduleDialog(calendarScheduling)

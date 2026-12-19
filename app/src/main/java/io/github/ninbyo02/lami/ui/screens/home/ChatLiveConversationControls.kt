@@ -105,6 +105,7 @@ internal data class ChatLiveConversationConfig(
     val calendarRead: LiveCalendarReadControls? = null,
     val captureSuspended: Boolean = false,
     val sesameClarificationPending: Boolean = false,
+    val onLinkTestQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val sesameResultContent: (@Composable () -> Unit)? = null,
 )
@@ -395,9 +396,11 @@ internal fun ChatLiveConversationControls(
                                 continued = captured.continued,
                                 suspended = configAtDelivery.captureSuspended,
                             ) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            configAtDelivery.onSesameQuestion?.invoke(
+                            (configAtDelivery.onLinkTestQuestion?.invoke(
                                 result.text, LiveSpeechRequest(captured.timing, decision.address),
-                            ) == true
+                            ) == true || configAtDelivery.onSesameQuestion?.invoke(
+                                result.text, LiveSpeechRequest(captured.timing, decision.address),
+                            ) == true)
                         ) {
                             replyPreparation?.close()
                             followUp?.close()
