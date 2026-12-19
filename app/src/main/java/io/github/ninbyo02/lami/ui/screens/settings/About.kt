@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.MaterialTheme
@@ -60,9 +59,8 @@ import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
 import io.github.ninbyo02.lami.ui.common.PROJECT_SNACKBAR_SHORT_MS
 import io.github.ninbyo02.lami.ui.theme.LamiTypographyTokens
 import io.github.ninbyo02.lami.ui.components.LamiSprite
-import io.github.ninbyo02.lami.ui.components.LamiSpritePresentation
+import io.github.ninbyo02.lami.ui.components.aboutAvatarPresentation
 import io.github.ninbyo02.lami.ui.components.LamiStatusSpriteOptions
-import io.github.ninbyo02.lami.ui.components.rememberLamiCharacterBackdropColor
 import io.github.ninbyo02.lami.viewmodels.LamiState
 import io.github.ninbyo02.lami.viewmodels.LamiStatus
 import io.github.ninbyo02.lami.viewmodels.LamiUiState
@@ -268,15 +266,7 @@ fun About(
                                 lamiStatus = lamiStatus,
                                 sizeDp = finalSize,
                                 modifier = Modifier.offset(y = upwardOffset),
-                                presentation = LamiSpritePresentation(
-                                    shape = CircleShape,
-                                    backgroundColor = rememberLamiCharacterBackdropColor(),
-                                    // 中央キャラ：背景円の余白をなくす
-                                    contentPadding = 0.dp,
-                                    contentOffsetYDp = 2.dp,
-                                    tightContainer = true,
-                                    maxStatusSpriteSizeDp = finalSize,
-                                ),
+                                presentation = aboutAvatarPresentation(finalSize),
                                 options = LamiStatusSpriteOptions(
                                     animationsEnabled = true,
                                     replacementEnabled = true,
@@ -307,15 +297,7 @@ fun About(
                             lamiStatus = lamiStatus,
                             sizeDp = finalSize,
                             modifier = Modifier,
-                            presentation = LamiSpritePresentation(
-                                shape = CircleShape,
-                                backgroundColor = rememberLamiCharacterBackdropColor(),
-                                // 中央キャラ：背景円の余白をなくす
-                                contentPadding = 0.dp,
-                                contentOffsetYDp = 2.dp,
-                                tightContainer = true,
-                                maxStatusSpriteSizeDp = finalSize,
-                            ),
+                            presentation = aboutAvatarPresentation(finalSize),
                             options = LamiStatusSpriteOptions(
                                 animationsEnabled = true,
                                 replacementEnabled = true,

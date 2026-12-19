@@ -16,7 +16,7 @@ internal interface AssistantMessageLifecycleStore {
     suspend fun insertAssistantMessage(message: Message): Int
     suspend fun markAssistantMessageGenerating(messageId: Int): Boolean
     suspend fun updateGeneratingAssistantMessageContent(messageId: Int, message: String): Boolean
-    suspend fun completeAssistantMessage(messageId: Int, message: String): Boolean
+    suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String?): Boolean
     suspend fun cancelAssistantMessage(messageId: Int): Boolean
     suspend fun failAssistantMessage(messageId: Int, message: String? = null): Boolean
     suspend fun updateMessage(message: Message)
@@ -39,8 +39,8 @@ internal class OllamaViewModelAssistantMessageLifecycleStore(
         message: String,
     ): Boolean = viewModel.updateGeneratingAssistantMessageContent(messageId, message)
 
-    override suspend fun completeAssistantMessage(messageId: Int, message: String): Boolean =
-        viewModel.completeAssistantMessage(messageId, message)
+    override suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String?): Boolean =
+        viewModel.completeAssistantMessage(messageId, message, originalResponse)
 
     override suspend fun cancelAssistantMessage(messageId: Int): Boolean =
         viewModel.cancelAssistantMessage(messageId)
@@ -274,7 +274,7 @@ internal class AssistantMessageLifecycleCoordinator(
                     plan = plan,
                     existingMessage = existingMessage,
                     transition = { messageId, text ->
-                        store.completeAssistantMessage(messageId, text)
+                        store.completeAssistantMessage(messageId, text, finalPayload.originalResponse)
                     },
                 )
 
