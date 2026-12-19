@@ -4568,7 +4568,7 @@ internal fun Home(
         if (reportMissingAnswer && question.conversationSessionId == liveConversation.sessionId &&
             liveConversation.answer == null && liveConversation.turnError == null
         ) {
-            liveConversation.turnError = "会話モデルの回答を取得できませんでした。"
+            liveConversation.turnError = LIVE_ANSWER_FAILED
         }
     }
 
@@ -4990,6 +4990,7 @@ internal fun Home(
                     emit: (String) -> Unit,
                     useHistory: Boolean = true,
                     includeMemory: Boolean = useHistory,
+                    attempt: LiveAnswerAttempt? = null,
                 ): Pair<String, Int> {
                     val live = voiceQuestion?.conversationSessionId != null
                     val memoryNote = voiceQuestion?.memoryTurn?.context?.take(if (useHistory) 1_000 else 512)
@@ -5032,16 +5033,22 @@ internal fun Home(
                                         onReuse = {
                                             timing?.replyPreparationReused(it)
                                             preparedOpening = voiceQuestion?.preparedReply?.takePreparedOpening { candidate ->
-                                                progressiveSpeech?.takeIf { canContinueProgressiveSpeech() }
-                                                    ?.commitLiveOpening(candidate, timing)
+                                                progressiveSpeech?.takeIf {
+                                                    canContinueProgressiveSpeech() && attempt?.isCurrent?.invoke() != false
+                                                }?.commitLiveOpening(candidate, timing)
                                             }
+                                            if (preparedOpening != null) attempt?.publishText()
                                         }, onToken = emit, onRequestSubmitted = submitted)
                                     if (prepared != null) return prepared
                                 }
                                 return RemoteControlChatModelLease.runMaintenance {
                                     localInferenceEngineHolder.clear(reason = "geniex-model-selected")
-                                    if (residentVision != null) residentVision.generateReplyTraced(route.route, conversation, submitted, emit)
-                                    else if (live) genieXClient.generateLiveReplyTraced(route.route, conversation, submitted, emit)
+                                    if (residentVision != null) residentVision.generateReplyTraced(
+                                        route.route, conversation, submitted, claimRetry = { attempt?.retryAfter(it) != false }, onToken = emit,
+                                    )
+                                    else if (live) genieXClient.generateLiveReplyTraced(
+                                        route.route, conversation, submitted, claimRetry = { attempt?.retryAfter(it) != false }, onToken = emit,
+                                    )
                                     else genieXClient.generateChatReplyTraced(route.route, conversation, submitted, emit)
                                 }
                             }
@@ -5055,7 +5062,8 @@ internal fun Home(
                             localInferenceEngineHolder.clear(reason = "litertlm-media-model-selected")
                             NpuKotlinConversationProductRoute.reset("litertlm-media-model-selected")
                             val (response, backend, stats) = route.route.generate(
-                                context.applicationContext, modelPrompt, if (useHistory && !live) route.history else emptyList(), inferenceImages, inferenceAudio, emit,
+                                context.applicationContext, modelPrompt, if (useHistory && !live) route.history else emptyList(),
+                                inferenceImages, inferenceAudio, claimRetry = attempt?.let { it::retryAfter }, onPartial = emit,
                             )
                             source = "LiteRT-LM / ${backend.name}"
                             generationStats = stats
@@ -5112,12 +5120,11 @@ internal fun Home(
                 val partial = StringBuilder()
                 var liveAnswerHasToken = false
                 var acceptsVisualPartial: () -> Boolean = { true }
-                val onPartial: (String) -> Unit = onPartial@ { token ->
+                fun onPartial(token: String, attempt: LiveAnswerAttempt?) {
                     if (imageRunLease.acceptsCallbacks && !localStopRequested && effectiveChatId == chatId && streamEpoch == streamingGuardEpoch &&
-                        assistantGenerationSessionController.acceptsStreamingUpdate(requestId) && acceptsVisualPartial()
+                        assistantGenerationSessionController.acceptsStreamingUpdate(requestId) && acceptsVisualPartial() && attempt?.isCurrent?.invoke() != false
                     ) {
                         if (!didReceiveRealLocalPartial) timing?.mark("inference_first_token")
-                        if (!liveAnswerHasToken) { timing?.mark("answer_first_token"); liveAnswerHasToken = true }
                         didReceiveRealLocalPartial = true
                         realLocalPartialChunkCount++
                         localInferenceEngineState = LocalInferenceEngineState.READY
@@ -5126,7 +5133,11 @@ internal fun Home(
                             isStreaming = true,
                         )
                         val streamedText = evidenceContext.partialReplyWithContext(candidate.acceptedText)
-                        if (candidate.disposition != LocalInferenceOutputDisposition.ACCEPT) return@onPartial
+                        if (candidate.disposition != LocalInferenceOutputDisposition.ACCEPT) return
+                        if (streamedText.isNotBlank() && streamedText != localStreamingResponseText) {
+                            if (attempt?.publishText() == false) return
+                            if (!liveAnswerHasToken) { timing?.mark("answer_first_token"); liveAnswerHasToken = true }
+                        }
 
                         localStreamingResponseText = streamedText
                         if (visualSearchOwner == null && progressiveSpeech != null && canContinueProgressiveSpeech()) {
@@ -5134,14 +5145,48 @@ internal fun Home(
                         }
                     }
                 }
-                var answerQuestion = text
-                val (modelReply, imageInputCount) = if (visualSearchOwner != null) {
+                fun clearAnswerProgress() {
+                    partial.clear()
+                    liveAnswerHasToken = false
+                    localStreamingResponseText = null
+                }
+
+                suspend fun answerMedia(inferencePrompt: String, question: String, useHistory: Boolean = true): Pair<String, Int> {
+                    suspend fun generate(attempt: LiveAnswerAttempt?): Pair<String, Int> {
+                        val (modelReply, imageCount) = generateMedia(inferencePrompt, { onPartial(it, attempt) },
+                            useHistory = useHistory, includeMemory = true, attempt = attempt)
+                        val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(userPrompt = question, response = modelReply)
+                        check(candidate.disposition == LocalInferenceOutputDisposition.ACCEPT) {
+                            Log.w("ChatScreen", "Rejected $source response: ${candidate.rejectionReason}")
+                            if (imageCount > 0 || audioFile != null || videoFile != null) {
+                                "添付ファイルへの回答を確認できませんでした。"
+                            } else {
+                                "会話モデルの返答を確認できませんでした。もう一度話してください。"
+                            }
+                        }
+                        return candidate.acceptedText to imageCount
+                    }
+                    if (voiceQuestion?.conversationSessionId == null) return generate(null)
+                    return generateLiveAnswer(
+                        isCurrent = {
+                            imageRunLease.acceptsCallbacks && !localStopRequested && liveConversation.turn === voiceQuestion &&
+                                effectiveChatId == chatId && streamEpoch == streamingGuardEpoch &&
+                                assistantGenerationSessionController.acceptsStreamingUpdate(requestId) && acceptsVisualPartial()
+                        },
+                        onRetry = { failure ->
+                            Log.w("ChatScreen", "Retrying live answer on $source after ${failure.javaClass.simpleName}")
+                            clearAnswerProgress()
+                            timing?.beginPhase(LiveLatencyPhase.ANSWERING)
+                        },
+                        generate = ::generate,
+                    )
+                }
+
+                val (answerText, imageInputCount) = if (visualSearchOwner != null) {
                     val resumed = voiceQuestion?.imageSearchOwner != null
                     val generate: suspend (LiveVisualSearchResult, () -> Boolean) -> Pair<String, Int> = { lookup, isCurrent ->
                         evidenceContext = LocalReplyContext.create(webSearch = lookup.evidence)
-                        partial.clear()
-                        liveAnswerHasToken = false
-                        localStreamingResponseText = null
+                        clearAnswerProgress()
                         acceptsVisualPartial = isCurrent
                         timing?.beginPhase(LiveLatencyPhase.ANSWERING)
                         val searchPrompt = if (resumed) {
@@ -5151,7 +5196,7 @@ internal fun Home(
                             localPromptWithDeviceTime(evidenceContext.withReplyContext(searchPrompt)), videoFrames,
                             hasVideoAudio = videoAudioFile != null,
                         )
-                        generateMedia(inferencePrompt, onPartial, useHistory = false, includeMemory = true)
+                        answerMedia(inferencePrompt, lookup.question, useHistory = false)
                     }
                     val answer = if (resumed) {
                         webSearches.live.answerObservedImage(visualSearchOwner, checkNotNull(voiceQuestion?.searchResult), generate)
@@ -5160,7 +5205,6 @@ internal fun Home(
                             describe = { generateMedia(it, {}, useHistory = false).first },
                             seed = voiceQuestion?.searchSeed, onStage = ::searchPhase, generate = generate)
                     }
-                    answerQuestion = answer.question
                     answer.value
                 } else {
                     timing?.beginPhase(LiveLatencyPhase.ANSWERING)
@@ -5168,19 +5212,10 @@ internal fun Home(
                         localPromptWithDeviceTime(evidenceContext.withReplyContext(voiceQuestion?.searchResult?.prompt ?: text)),
                         videoFrames, hasVideoAudio = videoAudioFile != null,
                     )
-                    generateMedia(inferencePrompt, onPartial)
+                    answerMedia(inferencePrompt, text)
                 }
                 inferenceProgress.complete(SystemClock.elapsedRealtime())
-                val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(userPrompt = answerQuestion, response = modelReply)
-                check(candidate.disposition == LocalInferenceOutputDisposition.ACCEPT) {
-                    Log.w("ChatScreen", "Rejected $source response: ${candidate.rejectionReason}")
-                    if (imageInputCount > 0 || audioFile != null || videoFile != null) {
-                        "添付ファイルへの回答を確認できませんでした。"
-                    } else {
-                        "会話モデルの返答を確認できませんでした。もう一度話してください。"
-                    }
-                }
-                val reply = evidenceContext.finalReplyWithContext(candidate.acceptedText)
+                val reply = evidenceContext.finalReplyWithContext(answerText)
                 timing?.mark("inference_finished")
                 currentCoroutineContext().ensureActive()
                 assistantGenerationSessionController.beginFinalizing()
@@ -7834,6 +7869,7 @@ internal fun Home(
                                                                             voiceQuestion?.timing?.beginPhase(LiveLatencyPhase.ANSWERING)
                                                                         }
                                                                     },
+                                                                    onLiveAnswerRetry = { voiceQuestion?.timing?.beginPhase(LiveLatencyPhase.ANSWERING) },
                                                                 )
                                                             } catch (cancelled: CancellationException) {
                                                                 voiceQuestion?.timing?.cancel()
@@ -8560,7 +8596,7 @@ internal fun Home(
                                                                                     ),
                                                                                 ) else requestPrompt,
                                                                             )
-                                                                            if (NpuKotlinConversationProductRoute.enabled) {
+                                                                            suspend fun runAnswer(attempt: LiveAnswerAttempt?): NpuStandardRouteS1Result = if (NpuKotlinConversationProductRoute.enabled) {
                                                                                 if (voiceQuestion?.conversationSessionId != null) NpuKotlinConversationProductRoute.reset("live-conversation-turn")
                                                                                 val kotlinConversationAttempt = NpuKotlinConversationProductRoute.run(
                                                                                     context = context.applicationContext,
@@ -8585,6 +8621,8 @@ internal fun Home(
                                                                                                     !isCurrentLocalSend(localSendRequest) ||
                                                                                                     !acceptNpuProductPartial
                                                                                                 ) return@launch
+                                                                                                if (attempt != null && (partial.isBlank() || !attempt.publishText())) return@launch
+                                                                                                if (!didReceiveRealLocalPartial) voiceQuestion?.timing?.mark("answer_first_token")
                                                                                                 didReceiveRealLocalPartial = true
                                                                                                 realLocalPartialChunkCount += 1
                                                                                                 localStreamingResponseText = partial
@@ -8637,6 +8675,26 @@ internal fun Home(
                                                                                         selectedModelFile = localBaseModelFilePath,
                                                                                         maxOutputTokens = npuStandardRouteMaxOutputTokens,
                                                                                     )
+                                                                                }
+                                                                            }
+                                                                            if (voiceQuestion?.conversationSessionId == null) runAnswer(null) else {
+                                                                                voiceQuestion.timing?.beginPhase(LiveLatencyPhase.ANSWERING)
+                                                                                generateLiveAnswer(
+                                                                                    isCurrent = {
+                                                                                        liveConversation.turn === voiceQuestion &&
+                                                                                            !localStopRequested && isCurrentLocalSend(localSendRequest) &&
+                                                                                            effectiveChatId == npuChatId &&
+                                                                                            localImageRunCoordinator.state.value.phase != LocalImageRunPhase.RELEASE_FAILED
+                                                                                    },
+                                                                                    onRetry = {
+                                                                                        didReceiveRealLocalPartial = false
+                                                                                        realLocalPartialChunkCount = 0
+                                                                                        voiceQuestion.timing?.beginPhase(LiveLatencyPhase.ANSWERING)
+                                                                                    },
+                                                                                ) { attempt ->
+                                                                                    runAnswer(attempt).also { result ->
+                                                                                        check(result.successCriteriaMet) { result.reason }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
@@ -8745,6 +8803,7 @@ internal fun Home(
                                                             localStopRequested = localStopRequested,
                                                             hasImageInput = requestHasImageContext,
                                                             hasAudioInput = requestHasAudioContext || preparedVideoAudioFile != null,
+                                                            allowGenericFallback = voiceQuestion?.conversationSessionId == null,
                                                         )
                                                         if (npuRealtimeSpeech.hasOwner && (
                                                                 !npuStandardRouteTtsAllowed || !s1Result.successCriteriaMet ||

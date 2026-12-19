@@ -55,7 +55,7 @@ internal fun prepareLiveGenieXReply(
         requestIds = requestIds) { onToken ->
         var reply: GenieXReply? = null
         RemoteControlChatModelLease.tryRunMaintenance {
-            reply = if (resident != null) resident.generateReplyTraced(route, turns, requestIds::record, onToken)
+            reply = if (resident != null) resident.generateReplyTraced(route, turns, requestIds::record, onToken = onToken)
             else client.generateReplyTraced(route, turns, requestIds::record, onToken)
         }
         reply

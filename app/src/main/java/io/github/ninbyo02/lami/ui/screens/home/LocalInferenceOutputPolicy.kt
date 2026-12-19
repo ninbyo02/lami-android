@@ -186,6 +186,7 @@ internal object LocalInferenceOutputPolicy {
         localStopRequested: Boolean,
         hasImageInput: Boolean = false,
         hasAudioInput: Boolean = false,
+        allowGenericFallback: Boolean = true,
     ): LocalInferenceOutputDecision {
         if (result.successCriteriaMet) {
             return LocalInferenceOutputDecision(
@@ -225,7 +226,7 @@ internal object LocalInferenceOutputPolicy {
             )
         }
         if (
-            shouldRunNpuStandardRouteGenericFallback(
+            allowGenericFallback && shouldRunNpuStandardRouteGenericFallback(
                 result = result,
                 transientFallback = transientFallback,
                 localStopRequested = false,

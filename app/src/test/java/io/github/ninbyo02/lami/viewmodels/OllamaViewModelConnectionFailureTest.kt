@@ -667,6 +667,61 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
+    fun `live answer tries the same prompt twice and a later turn can answer`() = runTest(dispatcher) {
+        val requests = CopyOnWriteArrayList<String>()
+        val server = LocalStreamingChatServer { request, out ->
+            val messages = request.getJSONArray("messages")
+            requests += messages.getJSONObject(messages.length() - 1).getString("content")
+            if (requests.size >= 3) {
+                out.write("data: {\"choices\":[{\"delta\":{\"content\":\"次の回答です。\"}}]}\n\n")
+            }
+            out.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+        }
+        fun provider(address: String) = object : BaseUrlProvider {
+            override suspend fun getActiveOrFirst() = address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) }
+            override suspend fun getAll() = listOfNotNull(getActiveOrFirst())
+            override suspend fun replaceAll(baseUrls: List<BaseUrl>, refreshActive: Boolean) = Unit
+        }
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousStrata = settings.strataConnectionSettingsFlow.first()
+        var model: OllamaViewModel? = null
+        try {
+            val url = server.url
+            settings.saveRemoteProvider(RemoteProvider.STRATA)
+            settings.saveStrataConnectionSettings(StrataConnectionSettings(url, "fixture-key"))
+            RetrofitClient.initialize(provider(url))
+            val vm = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
+                ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "fixture-model", MutableStateFlow(url), false)
+            model = vm
+            advanceUntilIdle()
+
+            var saved = 0
+            var started = 0
+            var retried = 0
+            vm.sendPrompt("今日のニュースは？", "fixture-model", chatId = 1, conversationId = "live:1",
+                includeHistory = false, isLiveConversation = true, onRequestPrepared = { saved++ },
+                onInferenceStarting = { started++ }, onLiveAnswerRetry = { retried++ })
+            assertTrue(vm.uiState.value is UiState.Error)
+            assertEquals(listOf("今日のニュースは？", "今日のニュースは？"), requests)
+            assertEquals(listOf(1, 1, 1), listOf(saved, started, retried))
+            assertFalse(vm.hasActiveRemoteRequest())
+
+            vm.sendPrompt("次のニュースは？", "fixture-model", chatId = 1, conversationId = "live:1",
+                includeHistory = false, isLiveConversation = true)
+            assertEquals("次の回答です。", (vm.uiState.value as UiState.Success).outputText)
+            assertEquals(listOf("今日のニュースは？", "今日のニュースは？", "次のニュースは？"), requests)
+        } finally {
+            closeModel(model)
+            server.close()
+            settings.saveRemoteProvider(previousProvider)
+            settings.saveStrataConnectionSettings(previousStrata)
+            RetrofitClient.initialize(provider(previousUrl))
+        }
+    }
+
+    @Test
     fun `Strata receives shared skill evidence once and streams prose before source finalization`() = runTest(dispatcher) {
         val finish = CountDownLatch(1)
         val requests = CopyOnWriteArrayList<JSONObject>()
