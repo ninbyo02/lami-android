@@ -167,11 +167,13 @@ class ChatRepository private constructor(
         messageId: Int,
         message: String,
         updatedAtEpochMs: Long = System.currentTimeMillis(),
+        originalResponse: String? = null,
     ): Boolean {
         return messageDao.completeInFlightAssistantMessage(
             messageId = messageId,
             message = message,
             updatedAtEpochMs = updatedAtEpochMs,
+            originalResponse = originalResponse,
         ) == 1
     }
 

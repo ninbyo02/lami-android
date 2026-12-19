@@ -157,6 +157,8 @@ private class EmptyChatCleanupFakeMessageDao(private val messages: MutableList<M
 
     override suspend fun readHistoryBodyChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
 
+    override suspend fun readOriginalResponseChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
+
     override suspend fun getMessageRowById(messageId: Int): ChatMessageRow? = null
 
     override suspend fun getFirstMessageRow(chatId: Int, userOnly: Boolean): ChatMessageRow? = null
@@ -182,6 +184,7 @@ private class EmptyChatCleanupFakeMessageDao(private val messages: MutableList<M
         messageId: Int,
         message: String,
         updatedAtEpochMs: Long,
+        originalResponse: String?,
     ): Int = 0
 
     override suspend fun failInFlightAssistantMessage(

@@ -760,6 +760,8 @@ private class FakeMessageDao(private val initial: List<Message> = emptyList()) :
 
     override suspend fun readHistoryBodyChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
 
+    override suspend fun readOriginalResponseChunk(messageId: Int, offset: Long, length: Int): ByteArray? = null
+
     override suspend fun getMessageRowById(messageId: Int): ChatMessageRow? = null
 
     override suspend fun getFirstMessageRow(chatId: Int, userOnly: Boolean): ChatMessageRow? = null
@@ -781,6 +783,7 @@ private class FakeMessageDao(private val initial: List<Message> = emptyList()) :
         messageId: Int,
         message: String,
         updatedAtEpochMs: Long,
+        originalResponse: String?,
     ): Int = 0
     override suspend fun failInFlightAssistantMessage(
         messageId: Int,
