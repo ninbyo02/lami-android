@@ -29,7 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
+import io.github.ninbyo02.lami.sprite.SpriteSheetData
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -56,7 +56,8 @@ private val TtsPresetBright = TtsPreset(rate = 0.98f, pitch = 1.24f)
 
 @Composable
 internal fun ReadyAnimationTab(
-    imageBitmap: ImageBitmap?,
+    sheetData: SpriteSheetData?,
+    useDynamicColor: Boolean,
     spriteSheetConfig: SpriteSheetConfig,
     selectionState: AnimationSelectionState,
     baseState: BaseAnimationUiState,
@@ -200,7 +201,8 @@ internal fun ReadyAnimationTab(
         ) {
             ReadyAnimationPreviewPane(
                 model = ReadyAnimationPreviewModel(
-                    imageBitmap = imageBitmap,
+                    sheetData = sheetData,
+                    useDynamicColor = useDynamicColor,
                     spriteSheetConfig = spriteSheetConfig,
                     baseSummary = baseState.summary,
                     insertionSummary = insertionState.summary,

@@ -10,13 +10,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ImageBitmap
+import io.github.ninbyo02.lami.sprite.SpriteSheetData
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.ui.components.ReadyPreviewSlot
@@ -24,7 +30,8 @@ import io.github.ninbyo02.lami.ui.components.rememberLamiEditorSpriteBackdropCol
 import kotlin.math.abs
 
 internal data class ReadyAnimationPreviewModel(
-    val imageBitmap: ImageBitmap?,
+    val sheetData: SpriteSheetData?,
+    val useDynamicColor: Boolean,
     val spriteSheetConfig: SpriteSheetConfig,
     val baseSummary: AnimationSummary,
     val insertionSummary: AnimationSummary,
@@ -44,7 +51,8 @@ internal fun ReadyAnimationPreviewPane(
     modifier: Modifier = Modifier,
     devMenuContent: (@Composable () -> Unit)? = null,
 ) {
-    val imageBitmap = model.imageBitmap
+    val sheetData = model.sheetData
+    var showDisplayPreview by rememberSaveable { mutableStateOf(false) }
     val spriteSheetConfig = model.spriteSheetConfig
     val baseSummary = model.baseSummary
     val insertionSummary = model.insertionSummary
@@ -145,8 +153,9 @@ internal fun ReadyAnimationPreviewPane(
                     innerPaddingStroke = innerPaddingStroke,
                     sprite = {
                         ReadyAnimationCharacter(
-                            imageBitmap = imageBitmap,
-                            frameRegion = previewState.frameRegion,
+                            sheetData = sheetData,
+                            spriteSheetConfig = spriteSheetConfig,
+                            frameIndex = previewState.frameIndex,
                             spriteSizeDp = spriteSize,
                             charXOffsetDp = previewUiState.charXOffsetDp,
                             charYOffsetDp = previewUiState.charYOffsetDp,
@@ -184,7 +193,23 @@ internal fun ReadyAnimationPreviewPane(
                         )
                     }
                 )
+                if (showDisplayPreview && sheetData != null) {
+                    SpriteDisplayPreviewDialog(
+                        sheet = sheetData,
+                        config = spriteSheetConfig,
+                        animationFrame = previewState.frameIndex,
+                        useDynamicColor = model.useDynamicColor,
+                        onClose = { showDisplayPreview = false },
+                    )
+                }
             }
+        }
+        if (!isImeVisible) {
+            TextButton(
+                onClick = { showDisplayPreview = true },
+                enabled = sheetData != null,
+                modifier = Modifier.align(Alignment.End),
+            ) { Text("実表示プレビュー") }
         }
         devMenuContent?.let { content ->
             // [dp] 縦: 開発メニュー の間隔(間隔)に関係

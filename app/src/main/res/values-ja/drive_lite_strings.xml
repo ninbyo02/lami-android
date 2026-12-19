@@ -30,6 +30,15 @@
     <string name="drive_lite_chat_verified">検算済み　%1$s</string>
     <string name="drive_lite_chat_corrected">検算結果　正しくは %1$s</string>
     <string name="drive_lite_chat_unavailable">検算できません　%1$s</string>
+    <string name="drive_lite_chat_final_verified">最終答えは質問と一致　%1$s</string>
+    <string name="drive_lite_chat_final_corrected">最終答えが不一致　正しくは %1$s</string>
+    <string name="drive_lite_chat_final_unavailable">最終答えは未検算　%1$s</string>
+    <string name="drive_lite_chat_question_unrecognized">質問の計算条件を特定できませんでした。</string>
+    <string name="drive_lite_chat_answer_unrecognized">回答から最終答えを特定できませんでした。</string>
+    <string name="drive_lite_chat_answer_missing_unit">最終答えに単位がありません。</string>
+    <string name="drive_lite_chat_reply_too_long">回答が長いため未検算です。</string>
+    <string name="drive_lite_chat_unparsed_steps">読み取れず未検算の式があります。</string>
+    <string name="drive_lite_chat_step_summary">読み取った式は一致 %1$d件・不一致 %2$d件・未検算 %3$d件。%4$d件の詳細を表示しています。</string>
     <string name="drive_lite_chat_predicate">「%1$s」は%2$s</string>
     <string name="three_phase_y_title">三相Y結線を解く</string>
     <string name="three_phase_y_conditions_hint">平衡Y結線の線間電圧と、各相の直列負荷の抵抗・リアクタンスを確認できます。</string>
