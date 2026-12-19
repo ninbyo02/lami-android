@@ -53,8 +53,9 @@ The feature list covers the development source. Experimental features have addit
 | Live conversation | Voice conversation with a character view, optional camera, and an interaction lock. Requires a configured chat model and a supported speech recognizer. |
 | Remote models | Register inference servers and choose a model in chat. Media and tool support depend on the selected server/model and capability checks. [Server types](#remote-backends) |
 | Local-model controls | Model import/selection, backend routing, lifecycle management, inference statistics, and diagnostics. The inference runtimes below remain experimental. |
-| Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, and `device-motion` skills are loaded by the app. |
+| Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, `device-motion`, and `link-test-payment` skills are loaded by the app. |
 | Calendar | Confirmed creation of timed single events from Japanese text or on-device Japanese OCR, and queries against calendars synchronized to the device. |
+| Link test payments | Create a JPY test spend request through the authenticated PC bridge and Link CLI, approve it in Link, and verify the test virtual card. [Setup and usage](tools/codex_bridge/README.md#linkテスト決済). |
 | Device level | Accelerometer-based tilt/stability readings, continuous level measurement, spoken guidance, and silence while holding the center. |
 | HTML | Download completed HTML to Downloads/LAMI and run it in an installed browser, including a local browser-player route for sensor APIs. |
 | Codex on a PC | Optional authenticated bridge to an installed Codex CLI, using the selected compatible service and model. [PC setup and supported services](tools/codex_bridge/README.md) |
