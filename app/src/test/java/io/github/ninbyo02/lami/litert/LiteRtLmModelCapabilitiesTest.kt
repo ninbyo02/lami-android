@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.litert
 
+import io.github.ninbyo02.lami.litert.LiteRtLmModelFixture.Section
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -60,8 +61,10 @@ class LiteRtLmModelCapabilitiesTest {
         val file = writeModel(Section("tf_lite_prefill_decode"), Section("tf_lite_audio_encoder_hw"))
         val capabilities = requireNotNull(LiteRtLmModelCapabilities.inspect(file))
         assertFalse(capabilities.supportsAudio)
+        assertTrue(LiteRtLmModelCapabilities.hasCompleteContainer(file))
         RandomAccessFile(file, "rw").use { it.setLength(it.length() - 1) }
         assertNull(LiteRtLmModelCapabilities.inspect(file))
+        assertFalse(LiteRtLmModelCapabilities.hasCompleteContainer(file))
 
         val wrongVersion = writeModel(Section("tf_lite_prefill_decode"))
         RandomAccessFile(wrongVersion, "rw").use {
@@ -71,7 +74,14 @@ class LiteRtLmModelCapabilitiesTest {
         assertNull(LiteRtLmModelCapabilities.inspect(wrongVersion))
     }
 
-    private data class Section(
+    private fun writeModel(vararg sections: Section): File = LiteRtLmModelFixture.writeModel(
+        temporary.newFile("model-${temporary.root.listFiles().orEmpty().size}.litertlm"),
+        *sections,
+    )
+}
+
+internal object LiteRtLmModelFixture {
+    data class Section(
         val type: String,
         val backend: String? = null,
         val operator: String? = null,
@@ -79,7 +89,7 @@ class LiteRtLmModelCapabilitiesTest {
         val stamp: Pair<String, String>? = null,
     )
 
-    private fun writeModel(vararg sections: Section): File {
+    fun writeModel(file: File, vararg sections: Section): File {
         val header = FlatBufferFixture()
         val root = header.table(2, 1)
         header.reference(0, root)
@@ -112,8 +122,8 @@ class LiteRtLmModelCapabilitiesTest {
             }
             begin to model
         }
-        val file = temporary.newFile("model-${temporary.root.listFiles().orEmpty().size}.litertlm")
         RandomAccessFile(file, "rw").use { output ->
+            output.setLength(0)
             val data = header.data()
             output.write("LITERTLM".encodeToByteArray())
             output.writeInt(Integer.reverseBytes(1))

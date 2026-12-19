@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.SamplerConfig
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.local.LocalLiteRtContexts
 import io.github.ninbyo02.lami.local.buildLocalInferenceFailureDiagnosticsText
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
@@ -6725,6 +6726,7 @@ internal fun createReusableLocalInferenceEngineWithDiagnostic(
             )
         }.getOrDefault(false)
         if (initializeSucceeded) {
+            (officialEngine as? Engine)?.let(LocalLiteRtContexts::track)
             safeAppendTrace(safeTrace, "UPSTREAM held-create engine-initialize-success")
         } else {
             safeAppendTrace(safeTrace, "UPSTREAM held-create engine-initialize-fail class=InitializeUnavailable message=initialize method missing or failed")
@@ -7621,6 +7623,7 @@ private suspend fun runOfficialLiteRtLmDirect(
             failureStage = "engine-initialize"
             enableLiteRtLmBenchmarkMetrics()
             engine.initialize()
+            LocalLiteRtContexts.track(engine)
             currentCoroutineContext().ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineInitialized")
@@ -7743,6 +7746,7 @@ private suspend fun runOfficialLiteRtLmDirect(
             if (imageCapacity > 0) {
                 val imageCloseStarted = SystemClock.elapsedRealtime()
                 if (!successReached) runCatching { (conversation as? Conversation)?.cancelProcess() }
+                LocalLiteRtContexts.untrack(engine)
                 releaseLocalImageResources(
                     conversation = conversation,
                     engine = engine,
@@ -7918,6 +7922,7 @@ private fun runOfficialLiteRtLmBlocking(
             failureStage = "engine-initialize"
             enableLiteRtLmBenchmarkMetrics()
             engine.initialize()
+            LocalLiteRtContexts.track(engine)
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineInitialized")
 
@@ -8591,6 +8596,7 @@ private fun createOfficialLiteRtLmConversation(
                 method.parameterTypes[0].name == configClassName
         }
         val conversation = createConversationMethod.invoke(engine, config)
+        if (conversation != null && engine is Engine) LocalLiteRtContexts.track(engine)
         safeAppendTrace(appendTrace, "UPSTREAM official-conversation created class=${conversation?.javaClass?.name ?: "null"}")
         conversation
     }.getOrElse { throwable ->
@@ -10116,6 +10122,7 @@ internal fun tryCloseWithOutcome(
         return outcome
     }
     if (target is AutoCloseable) {
+        if (target is Engine) LocalLiteRtContexts.untrack(target)
         return runCatching { target.close() }
             .fold(
                 onSuccess = {

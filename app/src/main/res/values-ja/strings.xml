@@ -38,4 +38,17 @@
     <string name="local_base_model_status_imported">取り込み済み</string>
     <string name="local_base_model_select_button">選択</string>
     <string name="local_base_model_clear_button">解除</string>
+    <string name="local_available_ram">端末RAM（空き／総量）</string>
+    <string name="local_context_limit">ローカルコンテキスト上限</string>
+    <string name="local_context_unloaded">未ロード</string>
+    <string name="local_context_tokens">%1$s トークン</string>
+    <string name="resource_gib_of_total">%1$.1f / %2$.1f GiB</string>
+    <string name="resource_value_unavailable">取得できません</string>
+    <string name="yasakani_status">YASAKANIの状態</string>
+    <string name="yasakani_status_expanded">展開済み</string>
+    <string name="yasakani_status_collapsed">折りたたみ済み</string>
+    <string name="yasakani_server_vram">サーバーVRAM</string>
+    <string name="yasakani_context_limit">コンテキスト上限</string>
+    <string name="yasakani_auto_context_limit">最大 %1$s（自動）</string>
+    <string name="yasakani_active_auto_context">%1$s（自動）</string>
 </resources>

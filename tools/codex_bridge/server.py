@@ -31,6 +31,7 @@ from verify_html import verify_html
 from yasakani_checkpoint import Checkpoint
 from yasakani_work import WorkState, UnloadPending, RECOVERY_INSTRUCTION
 from siwc_development import CAPABILITIES_PATH, RouteUnavailable, capabilities, require_registered_route
+from link_test_payment import LinkTestPayments
 
 MAX_BODY = 8 * 1024 * 1024
 HTML_ARTIFACT_PATH = re.compile(r"/v1/html-artifacts/([0-9a-f]{32})(?:/(latest|[1-9][0-9]{0,15}|restore))?")
@@ -250,6 +251,7 @@ class Bridge:
             if self.work:
                 Checkpoint.create_table(db)
         self.html_revisions = HtmlRevisions(self.db, config["workspace"])
+        self.link_test = LinkTestPayments(self.db, config["link_test"]) if config.get("link_test") else None
 
     def check_codex_startup(self):
         # Use the normal sandbox and transport with isolated state and no model request.
@@ -512,12 +514,14 @@ class Handler(BaseHTTPRequestHandler):
         # Do not log prompts, credentials, file contents, or URL queries.
         print(f"{self.client_address[0]} {self.command} {self.path.split('?')[0]}", flush=True)
 
-    def json_response(self, status, value):
+    def json_response(self, status, value, *, no_store=False):
         body = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
+        if no_store:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
         self.close_connection = True
@@ -575,15 +579,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         release = self.path == "/v1/model-release"
+        link_test = self.path == "/v1/link-test-payment"
         html_request = HTML_ARTIFACT_PATH.fullmatch(self.path)
         restore = html_request and html_request[2] == "restore"
-        if not release and not restore and self.path != "/v1/chat/completions":
+        if not release and not restore and not link_test and self.path != "/v1/chat/completions":
             self.json_response(404, {"error": {"message": "Not found"}})
             return
         try:
             self.connection.settimeout(20)
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= (4096 if release or restore else MAX_BODY) or self.headers.get("Transfer-Encoding"):
+            if not 0 < length <= (4096 if release or restore or link_test else MAX_BODY) or self.headers.get("Transfer-Encoding"):
                 raise BridgeError("依頼が空か、添付ファイルが大きすぎます。")
             raw = self.rfile.read(length)
             if len(raw) != length:
@@ -594,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
             require_registered_route(payload)
             if release:
                 return self.json_response(200, self.server.bridge.model_release(payload))
+            if link_test:
+                return self.handle_link_test(payload)
             if restore:
                 return self.restore_html_revision(html_request[1], payload)
             input_items(payload.get("messages"))
@@ -673,6 +680,19 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         finally:
             bridge.lock.release()
+
+    def handle_link_test(self, payload):
+        service = self.server.bridge.link_test
+        if service is None:
+            self.json_response(503, {"error": {"message": "PCでLink CLIのテスト決済連携を設定してください。"}})
+            return
+        user = self.headers.get("X-LAMI-Conversation", "")
+        if not 1 <= len(user) <= 256:
+            raise BridgeError("会話IDが不正です。")
+        try:
+            self.json_response(200, service.dispatch(conversation_key(user), payload), no_store=True)
+        except (sqlite3.Error, OSError, TypeError, KeyError, AttributeError, ValueError):
+            self.json_response(502, {"error": {"message": "Linkテスト決済の状態を確認できませんでした。"}})
 
     def restore_html_revision(self, artifact, payload):
         bridge = self.server.bridge

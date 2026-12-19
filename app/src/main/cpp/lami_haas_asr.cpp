@@ -70,15 +70,15 @@ class EglContext {
   bool initialized_ = false;
 };
 
-Handle OpenEnvironment(Api& api, const std::string& directory, const EglContext& egl) {
+Handle OpenEnvironment(Api& api, const std::string& directory, const EglContext* egl) {
   const lami_litert::EnvironmentOption options[] = {
       {22, {8, {.string = directory.c_str()}}},
       {24, {2, {.integer = kGpu | kCpu}}},
-      {6, {2, {.integer = egl.Display()}}},
-      {7, {2, {.integer = egl.Context()}}},
+      {6, {2, {.integer = egl ? egl->Display() : 0}}},
+      {7, {2, {.integer = egl ? egl->Context() : 0}}},
   };
   Handle environment = nullptr;
-  Check(api.CreateEnvironment(4, options, &environment), "Haas environment");
+  Check(api.CreateEnvironment(egl ? 4 : 2, options, &environment), "Haas environment");
   return environment;
 }
 
@@ -95,7 +95,7 @@ void AddToml(Api& api, Handle options, const char* name, const char* text) {
 
 class Graph {
  public:
-  Graph(Api& api, Handle environment, const std::string& path, int accelerator)
+  Graph(Api& api, Handle environment, const std::string& path, int accelerator, bool open_gl = false)
       : source_(nullptr, api.DestroyModel), compiled_(nullptr, api.DestroyCompiledModel) {
     Handle source = nullptr;
     Check(api.CreateModelFromFile(environment, path.c_str(), &source), "Haas model file");
@@ -104,15 +104,20 @@ class Graph {
     Check(api.CreateOptions(&options), "Haas options");
     options_ = Owned(options, api.DestroyOptions);
     Check(api.SetOptionsHardwareAccelerators(options, accelerator), "Haas accelerator selection");
-    if (accelerator == kGpu) AddToml(api, options, "gpu_options", "backend = 3\nprecision = 2\n");
-    else AddToml(api, options, "xnnpack", "num_threads = 4\n");
+    if (accelerator == kGpu) {
+      // The pinned emulator runtime uses OpenGL. The arm64 runtime uses its
+      // OpenCL delegate with FP16 (precision enum 1), as on the NX733J.
+      AddToml(api, options, "gpu_options", open_gl ? "backend = 3\nprecision = 2\n" : "precision = 1\n");
+    } else {
+      AddToml(api, options, "xnnpack", "num_threads = 4\n");
+    }
     Handle compiled = nullptr;
     Check(api.CreateCompiledModel(environment, source, options, &compiled), "Haas compile");
     compiled_.reset(compiled);
     if (accelerator == kGpu) {
       bool fully = false;
       Check(api.CompiledModelIsNonCpuFullyAccelerated(compiled, &fully), "Haas GPU delegation");
-      if (!fully) throw std::runtime_error("Haas encoder did not fully delegate to OpenGL");
+      if (!fully) throw std::runtime_error("Haas encoder did not fully delegate to GPU");
     }
   }
 
@@ -224,10 +229,10 @@ class Signature {
 
 class Haas {
  public:
-  explicit Haas(const std::string& root)
-      : api_(root + "/runtime"), egl_(),
-        env_(OpenEnvironment(api_, root + "/runtime", egl_), api_.DestroyEnvironment),
-        encoder_(api_, env_.get(), root + "/haas_ja_encoder_10s_f16.tflite", kGpu),
+  explicit Haas(const std::string& root, bool open_gl)
+      : api_(root + "/runtime"), egl_(open_gl ? std::make_unique<EglContext>() : nullptr),
+        env_(OpenEnvironment(api_, root + "/runtime", egl_.get()), api_.DestroyEnvironment),
+        encoder_(api_, env_.get(), root + "/haas_ja_encoder_10s_f16.tflite", kGpu, open_gl),
         mel_(api_, env_.get(), root + "/haas_ja_mel_10s.tflite", kCpu),
         decoder_(api_, env_.get(), root + "/haas_ja_decoder_i8.tflite", kCpu),
         mel_sig_(api_, env_.get(), mel_, 0, "serving_default", {{"audio", kSamples}, {"n_valid", 1, kInt32}},
@@ -241,8 +246,12 @@ class Haas {
                    {"kda1_rec_out", kPredictorStateSizes[2]}, {"kda1_conv_out", kPredictorStateSizes[3]}}),
         joint_sig_(api_, env_.get(), decoder_, 1, "joint", {{"enc_frame", kWidth}, {"dec_out", kWidth}}, {{"logits", kLogits}}) {
     for (size_t i = 0; i < state_.size(); ++i) state_[i].resize(kPredictorStateSizes[i]);
-    __android_log_print(ANDROID_LOG_INFO, "LamiHaas", "encoder=opengl fully_non_cpu=1 renderer=%s",
-                        reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    if (egl_) {
+      __android_log_print(ANDROID_LOG_INFO, "LamiHaas", "encoder=opengl fully_non_cpu=1 renderer=%s",
+                          reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    } else {
+      __android_log_print(ANDROID_LOG_INFO, "LamiHaas", "encoder=gpu fully_non_cpu=1 precision=fp16");
+    }
   }
 
   std::vector<jint> Recognize(const jshort* pcm, int32_t count) {
@@ -298,7 +307,7 @@ class Haas {
   }
 
   Api api_;
-  EglContext egl_;
+  std::unique_ptr<EglContext> egl_;
   Owned env_;
   Graph encoder_, mel_, decoder_;
   Signature mel_sig_, enc_sig_, pred_sig_, joint_sig_;
@@ -324,7 +333,12 @@ Java_io_github_ninbyo02_lami_asr_platform_haas_LamiHaasAsr_openNative(JNIEnv* en
   const char* directory = env->GetStringUTFChars(root, nullptr);
   if (!directory) return 0;
   try {
-    auto recognizer = std::make_unique<Haas>(directory);
+    #if defined(__aarch64__)
+    constexpr bool open_gl = false;
+#else
+    constexpr bool open_gl = true;
+#endif
+    auto recognizer = std::make_unique<Haas>(directory, open_gl);
     env->ReleaseStringUTFChars(root, directory);
     return reinterpret_cast<jlong>(recognizer.release());
   } catch (const std::exception& failure) {

@@ -107,6 +107,7 @@ internal data class GenieXModel(
         put("displayName", displayName)
         put("path", path)
         put("canRequestNpu", canRequestNpu)
+        put("npuCompatibilityRevision", GENIEX_NPU_COMPATIBILITY_REVISION)
         put("projectorName", projectorName)
         put("projector", projector?.toJson())
     }

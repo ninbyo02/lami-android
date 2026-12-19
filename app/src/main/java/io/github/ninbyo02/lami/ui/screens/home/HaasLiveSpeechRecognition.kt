@@ -13,11 +13,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Final-result ASR on the same microphone and echo-cancellation path as live chat. */
-internal class HaasLiveSpeechRecognition(context: Context) : ChatLiveSpeechRecognition, AutoCloseable {
+internal class HaasLiveSpeechRecognition(
+    context: Context,
+    private val openAudioSource: () -> ChatLivePcmSource = { ChatLiveSpeechAudioSource.openLocal() },
+) : ChatLiveSpeechRecognition, AutoCloseable {
     private val engine = LamiHaasAsr(context)
 
+    suspend fun prepare() = engine.prepare()
+
     override suspend fun recognize(callbacks: ChatLiveSpeechCallbacks): ChatLiveSpeechResult = try {
-        engine.prepare()
+        prepare()
         capture(callbacks)
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -33,7 +38,7 @@ internal class HaasLiveSpeechRecognition(context: Context) : ChatLiveSpeechRecog
         // AudioSource waits for each callback, so capture timers must run in the outer scope.
         val captureScope = this
         val samples = ShortArray(LamiHaasAsr.SAMPLE_RATE * 20)
-        val source = ChatLiveSpeechAudioSource.openLocal()
+        val source = openAudioSource()
         var size = 0
         var firstSpeechSample: Int? = null
         var lastSpeechSample: Int? = null
