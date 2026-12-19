@@ -37,6 +37,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.sprite.LamiSpriteSheetRepository
 import io.github.ninbyo02.lami.tts.LiveConversationSpeech
 import io.github.ninbyo02.lami.tts.LiveVoiceMouth
 import io.github.ninbyo02.lami.tts.LiveVoiceOutput
@@ -226,10 +229,15 @@ class LiveConversationAvatarInstrumentedTest {
 
     @Test fun livePlaybackUsesTheSavedSpeakingFramesAndRestsBetweenSentences() {
         val savedSpeaking = runBlocking { preferences.spriteAnimationJsonFlow(SpriteState.SPEAKING).first() }
-        val savedSheet = runBlocking { preferences.spriteCurrentSheetOverrideEnabled.first() }
+        val savedSelection = runBlocking { preferences.spriteSheetSelection.first() }
         runBlocking {
             preferences.setCharacterAnimationEnabled(true)
-            if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(false)
+            // Exercise the saved full-sprite animation mode. Mouth-region composition has separate pixel tests.
+            preferences.saveSpriteSheetSelection(savedSelection.copy(
+                config = SpriteSheetConfig.default3x3().copy(mouthMode = SpriteMouthMode.STATE_ANIMATION),
+                overrideEnabled = false,
+            ))
+            LamiSpriteSheetRepository.reload(compose.activity.applicationContext)
             preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, """
                 {"animationKey":"TalkDefault","base":{"frames":[2,3],"intervalMs":120},
                  "insertion":{"enabled":true,"patterns":[{"frames":[4],"weight":1,"intervalMs":120}],
@@ -332,7 +340,8 @@ class LiveConversationAvatarInstrumentedTest {
             compose.mainClock.autoAdvance = true
             runBlocking {
                 preferences.saveSpriteAnimationJson(SpriteState.SPEAKING, savedSpeaking.orEmpty())
-                if (savedSheet) preferences.saveSpriteCurrentSheetOverrideEnabled(true)
+                preferences.saveSpriteSheetSelection(savedSelection)
+                LamiSpriteSheetRepository.reload(compose.activity.applicationContext)
             }
         }
     }
@@ -367,28 +376,43 @@ class LiveConversationAvatarInstrumentedTest {
     }
 
     @Test fun turningCharacterAnimationOffStopsTheSpriteAndNodWithoutHidingState() {
+        val savedCalm = runBlocking { preferences.spriteAnimationJsonFlow(SpriteState.TALK_CALM).first() }
+        runBlocking {
+            // Keep the first frame consistent while the settings flow replaces the fallback animation.
+            preferences.saveSpriteAnimationJson(SpriteState.TALK_CALM, """
+                {"animationKey":"TalkCalm","base":{"frames":[7,4,8],"intervalMs":120},
+                 "insertion":{"enabled":false}}
+            """.trimIndent())
+        }
         var serial by mutableStateOf(0L)
         var animations by mutableStateOf(true)
         compose.mainClock.autoAdvance = false
-        compose.setContent { MaterialTheme { LiveConversationListeningAvatar(serial, "大変だね。",
-            LiveConversationAvatarPhase.HEARING, animationsEnabled = animations) } }
-        compose.runOnIdle { serial++ }
-        compose.mainClock.advanceTimeBy(120)
-        compose.runOnIdle { animations = false }
-        compose.mainClock.advanceTimeByFrame()
-        compose.runOnIdle { serial++ }
-        compose.mainClock.advanceTimeBy(80)
-        compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("大変だね")
-        assertPhase(LiveConversationAvatarPhase.HEARING)
-        fun pixels(): IntArray {
-            val bitmap = compose.onNodeWithTag("live-conversation-listening-avatar").captureToImage().asAndroidBitmap()
-            return IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalAllowSpriteAnimationsInTests provides true) {
+                        LiveConversationListeningAvatar(serial, "大変だね。", LiveConversationAvatarPhase.HEARING,
+                            animationsEnabled = animations)
+                    }
+                }
+            }
+            compose.runOnIdle { serial++ }
+            compose.mainClock.advanceTimeBy(120)
+            compose.runOnIdle { animations = false }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { serial++ }
+            compose.mainClock.advanceTimeBy(80)
+            compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("大変だね")
+            assertPhase(LiveConversationAvatarPhase.HEARING)
+            val first = avatarPixels()
+            compose.mainClock.advanceTimeBy(500)
+            assertArrayEquals(first, avatarPixels())
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("")
+        } finally {
+            compose.mainClock.autoAdvance = true
+            runBlocking { preferences.saveSpriteAnimationJson(SpriteState.TALK_CALM, savedCalm.orEmpty()) }
         }
-        val first = pixels()
-        compose.mainClock.advanceTimeBy(500)
-        assertArrayEquals(first, pixels())
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithTag("live-conversation-backchannel-phrase").assertTextEquals("")
     }
 
     @Test fun errorAvatarFollowsTheSelectedErrorAnimation() {

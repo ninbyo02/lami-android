@@ -14,33 +14,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import io.github.ninbyo02.lami.ui.components.SpriteFrameRegion
 import io.github.ninbyo02.lami.ui.components.drawFramePlaceholder
-import io.github.ninbyo02.lami.ui.components.drawFrameRegion
-import io.github.ninbyo02.lami.ui.components.rememberNightSpriteColorFilterForDarkTheme
-import kotlin.math.min
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.toSpriteBoxes
+import io.github.ninbyo02.lami.sprite.SpriteSheetData
+import io.github.ninbyo02.lami.ui.components.LamiSprite3x3
+import io.github.ninbyo02.lami.ui.components.LamiSprite3x3FrameOverrides
+import io.github.ninbyo02.lami.ui.components.LamiSprite3x3Layout
+import io.github.ninbyo02.lami.ui.components.toFrameMaps
 import kotlin.math.roundToInt
 
 @Composable
 internal fun ReadyAnimationCharacter(
-    imageBitmap: ImageBitmap?,
-    frameRegion: SpriteFrameRegion?,
+    sheetData: SpriteSheetData?,
+    spriteSheetConfig: SpriteSheetConfig,
+    frameIndex: Int,
     spriteSizeDp: Dp,
     charXOffsetDp: Int,
     charYOffsetDp: Int,
     backgroundColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val spriteColorFilter = rememberNightSpriteColorFilterForDarkTheme()
     val characterBackgroundShape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
@@ -55,33 +58,21 @@ internal fun ReadyAnimationCharacter(
                 .align(Alignment.CenterStart)
                 .background(backgroundColor, characterBackgroundShape)
         )
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                // [dp] 上下: プレビュー の余白(余白)に関係
-                .offset(x = charXOffsetDp.dp, y = charYOffsetDp.dp)
-        ) {
-            val dstW = size.width.roundToInt().coerceAtLeast(1)
-            val dstH = size.height.roundToInt().coerceAtLeast(1)
-            val side = min(dstW, dstH).coerceAtLeast(1)
-            val squareSize = IntSize(side, side)
-            val offset = IntOffset((dstW - side) / 2, (dstH - side) / 2)
-
-            if (imageBitmap == null) {
-                // 画像未ロード時でも白抜けにしないため、プレースホルダーを描画する
-                drawFramePlaceholder(offset = offset, size = squareSize)
-            } else {
-                drawFrameRegion(
-                    sheet = imageBitmap,
-                    region = frameRegion,
-                    dstSize = squareSize,
-                    dstOffset = offset,
-                    colorFilter = spriteColorFilter,
-                    placeholder = { placeholderOffset, placeholderSize ->
-                        drawFramePlaceholder(offset = placeholderOffset, size = placeholderSize)
-                    }
-                )
+        val spriteModifier = Modifier.offset(x = charXOffsetDp.dp, y = charYOffsetDp.dp)
+        if (sheetData == null) {
+            Canvas(modifier = spriteModifier.fillMaxSize()) {
+                drawFramePlaceholder(IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt()))
             }
+        } else {
+            val frameMaps = remember(spriteSheetConfig) { spriteSheetConfig.toSpriteBoxes().toFrameMaps(spriteSheetConfig) }
+            LamiSprite3x3(
+                frameIndex = frameIndex,
+                spriteSheetConfig = spriteSheetConfig,
+                sheetData = sheetData,
+                layout = LamiSprite3x3Layout(sizeDp = spriteSizeDp, contentOffsetDp = 0.dp),
+                frameOverrides = LamiSprite3x3FrameOverrides(frameMaps = frameMaps),
+                modifier = spriteModifier,
+            )
         }
     }
 }

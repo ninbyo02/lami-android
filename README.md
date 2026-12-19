@@ -115,9 +115,11 @@ With **CodexでPC作業** enabled, the PC bridge passes the selected supported s
 
 ### Sprite editing and animation settings
 
-Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグツール** (Debug tools). The editor supports PNG import, selection editing, copy/paste, undo/redo, palette and color adjustments, background removal, resizing, local saving, PNG export, and applying an edited image to the current sprite. Local Save and PNG Export are separate operations.
+Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグツール** (Debug tools). The editor supports PNG import, selection editing, copy/paste, undo/redo, palette and color adjustments, background removal, resizing, mouth-region configuration and preview, local saving, PNG export, and applying an edited image to the current sprite. Local Save and PNG Export are separate operations.
 
-Sprite Settings provides per-state frame sequences, timing, insertion animations, previews, persistent settings, and JSON copying. These tools are implemented; QR sharing and a complete personality-sharing package remain planned.
+Sprite Settings provides per-state frame sequences, timing, insertion animations, normal and face crop regions, mouth-region composition and mouth pose selection, previews, persistent settings, and JSON copying. Preview chat, live conversation, and About at their actual display sizes in light and dark themes. QR sharing and a complete personality-sharing package remain planned.
+
+For custom characters, use a transparent 288×288 px PNG with nine 96×96 px cells in a 3×3 grid and centered 88×88 px normal crops. The [sprite image specification and authoring guide (Japanese)](docs/ui/SPRITE_IMAGE_SPEC_JA.md) includes downloadable PNG/SVG guides, recommended expression placement, mouth-region sizing, and face crop adjustment instructions.
 
 </details>
 

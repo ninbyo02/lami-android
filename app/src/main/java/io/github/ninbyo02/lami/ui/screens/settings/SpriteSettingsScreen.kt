@@ -2,8 +2,6 @@
 
 package io.github.ninbyo02.lami.ui.screens.settings
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.content.res.Configuration
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -11,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,7 +72,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.produceState
 import io.github.ninbyo02.lami.viewmodels.resolveErrorKey
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -82,12 +82,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -114,9 +110,17 @@ import androidx.navigation.NavController
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteFaceCrop
+import io.github.ninbyo02.lami.data.SpriteFaceOffset
+import io.github.ninbyo02.lami.data.SpriteMouthFrames
+import io.github.ninbyo02.lami.data.SpriteMouthCrop
+import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.ui.components.drawSpriteSheetGuide
+import io.github.ninbyo02.lami.sprite.LamiSpriteSheetRepository
+import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
+import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
 import io.github.ninbyo02.lami.data.boxesWithInternalIndex
-import io.github.ninbyo02.lami.data.isUninitialized
-import io.github.ninbyo02.lami.data.toInternalFrameIndex
 import io.github.ninbyo02.lami.data.BoxPosition as SpriteSheetBoxPosition
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.ui.components.ReadyPreviewLayoutState
@@ -133,6 +137,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -142,12 +148,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
-internal object SpriteSettingsSessionSpriteOverride {
-    var bitmap: Bitmap? by mutableStateOf(null)
-}
-
 private val SpriteSettingsTabRowHeight = 32.dp
-private val AdjustStatusToControlsSpacing = 12.dp
 private val PreviewHeaderNudgeDp = (-2).dp
 private val PreviewHeaderRightExtraNudgeDp = (-2).dp
 
@@ -199,6 +200,8 @@ internal enum class AnimationType(
         get() = this == READY || this == TALKING
 }
 
+private enum class SpriteAdjustRegion { NORMAL, FACE, MOUTH }
+
 private enum class SpriteTab {
     ANIM,
     ADJUST,
@@ -235,16 +238,9 @@ private const val UNSET_SPRITE_TAB = "__UNSET__"
 @Composable
 fun SpriteSettingsScreen(navController: NavController) {
     val context = LocalContext.current
-    val defaultImageBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = context) {
-        // 画像デコードは重いため、遷移直後の白ブランクを避ける目的で非同期ロードする
-        value = withContext(Dispatchers.IO) {
-            BitmapFactory.decodeResource(context.resources, R.drawable.lami_sprite_3x3_288)
-        }?.asImageBitmap()
-    }
-    val sessionOverrideBitmap = SpriteSettingsSessionSpriteOverride.bitmap
-    val imageBitmap = remember(defaultImageBitmap, sessionOverrideBitmap) {
-        sessionOverrideBitmap?.asImageBitmap() ?: defaultImageBitmap
-    }
+    val sheetState by rememberLamiSpriteSheetState()
+    val sheetData = (sheetState as? SpriteSheetLoadResult.Success)?.data
+    val imageBitmap = sheetData?.imageBitmap
     val imageWidth = imageBitmap?.width ?: 0
     val imageHeight = imageBitmap?.height ?: 0
     val safeImageWidth = imageWidth.coerceAtLeast(1)
@@ -256,6 +252,9 @@ fun SpriteSettingsScreen(navController: NavController) {
     val settingsPreferences = remember(context.applicationContext) {
         SettingsPreferences(context.applicationContext)
     }
+    val useDynamicColor by remember(settingsPreferences) {
+        settingsPreferences.settingsData.map { it.useDynamicColor }.distinctUntilChanged()
+    }.collectAsState(initial = false)
     val extraAnimationDefaults = remember(settingsPreferences) {
         buildExtraAnimationDefaults(settingsPreferences)
     }
@@ -327,7 +326,7 @@ fun SpriteSettingsScreen(navController: NavController) {
         showTopSnackbar(message = message, isError = true)
     }
     val spriteSheetConfigJson by settingsPreferences.spriteSheetConfigJson.collectAsState(initial = null)
-    val spriteSheetConfig by settingsPreferences.spriteSheetConfig.collectAsState(initial = defaultSpriteSheetConfig)
+    val spriteSheetConfig = sheetData?.config ?: defaultSpriteSheetConfig
     val spriteAnimationsJson by settingsPreferences.spriteAnimationsJson.collectAsState(initial = null)
     val readyPerStateJson by settingsPreferences
         .spriteAnimationJsonFlow(SpriteState.READY)
@@ -371,7 +370,7 @@ fun SpriteSettingsScreen(navController: NavController) {
         .collectAsState(initial = null)
     val lastSelectedSpriteTabKey by settingsPreferences.lastSelectedSpriteTab
         .collectAsState(initial = UNSET_SPRITE_TAB)
-    val lastSelectedBoxNumberKey by settingsPreferences.lastSelectedBoxNumber.collectAsState(initial = null)
+    val lastSelectedBoxNumberKey by settingsPreferences.lastSelectedBoxNumber.collectAsState(initial = 0)
     val devFromJson = remember(spriteSheetConfigJson) {
         DevSettingsDefaults.fromJson(spriteSheetConfigJson)
     }
@@ -403,6 +402,18 @@ fun SpriteSettingsScreen(navController: NavController) {
     var selectedNumber by rememberSaveable { mutableStateOf(1) }
     var boxSizePx by rememberSaveable { mutableStateOf(DEFAULT_BOX_SIZE_PX) }
     var boxPositions by rememberSaveable(stateSaver = boxPositionsSaver()) { mutableStateOf(defaultBoxPositions()) }
+    var faceCrop by rememberSaveable { mutableStateOf<SpriteFaceCrop?>(null) }
+    var mouthFrames by rememberSaveable { mutableStateOf<SpriteMouthFrames?>(null) }
+    var mouthCrop by rememberSaveable { mutableStateOf<SpriteMouthCrop?>(null) }
+    var mouthMode by rememberSaveable { mutableStateOf<SpriteMouthMode?>(null) }
+    var showMouthFramesDialog by rememberSaveable { mutableStateOf(false) }
+    var adjustRegion by rememberSaveable { mutableStateOf(SpriteAdjustRegion.NORMAL) }
+    val editFace = adjustRegion == SpriteAdjustRegion.FACE
+    val editMouth = adjustRegion == SpriteAdjustRegion.MOUTH
+    var restoredSheetKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var isSavingSpriteSheet by remember { mutableStateOf(false) }
+    var showSpriteGuide by rememberSaveable { mutableStateOf(true) }
+    var showAdjustDisplayPreview by rememberSaveable { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var displayScale by remember { mutableStateOf(1f) }
     var selectedTab by rememberSaveable { mutableStateOf(SpriteTab.ANIM) }
@@ -414,8 +425,6 @@ fun SpriteSettingsScreen(navController: NavController) {
         // 画像調整の保存/復元順序を保証するため、復元試行の完了フラグを保持する
         mutableStateOf(false)
     }
-    var isRestoringAdjust by remember { mutableStateOf(false) }
-    var isAutoSyncing by remember { mutableStateOf(false) }
     val devUnlocked = true
     var readyFrameInput by rememberSaveable { mutableStateOf("1,1,1,1") }
     var readyIntervalInput by rememberSaveable { mutableStateOf("220") }
@@ -511,7 +520,6 @@ fun SpriteSettingsScreen(navController: NavController) {
     var talkingInsertionCooldownError by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedAnimation by rememberSaveable { mutableStateOf(AnimationType.READY) }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
-    var didSaveAnimRecently by rememberSaveable { mutableStateOf(false) }
     val extraAnimationStates = remember { mutableStateMapOf<AnimationType, AnimationInputState>() }
     var didApplyReadyPerState by rememberSaveable { mutableStateOf(false) }
     var lastAppliedReadyPerStateJson by remember { mutableStateOf<String?>(null) }
@@ -530,18 +538,19 @@ fun SpriteSettingsScreen(navController: NavController) {
     var didRestoreTalkingBaseSettings by remember { mutableStateOf(false) }
     var didRestoreReadyInsertionSettings by remember { mutableStateOf(false) }
     var didRestoreTalkingInsertionSettings by remember { mutableStateOf(false) }
-    var didRestoreSpriteSheetSettings by remember { mutableStateOf(false) }
     var didApplyReadyBaseSettings by rememberSaveable { mutableStateOf(false) }
     var didApplyTalkingBaseSettings by rememberSaveable { mutableStateOf(false) }
     var didApplyReadyInsertionSettings by rememberSaveable { mutableStateOf(false) }
     var didApplyTalkingInsertionSettings by rememberSaveable { mutableStateOf(false) }
-    var didApplySpriteSheetSettings by rememberSaveable { mutableStateOf(false) }
-    var didApplyAdjustSettings by rememberSaveable { mutableStateOf(false) }
     val currentSpriteSheetSnapshot by remember {
         derivedStateOf {
             SpriteSheetSnapshot(
                 boxSizePx = boxSizePx,
                 boxPositions = boxPositions,
+                faceCrop = faceCrop,
+                mouthFrames = mouthFrames,
+                mouthCrop = mouthCrop,
+                mouthMode = mouthMode,
             )
         }
     }
@@ -551,15 +560,6 @@ fun SpriteSettingsScreen(navController: NavController) {
     var didRestoreSelectedAnimation by remember {
         // 再起動復元の二重適用を防ぐため、復元完了フラグを保持する
         mutableStateOf(false)
-    }
-
-    @Suppress("UNUSED_PARAMETER")
-    fun syncAdjustSnapshotsToCurrent(reason: String) {
-        // ADJUST 初期化時は保存済みスナップショットを現在値に同期して dirty を再生成しない
-        savedSpriteSheetSnapshot = SpriteSheetSnapshot(
-            boxSizePx = boxSizePx,
-            boxPositions = boxPositions,
-        )
     }
 
     fun resolveExtraAnimationInput(target: AnimationType): AnimationInputState {
@@ -668,12 +668,6 @@ fun SpriteSettingsScreen(navController: NavController) {
         }
     }
 
-    fun resolveValidSpriteSheetConfig(config: SpriteSheetConfig): SpriteSheetConfig {
-        return config
-            .takeIf { it.isUninitialized().not() && it.validate() == null }
-            ?.copy(boxes = config.boxesWithInternalIndex())
-            ?: defaultSpriteSheetConfig
-    }
 
     LaunchedEffect(lastSelectedAnimationTypeKey) {
         if (didRestoreSelectedAnimation) {
@@ -708,26 +702,17 @@ fun SpriteSettingsScreen(navController: NavController) {
         didRestoreTab = true
     }
 
-    LaunchedEffect(lastSelectedBoxNumberKey) {
+    LaunchedEffect(lastSelectedBoxNumberKey, sheetData?.config) {
+        val data = sheetData ?: return@LaunchedEffect
         val restoredNumber = lastSelectedBoxNumberKey
+        if (didRestoreAdjustSelection || restoredNumber == 0) return@LaunchedEffect
         if (restoredNumber != null) {
-            selectedNumber = restoredNumber.coerceIn(1, boxPositions.size.coerceAtLeast(1))
+            selectedNumber = restoredNumber.coerceIn(1, data.config.frameCount.coerceAtLeast(1))
         }
-        // 復元の試行が完了したので保存を解禁（再起動保持の上書き事故を防ぐ）
         didRestoreAdjustSelection = true
     }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == SpriteTab.ADJUST && didSaveAnimRecently) {
-            savedSpriteSheetSnapshot = currentSpriteSheetSnapshot
-            didApplyReadyBaseSettings = false
-            didApplyTalkingBaseSettings = false
-            didApplyReadyInsertionSettings = false
-            didApplyTalkingInsertionSettings = false
-            didApplySpriteSheetSettings = false
-            didApplyAdjustSettings = false
-            didSaveAnimRecently = false
-        }
         if (!didRestoreTab) {
             // 復元完了前の保存を避け、再起動保持の復元順序を守る
             return@LaunchedEffect
@@ -736,7 +721,7 @@ fun SpriteSettingsScreen(navController: NavController) {
         settingsPreferences.saveLastSelectedSpriteTab(selectedTab.name)
     }
 
-    LaunchedEffect(selectedNumber) {
+    LaunchedEffect(selectedNumber, didRestoreAdjustSelection) {
         if (!didRestoreAdjustSelection) {
             // 復元完了前の保存を避け、再起動保持の復元順序を守る
             return@LaunchedEffect
@@ -744,24 +729,24 @@ fun SpriteSettingsScreen(navController: NavController) {
         settingsPreferences.saveLastSelectedBoxNumber(selectedNumber)
     }
 
-    LaunchedEffect(spriteSheetConfig) {
-        isAutoSyncing = true
-        try {
-            val resolvedConfig = resolveValidSpriteSheetConfig(spriteSheetConfig)
-            val resolvedBoxes = resolvedConfig.boxes
-            isRestoringAdjust = true
+    LaunchedEffect(sheetData?.selection, sheetData?.config, sheetData?.isOverride) {
+        val data = sheetData ?: return@LaunchedEffect
+        val resolvedConfig = data.config.normalize(defaultSpriteSheetConfig)
+        val sheetKey = "${data.selection.updatedAt}:${data.isOverride}:${resolvedConfig.toJson()}"
+        if (restoredSheetKey != sheetKey) {
+            val resolvedBoxes = resolvedConfig.boxes.sortedBy { it.frameIndex }
             boxSizePx = resolvedConfig.frameWidth.coerceAtLeast(1)
-            boxPositions = resolvedBoxes
-                .sortedBy { it.frameIndex }
-                .map { position -> BoxPosition(position.x, position.y) }
+            boxPositions = resolvedBoxes.map { position -> BoxPosition(position.x, position.y) }
+            faceCrop = resolvedConfig.faceCrop
+            mouthFrames = resolvedConfig.mouthFrames
+            mouthCrop = resolvedConfig.mouthCrop
+            mouthMode = resolvedConfig.mouthMode
+            if (editFace && faceCrop == null || editMouth && mouthCrop == null) {
+                adjustRegion = SpriteAdjustRegion.NORMAL
+            }
             selectedNumber = selectedNumber.coerceIn(1, boxPositions.size.coerceAtLeast(1))
-            syncAdjustSnapshotsToCurrent("spriteSheetConfig")
-            didRestoreSpriteSheetSettings = true
-            didApplySpriteSheetSettings = false
-            didApplyAdjustSettings = false
-            isRestoringAdjust = false
-        } finally {
-            isAutoSyncing = false
+            savedSpriteSheetSnapshot = currentSpriteSheetSnapshot
+            restoredSheetKey = sheetKey
         }
     }
 
@@ -1444,7 +1429,6 @@ fun SpriteSettingsScreen(navController: NavController) {
     }
 
     val selectedIndex = selectedNumber - 1
-    val selectedPosition = boxPositions.getOrNull(selectedIndex)
 
     data class ValidationResult<T>(val value: T?, val error: String?)
 
@@ -1678,22 +1662,61 @@ fun SpriteSettingsScreen(navController: NavController) {
     }
 
     fun buildSpriteSheetConfig(): SpriteSheetConfig {
-        return SpriteSheetConfig(
-            rows = defaultSpriteSheetConfig.rows,
-            cols = defaultSpriteSheetConfig.cols,
+        val normalBoxes = spriteSheetConfig.boxesWithInternalIndex().sortedBy { it.frameIndex }
+        val keepBoxSizes = boxSizePx == spriteSheetConfig.frameWidth && boxPositions.size == normalBoxes.size
+        val boxes = boxPositions.mapIndexed { index, position ->
+            if (keepBoxSizes) {
+                normalBoxes[index].copy(x = position.x, y = position.y)
+            } else {
+                SpriteSheetBoxPosition(index, position.x, position.y, boxSizePx, boxSizePx)
+            }
+        }
+        return spriteSheetConfig.copy(
             frameWidth = boxSizePx,
-            frameHeight = boxSizePx,
-            boxes = boxPositions.mapIndexed { index, position ->
-                SpriteSheetBoxPosition(
-                    frameIndex = index,
-                    x = position.x,
-                    y = position.y,
-                    width = boxSizePx,
-                    height = boxSizePx
-                )
-            },
-            insertionEnabled = defaultSpriteSheetConfig.insertionEnabled,
+            frameHeight = if (keepBoxSizes) spriteSheetConfig.frameHeight else boxSizePx,
+            boxes = boxes,
+            faceCrop = faceCrop?.takeIf { boxes.isNotEmpty() }?.clampedTo(boxes),
+            mouthFrames = mouthFrames,
+            mouthCrop = mouthCrop,
+            mouthMode = mouthMode,
         )
+    }
+
+    fun startFaceEditing() {
+        val boxes = buildSpriteSheetConfig().boxes
+        if (boxes.isEmpty() || sheetData == null || isSavingSpriteSheet) return
+        if (faceCrop == null) {
+            faceCrop = SpriteFaceCrop(
+                sizePx = boxes.minOf { minOf(it.width, it.height) },
+                offsets = List(boxes.size) { SpriteFaceOffset(0, 0) },
+            )
+        }
+        adjustRegion = SpriteAdjustRegion.FACE
+    }
+
+    fun startMouthEditing() {
+        val data = sheetData ?: return
+        if (isSavingSpriteSheet) return
+        val config = buildSpriteSheetConfig()
+        if (mouthCrop == null) {
+            mouthCrop = suggestedMouthCrop(data, config) ?: return
+            mouthMode = SpriteMouthMode.REGION
+            mouthFrames = mouthFrames ?: SpriteMouthFrames.standardComposition(config.frameCount)
+        }
+        adjustRegion = SpriteAdjustRegion.MOUTH
+    }
+
+    fun updateMouthSize(deltaWidth: Int, deltaHeight: Int) {
+        val crop = mouthCrop ?: return
+        if (isSavingSpriteSheet) return
+        mouthCrop = crop.resized(crop.widthPx + deltaWidth, crop.heightPx + deltaHeight, buildSpriteSheetConfig().boxes)
+    }
+
+    fun copyFaceOffsetToAll() {
+        val face = faceCrop ?: return
+        val offset = face.offsets.getOrNull(selectedIndex) ?: return
+        faceCrop = face.copy(offsets = List(face.offsets.size) { offset })
+            .clampedTo(buildSpriteSheetConfig().boxes)
     }
 
     val isSpriteSheetDirty by remember {
@@ -1760,44 +1783,61 @@ fun SpriteSettingsScreen(navController: NavController) {
         }
     }
 
-    fun clampAllPositions(newBoxSizePx: Int): List<BoxPosition> =
-        boxPositions.map { position ->
-            clampPosition(position, newBoxSizePx, safeImageWidth, safeImageHeight)
-        }
-
     fun updateBoxSize(delta: Int) {
+        if (sheetData == null || isSavingSpriteSheet) return
+        val face = faceCrop
+        if (editFace && face != null) {
+            faceCrop = face.copy(sizePx = face.sizePx + delta).clampedTo(buildSpriteSheetConfig().boxes)
+            return
+        }
+        if (editMouth) {
+            updateMouthSize(delta, 0)
+            return
+        }
+        val oldBoxes = buildSpriteSheetConfig().boxes
         val maxSize = minOf(safeImageWidth, safeImageHeight).coerceAtLeast(1)
         val desiredSize = (boxSizePx + delta).coerceIn(1, maxSize)
         if (desiredSize != boxSizePx) {
             boxSizePx = desiredSize
-            boxPositions = clampAllPositions(desiredSize)
-            if (!isRestoringAdjust && !isAutoSyncing) {
-                didApplySpriteSheetSettings = true
-                didApplyAdjustSettings = true
+            boxPositions = buildSpriteSheetConfig().boxes.map { box ->
+                BoxPosition(
+                    x = box.x.coerceIn(0, (safeImageWidth - box.width).coerceAtLeast(0)),
+                    y = box.y.coerceIn(0, (safeImageHeight - box.height).coerceAtLeast(0)),
+                )
             }
+            val newBoxes = buildSpriteSheetConfig().boxes
+            faceCrop = faceCrop?.clampedTo(newBoxes)
+            mouthCrop = mouthCrop?.rebased(oldBoxes, newBoxes)
         }
     }
 
     fun updateSelectedPosition(deltaX: Int, deltaY: Int) {
-        if (selectedIndex !in boxPositions.indices) return
+        if (sheetData == null || isSavingSpriteSheet || selectedIndex !in boxPositions.indices) return
+        val normalBoxes = buildSpriteSheetConfig().boxes
+        val face = faceCrop
+        if (editFace && face != null) {
+            val current = face.offsets.getOrNull(selectedIndex) ?: return
+            val offsets = face.offsets.toMutableList().apply {
+                this[selectedIndex] = SpriteFaceOffset(current.x + deltaX, current.y + deltaY)
+            }
+            faceCrop = face.copy(offsets = offsets).clampedTo(normalBoxes)
+            return
+        }
+        if (editMouth) {
+            val crop = mouthCrop ?: return
+            val offset = crop.offsets.getOrNull(selectedIndex) ?: return
+            mouthCrop = crop.move(selectedIndex, offset.x + deltaX, offset.y + deltaY, normalBoxes)
+            return
+        }
         val current = boxPositions[selectedIndex]
-        val updated = clampPosition(
-            position = BoxPosition(
-                x = current.x + deltaX,
-                y = current.y + deltaY
-            ),
-            boxSizePx = boxSizePx,
-            sheetWidth = safeImageWidth,
-            sheetHeight = safeImageHeight
+        val bounds = normalBoxes[selectedIndex]
+        val updated = BoxPosition(
+            x = (current.x + deltaX).coerceIn(0, (safeImageWidth - bounds.width).coerceAtLeast(0)),
+            y = (current.y + deltaY).coerceIn(0, (safeImageHeight - bounds.height).coerceAtLeast(0)),
         )
         if (updated != current) {
-            boxPositions = boxPositions.toMutableList().also { positions ->
-                positions[selectedIndex] = updated
-            }
-            if (!isRestoringAdjust && !isAutoSyncing) {
-                didApplySpriteSheetSettings = true
-                didApplyAdjustSettings = true
-            }
+            boxPositions = boxPositions.toMutableList().also { it[selectedIndex] = updated }
+            mouthCrop = mouthCrop?.rebased(normalBoxes, buildSpriteSheetConfig().boxes)
         }
     }
 
@@ -2696,14 +2736,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                             "perStateKey=${perStateKey ?: "null"}"
                     )
                 }
-                savedSpriteSheetSnapshot = currentSpriteSheetSnapshot
-                didApplyReadyBaseSettings = false
-                didApplyTalkingBaseSettings = false
-                didApplyReadyInsertionSettings = false
-                didApplyTalkingInsertionSettings = false
-                didApplySpriteSheetSettings = false
-                didApplyAdjustSettings = false
-                didSaveAnimRecently = true
+                clearAnimDirtyFlags()
                 showDiscardDialog = false
                 showTopSnackbarSuccess("保存しました")
             }.onFailure { throwable ->
@@ -2723,26 +2756,26 @@ fun SpriteSettingsScreen(navController: NavController) {
     }
 
     fun saveSpriteSheetConfig() {
+        if (isSavingSpriteSheet) return
+        val config = buildSpriteSheetConfig()
+        val snapshot = currentSpriteSheetSnapshot
+        val selection = sheetData?.selection
+        isSavingSpriteSheet = true
         coroutineScope.launch {
-            val config = buildSpriteSheetConfig()
-            runCatching {
-                val error = config.validate()
-                if (error != null) {
-                    throw IllegalArgumentException(error)
+            try {
+                runCatching {
+                    val error = config.validate()
+                    require(error == null) { error.orEmpty() }
+                    LamiSpriteSheetRepository.saveConfig(context, config, selection ?: error("スプライト画像を読み込んでいます"))
+                }.onSuccess {
+                    savedSpriteSheetSnapshot = snapshot
+                    showDiscardDialog = false
+                    showTopSnackbarSuccess("保存しました")
+                }.onFailure { throwable ->
+                    showTopSnackbarError("保存に失敗しました: ${throwable.message}")
                 }
-                settingsPreferences.saveSpriteSheetConfig(config)
-            }.onSuccess {
-                savedSpriteSheetSnapshot = currentSpriteSheetSnapshot
-                didApplyReadyBaseSettings = false
-                didApplyTalkingBaseSettings = false
-                didApplyReadyInsertionSettings = false
-                didApplyTalkingInsertionSettings = false
-                didApplySpriteSheetSettings = false
-                didApplyAdjustSettings = false
-                showDiscardDialog = false
-                showTopSnackbarSuccess("保存しました")
-            }.onFailure { throwable ->
-                showTopSnackbarError("保存に失敗しました: ${throwable.message}")
+            } finally {
+                isSavingSpriteSheet = false
             }
         }
     }
@@ -3175,8 +3208,8 @@ fun SpriteSettingsScreen(navController: NavController) {
     val controlButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
 
     val onMove: (Int, Int) -> Unit = { deltaX, deltaY -> updateSelectedPosition(deltaX, deltaY) }
-    val onPrev: () -> Unit = { selectedNumber = if (selectedNumber <= 1) 9 else selectedNumber - 1 }
-    val onNext: () -> Unit = { selectedNumber = if (selectedNumber >= 9) 1 else selectedNumber + 1 }
+    val onPrev: () -> Unit = { selectedNumber = if (selectedNumber <= 1) boxPositions.size.coerceAtLeast(1) else selectedNumber - 1 }
+    val onNext: () -> Unit = { selectedNumber = if (selectedNumber >= boxPositions.size) 1 else selectedNumber + 1 }
 
     Scaffold(
         topBar = {
@@ -3246,6 +3279,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                                 )
                             }
                             IconButton(
+                                enabled = selectedTab == SpriteTab.ANIM || (sheetData != null && !isSavingSpriteSheet),
                                 onClick = {
                                     when (selectedTab) {
                                         SpriteTab.ANIM -> onAnimationSave()
@@ -3313,6 +3347,14 @@ fun SpriteSettingsScreen(navController: NavController) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Top
                     ) {
+                        if (sheetData?.requestedOverrideMissing == true) {
+                            Text(
+                                "差し替え画像を復元できません。Sprite Editorで保存済み画像を開くか、再選択してください。",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
                         if (!didRestoreTab) {
                             Box(
                                 modifier = Modifier
@@ -3791,8 +3833,10 @@ fun SpriteSettingsScreen(navController: NavController) {
                                     previewValues = selectedInsertionPreviewValues
                                 )
                                 ReadyAnimationTab(
-                                    imageBitmap = imageBitmap,
-                                    spriteSheetConfig = spriteSheetConfig,
+                                    sheetData = sheetData,
+                                    useDynamicColor = useDynamicColor,
+                                    spriteSheetConfig = buildSpriteSheetConfig().takeIf { it.fitsImage(safeImageWidth, safeImageHeight) }
+                                        ?: spriteSheetConfig,
                                     selectionState = selectionState,
                                     baseState = baseState,
                                     insertionState = insertionState,
@@ -3813,17 +3857,59 @@ fun SpriteSettingsScreen(navController: NavController) {
                                 val editorBackdropColor = rememberLamiEditorSpriteBackdropColor()
                                 // delegated property のため smart cast 不可→ローカル束縛
                                 val bmp = imageBitmap
+                                val draftConfig = buildSpriteSheetConfig()
+                                if (showAdjustDisplayPreview && sheetData != null) {
+                                    SpriteDisplayPreviewDialog(
+                                        sheet = sheetData,
+                                        config = draftConfig,
+                                        animationFrame = null,
+                                        useDynamicColor = useDynamicColor,
+                                        initialFrame = selectedIndex,
+                                        onClose = { showAdjustDisplayPreview = false },
+                                    )
+                                }
+                                if (showMouthFramesDialog && sheetData != null) {
+                                    SpriteMouthFramesDialog(
+                                        sheet = sheetData,
+                                        config = draftConfig,
+                                        onConfirm = { config ->
+                                            mouthFrames = config.mouthFrames
+                                            mouthMode = config.mouthMode
+                                            mouthCrop = config.mouthCrop
+                                            if (editMouth && mouthCrop == null) adjustRegion = SpriteAdjustRegion.NORMAL
+                                            showMouthFramesDialog = false
+                                        },
+                                        onDismiss = { showMouthFramesDialog = false },
+                                        initialFrame = selectedIndex,
+                                        useDynamicColor = useDynamicColor,
+                                    )
+                                }
                                 val previewHeaderText = if (bmp != null) {
                                     "${bmp.width}×${bmp.height} / ${"%.2f".format(displayScale)}x"
                                 } else {
                                     "画像読み込み中"
                                 }
-                                val coordinateText =
-                                    selectedPosition?.let { position ->
-                                        "座標: ${position.x},${position.y},${boxSizePx},${boxSizePx}"
-                                    } ?: "座標: -, -, -, -"
+                                val selectedBox = if (editMouth) {
+                                    mouthCrop?.regions(draftConfig.boxes)?.firstOrNull { it.frameIndex == selectedIndex }
+                                } else draftConfig.displayBoxes(editFace).firstOrNull { it.frameIndex == selectedIndex }
+                                val relativeOffset = when (adjustRegion) {
+                                    SpriteAdjustRegion.FACE -> faceCrop?.offsets?.getOrNull(selectedIndex)
+                                    SpriteAdjustRegion.MOUTH -> mouthCrop?.offsets?.getOrNull(selectedIndex)
+                                    SpriteAdjustRegion.NORMAL -> null
+                                }
+                                val coordinateText = when {
+                                    relativeOffset != null -> "相対: ${relativeOffset.x},${relativeOffset.y}"
+                                    selectedBox != null -> "座標: ${selectedBox.x},${selectedBox.y}"
+                                    else -> "座標: -"
+                                }
+                                val currentSize = selectedBox?.let { "${it.width}×${it.height}" } ?: "-"
                                 val statusLine1Text = previewHeaderText
-                                val statusLine2Text = "選択中: ${selectedNumber}/9 | サイズ: ${boxSizePx}px | $coordinateText"
+                                val regionLabel = when (adjustRegion) {
+                                    SpriteAdjustRegion.NORMAL -> "通常"
+                                    SpriteAdjustRegion.FACE -> "顔アップ"
+                                    SpriteAdjustRegion.MOUTH -> "口枠"
+                                }
+                                val statusLine2Text = "$regionLabel ${selectedNumber}/${boxPositions.size} | ${currentSize}px | $coordinateText"
                                 val statusTextStyle = MaterialTheme.typography.labelMedium.copy(
                                     lineHeight = MaterialTheme.typography.labelMedium.fontSize
                                 )
@@ -3854,7 +3940,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             },
                                             overlayContent = {
                                                 if (bmp != null &&
-                                                    selectedPosition != null &&
+                                                    selectedBox != null &&
                                                     containerSize.width > 0 &&
                                                     containerSize.height > 0
                                                 ) {
@@ -3866,17 +3952,15 @@ fun SpriteSettingsScreen(navController: NavController) {
                                                         val destinationHeight = bmp.height * scale
                                                         val offsetX = (this.size.width - destinationWidth) / 2f
                                                         val offsetY = (this.size.height - destinationHeight) / 2f
-                                                        drawRect(
-                                                            color = Color.Red,
-                                                            topLeft = Offset(
-                                                                x = offsetX + selectedPosition.x * scale,
-                                                                y = offsetY + selectedPosition.y * scale
-                                                            ),
-                                                            size = Size(
-                                                                width = boxSizePx * scale,
-                                                                height = boxSizePx * scale
-                                                            ),
-                                                            style = Stroke(width = 2.dp.toPx())
+                                                        drawSpriteSheetGuide(
+                                                            config = draftConfig,
+                                                            imageSize = IntSize(bmp.width, bmp.height),
+                                                            origin = Offset(offsetX, offsetY),
+                                                            scale = scale,
+                                                            selectedIndex = selectedIndex,
+                                                            showRecommended = showSpriteGuide,
+                                                            editingFace = editFace,
+                                                            editingMouth = editMouth,
                                                         )
                                                     }
                                                 }
@@ -3886,7 +3970,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                                 }
                                 val statusAndControlsContent: @Composable (Modifier) -> Unit = {
                                         controlsModifier ->
-                                    Column(modifier = controlsModifier) {
+                                    Column(modifier = controlsModifier.verticalScroll(rememberScrollState())) {
                                         Column(
                                             modifier = Modifier
                                                 // [非dp] 横: ステータス行 の fillMaxWidth(制約)に関係
@@ -3911,8 +3995,56 @@ fun SpriteSettingsScreen(navController: NavController) {
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        // [dp] 縦: ステータス行と調整ボタン群の間隔を 12.dp に統一
-                                        Spacer(modifier = Modifier.height(AdjustStatusToControlsSpacing))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            FilterChip(
+                                                selected = adjustRegion == SpriteAdjustRegion.NORMAL,
+                                                onClick = { adjustRegion = SpriteAdjustRegion.NORMAL },
+                                                enabled = !isSavingSpriteSheet,
+                                                label = { Text("通常枠") },
+                                            )
+                                            FilterChip(
+                                                selected = editFace,
+                                                onClick = { startFaceEditing() },
+                                                enabled = sheetData != null && !isSavingSpriteSheet,
+                                                label = { Text(if (faceCrop == null) "顔アップ設定" else "顔アップ枠") },
+                                                modifier = Modifier.testTag("spriteAdjustFaceMode"),
+                                            )
+                                            FilterChip(
+                                                selected = editMouth,
+                                                onClick = { startMouthEditing() },
+                                                enabled = sheetData != null && !isSavingSpriteSheet,
+                                                label = { Text(if (mouthCrop == null) "口枠設定" else "口枠") },
+                                                modifier = Modifier.testTag("spriteAdjustMouthMode"),
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            val mode = draftConfig.mouthMode ?: draftConfig.effectiveMouthMode(sheetData?.isOverride == true)
+                                            val mouth = if (mode == SpriteMouthMode.STATE_ANIMATION) null
+                                                else draftConfig.mouthFrames ?: draftConfig.effectiveMouthFrames(sheetData?.isOverride == true)
+                                            TextButton(
+                                                onClick = { showMouthFramesDialog = true },
+                                                enabled = sheetData != null && !isSavingSpriteSheet,
+                                                modifier = Modifier.testTag("spriteAdjustMouthFrames"),
+                                            ) { Text("口パク設定") }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(mode.displayLabel(), style = MaterialTheme.typography.labelMedium)
+                                                if (mouth != null) Text(
+                                                    "閉 ${mouth.closed + 1} / 小 ${mouth.small + 1} / 大 ${mouth.open + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { showAdjustDisplayPreview = true },
+                                                enabled = sheetData != null && draftConfig.fitsImage(safeImageWidth, safeImageHeight),
+                                            ) { Text("実表示プレビュー") }
+                                        }
                                         SpriteSettingsControls(
                                             buttonHeight = controlButtonHeight,
                                             buttonContentPadding = controlButtonPadding,
@@ -3923,9 +4055,84 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             onMoveXPositive = { onMove(1, 0) },
                                             onMoveYNegative = { onMove(0, -1) },
                                             onMoveYPositive = { onMove(0, 1) },
-                                            onSizeDecrease = { updateBoxSize(-4) },
-                                            onSizeIncrease = { updateBoxSize(4) }
+                                            onSizeDecrease = { updateBoxSize(if (editMouth) -1 else -4) },
+                                            onSizeIncrease = { updateBoxSize(if (editMouth) 1 else 4) },
+                                            enabled = sheetData != null && !isSavingSpriteSheet,
+                                            onHeightDecrease = if (editMouth) ({ updateMouthSize(0, -1) }) else null,
+                                            onHeightIncrease = if (editMouth) ({ updateMouthSize(0, 1) }) else null,
                                         )
+                                        if (editFace && faceCrop != null) {
+                                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                TextButton(
+                                                    onClick = { copyFaceOffsetToAll() },
+                                                    enabled = !isSavingSpriteSheet,
+                                                    modifier = Modifier.testTag("spriteAdjustCopyFaceOffset"),
+                                                ) { Text("位置を全コマへ適用") }
+                                                TextButton(
+                                                    onClick = { faceCrop = null; adjustRegion = SpriteAdjustRegion.NORMAL },
+                                                    enabled = !isSavingSpriteSheet,
+                                                    modifier = Modifier.testTag("spriteAdjustDisableFace"),
+                                                ) { Text("顔アップ解除") }
+                                            }
+                                            Text(
+                                                "共通サイズ・コマごとの相対位置（チャット左上／ライブ会話）",
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                        }
+                                        if (editMouth && mouthCrop != null && sheetData != null) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                SpriteMouthRegionThumbnail(sheetData, selectedBox, modifier = Modifier.size(56.dp))
+                                                Text("幅・高さは全コマ共通、X・Yは通常枠からの相対位置", modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                TextButton(
+                                                    onClick = {
+                                                        mouthCrop = mouthCrop?.copyPositionToAll(selectedIndex, draftConfig.boxes)
+                                                    },
+                                                    enabled = !isSavingSpriteSheet,
+                                                    modifier = Modifier.testTag("spriteAdjustCopyMouthOffset"),
+                                                ) { Text("位置を全コマへ適用") }
+                                                TextButton(
+                                                    onClick = { mouthCrop = suggestedMouthCrop(sheetData, draftConfig) },
+                                                    enabled = !isSavingSpriteSheet,
+                                                ) { Text("目安に戻す") }
+                                            }
+                                        }
+                                        val sheetValidation = draftConfig.validate()
+                                        if (sheetValidation != null) {
+                                            Text(sheetValidation, modifier = Modifier.padding(horizontal = 12.dp),
+                                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        val outsideFace = draftConfig.mouthOutsideFaceFrames()
+                                        if (outsideFace.isNotEmpty() && draftConfig.effectiveMouthMode(sheetData?.isOverride == true) == SpriteMouthMode.REGION) {
+                                            Text(
+                                                "顔アップ枠からはみ出す口枠: ${outsideFace.joinToString("、") { (it + 1).toString() }}",
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        TextButton(onClick = { showSpriteGuide = !showSpriteGuide }) {
+                                            Text(if (showSpriteGuide) "制作ガイド ON" else "制作ガイド OFF")
+                                        }
+                                        if (showSpriteGuide) {
+                                            Text(
+                                                buildString {
+                                                    append("青 通常")
+                                                    if (faceCrop != null) append("　紫 顔アップ")
+                                                    if (mouthCrop != null) append("　青緑 口枠")
+                                                    append("　緑 安全範囲　橙 円形")
+                                                },
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                        }
                                     }
                                 }
                                 Box(
@@ -3985,7 +4192,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                                                     // [非dp] 縦: プレビュー の正方形レイアウト(制約)に関係
                                                     .aspectRatio(1f)
                                             )
-                                            statusAndControlsContent(Modifier)
+                                            statusAndControlsContent(Modifier.weight(1f).fillMaxWidth())
                                         }
                                     }
                                 }

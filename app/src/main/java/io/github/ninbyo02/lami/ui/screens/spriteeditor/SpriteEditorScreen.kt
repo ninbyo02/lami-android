@@ -68,6 +68,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -121,11 +122,21 @@ import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
+import io.github.ninbyo02.lami.data.BoxPosition as SpriteSheetBoxPosition
+import io.github.ninbyo02.lami.data.SpriteMouthCrop
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteSheetSelection
+import io.github.ninbyo02.lami.sprite.SpriteSheetData
+import io.github.ninbyo02.lami.ui.components.drawSpriteSheetGuide
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.SpriteDisplayPreviewDialog
+import io.github.ninbyo02.lami.ui.screens.settings.SpriteMouthFramesDialog
+import io.github.ninbyo02.lami.ui.screens.settings.displayLabel
 import io.github.ninbyo02.lami.ui.common.PROJECT_SNACKBAR_SHORT_MS
 import io.github.ninbyo02.lami.sprite.compositePreserveTransparency
-import io.github.ninbyo02.lami.sprite.resolveCurrentSpriteSheetOverrideFile
-import io.github.ninbyo02.lami.ui.screens.settings.SpriteSettingsSessionSpriteOverride
+import io.github.ninbyo02.lami.sprite.LamiSpriteSheetRepository
+import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
+import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
 import io.github.ninbyo02.lami.ui.components.rememberLamiEditorSpriteBackdropColor
 import io.github.ninbyo02.lami.ui.screens.spriteeditor.FILL_REGION_TRANSPARENT_ALPHA_THRESHOLD
 import kotlinx.coroutines.CoroutineScope
@@ -134,12 +145,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.min
@@ -352,9 +363,12 @@ fun SpriteEditorScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = LocalAppSnackbarHostState.current
-    val settingsPreferences = remember(context.applicationContext) {
-        SettingsPreferences(context.applicationContext)
-    }
+    val appliedSheetState by rememberLamiSpriteSheetState()
+    val appliedSheet = (appliedSheetState as? SpriteSheetLoadResult.Success)?.data
+    val settingsPreferences = remember(context.applicationContext) { SettingsPreferences(context.applicationContext) }
+    val useDynamicColor by remember(settingsPreferences) {
+        settingsPreferences.settingsData.map { it.useDynamicColor }.distinctUntilChanged()
+    }.collectAsState(initial = false)
     val editorBackdropColor = rememberLamiEditorSpriteBackdropColor()
     var editorState by remember { mutableStateOf<SpriteEditorState?>(null) }
     var copiedSelection by remember { mutableStateOf<RectPx?>(null) }
@@ -364,8 +378,23 @@ fun SpriteEditorScreen(navController: NavController) {
     var editUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
     var isGridEnabled by remember { mutableStateOf(false) }
+    var lamiGuideOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var showDisplayPreview by rememberSaveable { mutableStateOf(false) }
+    var showMouthFramesDialog by rememberSaveable { mutableStateOf(false) }
+    val editorGuideConfig = editorState?.sheetConfig
+    val exampleMouthCrop = remember(editorGuideConfig) {
+        editorGuideConfig?.takeIf { it.mouthCrop == null }?.let { SpriteMouthCrop.suggested(it.boxes) }
+    }
+    val draftStore = remember(context) { SpriteEditorDraftStore(File(context.filesDir, "sprite_editor")) }
+    var isSavingDraft by remember { mutableStateOf(false) }
+    val showLamiGuide = editorGuideConfig != null && (lamiGuideOverride ?: editorState?.bitmap?.let {
+        it.width == 288 && it.height == 288 || it.width == appliedSheet?.bitmap?.width && it.height == appliedSheet?.bitmap?.height
+    } ?: false)
     var isMinecraftSkinOverlayEnabled by rememberSaveable { mutableStateOf(false) }
     var isDirty by rememberSaveable { mutableStateOf(false) }
+    var editorImageSource by remember { mutableStateOf("適用中の画像") }
+    var recoveryFiles by remember { mutableStateOf<List<File>?>(null) }
+    var isApplyingSprite by remember { mutableStateOf(false) }
     var showExitConfirmDialog by rememberSaveable { mutableStateOf(false) }
     // 追加UIの状態管理: BottomSheet と Apply ダイアログ用
     var activeSheet by rememberSaveable { mutableStateOf(SheetType.None) }
@@ -586,23 +615,39 @@ fun SpriteEditorScreen(navController: NavController) {
     }
 
     LaunchedEffect(context) {
-        val autosaveFile = internalAutosaveFile(context)
-        val autosaveBitmap = loadInternalAutosave(context)
-        if (autosaveFile.exists() && autosaveBitmap == null) {
-            showSnackbarMessage("スプライト画像の読み込みに失敗しました")
+        val savedDraft = draftStore.load()
+        if (draftStore.exists() && savedDraft == null) {
+            showSnackbarMessage("保存済み下書きの読み込みに失敗しました")
         }
-        val bitmap = autosaveBitmap ?: withContext(Dispatchers.IO) {
-            BitmapFactory.decodeResource(context.resources, R.drawable.lami_sprite_3x3_288)
-        }
+        val current = (LamiSpriteSheetRepository.loadLamiSpriteSheet(context) as? SpriteSheetLoadResult.Success)?.data
+        // Once a draft has been applied, later changes in Sprite Settings are authoritative.
+        val draft = savedDraft?.takeUnless { it.applied && current != null && !current.requestedOverrideMissing }
+        val bitmap = draft?.bitmap ?: current?.bitmap
         if (bitmap == null) {
             showSnackbarMessage("スプライト画像の読み込みに失敗しました")
         } else {
-            val safeBitmap = ensureArgb8888(bitmap)
-            editorState = createInitialEditorState(safeBitmap)
+            val config = when {
+                draft == null -> current?.config
+                draft.fromLegacyPng -> current?.config?.takeIf {
+                    current.bitmap.width == bitmap.width && current.bitmap.height == bitmap.height
+                }?.let { inheritedEditorConfig(it, bitmap, current) }
+                else -> draft.config
+            }
+            editorState = createInitialEditorState(bitmap, config)
             editUriString = null
+            editorImageSource = if (draft == null) "適用中の画像" else "保存済み下書き"
         }
     }
 
+    fun openEditorBitmap(bitmap: Bitmap, source: String, dirty: Boolean, config: SpriteSheetConfig? = null) {
+        editorState?.let { pushUndoSnapshot(it, undoStack, redoStack) }
+        editorState = createInitialEditorState(bitmap, config)
+        editorImageSource = source
+        isDirty = dirty
+        editUriString = null
+        displayScale = 1f
+        panOffset = Offset.Zero
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -629,6 +674,11 @@ fun SpriteEditorScreen(navController: NavController) {
             pushUndoSnapshot(current, undoStack, redoStack)
             val safeBitmap = ensureArgb8888(bitmap)
             val nextSelection = rectNormalizeClamp(current.selection, safeBitmap.width, safeBitmap.height)
+            val config = current.sheetConfig?.takeIf {
+                current.bitmap.width == safeBitmap.width && current.bitmap.height == safeBitmap.height &&
+                    it.fitsImage(safeBitmap.width, safeBitmap.height)
+            }?.let { inheritedEditorConfig(it, safeBitmap, appliedSheet) }
+                ?: SpriteSheetConfig.default3x3().centeredGrid(safeBitmap.width, safeBitmap.height)
             editorState = current.copy(
                 bitmap = safeBitmap,
                 imageBitmap = safeBitmap.asImageBitmap(),
@@ -637,9 +687,21 @@ fun SpriteEditorScreen(navController: NavController) {
                 heightInput = nextSelection.h.toString(),
                 savedSnapshot = null,
                 initialBitmap = safeBitmap,
+                sheetConfig = config,
+                initialSheetConfig = config,
+                savedSheetConfig = null,
             )
             editUriString = uri.toString()
-            showSnackbarMessage("PNGを読み込みました")
+            editorImageSource = "読み込み画像"
+            isDirty = true
+            val hasTransparency = withContext(Dispatchers.Default) { safeBitmap.hasTransparentPixels() }
+            val imageSizeMessage = if (safeBitmap.width == 288 && safeBitmap.height == 288) {
+                "推奨サイズ"
+            } else {
+                "推奨は288×288px（3×3）"
+            }
+            val alphaMessage = if (hasTransparency) "透過あり" else "透過なし"
+            showSnackbarMessage("PNG ${safeBitmap.width}×${safeBitmap.height}px / $imageSizeMessage / $alphaMessage", SnackbarDuration.Long)
         }
     }
 
@@ -651,33 +713,33 @@ fun SpriteEditorScreen(navController: NavController) {
         }
     }
 
-    suspend fun saveInternalAutosave(state: SpriteEditorState): Boolean {
-        val safeBitmap = ensureArgb8888(state.bitmap)
-        val success = saveInternalAutosave(context, safeBitmap)
-        if (!success) {
-            return false
-        }
-        val snapshot = safeBitmap.copy(Bitmap.Config.ARGB_8888, false)
-        editorState = state.copy(
-            bitmap = safeBitmap,
-            imageBitmap = safeBitmap.asImageBitmap(),
-            savedSnapshot = snapshot,
-            initialBitmap = snapshot,
-        )
-        return true
-    }
-
     suspend fun runSave(): Boolean {
         val current = editorState ?: return false
-        val result = runCatching { saveInternalAutosave(current) }
-        return if (result.getOrDefault(false)) {
-            showSnackbarMessage("保存しました")
-            isDirty = false
-            true
-        } else {
-            showSnackbarMessage("保存に失敗しました")
-            false
+        if (isSavingDraft) return false
+        isSavingDraft = true
+        val success = try {
+            draftStore.save(current.bitmap, current.sheetConfig)
+        } finally {
+            isSavingDraft = false
         }
+        if (!success) {
+            showSnackbarMessage("保存に失敗しました")
+            return false
+        }
+        if (editorState !== current) {
+            showSnackbarMessage("下書きを保存しました（以降の変更は未保存）")
+            return false
+        }
+        editorState = current.copy(
+            savedSnapshot = current.bitmap,
+            initialBitmap = current.bitmap,
+            savedSheetConfig = current.sheetConfig,
+            initialSheetConfig = current.sheetConfig,
+        )
+        editorImageSource = "保存済み下書き"
+        isDirty = false
+        showSnackbarMessage("保存しました")
+        return !isDirty
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -1256,6 +1318,17 @@ fun SpriteEditorScreen(navController: NavController) {
                                                 }
                                             }
                                         }
+                                        if (showLamiGuide && editorGuideConfig != null) {
+                                            clipRect(renderLeft, renderTop, renderRight, renderBottom) {
+                                                drawSpriteSheetGuide(
+                                                    config = editorGuideConfig,
+                                                    imageSize = IntSize(state.bitmap.width, state.bitmap.height),
+                                                    origin = Offset(renderLeft, renderTop),
+                                                    scale = renderScale,
+                                                    exampleMouthCrop = exampleMouthCrop,
+                                                )
+                                            }
+                                        }
                                         val copied = copiedSelection
                                         if (copied != null) {
                                             val copiedXPx = (copied.x * renderScale).roundToInt()
@@ -1424,6 +1497,27 @@ fun SpriteEditorScreen(navController: NavController) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            Text(
+                                text = if (appliedSheet?.requestedOverrideMissing == true) {
+                                    "差し替え画像の復元が必要です"
+                                } else if (isDirty) "$editorImageSource（編集中）" else editorImageSource,
+                                style = statusTextStyle,
+                                color = if (appliedSheet?.requestedOverrideMissing == true) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("spriteEditorImageSource"),
+                            )
+                            if (showLamiGuide) {
+                                Text(
+                                    text = buildString {
+                                        append("青 通常")
+                                        if (editorGuideConfig?.faceCrop != null) append("　紫 顔アップ")
+                                        if (editorGuideConfig?.mouthCrop != null) append("　青緑 口枠")
+                                        else if (exampleMouthCrop != null) append("　青緑 口枠の目安")
+                                        append("　緑 安全範囲　橙 円形")
+                                    },
+                                    style = statusTextStyle,
+                                )
+                            }
                             Text(
                                 text = statusLine2,
                                 style = statusTextStyle,
@@ -1656,6 +1750,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                         selection = nextSelection,
                                                         widthInput = nextSelection.w.toString(),
                                                         heightInput = nextSelection.h.toString(),
+                                                        sheetConfig = if (current.savedSnapshot != null) current.savedSheetConfig else current.initialSheetConfig,
                                                     )
                                                 }
                                             },
@@ -1723,7 +1818,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                 val snapshot = undoStack.removeLastOrNull()
                                                 if (current != null && snapshot != null) {
                                                     redoStack.addLast(
-                                                        EditorSnapshot(ensureArgb8888(current.bitmap), current.selection)
+                                                        EditorSnapshot(ensureArgb8888(current.bitmap), current.selection, current.sheetConfig)
                                                     )
                                                     if (redoStack.size > MAX_HISTORY) {
                                                         redoStack.removeFirst()
@@ -1747,7 +1842,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                 val snapshot = redoStack.removeLastOrNull()
                                                 if (current != null && snapshot != null) {
                                                     undoStack.addLast(
-                                                        EditorSnapshot(ensureArgb8888(current.bitmap), current.selection)
+                                                        EditorSnapshot(ensureArgb8888(current.bitmap), current.selection, current.sheetConfig)
                                                     )
                                                     if (undoStack.size > MAX_HISTORY) {
                                                         undoStack.removeFirst()
@@ -2043,9 +2138,17 @@ fun SpriteEditorScreen(navController: NavController) {
             SheetType.None -> ""
         }
         val sheetItems = when (activeSheet) {
-            SheetType.More -> listOf(
+            SheetType.More -> listOfNotNull(
                 SpriteEditorSheetItem(label = "Resize...", testTag = "spriteEditorSheetItemResize"),
                 SpriteEditorSheetItem(label = "Canvas Size...", testTag = "spriteEditorSheetItemCanvasSize"),
+                SpriteEditorSheetItem(label = "適用中の画像を開く", testTag = "spriteEditorOpenApplied"),
+                SpriteEditorSheetItem(label = "新規LAMIテンプレート (288×288)", testTag = "spriteEditorNewLamiTemplate"),
+                SpriteEditorSheetItem(label = if (showLamiGuide) "LAMI制作ガイド: ON" else "LAMI制作ガイド: OFF", testTag = "spriteEditorLamiGuide"),
+                SpriteEditorSheetItem(label = "口枠の設定", testTag = "spriteEditorMouthSettings"),
+                SpriteEditorSheetItem(label = "実表示プレビュー", testTag = "spriteEditorDisplayPreview"),
+                if (appliedSheet?.requestedOverrideMissing == true) {
+                    SpriteEditorSheetItem(label = "保存済み画像の復元", testTag = "spriteEditorRecoverLegacy")
+                } else null,
                 SpriteEditorSheetItem(
                     label = if (isMinecraftSkinOverlayEnabled) {
                         "Minecraft Skin Overlay: ON"
@@ -2073,7 +2176,7 @@ fun SpriteEditorScreen(navController: NavController) {
                 // [dp] 全体: ボトムシート内容の最小余白(余白)に関係
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .then(
-                    if (activeSheet == SheetType.Tools) {
+                    if (activeSheet == SheetType.Tools || activeSheet == SheetType.More) {
                         Modifier.verticalScroll(rememberScrollState())
                     } else {
                         Modifier
@@ -2114,6 +2217,31 @@ fun SpriteEditorScreen(navController: NavController) {
                                 applyDialogComment = ""
                                 applyDialogCommentKind = ApplyDialogCommentKind.None
                                 showApplyDialog = true
+                            } else if (item.testTag == "spriteEditorOpenApplied") {
+                                appliedSheet?.let { openEditorBitmap(it.bitmap, "適用中の画像", false, it.config) }
+                                activeSheet = SheetType.None
+                            } else if (item.testTag == "spriteEditorNewLamiTemplate") {
+                                openEditorBitmap(Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888), "LAMIテンプレート", true)
+                                lamiGuideOverride = true
+                                activeSheet = SheetType.None
+                            } else if (item.testTag == "spriteEditorLamiGuide") {
+                                lamiGuideOverride = !showLamiGuide
+                                activeSheet = SheetType.None
+                            } else if (item.testTag == "spriteEditorMouthSettings") {
+                                activeSheet = SheetType.None
+                                if (editorGuideConfig != null) showMouthFramesDialog = true
+                                else scope.launch { showSnackbarMessage("9コマの切り出し範囲を作成できません") }
+                            } else if (item.testTag == "spriteEditorDisplayPreview") {
+                                activeSheet = SheetType.None
+                                if (editorGuideConfig != null) showDisplayPreview = true
+                                else scope.launch { showSnackbarMessage("9コマの切り出し範囲を作成できません") }
+                            } else if (item.testTag == "spriteEditorRecoverLegacy") {
+                                activeSheet = SheetType.None
+                                scope.launch {
+                                    val files = LamiSpriteSheetRepository.legacyOverrides(context)
+                                    if (files.isEmpty()) showSnackbarMessage("復元できる保存画像がありません")
+                                    else recoveryFiles = files
+                                }
                             } else if (item.testTag == "spriteEditorSheetItemColorPalette") {
                                 activeSheet = SheetType.ColorPalette
                             } else if (item.testTag == "spriteEditorReduceImageAdaptive") {
@@ -2475,16 +2603,83 @@ fun SpriteEditorScreen(navController: NavController) {
         )
     }
 
+    recoveryFiles?.let { files ->
+        AlertDialog(
+            onDismissRequest = { recoveryFiles = null },
+            title = { Text("保存済み画像の復元") },
+            text = {
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                    Text("画像を開いて確認し、Applyで反映してください。")
+                    files.forEach { file ->
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                recoveryFiles = null
+                                scope.launch {
+                                    val bitmap = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path) }
+                                    if (bitmap == null) showSnackbarMessage("画像を読み込めません")
+                                    else openEditorBitmap(bitmap, "復元した画像", true, appliedSheet?.selection?.config)
+                                }
+                            },
+                        ) {
+                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
+                        }
+                    }
+                }
+            },
+            confirmButton = { OutlinedButton(onClick = { recoveryFiles = null }) { Text("閉じる") } },
+        )
+    }
+
+    if (showDisplayPreview || showMouthFramesDialog) {
+        val current = editorState
+        if (current != null && editorGuideConfig != null) {
+            val previewSheet = remember(current.bitmap, editorGuideConfig) {
+                SpriteSheetData(
+                    bitmap = current.bitmap,
+                    imageBitmap = current.imageBitmap,
+                    config = editorGuideConfig,
+                    selection = SpriteSheetSelection(editorGuideConfig, true, null),
+                    isOverride = true,
+                )
+            }
+            if (showMouthFramesDialog) {
+                SpriteMouthFramesDialog(
+                    sheet = previewSheet,
+                    config = editorGuideConfig,
+                    selection = current.selection.let { SpriteSheetBoxPosition(-1, it.x, it.y, it.w, it.h) },
+                    showGeometryInitially = true,
+                    useDynamicColor = useDynamicColor,
+                    onConfirm = { config ->
+                        if (config != current.sheetConfig) {
+                            pushUndoSnapshot(current, undoStack, redoStack)
+                            editorState = current.copy(sheetConfig = config)
+                            isDirty = true
+                            lamiGuideOverride = true
+                        }
+                        showMouthFramesDialog = false
+                    },
+                    onDismiss = { showMouthFramesDialog = false },
+                )
+            } else {
+                SpriteDisplayPreviewDialog(
+                    sheet = previewSheet,
+                    config = editorGuideConfig,
+                    animationFrame = null,
+                    useDynamicColor = useDynamicColor,
+                    onClose = { showDisplayPreview = false },
+                )
+            }
+        }
+    }
+
     if (showApplyDialog) {
         val applyTargetLabel = "Sprite Settings (Current)"
         val currentEditorBitmap = editorState?.bitmap
         val currentEditorSelection = editorState?.selection
-        val existingOverrideBitmap = SpriteSettingsSessionSpriteOverride.bitmap
-        val beforeBitmap = remember(existingOverrideBitmap) {
-            // Sprite Settings 側の既存セッション上書きがあればそれを優先表示する
-            existingOverrideBitmap
-        }
-        val afterBitmap = remember(applySource, currentEditorBitmap, currentEditorSelection) {
+        val beforeBitmap = appliedSheet?.bitmap
+        val existingOverride = appliedSheet?.isOverride == true
+        val sourceBitmap = remember(applySource, currentEditorBitmap, currentEditorSelection) {
             val bitmap = currentEditorBitmap ?: return@remember null
             when (applySource) {
                 ApplySource.FullImage -> ensureArgb8888(bitmap)
@@ -2503,22 +2698,45 @@ fun SpriteEditorScreen(navController: NavController) {
                 }
             }
         }
+        val alphaSizeMatches = beforeBitmap != null && sourceBitmap != null &&
+            beforeBitmap.width == sourceBitmap.width && beforeBitmap.height == sourceBitmap.height
+        val afterBitmap = remember(sourceBitmap, beforeBitmap, applyPreserveAlpha) {
+            if (applyPreserveAlpha && beforeBitmap != null && sourceBitmap != null && alphaSizeMatches) {
+                compositePreserveTransparency(ensureArgb8888(beforeBitmap), sourceBitmap)
+            } else sourceBitmap
+        }
+        val currentConfig = editorState?.sheetConfig
+        val wholeSheet = applySource == ApplySource.FullImage ||
+            currentEditorSelection == currentEditorBitmap?.let { RectPx.of(0, 0, it.width, it.height) }
+        val keepLayoutPossible = wholeSheet && currentConfig != null && sourceBitmap != null &&
+            currentConfig.fitsImage(sourceBitmap.width, sourceBitmap.height)
+        var keepCurrentLayout by remember(applySource, sourceBitmap?.width, sourceBitmap?.height, currentConfig) {
+            mutableStateOf(keepLayoutPossible)
+        }
+        val candidateConfig = sourceBitmap?.let { bitmap ->
+            if (keepCurrentLayout && keepLayoutPossible) currentConfig
+            else SpriteSheetConfig.default3x3().centeredGrid(bitmap.width, bitmap.height)
+        }
         val beforeImageBitmap = remember(beforeBitmap) { beforeBitmap?.asImageBitmap() }
         val afterImageBitmap = remember(afterBitmap) { afterBitmap?.asImageBitmap() }
         val setApplyDialogComment: (ApplyDialogCommentKind, String) -> Unit = { kind, message ->
             applyDialogCommentKind = kind
             applyDialogComment = message
         }
-        val closeApplyDialog = {
-            showApplyDialog = false
-            applyDialogComment = ""
-            applyDialogCommentKind = ApplyDialogCommentKind.None
+        val closeApplyDialog: () -> Unit = {
+            if (!isApplyingSprite) {
+                showApplyDialog = false
+                applyDialogComment = ""
+                applyDialogCommentKind = ApplyDialogCommentKind.None
+            }
         }
-        val optionCommentLines = remember(applyOverwrite, existingOverrideBitmap) {
+        val optionCommentLines = remember(applyOverwrite, existingOverride, applyPreserveAlpha, alphaSizeMatches, candidateConfig) {
             buildList {
-                if (!applyOverwrite && existingOverrideBitmap != null) {
+                if (!applyOverwrite && existingOverride) {
                     add("Overwrite disabled: apply will be rejected")
                 }
+                if (applyPreserveAlpha && !alphaSizeMatches) add("透過を維持する場合は画像サイズを揃えてください")
+                if (candidateConfig == null) add("9コマの切り出し範囲を作成できません")
             }
         }
         val fallbackCommentText = remember(optionCommentLines) { optionCommentLines.joinToString("\n") }
@@ -2549,7 +2767,7 @@ fun SpriteEditorScreen(navController: NavController) {
             title = { Text("Apply to Sprite") },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Applies the current image (or selection) to a sprite asset.")
@@ -2750,6 +2968,23 @@ fun SpriteEditorScreen(navController: NavController) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("Options")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = keepCurrentLayout && keepLayoutPossible,
+                                onCheckedChange = { keepCurrentLayout = it },
+                                enabled = keepLayoutPossible,
+                                modifier = Modifier.testTag("spriteEditorKeepLayout"),
+                            )
+                            Text("現在の切り出し範囲を引き継ぐ")
+                        }
+                        candidateConfig?.let { config ->
+                            Text("${config.cols}×${config.rows}コマ / ${config.frameWidth}×${config.frameHeight}px", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                config.effectiveMouthMode(isOverride = true).displayLabel() +
+                                    (config.mouthCrop?.let { " / 口枠 ${it.widthPx}×${it.heightPx}px" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2806,14 +3041,23 @@ fun SpriteEditorScreen(navController: NavController) {
                                 .padding(horizontal = 2.dp)
                                 .testTag("spriteEditorApplyResetDefault"),
                             label = "Reset to Default",
+                            enabled = !isApplyingSprite && appliedSheet != null,
                             onClick = {
+                                val selection = appliedSheet?.selection ?: return@SpriteEditorStandardOutlinedButton
+                                if (isApplyingSprite) return@SpriteEditorStandardOutlinedButton
+                                isApplyingSprite = true
                                 scope.launch {
-                                    closeApplyDialog()
-                                    withFrameNanos { }
-                                    SpriteSettingsSessionSpriteOverride.bitmap = null
-                                    deleteCurrentSpriteSheetOverride(context)
-                                    settingsPreferences.saveSpriteCurrentSheetOverrideEnabled(enabled = false)
-                                    showSnackbarMessage("Reset to default")
+                                    val result = LamiSpriteSheetRepository.resetOverride(context, selection)
+                                    isApplyingSprite = false
+                                    result.onSuccess { data ->
+                                        if (!isDirty && editorImageSource == "適用中の画像") {
+                                            openEditorBitmap(data.bitmap, "適用中の画像", false, data.config)
+                                        }
+                                        closeApplyDialog()
+                                        showSnackbarMessage("Reset to default")
+                                    }.onFailure {
+                                        setApplyDialogComment(ApplyDialogCommentKind.Error, it.message ?: "標準画像の復元に失敗しました")
+                                    }
                                 }
                             },
                             maxLines = 1,
@@ -2826,76 +3070,55 @@ fun SpriteEditorScreen(navController: NavController) {
                                 .padding(horizontal = 4.dp),
                             onCancel = closeApplyDialog,
                             onApply = {
-                                val current = editorState
-                                if (current == null) {
+                                val selection = appliedSheet?.selection
+                                if (isApplyingSprite) return@SpriteEditorCancelApplyRow
+                                val bitmapToSave = afterBitmap
+                                val config = candidateConfig
+                                if (bitmapToSave == null || selection == null || config == null) {
                                     setApplyDialogComment(ApplyDialogCommentKind.Error, "No sprite loaded")
                                     return@SpriteEditorCancelApplyRow
                                 }
+                                if (!applyOverwrite && existingOverride) {
+                                    setApplyDialogComment(ApplyDialogCommentKind.Warn, "Apply rejected: enable Overwrite existing")
+                                    return@SpriteEditorCancelApplyRow
+                                }
+                                if (applyPreserveAlpha && !alphaSizeMatches) {
+                                    setApplyDialogComment(ApplyDialogCommentKind.Error, "透過を維持する場合は画像サイズを揃えてください")
+                                    return@SpriteEditorCancelApplyRow
+                                }
+                                val applyingFullImage = applySource == ApplySource.FullImage && !applyPreserveAlpha
+                                isApplyingSprite = true
                                 scope.launch {
-                                    val existingOverride = SpriteSettingsSessionSpriteOverride.bitmap
-                                    if (existingOverride != null && !applyOverwrite) {
-                                        setApplyDialogComment(
-                                            ApplyDialogCommentKind.Warn,
-                                            "Apply rejected: enable Overwrite existing",
-                                        )
-                                        return@launch
-                                    }
-
-                                    val sourceBitmap = when (applySource) {
-                                        ApplySource.FullImage -> ensureArgb8888(current.bitmap)
-                                        ApplySource.Selection -> {
-                                            val normalizedSelection = rectNormalizeClamp(
-                                                current.selection,
-                                                current.bitmap.width,
-                                                current.bitmap.height,
+                                    val result = LamiSpriteSheetRepository.applyOverride(context, bitmapToSave, config, selection)
+                                    result.onSuccess { data ->
+                                        var refreshedDraft = true
+                                        if (applyingFullImage) {
+                                            editorImageSource = "適用中の画像"
+                                            isDirty = false
+                                            editorState = editorState?.copy(
+                                                initialBitmap = bitmapToSave,
+                                                initialSheetConfig = data.config,
+                                                sheetConfig = data.config,
+                                                savedSnapshot = null,
+                                                savedSheetConfig = null,
                                             )
-                                            if (normalizedSelection.w < 1 || normalizedSelection.h < 1) {
-                                                setApplyDialogComment(
-                                                    ApplyDialogCommentKind.Error,
-                                                    "Selection is empty or invalid",
-                                                )
-                                                return@launch
+                                            if (draftStore.exists()) {
+                                                refreshedDraft = draftStore.save(bitmapToSave, data.config, applied = true)
                                             }
-                                            ensureArgb8888(copyRect(current.bitmap, normalizedSelection))
                                         }
-                                    }
-
-                                    val bitmapToSave = if (applyPreserveAlpha) {
-                                        val before = beforeBitmap
-                                        if (before == null) {
-                                            setApplyDialogComment(
-                                                ApplyDialogCommentKind.Error,
-                                                "Preserve transparency requires existing sprite sheet",
-                                            )
-                                            return@launch
-                                        }
-                                        if (before.width != sourceBitmap.width || before.height != sourceBitmap.height) {
-                                            setApplyDialogComment(
-                                                ApplyDialogCommentKind.Error,
-                                                "Bitmap size mismatch: before=${before.width}x${before.height}, src=${sourceBitmap.width}x${sourceBitmap.height}",
-                                            )
-                                            return@launch
-                                        }
-                                        compositePreserveTransparency(dst = ensureArgb8888(before), src = sourceBitmap)
-                                    } else {
-                                        sourceBitmap
-                                    }
-
-                                    SpriteSettingsSessionSpriteOverride.bitmap = bitmapToSave
-                                    val saved = saveCurrentSpriteSheetOverride(context, bitmapToSave)
-                                    if (!saved) {
-                                        setApplyDialogComment(
-                                            ApplyDialogCommentKind.Error,
-                                            "Failed to persist Sprite Settings (Current)",
+                                        isApplyingSprite = false
+                                        closeApplyDialog()
+                                        showSnackbarMessage(
+                                            if (refreshedDraft) "Applied to Sprite Settings (Current)"
+                                            else "設定は反映しましたが、保存済み下書きの更新に失敗しました",
                                         )
-                                        return@launch
+                                    }.onFailure {
+                                        isApplyingSprite = false
+                                        setApplyDialogComment(ApplyDialogCommentKind.Error, it.message ?: "スプライトの保存に失敗しました")
                                     }
-                                    settingsPreferences.saveSpriteCurrentSheetOverrideEnabled(enabled = true)
-                                    closeApplyDialog()
-                                    withFrameNanos { }
-                                    showSnackbarMessage("Applied to Sprite Settings (Current)")
                                 }
                             },
+                            enabled = !isApplyingSprite,
                             cancelTestTag = "spriteEditorApplyCancel",
                             applyTestTag = "spriteEditorApplyConfirm",
                         )
@@ -3450,6 +3673,7 @@ private fun SpriteEditorCancelApplyRow(
     applyLabel: String = "Apply",
     cancelTestTag: String? = null,
     applyTestTag: String? = null,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier,
@@ -3463,6 +3687,7 @@ private fun SpriteEditorCancelApplyRow(
                 .then(if (cancelTestTag != null) Modifier.testTag(cancelTestTag) else Modifier),
             label = cancelLabel,
             onClick = onCancel,
+            enabled = enabled,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -3474,6 +3699,7 @@ private fun SpriteEditorCancelApplyRow(
                 .then(if (applyTestTag != null) Modifier.testTag(applyTestTag) else Modifier),
             label = applyLabel,
             onClick = onApply,
+            enabled = enabled,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -3526,9 +3752,11 @@ private fun SpriteEditorStandardOutlinedButton(
     onClick: () -> Unit,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    enabled: Boolean = true,
 ) {
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier
             // [dp] 縦: 見た目32dpを維持しつつタップ領域を確保
             .height(SpriteEditorButtonHeight)
@@ -3641,6 +3869,7 @@ private enum class MoveMode {
 private data class EditorSnapshot(
     val bitmap: Bitmap,
     val selection: RectPx,
+    val sheetConfig: SpriteSheetConfig?,
 )
 
 private fun pushUndoSnapshot(
@@ -3648,7 +3877,7 @@ private fun pushUndoSnapshot(
     undoStack: ArrayDeque<EditorSnapshot>,
     redoStack: ArrayDeque<EditorSnapshot>,
 ) {
-    undoStack.addLast(EditorSnapshot(ensureArgb8888(current.bitmap), current.selection))
+    undoStack.addLast(EditorSnapshot(ensureArgb8888(current.bitmap), current.selection, current.sheetConfig))
     if (undoStack.size > MAX_HISTORY) {
         undoStack.removeFirst()
     }
@@ -3664,6 +3893,7 @@ private fun SpriteEditorState.applySnapshot(snapshot: EditorSnapshot): SpriteEdi
         selection = normalized,
         widthInput = normalized.w.toString(),
         heightInput = normalized.h.toString(),
+        sheetConfig = snapshot.sheetConfig,
     )
 }
 
@@ -3876,74 +4106,28 @@ internal fun previewOffsetToBitmapPixel(
     return IntOffset(floor(bitmapXFloat).toInt(), floor(bitmapYFloat).toInt())
 }
 
-private fun internalAutosaveFile(context: android.content.Context): File {
-    return File(context.filesDir, "sprite_editor/sprite_editor_autosave.png")
-}
-
-private fun currentSpriteSheetOverrideFile(context: android.content.Context): File {
-    return resolveCurrentSpriteSheetOverrideFile(context)
-}
-
-private suspend fun saveCurrentSpriteSheetOverride(context: android.content.Context, bitmap: Bitmap): Boolean {
-    return withContext(Dispatchers.IO) {
-        val targetFile = currentSpriteSheetOverrideFile(context)
-        val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
-        targetFile.parentFile?.mkdirs()
-        runCatching {
-            val safeBitmap = ensureArgb8888(bitmap)
-            FileOutputStream(tempFile).use { output ->
-                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-            }
-            if (targetFile.exists() && !targetFile.delete()) {
-                tempFile.delete()
-                return@runCatching false
-            }
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.delete()
-                return@runCatching false
-            }
-            true
-        }.getOrDefault(false)
+/** A new image may inherit the geometry. The measured bundled mouth is tied to its original art. */
+private fun inheritedEditorConfig(
+    config: SpriteSheetConfig,
+    bitmap: Bitmap,
+    applied: SpriteSheetData?,
+): SpriteSheetConfig {
+    if (applied != null && !applied.isOverride && config == applied.config && !bitmap.sameAs(applied.bitmap)) {
+        return config.copy(mouthMode = null, mouthCrop = null, mouthFrames = null)
     }
-}
-
-private suspend fun deleteCurrentSpriteSheetOverride(context: android.content.Context): Boolean {
-    return withContext(Dispatchers.IO) {
-        val targetFile = currentSpriteSheetOverrideFile(context)
-        if (!targetFile.exists()) {
-            return@withContext true
-        }
-        runCatching { targetFile.delete() }.getOrDefault(false)
-    }
-}
-
-private suspend fun loadInternalAutosave(context: android.content.Context): Bitmap? {
-    return withContext(Dispatchers.IO) {
-        val file = internalAutosaveFile(context)
-        if (!file.exists()) {
-            return@withContext null
-        }
-        runCatching {
-            FileInputStream(file).use { input ->
-                BitmapFactory.decodeStream(input)
-            }
-        }.getOrNull()?.let { bitmap -> ensureArgb8888(bitmap) }
-    }
-}
-
-private suspend fun saveInternalAutosave(context: android.content.Context, bitmap: Bitmap): Boolean {
-    return withContext(Dispatchers.IO) {
-        val file = internalAutosaveFile(context)
-        file.parentFile?.mkdirs()
-        runCatching {
-            val safeBitmap = ensureArgb8888(bitmap)
-            FileOutputStream(file).use { output ->
-                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-            }
-        }.getOrDefault(false)
-    }
+    return config
 }
 
 private const val MAX_HISTORY = 10
 private const val MIN_SCALE = 0.5f
 private const val MAX_SCALE = 16f
+
+private fun Bitmap.hasTransparentPixels(): Boolean {
+    if (!hasAlpha()) return false
+    val row = IntArray(width)
+    for (y in 0 until height) {
+        getPixels(row, 0, width, 0, y, width, 1)
+        if (row.any { (it ushr 24) < 255 }) return true
+    }
+    return false
+}

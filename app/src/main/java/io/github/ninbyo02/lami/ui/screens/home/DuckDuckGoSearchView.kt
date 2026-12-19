@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
+import io.github.ninbyo02.lami.skills.web.WEB_SEARCH_MAX_RESULTS
 import io.github.ninbyo02.lami.skills.web.publicWebSearchUrl
 import io.github.ninbyo02.lami.skills.web.duckDuckGoSearchUrl
 import io.github.ninbyo02.lami.skills.web.parseDuckDuckGoSnapshot
@@ -114,12 +115,32 @@ internal fun DuckDuckGoSearchView(
     modifier: Modifier = Modifier,
 ) {
     key(turn.id, turn.owner) {
+        DuckDuckGoSearchView(
+            query = turn.request.query, onResults = onResults, onConfirmation = onConfirmation,
+            onFailure = onFailure, onReleased = onReleased, modifier = modifier,
+        )
+    }
+}
+
+@Composable
+internal fun DuckDuckGoSearchView(
+    query: String,
+    onResults: (WebSearchSnapshot) -> Unit,
+    onConfirmation: () -> Unit,
+    onFailure: (String) -> Unit,
+    onReleased: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxResults: Int = WEB_SEARCH_MAX_RESULTS,
+    acceptEmpty: Boolean = false,
+) {
     val results = rememberUpdatedState(onResults)
     val confirmation = rememberUpdatedState(onConfirmation)
     val failure = rememberUpdatedState(onFailure)
     val released = rememberUpdatedState(onReleased)
-    val session = remember(turn.id) { DuckDuckGoViewSession(turn.request.query,
-        { results.value(it) }, { confirmation.value() }, { failure.value(it) }) }
+    val session = remember(query, maxResults, acceptEmpty) {
+        DuckDuckGoViewSession(query, maxResults, acceptEmpty,
+            { results.value(it) }, { confirmation.value() }, { failure.value(it) })
+    }
     AndroidView(
         factory = { context -> session.create(context) },
         modifier = modifier.testTag("duckduckgo-search-view"),
@@ -127,11 +148,12 @@ internal fun DuckDuckGoSearchView(
         onRelease = { view -> session.close(view); released.value() },
         update = {},
     )
-    }
 }
 
 private class DuckDuckGoViewSession(
     private val query: String,
+    private val maxResults: Int,
+    private val acceptEmpty: Boolean,
     private val onResults: (WebSearchSnapshot) -> Unit,
     private val onConfirmation: () -> Unit,
     private val onFailure: (String) -> Unit,
@@ -188,7 +210,7 @@ private class DuckDuckGoViewSession(
                 onConfirmation()
             }
             if (root != null && !root.optBoolean("challenge")) {
-                parseDuckDuckGoSnapshot(query, root.toString())?.let { snapshot ->
+                parseDuckDuckGoSnapshot(query, root.toString(), maxResults, acceptEmpty)?.let { snapshot ->
                     ended = true
                     handler.removeCallbacksAndMessages(null)
                     view.stopLoading()
@@ -235,6 +257,7 @@ internal const val DUCKDUCKGO_RESULT_SNAPSHOT = """
     var card=a.closest('article,.result,.web-result');
     rows.push({title:title.substring(0,320),url:u.href.substring(0,2048),snippet:card?(card.innerText||'').substring(0,1600):''});
   }catch(e){}});
-  return JSON.stringify({challenge:challenge,results:rows.slice(0,5)});
+  var noResults=!!document.querySelector('[data-testid="no-results"],.no-results,.result--no-result');
+  return JSON.stringify({challenge:challenge,noResults:noResults,results:rows.slice(0,8)});
 })()
 """

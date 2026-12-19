@@ -12,6 +12,7 @@ import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
 
 import io.github.ninbyo02.lami.skills.web.WebSearchPageClient
 import io.github.ninbyo02.lami.skills.web.WebSearchSkill
+import io.github.ninbyo02.lami.skills.web.localResearchCommand
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
 import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
 import io.github.ninbyo02.lami.skills.calendar.isCalendarScheduleRequest
@@ -415,7 +416,7 @@ private data class LiveClarificationReading(
     val cameraEpoch: Long,
 )
 
-private class LocalLiveConversationState {
+private class LocalLiveConversationState(private val scope: CoroutineScope) {
     val remoteControl = LiveConversationRemoteControl()
     val memory = LiveConversationMemory(SystemClock::elapsedRealtime)
     val latency = LiveConversationLatency(SystemClock::elapsedRealtime)
@@ -426,6 +427,7 @@ private class LocalLiveConversationState {
     var lastTiming: LiveConversationTtsTrace? = null
     var calendarTiming: LiveConversationTtsTrace? = null
     var memorySummary by mutableStateOf<String?>(null)
+    private var summaryJob: Job? = null
     var modelKey: String? = null
     var pendingQuestion by mutableStateOf<LocalLiveVoiceQuestion?>(null)
     var sessionId by mutableStateOf<Long?>(null)
@@ -437,6 +439,24 @@ private class LocalLiveConversationState {
     var lastQuestion: String? = null
     var interruptedQuestion: String? = null
     var interruptedAt: Long = 0
+
+    fun refreshMemorySummary() {
+        memorySummary = memory.summary()
+        if (!memory.isSummaryDue() || summaryJob?.isActive == true) return
+        summaryJob = scope.launch {
+            while (memory.isSummaryDue()) {
+                memory.compactSummary()
+                memorySummary = memory.summary()
+            }
+        }
+    }
+
+    fun clearMemory() {
+        summaryJob?.cancel()
+        summaryJob = null
+        memory.clear()
+        memorySummary = null
+    }
 
     fun cancelBackgroundSearch(search: LiveVisualSearch) {
         val question = backgroundSearch ?: return
@@ -1228,8 +1248,9 @@ internal fun Home(
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
-    val liveConversation = remember(effectiveChatId) { LocalLiveConversationState() }
-    DisposableEffect(liveConversation) { onDispose { liveConversation.memory.clear(); liveConversation.latency.clear() } }
+    val coroutineScope = rememberCoroutineScope()
+    val liveConversation = remember(effectiveChatId) { LocalLiveConversationState(coroutineScope) }
+    DisposableEffect(liveConversation) { onDispose { liveConversation.clearMemory(); liveConversation.latency.clear() } }
     var remoteControlChatOpen by remember { mutableStateOf(false) }
     var expandDialogOpen by rememberSaveable { mutableStateOf(false) }
     val selectedModel by viewModel.selectedModel.collectAsState()
@@ -1240,7 +1261,6 @@ internal fun Home(
     val latestInferenceStats by viewModel.latestInferenceStats.collectAsState()
     val baseUrl by viewModel.baseUrl.collectAsState()
     val snackbarHostState = LocalAppSnackbarHostState.current
-    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val spaceWorkspace = remember(context.applicationContext, effectiveChatId) {
         SpaceWorkspace(SpaceStore.get(context), effectiveChatId)
@@ -4509,7 +4529,7 @@ internal fun Home(
         val completedReply = liveConversation.memory.complete(question.memoryTurn, reply)
         liveConversation.completedAddressedAnswer = completedReply?.takeIf { question.speechAddress != LiveSpeechAddress.NONE }
         val resumable = allowReadingResume && completedReply != null
-        liveConversation.memorySummary = liveConversation.memory.summary()
+        liveConversation.refreshMemorySummary()
         question.timing?.answerReady()
         liveConversation.answer = reply
         val audio = latestConversationAudio
@@ -4652,8 +4672,7 @@ internal fun Home(
         liveConversation.latency.clear()
         liveConversation.lastTiming = null
         liveConversation.modelKey = null
-        liveConversation.memory.clear()
-        liveConversation.memorySummary = null
+        liveConversation.clearMemory()
         liveConversation.lastQuestion = null
         liveConversation.interruptedQuestion = null
         liveConversation.remoteControl.cancel()
@@ -5732,7 +5751,7 @@ internal fun Home(
     val imeOnlyPx = (imeBottomPx - navBottomPx).coerceAtLeast(0)
     val bottomDp = with(density) { imeOnlyPx.toDp() }
 
-    fun createRemoteControlModel(): RemoteControlChatModel {
+    fun createToolModel(genieXMaxOutputTokens: Int): RemoteControlChatModel {
         val requestInferenceTarget = selectedInferenceTarget
         val requestGenieXRoute = genieXRoute
         val requestSelectedModel = selectedModel
@@ -5777,7 +5796,9 @@ internal fun Home(
                         prepared = true
                     }
                     if (requestGenieXRoute != null) {
-                        return@withContext generateRemoteControlGenieXPlan(genieXClient, requestGenieXRoute, plan)
+                        return@withContext generateRemoteControlGenieXPlan(
+                            genieXClient, requestGenieXRoute, plan, maxOutputTokens = genieXMaxOutputTokens,
+                        )
                     }
                     val backends = chosenBackend?.let(::listOf) ?: if (requestBackendSetting == PreferredBackendDryRunSetting.DEFAULT)
                         requestBackendPlan.filter { it != ResidentInferenceBackend.SERVER }
@@ -5844,6 +5865,8 @@ internal fun Home(
             }
         }
     }
+
+    fun createRemoteControlModel() = createToolModel(io.github.ninbyo02.lami.geniex.GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS)
 
     val remoteConversationPolicy = remember(effectiveChatId) { RemoteControlConversationPolicy() }
     val remoteLifecycleOwner = LocalLifecycleOwner.current
@@ -6294,6 +6317,16 @@ internal fun Home(
     }
     val liveConversationModelKey = if (selectedInferenceTarget == InferenceTarget.LOCAL)
         "${composerLocalModelPath.orEmpty()}:${genieXRoute?.compute?.name.orEmpty()}" else "server:${activeRemoteProvider.storageValue}:$baseUrl:$selectedModel"
+    var localResearchTopic by remember(effectiveChatId, liveConversationModelKey, preferredBackendDryRunSetting) {
+        mutableStateOf<String?>(null)
+    }
+    fun canStartLocalResearch(): Boolean =
+        selectedInferenceTarget == InferenceTarget.LOCAL && !isInferenceRunningUi &&
+            !isLocalRunningRaw && !isServerRunningRaw && !localSendStarting && !localImageRunState.busy &&
+            liveConversation.sessionId == null && !inlineRemoteState.busy && !remoteControlChatOpen &&
+            mcpPendingDraft == null && !isRemoteControlModelBusy && !isRemoteControlNormalDraining && !webSearches.composer.busy &&
+            !preferredBackendManualRecreateInProgress && localInferenceEngineState != LocalInferenceEngineState.PREPARING &&
+            localInferenceJob?.isCompleted != false && remoteRequestJob?.isCompleted != false
     LaunchedEffect(canUseLocalLiveConversation, liveConversation.sessionId, liveConversationModelKey) {
         if (!canUseLocalLiveConversation || liveConversation.sessionId != null && liveConversation.modelKey != liveConversationModelKey) endLiveConversation()
     }
@@ -6301,7 +6334,7 @@ internal fun Home(
         if (liveConversation.sessionId == null) return@LaunchedEffect
         assistantLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                liveConversation.memorySummary = liveConversation.memory.summary()
+                liveConversation.refreshMemorySummary()
                 delay(30_000)
             }
         }
@@ -6372,6 +6405,16 @@ internal fun Home(
                 onDismissRequest = { attachSheetOpen = false },
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (selectedInferenceTarget == InferenceTarget.LOCAL) {
+                        ListItem(
+                            modifier = Modifier.testTag("local-research-open").clickable {
+                                attachSheetOpen = false
+                                localResearchTopic = userPrompt
+                            },
+                            headlineContent = { Text("深掘り調査") },
+                            supportingContent = { Text("検索記録と照合済みの引用を保存") },
+                        )
+                    }
                     ListItem(
                         modifier = Modifier.testTag("remote-control-chat-open").clickable(enabled =
                             !isLocalRunningRaw && !isServerRunningRaw && !isRemoteControlModelBusy && !isRemoteControlNormalDraining &&
@@ -6464,10 +6507,9 @@ internal fun Home(
                             remoteConversation.cancel()
                             liveConversation.answer = null
                             liveConversation.turnError = null
-                            liveConversation.memory.clear()
+                            liveConversation.clearMemory()
                             liveConversation.latency.clear()
                             liveConversation.lastTiming = null
-                            liveConversation.memorySummary = null
                             liveConversation.camera.close()
                             if (liveConversation.preferredCamera && canAttachChatImage) liveConversation.camera.request(true)
                             liveConversation.modelKey = liveConversationModelKey
@@ -6684,7 +6726,7 @@ internal fun Home(
                             liveConversation.specificationDiscussion || latestConversationAudio.tts?.isSpeaking?.value == true
                         ) return@prepare null
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
-                            liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey)),
+                            liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey), question),
                             SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts)
                     },
                     onCancelBackgroundSearch = { token ->
@@ -6715,9 +6757,8 @@ internal fun Home(
                     onClearMemory = {
                         latestConversationAudio.tts?.discardReading()
                         liveConversation.cancelBackgroundSearch(webSearches.live)
-                        liveConversation.memory.clear()
+                        liveConversation.clearMemory()
                         liveConversation.completedAddressedAnswer = null
-                        liveConversation.memorySummary = null
                         liveConversation.lastQuestion = null
                         liveConversation.interruptedQuestion = null
                         webSearches.live.clear()
@@ -7460,6 +7501,14 @@ internal fun Home(
                                                 toggle = false
                                                 mcpPendingDraft = mcpDraft
                                                 return@send
+                                            }
+                                            if (plainChat && selectedInferenceTarget == InferenceTarget.LOCAL) {
+                                                localResearchCommand(userPrompt)?.let { topic ->
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    localResearchTopic = topic
+                                                    return@send
+                                                }
                                             }
                                             if (plainChat) {
                                                 val id = effectiveChatId ?: return@send
@@ -14939,6 +14988,19 @@ internal fun Home(
     liveConversationDialog()
     // Emit after the live dialog so confirmation/authentication is the foreground modal.
     SesameConversationDialogs(sesameChat)
+
+    localResearchTopic?.let { topic ->
+        LocalResearchDialog(
+            initialTopic = topic,
+            modelAvailable = localInferenceAvailable,
+            canStart = ::canStartLocalResearch,
+            newModel = {
+                check(selectedInferenceTarget == InferenceTarget.LOCAL)
+                createToolModel(genieXMaxOutputTokens = 768)
+            },
+            onDismiss = { localResearchTopic = null },
+        )
+    }
 
     if (remoteControlChatOpen) {
         RemoteControlChatSheet(

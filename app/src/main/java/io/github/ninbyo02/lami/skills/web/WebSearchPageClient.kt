@@ -13,10 +13,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 
 internal fun interface WebSearchPageReader {
     suspend fun read(hit: WebSearchHit, query: String): WebSearchSource
@@ -48,8 +50,20 @@ internal class PublicWebSearchDns(private val delegate: Dns = Dns.SYSTEM) : Dns 
     }
 }
 
+internal data class WebResearchOriginal(val url: String, val lines: List<String>)
+
+internal enum class WebResearchReadFailure {
+    INVALID_URL, NETWORK, HTTP, MEDIA_TYPE, SIZE_LIMIT, EMPTY_TEXT
+}
+
+internal sealed interface WebResearchRead {
+    data class Read(val original: WebResearchOriginal) : WebResearchRead
+    data class Unavailable(val reason: WebResearchReadFailure, val httpStatus: Int? = null) : WebResearchRead
+}
+
 internal object WebSearchPageClient : WebSearchPageReader {
     private const val MAX_BODY_BYTES = 262_144L
+    private const val RESEARCH_BODY_BYTES = 2_097_152L
     private val client = OkHttpClient.Builder()
         .dns(PublicWebSearchDns())
         .callTimeout(4, TimeUnit.SECONDS)
@@ -60,63 +74,136 @@ internal object WebSearchPageClient : WebSearchPageReader {
         .build()
 
     override suspend fun read(hit: WebSearchHit, query: String): WebSearchSource = withContext(Dispatchers.IO) {
-        var url = publicWebSearchUrl(hit.url) ?: return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
-        repeat(3) { redirectCount ->
-            val response = get(url.toString()) ?: return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
-            if (response.status in listOf(301, 302, 303, 307, 308)) {
-                if (redirectCount == 2) return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
-                url = response.location?.let(url::resolve)?.toString()?.let(::publicWebSearchUrl)
-                    ?: return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
-            } else {
-                val text = if (response.status == 200) webSearchPageExcerpt(response.text, query) else null
-                return@withContext if (text != null) WebSearchSource(hit, text, WebSearchBodyStatus.READ)
-                    else WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
-            }
-        }
-        WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
+        val page = fetchPage(hit.url, MAX_BODY_BYTES)
+        val text = page.text?.let { webSearchPageExcerpt(it, query) }
+        if (text != null) WebSearchSource(hit, text, WebSearchBodyStatus.READ)
+        else WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
     }
 
-    private data class Page(val status: Int, val location: String?, val text: String)
+    suspend fun readOriginal(url: String): WebResearchRead = withContext(Dispatchers.IO) {
+        val response = fetchPage(url, RESEARCH_BODY_BYTES)
+        val body = response.text ?: return@withContext WebResearchRead.Unavailable(
+            response.failure ?: WebResearchReadFailure.HTTP, response.status,
+        )
+        val lines = webResearchPageLines(body, response.html)
+        if (lines.isEmpty()) return@withContext WebResearchRead.Unavailable(WebResearchReadFailure.EMPTY_TEXT)
+        WebResearchRead.Read(WebResearchOriginal(response.url, lines))
+    }
 
-    private suspend fun get(url: String): Page? = suspendCancellableCoroutine { continuation ->
+    suspend fun readResearchIndex(url: HttpUrl): String? {
+        val publicUrl = publicWebSearchUrl(url.toString()) ?: return null
+        return get(publicUrl, MAX_BODY_BYTES, json = true).text
+    }
+
+    private data class Page(
+        val url: String = "",
+        val status: Int? = null,
+        val location: String? = null,
+        val text: String? = null,
+        val html: Boolean = false,
+        val failure: WebResearchReadFailure? = null,
+    )
+
+    private val redirectStatuses = setOf(301, 302, 303, 307, 308)
+
+    private suspend fun fetchPage(rawUrl: String, maxBytes: Long): Page {
+        var url = publicWebSearchUrl(rawUrl) ?: return Page(failure = WebResearchReadFailure.INVALID_URL)
+        repeat(3) { redirectCount ->
+            val response = get(url, maxBytes)
+            if (response.status !in redirectStatuses || redirectCount == 2) return response
+            url = response.location?.let(url::resolve)?.toString()?.let(::publicWebSearchUrl)
+                ?: return Page(failure = WebResearchReadFailure.INVALID_URL)
+        }
+        error("Redirect loop exhausted")
+    }
+
+    private suspend fun get(url: HttpUrl, maxBytes: Long, json: Boolean = false): Page = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(Request.Builder().url(url)
             .header("User-Agent", "LAMI-Android-WebSearch/1.0")
-            .header("Accept", "text/html,text/plain;q=0.8")
+            .header("Accept", if (json) "application/json" else "text/html,text/plain;q=0.8")
             .build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resume(null) }
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resume(Page(failure = WebResearchReadFailure.NETWORK))
+            }
             override fun onResponse(call: Call, response: Response) {
-                val page = runCatching {
+                val page = try {
                     response.use {
-                        if (it.code in listOf(301,302,303,307,308)) return@use Page(it.code, it.header("Location"), "")
-                        if (!it.isSuccessful) return@use Page(it.code, null, "")
-                        val body = it.body ?: return@use null
+                        val status = Page(url = url.toString(), status = it.code)
+                        if (it.code in redirectStatuses) return@use status.copy(location = it.header("Location"))
+                        if (it.code != 200) return@use status.copy(failure = WebResearchReadFailure.HTTP)
+                        val body = it.body ?: return@use status.copy(failure = WebResearchReadFailure.EMPTY_TEXT)
                         val type = body.contentType()
-                        if (type == null || type.type != "text" || type.subtype !in listOf("html", "plain")) return@use null
-                        if (body.contentLength() > MAX_BODY_BYTES) return@use null
+                        val html = type?.type == "text" && type.subtype == "html"
+                        val accepted = if (json) type?.type == "application" && type.subtype == "json"
+                            else html || type?.type == "text" && type.subtype == "plain"
+                        if (!accepted) return@use status.copy(failure = WebResearchReadFailure.MEDIA_TYPE)
+                        if (body.contentLength() > maxBytes) return@use status.copy(failure = WebResearchReadFailure.SIZE_LIMIT)
                         val source = body.source()
-                        if (source.request(MAX_BODY_BYTES + 1)) return@use null
+                        if (source.request(maxBytes + 1)) return@use status.copy(failure = WebResearchReadFailure.SIZE_LIMIT)
                         val bytes = source.readByteArray()
-                        val metaCharset = Regex("(?i)<meta[^>]*charset\\s*=\\s*[\\\"']?([A-Za-z0-9_-]+)")
-                            .find(String(bytes.take(4096).toByteArray(), Charsets.ISO_8859_1))?.groupValues?.get(1)
-                        val charset = type.charset(null) ?: metaCharset?.let { name -> runCatching { Charset.forName(name) }.getOrNull() } ?: Charsets.UTF_8
-                        Page(it.code, null, String(bytes, charset))
+                        val metaCharset = if (html) htmlCharset.find(
+                            String(bytes, 0, minOf(bytes.size, 4096), Charsets.ISO_8859_1),
+                        )?.groupValues?.get(1) else null
+                        val charset = type?.charset(null)
+                            ?: metaCharset?.let { name -> runCatching { Charset.forName(name) }.getOrNull() }
+                            ?: Charsets.UTF_8
+                        status.copy(text = String(bytes, charset), html = html)
                     }
-                }.getOrNull()
-                if (continuation.isActive) continuation.resume(page)
+                } catch (_: IOException) {
+                    Page(failure = WebResearchReadFailure.NETWORK)
+                } catch (_: IllegalArgumentException) {
+                    Page(failure = WebResearchReadFailure.MEDIA_TYPE)
+                }
+                continuation.resume(page)
             }
         })
     }
+
+    private val htmlCharset = Regex("""(?i)<meta[^>]*charset\s*=\s*["']?([A-Za-z0-9_-]+)""")
 }
 
-/** A bounded, query-relevant excerpt; a search snippet never masquerades as a fetched page. */
-internal fun webSearchPageExcerpt(html: String, query: String): String? {
-    if (html.length > 300_000) return null
+private fun webSearchDocument(html: String): Document? {
     val doc = Jsoup.parse(html)
     if (doc.title().lowercase(Locale.ROOT).let { it.startsWith("just a moment") || it.contains("attention required") } ||
         doc.selectFirst("#challenge-form, form[action*=anomaly.js], #cf-challenge-running") != null) return null
     doc.select("script,style,noscript,svg,nav,header,footer,aside,form,[hidden],[aria-hidden=true],.navigation,.breadcrumb,.breadcrumbs,#menu,#header,#footer").remove()
+    return doc
+}
+
+/** Ordered text from the response body, with stable line numbers for quotation checks. */
+internal fun webResearchPageLines(body: String, html: Boolean): List<String> {
+    val blocks = if (html) {
+        val doc = webSearchDocument(body) ?: return emptyList()
+        val main = doc.selectFirst(".markdown-body,.article-body,article")
+            ?: doc.selectFirst("main,[role=main],#main,#content") ?: doc.body()
+        val children = main.select("h1,h2,h3,h4,h5,p,li,tr,blockquote,pre,dt,dd")
+        if (children.isEmpty()) sequenceOf(main.text())
+        else children.asSequence().filter { block ->
+            block.parents().none { parent ->
+                parent.tagName() in researchContainingBlocks || parent.tagName() == "li" && block.tagName() != "li"
+            }
+        }.map { block ->
+            if (block.tagName() != "li") block.text()
+            else block.clone().apply { select("ul,ol").remove() }.text()
+        }
+    } else body.lineSequence()
+    var remaining = 48_000
+    val lines = blocks.map { cleanWebSearchText(it.replace(Regex("\\s+"), " "), 4_000) }
+        .filter(String::isNotBlank).take(600).takeWhile {
+            remaining -= it.length
+            remaining >= 0
+        }.toList()
+    return lines.takeIf { it.sumOf(String::length) >= 40 }.orEmpty()
+}
+
+private val researchContainingBlocks = setOf("tr", "blockquote", "pre", "dd")
+
+/** A bounded, query-relevant excerpt; a search snippet never masquerades as a fetched page. */
+internal fun webSearchPageExcerpt(html: String, query: String): String? {
+    if (html.length > 300_000) return null
+    val doc = webSearchDocument(html) ?: return null
     val main = doc.selectFirst(".article-body,article,main,[role=main],#main,#content") ?: doc.body()
     val blocks = main.select("h1,h2,h3,h4,p,li,tr").take(500)
         .map { it.tagName() to cleanWebSearchText(it.text(), 600) }

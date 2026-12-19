@@ -8,11 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,15 +39,18 @@ import androidx.compose.ui.unit.dp
 import androidx.annotation.DrawableRes
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteMouthMode
 import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.sprite.SpriteMouthCompositionCache
+import io.github.ninbyo02.lami.sprite.SpriteMouthCompositor
+import io.github.ninbyo02.lami.sprite.SpriteMouthFrameKey
 import io.github.ninbyo02.lami.sprite.SpriteSheetData
-import io.github.ninbyo02.lami.sprite.SpriteSheetFrameRegion
 import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
 import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
 import io.github.ninbyo02.lami.viewmodels.LamiState
 import io.github.ninbyo02.lami.viewmodels.LamiStatus
 import io.github.ninbyo02.lami.ui.components.mapToLamiSpriteStatus
-import io.github.ninbyo02.lami.ui.components.rememberSpriteFrameMaps
+import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
 
 private val DefaultSpriteSheetConfig = SpriteSheetConfig.default3x3()
@@ -123,6 +131,9 @@ fun LamiSprite3x3(
     frameOverrides: LamiSprite3x3FrameOverrides = LamiSprite3x3FrameOverrides(),
     spriteSheetConfig: SpriteSheetConfig = DefaultSpriteSheetConfig,
     frameIndexProvider: (() -> Int)? = null,
+    sheetData: SpriteSheetData? = null,
+    darkThemeOverride: Boolean? = null,
+    mouthFrameIndexProvider: (() -> Int?)? = null,
 ) {
     val sizeDp = layout.sizeDp
     val contentOffsetDp = layout.contentOffsetDp
@@ -135,8 +146,12 @@ fun LamiSprite3x3(
     val frameSizePx = frameOverrides.frameSizePx
     val frameMaps = frameOverrides.frameMaps
     val normalizedConfig = remember(spriteSheetConfig) { spriteSheetConfig.normalize(DefaultSpriteSheetConfig) }
-    val spriteSheetState by rememberLamiSpriteSheetState(normalizedConfig)
-    val sheet = (spriteSheetState as? SpriteSheetLoadResult.Success)?.data ?: return
+    val sheet = if (sheetData != null) {
+        sheetData
+    } else {
+        val spriteSheetState by rememberLamiSpriteSheetState(normalizedConfig)
+        (spriteSheetState as? SpriteSheetLoadResult.Success)?.data ?: return
+    }
     val density = LocalDensity.current
     val dstSize = with(density) { sizeDp.roundToPx().coerceAtLeast(1).let { IntSize(it, it) } }
     val contentOffset = with(density) { IntOffset(contentOffsetDp.roundToPx(), contentOffsetYDp.roundToPx()) }
@@ -162,16 +177,50 @@ fun LamiSprite3x3(
             )
         }
     }
-    val spriteColorFilter = rememberNightSpriteColorFilterForDarkTheme()
+    val spriteColorFilter = rememberNightSpriteColorFilterForDarkTheme(darkThemeOverride = darkThemeOverride)
+    val useMouthComposition = mouthFrameIndexProvider != null &&
+        normalizedConfig.effectiveMouthMode(sheet.isOverride) == SpriteMouthMode.REGION
+    val mouthCache = remember(sheet.bitmap, normalizedConfig.boxes, normalizedConfig.mouthCrop, useMouthComposition) {
+        if (useMouthComposition) {
+            SpriteMouthCompositor.create(sheet.bitmap, normalizedConfig)?.let { SpriteMouthCompositionCache(it) }
+        } else null
+    }
+    val composedImages = mouthCache?.images?.collectAsState()
+    val latestBaseIndex = rememberUpdatedState(frameIndex)
+    val latestBaseProvider = rememberUpdatedState(frameIndexProvider)
+    val latestMouthProvider = rememberUpdatedState(mouthFrameIndexProvider)
+    val mouthFrames = normalizedConfig.effectiveMouthFrames(sheet.isOverride)
+    val lastIndex = (normalizedConfig.frameCount - 1).coerceAtLeast(0)
+    LaunchedEffect(mouthCache, mouthFrames, lastIndex) {
+        val cache = mouthCache ?: return@LaunchedEffect
+        mouthFrames?.let { cache.prepare(listOf(it.closed, it.small, it.open)) }
+        snapshotFlow {
+            val mouthIndex = latestMouthProvider.value?.invoke()
+            val baseIndex = (latestBaseProvider.value?.invoke() ?: latestBaseIndex.value).coerceIn(0, lastIndex)
+            mouthIndex?.takeIf { it in 0..lastIndex }?.let { SpriteMouthFrameKey(baseIndex, it) }
+        }.collect { frame -> frame?.let { cache.load(it) } }
+    }
     // Isolate frame redraws from parent drawing; retain default compositing and no clipping.
     Canvas(modifier = modifier.size(sizeDp).graphicsLayer()) {
         // Snapshot reads here invalidate drawing, not composition or layout.
         val index = (frameIndexProvider?.invoke() ?: frameIndex)
-            .coerceIn(0, (normalizedConfig.frameCount - 1).coerceAtLeast(0))
+            .coerceIn(0, lastIndex)
         val frame = geometry.get(index) ?: return@Canvas
+        val mouthIndex = if (mouthCache != null) mouthFrameIndexProvider?.invoke() else null
+        val composed = mouthIndex?.let { composedImages?.value?.get(SpriteMouthFrameKey(index, it)) }
+        // The cached image is the normal frame. Translate the existing absolute drawing rectangle
+        // into this image, so a face crop uses exactly the same geometry as the ordinary renderer.
+        val localRegion = composed?.let { image ->
+            val origin = mouthCache?.normalOrigin(index) ?: return@let null
+            val offset = frame.region.srcOffset - origin
+            frame.region.copy(srcOffset = offset).takeIf {
+                offset.x >= 0 && offset.y >= 0 &&
+                    offset.x <= image.width - it.srcSize.width && offset.y <= image.height - it.srcSize.height
+            }
+        }
         drawFrameRegion(
-            sheet = sheet.imageBitmap,
-            region = frame.region,
+            sheet = if (localRegion != null) composed else sheet.imageBitmap,
+            region = localRegion ?: frame.region,
             dstSize = dstSize,
             dstOffset = frame.dstOffset,
             colorFilter = spriteColorFilter,
@@ -224,6 +273,23 @@ data class LamiSpritePresentation(
     val contentOffsetYDp: Dp = 0.dp,
     val tightContainer: Boolean = false,
     val maxStatusSpriteSizeDp: Dp = 100.dp,
+)
+
+internal val LamiAvatarShape = RoundedCornerShape(8.dp)
+
+internal fun headerAvatarLayout(size: Dp) =
+    LamiStatusSpriteLayout(sizeDp = size, contentOffsetDp = 0.dp, useFaceCrop = true)
+
+internal val LiveAvatarSize = 48.dp
+
+internal fun liveAvatarLayout() = LamiStatusSpriteLayout(sizeDp = LiveAvatarSize, useFaceCrop = true)
+
+internal fun aboutAvatarPresentation(size: Dp) = LamiSpritePresentation(
+    shape = CircleShape,
+    contentPadding = 0.dp,
+    contentOffsetYDp = 2.dp,
+    tightContainer = true,
+    maxStatusSpriteSizeDp = size,
 )
 
 @Composable
@@ -288,8 +354,9 @@ fun rememberInvertColorFilterForDarkTheme(
 fun rememberNightSpriteColorFilterForDarkTheme(
     gain: Float = NightSpriteColorGain,
     bias: Float = NightSpriteColorBias,
+    darkThemeOverride: Boolean? = null,
 ): ColorFilter? {
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = darkThemeOverride ?: isSystemInDarkTheme()
     return remember(darkTheme, gain, bias) {
         if (!darkTheme) {
             null
