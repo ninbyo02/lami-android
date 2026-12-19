@@ -49,7 +49,15 @@ def main():
     parser.add_argument('--sentencepiece-source',type=Path,required=True)
     parser.add_argument('--ndk',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--local-ci', action='store_true', help='Reuse the bounded local Gradle daemon and cache')
+    parser.add_argument('--max-workers', type=int, choices=range(1, 5), default=2)
+    parser.add_argument('--heap-gib', type=int, choices=range(4, 13), default=8)
+    parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--ci-state', type=Path)
+    parser.add_argument('--build-pr', type=int)
     args=parser.parse_args();out=args.output.resolve();source=args.sentencepiece_source.resolve();ndk=args.ndk.resolve()
+    if args.local_ci and args.ci_state is None:
+        parser.error('--local-ci requires --ci-state')
     if out.exists() and any(out.iterdir()):parser.error('--output must be new or empty')
     out.mkdir(parents=True,exist_ok=True)
     run = partial(run_step, out)
@@ -69,8 +77,23 @@ def main():
         raise ValueError('Android clean distributable artifacts differ')
     report={'two_android_builds_identical':True,'android_sha256':digest(first[0]),'elf':elf(one),'packages':{}}
     (out/'reproducibility.json').write_text(json.dumps(report,indent=2)+'\n')
-    gradle=[ROOT/'gradlew','--no-daemon','--max-workers=2','-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
-            '-Pkotlin.compiler.execution.strategy=in-process','-Plami.allowMissingQairt244Jni=true','--console=plain']
+    strategy = 'daemon' if args.local_ci else 'in-process'
+    heap = f'{args.heap_gib}g' if args.local_ci else '4096m'
+    gradle = [ROOT/'gradlew', '--daemon' if args.local_ci else '--no-daemon',
+              f'--max-workers={args.max_workers}',
+              f'-Dorg.gradle.jvmargs=-Xmx{heap} -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8',
+              f'-Pkotlin.compiler.execution.strategy={strategy}',
+              '-Plami.allowMissingQairt244Jni=true', '--console=plain']
+    if args.local_ci:
+        gradle += ['--build-cache', '-Plami.standardNpuRuntimeEnabled=false',
+                   f'-Pkotlin.daemon.jvmargs=-Xmx{args.heap_gib}g -XX:MaxMetaspaceSize=1g',
+                   '-Pkotlin.daemon.useFallbackStrategy=false',
+                   '-Plami.standardQairtNativeDir=' + str(args.ci_state.resolve()/'no-qairt'),
+                   '-Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar']
+    if args.offline:
+        gradle.append('--offline')
+    if args.build_pr is not None:
+        gradle.append(f'-PbuildPr={args.build_pr}')
     run_apk = partial(run, retry_maven_rate_limit=True)
     enabled=['-Plami.tokenizerOnlyArtifactDir='+str(one)]
     apk=ROOT/'app/build/outputs/apk/standard/debug/app-standard-debug.apk'

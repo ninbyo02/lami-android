@@ -1,26 +1,8 @@
 name: Codex SIWC offline verification
 
+# Local CI is the normal merge gate. Hosted verification is manual only.
 on:
-  pull_request:
-    paths:
-      - 'tools/codex_bridge/siwc_*.py'
-      - 'tools/codex_bridge/test_siwc*.py'
-      - 'tools/codex_bridge/server.py'
-      - 'tools/codex_bridge/sources.py'
-      - 'tools/codex_bridge/chat_responses.py'
-      - 'tools/codex_bridge/requirements-siwc.txt'
-      - '.github/workflows/codex-siwc.yml'
-  push:
-    branches:
-      - main
-    paths:
-      - 'tools/codex_bridge/siwc_*.py'
-      - 'tools/codex_bridge/test_siwc*.py'
-      - 'tools/codex_bridge/server.py'
-      - 'tools/codex_bridge/sources.py'
-      - 'tools/codex_bridge/chat_responses.py'
-      - 'tools/codex_bridge/requirements-siwc.txt'
-      - '.github/workflows/codex-siwc.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
