@@ -720,7 +720,7 @@ fun Settings(
                             )
                             Text(
                                 text = if (showGenieXBackendHelp) {
-                                    "GenieX の NPU 実行には、対応する Snapdragon 端末と Q4_0 GGUF が必要です。"
+                                    "GenieX の NPU 実行には、対応するSnapdragon端末とQ4_0、またはGemma 3のQ4_K_MのGGUFが必要です。"
                                 } else "ローカル推論に使うバックエンドを選択します。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

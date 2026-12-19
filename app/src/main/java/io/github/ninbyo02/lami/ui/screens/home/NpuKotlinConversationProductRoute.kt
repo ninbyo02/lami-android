@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -217,7 +218,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                     )
                     engine = activeEngine
                     enableLiteRtLmBenchmarkMetrics()
-                    activeEngine.initialize()
+                    LocalModelImport.initializeNpuModel(context, modelPath, activeEngine::initialize)
                     engineModelPath = modelPath
                     engineVisionEnabled = visionEnabled
                     engineAudioEnabled = audioEnabled
