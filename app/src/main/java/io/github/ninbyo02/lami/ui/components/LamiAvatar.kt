@@ -94,7 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
-import io.github.ninbyo02.lami.tts.LiveVoiceMouth
+import io.github.ninbyo02.lami.data.SpriteMouthFrames
 import io.github.ninbyo02.lami.tts.LiveVoicePlaybackState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
@@ -134,13 +134,6 @@ data class ModelToolCheckUi(
 
 internal val LocalLamiAvatarPlayback = staticCompositionLocalOf<StateFlow<LiveVoicePlaybackState>?> { null }
 
-internal val LiveVoiceMouth.spriteFrameIndex: Int
-    get() = when (this) {
-        LiveVoiceMouth.CLOSED -> 0
-        LiveVoiceMouth.SMALL -> 1
-        LiveVoiceMouth.OPEN -> 6
-    }
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun LamiAvatar(
@@ -151,7 +144,7 @@ fun LamiAvatar(
     lamiState: LamiState,
     availableModels: List<ModelInfo> = emptyList(),
     modifier: Modifier = Modifier,
-    avatarShape: Shape = RoundedCornerShape(8.dp),
+    avatarShape: Shape = LamiAvatarShape,
     backgroundColor: Color? = null,
     initialAvatarSize: Dp = 36.dp,
     minAvatarSize: Dp = 32.dp,
@@ -182,6 +175,11 @@ fun LamiAvatar(
     val settingsPreferences = remember(context) { SettingsPreferences(context) }
     val animationsEnabled by settingsPreferences.characterAnimationEnabledFlow.collectAsState(initial = true)
     val voicePlayback = LocalLamiAvatarPlayback.current?.collectAsState()
+    val mouthFrameProvider: ((SpriteMouthFrames) -> Int?)? = remember(voicePlayback, animationsEnabled) {
+        voicePlayback?.let { state ->
+            { frames: SpriteMouthFrames -> frames.frameForPlayback(state.value, animationsEnabled) }
+        }
+    }
     val speechStatus by remember(voicePlayback) {
         derivedStateOf {
             val playback = voicePlayback?.value
@@ -297,21 +295,11 @@ fun LamiAvatar(
                 }
             )
     ) {
-        val computedOffsetDp =
-            if (avatarSize <= minSizeDp) {
-                AVATAR_SPRITE_OFFSET_X_DP - AVATAR_MIN_OFFSET_ADJUST_DP
-            } else {
-                AVATAR_SPRITE_OFFSET_X_DP
-            }
-        // 表示サイズごとに非線形の補正を入れる。
-        // 54dp 以上は、丸め誤差とスプライト余白の見え方が急に強くなるため左補正を段階的に増やす。
-        // 調整ポイント: headerAvatarExtraOffsetBySizeDp() の dp -> offset テーブル値。
-        val sizeBasedOffsetAdjustDp = headerAvatarExtraOffsetBySizeDp(avatarSize)
-        val adjustedOffsetDp = computedOffsetDp + sizeBasedOffsetAdjustDp
+        val adjustedOffsetDp = headerAvatarSpriteOffsetDp(avatarSize, minSizeDp)
         LamiStatusSprite(
             status = avatarStatusState,
             lamiState = avatarState,
-            layout = LamiStatusSpriteLayout(sizeDp = avatarSize, contentOffsetDp = 0.dp),
+            layout = headerAvatarLayout(avatarSize),
             modifier = Modifier
                 .offset(x = adjustedOffsetDp)
                 .fillMaxWidth()
@@ -323,6 +311,7 @@ fun LamiAvatar(
                 debugOverlayEnabled = debugOverlayEnabled,
                 onLightErrorCycleFinished = onLightErrorCycleFinished,
             ),
+            frameOverrides = LamiStatusSpriteFrameOverrides(mouthFrameIndexProvider = mouthFrameProvider),
             // Streaming text updates must not restart the speech or thinking loop.
             syncEpochMs = if (speechPlaying || waitingForVoice) 0L else syncEpochMs,
             lastError = lastError.takeIf { showErrorAnimation },
@@ -1179,6 +1168,16 @@ private fun LamiControlSearchPill(
 // 視認が難しい場合は一時的にオフセットを変更して確認する
 private val AVATAR_SPRITE_OFFSET_X_DP = 1.dp
 private val AVATAR_MIN_OFFSET_ADJUST_DP = 1.dp
+
+internal fun headerAvatarSpriteOffsetDp(avatarSize: Dp, minSizeDp: Dp): Dp {
+    val computedOffsetDp = if (avatarSize <= minSizeDp) {
+        AVATAR_SPRITE_OFFSET_X_DP - AVATAR_MIN_OFFSET_ADJUST_DP
+    } else {
+        AVATAR_SPRITE_OFFSET_X_DP
+    }
+    // 表示サイズごとの非線形補正を実表示とプレビューで共有する。
+    return computedOffsetDp + headerAvatarExtraOffsetBySizeDp(avatarSize)
+}
 
 private fun headerAvatarExtraOffsetBySizeDp(sizeDp: Dp): Dp {
     val offsetTable = listOf(

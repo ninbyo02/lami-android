@@ -14,7 +14,8 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [34])
 class CurrentLocationConversationTest {
     @Test fun locationResultsAndPermissionFailuresPersistAndSpeakWithoutInferenceOrAnyTransmitApi() = runBlocking {
-        for (reply in listOf(CurrentLocationReply("現在地の目安は、検査市付近です。\n取得時刻：検査\n緯度：1.000000", true),
+        val fix = CurrentLocationFix(1.0, 2.0, 12f, 1_795_921_200_000, 20_000, "network", false)
+        for (reply in listOf(currentLocationReply(fix, "検査市"),
             CurrentLocationReply("位置情報の利用を許可してください。", false, LOCATION_PERMISSION_NEEDED))) {
             val f = Fixture { reply }
             try {
@@ -25,6 +26,8 @@ class CurrentLocationConversationTest {
                 assertEquals(reply.status, metadata.status); assertEquals(1, f.speech.size)
                 assertFalse(f.speech.single().contains("緯度"))
                 assertEquals(if (reply.success) InlineRemoteControlPhase.COMPLETED else InlineRemoteControlPhase.FAILED, metadata.phase)
+                val presentation = inlineRemoteControlCardPresentation(f.rows.last(), InlineRemoteControlState())
+                assertEquals(if (reply.success) "1.000000,2.000000" else null, presentation.locationMapQuery)
             } finally { f.close() }
         }
     }
@@ -52,6 +55,7 @@ class CurrentLocationConversationTest {
             val presentation = inlineRemoteControlCardPresentation(working, InlineRemoteControlState())
             assertEquals(InlineRemoteControlPhase.INTERRUPTED, presentation.metadata.phase)
             assertTrue(presentation.message.contains("現在地")); assertFalse(presentation.showProgress)
+            assertNull(presentation.locationMapQuery)
         } finally { f.close() }
     }
 

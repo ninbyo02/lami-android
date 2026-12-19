@@ -2,19 +2,28 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.net.Uri
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +47,31 @@ internal fun CurrentLocationDisplay() {
         val previous = view.keepScreenOn
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = previous }
+    }
+}
+
+@Composable
+internal fun CurrentLocationMapAction(coordinates: String) {
+    val context = LocalContext.current
+    Column {
+        Text(
+            "開くと、この地点の座標をGoogle マップに渡します。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = {
+            val uri = Uri.parse("https://www.google.com/maps/search/").buildUpon()
+                .appendQueryParameter("api", "1")
+                .appendQueryParameter("query", coordinates)
+                .build()
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "Google マップを開けるアプリが見つかりませんでした。", Toast.LENGTH_SHORT).show()
+            }
+        }) {
+            Text("Google マップで開く")
+        }
     }
 }
 
