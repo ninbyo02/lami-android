@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import io.github.ninbyo02.lami.geniex.ComputeTarget
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.GenieXProjector
@@ -11,6 +12,8 @@ import io.github.ninbyo02.lami.geniex.GgufProjectorCapabilities
 import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.geniex.isLiteRtModelName
 import io.github.ninbyo02.lami.geniex.isLocalModelName
+import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -137,13 +140,54 @@ internal object LocalModelImport {
                         if (previous != updated.projectorStorageFile()) previous?.delete()
                     }
                     if (imported != null && oldPath != imported.file.absolutePath) {
-                        deleteUnusedLiteRt(root, prefs, oldPath)
+                        val replacingNpuModel = slot == LocalModelSlot.NpuPreview && isLiteRtModelName(imported.file.name)
+                        val previousWasCompatible = oldPath?.let(Qairt244ModelPathResolver::isRequiredSm8750ModelPath) == true
+                        if (!replacingNpuModel || !previousWasCompatible) {
+                            deleteUnusedLiteRt(root, prefs, oldPath)
+                        }
                     }
                 }
             } finally {
                 if (!committed) published.forEach(File::delete)
                 staging.deleteRecursively()
             }
+        }
+    }
+
+    suspend fun initializeNpuModel(context: Context, modelPath: String, initialize: () -> Unit) {
+        val modelBeforeLoad = Qairt244ModelPathResolver.snapshotBeforeLoad(modelPath)
+        if (Qairt244ModelPathResolver.isRequiredSm8750ModelPath(modelPath)) {
+            require(LiteRtLmModelCapabilities.hasCompleteContainer(File(modelPath))) {
+                Qairt244ModelPathResolver.REASON_MODEL_FILE_INVALID
+            }
+        }
+        initialize()
+        if (modelBeforeLoad != null) cleanupAfterNpuModelLoad(context, modelBeforeLoad)
+    }
+
+    suspend fun cleanupAfterNpuModelLoad(
+        context: Context,
+        loadedModel: Qairt244ModelPathResolver.ModelFileSnapshot,
+    ) = withContext(Dispatchers.IO) {
+        // Keep recovery copies if a model import or selection change is in progress.
+        if (!lock.tryLock()) return@withContext
+        try {
+            val appContext = context.applicationContext
+            val settings = SettingsPreferences(appContext).localModelRoutingSettingsFlow.first()
+            val selectedPath = settings.npuModelPath ?: return@withContext
+            val result = Qairt244ModelPathResolver.cleanupOrphanedCompatibleCopies(
+                localModelsDir = appContext.filesDir.resolve("local_models"),
+                selectedModelPath = selectedPath,
+                loadedModel = loadedModel,
+                protectedModelPath = settings.genericModelPath,
+            )
+            if (result.deletedPaths.isNotEmpty() || result.failedPaths.isNotEmpty()) {
+                Log.i("LocalModelImport", "NPU model cleanup deleted=${result.deletedPaths.size} failed=${result.failedPaths.size}")
+            }
+        } catch (failure: IOException) {
+            Log.w("LocalModelImport", "Could not read the current NPU selection for model cleanup", failure)
+        } finally {
+            lock.unlock()
         }
     }
 
@@ -259,7 +303,7 @@ internal object LocalModelImport {
                 check(prefs.genieXModelsFlow.first()[model.path] == model && model.modelFile.isFile) {
                     "登録済みモデルのファイルが見つかりません"
                 }
-                require(slot != LocalModelSlot.NpuPreview || model.canRequestNpu) { "NPU向けには Q4_0 の GGUF が必要です" }
+                require(slot != LocalModelSlot.NpuPreview || model.canRequestNpu) { "NPU向けにはQ4_0、またはGemma 3のQ4_K_MのGGUFが必要です" }
                 val oldPath = slot.filePathFlow(prefs).first()
                 slot.saveModelInfo(prefs, model.displayName, model.path)
                 deleteUnusedLiteRt(context.filesDir.resolve("local_models"), prefs, oldPath)

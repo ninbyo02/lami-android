@@ -233,7 +233,6 @@ import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerHost
 import io.github.ninbyo02.lami.ui.screens.task.TaskDrawerRoute
 import io.github.ninbyo02.lami.ui.screens.task.rememberTaskDrawerState
 import io.github.ninbyo02.lami.navigation.SettingsRoute
-import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
 import io.github.ninbyo02.lami.tts.ANDROID_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
@@ -1605,23 +1604,6 @@ internal fun Home(
     var composerViewerUriStrings by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var composerViewerInitialIndex by rememberSaveable { mutableStateOf(0) }
     val selectedImageUris = selectedImageUriStrings.map(Uri::parse)
-    LaunchedEffect(localBaseModelFilePath, localGenericModelFilePath) {
-        val selectedNpuModelPath = localBaseModelFilePath?.trim().orEmpty()
-        if (selectedNpuModelPath.isNotBlank()) {
-            val cleanupResult = withContext(Dispatchers.IO) {
-                Qairt244ModelPathResolver.cleanupOrphanedCompatibleCopies(
-                    localModelsDir = context.applicationContext.filesDir.resolve("local_models"),
-                    selectedModelPath = selectedNpuModelPath,
-                    protectedModelPath = localGenericModelFilePath,
-                )
-            }
-            Log.i(
-                "ChatScreen",
-                "NPU model migration selected_valid=${cleanupResult.selectedPathValid} " +
-                    "deleted=${cleanupResult.deletedPaths.size} failed=${cleanupResult.failedPaths.size}",
-            )
-        }
-    }
     LaunchedEffect(selectedLocalModelFilePath, selectedLocalModelDisplayName, isLocalInferenceRunning) {
         val hasSavedLocalModelInfo = !selectedLocalModelFilePath.isNullOrBlank() ||
             !selectedLocalModelDisplayName.isNullOrBlank()

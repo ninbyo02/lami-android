@@ -64,7 +64,8 @@ const val MIN_CHAT_LAMI_AVATAR_SIZE_DP = 48
 const val MAX_CHAT_LAMI_AVATAR_SIZE_DP = 64
 
 private val Context.dataStore by preferencesDataStore(
-    name = resolveSettingsDataStoreName()
+    name = resolveSettingsDataStoreName(),
+    produceMigrations = { context -> listOf(GenieXNpuCompatibilityMigration(context.applicationContext)) },
 )
 
 @VisibleForTesting

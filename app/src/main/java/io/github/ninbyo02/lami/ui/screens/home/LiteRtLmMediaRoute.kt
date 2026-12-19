@@ -6,6 +6,7 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import java.io.File
@@ -95,7 +96,11 @@ internal data class LiteRtLmMediaRoute(
                     ),
                 ).use { engine ->
                     enableLiteRtLmBenchmarkMetrics()
-                    engine.initialize()
+                    if (backend == LiteRtMediaBackend.NPU) {
+                        LocalModelImport.initializeNpuModel(context, modelPath, engine::initialize)
+                    } else {
+                        engine.initialize()
+                    }
                     engine.createConversation(conversationConfig).use { conversation ->
                         try {
                             conversation.sendMessageAsync(contents, LocalConversationPolicy.generationExtraContext)
