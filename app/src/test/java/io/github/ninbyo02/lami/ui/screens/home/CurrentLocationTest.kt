@@ -6,7 +6,7 @@ import org.junit.Test
 
 class CurrentLocationTest {
     @Test fun routesTheActualGpsQuestionsWithoutAChatModelOrApplianceCatalog() {
-        for (text in listOf("今の場所は分かりますか", "GPSで今の場所は分かりますか。", "今どこ？", "ここはどこですか", "ここは何処ですか", "此処は何所ですか", "私の現在地を教えて", "現在位置を教えて", "現在地", "GPSで現在地を取得して", "AndroidのGPS情報から今の場所を特定したいです", "where am I?")) {
+        for (text in listOf("今の場所は分かりますか", "GPSで今の場所は分かりますか。", "今どこ？", "ここどこ？", "ここはどこですか", "ここは何処ですか", "此処は何所ですか", "私の現在地を教えて", "現在位置を教えて", "現在地", "GPSで現在地を取得して", "AndroidのGPS情報から今の場所を特定したいです", "where am I?")) {
             val policy = RemoteControlConversationPolicy()
             assertTrue(text, isCurrentLocationRequest(text))
             assertTrue(text, policy.canRouteWithoutChatModel(text, emptyList()))
@@ -17,7 +17,7 @@ class CurrentLocationTest {
     }
 
     @Test fun doesNotFetchLocationForExplanationsOtherPeopleQuotationsWeatherOrMixedCommands() {
-        for (text in listOf("ここ", "GPSの仕組みを教えて", "現在地の天気を教えて", "友人の現在地を教えて", "今どこ？を英語にして", "「今どこ？」という質問", "現在地をメールで送って", "現在地を教えて。照明も消して", "今の場所で暖房をつけて", "東京はどこですか")) {
+        for (text in listOf("ここ", "GPSの仕組みを教えて", "現在地の天気を教えて", "友人の現在地を教えて", "今どこ？を英語にして", "「ここどこ？」という質問", "現在地をメールで送って", "現在地を教えて。照明も消して", "今の場所で暖房をつけて", "東京はどこですか")) {
             assertFalse(text, isCurrentLocationRequest(text))
         }
     }
@@ -43,6 +43,7 @@ class CurrentLocationTest {
         assertTrue(reply.message.contains("19メートル"))
         assertTrue(reply.message.contains("12.345678")); assertTrue(reply.message.contains("-45.678901"))
         assertTrue(reply.message.contains("取得時刻：")); assertTrue(reply.message.contains("測位：GPS"))
+        assertEquals("12.345678,-45.678901", currentLocationMapQuery(reply.message))
         val speech = currentLocationSpeech(reply.message)
         assertTrue(speech.contains("検査県検査市")); assertTrue(speech.contains("19メートル"))
         assertFalse(speech.contains("緯度")); assertFalse(speech.contains("2026年"))
@@ -55,6 +56,19 @@ class CurrentLocationTest {
         assertTrue(reply.message.contains("住所は確認できません"))
         assertTrue(reply.message.contains("おおよその位置情報"))
         assertTrue(reply.message.contains("1.250000")); assertFalse(reply.message.contains("Nature Remo"))
+        assertEquals("1.250000,2.500000", currentLocationMapQuery(reply.message))
+    }
+
+    @Test fun mapQueryRequiresBothSavedCoordinatesWithinRange() {
+        for (message in listOf(
+            "緯度：12.000000",
+            "緯度：90.000001\n経度：0.000000",
+            "緯度：0.000000\n経度：-180.000001",
+            "緯度：12.000000\n経度：23.000000&api=0",
+        )) {
+            assertNull(currentLocationMapQuery(message))
+        }
+        assertEquals("-90.000000,180.000000", currentLocationMapQuery("緯度：-90.000000\n経度：180.000000"))
     }
 
     @Test fun bothGpsAndNetworkAccuracyAreSpokenAsCompleteSentencesWhileTheDisplayStaysExact() {

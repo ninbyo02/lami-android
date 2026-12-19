@@ -20,6 +20,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteSheetSelection
 import io.github.ninbyo02.lami.data.normalize
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.geniex.GenieXModel
@@ -79,7 +80,7 @@ private fun resolveSettingsDataStoreName(): String {
     }
 }
 
-private fun isAndroidInstrumentationActive(): Boolean {
+internal fun isAndroidInstrumentationActive(): Boolean {
     return runCatching {
         val activityThreadClass = Class.forName("android.app.ActivityThread")
         val currentThread = activityThreadClass
@@ -1016,11 +1017,17 @@ class SettingsPreferences(private val context: Context) {
         preferences[characterAnimationEnabledKey] ?: true
     }
 
-    val spriteSheetConfig: Flow<SpriteSheetConfig> = context.dataStore.data.map { preferences ->
+    val spriteSheetSelection: Flow<SpriteSheetSelection> = context.dataStore.data.map { preferences ->
         val json = preferences[spriteSheetConfigKey]
         val parsed = json?.let { SpriteSheetConfig.fromJson(it) }
-        parsed?.normalize(defaultSpriteSheetConfig) ?: defaultSpriteSheetConfig
-    }
+        SpriteSheetSelection(
+            config = parsed?.normalize(defaultSpriteSheetConfig) ?: defaultSpriteSheetConfig,
+            overrideEnabled = preferences[spriteCurrentSheetOverrideEnabledKey] ?: false,
+            updatedAt = preferences[spriteCurrentSheetOverrideUpdatedAtKey],
+        )
+    }.distinctUntilChanged()
+
+    val spriteSheetConfig: Flow<SpriteSheetConfig> = spriteSheetSelection.map { it.config }.distinctUntilChanged()
 
     val spriteCurrentSheetOverrideEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[spriteCurrentSheetOverrideEnabledKey] ?: false
@@ -1560,6 +1567,19 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[spriteCurrentSheetOverrideEnabledKey] = enabled
             preferences[spriteCurrentSheetOverrideUpdatedAtKey] = updatedAt
+        }
+    }
+
+    internal suspend fun saveSpriteSheetSelection(selection: SpriteSheetSelection) {
+        context.dataStore.edit { preferences ->
+            preferences[spriteSheetConfigKey] = selection.config.toJson()
+            preferences[spriteCurrentSheetOverrideEnabledKey] = selection.overrideEnabled
+            val updatedAt = selection.updatedAt
+            if (updatedAt == null) {
+                preferences.remove(spriteCurrentSheetOverrideUpdatedAtKey)
+            } else {
+                preferences[spriteCurrentSheetOverrideUpdatedAtKey] = updatedAt
+            }
         }
     }
 

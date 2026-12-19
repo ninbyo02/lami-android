@@ -318,8 +318,11 @@ internal class GenieXClient(private val context: Context) {
         }
     }
 
-    suspend fun generateOnSelectedCompute(route: GenieXRoute, turns: List<GenieXTurn>): String =
-        generateOnce(route, turns.toRequestJson(), maxOutputTokens = GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS) {}.text
+    suspend fun generateOnSelectedCompute(
+        route: GenieXRoute,
+        turns: List<GenieXTurn>,
+        maxOutputTokens: Int = GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS,
+    ): String = generateOnce(route, turns.toRequestJson(), maxOutputTokens = maxOutputTokens) {}.text
 
     suspend fun probeToolCalling(route: GenieXRoute): ToolProbeResult = try {
         withTimeoutOrNull(180_000L) {
