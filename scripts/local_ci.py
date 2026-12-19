@@ -119,18 +119,23 @@ def fetch_merge(root, pr):
     if subprocess.run(["git", "merge-base", "--is-ancestor", pr.base_sha, pr.head_sha],
                       cwd=root, check=False).returncode != 0:
         raise ValueError(f"Update the PR branch from {pr.base} before running local CI")
+    if git(root, "rev-parse", f"{pr.merge_sha}^{{tree}}") != git(
+            root, "rev-parse", f"{pr.head_sha}^{{tree}}"):
+        raise ValueError("PR test merge tree differs from the head tree")
 
 
 def post_status(root, repo, pr, state, description):
-    # Statuses are scoped to GitHub's PR test merge commit (the base AND head).
-    # Posting to head_sha would allow a result from another base to be reused.
-    subprocess.run(
-        ["gh", "api", "--method", "POST",
-         f"repos/{repo}/statuses/{pr.merge_sha}",
-         "--silent", "-f", f"state={state}", "-f", f"context={pr.context}",
-         "-f", f"description={description[:140]}"],
-        cwd=root, check=True, timeout=90,
-    )
+    # GitHub requires the status on the PR head. Publish there as well as on
+    # the test merge commit only after fetch_merge proved identical trees and
+    # up-to-date ancestry. On success, set the head status last.
+    shas = (pr.merge_sha, pr.head_sha) if state == "success" else (pr.head_sha, pr.merge_sha)
+    for sha in dict.fromkeys(shas):
+        subprocess.run(
+            ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
+             "--silent", "-f", f"state={state}", "-f", f"context={pr.context}",
+             "-f", f"description={description[:140]}"],
+            cwd=root, check=True, timeout=90,
+        )
 
 
 def require_clean(root):
@@ -465,7 +470,8 @@ def run_ci(args, root, common, state):
     sdk = sdk_path(root)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{sha[:12]}-{mode}-", dir=state))
     runner = Runner(workspace, state, run_dir, args, sdk, mode, pr)
-    result = {"sha": sha, "base_sha": base, "mode": mode,
+    result = {"sha": sha, "tree_sha": git(workspace, "rev-parse", "HEAD^{tree}"),
+              "base_sha": base, "mode": mode,
               "pr": asdict(pr) if pr else None, "passed": False}
     try:
         if pr:

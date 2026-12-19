@@ -46,13 +46,21 @@ class LocalCiTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 local_ci.validate_pr(invalid, REPO)
 
-    def test_status_published_to_merge_sha_only(self):
+    def test_status_published_to_verified_merge_and_head(self):
         pr = local_ci.validate_pr(pull(), REPO)
         with patch("local_ci.subprocess.run") as run:
             local_ci.post_status(Path("."), REPO, pr, "success", "passed")
-            command = run.call_args.args[0]
-        self.assertIn(f"repos/{REPO}/statuses/{pr.merge_sha}", command)
-        self.assertNotIn(f"repos/{REPO}/statuses/{pr.head_sha}", command)
+            commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(f"repos/{REPO}/statuses/{pr.merge_sha}", commands[0])
+        self.assertIn(f"repos/{REPO}/statuses/{pr.head_sha}", commands[1])
+
+    def test_different_merge_tree_rejected(self):
+        pr = local_ci.validate_pr(pull(), REPO)
+        with patch("local_ci.git", side_effect=["", pr.merge_sha,
+                   pr.base_sha + " " + pr.head_sha, "merge-tree", "head-tree"]), \
+             patch("local_ci.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
+            with self.assertRaisesRegex(ValueError, "tree differs"):
+                local_ci.fetch_merge(Path("."), pr)
 
     def test_read_pr_waits_for_actual_remote_refs(self):
         data = pull()

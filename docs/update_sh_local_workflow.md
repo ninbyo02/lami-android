@@ -66,7 +66,7 @@ python3 scripts/local_ci.py promote
 - `--offline` はキャッシュ済み依存を使う。初回や依存更新時はオンラインで実行する。既存の固定音声資産・ネイティブソースは専用worktreeで再利用する。
 - 検証ログと `result.json` は共通Gitディレクトリの `lami-local-ci/` に保存する。直近10回のログを保持し、Tokenizerの一時APKは検証結果の保存後に破棄する。APK/AABの自動アップロードは行わない。
 
-GitHubの必須ステータスはfutureの `Local CI / integration` とmainの `Local CI / promotion`。合否は認証済みのローカルGitHub CLIから、PRのbaseとheadを含むテストマージコミットに登録する。main向けのheadは同一リポジトリのfutureに限る。PR更新後は新しいマージコミットの合格が必要となる。ステータスAPIはリポジトリ所有者の認証を使うため、その認証を保持するPCで信頼できるブランチを検証する。
+GitHubの必須ステータスはfutureの `Local CI / integration` とmainの `Local CI / promotion`。合否は認証済みのローカルGitHub CLIから、PRのテストマージコミットとheadコミットに登録する。baseがheadの祖先であり両コミットのソースツリーが一致することを検証してから登録する。ブランチ保護で最新baseの取り込みを必須にする。main向けのheadは同一リポジトリのfutureに限る。PR更新後は新しいマージコミットの合格が必要となる。ステータスAPIはリポジトリ所有者の認証を使うため、その認証を保持するPCで信頼できるブランチを検証する。
 
 GitHub-hostedのAndroid、Tokenizer、SIWC、Refactor Loopは例外時の手動実行用として残す。通常運用では無効化し、古いブランチからの重複実行も防ぐ。公開リポジトリなので開発PCに外部PRを自動実行するセルフホストランナーを登録しない。
 
