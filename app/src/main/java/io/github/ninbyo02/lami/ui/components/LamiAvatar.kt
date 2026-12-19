@@ -36,6 +36,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.AlertDialog
@@ -76,6 +78,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -92,6 +95,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.tts.LiveVoiceMouth
@@ -105,9 +111,11 @@ import io.github.ninbyo02.lami.viewmodels.ModelInfo
 import io.github.ninbyo02.lami.viewmodels.ModelInputCapabilities
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -171,6 +179,7 @@ fun LamiAvatar(
     modelToolCheck: ModelToolCheckUi? = null,
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
     onLightErrorCycleFinished: (() -> Unit)? = null,
+    localModelPath: String? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val selectModelAndKeepSheetOpen: (String) -> Unit = { modelName ->
@@ -368,6 +377,8 @@ fun LamiAvatar(
                 sheetState = sheetState,
                 onDismissRequest = { showSheet = false }
             ) {
+                val localInference = selectedInferenceTarget == InferenceTarget.LOCAL
+                val localResources = if (localInference) rememberLocalDeviceResources(localModelPath) else null
                 val sheetMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.94f
                 val listState: LazyListState = rememberLazyListState()
                 val scope = rememberCoroutineScope()
@@ -479,6 +490,19 @@ fun LamiAvatar(
                             ),
                         )
                     }
+                    if (localResources != null) {
+                        item { LocalDeviceResourceStatus(localResources.value) }
+                    }
+                    val yasakaniUrl = connectionSettings.baseUrl.ifBlank { baseUrl }
+                    if (remoteProvider == RemoteProvider.YASAKANI && yasakaniUrl.isNotBlank()) {
+                        item {
+                            if (localInference) {
+                                CollapsibleYasakaniStatus(yasakaniUrl, connectionSettings)
+                            } else {
+                                YasakaniResourceStatus(yasakaniUrl, connectionSettings)
+                            }
+                        }
+                    }
                     item {
                         StatusInfoItem(
                             label = "最終更新",
@@ -508,7 +532,8 @@ fun LamiAvatar(
                             StatusInfoItem(
                                 label = "ローカル推論エンジン",
                                 value = when (localInferenceEngineState) {
-                                    LocalInferenceEngineState.UNINITIALIZED -> "未初期化"
+                                    LocalInferenceEngineState.UNINITIALIZED ->
+                                        if (localResources?.value?.loadedContext != null) "利用可能" else "未初期化"
                                     LocalInferenceEngineState.PREPARING -> "準備中"
                                     LocalInferenceEngineState.READY -> "利用可能"
                                     LocalInferenceEngineState.ERROR -> "エラー"
@@ -921,6 +946,95 @@ private fun ModelCheckDescription(text: String) {
 private val ConnectionSummaryRowStartPadding = 20.dp
 private val ConnectionSummaryLabelMinWidth = 72.dp
 private val ConnectionSummaryLabelValueSpacing = 12.dp
+
+private const val BytesPerGibibyte = 1_073_741_824.0
+
+@Composable
+private fun LocalDeviceResourceStatus(resources: LocalDeviceResources) {
+    val available = resources.availableRamBytes
+    val total = resources.totalRamBytes
+    val loadedContext = resources.loadedContext
+    val limit = loadedContext?.limitTokens
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatusInfoItem(
+            label = stringResource(R.string.local_available_ram),
+            value = if (available != null && total != null) {
+                stringResource(R.string.resource_gib_of_total, available / BytesPerGibibyte, total / BytesPerGibibyte)
+            } else {
+                stringResource(R.string.resource_value_unavailable)
+            },
+        )
+        StatusInfoItem(
+            label = stringResource(R.string.local_context_limit),
+            value = when {
+                loadedContext == null -> stringResource(R.string.local_context_unloaded)
+                limit == null -> stringResource(R.string.resource_value_unavailable)
+                else -> stringResource(R.string.local_context_tokens, NumberFormat.getIntegerInstance().format(limit))
+            },
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleYasakaniStatus(baseUrl: String, settings: StrataConnectionSettings) {
+    var expanded by rememberSaveable(baseUrl) { mutableStateOf(false) }
+    val state = stringResource(if (expanded) R.string.yasakani_status_expanded else R.string.yasakani_status_collapsed)
+    Column {
+        TextButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth().semantics { stateDescription = state },
+            contentPadding = PaddingValues(start = ConnectionSummaryRowStartPadding, end = 8.dp),
+        ) {
+            Text(stringResource(R.string.yasakani_status), modifier = Modifier.weight(1f))
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+            )
+        }
+        if (expanded) YasakaniResourceStatus(baseUrl, settings)
+    }
+}
+
+@Composable
+private fun YasakaniResourceStatus(baseUrl: String, settings: StrataConnectionSettings) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val status by produceState<YasakaniGpuStatus?>(null, baseUrl, settings, lifecycle) {
+        value = null
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = readYasakaniGpuStatus(baseUrl, settings)
+                delay(5_000)
+            }
+        }
+    }
+    val current = status
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatusInfoItem(
+            label = stringResource(R.string.yasakani_server_vram),
+            value = if (current != null) {
+                stringResource(
+                    R.string.resource_gib_of_total,
+                    current.usedBytes / BytesPerGibibyte,
+                    current.totalBytes / BytesPerGibibyte,
+                )
+            } else {
+                stringResource(R.string.resource_value_unavailable)
+            },
+        )
+        if (current != null) {
+            val contextTokens = NumberFormat.getIntegerInstance().format(current.activeContext ?: current.contextLimit)
+            StatusInfoItem(
+                label = stringResource(R.string.yasakani_context_limit),
+                value = when {
+                    !current.automaticContext -> contextTokens
+                    current.activeContext == null -> stringResource(R.string.yasakani_auto_context_limit, contextTokens)
+                    else -> stringResource(R.string.yasakani_active_auto_context, contextTokens)
+                },
+            )
+        }
+    }
+}
 
 @Composable
 private fun StatusInfoItem(
