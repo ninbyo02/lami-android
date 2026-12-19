@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
         TaskApproval::class,
         TaskEvent::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -174,19 +174,41 @@ abstract class ChatDatabase : RoomDatabase() {
                 val hasDeletionQueue = db.query(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_chat_attachment_deletion'"
                 ).use { it.moveToFirst() }
-                val hasCodexManifest = db.query("PRAGMA table_info(chat_table)").use { columns ->
-                    val name = columns.getColumnIndexOrThrow("name")
-                    generateSequence { if (columns.moveToNext()) columns.getString(name) else null }
-                        .any { it == "codexHtmlManifest" }
+                val hasCodexManifest = hasColumn(db, "chat_table", "codexHtmlManifest")
+                // Local v16/v17 builds added response metadata before the task tables
+                // and attachment cleanup were integrated. Preserve both layouts.
+                if (!hasDeletionQueue) {
+                    migrateAttachmentCleanup(
+                        db,
+                        preserveCodexManifest = hasCodexManifest,
+                        preserveOriginalResponse = hasColumn(db, "chat_table", "originalResponse"),
+                    )
                 }
-                // The alternate v16 added the manifest column before the attachment cleanup migration.
-                // Its v16 -> v17 step adds task tables, but leaves the chat table on that older shape.
-                if (!hasDeletionQueue) migrateAttachmentCleanup(db, preserveCodexManifest = hasCodexManifest)
+                // This migration uses IF NOT EXISTS, so it also repairs local v17
+                // databases that reached this version without the task tables.
+                MIGRATION_16_17.migrate(db)
                 if (!hasCodexManifest) db.execSQL("ALTER TABLE chat_table ADD COLUMN codexHtmlManifest TEXT")
             }
         }
 
-        private fun migrateAttachmentCleanup(db: SupportSQLiteDatabase, preserveCodexManifest: Boolean) {
+        private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean =
+            db.query("PRAGMA table_info($table)").use { columns ->
+                val name = columns.getColumnIndexOrThrow("name")
+                generateSequence { if (columns.moveToNext()) columns.getString(name) else null }
+                    .any { it == column }
+            }
+
+        private fun migrateAttachmentCleanup(
+            db: SupportSQLiteDatabase,
+            preserveCodexManifest: Boolean,
+            preserveOriginalResponse: Boolean = false,
+        ) {
+            val preservedColumns = buildList {
+                if (preserveCodexManifest) add("codexHtmlManifest")
+                if (preserveOriginalResponse) add("originalResponse")
+            }
+            val optionalColumnDefinitions = preservedColumns.joinToString(separator = "") { " $it TEXT," }
+            val optionalColumnNames = preservedColumns.joinToString(separator = "") { ", $it" }
             db.execSQL("""
                 CREATE TABLE pending_chat_attachment_deletion (
                     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -232,7 +254,7 @@ abstract class ChatDatabase : RoomDatabase() {
                     status TEXT NOT NULL DEFAULT 'COMPLETED',
                     errorCode TEXT,
                     updatedAtEpochMs INTEGER NOT NULL DEFAULT 0,
-                    localWeatherMemory TEXT,${if (preserveCodexManifest) " codexHtmlManifest TEXT," else ""}
+                    localWeatherMemory TEXT,$optionalColumnDefinitions
                     FOREIGN KEY(chatId) REFERENCES user_table(chatId) ON DELETE CASCADE
                 )
             """.trimIndent())
@@ -243,7 +265,7 @@ abstract class ChatDatabase : RoomDatabase() {
                 promptEvalDurationNs, modelName, inputTokens, totalTokens, tokensPerSecond, charsPerSecond,
                 tokenCountMode, inferenceNotes, inferenceTimeSec, decodeDurationMs, totalDurationMs,
                 finishReason, localSourceSummary, timeToFirstTokenMs, imageInputCount, createdAtEpochMs,
-                status, errorCode, updatedAtEpochMs, localWeatherMemory${if (preserveCodexManifest) ", codexHtmlManifest" else ""}
+                status, errorCode, updatedAtEpochMs, localWeatherMemory$optionalColumnNames
             """.trimIndent()
             db.execSQL("""
                 INSERT INTO chat_table_v16 ($columns)
@@ -265,11 +287,26 @@ abstract class ChatDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) = ensureTaskProjects(db)
+        }
+
+        internal val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE task_project (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
-                db.execSQL("ALTER TABLE agent_task ADD COLUMN projectId TEXT REFERENCES task_project(id) ON DELETE SET NULL")
-                db.execSQL("CREATE INDEX index_agent_task_projectId ON agent_task (projectId)")
+                // The installed v19 schema contains projects. An integration v19
+                // schema added originalResponse instead. Keep both sets of data.
+                ensureTaskProjects(db)
+                if (!hasColumn(db, "chat_table", "originalResponse")) {
+                    db.execSQL("ALTER TABLE chat_table ADD COLUMN originalResponse TEXT")
+                }
             }
+        }
+
+        private fun ensureTaskProjects(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS task_project (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
+            if (!hasColumn(db, "agent_task", "projectId")) {
+                db.execSQL("ALTER TABLE agent_task ADD COLUMN projectId TEXT REFERENCES task_project(id) ON DELETE SET NULL")
+            }
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_task_projectId ON agent_task (projectId)")
         }
 
         fun getDatabase(context: Context): ChatDatabase {
@@ -300,6 +337,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
+                        MIGRATION_19_20,
                     )
                     .build()
                 INSTANCE = db

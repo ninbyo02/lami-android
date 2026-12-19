@@ -111,6 +111,10 @@ internal class LiveConversationTurnTakingPolicy {
             } else LiveSpeechDecision(LiveSpeechIntent.IGNORE)
         }
 
+        if (final && liveAcknowledgmentKana(words) == "うん" && !content.trimEnd().endsWith('?')) {
+            return LiveSpeechDecision(LiveSpeechIntent.BACKCHANNEL)
+        }
+
         val correction = LIVE_SPEECH_CORRECTION.containsMatchIn(content)
         if (playbackObserved && stop == null && !correction && words.length < 4 &&
             !LIVE_SHORT_REQUEST.matches(words) && !content.trimEnd().endsWith('?')) {

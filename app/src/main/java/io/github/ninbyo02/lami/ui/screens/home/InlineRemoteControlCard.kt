@@ -222,7 +222,12 @@ internal data class InlineRemoteControlCardPresentation(
     val canCancel: Boolean,
     val showProgress: Boolean,
     val sendDetails: String? = null,
-)
+) {
+    val locationMapQuery: String?
+        get() = if (metadata.currentLocation && metadata.phase == InlineRemoteControlPhase.COMPLETED) {
+            currentLocationMapQuery(message)
+        } else null
+}
 
 /** Restoring a historical WORKING row can only display an interruption; it never resumes work. */
 internal fun inlineRemoteControlCardPresentation(message: Message, state: InlineRemoteControlState): InlineRemoteControlCardPresentation {
@@ -365,6 +370,7 @@ internal fun InlineRemoteControlCard(
             }
             Text(presentation.message, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("inline-remote-control-message"))
+            presentation.locationMapQuery?.let { CurrentLocationMapAction(it) }
             if (presentation.metadata.status == INLINE_ALARM_PERMISSION_STATUS) {
                 val context = LocalContext.current
                 TextButton(onClick = {
