@@ -525,13 +525,6 @@ android {
     sourceSets {
         maybeCreate("standardDebug").apply {
             if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
-            haasJniDir.orNull?.let { path ->
-                val directory = file(path)
-                require(directory.resolve("x86_64/liblami_haas_asr_jni.so").isFile) {
-                    "Build the Haas emulator JNI before setting lami.haasJniDir"
-                }
-                jniLibs.srcDir(directory)
-            }
         }
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {
@@ -1654,6 +1647,37 @@ val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
         )
         voiceAuditionSherpaOverride.orNull?.let { args.addAll(listOf("--override", it.absolutePath)) }
         commandLine(args)
+    }
+}
+
+val haasJniRoot = layout.buildDirectory.dir("generated/haasAsrJniLibs")
+val haasAsrBuilder = rootProject.layout.projectDirectory.file("scripts/voice/build_haas_asr_android.sh")
+val haasAbis = listOf("arm64-v8a", "x86_64")
+val buildHaasAsrJni by tasks.registering(Exec::class) {
+    inputs.files(haasAsrBuilder, layout.projectDirectory.file("src/main/cpp/lami_haas_asr.cpp"),
+        layout.projectDirectory.file("src/main/cpp/lami_litert_gpu.h"))
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.files(haasJniRoot.map { directory ->
+        haasAbis.map { abi -> directory.file("$abi/liblami_haas_asr_jni.so") }
+    })
+    doFirst {
+        commandLine("bash", haasAsrBuilder.asFile.absolutePath,
+            genieXAndroidNdk.get().asFile.absolutePath, haasJniRoot.get().asFile.absolutePath)
+    }
+}
+val suppliedHaasJni = haasJniDir.orNull?.let { path ->
+    file(path).also { directory ->
+        require(haasAbis.any { directory.resolve("$it/liblami_haas_asr_jni.so").isFile }) {
+            "Build the Haas JNI before setting lami.haasJniDir"
+        }
+    }
+}
+if (suppliedHaasJni != null) {
+    android.sourceSets.getByName("main").jniLibs.srcDir(suppliedHaasJni)
+} else {
+    android.sourceSets.getByName("main").jniLibs.srcDir(haasJniRoot)
+    tasks.matching { it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs") }.configureEach {
+        dependsOn(buildHaasAsrJni)
     }
 }
 
