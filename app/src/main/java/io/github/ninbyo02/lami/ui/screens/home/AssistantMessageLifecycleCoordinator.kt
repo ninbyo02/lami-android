@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.db.dao.ChatUnavailableException
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
@@ -113,6 +114,13 @@ internal class AssistantMessageLifecycleCoordinator(
 ) {
     private val persistenceMutex = Mutex()
 
+    private suspend fun insertIntoExistingChat(message: Message): Int? = try {
+        store.insertAssistantMessage(message)
+    } catch (_: ChatUnavailableException) {
+        // An explicitly deleted destination wins over a late generation callback.
+        null
+    }
+
     suspend fun upsertPlaceholder(
         existingMessageId: Int?,
         placeholderPayload: Message,
@@ -153,10 +161,13 @@ internal class AssistantMessageLifecycleCoordinator(
                     // Keep the ID even if Room commits before cancellation is delivered
                     // while resuming the caller. Only this short write is non-cancellable.
                     withContext(NonCancellable) {
-                        committedId = store.insertAssistantMessage(payload)
+                        committedId = insertIntoExistingChat(payload)
                     }
                     currentCoroutineContext().ensureActive()
-                    val insertedId = requireNotNull(committedId)
+                    val insertedId = committedId ?: return AssistantMessageLifecycleExecutionResult(
+                        action = plan.action,
+                        outcome = AssistantMessageLifecycleExecutionOutcome.LOST_RACE,
+                    )
                     if (!store.markAssistantMessageGenerating(insertedId)) {
                         val failureApplied = store.failAssistantMessage(insertedId, startFailureMessage)
                         AssistantMessageLifecycleExecutionResult(
@@ -260,7 +271,10 @@ internal class AssistantMessageLifecycleCoordinator(
         return when (plan.action) {
             AssistantMessageLifecycleAction.INSERT_COMPLETED -> {
                 val payload = requireNotNull(plan.payload)
-                val insertedId = store.insertAssistantMessage(payload)
+                val insertedId = insertIntoExistingChat(payload) ?: return AssistantMessageLifecycleExecutionResult(
+                    action = plan.action,
+                    outcome = AssistantMessageLifecycleExecutionOutcome.LOST_RACE,
+                )
                 AssistantMessageLifecycleExecutionResult(
                     action = plan.action,
                     outcome = AssistantMessageLifecycleExecutionOutcome.APPLIED,
@@ -316,7 +330,10 @@ internal class AssistantMessageLifecycleCoordinator(
         return when (plan.action) {
             AssistantMessageLifecycleAction.INSERT_FAILED -> {
                 val payload = requireNotNull(plan.payload)
-                val insertedId = store.insertAssistantMessage(payload)
+                val insertedId = insertIntoExistingChat(payload) ?: return AssistantMessageLifecycleExecutionResult(
+                    action = plan.action,
+                    outcome = AssistantMessageLifecycleExecutionOutcome.LOST_RACE,
+                )
                 AssistantMessageLifecycleExecutionResult(
                     action = plan.action,
                     outcome = AssistantMessageLifecycleExecutionOutcome.APPLIED,

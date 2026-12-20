@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.skills.RetrievedReplyContext
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -23,6 +24,7 @@ import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.db.repository.ChatRepository
+import io.github.ninbyo02.lami.db.repository.DisplayedChatClaim
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
@@ -46,6 +48,7 @@ import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.util.RemoteChatAttachments
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -259,9 +262,7 @@ class OllamaViewModel(
 
     private val _chats = MutableStateFlow<List<Chat>>(emptyList())
     val chats: StateFlow<List<Chat>> = _chats
-    // Claiming a chat and deleting an abandoned placeholder must not overlap.
     private val emptyChatCleanupMutex = Mutex()
-    private val displayedChats = mutableMapOf<Any, Int>()
     private val scheduledEmptyChatDeletes = mutableMapOf<Int, Job>()
     private var initialEmptyChatCleanupDone = false
     private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
@@ -424,13 +425,11 @@ class OllamaViewModel(
     suspend fun getLatestMessagesByChatIds(chatIds: List<Int>): List<ChatLatestMessage> =
         chatRepository.getLatestMessagesByChatIds(chatIds)
 
-    fun insert(message: Message) {
-        viewModelScope.launch {
-            if (message.isSendbyMe) {
-                chatRepository.insert(message)
-            } else {
-                chatRepository.insertAssistantMessageAndAutoTitle(message)
-            }
+    suspend fun insert(message: Message) {
+        if (message.isSendbyMe) {
+            chatRepository.insert(message)
+        } else {
+            chatRepository.insertAssistantMessageAndAutoTitle(message)
         }
     }
 
@@ -485,46 +484,52 @@ class OllamaViewModel(
     }
 
     suspend fun insertChatAndReturnId(chat: Chat, displayOwner: Any? = null): Int = emptyChatCleanupMutex.withLock {
-        val chatId = chatRepository.newChat(chat)
         if (displayOwner != null) {
-            registerDisplayedChat(displayOwner, chatId)
-        } else if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
+            val claim = chatRepository.createDisplayedChat(chat, displayOwner)
+            onChatDisplayed(claim)
+            return@withLock claim.chatId
+        }
+        val chatId = chatRepository.newChat(chat)
+        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
             scheduleAutoDeleteForEmptyTempChat(chatId)
         }
         chatId
     }
 
     internal suspend fun retainDisplayedChat(owner: Any, chatId: Int): Boolean = emptyChatCleanupMutex.withLock {
-        if (chatRepository.getChatById(chatId) == null) return@withLock false
-        registerDisplayedChat(owner, chatId)
+        val claim = chatRepository.retainDisplayedChat(owner, chatId) ?: return@withLock false
+        onChatDisplayed(claim)
         true
     }
 
-    internal fun releaseDisplayedChat(owner: Any) = viewModelScope.launch {
-        emptyChatCleanupMutex.withLock {
-            scheduleCleanupAfterDisplay(displayedChats.remove(owner))
+    internal suspend fun awaitChatDeletion(chatId: Int) = chatRepository.awaitChatDeletion(chatId)
+
+    internal fun releaseDisplayedChat(owner: Any) = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // Compose can dispose a screen while the Activity's ViewModel is being cleared.
+        withContext(NonCancellable) {
+            emptyChatCleanupMutex.withLock {
+                scheduleCleanupAfterDisplay(chatRepository.releaseDisplayedChat(owner))
+            }
         }
     }
 
-    private suspend fun registerDisplayedChat(owner: Any, chatId: Int) {
-        scheduledEmptyChatDeletes.remove(chatId)?.cancel()
-        val previous = displayedChats.put(owner, chatId)
-        if (previous != chatId) scheduleCleanupAfterDisplay(previous)
+    private suspend fun onChatDisplayed(claim: DisplayedChatClaim) {
+        scheduledEmptyChatDeletes.remove(claim.chatId)?.cancel()
+        if (claim.previousChatId != claim.chatId) scheduleCleanupAfterDisplay(claim.previousChatId)
 
-        // Wait for the first screen to claim its restored or newly created chat
-        // before removing placeholders left behind by an earlier application session.
+        // First restore the screen's saved chat, then collect unused placeholders from earlier sessions.
         if (!initialEmptyChatCleanupDone) {
-            chatRepository.cleanupEmptyTempPlaceholderChats(displayedChats.values.toSet())
-            initialEmptyChatCleanupDone = true
+            try {
+                chatRepository.cleanupEmptyTempPlaceholderChats()
+                initialEmptyChatCleanupDone = true
+            } catch (failure: SQLiteException) {
+                Log.w("LamiChat", "Empty chat cleanup failed", failure)
+            }
         }
     }
 
-    private suspend fun scheduleCleanupAfterDisplay(chatId: Int?) {
-        if (chatId == null || chatId in displayedChats.values) return
-        val chat = chatRepository.getChatById(chatId) ?: return
-        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title)) {
-            scheduleAutoDeleteForEmptyTempChat(chatId)
-        }
+    private fun scheduleCleanupAfterDisplay(chatId: Int?) {
+        if (chatId != null) scheduleAutoDeleteForEmptyTempChat(chatId)
     }
 
     private fun scheduleAutoDeleteForEmptyTempChat(chatId: Int) {
@@ -533,8 +538,11 @@ class OllamaViewModel(
             delay(AUTO_DELETE_DELAY_MS)
             emptyChatCleanupMutex.withLock {
                 scheduledEmptyChatDeletes.remove(chatId)
-                if (chatId !in displayedChats.values) {
+                try {
+                    // The repository checks all owners again under its cleanup lock.
                     chatRepository.deleteChatIfStillEmptyTempPlaceholder(chatId)
+                } catch (failure: SQLiteException) {
+                    Log.w("LamiChat", "Empty chat cleanup failed for chat $chatId", failure)
                 }
             }
         }

@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.db.dao.ChatUnavailableException
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
@@ -15,6 +16,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantMessageLifecycleCoordinatorTest {
+    @Test
+    fun `late callbacks for a deleted chat lose ownership without saving another row`() = runBlocking {
+        val store = FakeAssistantMessageLifecycleStore().apply { chatExists = false }
+        val coordinator = AssistantMessageLifecycleCoordinator(store)
+
+        val placeholder = coordinator.upsertPlaceholder(null, message(text = "partial"), nowEpochMs = 200L)
+        val completed = coordinator.complete(null, message(text = "late answer"))
+        val failed = coordinator.fail(null, message(text = "late failure"), nowEpochMs = 300L)
+
+        for (result in listOf(placeholder, completed, failed)) {
+            assertEquals(AssistantMessageLifecycleExecutionOutcome.LOST_RACE, result.outcome)
+            assertNull(result.messageId)
+            assertFalse(result.mutationApplied)
+        }
+        assertTrue(store.messages.isEmpty())
+    }
+
     @Test
     fun `server requests after native completion keep separate preparation failures streaming and final answers`() = runBlocking {
         val store = FakeAssistantMessageLifecycleStore()
@@ -411,6 +429,7 @@ class AssistantMessageLifecycleCoordinatorTest {
         val messages = linkedMapOf<Int, Message>()
         val calls = mutableListOf<String>()
         var nextId = 100
+        var chatExists = true
         var markGeneratingResult = true
         var updateGeneratingResult = true
         var completeResult = true
@@ -428,6 +447,7 @@ class AssistantMessageLifecycleCoordinatorTest {
 
         override suspend fun insertAssistantMessage(message: Message): Int {
             calls += "insert"
+            if (!chatExists) throw ChatUnavailableException(message.chatId)
             val id = if (message.messageID > 0) message.messageID else nextId++
             messages[id] = message.copy(messageID = id)
             return id

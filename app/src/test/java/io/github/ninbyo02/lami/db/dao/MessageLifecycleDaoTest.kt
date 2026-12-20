@@ -6,11 +6,18 @@ import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.db.repository.ChatRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +46,49 @@ class MessageLifecycleDaoTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `missing chat is rejected by every message insert without recreating its parent`() = runTest {
+        val missingChat = Message(chatId = 999, message = "late callback", isSendbyMe = false)
+
+        assertTrue(runCatching { dao.insertMessage(missingChat) }.exceptionOrNull() is ChatUnavailableException)
+        assertTrue(runCatching { dao.insertMessageAndReturnId(missingChat) }.exceptionOrNull() is ChatUnavailableException)
+        val prompt = Message(chatId = 1, message = "user prompt", isSendbyMe = true)
+        assertTrue(runCatching { dao.insertCompletedTurn(prompt, missingChat) }.exceptionOrNull() is ChatUnavailableException)
+
+        assertEquals(0, dao.countMessages(1))
+        assertEquals(0, dao.countMessages(999))
+        assertNull(database.chatDao().getChatById(999))
+        database.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+            assertFalse(cursor.moveToFirst())
+        }
+    }
+
+    @Test
+    fun `saving the first message and deleting an abandoned chat are serialized`() = runTest {
+        val repository = ChatRepository(database)
+        repeat(20) {
+            val chatId = repository.newChat(Chat(title = "New chat", titleSource = TitleSource.TEMP))
+            coroutineScope {
+                val saving = async {
+                    runCatching { dao.insertMessage(Message(chatId = chatId, message = "hello", isSendbyMe = true)) }
+                }
+                val cleanup = async { repository.deleteChatIfStillEmptyTempPlaceholder(chatId) }
+                val result = saving.await()
+                if (cleanup.await()) {
+                    assertTrue(result.exceptionOrNull() is ChatUnavailableException)
+                    assertNull(database.chatDao().getChatById(chatId))
+                    assertEquals(0, dao.countMessages(chatId))
+                } else {
+                    assertTrue(result.isSuccess)
+                    assertEquals(1, dao.countMessages(chatId))
+                }
+            }
+        }
+        database.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+            assertFalse(cursor.moveToFirst())
+        }
     }
 
     @Test
