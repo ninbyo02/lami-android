@@ -1,13 +1,12 @@
 package io.github.ninbyo02.lami.asr
 
+import android.Manifest
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrEngine
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrEvent
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrResult
 import io.github.ninbyo02.lami.asr.foundation.asr.AsrSession
 import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureInput
-import io.github.ninbyo02.lami.asr.foundation.audio.AudioRecordFrameSource
-import io.github.ninbyo02.lami.asr.foundation.audio.MicrophonePermissionGate
 import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import io.github.ninbyo02.lami.asr.foundation.testing.fixtureVerifiedModel
 import java.util.concurrent.CountDownLatch
@@ -32,11 +31,68 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PrivacyLocalAsrControllerCloseTest {
+    @Test
+    fun `invalid gain is rejected before acquiring an audio input`() = runBlocking {
+        for (gain in listOf(0.99, Double.NaN, Double.POSITIVE_INFINITY)) {
+            val input = CaptureInput()
+            var acquisitions = 0
+            val controller = controller(Engine { Session() }, gain = gain) {
+                acquisitions++
+                input
+            }
+            try {
+                val rejected = controller.recordUtterance()
+                assertEquals(PrivacyAsrPhase.ERROR, rejected.phase)
+                assertEquals("record failed: IllegalArgumentException", rejected.detail)
+                assertEquals("audio input acquisitions for gain $gain", 0, acquisitions)
+            } finally {
+                controller.close()
+            }
+        }
+    }
+
+    @Test
+    fun `recording before prepare releases the unused input once`() = runBlocking {
+        val input = CaptureInput()
+        val controller = controller(Engine { Session() }) { input }
+        try {
+            assertEquals(PrivacyAsrPhase.ERROR, controller.recordUtterance().phase)
+            assertEquals(0, input.startCount)
+            assertEquals(1, input.releaseAttempts)
+        } finally {
+            controller.close()
+        }
+        assertEquals(1, input.releaseAttempts)
+    }
+
+    @Test
+    fun `recording during prepare releases the unused input once`() = runBlocking {
+        val opening = NativeCall()
+        val input = CaptureInput()
+        val controller = controller(Engine {
+            opening.pause()
+            Session()
+        }) { input }
+        val preparation = launch { controller.prepare() }
+        try {
+            withTimeout(5_000) { opening.entered.await() }
+            assertEquals(PrivacyAsrPhase.ERROR, controller.recordUtterance().phase)
+            assertEquals(0, input.startCount)
+            assertEquals(1, input.releaseAttempts)
+        } finally {
+            opening.resume()
+            preparation.join()
+            controller.close()
+        }
+        assertEquals(1, input.releaseAttempts)
+    }
+
     @Test
     fun `close during prepare waits for the opened session and rejects new work`() = runBlocking {
         val opening = NativeCall()
@@ -193,15 +249,21 @@ class PrivacyLocalAsrControllerCloseTest {
         }
     }
 
-    private fun controller(engine: Engine, capture: () -> CaptureInput = { error("unexpected capture") }) =
-        PrivacyLocalAsrController(
-            context = RuntimeEnvironment.getApplication(),
+    private fun controller(
+        engine: Engine,
+        gain: Double = 1.0,
+        capture: () -> CaptureInput = { error("unexpected capture") },
+    ): PrivacyLocalAsrController {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        return PrivacyLocalAsrController(
+            context = app,
+            audioInputGain = gain,
             engine = engine,
             preparedModel = fixtureVerifiedModel(),
-            captureSourceFactory = { capacity ->
-                AudioRecordFrameSource(capture(), MicrophonePermissionGate { true }, capacityFrames = capacity)
-            },
+            captureInputFactory = capture,
         )
+    }
 
     private class NativeCall {
         val entered = CompletableDeferred<Job>()

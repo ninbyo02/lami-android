@@ -6,7 +6,7 @@ class GainAudioCaptureInput(
     private val gain: Double,
 ) : AudioCaptureInput {
     init {
-        require(gain >= 1.0 && gain.isFinite())
+        requireValidGain(gain)
     }
 
     override val isInitialized: Boolean
@@ -33,4 +33,10 @@ class GainAudioCaptureInput(
     override fun stop() = delegate.stop()
 
     override fun release() = delegate.release()
+
+    companion object {
+        internal fun requireValidGain(gain: Double) {
+            require(gain >= 1.0 && gain.isFinite()) { "gain must be finite and at least 1.0" }
+        }
+    }
 }
