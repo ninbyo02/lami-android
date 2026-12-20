@@ -3836,14 +3836,16 @@ internal fun Home(
             try {
                 run()
             } catch (cancelled: CancellationException) {
-                val session = assistantGenerationSessionController.session
-                    ?.takeIf { it.requestId == request.id && it.chatId == request.chatId }
-                if (session != null && !session.isTerminal) {
-                    assistantGenerationSessionController.cancel()
-                    session.messageId?.let { messageId ->
-                        withContext(NonCancellable) {
-                            runCatching { cancelStreamingAssistantLifecycleSerialized(messageId) }
-                                .onFailure { Log.e("ChatScreen", "Could not cancel local assistant message", it) }
+                withContext(NonCancellable) {
+                    streamingAssistantPersistMutex.withLock {
+                        val session = assistantGenerationSessionController.session
+                            ?.takeIf { it.requestId == request.id && it.chatId == request.chatId }
+                        if (session != null && !session.isTerminal) {
+                            assistantGenerationSessionController.cancel()
+                            session.messageId?.let { messageId ->
+                                runCatching { assistantMessageLifecycleCoordinator.cancel(messageId) }
+                                    .onFailure { Log.e("ChatScreen", "Could not cancel local assistant message", it) }
+                            }
                         }
                     }
                 }
@@ -3868,8 +3870,9 @@ internal fun Home(
         localSourceSummary: String? = null,
         generationTimeMs: Long? = null,
         replyContext: LocalReplyContext? = null,
-    ): Int? {
-        val existingId = assistantGenerationSessionController.messageIdForFinalization(
+        existingMessageId: Int? = null,
+    ): AssistantMessageLifecycleExecutionResult {
+        val existingId = existingMessageId ?: assistantGenerationSessionController.messageIdForFinalization(
             chatId, assistantGenerationSessionController.ownedMessageId(streamingAssistantMessageId),
         )
         val result = assistantMessageLifecycleCoordinator.fail(
@@ -3887,14 +3890,14 @@ internal fun Home(
         when (result.outcome) {
             AssistantMessageLifecycleExecutionOutcome.LOST_RACE -> {
                 logStreamTrace("STREAM failure lifecycle lost terminal race id=${result.messageId}")
-                return result.messageId ?: existingId
+                return result
             }
             AssistantMessageLifecycleExecutionOutcome.KEPT_EXISTING -> {
                 logStreamTrace(
                     "STREAM failure keep terminal id=${result.messageId} " +
                         "status=${result.existingStatus}",
                 )
-                return result.messageId ?: existingId
+                return result
             }
             AssistantMessageLifecycleExecutionOutcome.TERMINAL_ROW_MISSING ->
                 logStreamTrace(
@@ -3909,7 +3912,7 @@ internal fun Home(
         if (latestInferenceStats != null) {
             immediateInferenceStatsByMessageId[persistedId] = latestInferenceStats
         }
-        return persistedId
+        return result
     }
 
     fun releaseStreamingAssistantLifecycleOwnership(
@@ -3934,7 +3937,7 @@ internal fun Home(
         localRequest: LocalSendRequest? = null,
     ): Int? = streamingAssistantPersistMutex.withLock {
         if (localRequest != null) requireCurrentLocalSend(localRequest)
-        val terminalMessageId = finalizeStreamingAssistantFailure(
+        val result = finalizeStreamingAssistantFailure(
             chatId = chatId,
             response = response,
             latestInferenceStats = latestInferenceStats,
@@ -3943,10 +3946,10 @@ internal fun Home(
             replyContext = replyContext,
         )
         releaseStreamingAssistantLifecycleOwnership(
-            terminalMessageId = terminalMessageId,
+            terminalMessageId = result.messageId,
             reason = "failure",
         )
-        terminalMessageId
+        result.messageId
     }
 
     fun resetStreamingAssistantPlaceholderId(reason: String) {
@@ -4087,13 +4090,54 @@ internal fun Home(
         RemoteControlChatModelLease.trackNormal(cleanupJob)
     }
 
+    suspend fun finalizeGpuExperimentalLocalRouteTimeout(
+        request: LocalSendRequest,
+        runGuardEpoch: Long,
+        timeoutController: GpuRouteTimeoutController,
+        timeoutOwner: GpuRouteCompletionOwner,
+        trace: LocalInferenceTrace,
+        elapsedMs: Long,
+        response: String = GPU_EXPERIMENTAL_TIMEOUT_MESSAGE,
+    ): Boolean {
+        val persisted = timeoutController.persistTimeout(
+            timeoutOwner = timeoutOwner,
+            isCurrent = {
+                isCurrentLocalSend(request) && runGuardEpoch == streamingGuardEpoch && !localStopRequested
+            },
+        ) { messageId ->
+            localStreamingResponseText = null
+            showDelayedLocalRespondingPlaceholder = false
+            val result = finalizeStreamingAssistantFailure(
+                chatId = request.chatId,
+                response = response,
+                localSourceSummary = trace.localFailureDiagnosticsText,
+                generationTimeMs = elapsedMs,
+                existingMessageId = messageId,
+            )
+            if (assistantGenerationSessionController.session?.requestId == request.id &&
+                (result.terminalTransitionApplied || result.existingStatus == MessageStatus.FAILED)
+            ) {
+                assistantGenerationSessionController.fail()
+            }
+            releaseStreamingAssistantLifecycleOwnership(result.messageId, reason = "gpu-timeout")
+        }
+        if (persisted && isCurrentLocalSend(request) && runGuardEpoch == streamingGuardEpoch && !localStopRequested) {
+            latestLocalTraceForDev = trace
+            assistantGenerationSessionController.inferenceProgress?.complete(SystemClock.elapsedRealtime())
+            resetStreamingSpeechState()
+            resetStreamingAssistantPlaceholderId(reason = "gpu-timeout")
+            localInferenceEngineState = LocalInferenceEngineState.ERROR
+            isLocalInferenceRunning = false
+        }
+        return persisted
+    }
+
     fun launchGpuExperimentalLocalRouteWatchdog(
         request: LocalSendRequest,
         diagnosticContext: LocalRouteDiagnosticContext,
         runGuardEpoch: Long,
         runStartedAtMs: Long,
-        timedOut: AtomicBoolean,
-        onTimeout: () -> Unit,
+        timeoutController: GpuRouteTimeoutController,
         progressFlagsProvider: () -> LocalRouteDiagnosticFlags = { LocalRouteDiagnosticFlags() },
     ): Job? {
         val preferredBackend = PreferredBackendDryRunSetting.values().firstOrNull {
@@ -4106,9 +4150,10 @@ internal fun Home(
             currentFlavor = BuildConfig.CURRENT_FLAVOR,
         )
         if (!timeoutPolicy.useFirstTokenWatchdog) return null
+        val generationJob = localInferenceJob
         return coroutineScope.launch {
             delay(GPU_EXPERIMENTAL_STAGE_TIMEOUT_MS)
-            if (timedOut.get()) return@launch
+            if (timeoutController.rejectsCallbacks) return@launch
             if (runGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(request)) return@launch
             if (!isLocalInferenceRunning || didReceiveRealLocalPartial || localStopRequested) return@launch
 
@@ -4117,10 +4162,9 @@ internal fun Home(
             val holderSnapshotBeforeTimeoutCleanup = withContext(Dispatchers.IO) {
                 localInferenceEngineHolder.getDevDiagnosticSnapshot()
             }
-            if (!isCurrentLocalSend(request) || didReceiveRealLocalPartial || localStopRequested) return@launch
-            if (!timedOut.compareAndSet(false, true)) return@launch
-            onTimeout()
-            RemoteControlChatModelLease.trackNormal(currentCoroutineContext()[Job])
+            if (runGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(request) ||
+                didReceiveRealLocalPartial || localStopRequested
+            ) return@launch
             val diagnosticsText = buildGpuExperimentalTimeoutDiagnosticsText(
                 context = diagnosticContext,
                 failureStage = "gpu_watchdog_timeout",
@@ -4128,11 +4172,7 @@ internal fun Home(
                 staleCallbackIgnored = true,
                 progressFlags = progressFlagsProvider().withHeldEngineSnapshot(holderSnapshotBeforeTimeoutCleanup),
             )
-            appendLocalReflectionTrace(
-                context = context.applicationContext,
-                message = diagnosticsText,
-            )
-            latestLocalTraceForDev = LocalInferenceTrace(
+            val timeoutTrace = LocalInferenceTrace(
                 localModelDisplayName = diagnosticContext.selectedModelName,
                 mediaPipeProbeModelPath = diagnosticContext.selectedModelPath,
                 requestedPreferredBackend = "GPU",
@@ -4142,26 +4182,31 @@ internal fun Home(
                 preferredBackendHookSource = "gpu-experimental-watchdog",
                 localFailureDiagnosticsText = diagnosticsText,
             )
-
-            localStreamingResponseText = null
-            showDelayedLocalRespondingPlaceholder = false
-            resetStreamingSpeechState()
-            finalizeStreamingAssistantFailureSerialized(
-                chatId = currentChatId,
-                response = GPU_EXPERIMENTAL_TIMEOUT_MESSAGE,
-                localSourceSummary = diagnosticsText,
-                generationTimeMs = elapsedMs,
-                localRequest = request,
-            )
-            if (!isCurrentLocalSend(request)) return@launch
-            resetStreamingAssistantPlaceholderId(reason = "gpu-watchdog-timeout")
-            localInferenceEngineState = LocalInferenceEngineState.ERROR
-            isLocalInferenceRunning = false
-            localInferenceJob?.cancel()
-            RemoteControlChatModelLease.trackNormal(localInferenceJob)
-            localInferenceJob = null
-            RemoteControlChatModelLease.trackNormal(localGpuWatchdogJob)
-            localGpuWatchdogJob = null
+            if (!timeoutController.claimWatchdogTimeout()) return@launch
+            val watchdogJob = currentCoroutineContext()[Job]
+            RemoteControlChatModelLease.trackNormal(watchdogJob)
+            val shouldCleanHolder = try {
+                appendLocalReflectionTrace(
+                    context = context.applicationContext,
+                    message = diagnosticsText,
+                )
+                finalizeGpuExperimentalLocalRouteTimeout(
+                    request = request,
+                    runGuardEpoch = runGuardEpoch,
+                    timeoutController = timeoutController,
+                    timeoutOwner = GpuRouteCompletionOwner.WATCHDOG_TIMEOUT,
+                    trace = timeoutTrace,
+                    elapsedMs = elapsedMs,
+                ) && isCurrentLocalSend(request)
+            } finally {
+                // Even if Stop or navigation revokes the request during the write,
+                // terminate the captured generation so its cancellation can settle the row.
+                generationJob?.cancel()
+                RemoteControlChatModelLease.trackNormal(generationJob)
+                if (localInferenceJob === generationJob) localInferenceJob = null
+                if (localGpuWatchdogJob === watchdogJob) localGpuWatchdogJob = null
+            }
+            if (!shouldCleanHolder) return@launch
 
             withContext(Dispatchers.IO) {
                 localInferenceEngineHolder.resetConversation(
@@ -10463,7 +10508,7 @@ internal fun Home(
                                                             }
                                                         }
                                                         requireCurrentLocalSend(localSendRequest)
-                                                        val localReplyMessageId = streamingAssistantMessageId
+                                                        val localReplyMessageId = requireNotNull(streamingAssistantMessageId)
                                                         localStopRequested = false
                                                         didReceiveRealLocalPartial = false
                                                         realLocalPartialChunkCount = 0
@@ -10474,12 +10519,14 @@ internal fun Home(
                                                         val localRunStartedAtMs = SystemClock.elapsedRealtime()
                                                         assistantGenerationSessionController.beginInferenceMeasurement(localRunStartedAtMs)
                                                         val localRunStartedAtNs = SystemClock.elapsedRealtimeNanos()
-                                                        val localRouteTimedOut = AtomicBoolean(false)
+                                                        val gpuRouteTimeout = GpuRouteTimeoutController(
+                                                            messageId = localReplyMessageId,
+                                                            persistenceMutex = streamingAssistantPersistMutex,
+                                                        )
                                                         val gpuRouteProgressTracker = GpuRouteProgressTracker(
                                                             runStartedAtMs = localRunStartedAtMs,
                                                         )
                                                         var localGpuWatchdogForRun: Job? = null
-                                                        var watchdogFinalizing = false
                                                         try {
                                                             localInferenceEngineState = resolveLocalPreparingUiState()
                                                             localStreamingResponseText = null
@@ -10500,8 +10547,7 @@ internal fun Home(
                                                                 diagnosticContext = localRouteDiagnosticContext,
                                                                 runGuardEpoch = localRunGuardEpoch,
                                                                 runStartedAtMs = localRunStartedAtMs,
-                                                                timedOut = localRouteTimedOut,
-                                                                onTimeout = { watchdogFinalizing = true },
+                                                                timeoutController = gpuRouteTimeout,
                                                                 progressFlagsProvider = {
                                                                     gpuRouteProgressTracker.snapshot(
                                                                         failureStage = "gpu_watchdog_timeout",
@@ -11010,7 +11056,7 @@ internal fun Home(
                                                                         acquireHeldEngineForRun()
                                                                     }
                                                                     if (acquireResult.timedOut) {
-                                                                        localRouteTimedOut.set(true)
+                                                                        if (!gpuRouteTimeout.claimOperationTimeout()) return@withContext null
                                                                         val failureStage = "engine_create_timeout"
                                                                         val elapsedMs = SystemClock.elapsedRealtime() - localRunStartedAtMs
                                                                         appendLocalReflectionTrace(
@@ -11025,7 +11071,7 @@ internal fun Home(
                                                                                 ),
                                                                             ),
                                                                         )
-                                                                        coroutineScope.launch(Dispatchers.IO) {
+                                                                        val cleanupJob = coroutineScope.launch(Dispatchers.IO) {
                                                                             localInferenceEngineHolder.clear(
                                                                                 reason = "engine_create_timeout_holder_clear",
                                                                                 failureStage = "engine_create_timeout",
@@ -11038,6 +11084,7 @@ internal fun Home(
                                                                                 },
                                                                             )
                                                                         }
+                                                                        RemoteControlChatModelLease.trackNormal(cleanupJob)
                                                                         return@withContext buildGpuExperimentalTimeoutRunResult(
                                                                             context = localRouteDiagnosticContext,
                                                                             modelResolution = modelResolution,
@@ -11167,7 +11214,7 @@ internal fun Home(
                                                                             gpuRouteProgressTracker.recordStage(stage)
                                                                         },
                                                                         onPartial = { partial ->
-                                                                            if (localRouteTimedOut.get() || localStopRequested) return@runWithHeldEngine
+                                                                            if (gpuRouteTimeout.rejectsCallbacks || localStopRequested) return@runWithHeldEngine
                                                                             val normalizedPartial = normalizeStreamingPartialForRender(
                                                                                 partial = replyContext.partialReplyWithContext(partial),
                                                                                 markdownStreamingMode = markdownStreamingMode,
@@ -11186,7 +11233,7 @@ internal fun Home(
                                                                             }
                                                                             if (BuildConfig.DEBUG && DEV_UI_DEBUG_MODE) {
                                                                                 coroutineScope.launch {
-                                                                                    devWhitespaceTraceText = debugText
+                                                                                    if (!gpuRouteTimeout.rejectsCallbacks) devWhitespaceTraceText = debugText
                                                                                 }
                                                                             }
                                                                             logLocalStreamingWhitespace(
@@ -11196,7 +11243,7 @@ internal fun Home(
                                                                             )
                                                                             if (normalizedPartial.isBlank()) return@runWithHeldEngine
                                                                             coroutineScope.launch {
-                                                                                if (localRouteTimedOut.get()) return@launch
+                                                                                if (gpuRouteTimeout.rejectsCallbacks) return@launch
                                                                                 if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                 if (localStopRequested) return@launch
                                                                                 didReceiveRealLocalPartial = true
@@ -11228,7 +11275,7 @@ internal fun Home(
                                                                             runHeldEngineForRun()
                                                                         }
                                                                         if (runOperation.timedOut) {
-                                                                            localRouteTimedOut.set(true)
+                                                                            if (!gpuRouteTimeout.claimOperationTimeout()) return@withContext null
                                                                             val failureStage = resolveGpuExperimentalTimeoutFailureStage(
                                                                                 lastRouteDiagnosticStage.get(),
                                                                             )
@@ -11245,7 +11292,7 @@ internal fun Home(
                                                                                     ),
                                                                                 ),
                                                                             )
-                                                                            coroutineScope.launch(Dispatchers.IO) {
+                                                                            val cleanupJob = coroutineScope.launch(Dispatchers.IO) {
                                                                                 localInferenceEngineHolder.resetConversation(
                                                                                     chatId = currentChatId,
                                                                                     reason = failureStage,
@@ -11262,6 +11309,7 @@ internal fun Home(
                                                                                     },
                                                                                 )
                                                                             }
+                                                                            RemoteControlChatModelLease.trackNormal(cleanupJob)
                                                                             return@withContext buildGpuExperimentalTimeoutRunResult(
                                                                                 context = localRouteDiagnosticContext,
                                                                                 modelResolution = modelResolution,
@@ -11390,7 +11438,7 @@ internal fun Home(
                                                                                     }
                                                                                     if (BuildConfig.DEBUG && DEV_UI_DEBUG_MODE) {
                                                                                         coroutineScope.launch {
-                                                                                            devWhitespaceTraceText = debugText
+                                                                                            if (!gpuRouteTimeout.rejectsCallbacks) devWhitespaceTraceText = debugText
                                                                                         }
                                                                                     }
                                                                                     logLocalStreamingWhitespace(
@@ -11400,6 +11448,7 @@ internal fun Home(
                                                                                     )
                                                                                     if (normalizedPartial.isBlank()) return@legacyPartial
                                                                                     coroutineScope.launch {
+                                                                                        if (gpuRouteTimeout.rejectsCallbacks) return@launch
                                                                                         if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                         if (localStopRequested) return@launch
                                                                                         didReceiveRealLocalPartial = true
@@ -11492,7 +11541,7 @@ internal fun Home(
                                                                             }
                                                                             if (BuildConfig.DEBUG && DEV_UI_DEBUG_MODE) {
                                                                                 coroutineScope.launch {
-                                                                                    devWhitespaceTraceText = debugText
+                                                                                    if (!gpuRouteTimeout.rejectsCallbacks) devWhitespaceTraceText = debugText
                                                                                 }
                                                                             }
                                                                             logLocalStreamingWhitespace(
@@ -11502,6 +11551,7 @@ internal fun Home(
                                                                             )
                                                                             if (normalizedPartial.isBlank()) return@legacyPartial
                                                                             coroutineScope.launch {
+                                                                                if (gpuRouteTimeout.rejectsCallbacks) return@launch
                                                                                 if (localRunGuardEpoch != streamingGuardEpoch || !isCurrentLocalSend(localSendRequest)) return@launch
                                                                                 if (localStopRequested) return@launch
                                                                                 didReceiveRealLocalPartial = true
@@ -11525,14 +11575,17 @@ internal fun Home(
                                                                 }
                                                             }
                                                             requireCurrentLocalSend(localSendRequest)
-                                                            if (localRouteTimedOut.get() || localRunGuardEpoch != streamingGuardEpoch) {
+                                                            val completionOwner = gpuRouteTimeout.claimRunResult()
+                                                            if (completionOwner == GpuRouteCompletionOwner.WATCHDOG_TIMEOUT ||
+                                                                localRunGuardEpoch != streamingGuardEpoch
+                                                            ) {
                                                                 appendLocalReflectionTrace(
                                                                     context = context.applicationContext,
                                                                     message = buildLocalRouteDiagnosticTrace(
                                                                         stage = "stale_callback_ignored",
                                                                         context = localRouteDiagnosticContext,
                                                                         flags = LocalRouteDiagnosticFlags(
-                                                                            failureStage = if (localRouteTimedOut.get()) {
+                                                                            failureStage = if (completionOwner == GpuRouteCompletionOwner.WATCHDOG_TIMEOUT) {
                                                                                 "gpu_watchdog_timeout"
                                                                             } else {
                                                                                 "stale_callback"
@@ -11543,6 +11596,24 @@ internal fun Home(
                                                                         elapsedMs = SystemClock.elapsedRealtime() - localRunStartedAtMs,
                                                                     ),
                                                                 )
+                                                                if (completionOwner == GpuRouteCompletionOwner.OPERATION_TIMEOUT) {
+                                                                    throw CancellationException("GPU timeout lost streaming ownership")
+                                                                }
+                                                                return@genericSend
+                                                            }
+                                                            localGpuWatchdogForRun?.cancel()
+                                                            if (completionOwner == GpuRouteCompletionOwner.OPERATION_TIMEOUT) {
+                                                                val timeoutResult = requireNotNull(runResult)
+                                                                val persisted = finalizeGpuExperimentalLocalRouteTimeout(
+                                                                    request = localSendRequest,
+                                                                    runGuardEpoch = localRunGuardEpoch,
+                                                                    timeoutController = gpuRouteTimeout,
+                                                                    timeoutOwner = completionOwner,
+                                                                    trace = timeoutResult.trace,
+                                                                    elapsedMs = SystemClock.elapsedRealtime() - localRunStartedAtMs,
+                                                                    response = replyContext?.knownFailureReply() ?: GPU_EXPERIMENTAL_TIMEOUT_MESSAGE,
+                                                                )
+                                                                if (!persisted) throw CancellationException("GPU timeout lost request ownership")
                                                                 return@genericSend
                                                             }
                                                             localInferenceEngineState = runResult?.state
@@ -12018,6 +12089,10 @@ internal fun Home(
                                                         } catch (exception: CancellationException) {
                                                             throw exception
                                                         } catch (exception: Exception) {
+                                                            if (gpuRouteTimeout.claimRunResult() == GpuRouteCompletionOwner.WATCHDOG_TIMEOUT) {
+                                                                return@genericSend
+                                                            }
+                                                            localGpuWatchdogForRun?.cancel()
             suspend fun handleLocalGenerationFailure() {
                                                             requireCurrentLocalSend(localSendRequest)
                                                             val localGenerationTimeMs =
@@ -12090,22 +12165,25 @@ internal fun Home(
                                                         }
             handleLocalGenerationFailure()
         } finally {
-                                                            if (watchdogFinalizing) {
-                                                                localGpuWatchdogForRun?.join()
-                                                            } else {
-                                                                localGpuWatchdogForRun?.cancel()
+                                                            try {
+                                                                if (gpuRouteTimeout.watchdogOwnsTimeout) {
+                                                                    localGpuWatchdogForRun?.join()
+                                                                } else {
+                                                                    localGpuWatchdogForRun?.cancel()
+                                                                }
+                                                            } finally {
+                                                                if (localGpuWatchdogJob == localGpuWatchdogForRun) {
+                                                                    RemoteControlChatModelLease.trackNormal(localGpuWatchdogJob)
+                                                                    localGpuWatchdogJob = null
+                                                                }
+                                                                localStreamingResponseText = null
+                                                                showDelayedLocalRespondingPlaceholder = false
+                                                                resetStreamingSpeechState()
+                                                                resetStreamingAssistantPlaceholderId(reason = "local-finish")
+                                                                didReceiveRealLocalPartial = false
+                                                                realLocalPartialChunkCount = 0
+                                                                isLocalInferenceRunning = false
                                                             }
-                                                            if (localGpuWatchdogJob == localGpuWatchdogForRun) {
-                                                                RemoteControlChatModelLease.trackNormal(localGpuWatchdogJob)
-                                                                localGpuWatchdogJob = null
-                                                            }
-                                                            localStreamingResponseText = null
-                                                            showDelayedLocalRespondingPlaceholder = false
-                                                            resetStreamingSpeechState()
-                                                            resetStreamingAssistantPlaceholderId(reason = "local-finish")
-                                                            didReceiveRealLocalPartial = false
-                                                            realLocalPartialChunkCount = 0
-                                                            isLocalInferenceRunning = false
                                                         }
                                                     }
                                                     }

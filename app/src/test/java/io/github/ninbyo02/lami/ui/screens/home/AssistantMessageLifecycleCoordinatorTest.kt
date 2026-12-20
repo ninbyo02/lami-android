@@ -3,18 +3,231 @@ package io.github.ninbyo02.lami.ui.screens.home
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AssistantMessageLifecycleCoordinatorTest {
+    @Test
+    fun `GPU acquisition timeout owns failure even if watchdog wakes before persistence`() = runTest {
+        val fixture = gpuTimeoutFixture()
+        launch {
+            val result = runCancellableGpuOperation<Unit>(100, StandardTestDispatcher(testScheduler)) {
+                awaitCancellation()
+            }
+            assertTrue(result.timedOut)
+            assertTrue(fixture.timeout.claimOperationTimeout())
+            assertTrue(fixture.timeout.rejectsCallbacks)
+            delay(20)
+            assertEquals(GpuRouteCompletionOwner.OPERATION_TIMEOUT, fixture.timeout.claimRunResult())
+            assertTrue(fixture.persist(GpuRouteCompletionOwner.OPERATION_TIMEOUT, "engine_create_timeout"))
+        }
+        launch {
+            delay(110)
+            assertFalse(fixture.timeout.claimWatchdogTimeout())
+            assertFalse(fixture.persist(GpuRouteCompletionOwner.WATCHDOG_TIMEOUT, "gpu_watchdog_timeout"))
+        }
+        advanceUntilIdle()
+        fixture.assertFailed("engine_create_timeout")
+    }
+
+    @Test
+    fun `GPU generation timeout saves the original row after a partial disables the watchdog`() = runTest {
+        val fixture = gpuTimeoutFixture()
+        var receivedPartial = false
+        launch {
+            delay(100)
+            if (!receivedPartial && fixture.timeout.claimWatchdogTimeout()) {
+                fixture.persist(GpuRouteCompletionOwner.WATCHDOG_TIMEOUT, "gpu_watchdog_timeout")
+            }
+        }
+        launch {
+            val result = runCancellableGpuOperation<Unit>(120, StandardTestDispatcher(testScheduler)) {
+                delay(20)
+                assertTrue(fixture.lifecycle.checkpoint(fixture.messageId, "partial"))
+                receivedPartial = true
+                awaitCancellation()
+            }
+            assertTrue(result.timedOut)
+            assertTrue(fixture.timeout.claimOperationTimeout())
+            assertEquals(GpuRouteCompletionOwner.OPERATION_TIMEOUT, fixture.timeout.claimRunResult())
+            assertTrue(fixture.persist(GpuRouteCompletionOwner.OPERATION_TIMEOUT, "first_token_timeout"))
+        }
+        advanceUntilIdle()
+        assertTrue(receivedPartial)
+        assertTrue(fixture.timeout.rejectsCallbacks)
+        assertFalse(fixture.lifecycle.checkpoint(fixture.messageId, "late partial"))
+        fixture.assertFailed("first_token_timeout")
+    }
+
+    @Test
+    fun `GPU watchdog owns failure while the operation returns a late timeout`() = runTest {
+        val fixture = gpuTimeoutFixture()
+        launch {
+            delay(100)
+            assertTrue(fixture.timeout.claimWatchdogTimeout())
+            delay(30)
+            assertTrue(fixture.persist(GpuRouteCompletionOwner.WATCHDOG_TIMEOUT, "gpu_watchdog_timeout"))
+        }
+        launch {
+            val result = runCancellableGpuOperation<Unit>(120, StandardTestDispatcher(testScheduler)) {
+                awaitCancellation()
+            }
+            assertTrue(result.timedOut)
+            assertFalse(fixture.timeout.claimOperationTimeout())
+            assertEquals(GpuRouteCompletionOwner.WATCHDOG_TIMEOUT, fixture.timeout.claimRunResult())
+            assertFalse(fixture.persist(GpuRouteCompletionOwner.OPERATION_TIMEOUT, "engine_create_timeout"))
+        }
+        advanceUntilIdle()
+        assertTrue(fixture.timeout.watchdogOwnsTimeout)
+        fixture.assertFailed("gpu_watchdog_timeout")
+    }
+
+    @Test
+    fun `simultaneous GPU timeouts persist exactly one failure in either scheduling order`() = runTest {
+        val owners = listOf(GpuRouteCompletionOwner.OPERATION_TIMEOUT, GpuRouteCompletionOwner.WATCHDOG_TIMEOUT)
+        for (order in listOf(owners, owners.reversed())) {
+            val fixture = gpuTimeoutFixture()
+            for (owner in order) {
+                launch {
+                    delay(100)
+                    val claimed = fixture.claim(owner)
+                    delay(10)
+                    assertEquals(claimed, fixture.persist(owner, owner.name))
+                }
+            }
+            advanceUntilIdle()
+            fixture.assertFailed(order.first().name)
+            assertFalse(fixture.persist(order.first(), "duplicate timeout"))
+            fixture.assertFailed(order.first().name)
+        }
+    }
+
+    @Test
+    fun `stop before GPU timeout persistence leaves the original row cancelled`() = runTest {
+        for (owner in listOf(GpuRouteCompletionOwner.OPERATION_TIMEOUT, GpuRouteCompletionOwner.WATCHDOG_TIMEOUT)) {
+            val fixture = gpuTimeoutFixture()
+            launch {
+                delay(100)
+                assertTrue(fixture.claim(owner))
+                delay(50)
+                assertFalse(fixture.persist(owner, owner.name))
+            }
+            launch {
+                delay(110)
+                assertTrue(fixture.stop().terminalTransitionApplied)
+            }
+            advanceUntilIdle()
+            assertEquals(MessageStatus.CANCELLED, fixture.store.messages.getValue(fixture.messageId).status)
+            assertEquals(MessageErrorCode.USER_CANCELLED, fixture.store.messages.getValue(fixture.messageId).errorCode)
+            assertEquals(1, fixture.store.messages.size)
+            assertEquals(0, fixture.store.calls.count { it == "fail:${fixture.messageId}" })
+        }
+    }
+
+    @Test
+    fun `stop during GPU timeout persistence cannot interrupt the winning terminal write`() = runTest {
+        for (owner in listOf(GpuRouteCompletionOwner.OPERATION_TIMEOUT, GpuRouteCompletionOwner.WATCHDOG_TIMEOUT)) {
+            val fixture = gpuTimeoutFixture()
+            val writerEntered = CompletableDeferred<Unit>()
+            val writer = launch {
+                assertTrue(fixture.claim(owner))
+                fixture.persist(owner, owner.name) {
+                    writerEntered.complete(Unit)
+                    delay(50)
+                }
+            }
+            writerEntered.await()
+            writer.cancel()
+            val cancellation = async { fixture.stop() }
+            advanceUntilIdle()
+            assertTrue(writer.isCancelled)
+            assertEquals(AssistantMessageLifecycleExecutionOutcome.KEPT_EXISTING, cancellation.await().outcome)
+            fixture.assertFailed(owner.name)
+        }
+    }
+
+    @Test
+    fun `accepted GPU result closes the watchdog race before ordinary completion`() = runTest {
+        val fixture = gpuTimeoutFixture()
+        assertEquals(GpuRouteCompletionOwner.RUN_RESULT, fixture.timeout.claimRunResult())
+        delay(100)
+        assertFalse(fixture.timeout.claimWatchdogTimeout())
+        assertFalse(fixture.timeout.claimOperationTimeout())
+        assertFalse(fixture.timeout.rejectsCallbacks)
+        assertFalse(fixture.persist(GpuRouteCompletionOwner.WATCHDOG_TIMEOUT, "late timeout"))
+        assertTrue(fixture.lifecycle.complete(fixture.messageId, message(text = "answer")).terminalTransitionApplied)
+        assertEquals(MessageStatus.COMPLETED, fixture.store.messages.getValue(fixture.messageId).status)
+        assertEquals("answer", fixture.store.messages.getValue(fixture.messageId).message)
+        assertEquals(1, fixture.store.messages.size)
+    }
+
+    private suspend fun gpuTimeoutFixture(): GpuTimeoutFixture {
+        val store = FakeAssistantMessageLifecycleStore()
+        val lifecycle = AssistantMessageLifecycleCoordinator(store)
+        val placeholder = lifecycle.upsertPlaceholder(null, message(text = ""), nowEpochMs = 200L)
+        return GpuTimeoutFixture(store, lifecycle, requireNotNull(placeholder.messageId))
+    }
+
+    private class GpuTimeoutFixture(
+        val store: FakeAssistantMessageLifecycleStore,
+        val lifecycle: AssistantMessageLifecycleCoordinator,
+        val messageId: Int,
+    ) {
+        private val mutex = Mutex()
+        private var current = true
+        val timeout = GpuRouteTimeoutController(messageId, mutex)
+
+        fun claim(owner: GpuRouteCompletionOwner): Boolean = when (owner) {
+            GpuRouteCompletionOwner.OPERATION_TIMEOUT -> timeout.claimOperationTimeout()
+            GpuRouteCompletionOwner.WATCHDOG_TIMEOUT -> timeout.claimWatchdogTimeout()
+            GpuRouteCompletionOwner.RUN_RESULT -> error("Not a timeout owner")
+        }
+
+        suspend fun persist(owner: GpuRouteCompletionOwner, reason: String, beforeWrite: suspend () -> Unit = {}): Boolean =
+            timeout.persistTimeout(owner, isCurrent = { current }) { id ->
+                beforeWrite()
+                val payload = store.messages.getValue(id).copy(
+                    message = GPU_EXPERIMENTAL_TIMEOUT_MESSAGE,
+                    localSourceSummary = reason,
+                )
+                val result = lifecycle.fail(id, payload, nowEpochMs = 300L)
+                assertEquals(AssistantMessageLifecycleExecutionOutcome.APPLIED, result.outcome)
+            }
+
+        suspend fun stop(): AssistantMessageLifecycleExecutionResult {
+            current = false
+            return mutex.withLock { lifecycle.cancel(messageId) }
+        }
+
+        fun assertFailed(reason: String) {
+            val saved = store.messages.getValue(messageId)
+            assertEquals(MessageStatus.FAILED, saved.status)
+            assertEquals(MessageErrorCode.GENERATION_FAILED, saved.errorCode)
+            assertEquals(GPU_EXPERIMENTAL_TIMEOUT_MESSAGE, saved.message)
+            assertEquals(reason, saved.localSourceSummary)
+            assertEquals(1, store.messages.size)
+            assertEquals(1, store.calls.count { it == "fail:$messageId" })
+        }
+    }
+
     @Test
     fun `server requests after native completion keep separate preparation failures streaming and final answers`() = runBlocking {
         val store = FakeAssistantMessageLifecycleStore()
