@@ -13348,6 +13348,7 @@ internal fun Home(
                                                             onOpenSettings = { sesameChat.openSettings(message.chatId) },
                                                             actionsEnabled = !isInferenceRunningUi && !inlineRemoteState.busy &&
                                                                 !isRemoteControlModelBusy && !sesameChat.busy,
+                                                            latestInConversation = index == messagesForList.lastIndex,
                                                         )
                                                     }
                                                 } else null,

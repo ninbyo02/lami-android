@@ -58,9 +58,12 @@ named 玄関:
 
 Conversation operations use a compact temporary native dialog. On success,
 already-satisfied state, cancellation, failure, or unknown readback, the dialog closes
-and the result remains in the originating thread. Confirmed and already-satisfied
-results appear as ordinary replies. Other results keep their result cards. The reply keeps
-**状態を再確認** available; this button issues only a fresh status GET. Unknown results
+and the result remains in the originating thread as an ordinary reply, including
+unknown and failed results with their original warnings and observation timestamps.
+**セサミの操作を表示** explicitly expands the result controls; **閉じる** collapses
+them without deleting the reply. Starting another request, moving to a new turn,
+or reopening the thread leaves them collapsed. **状態を再確認** issues only a fresh
+status GET; both it and **設定を確認** collapse the controls before proceeding. Unknown results
 never trigger automatic command resubmission. Observation timestamps distinguish an
 observed state from a current guarantee. The settings editor remains open for editing.
 
