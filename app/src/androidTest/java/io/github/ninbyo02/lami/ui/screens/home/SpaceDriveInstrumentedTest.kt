@@ -27,6 +27,7 @@ import io.github.ninbyo02.lami.spaces.SpaceAccessGrant
 import io.github.ninbyo02.lami.spaces.SpaceAuthorization
 import io.github.ninbyo02.lami.spaces.SpaceConnectionFailure
 import io.github.ninbyo02.lami.spaces.SpaceConnectionIssue
+import io.github.ninbyo02.lami.spaces.SpaceNativePanel
 import io.github.ninbyo02.lami.spaces.SpaceDriveRepository
 import io.github.ninbyo02.lami.spaces.SpaceDriveSyncJob
 import java.nio.file.Files
@@ -65,7 +66,7 @@ class SpaceDriveInstrumentedTest {
                 MaterialTheme {
                     Column {
                         SpaceConnectionPanels(spaceId, enabled = true, onManageMail = {}, onManageDrive = { managing = true }, onManageTasks = {},
-                            driveOverride = repo)
+                            driveOverride = repo, requested = setOf(SpaceNativePanel.DRIVE))
                         if (managing) SpaceDriveDialog(spaceId, onClose = { managing = false }, repositoryOverride = repo)
                     }
                 }

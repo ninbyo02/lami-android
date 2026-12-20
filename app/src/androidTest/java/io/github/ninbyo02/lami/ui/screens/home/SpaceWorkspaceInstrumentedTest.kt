@@ -4,12 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
+import android.view.WindowInsets
 import android.webkit.WebView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -61,6 +63,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,6 +291,85 @@ class SpaceWorkspaceInstrumentedTest {
         compose.waitUntil(10_000) { compose.onNodeWithTag("space-main-tab-$otherId").isDisplayed() }
         compose.onNodeWithTag("space-main-tab-$id").assertDoesNotExist()
         compose.onNodeWithTag("open-saved-space").assertDoesNotExist()
+    }
+
+    @Test
+    fun fullHeightSpaceUsesTheRemainingViewportWithoutUnrequestedConnections() {
+        val context = compose.activity.applicationContext
+        val store = SpaceStore.get(context)
+        val id = UUID.randomUUID().toString().also { spaceIds += it }
+        val title = "Full height Space menu"
+        val source = """
+            ${FENCE}html
+            <!doctype html><html><head><meta charset="utf-8"><title>$title</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              html, body { height: 100%; margin: 0; }
+              body { display: flex; flex-direction: column; overflow: hidden; }
+              main { flex: 1 1 auto; min-height: 0; overflow: auto; }
+              .menu-card { display: block; min-height: 64px; }
+            </style></head>
+            <body><main id="menu"></main>
+            <script type="text/typescript">
+              const menu = document.querySelector('#menu');
+              for (let i = 1; i <= 20; i++) {
+                const card = document.createElement('div');
+                card.className = 'menu-card';
+                card.textContent = 'Card ' + i;
+                menu?.appendChild(card);
+              }
+            </script></body></html>
+            $FENCE
+        """.trimIndent()
+        runBlocking {
+            val document = SpaceDocument.fromReply(source)
+            val script = compileSpaceTypeScript(context, document.typeScript)
+            store.save(SpaceRequest(id, 0, title), 1, document, script)
+        }
+
+        selectChat(chat)
+        openLibrary()
+        val itemTitle = hasText(title)
+        val item = compose.onNode(hasTestTag("space-library-item") and (itemTitle or hasAnyDescendant(itemTitle)))
+        compose.waitUntil(10_000) { item.isDisplayed() }
+        item.performClick()
+        compose.waitUntil(10_000) { compose.onNodeWithTag("space-web-view").isDisplayed() }
+        compose.waitUntil(10_000) { evaluate("document.querySelectorAll('.menu-card').length") == "20" }
+        val sizes = JSONArray(evaluate("""
+            [innerHeight, document.documentElement.offsetHeight, document.body.offsetHeight,
+             document.querySelector('main').clientHeight,
+             document.querySelectorAll('.menu-card')[1].getBoundingClientRect().bottom]
+        """.trimIndent()))
+        val viewport = sizes.getInt(0)
+        assertTrue("Expected the full Space viewport: $sizes", viewport > 200)
+        assertEquals(viewport, sizes.getInt(1))
+        assertEquals(viewport, sizes.getInt(2))
+        assertTrue("The menu must be visible: $sizes", sizes.getInt(3) > 200)
+        assertTrue(sizes.getDouble(4) <= viewport)
+        val lastCard = JSONArray(evaluate("""
+            (() => {
+                const menu = document.querySelector('main');
+                menu.scrollTop = menu.scrollHeight;
+                const last = menu.lastElementChild.getBoundingClientRect();
+                return [last.top, last.bottom];
+            })()
+        """.trimIndent()))
+        assertTrue(lastCard.getDouble(0) >= 0 && lastCard.getDouble(1) <= viewport + 1)
+        val metrics = compose.activity.windowManager.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val page = allOf(isAssignableFrom(WebView::class.java), isAndroidViewDisplayed())
+        onView(page).inRoot(withDecorView(hasDescendant(page))).check { view, missing ->
+            if (missing != null) throw missing
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            val bottom = location[1] + view.height
+            assertTrue("WebView bottom $bottom overlaps the system bars", bottom <= metrics.bounds.bottom - insets.bottom + 1)
+        }
+        for (tag in listOf("gmail", "hotmail", "drive", "tasks", "calendar")) {
+            compose.onNodeWithTag("space-$tag-open").assertDoesNotExist()
+        }
+        compose.onNode(hasTestTag("space-placement-$id") and hasAnyAncestor(hasTestTag("space-viewer")))
+            .assertIsDisplayed()
     }
 
     @Test

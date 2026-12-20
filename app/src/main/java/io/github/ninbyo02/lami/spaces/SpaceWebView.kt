@@ -3,6 +3,8 @@ package io.github.ninbyo02.lami.spaces
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -129,9 +131,6 @@ private fun openGzip(input: InputStream): GZIPInputStream = try {
     throw failure
 }
 
-internal fun SavedSpace.usesSpaceWeather(): Boolean =
-    SPACE_WEATHER_SLOT in page && Jsoup.parse(page).selectFirst("[$SPACE_WEATHER_SLOT]") != null
-
 private fun spaceOrigin(id: String): Uri {
     require(isSpaceId(id))
     return Uri.parse("https://space-$id.lami-spaces.invalid")
@@ -147,8 +146,13 @@ internal fun createSpacePlayer(
     val origin = spaceOrigin(space.version.id)
     val indexUrl = "$origin/index.html"
     val imagesByPath = space.images.associateBy(SpaceImage::urlPath)
-    val player = SpacePlayerView(context, origin)
+    val options = SpaceContentOptions.fromPage(space.page)
+    val calendarEnabled = calendarConnected && options.calendar
+    val player = SpacePlayerView(context, origin, calendarEnabled, options.weather)
     return player.apply {
+        // WebView treats WRAP_CONTENT as an intrinsic-height document, even inside a measured Compose AndroidView.
+        // A full-viewport space needs a definite containing block for percentage heights and viewport units.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         configureForLocalSpace()
         settings.domStorageEnabled = true
         webChromeClient = object : WebChromeClient() {
@@ -165,10 +169,7 @@ internal fun createSpacePlayer(
                     // Install the listener before the saved module runs, including pages saved by older versions.
                     val page = Jsoup.parse(space.page).apply {
                         head().prependElement("script").attr("src", RUNTIME_ERRORS_PATH)
-                        if (calendarConnected) {
-                            if (selectFirst("[$SPACE_CALENDAR_SLOT]") == null) {
-                                body().prependElement("section").attr(SPACE_CALENDAR_SLOT, "")
-                            }
+                        if (calendarEnabled) {
                             head().appendElement("script").attr("src", CALENDAR_VIEW_PATH).attr("defer", "")
                         }
                         if (selectFirst("[$SPACE_CLOCK_SLOT], [$SPACE_WEATHER_SLOT]") != null) {
@@ -185,7 +186,7 @@ internal fun createSpacePlayer(
                 WIDGETS_PATH -> localResponse(
                     "text/javascript", context.assets.open("spaces/space-widgets.js"), PLAYER_POLICY,
                 )
-                CALENDAR_VIEW_PATH -> if (calendarConnected) {
+                CALENDAR_VIEW_PATH -> if (calendarEnabled) {
                     localResponse("text/javascript", context.assets.open("spaces/calendar-view.js"), PLAYER_POLICY)
                 } else null
                 else -> imagesByPath[path]?.let { localResponse(SPACE_IMAGE_MIME, it.file.inputStream(), PLAYER_POLICY) }
@@ -204,7 +205,7 @@ internal fun createSpacePlayer(
                 return true
             }
         }
-        loadUrl(indexUrl)
+        loadWhenSized(indexUrl)
     }
 }
 
@@ -244,18 +245,42 @@ internal suspend fun clearSpacePlayerStorage(context: Context, id: String): Bool
         }
     }
 
-internal class SpacePlayerView(context: Context, private val origin: Uri) : WebView(context) {
+internal class SpacePlayerView(
+    context: Context,
+    private val origin: Uri,
+    private val calendarEnabled: Boolean,
+    private val weatherEnabled: Boolean,
+) : WebView(context) {
     private var calendarMessage: String? = null
     private var weatherMessage: String? = null
     private var pageFinished = false
 
+    fun loadWhenSized(url: String) {
+        if (width > 0 && height > 0) {
+            loadUrl(url)
+            return
+        }
+        addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                view: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+            ) {
+                if (right <= left || bottom <= top) return
+                removeOnLayoutChangeListener(this)
+                loadUrl(url)
+            }
+        })
+    }
+
     fun showCalendar(message: String?) {
+        if (!calendarEnabled) return
         if (calendarMessage == message) return
         calendarMessage = message
         deliver(message)
     }
 
     fun showWeather(message: String?) {
+        if (!weatherEnabled) return
         if (weatherMessage == message) return
         weatherMessage = message
         deliver(message)

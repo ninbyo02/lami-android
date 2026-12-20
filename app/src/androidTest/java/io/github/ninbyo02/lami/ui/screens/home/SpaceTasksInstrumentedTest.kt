@@ -27,6 +27,7 @@ import io.github.ninbyo02.lami.spaces.SpaceAccessGrant
 import io.github.ninbyo02.lami.spaces.SpaceAuthorization
 import io.github.ninbyo02.lami.spaces.SpaceConnectionFailure
 import io.github.ninbyo02.lami.spaces.SpaceConnectionIssue
+import io.github.ninbyo02.lami.spaces.SpaceNativePanel
 import io.github.ninbyo02.lami.spaces.SpaceTasksRepository
 import io.github.ninbyo02.lami.spaces.SpaceTasksSyncJob
 import java.nio.file.Files
@@ -69,6 +70,7 @@ class SpaceTasksInstrumentedTest {
                         SpaceConnectionPanels(
                             spaceId, enabled = true, onManageMail = {}, onManageDrive = {},
                             onManageTasks = { managing = true }, tasksOverride = repo,
+                            requested = setOf(SpaceNativePanel.TASKS),
                         )
                         if (managing) SpaceTasksDialog(spaceId, onClose = { managing = false }, repositoryOverride = repo)
                     }
