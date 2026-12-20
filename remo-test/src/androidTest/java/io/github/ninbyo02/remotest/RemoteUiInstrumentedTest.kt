@@ -304,7 +304,8 @@ class RemoteUiInstrumentedTest {
         }
         val good = IrRemoteAction(UUID.randomUUID().toString(), "予備", signal, IrPlaybackMode.ORIGINAL)
         val updated = f.ac.copy(actions = badActions + good)
-        f.store.save(f.store.load().map { if (it.id == updated.id) updated else it })
+        val current = f.store.load()
+        f.store.save(current.map { if (it.id == updated.id) updated else it }, expected = current)
         val savedDevices = f.store.load()
         val savedRaw = f.preferences.getString(InfraredRemoteStore.STORAGE_KEY, null)
         val reason = "学習信号に不自然に長い赤外線ON区間があります。元のリモコンを短く押して再取得してください。"
@@ -381,6 +382,38 @@ class RemoteUiInstrumentedTest {
         }
     }
 
+    @Test
+    fun staleDeviceEditKeepsAnotherDevicesChangeAndCanBeRetried() = withFixture { f ->
+        val activity = f.open(learning = true, palette = palette(false))
+        onMain {
+            visibleClick(activity, "remote-device-management-toggle")
+            views(activity.window.decorView).filterIsInstance<Button>()
+                .single { it.text.toString() == "選択した機器の名前・種類を変更" }.performClick()
+        }
+        instrumentation.waitForIdleSync()
+        val renamedGeneric = f.generic.copy(name = "変更したリモコン")
+        onMain {
+            WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<EditText>()
+                .single { it.contentDescription?.toString() == "変更する機器名" }.setText(renamedGeneric.name)
+        }
+
+        val changedAc = f.ac.copy(name = "別の画面で変更したエアコン")
+        val before = f.store.load()
+        f.store.save(before.map { if (it.id == changedAc.id) changedAc else it }, expected = before)
+        instrumentation.waitForIdleSync()
+
+        onMain { popupButton("保存").performClick() }
+        instrumentation.waitForIdleSync()
+        assertEquals(f.baseline + f.generic + changedAc, f.store.load())
+        onMain {
+            assertTrue(tagged<TextView>(activity, "remote-ui-status").text.contains("別の画面で登録内容が変更されました"))
+            popupButton("保存").performClick()
+        }
+        instrumentation.waitForIdleSync()
+        assertEquals(f.baseline + renamedGeneric + changedAc, f.store.load())
+        assertEquals(0, f.infraredCalls.get())
+    }
+
     private fun prepareGeneric(activity: Activity, f: Fixture) {
         onMain {
             input(activity, "登録するボタン名").setText("UI検証用に学習した電源")
@@ -436,12 +469,12 @@ class RemoteUiInstrumentedTest {
         val ac = IrRemoteDevice(UUID.randomUUID().toString(), "画面検証用のエアコン", "エアコン", remoteModelId = RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
         val ids = setOf(generic.id, ac.id); val f = Fixture(context, server, baseline, generic, ac)
         var primaryFailure: Throwable? = null
-        try { store.save(baseline + generic + ac); test(f) }
+        try { store.save(baseline + generic + ac, expected = baseline); test(f) }
         catch (error: Throwable) { primaryFailure = error; throw error }
         finally {
             val cleanup = listOf<() -> Unit>(
                 { server.release(); f.finish(); server.awaitIdle(); settle() },
-                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining != current) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining != current) store.save(remaining, expected = current) },
                 {
                     val sessions = AcSettingLearningStore(context)
                     val raw = context.getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, Context.MODE_PRIVATE).getString(AcSettingLearningStore.STORAGE_KEY, null)

@@ -297,7 +297,7 @@ class InfraredHoldInstrumentedTest {
         val fixture = Fixture(store, baseline, lighting, television, bright, dim, full, learnedLookalike, tvPower)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + fixtures)
+            store.save(baseline + fixtures, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, lighting.id).commit())
             test(fixture)
         } catch (error: Throwable) {
@@ -309,7 +309,7 @@ class InfraredHoldInstrumentedTest {
                 {
                     val current = store.load()
                     val remaining = current.filterNot { it.id in fixtureIds }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in fixtureIds) {

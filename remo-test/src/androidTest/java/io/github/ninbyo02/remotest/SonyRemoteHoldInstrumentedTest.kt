@@ -250,7 +250,7 @@ class SonyRemoteHoldInstrumentedTest {
         val fixture = Fixture(store, baseline, television, lighting, actions, learnedLookalike)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + listOf(television, lighting))
+            store.save(baseline + listOf(television, lighting), expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, television.id).commit())
             test(fixture)
         } catch (error: Throwable) {
@@ -264,7 +264,7 @@ class SonyRemoteHoldInstrumentedTest {
                     // Delete only this test's UUID fixtures from the latest document.
                     val current = store.load()
                     val remaining = current.filterNot { it.id in fixtureIds }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in fixtureIds) {

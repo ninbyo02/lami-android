@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
@@ -24,11 +25,14 @@ import io.github.ninbyo02.lami.infrared.AcSettingLearningSession
 import io.github.ninbyo02.lami.infrared.AcSettingLearningStore
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
+import io.github.ninbyo02.lami.infrared.InfraredTransmitRouter
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.IrRemoteAction
 import io.github.ninbyo02.lami.infrared.IrRemoteDevice
 import io.github.ninbyo02.lami.infrared.IrSignalSource
 import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
+import io.github.ninbyo02.lami.infrared.PhoneIrCapabilities
 import io.github.ninbyo02.lami.infrared.RemoteModel
 import io.github.ninbyo02.lami.infrared.ToshibaAcStateStore
 import io.github.ninbyo02.lami.infrared.appendToshibaAcActions
@@ -124,6 +128,32 @@ class AcCollectedSwingRegistrationInstrumentedTest {
     }
 
     @Test
+    fun registeringSwingPreservesAnotherDevicesEditDuringConfirmation() = withFixture { f ->
+        val other = IrRemoteDevice(UUID.randomUUID().toString(), "別の機器", "その他")
+        val baseline = f.store.load()
+        f.store.save(baseline + other, expected = baseline)
+        try {
+            f.seedSwing()
+            val activity = f.openLearning()
+            onMain { button(activity, REGISTER_TAG).performClick() }
+            instrumentation.waitForIdleSync()
+            val before = f.store.load()
+            val changed = other.copy(name = "別画面から変更した機器")
+            f.store.save(before.map { if (it.id == changed.id) changed else it }, expected = before)
+
+            onMain { dialogButton("登録").performClick() }
+            waitUntil("スイングの登録が完了しません。") { f.current().acSwingActionId != null }
+            assertEquals(changed, f.store.load().single { it.id == changed.id })
+            assertEquals(0, f.infraredCalls.get())
+        } finally {
+            f.finish()
+            val current = f.store.load()
+            f.store.save(current.filterNot { it.id == other.id }, expected = current)
+        }
+        f.assertUnrelatedPreserved()
+    }
+
+    @Test
     fun incompleteAndUndecodableSamplesCannotRegisterAndExistingActionsStayIntact() {
         withFixture { f ->
             f.seedSwing(count = 1)
@@ -149,7 +179,10 @@ class AcCollectedSwingRegistrationInstrumentedTest {
         }
     }
 
-    private inner class Fixture(val context: Context, val device: IrRemoteDevice, val bad: IrRemoteAction, val baseline: List<IrRemoteDevice>) {
+    private inner class Fixture(
+        val context: Context, val device: IrRemoteDevice, val bad: IrRemoteAction, val baseline: List<IrRemoteDevice>,
+        private val simulatedCapabilities: PhoneIrCapabilities?,
+    ) {
         val preferences = context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
         val collectionPreferences = context.getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
         val store = InfraredRemoteStore(preferences)
@@ -172,7 +205,14 @@ class AcCollectedSwingRegistrationInstrumentedTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as AcSettingLearningActivity
             active = activity
             instrumentation.waitForIdleSync()
-            onMain { tagged<Spinner>(activity, "ac-learning-mode").setSelection(1) }
+            onMain {
+                simulatedCapabilities?.let { capabilities ->
+                    val readCapabilities: () -> PhoneIrCapabilities = { capabilities }
+                    AcSettingLearningActivity::class.java.getDeclaredField("swingCapabilities")
+                        .apply { isAccessible = true }.set(activity, readCapabilities)
+                }
+                tagged<Spinner>(activity, "ac-learning-mode").setSelection(1)
+            }
             instrumentation.waitForIdleSync()
             waitUntil("収集したスイングの登録ボタンが表示されません。") { onMain { button(activity, REGISTER_TAG).isShown && activity.hasWindowFocus() } }
             return activity
@@ -183,6 +223,16 @@ class AcCollectedSwingRegistrationInstrumentedTest {
                 if (activity is InfraredRemotesActivity && stage == Stage.CREATED) {
                     val forbidden: (RemoSignal) -> Unit = { infraredCalls.incrementAndGet(); error("Registration tests must never emit IR") }
                     InfraredRemotesActivity::class.java.getDeclaredField("transmitSignal").apply { isAccessible = true }.set(activity, forbidden)
+                    simulatedCapabilities?.let { capabilities ->
+                        val router = InfraredTransmitRouter(
+                            loadSettings = { InfraredTransmitSettings() },
+                            phoneCapabilities = { capabilities },
+                            phoneTransmit = forbidden,
+                            remoTransmit = { _, signal, _ -> forbidden(signal) },
+                        )
+                        InfraredRemotesActivity::class.java.getDeclaredField("transmitRouter\$delegate")
+                            .apply { isAccessible = true }.set(activity, lazyOf(router))
+                    }
                 }
             }
             monitor.addLifecycleCallback(callback)
@@ -205,7 +255,12 @@ class AcCollectedSwingRegistrationInstrumentedTest {
 
     private fun withFixture(test: (Fixture) -> Unit) {
         val context = instrumentation.targetContext
-        val capabilities = PhoneInfraredSender(context).capabilities()
+        // Registration and button eligibility are testable on an emulator using the existing
+        // capability and sender injection points. Physical-device runs still check real hardware.
+        val simulatedCapabilities = if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
+            PhoneIrCapabilities(true, listOf(38_000..38_000))
+        } else null
+        val capabilities = simulatedCapabilities ?: PhoneInfraredSender(context).capabilities()
         assertTrue("この試験端末には38kHzの赤外線機能が必要です。", capabilities.hasEmitter && capabilities.problem == null && capabilities.carrierRangesHz.any { 38_000 in it })
         val preferences = context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
         val store = InfraredRemoteStore(preferences)
@@ -217,17 +272,17 @@ class AcCollectedSwingRegistrationInstrumentedTest {
         }, IrPlaybackMode.ORIGINAL)
         val device = IrRemoteDevice(UUID.randomUUID().toString(), "収集スイング登録テストAC", "エアコン",
             appendToshibaAcActions(emptyList()).actions + bad, RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
-        val f = Fixture(context, device, bad, baseline)
+        val f = Fixture(context, device, bad, baseline, simulatedCapabilities)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + device)
+            store.save(baseline + device, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, device.id).commit())
             test(f)
         } catch (error: Throwable) { primaryFailure = error; throw error }
         finally {
             val cleanup = listOf<() -> Unit>(
                 { f.finish() },
-                { val current = store.load(); val remaining = current.filterNot { it.id == device.id }; if (remaining != current) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id == device.id }; if (remaining != current) store.save(remaining, expected = current) },
                 {
                     val other = allSessions(context).filterNot { it.deviceId == device.id }
                     f.sessions.removeDeviceSessions(device.id)

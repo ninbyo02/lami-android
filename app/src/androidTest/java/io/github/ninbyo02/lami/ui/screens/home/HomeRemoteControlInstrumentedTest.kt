@@ -602,11 +602,12 @@ class HomeRemoteControlInstrumentedTest {
         val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.BRIGHTER)
         RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)).use { remo ->
             val context = checkNotNull(isolatedContext)
-            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+            val remotes = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
+            remotes.save(listOf(
                 IrRemoteDevice("auto-light", "照明", "照明", operations.map { operation ->
                     IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
                         signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
-                }, RemoteModel.PANASONIC_HK9488.id)))
+                }, RemoteModel.PANASONIC_HK9488.id)), expected = remotes.load())
             val settings = InfraredTransmitSettingsStore(context)
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             val store = AndroidLightingPercentStore(context)
@@ -698,11 +699,12 @@ class HomeRemoteControlInstrumentedTest {
         RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38)).use { remo ->
             val context = checkNotNull(isolatedContext)
             val operations = listOf(PanasonicLightingOperation.FULL_ON, PanasonicLightingOperation.DIMMER, PanasonicLightingOperation.OFF)
-            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+            val remotes = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
+            remotes.save(listOf(
                 IrRemoteDevice("percent-light", "照明", "照明", operations.map { operation ->
                     IrRemoteAction(operation.name, operation.label, panasonicLightingSignal(operation, 1, 38), IrPlaybackMode.ORIGINAL,
                         signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)
-                }, RemoteModel.PANASONIC_HK9488.id)))
+                }, RemoteModel.PANASONIC_HK9488.id)), expected = remotes.load())
             val settings = InfraredTransmitSettingsStore(context)
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             val store = AndroidLightingPercentStore(context)
@@ -752,8 +754,8 @@ class HomeRemoteControlInstrumentedTest {
         val initial = ToshibaAcState(true, ToshibaAcMode.HEAT, 27.0, ToshibaAcFan.QUIET)
         RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(toshibaAcSignal(initial)).use { remo ->
             val context = checkNotNull(isolatedContext)
-            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(
-                listOf(IrRemoteDevice("half-degree-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)))
+            val remotes = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
+            remotes.save(listOf(IrRemoteDevice("half-degree-ac", "エアコン", "エアコン", emptyList(), RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)), expected = remotes.load())
             val settings = InfraredTransmitSettingsStore(context)
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             val bindings = NatureCloudAcStopStore(context)
@@ -791,7 +793,7 @@ class HomeRemoteControlInstrumentedTest {
         val classifierInputs = CopyOnWriteArrayList<String>()
         RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(toshibaAcSignal(heating)).use { remo ->
             val devices = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
-            devices.save(listOf(ac))
+            devices.save(listOf(ac), expected = devices.load())
             ToshibaAcStateStore(context).save(ac.id, ToshibaAcSavedState(heating.copy(power = false, mode = ToshibaAcMode.COOL)))
             transmitSettings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
@@ -1098,10 +1100,11 @@ class HomeRemoteControlInstrumentedTest {
         val signal = panasonicLightingSignal(operation, 1, 38)
         RemoteControlRemoTransportInstrumentedTest.LoopbackRemo(signal).use { remo ->
             val context = checkNotNull(isolatedContext)
-            InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)).save(listOf(
+            val remotes = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
+            remotes.save(listOf(
                 IrRemoteDevice("brightness-light", "照明", "照明", listOf(
                     IrRemoteAction(operation.name, operation.label, signal, IrPlaybackMode.ORIGINAL,
-                        signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)), RemoteModel.PANASONIC_HK9488.id)))
+                        signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE)), RemoteModel.PANASONIC_HK9488.id)), expected = remotes.load())
             val settings = InfraredTransmitSettingsStore(context)
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             fixture.configureLayaTest(apiFactory = { active -> createAndroidRemoteControlApi(context, active) },
@@ -1197,7 +1200,7 @@ class HomeRemoteControlInstrumentedTest {
                     signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE,
                 )
             }
-            store.save(listOf(IrRemoteDevice("test-light", "照明", "照明", actions, RemoteModel.PANASONIC_HK9488.id)))
+            store.save(listOf(IrRemoteDevice("test-light", "照明", "照明", actions, RemoteModel.PANASONIC_HK9488.id)), expected = store.load())
             val settings = InfraredTransmitSettingsStore(context)
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, remo.origin))
             val events = CopyOnWriteArrayList<String>()

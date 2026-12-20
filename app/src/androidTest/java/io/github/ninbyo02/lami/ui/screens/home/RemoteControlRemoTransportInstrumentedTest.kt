@@ -67,7 +67,8 @@ class RemoteControlRemoTransportInstrumentedTest {
         LoopbackRemo(signal).use { remo ->
             val settings = InfraredTransmitSettingsStore(routing)
             try {
-                InfraredRemoteStore(registration).save(devices)
+                val remotes = InfraredRemoteStore(registration)
+                remotes.save(devices, expected = remotes.load())
                 assertTrue(registration.edit().putString("selected_device_id", "other-light").commit())
                 settings.save(InfraredTransmitSettings(InfraredTransmitSource.PHONE, remo.origin))
                 val intent = InfraredRemotesActivity.operationIntent(context, deviceId = "result-light")
@@ -365,7 +366,7 @@ class RemoteControlRemoTransportInstrumentedTest {
         private val registration = registeredDevice ?: IrRemoteDevice(UUID.randomUUID().toString(), "照明", "照明", listOf(
             IrRemoteAction(UUID.randomUUID().toString(), "消灯", signal, IrPlaybackMode.ORIGINAL)))
         init {
-            devices.save(listOf(registration))
+            devices.save(listOf(registration), expected = devices.load())
             settings.save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, server.origin))
         }
         fun assertRegistrationUnchanged() = assertEquals(listOf(registration), devices.load())

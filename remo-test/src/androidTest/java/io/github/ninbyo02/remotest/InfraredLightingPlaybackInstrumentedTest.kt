@@ -65,7 +65,7 @@ class InfraredLightingPlaybackInstrumentedTest {
                 capabilities.problem == null && capabilities.carrierRangesHz.any { 36_000 in it })
 
             // Add independently named fixture data without replacing any existing device or action.
-            store.save(baseline + fixture)
+            store.save(baseline + fixture, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, fixture.id).commit())
             val learning = openActivity(learning = true).also { activity = it }
             instrumentation.waitForIdleSync()
@@ -156,7 +156,7 @@ class InfraredLightingPlaybackInstrumentedTest {
                     // Retain any concurrent user additions and remove only this test's UUID.
                     val current = store.load()
                     val remaining = current.filterNot { it.id == fixture.id }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     if (preferences.getString(SELECTION_KEY, null) == fixture.id) {

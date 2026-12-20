@@ -180,7 +180,7 @@ class InfraredRegistrationInstrumentedTest {
                         val remaining = current.filterNot {
                             it.name == fixtureName && (fixtureId == null || it.id == fixtureId)
                         }
-                        if (remaining.size != current.size) store.save(remaining)
+                        if (remaining.size != current.size) store.save(remaining, expected = current)
                     },
                     {
                         if (preferences.getString("host", null) == server.host) {

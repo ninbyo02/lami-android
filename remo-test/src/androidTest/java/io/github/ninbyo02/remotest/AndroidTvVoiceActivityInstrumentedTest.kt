@@ -445,7 +445,7 @@ class AndroidTvVoiceActivityInstrumentedTest {
         val fixture = Fixture(tv, other, baseline, connectionBaseline)
         var failure: Throwable? = null
         try {
-            store.save(baseline + tv + other)
+            store.save(baseline + tv + other, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, tv.id).commit())
             if (paired) fixture.connections.save(tv.id, fixture.connection)
             test(fixture)
@@ -455,7 +455,7 @@ class AndroidTvVoiceActivityInstrumentedTest {
             val cleanup = listOf<() -> Unit>(
                 { fixture.finish() },
                 { fixture.connections.remove(tv.id); fixture.connections.remove(other.id) },
-                { store.load().let { current -> if (current.any { it.id in ids }) store.save(current.filterNot { it.id in ids }) } },
+                { store.load().let { current -> if (current.any { it.id in ids }) store.save(current.filterNot { it.id in ids }, expected = current) } },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in ids) {
                         val edit = preferences.edit()
