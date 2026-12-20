@@ -129,7 +129,7 @@ class ToshibaAcRegistrationMaintenance : Instrumentation() {
                     preferences.all == preferencesBefore) {
                     "Preferences changed while preparing registration; nothing was saved."
                 }
-                if (!dryRun && updated != before) store.save(updated)
+                if (!dryRun && updated != before) store.save(updated, expected = before)
                 val actual = store.load()
                 require(actual == if (dryRun) before else updated) { "Saved data differs from the prepared registration." }
                 val unchangedKeys = preferencesBefore - InfraredRemoteStore.STORAGE_KEY

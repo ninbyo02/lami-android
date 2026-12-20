@@ -366,7 +366,10 @@ class RemoteVoiceAndLayoutInstrumentedTest {
             return onMain { sendButtons(activity).single { it.contentDescription.toString() == "${expectedTv.name}の${action.name}をスマホから送信" } }
         }
         fun currentTv() = store.load().single { it.id == television.id }
-        fun replaceTv(tv: IrRemoteDevice) { store.save(store.load().map { if (it.id == tv.id) tv else it }) }
+        fun replaceTv(tv: IrRemoteDevice) {
+            val current = store.load()
+            store.save(current.map { if (it.id == tv.id) tv else it }, expected = current)
+        }
         fun assertDataPreserved() {
             val current = store.load()
             assertEquals(expectedTv, current.single { it.id == television.id })
@@ -414,7 +417,7 @@ class RemoteVoiceAndLayoutInstrumentedTest {
         val ids = setOf(tv.id, light.id)
         var primary: Throwable? = null
         try {
-            store.save(baseline + tv + light)
+            store.save(baseline + tv + light, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, tv.id).commit())
             fixture.connections.save(tv.id, AtvConnection("127.0.0.1", "a".repeat(64)))
             test(fixture)
@@ -424,7 +427,7 @@ class RemoteVoiceAndLayoutInstrumentedTest {
             val cleanup = listOf<() -> Unit>(
                 { fixture.finish() },
                 { fixture.connections.remove(tv.id) },
-                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining.size != current.size) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining.size != current.size) store.save(remaining, expected = current) },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in ids) {
                         val editor = preferences.edit()

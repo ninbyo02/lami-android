@@ -304,7 +304,11 @@ class LightingRemoteLayoutInstrumentedTest {
             instrumentation.waitForIdleSync()
         }
         fun current() = store.load().single { it.id == original.id }
-        fun replace(device: IrRemoteDevice) { store.save(store.load().map { if (it.id == device.id) device else it }); expected = device }
+        fun replace(device: IrRemoteDevice) {
+            val current = store.load()
+            store.save(current.map { if (it.id == device.id) device else it }, expected = current)
+            expected = device
+        }
         fun assertPreserved() {
             assertEquals(expected, current())
             assertEquals(other, store.load().single { it.id == other.id })
@@ -336,14 +340,14 @@ class LightingRemoteLayoutInstrumentedTest {
         val ids = setOf(light.id, other.id)
         var primary: Throwable? = null
         try {
-            store.save(baseline + light + other)
+            store.save(baseline + light + other, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, light.id).commit())
             test(f)
         } catch (error: Throwable) { primary = error; throw error }
         finally {
             val cleanups = listOf<() -> Unit>(
                 { f.finish(); assertStopped(f) },
-                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) store.save(remaining, expected = current) },
                 { if (preferences.getString(SELECTION_KEY, null) in ids) {
                     val editor = preferences.edit()
                     if (hadSelection) editor.putString(SELECTION_KEY, selection) else editor.remove(SELECTION_KEY)

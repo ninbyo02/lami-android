@@ -666,9 +666,14 @@ open class InfraredRemotesActivity : Activity() {
             if (!preferences.contains(InfraredRemoteStore.STORAGE_KEY)) {
                 val legacy = RemoSignalStore(getSharedPreferences("remo_test", MODE_PRIVATE)).load()
                 if (legacy.isNotEmpty()) {
-                    devices = importLegacySignals(devices, legacy)
-                    store.save(devices)
-                    report("以前の保存信号を「未分類」に取り込みました。機器の名前・種類を変更できます。")
+                    val imported = importLegacySignals(emptyList(), legacy)
+                    try {
+                        store.save(imported, expected = null)
+                        devices = imported
+                        report("以前の保存信号を「未分類」に取り込みました。機器の名前・種類を変更できます。")
+                    } catch (conflict: InfraredRemoteStore.ConflictException) {
+                        devices = conflict.currentDevices
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -3007,22 +3012,22 @@ open class InfraredRemotesActivity : Activity() {
 
     private fun persist(updated: List<IrRemoteDevice>): Boolean = try {
         check(storageAvailable) { "保存データの読み込みエラーを解消してください。" }
-        val latest = store.load()
-        if (latest != devices) {
+        val removedAc = devices.filter { prior -> prior.remoteModelId == RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id &&
+            updated.none { it.id == prior.id && it.category == "エアコン" && it.remoteModelId == prior.remoteModelId }
+        }
+        try {
+            store.save(updated, expected = devices)
+        } catch (conflict: InfraredRemoteStore.ConflictException) {
             captured = null
             if (isLearningScreen) {
                 signalInfo.text = "登録内容が変更されました。必要な信号を再取得してください。"
                 registrationDiagnosis.text = "最新の登録内容を表示しました。前の取得データは登録対象から外しています。"
             }
-            devices = latest
+            devices = conflict.currentDevices
             selectedId = preferences.getString("selected_device_id", selectedId)
             renderDevices()
-            throw java.io.IOException("別の画面で登録内容が変更されました。最新の内容を表示したので、もう一度操作してください。")
+            throw IOException("別の画面で登録内容が変更されました。最新の内容を表示したので、もう一度操作してください。", conflict)
         }
-        val removedAc = devices.filter { prior -> prior.remoteModelId == RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id &&
-            updated.none { it.id == prior.id && it.category == "エアコン" && it.remoteModelId == prior.remoteModelId }
-        }
-        store.save(updated)
         devices = updated
         var cleanupFailed = false
         removedAc.forEach { prior ->

@@ -268,8 +268,15 @@ class RemoteControlApiInstrumentedTest {
             isRequestValid = requestValid::get,
         ), arbiter)
         fun current(deviceId: String) = store.load().single { it.id == deviceId }
-        fun add(device: IrRemoteDevice) { ids += device.id; store.save(store.load() + device) }
-        fun replace(device: IrRemoteDevice) { store.save(store.load().map { if (it.id == device.id) device else it }) }
+        fun add(device: IrRemoteDevice) {
+            ids += device.id
+            val current = store.load()
+            store.save(current + device, expected = current)
+        }
+        fun replace(device: IrRemoteDevice) {
+            val current = store.load()
+            store.save(current.map { if (it.id == device.id) device else it }, expected = current)
+        }
         fun submit(work: () -> RemoteControlResult): Future<RemoteControlResult> =
             executor.submit<RemoteControlResult> { work() }.also { futures += it }
         fun acquire(arbiter: RemoteControlCoordinator, owner: Any) {
@@ -313,7 +320,7 @@ class RemoteControlApiInstrumentedTest {
         val f = Fixture(instrumentation.targetContext)
         var failure: Throwable? = null
         try {
-            f.store.save(f.baseline + f.generic + f.ac)
+            f.store.save(f.baseline + f.generic + f.ac, expected = f.baseline)
             check(f.preferences.edit().putString(SELECTION_KEY, f.generic.id).commit())
             test(f)
         } catch (error: Throwable) { failure = error; throw error }
@@ -323,7 +330,7 @@ class RemoteControlApiInstrumentedTest {
                     f.activity?.let { onMain { it.finish() } }; instrumentation.waitForIdleSync()
                     f.executor.shutdownNow(); check(f.executor.awaitTermination(5, TimeUnit.SECONDS))
                     waitUntil("API模擬送信が終了しません。") { f.sender.active.get() == 0 } },
-                { val current = f.store.load(); val remaining = current.filterNot { it.id in f.ids }; if (remaining != current) f.store.save(remaining) },
+                { val current = f.store.load(); val remaining = current.filterNot { it.id in f.ids }; if (remaining != current) f.store.save(remaining, expected = current) },
                 { if (f.preferences.getString(SELECTION_KEY, null) in f.ids) {
                     val editor = f.preferences.edit(); if (f.hadSelection) editor.putString(SELECTION_KEY, f.selection) else editor.remove(SELECTION_KEY)
                     check(editor.commit())

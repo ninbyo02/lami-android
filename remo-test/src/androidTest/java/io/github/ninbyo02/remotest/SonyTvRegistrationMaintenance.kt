@@ -109,10 +109,8 @@ class SonyTvRegistrationMaintenance : Instrumentation() {
                 // whole-document and fresh-load checks used for a regular store write. Only these
                 // requested keys are changed; connection credentials are never read or written.
                 if (!dryRun && (updated != before || hintToSave != null)) {
-                    val editor = preferences.edit()
-                    if (updated != before) editor.putString(InfraredRemoteStore.STORAGE_KEY, encodedAfter)
-                    if (hintToSave != null) editor.putString(hintKey, hintToSave)
-                    check(editor.commit()) { "The prepared TV registration could not be saved." }
+                    val newStrings = if (hintToSave == null) emptyMap() else mapOf(hintKey to hintToSave)
+                    store.save(updated, expected = before, newPreferenceStrings = newStrings)
                 }
                 val actual = store.load()
                 require(actual == if (dryRun) before else updated) {

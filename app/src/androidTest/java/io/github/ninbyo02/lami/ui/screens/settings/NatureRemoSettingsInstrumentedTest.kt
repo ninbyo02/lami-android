@@ -57,7 +57,7 @@ class NatureRemoSettingsInstrumentedTest {
             val preferences = context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
             val remotes = InfraredRemoteStore(preferences)
             val devices = registeredDevices()
-            remotes.save(devices)
+            remotes.save(devices, expected = remotes.load())
             val bindings = NatureCloudAcStopStore(context)
             bindings.save("bound-ac", "46aa444d-610e-44b5-8d0d-e1fbdc1bdc51", "nature-test-credential-only")
             val bindingPreferences = context.getSharedPreferences(NatureCloudAcStopStore.PREFERENCES_NAME, Context.MODE_PRIVATE)

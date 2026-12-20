@@ -248,7 +248,10 @@ class AcSettingLearningInstrumentedTest {
         f.server.enqueue(Response(temperatureSignal(53).toJson(), gate, allowDisconnect = true))
         onMain { control(activity, "ac-learning-receive").performClick() }
         f.server.nextGet()
-        onMain { f.irStore.save(f.irStore.load().filterNot { it.id == f.ac.id }) }
+        onMain {
+            val current = f.irStore.load()
+            f.irStore.save(current.filterNot { it.id == f.ac.id }, expected = current)
+        }
         f.deleted = true
         gate.countDown()
         f.server.awaitIdle()
@@ -536,14 +539,14 @@ class AcSettingLearningInstrumentedTest {
         val f = Fixture(context, server, baseline, ac, second)
         var originalFailure: Throwable? = null
         try {
-            irStore.save(baseline + ac + second)
+            irStore.save(baseline + ac + second, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, ac.id).commit())
             test(f)
         } catch (error: Throwable) { originalFailure = error; throw error }
         finally {
             val cleanups = listOf<() -> Unit>(
                 { server.release(); f.finishAll(); server.awaitIdle(); settle() },
-                { val current = irStore.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) irStore.save(remaining) },
+                { val current = irStore.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) irStore.save(remaining, expected = current) },
                 {
                     val currentSessions = readSessions(context).filterNot { it.deviceId in ids }
                     ids.forEach { f.sessions.removeDeviceSessions(it) }

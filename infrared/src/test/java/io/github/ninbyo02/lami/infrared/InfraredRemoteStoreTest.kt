@@ -5,6 +5,10 @@ import io.github.ninbyo02.remotest.RemoSignal
 import io.github.ninbyo02.remotest.SavedRemoSignal
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -234,7 +238,7 @@ class InfraredRemoteStoreTest {
         val prefs = FakePreferences("broken JSON")
         val store = InfraredRemoteStore(prefs.preferences)
         assertThrows(IOException::class.java) { store.load() }
-        assertThrows(IOException::class.java) { store.save(emptyList()) }
+        assertThrows(IOException::class.java) { store.save(emptyList(), expected = emptyList()) }
         assertEquals("broken JSON", prefs.stored)
         assertEquals(0, prefs.commits)
     }
@@ -244,44 +248,169 @@ class InfraredRemoteStoreTest {
         val prefs = FakePreferences(null)
         val store = InfraredRemoteStore(prefs.preferences)
         assertEquals(emptyList<IrRemoteDevice>(), store.load())
-        store.save(listOf(device))
+        store.save(listOf(device), expected = emptyList())
         assertEquals(listOf(device), store.load())
         prefs.commitSucceeds = false
-        assertThrows(IOException::class.java) { store.save(emptyList()) }
+        assertThrows(IOException::class.java) { store.save(emptyList(), expected = listOf(device)) }
         assertEquals(listOf(device), store.load())
+    }
+
+    @Test
+    fun concurrentEditsFromDifferentStoreInstancesRejectTheStaleEditAndAllowRetry() {
+        val other = IrRemoteDevice("device-2", "別の機器", "その他")
+        val initial = listOf(device, other)
+        val prefs = FakePreferences(InfraredRemoteJson.encode(initial))
+        val firstStore = InfraredRemoteStore(prefs.preferences)
+        val secondStore = InfraredRemoteStore(prefs.preferences)
+        val firstSnapshot = firstStore.load()
+        val secondSnapshot = secondStore.load()
+        val firstEdit = device.copy(name = "編集した機器")
+        val secondEdit = other.copy(name = "編集した別の機器")
+        val firstAtCommit = CountDownLatch(1)
+        val releaseCommit = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        prefs.beforeCommit = {
+            if (firstAtCommit.count != 0L) {
+                firstAtCommit.countDown()
+                check(releaseCommit.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val first = workers.submit { firstStore.save(listOf(firstEdit, other), expected = firstSnapshot) }
+            assertTrue(firstAtCommit.await(5, TimeUnit.SECONDS))
+            val second = workers.submit<Throwable?> {
+                secondStarted.countDown()
+                runCatching { secondStore.save(listOf(device, secondEdit), expected = secondSnapshot) }.exceptionOrNull()
+            }
+            assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { second.get(250, TimeUnit.MILLISECONDS) }
+            releaseCommit.countDown()
+            first.get(5, TimeUnit.SECONDS)
+            val conflict = second.get(5, TimeUnit.SECONDS) as? InfraredRemoteStore.ConflictException
+            assertEquals(listOf(firstEdit, other), conflict?.currentDevices)
+            assertEquals(listOf(firstEdit, other), secondStore.load())
+            assertEquals(1, prefs.commits)
+
+            val latest = secondStore.load()
+            secondStore.save(latest.map { if (it.id == secondEdit.id) secondEdit else it }, expected = latest)
+            assertEquals(listOf(firstEdit, secondEdit), firstStore.load())
+        } finally {
+            releaseCommit.countDown()
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
+    fun legacyImportRequiresAnAbsentKeyEvenIfTheCurrentListIsEmpty() {
+        val prefs = FakePreferences(null)
+        val store = InfraredRemoteStore(prefs.preferences)
+        store.save(emptyList(), expected = emptyList())
+        val before = prefs.stored
+        assertThrows(InfraredRemoteStore.ConflictException::class.java) {
+            store.save(listOf(device), expected = null)
+        }
+        assertEquals(before, prefs.stored)
+        assertEquals(emptyList<IrRemoteDevice>(), store.load())
+        assertEquals(1, prefs.commits)
+
+        val missing = FakePreferences(null)
+        val newStore = InfraredRemoteStore(missing.preferences)
+        newStore.save(listOf(device), expected = null)
+        assertEquals(listOf(device), newStore.load())
+    }
+
+    @Test
+    fun companionPreferenceIsAddedAtomicallyWithoutRewritingAnUnchangedDocument() {
+        val initialRaw = document().toString(2)
+        val prefs = FakePreferences(initialRaw)
+        val store = InfraredRemoteStore(prefs.preferences)
+        val hintKey = "tv_text_host_hint_${device.id}"
+        val expected = store.load()
+        store.save(expected, expected = expected, newPreferenceStrings = mapOf(hintKey to "http://tv.local"))
+        assertEquals(initialRaw, prefs.stored)
+        assertEquals("http://tv.local", prefs.preferences.getString(hintKey, null))
+        assertEquals(1, prefs.commits)
+
+        assertThrows(InfraredRemoteStore.ConflictException::class.java) {
+            store.save(listOf(device.copy(name = "変更")), expected = expected,
+                newPreferenceStrings = mapOf(hintKey to "http://other.local"))
+        }
+        assertEquals(initialRaw, prefs.stored)
+        assertEquals("http://tv.local", prefs.preferences.getString(hintKey, null))
+        assertEquals(1, prefs.commits)
+    }
+
+    @Test
+    fun commitFailureAfterUpdatingMemoryRestoresTheExactDocumentAndNewCompanionKeys() {
+        val original = document().toString(2)
+        val prefs = FakePreferences(original)
+        val store = InfraredRemoteStore(prefs.preferences)
+        val expected = store.load()
+        val updated = listOf(device.copy(name = "変更"))
+        val hintKey = "tv_text_host_hint_${device.id}"
+        val newStrings = mapOf(hintKey to "http://tv.local")
+        prefs.failNextCommitAfterMemoryWrite = true
+        assertThrows(IOException::class.java) { store.save(updated, expected = expected, newPreferenceStrings = newStrings) }
+        assertEquals(original, prefs.stored)
+        assertNull(prefs.preferences.getString(hintKey, null))
+        assertEquals(expected, store.load())
+
+        store.save(updated, expected = expected, newPreferenceStrings = newStrings)
+        assertEquals(updated, store.load())
+        assertEquals("http://tv.local", prefs.preferences.getString(hintKey, null))
     }
 
     private fun document() = JSONObject(InfraredRemoteJson.encode(listOf(device)))
 
-    private class FakePreferences(var stored: String?) {
+    private class FakePreferences(initial: String?) {
+        private val values = mutableMapOf<String, String>().apply {
+            if (initial != null) put(InfraredRemoteStore.STORAGE_KEY, initial)
+        }
+        val stored: String? get() = synchronized(values) { values[InfraredRemoteStore.STORAGE_KEY] }
         var commits = 0
         var commitSucceeds = true
+        var failNextCommitAfterMemoryWrite = false
+        var beforeCommit: (() -> Unit)? = null
         val preferences: SharedPreferences = Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java),
         ) { _, method, arguments ->
             when (method.name) {
-                "getString" -> stored ?: arguments!![1]
+                "getString" -> synchronized(values) { values[arguments!![0] as String] ?: arguments[1] }
+                "contains" -> synchronized(values) { values.containsKey(arguments!![0] as String) }
                 "edit" -> editor()
                 else -> error("Unexpected preferences call: ${method.name}")
             }
         } as SharedPreferences
 
         private fun editor(): SharedPreferences.Editor {
-            var pending: String? = null
+            val pending = mutableMapOf<String, String?>()
             lateinit var editor: SharedPreferences.Editor
             editor = Proxy.newProxyInstance(
                 SharedPreferences.Editor::class.java.classLoader, arrayOf(SharedPreferences.Editor::class.java),
             ) { _, method, arguments ->
                 when (method.name) {
                     "putString" -> {
-                        assertEquals(InfraredRemoteStore.STORAGE_KEY, arguments!![0])
-                        pending = arguments[1] as String
+                        pending[arguments!![0] as String] = arguments[1] as String?
+                        editor
+                    }
+                    "remove" -> {
+                        pending[arguments!![0] as String] = null
                         editor
                     }
                     "commit" -> {
-                        commits++
-                        if (commitSucceeds) stored = pending
-                        commitSucceeds
+                        beforeCommit?.invoke()
+                        synchronized(values) {
+                            commits++
+                            val failedAfterWrite = failNextCommitAfterMemoryWrite
+                            failNextCommitAfterMemoryWrite = false
+                            if (commitSucceeds || failedAfterWrite) {
+                                pending.forEach { (key, value) ->
+                                    if (value == null) values.remove(key) else values[key] = value
+                                }
+                            }
+                            commitSucceeds && !failedAfterWrite
+                        }
                     }
                     else -> error("Unexpected preferences editor call: ${method.name}")
                 }

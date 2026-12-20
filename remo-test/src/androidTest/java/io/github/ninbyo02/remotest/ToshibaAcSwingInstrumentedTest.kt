@@ -261,7 +261,11 @@ class ToshibaAcSwingInstrumentedTest {
         }
         fun finish() { active?.let { onMain { it.finish() } }; active = null; instrumentation.waitForIdleSync() }
         fun current() = store.load().single { it.id == expected.id }
-        fun replace(device: IrRemoteDevice) { store.save(store.load().map { if (it.id == device.id) device else it }); expected = device }
+        fun replace(device: IrRemoteDevice) {
+            val current = store.load()
+            store.save(current.map { if (it.id == device.id) device else it }, expected = current)
+            expected = device
+        }
         fun assertPreserved() {
             assertEquals(expected, current())
             assertEquals(light, store.load().single { it.id == light.id })
@@ -292,7 +296,7 @@ class ToshibaAcSwingInstrumentedTest {
         val ids = setOf(ac.id, light.id)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + ac + light)
+            store.save(baseline + ac + light, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, ac.id).commit())
             test(f)
             stateBaseline.forEach { (key, value) -> assertEquals(value, statePreferences.all[key]) }
@@ -300,7 +304,7 @@ class ToshibaAcSwingInstrumentedTest {
         finally {
             val cleanups = listOf<() -> Unit>(
                 { f.sender.gate.get()?.countDown(); f.finish(); waitUntil("模擬送信が止まりません。") { f.sender.running.get() == 0 } },
-                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (current != remaining) store.save(remaining, expected = current) },
                 { if (preferences.getString(SELECTION_KEY, null) in ids) {
                     val editor = preferences.edit(); if (hadSelection) editor.putString(SELECTION_KEY, selection) else editor.remove(SELECTION_KEY)
                     check(editor.commit())

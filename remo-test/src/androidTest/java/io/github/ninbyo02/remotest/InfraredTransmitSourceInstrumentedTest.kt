@@ -162,7 +162,8 @@ class InfraredTransmitSourceInstrumentedTest {
         fun setUp() {
             sourceStore.load() // Do not replace corrupted settings with a fixture default.
             selectEndpoint(server.host)
-            store.save(store.load() + own)
+            val current = store.load()
+            store.save(current + own, expected = current)
         }
 
         fun selectEndpoint(host: String) {
@@ -220,7 +221,7 @@ class InfraredTransmitSourceInstrumentedTest {
             finish()
             val current = store.load()
             val remaining = current.filterNot { it.id in ids }
-            if (remaining != current) store.save(remaining)
+            if (remaining != current) store.save(remaining, expected = current)
             // Restore the original representation only if all non-fixture data stayed unchanged.
             if (remaining == baseline && preferences.getString(InfraredRemoteStore.STORAGE_KEY, null) == InfraredRemoteJson.encode(baseline)) {
                 val editor = preferences.edit()

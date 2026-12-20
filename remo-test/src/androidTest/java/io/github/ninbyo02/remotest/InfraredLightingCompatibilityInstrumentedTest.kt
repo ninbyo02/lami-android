@@ -82,7 +82,7 @@ class InfraredLightingCompatibilityInstrumentedTest {
         fixture.expectedTelevision = latest.single { it.id == fixture.television.id }.let { television ->
             television.copy(actions = television.actions + concurrentTvAction)
         }
-        fixture.store.save(latest.map { if (it.id == fixture.television.id) fixture.expectedTelevision else it })
+        fixture.store.save(latest.map { if (it.id == fixture.television.id) fixture.expectedTelevision else it }, expected = latest)
         commitRegistration(learning)
         waitUntil("日常7操作の不足分が登録されませんでした。") {
             fixture.currentLighting().actions.size == 8 // One learned action plus seven compatible operations.
@@ -239,7 +239,7 @@ class InfraredLightingCompatibilityInstrumentedTest {
         val fixture = Fixture(store, baseline, lighting, television, learned, fullOn, capabilities)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + fixtures)
+            store.save(baseline + fixtures, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, television.id).commit())
             test(fixture)
         } catch (error: Throwable) {
@@ -251,7 +251,7 @@ class InfraredLightingCompatibilityInstrumentedTest {
                 {
                     val current = store.load()
                     val remaining = current.filterNot { it.id in fixtureIds }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in fixtureIds) {
