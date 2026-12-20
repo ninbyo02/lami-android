@@ -490,12 +490,10 @@ class AcSettingLearningActivity : Activity() {
             }
             phonePlaybackSignal(plan.action, swingCapabilities())
             val updated = before.map { if (it.id == deviceId) plan.device else it }
-            InfraredRemoteJson.encode(updated)
-            require(devices.load() == before && samples.load(deviceId, AcLearningMode.SWING) == preparedSession && validTarget()) {
+            require(samples.load(deviceId, AcLearningMode.SWING) == preparedSession && validTarget()) {
                 "保存前に登録内容が変わったため、登録しませんでした。"
             }
-            if (updated != before) devices.save(updated)
-            check(devices.load() == updated) { "登録結果を読み直せませんでした。保存内容を確認してください。" }
+            devices.save(updated, expected = before)
             renderSwingRegistration()
             updateControls()
             showStatus("操作画面のスイングに「${plan.action.name}」を登録しました。登録しただけで、送信はしていません。")

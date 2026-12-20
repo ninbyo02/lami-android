@@ -51,7 +51,7 @@ class SparkLightingApprovalSettingsInstrumentedTest {
             val airConditioner = IrRemoteDevice("air", "寝室のエアコン", "エアコン",
                 remoteModelId = RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
             val remotes = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
-            remotes.save(listOf(light, hall, airConditioner))
+            remotes.save(listOf(light, hall, airConditioner), expected = remotes.load())
             InfraredTransmitSettingsStore(context).save(InfraredTransmitSettings(InfraredTransmitSource.NATURE_REMO, "192.0.2.1"))
             val catalog = createAndroidRemoteControlApi(context) { false }.catalog()
             assertTrue(catalog.ok)
@@ -93,7 +93,8 @@ class SparkLightingApprovalSettingsInstrumentedTest {
             assertNull(permissions.mode("hall", catalog.devices.single { it.id == "hall" }.revision))
 
             compose.onNodeWithTag("remote-chat-permission-light").performClick()
-            remotes.save(listOf(light.copy(name = "新しい書斎ライト"), hall, airConditioner))
+            remotes.save(listOf(light.copy(name = "新しい書斎ライト"), hall, airConditioner),
+                expected = listOf(light, hall, airConditioner))
             compose.onNodeWithText("そのまま操作").performClick()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("機器の登録内容か送信先が変わりました。設定し直してください。").fetchSemanticsNodes().isNotEmpty()

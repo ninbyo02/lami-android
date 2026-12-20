@@ -284,7 +284,7 @@ class InfraredReceiveWaitInstrumentedTest {
             onMain { initial.finish() }
             instrumentation.waitForIdleSync()
             val baseline = store.load()
-            store.save(baseline + fixture)
+            store.save(baseline + fixture, expected = baseline)
             check(preferences.edit().putString("selected_device_id", fixture.id).commit())
             val opened = openActivity().also { activity = it }
             instrumentation.waitForIdleSync()
@@ -313,7 +313,7 @@ class InfraredReceiveWaitInstrumentedTest {
                 {
                     // Reload now, removing only this UUID and preserving any new non-test device.
                     val current = store.load()
-                    if (current.any { it.id == fixture.id }) store.save(current.filterNot { it.id == fixture.id })
+                    if (current.any { it.id == fixture.id }) store.save(current.filterNot { it.id == fixture.id }, expected = current)
                 },
                 {
                     val editor = preferences.edit()

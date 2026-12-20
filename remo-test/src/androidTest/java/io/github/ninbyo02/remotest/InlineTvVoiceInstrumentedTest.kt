@@ -316,7 +316,8 @@ class InlineTvVoiceInstrumentedTest {
         private val connectionBaseline = context.getSharedPreferences(AtvConnectionStore.PREFERENCES_NAME, Context.MODE_PRIVATE).all.toMap()
         fun setModel(modeled: Boolean) {
             expectedTv = television.copy(remoteModelId = if (modeled) RemoteModel.SONY_RMF_TX400J.id else null)
-            store.save(store.load().map { if (it.id == television.id) expectedTv else it })
+            val current = store.load()
+            store.save(current.map { if (it.id == television.id) expectedTv else it }, expected = current)
         }
         private fun callback(created: (InfraredRemotesActivity) -> Unit = {}) = ActivityLifecycleCallback { next, stage ->
             if (next is InfraredRemotesActivity && stage == Stage.CREATED) {
@@ -373,14 +374,15 @@ class InlineTvVoiceInstrumentedTest {
             IrRemoteAction(UUID.randomUUID().toString(), "電源", sonyTvSignal(SonyTvOperation.POWER))))
         val f = Fixture(tv, other, baseline)
         try {
-            store.save(baseline + tv + other)
+            store.save(baseline + tv + other, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, tv.id).commit())
             if (paired) f.connections.save(tv.id, AtvConnection("127.0.0.1", "a".repeat(64)))
             block(f)
         } finally {
             f.finish()
             f.connections.remove(tv.id)
-            store.save(store.load().filterNot { it.id in setOf(tv.id, other.id) })
+            val current = store.load()
+            store.save(current.filterNot { it.id in setOf(tv.id, other.id) }, expected = current)
             val editor = preferences.edit()
             if (hadSelection) editor.putString(SELECTION_KEY, originalSelection) else editor.remove(SELECTION_KEY)
             check(editor.commit())

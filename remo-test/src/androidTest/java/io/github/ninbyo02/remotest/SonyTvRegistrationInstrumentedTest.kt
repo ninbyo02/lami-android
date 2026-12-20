@@ -79,7 +79,7 @@ class SonyTvRegistrationInstrumentedTest {
             lighting.copy(actions = lighting.actions + IrRemoteAction(UUID.randomUUID().toString(),
                 "別画面で登録した照明 ${UUID.randomUUID()}", lighting.actions.first().signal))
         }
-        fixture.store.save(latest.map { if (it.id == fixture.lighting.id) fixture.expectedLighting else it })
+        fixture.store.save(latest.map { if (it.id == fixture.lighting.id) fixture.expectedLighting else it }, expected = latest)
         commitRegistration(learning)
         waitUntil("56種類の赤外線ボタンが登録されませんでした。") {
             fixture.currentTv().actions.size == 56
@@ -224,7 +224,7 @@ class SonyTvRegistrationInstrumentedTest {
         val fixture = Fixture(store, baseline, television, lighting, power, capabilities)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + fixtures)
+            store.save(baseline + fixtures, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, television.id).commit())
             test(fixture)
         } catch (error: Throwable) {
@@ -238,7 +238,7 @@ class SonyTvRegistrationInstrumentedTest {
                     // Remove only this test's UUIDs from the latest document, preserving user edits.
                     val current = store.load()
                     val remaining = current.filterNot { it.id in fixtureIds }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     if (preferences.getString(SELECTION_KEY, null) in fixtureIds) {

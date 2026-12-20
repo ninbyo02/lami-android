@@ -33,24 +33,74 @@ data class IrRemoteDevice(
 )
 
 class InfraredRemoteStore(private val preferences: SharedPreferences) {
+    class ConflictException(val currentDevices: List<IrRemoteDevice>) :
+        IOException("別の画面で登録内容が変更されました。最新の内容を確認してから、もう一度操作してください。")
+
+    // Android shares the SharedPreferences instance for each file within a process. Use that
+    // monitor for the whole operation, including maintenance tools using the same preferences.
     @Throws(IOException::class)
-    fun load(): List<IrRemoteDevice> {
-        val stored = try {
-            preferences.getString(STORAGE_KEY, null)
-        } catch (exception: ClassCastException) {
-            throw IOException("保存したリモコンを読み取れません。元のデータは保持されています。", exception)
-        } ?: return emptyList()
-        return InfraredRemoteJson.decode(stored)
+    fun load(): List<IrRemoteDevice> = synchronized(preferences) {
+        readRaw()?.let(InfraredRemoteJson::decode).orEmpty()
     }
 
+    /**
+     * Compare the caller's snapshot and commit under the same lock. A null [expected] is
+     * reserved for initial legacy import and requires the storage key to be absent.
+     * [newPreferenceStrings] adds absent companion keys in the same commit (e.g. a TV host hint).
+     */
     @Throws(IOException::class)
-    fun save(devices: List<IrRemoteDevice>) {
-        val encoded = InfraredRemoteJson.encode(devices)
-        // A failed load must never turn into an apparently successful empty-list save.
-        load()
-        if (!preferences.edit().putString(STORAGE_KEY, encoded).commit()) {
-            throw IOException("リモコンを保存できませんでした。端末の空き容量などを確認してください。")
+    fun save(
+        devices: List<IrRemoteDevice>,
+        expected: List<IrRemoteDevice>?,
+        newPreferenceStrings: Map<String, String> = emptyMap(),
+    ) = synchronized(preferences) {
+        require(STORAGE_KEY !in newPreferenceStrings)
+        val rawBefore = readRaw()
+        val current = rawBefore?.let(InfraredRemoteJson::decode).orEmpty()
+        val matches = if (expected == null) rawBefore == null else current == expected
+        if (!matches || newPreferenceStrings.keys.any(preferences::contains)) {
+            throw ConflictException(current)
         }
+
+        val encoded = InfraredRemoteJson.encode(devices)
+        val changes = newPreferenceStrings.toMutableMap()
+        if (rawBefore == null || current != devices) changes[STORAGE_KEY] = encoded
+        if (changes.isEmpty()) return@synchronized
+
+        try {
+            commit(changes)
+        } catch (error: Exception) {
+            val failure = IOException("リモコンを保存できませんでした。端末の空き容量などを確認してください。", error)
+            // A failed SharedPreferences commit can still change its in-memory values.
+            // Restore only keys that still hold our attempted values, with the original raw JSON.
+            try {
+                val restore = mutableMapOf<String, String?>()
+                changes.forEach { (key, value) ->
+                    if (preferences.getString(key, null) == value) {
+                        restore[key] = if (key == STORAGE_KEY) rawBefore else null
+                    }
+                }
+                if (restore.isNotEmpty()) commit(restore)
+            } catch (restoreError: Exception) {
+                failure.addSuppressed(restoreError)
+                throw IOException("リモコンの保存と元のデータの復元に失敗しました。保存領域を確認してください。", failure)
+            }
+            throw failure
+        }
+    }
+
+    private fun readRaw(): String? = try {
+        preferences.getString(STORAGE_KEY, null)
+    } catch (exception: ClassCastException) {
+        throw IOException("保存したリモコンを読み取れません。元のデータは保持されています。", exception)
+    }
+
+    private fun commit(changes: Map<String, String?>) {
+        val editor = preferences.edit()
+        changes.forEach { (key, value) ->
+            if (value == null) editor.remove(key) else editor.putString(key, value)
+        }
+        if (!editor.commit()) throw IOException("SharedPreferences commit failed")
     }
 
     companion object {

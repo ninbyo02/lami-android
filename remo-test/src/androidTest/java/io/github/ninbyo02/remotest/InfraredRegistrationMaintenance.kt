@@ -125,7 +125,7 @@ class InfraredRegistrationMaintenance : Instrumentation() {
                     "Preferences changed while preparing registration; nothing was saved."
                 }
                 // A complete operation set may still need its explicitly requested layout model.
-                if (!dryRun && updated != before) store.save(updated)
+                if (!dryRun && updated != before) store.save(updated, expected = before)
                 val actual = store.load()
                 require(actual == if (dryRun) before else updated) {
                     "Saved data did not match the prepared registration."

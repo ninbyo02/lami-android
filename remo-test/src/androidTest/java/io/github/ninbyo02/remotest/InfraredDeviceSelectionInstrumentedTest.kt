@@ -54,7 +54,7 @@ class InfraredDeviceSelectionInstrumentedTest {
 
         try {
             // Preserve every existing device; the test adds only its own independently named UUIDs.
-            store.save(baseline + fixtures)
+            store.save(baseline + fixtures, expected = baseline)
             var opened = openActivity().also { activity = it }
             instrumentation.waitForIdleSync()
             assertOperationScreen(opened)
@@ -118,7 +118,7 @@ class InfraredDeviceSelectionInstrumentedTest {
                     // Read current state so a different device added during the test is never lost.
                     val current = store.load()
                     val remaining = current.filterNot { it.id in fixtureIds }
-                    if (remaining.size != current.size) store.save(remaining)
+                    if (remaining.size != current.size) store.save(remaining, expected = current)
                 },
                 {
                     // Restore only a selection still owned by this test, leaving any user selection alone.

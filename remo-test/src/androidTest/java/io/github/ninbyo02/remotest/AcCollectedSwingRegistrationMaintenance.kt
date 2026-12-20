@@ -82,7 +82,7 @@ class AcCollectedSwingRegistrationMaintenance : Instrumentation() {
                     require(collectionPreferences.getString(AcSettingLearningStore.STORAGE_KEY, null) == collectionRawBefore && collectionPreferences.all == collectionPreferencesBefore) {
                         "Source collections changed while preparing registration; nothing was saved."
                     }
-                    if (!dryRun && updated != before) store.save(updated)
+                    if (!dryRun && updated != before) store.save(updated, expected = before)
                     val actual = store.load()
                     require(actual == if (dryRun) before else updated) { "Saved IR data differs from the reviewed plan." }
                     require(irPreferences.all - InfraredRemoteStore.STORAGE_KEY == irPreferencesBefore - InfraredRemoteStore.STORAGE_KEY) { "Other preferences or device selection changed unexpectedly." }

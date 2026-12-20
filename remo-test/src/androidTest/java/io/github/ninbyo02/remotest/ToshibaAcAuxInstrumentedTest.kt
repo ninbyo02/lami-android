@@ -316,7 +316,7 @@ class ToshibaAcAuxInstrumentedTest {
         val f = Fixture(context, baseline, device, second, light)
         var primaryFailure: Throwable? = null
         try {
-            store.save(baseline + device + second + light)
+            store.save(baseline + device + second + light, expected = baseline)
             check(preferences.edit().putString(SELECTION_KEY, device.id).commit())
             val running = ToshibaAcState(power = true, mode = ToshibaAcMode.HEAT, temperatureC = 27.5, fan = ToshibaAcFan.QUIET)
             f.states.save(device.id, ToshibaAcSavedState(running))
@@ -328,7 +328,7 @@ class ToshibaAcAuxInstrumentedTest {
         finally {
             val cleanup = listOf<() -> Unit>(
                 { f.sender.gate.get()?.countDown(); f.finish(); waitUntil("補助操作の模擬送信が終了しません。") { f.sender.active.get() == 0 } },
-                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining != current) store.save(remaining) },
+                { val current = store.load(); val remaining = current.filterNot { it.id in ids }; if (remaining != current) store.save(remaining, expected = current) },
                 { if (preferences.getString(SELECTION_KEY, null) in ids) {
                     val editor = preferences.edit(); if (hadSelection) editor.putString(SELECTION_KEY, selection) else editor.remove(SELECTION_KEY)
                     check(editor.commit())

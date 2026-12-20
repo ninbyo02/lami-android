@@ -204,7 +204,7 @@ Remoから応答があっても、周波数が学習範囲の30〜80 kHz外の�
 - `io.github.ninbyo02.remotest`: Local API、信号、旧保存、診断、Sony の短押し変換。
 - `io.github.ninbyo02.lami.infrared`: 機器別保存、Android 直接送信、操作画面と登録・学習画面。
 - `InfraredRemotesActivity.operationIntent(Context)` は操作画面、`learningIntent(Context)` は登録・学習画面を開きます。追加指定のない起動は操作画面です。同じActivity内で用途に応じた別のビューを構成します。
-- `InfraredRemoteStore`: SharedPreferences `lami_infrared` の `infrared_devices`。全件検証し、破損した保存の上書きを防ぎます。Activityは保存直前に読込内容と最新内容を比較し、古い画面からの上書きを拒否して最新内容を表示します。これは楽観的な競合検出です。
+- `InfraredRemoteStore`: SharedPreferences `lami_infrared` の `infrared_devices`。全件検証し、破損した保存の上書きを防ぎます。同じプロセス内で共有されるPreferencesのロック中に読込内容の照合とコミットを行い、古い画面からの上書きを拒否して最新内容を表示します。旧形式の初回取り込みも保存キーが未作成の場合に限って同じ操作で確定します。
 - `InfraredTransmitSettingsStore` / `InfraredTransmitRouter`: 全機器共通の送信元とRemo接続先を保持し、スマホとRemoの検証・送信を選びます。送信直前にsnapshotを再確認し、自動再送・経路fallbackをしません。
 - `PhoneInfraredSender`: スマホ選択時の同期送信のためワーカースレッドで呼びます。通常送信と連続操作はActivityの共通送信ロックを使って直列化します。
 - `InfraredHoldController`: 明示的な長押し中だけ初回・反復信号を直列に送信します。照明は完了後100 ms休止、Sonyの既知8操作は135 msの初回後に45 msの反復・追加休止なしです。停止時は未送信の予約を破棄し、処理中の1回が終了してからUIを解放します。

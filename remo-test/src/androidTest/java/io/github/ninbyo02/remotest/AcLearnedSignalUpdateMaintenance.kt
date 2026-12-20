@@ -163,22 +163,10 @@ class AcLearnedSignalUpdateMaintenance : Instrumentation() {
                     if (!dryRun && changedCount != 0) {
                         result.putInt("save_attempts", 1)
                         try {
-                            store.save(updated)
+                            store.save(updated, expected = before)
                             result.putBoolean("saved", true)
                         } catch (error: Throwable) {
-                            // A failed commit can still alter SharedPreferences' in-memory map.
-                            // Restore only our one key, and only while it still equals our plan.
-                            if (ir.getString(InfraredRemoteStore.STORAGE_KEY, null) == plannedRaw) {
-                                result.putBoolean("restore_attempted", true)
-                                try {
-                                    check(ir.edit().putString(InfraredRemoteStore.STORAGE_KEY, irRaw).commit()) { "The prior IR document could not be restored." }
-                                    result.putBoolean("prior_raw_restored", true)
-                                } catch (restoreError: Throwable) {
-                                    result.putBoolean("prior_raw_restored", false)
-                                    result.putString("restore_error", "${restoreError.javaClass.simpleName}: ${restoreError.message.orEmpty()}")
-                                    error.addSuppressed(restoreError)
-                                }
-                            }
+                            result.putBoolean("prior_raw_restored", ir.getString(InfraredRemoteStore.STORAGE_KEY, null) == irRaw)
                             throw error
                         }
                     }

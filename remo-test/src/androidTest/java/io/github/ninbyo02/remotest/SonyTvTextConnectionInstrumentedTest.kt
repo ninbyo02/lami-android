@@ -62,7 +62,7 @@ class SonyTvTextConnectionInstrumentedTest {
             val candidate = SonyTvConnection(server.host, qaSecret)
             val canonical = candidate.copy(host = "http://" + server.host)
             try {
-                store.save(baseline + fixture)
+                store.save(baseline + fixture, expected = baseline)
                 check(preferences.edit().putString(SELECTION_KEY, fixture.id).commit())
 
                 // Exercise the platform-backed cipher and a fresh store, not a JVM fake.
@@ -178,7 +178,7 @@ class SonyTvTextConnectionInstrumentedTest {
                     { connections.remove(fixture.id) },
                     {
                         val latest = store.load()
-                        if (latest.any { it.id == fixture.id }) store.save(latest.filterNot { it.id == fixture.id })
+                        if (latest.any { it.id == fixture.id }) store.save(latest.filterNot { it.id == fixture.id }, expected = latest)
                     },
                     {
                         if (preferences.getString(SELECTION_KEY, null) == fixture.id) {
