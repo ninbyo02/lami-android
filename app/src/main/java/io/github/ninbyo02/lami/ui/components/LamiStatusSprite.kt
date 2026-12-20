@@ -39,6 +39,11 @@ import androidx.compose.ui.unit.sp
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteMouthFrames
+import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.sprite.SpriteSheetData
+import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
+import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
 import io.github.ninbyo02.lami.ui.animation.SpriteAnimationDefaults
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.InsertionAnimationSettings
@@ -80,6 +85,7 @@ data class LamiStatusSpriteLayout(
     val maxSizeDp: Dp = 100.dp,
     val contentOffsetDp: Dp = 2.dp,
     val contentOffsetYDp: Dp = 0.dp,
+    val useFaceCrop: Boolean = false,
 )
 
 data class LamiStatusSpriteOptions(
@@ -97,6 +103,7 @@ data class LamiStatusSpriteFrameOverrides(
     val frameSrcSizeMap: Map<Int, IntSize> = emptyMap(),
     val autoCropTransparentArea: Boolean = false,
     val frameIndexProvider: (() -> Int)? = null,
+    val mouthFrameIndexProvider: ((SpriteMouthFrames) -> Int?)? = null,
 )
 
 data class LamiStatusSpriteTrace(
@@ -202,6 +209,7 @@ private data class LamiSpritePlayback(
     val autoCropTransparentArea: Boolean,
     val frameMaps: LamiSpriteFrameMaps,
     val spriteSheetConfig: SpriteSheetConfig,
+    val sheetData: SpriteSheetData?,
     val maxFrameIndex: Int,
     val resolvedStatus: LamiSpriteStatus,
     val spriteStateForAnim: SpriteState?,
@@ -220,6 +228,7 @@ private data class LamiSpritePlayback(
     val lastInsertionResolvedIntervalMsState: MutableState<Int?>,
     val lastInsertionFramesState: MutableState<List<Int>?>,
     val frameOverrideProvider: (() -> Int)?,
+    val mouthFrameIndexProvider: (() -> Int?)?,
     val waitingForErrorSettings: Boolean,
     val onLightErrorCycleFinished: (() -> Unit)?,
 )
@@ -784,26 +793,30 @@ private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playb
     }
 
     Box(modifier = modifier) {
-        LamiSprite3x3(
-            frameIndex = 0,
-            frameIndexProvider = frameIndexProvider,
-            modifier = Modifier,
-            layout = LamiSprite3x3Layout(
-                sizeDp = constrainedSize,
-                contentOffsetDp = contentOffsetDp,
-                contentOffsetYDp = contentOffsetYDp,
-            ),
-            frameOverrides = LamiSprite3x3FrameOverrides(
-                frameXOffsetPxMap = frameXOffsetPxMap,
-                frameYOffsetPxMap = frameYOffsetPxMap,
-                frameSrcOffsetMap = resolvedFrameSrcOffsetMap,
-                frameSrcSizeMap = resolvedFrameSrcSizeMap,
-                autoCropTransparentArea = autoCropTransparentArea,
-                frameSizePx = frameMaps.frameSize,
-                frameMaps = frameMaps,
-            ),
-            spriteSheetConfig = spriteSheetConfig,
-        )
+        if (sheetData != null) {
+            LamiSprite3x3(
+                frameIndex = 0,
+                frameIndexProvider = frameIndexProvider,
+                mouthFrameIndexProvider = mouthFrameIndexProvider,
+                modifier = Modifier,
+                layout = LamiSprite3x3Layout(
+                    sizeDp = constrainedSize,
+                    contentOffsetDp = contentOffsetDp,
+                    contentOffsetYDp = contentOffsetYDp,
+                ),
+                frameOverrides = LamiSprite3x3FrameOverrides(
+                    frameXOffsetPxMap = frameXOffsetPxMap,
+                    frameYOffsetPxMap = frameYOffsetPxMap,
+                    frameSrcOffsetMap = resolvedFrameSrcOffsetMap,
+                    frameSrcSizeMap = resolvedFrameSrcSizeMap,
+                    autoCropTransparentArea = autoCropTransparentArea,
+                    frameSizePx = frameMaps.frameSize,
+                    frameMaps = frameMaps,
+                ),
+                spriteSheetConfig = spriteSheetConfig,
+                sheetData = sheetData,
+            )
+        }
         if (overlayOn) {
             Text(
                 text = debugOverlayText,
@@ -855,10 +868,22 @@ fun LamiStatusSprite(
     val traceIsSpeaking = trace.isSpeaking
     val overlayOn = DEBUG_OVERLAY_ENABLED && debugOverlayEnabled
     val constrainedSize = remember(sizeDp, maxSizeDp) { sizeDp.coerceIn(32.dp, maxSizeDp) }
-    val spriteFrameRepository = rememberSpriteFrameRepository()
-    val frameMaps = rememberSpriteFrameMaps(repository = spriteFrameRepository)
+    val sheetState by rememberLamiSpriteSheetState()
+    val sheetData = (sheetState as? SpriteSheetLoadResult.Success)?.data
     val defaultConfig = remember { SpriteSheetConfig.default3x3() }
-    val spriteSheetConfig by spriteFrameRepository.spriteSheetConfig.collectAsState(initial = defaultConfig)
+    val spriteSheetConfig = sheetData?.config ?: defaultConfig
+    val useMouthComposition = spriteSheetConfig.effectiveMouthMode(sheetData?.isOverride == true) ==
+        SpriteMouthMode.REGION
+    val mouthFrames = spriteSheetConfig.effectiveMouthFrames(sheetData?.isOverride == true)
+    val mouthFrameIndexProvider: (() -> Int?)? = remember(useMouthComposition, mouthFrames, frameOverrides.mouthFrameIndexProvider) {
+        val provider = frameOverrides.mouthFrameIndexProvider
+        if (useMouthComposition && mouthFrames != null && provider != null) {
+            { provider(mouthFrames) }
+        } else null
+    }
+    val frameMaps = remember(spriteSheetConfig, layout.useFaceCrop) {
+        spriteSheetConfig.displayBoxes(layout.useFaceCrop).toFrameMaps(spriteSheetConfig)
+    }
     val maxFrameIndex = remember(spriteSheetConfig) { (spriteSheetConfig.frameCount - 1).coerceAtLeast(0) }
     val resolvedFrameSrcOffsetMap = remember(
         autoCropTransparentArea,
@@ -1138,6 +1163,7 @@ fun LamiStatusSprite(
             autoCropTransparentArea = autoCropTransparentArea,
             frameMaps = frameMaps,
             spriteSheetConfig = spriteSheetConfig,
+            sheetData = sheetData,
             maxFrameIndex = maxFrameIndex,
             resolvedStatus = resolvedStatus,
             spriteStateForAnim = spriteStateForAnim,
@@ -1156,6 +1182,7 @@ fun LamiStatusSprite(
             lastInsertionResolvedIntervalMsState = lastInsertionResolvedIntervalMsState,
             lastInsertionFramesState = lastInsertionFramesState,
             frameOverrideProvider = frameOverrides.frameIndexProvider,
+            mouthFrameIndexProvider = mouthFrameIndexProvider,
             waitingForErrorSettings = spriteStateForAnim == SpriteState.ERROR && errorAnimation == null,
             onLightErrorCycleFinished = onLightErrorCycleFinished,
         ),

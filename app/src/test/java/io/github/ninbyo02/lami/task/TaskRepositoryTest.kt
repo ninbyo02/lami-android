@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
 class TaskRepositoryTest : TaskRoomFixture() {
+    @Test fun `tasks reuse a named project and retain unassigned tasks`() = runBlocking {
+        val fixture = tasks()
+        val repository = fixture.repository
+        val first = repository.create("first", null, TaskPlan.status, " 会話 ")
+        val second = repository.create("second", null, TaskPlan.demo, "会話")
+        val inbox = repository.create("inbox", null, TaskPlan.status, " ")
+
+        val tasks = repository.observe().first().associateBy { it.task.id }
+        val project = requireNotNull(tasks.getValue(first.taskId).project)
+        assertEquals("会話", project.title)
+        assertEquals(project, tasks.getValue(second.taskId).project)
+        assertNull(tasks.getValue(inbox.taskId).project)
+        assertFalse(repository.create("first", null, TaskPlan.status, "会話").created)
+        assertOriginConflict { repository.create("first", null, TaskPlan.status, "別のプロジェクト").taskId }
+        assertEquals(1, fixture.database.readCount("SELECT COUNT(*) FROM task_project"))
+    }
+
     @Test fun `concurrent creation deduplicates origin and changes to frozen policy or provider conflict`() = runBlocking {
         val first = tasks()
         val second = tasks(first.database)

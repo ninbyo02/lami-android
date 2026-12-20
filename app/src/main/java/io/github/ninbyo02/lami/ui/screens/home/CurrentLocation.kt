@@ -10,6 +10,12 @@ import kotlin.math.ceil
 internal const val LOCATION_PERMISSION_NEEDED = "位置情報の許可が必要"
 internal const val LOCATION_DISABLED = "端末の位置情報がオフ"
 internal const val MAX_CURRENT_LOCATION_AGE_MS = 120_000L
+private const val LATITUDE_LABEL = "緯度："
+private const val LONGITUDE_LABEL = "経度："
+private val LOCATION_COORDINATE_LINES = Regex(
+    """^$LATITUDE_LABEL(-?[0-9]{1,2}\.[0-9]{6})\r?\n$LONGITUDE_LABEL(-?[0-9]{1,3}\.[0-9]{6})$""",
+    RegexOption.MULTILINE,
+)
 
 internal data class CurrentLocationReply(val message: String, val success: Boolean,
     val status: String = if (success) "取得済み" else "取得できませんでした")
@@ -45,7 +51,7 @@ internal fun isCurrentLocationRequest(text: String): Boolean {
     val phrase = normalizedLocationRequest(text)
     val source = "(?:(?:(?:(?:android|スマホ|端末)の)?gps(?:情報)?|(?:android|スマホ|端末)(?:の位置情報)?)(?:の|で|から|を使って|を利用して|を使い)?)?"
     val subject = "(?:(?:私|わたし|自分)(?:の|は))?"
-    val place = "(?:(?:今|いま|現在)(?:の)?(?:場所|位置|所在地)|現在地|今いる場所|今どこ|いまどこ|ここはどこ)"
+    val place = "(?:(?:今|いま|現在)(?:の)?(?:場所|位置|所在地)|現在地|今いる場所|今どこ|いまどこ|ここ(?:は)?どこ)"
     val request = "(?:(?:は|が|を|って)?(?:分かりますか|わかりますか|わかる|分かる|どこ(?:ですか|でしょうか|なの|かな)?|" +
         "教えて(?:ください|下さい)?|知りたい(?:です)?|確認して(?:ください)?|特定して(?:ください)?|調べて(?:ください)?|表示して(?:ください)?|" +
         "特定したい(?:です)?|確認できますか|取得できますか|特定できますか|取得して(?:ください)?|ですか|かな)|は)?"
@@ -66,11 +72,18 @@ internal fun currentLocationReply(fix: CurrentLocationFix, address: String?, zon
         append(fix.accuracyMeters?.let { "\n推定精度：半径約${ceil(it.toDouble()).toLong().coerceAtLeast(1)}メートル" } ?: "\n推定精度：不明")
         val time = DateTimeFormatter.ofPattern("yyyy年M月d日 H時m分s秒", Locale.JAPAN).withZone(zone)
         append("\n取得時刻：").append(time.format(Instant.ofEpochMilli(fix.capturedAtMs)))
-        append("\n緯度：").append(String.format(Locale.ROOT, "%.6f", fix.latitude))
-        append("\n経度：").append(String.format(Locale.ROOT, "%.6f", fix.longitude))
+        append('\n').append(LATITUDE_LABEL).append(String.format(Locale.ROOT, "%.6f", fix.latitude))
+        append('\n').append(LONGITUDE_LABEL).append(String.format(Locale.ROOT, "%.6f", fix.longitude))
         append("\n測位：").append(when (fix.provider) { "gps" -> "GPS"; "fused" -> "Androidの統合位置情報"; "network" -> "Wi-Fi・基地局など"; else -> "Androidの位置情報" })
     }
     return CurrentLocationReply(message, true)
+}
+
+/** The coordinate lines are part of the saved location readout, including older cards. */
+internal fun currentLocationMapQuery(message: String): String? {
+    val (latitude, longitude) = LOCATION_COORDINATE_LINES.find(message)?.destructured ?: return null
+    if (latitude.toDouble() !in -90.0..90.0 || longitude.toDouble() !in -180.0..180.0) return null
+    return "$latitude,$longitude"
 }
 
 internal fun currentLocationSpeech(message: String): String = message.lineSequence()

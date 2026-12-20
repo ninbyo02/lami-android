@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.db.repository
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.room.withTransaction
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
@@ -26,10 +27,14 @@ class ChatRepository private constructor(
     private val messageDao: MessageDao,
     private val chatDao: ChatDao,
     private val database: ChatDatabase?,
+    private val chatsWithSpaceDrafts: suspend () -> Set<Int>,
 ) {
-    constructor(database: ChatDatabase) : this(database.messageDao(), database.chatDao(), database)
+    constructor(
+        database: ChatDatabase,
+        chatsWithSpaceDrafts: suspend () -> Set<Int> = { emptySet() },
+    ) : this(database.messageDao(), database.chatDao(), database, chatsWithSpaceDrafts)
 
-    internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null)
+    internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null, { emptySet() })
 
     val allChats: Flow<List<Chat>> = chatDao.getAllChats()
 
@@ -71,12 +76,14 @@ class ChatRepository private constructor(
         return chatDao.insertChat(chat).toInt()
     }
 
+    internal suspend fun getChatById(chatId: Int): Chat? = chatDao.getChatById(chatId)
+
     suspend fun deleteChat(chat: Chat) {
         deleteAndDetach { chatDao.deleteChat(chat) }
     }
 
     suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int): Boolean {
-        if (messageDao.countMessages(chatId) != 0) {
+        if (messageDao.countMessages(chatId) != 0 || chatId in chatsWithSpaceDrafts()) {
             return false
         }
         val deletedRows = deleteAndDetach {
@@ -85,8 +92,18 @@ class ChatRepository private constructor(
         return deletedRows == 1
     }
 
-    suspend fun cleanupEmptyTempPlaceholderChats(): Int = deleteAndDetach {
-        chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+    suspend fun cleanupEmptyTempPlaceholderChats(displayedChatIds: Set<Int> = emptySet()): Int {
+        val retainedChatIds = chatsWithSpaceDrafts() + displayedChatIds
+        return deleteAndDetach {
+            if (retainedChatIds.isEmpty()) {
+                chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
+            } else {
+                allChats.first().count { chat ->
+                    chat.titleSource == TitleSource.TEMP && chat.chatId !in retainedChatIds &&
+                        chatDao.deleteChatIfStillEmptyTempPlaceholder(chat.chatId, TitleSource.TEMP) == 1
+                }
+            }
+        }
     }
 
     private suspend fun <T> deleteAndDetach(delete: suspend () -> T): T {
@@ -106,10 +123,16 @@ class ChatRepository private constructor(
         messageDao.insertMessage(message)
     }
 
-    suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
-        messageDao.insertCompletedTurn(
+    suspend fun insertCompletedTurn(
+        chatId: Int,
+        prompt: String,
+        reply: String,
+        imageUri: String? = null,
+        replySourceSummary: String? = null,
+    ): Long {
+        val insertedId = messageDao.insertCompletedTurn(
             Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
-            Message(chatId = chatId, message = reply, isSendbyMe = false),
+            Message(chatId = chatId, message = reply, isSendbyMe = false, localSourceSummary = replySourceSummary),
         )
         try {
             autoTitleFromHistory(chatId)
@@ -117,6 +140,7 @@ class ChatRepository private constructor(
             // The turn and its image have already committed. A title error must not prompt a duplicate save.
             Log.w("ChatRepository", "Could not update title for completed turn", failure)
         }
+        return insertedId
     }
 
     suspend fun getMessageById(messageId: Int): Message? {
@@ -125,6 +149,7 @@ class ChatRepository private constructor(
 
     suspend fun updateMessage(message: Message) {
         messageDao.updateMessage(message)
+        titleChatFromCodexHtml(message)
     }
 
     suspend fun markAssistantMessageGenerating(
@@ -142,11 +167,13 @@ class ChatRepository private constructor(
         messageId: Int,
         message: String,
         updatedAtEpochMs: Long = System.currentTimeMillis(),
+        originalResponse: String? = null,
     ): Boolean {
         return messageDao.completeInFlightAssistantMessage(
             messageId = messageId,
             message = message,
             updatedAtEpochMs = updatedAtEpochMs,
+            originalResponse = originalResponse,
         ) == 1
     }
 
@@ -219,8 +246,19 @@ class ChatRepository private constructor(
             "insertAssistantMessageAndAutoTitleAndReturnId accepts assistant messages only"
         }
         val insertedId = messageDao.insertMessageAndReturnId(message)
-        autoTitleFromHistory(message.chatId)
+        if (!titleChatFromCodexHtml(message)) autoTitleFromHistory(message.chatId)
         return insertedId
+    }
+
+    private suspend fun titleChatFromCodexHtml(message: Message): Boolean {
+        if (message.isSendbyMe || message.status != MessageStatus.COMPLETED) return false
+        val fileName = CodexHtmlMessage.decode(message.codexHtmlManifest)
+            ?.artifacts?.firstOrNull()?.fileName ?: return false
+        val chat = chatDao.getChatById(message.chatId) ?: return true
+        if (chat.titleSource == TitleSource.TEMP || chat.titleSource == TitleSource.AUTO) {
+            chatDao.updateChatTitle(chat.chatId, fileName, TitleSource.CODEX_HTML, chat.titleSource)
+        }
+        return true
     }
 
     private suspend fun autoTitleFromHistory(chatId: Int) {

@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,7 +104,10 @@ internal fun TaskCenterRoute(
 ) {
     val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
     val interaction by model.interaction.collectAsStateWithLifecycle()
+    var mcpOpen by rememberSaveable { mutableStateOf(false) }
+    if (mcpOpen) McpSessionDialog(onDismiss = { mcpOpen = false })
     var detailId by rememberSaveable { mutableStateOf(initialTaskId) }
+    var projectTitle by rememberSaveable { mutableStateOf("") }
     var showHistory by rememberSaveable { mutableStateOf(false) }
     val selectedTaskId = detailId
     val tasks = if (selectedTaskId == null) key(showHistory) {
@@ -191,11 +196,24 @@ internal fun TaskCenterRoute(
                 items(detail.steps.sortedBy { it.step.ordinal }, key = { it.step.id }) { StepDetails(it) }
             } else if (detailId == null) {
                 if (!showHistory) item {
+                    OutlinedTextField(
+                        value = projectTitle,
+                        onValueChange = { projectTitle = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.task_project_optional)) },
+                        singleLine = true,
+                        enabled = canSubmit,
+                    )
+                }
+                if (!showHistory) item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Button(onClick = { model.create(chatId, TaskPlan.status) }, enabled = canSubmit,
+                        Button(onClick = { model.create(chatId, TaskPlan.status, projectTitle) }, enabled = canSubmit,
                             modifier = Modifier.testTag("task_create_status")) { Text("端末の状態を確認") }
-                        OutlinedButton(onClick = { model.create(chatId, TaskPlan.demo) }, enabled = canSubmit,
+                        OutlinedButton(onClick = { model.create(chatId, TaskPlan.demo, projectTitle) }, enabled = canSubmit,
                             modifier = Modifier.testTag("task_create_demo")) { Text("承認デモを作成") }
+                        OutlinedButton(onClick = { mcpOpen = true }, modifier = Modifier.testTag("task_open_mcp")) {
+                            Text("MCP 接続（試験）")
+                        }
                     }
                 }
                 when {
@@ -423,9 +441,9 @@ private fun TaskSnapshot.pendingReview() = if (task.state == TaskState.WAITING_A
     currentStep?.approvals?.singleOrNull { it.state == ApprovalState.PENDING }
 } else null
 
-private fun stepTitle(step: TaskStep) = TaskCapability.fromId(step.descriptor.capabilityId)?.title ?: "手順 ${step.ordinal + 1}"
+internal fun stepTitle(step: TaskStep) = TaskCapability.fromId(step.descriptor.capabilityId)?.title ?: "手順 ${step.ordinal + 1}"
 
-private fun AgentTask.statusLabel(): String = when (state) {
+internal fun AgentTask.statusLabel(): String = when (state) {
     TaskState.QUEUED -> "開始待ち"
     TaskState.RUNNING -> when (control) {
         TaskControl.RUN -> "実行中"
@@ -447,5 +465,5 @@ private fun AgentTask.statusLabel(): String = when (state) {
     TaskState.CANCELLED -> "中止"
 }
 
-private fun formatTime(epochMs: Long): String =
+internal fun formatTime(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, Locale.JAPAN).format(Date(epochMs))

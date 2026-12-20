@@ -53,8 +53,9 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 | ライブ会話 | ラミィを見ながら音声で会話。カメラの切り替えと操作ロック。チャット用モデルと対応する音声認識が必要。 |
 | リモートモデル | 推論サーバーを登録し、チャットでモデルを選択。メディア・ツール対応はサーバー／モデルと機能確認結果に依存。 [対応サーバー](#リモートバックエンド) |
 | ローカルモデルの操作 | モデルの取り込み・選択、バックエンド選択、ライフサイクル管理、推論統計、診断。推論ランタイム自体は下記の実験段階。 |
-| エージェントのツールとスキル | 回数に上限のあるツール実行、Web検索、端末時刻・天気ツール、対象を限定した家電操作。同梱の `web-search`・`google-calendar`・`device-motion` スキルをアプリから読み込み。 |
+| エージェントのツールとスキル | 回数に上限のあるツール実行、Web検索、端末時刻・天気ツール、対象を限定した家電操作。同梱の `web-search`・`google-calendar`・`device-motion`・`link-test-payment` スキルをアプリから読み込み。 |
 | カレンダー | 日本語の文章／端末内日本語OCRから、確認後に日時指定の単発予定を登録。端末に同期されているカレンダーの予定を照会。 |
+| Linkテスト決済 | 認証済みのPC接続とLink CLIを使い、円建てのテスト支払い要求を作成し、本人承認とテスト用仮想カードの発行を確認。[設定と使い方](tools/codex_bridge/README.md#linkテスト決済) |
 | 水平器 | 加速度センサーによる傾き・揺れの測定、継続測定、音声案内、中心保持中の無音化。 |
 | HTML | 完成したHTMLを「ダウンロード → LAMI」へ保存し、インストール済みブラウザで実行。センサーAPI向けのローカル実行経路も実装。 |
 | PCのCodex | 選択中の対応サービスとモデルを使う、認証付きのCodex CLIブリッジ。 [PC側の設定と対応サービス](tools/codex_bridge/README.md) |
@@ -64,6 +65,7 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 
 ### 実験段階
 
+- SESAME／WiFiモジュール2連携（2026-12-14追加）：接続設定、クラウドの状態・電池表示、確認付き施錠、端末の本人確認を伴う解錠を実装。**設定 → セサミの鍵**、またはチャットの「セサミ」から開けます。実際の鍵と端末での検証は未実施です。[設定方法と動作範囲](docs/sesame-wifi2-integration.md)。
 - LiteRT-LMによるローカルCPU／GPU推論、モデルに依存する画像・音声・動画入力、エンジン保持・再利用、性能調整。
 - Qualcomm NPU推論。条件付きのConversation API経路と非同期の部分応答を実装。Automaticの選択候補にも適格な設定済みNPUモデルを含みますが、対応ビルド・native runtime・モデル・端末が必要です。
 - GenieXによるGGUF推論とストリーミング。バックエンド・モデル・端末ごとに利用条件があります。
@@ -104,6 +106,46 @@ AndroidのCalendar Providerへ保存後、読み返して内容を確認し、�
 
 TTSがオンの場合は、照会結果と保存確認済みの内容を選択中の音声で読み上げます。同期状態・タイムゾーンなどの表示用情報は省き、画面を開き直しても過去の結果は自動再生しません。Supertonicの日本語読み補正は音声に適用し、画面表記は変更しません。
 
+### スペース
+
+Homeのスペースから、チャットで作ったHTMLとTypeScriptを端末内で開けます。改版履歴、画像素材、サイドバーやタブへの固定に対応します。時計は端末時刻で更新され、天気はスペースで選択した地域の予報を表示します。受信一覧やファイル情報はAndroid側の画面で確認できます。
+
+### Google Workspace MCPとSign in with ChatGPT
+
+Workspace MCPはHomeのタスク画面、またはチャットの `/mcp Google Drive` などから開きます。Googleへの接続には専用OAuthクライアントを設定したWorkspace版を使います。ツールの実行前に引数を確認できます。 [Workspace接続手順](docs/mcp_workspace_mvp_ja.md)
+
+Sign in with ChatGPTは、専用LinuxアカウントでCLIを開き、同じPCのブラウザーで認可します。設定画面からAndroidの開発実行経路の状態を確認できます。 [PC認証プレビュー](docs/codex_siwc_pc_preview_ja.md)
+
+### スペースのGmail連携
+
+スペースの **Gmail連携** を開き、Googleアカウントを選んで許可します。受信トレイの最新15通まで、差出人・件名・受信時刻・未読状態を表示します。スペースを開いたときと表示中の1分ごとに受信トレイを確認します。バックグラウンドでは15分間隔のAndroid定期ジョブを使い、実行時刻は通信状態や電力管理に従います。取得済みの一覧は端末内に保持し、最後の連携を解除したアカウントの一覧は削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントでの連携には、端末のGoogle Play開発者サービスと、Google CloudでのGmail APIの有効化、OAuth同意画面、Android用OAuthクライアントの設定が必要です。クライアントには、インストールするAPKのアプリIDと署名証明書のSHA-1を登録してください。開発ビルドの値は `./gradlew :app:signingReport` で確認できます。OAuthをテスト公開する場合は、使用するGoogleアカウントをテストユーザーに追加します。受信一覧の読み取りには `gmail.metadata` を使います。公開時には、このスコープに適用されるGoogleの確認手続きを進めてください。 [AndroidでのGoogle認証](https://developer.android.com/identity/authorization) · [Android用OAuthクライアントの設定](https://support.google.com/googleapi/answer/6158849) · [Gmail APIのスコープ](https://developers.google.com/workspace/gmail/api/auth/scopes)
+
+### スペースのHotmail連携
+
+スペースの **Hotmail連携** から、個人用のHotmailまたはOutlook.comアカウントでサインインします。受信トレイの最新15通まで、差出人・件名・受信時刻・未読状態を表示します。GmailとHotmailは同じスペースにそれぞれ連携でき、表示中は1分ごとに確認し、バックグラウンドではAndroidの定期ジョブで更新します。 [Microsoft Graphの受信一覧API](https://learn.microsoft.com/ja-jp/graph/api/user-list-messages?view=graph-rest-1.0)
+
+配布するAPKで連携を有効にするには、Microsoft Entraで個人用Microsoftアカウントに対応するアプリを登録します。認証のAndroidプラットフォームにAPKのアプリIDと署名ハッシュを登録し、Microsoft Graphの委任されたアクセス許可 `Mail.ReadBasic` を追加します。署名ハッシュには、インストールするAPKの署名証明書のSHA-1をBase64にした値を使います。 [Androidの認証設定](https://learn.microsoft.com/ja-jp/entra/identity-platform/tutorial-v2-android) · [Microsoft Graphの権限](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadbasic)
+
+ビルド時にGradleプロパティ `lami.hotmailClientId` にアプリケーション（クライアント）IDを、`lami.hotmailSignatureHash` に同じ署名ハッシュを指定します。利用者は初回の接続時にMicrosoftの画面で読み取りを許可します。
+
+### スペースのGoogle Drive連携
+
+スペースの **Google Drive連携** でGoogleアカウントを選びます。マイドライブのフォルダを開くか、共有フォルダのGoogle Driveリンクを指定して **このフォルダを表示** を押してください。スペースごとに1フォルダを連携でき、その直下にある更新日時の新しいファイルを15件まで表示します。ファイル名を押すとGoogle Driveで開きます。 [Drive APIのフォルダ内検索](https://developers.google.com/workspace/drive/api/guides/search-files)
+
+スペースの表示中は1分ごとに確認します。バックグラウンドでは15分間隔のAndroid定期ジョブを使い、実行時刻は通信状態や電力管理に従います。取得したファイル一覧は端末内に保存され、連携を解除するとそのスペースの一覧を削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントで使うには、LAMIのAndroid用OAuthクライアントがあるGoogle CloudプロジェクトでDrive APIを有効にし、OAuth同意画面に `drive.metadata.readonly` を追加します。この権限はDrive全体のファイル情報を対象とし、連携後に定期確認する対象は選んだフォルダです。公開時には、制限付きスコープに適用されるGoogleの確認手続きを進めてください。 [AndroidのGoogle認証](https://developer.android.com/identity/authorization) · [Drive APIの権限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+
+### スペースのGoogle Tasks連携
+
+スペースの **Google Tasks連携** でGoogleアカウントを選び、表示するリストを1つ選びます。予定日が今日のタスクと予定日を過ぎたタスクを、未完了のものから各15件まで表示します。予定日は端末の暦日を基準に判定します。 [Google Tasks APIの予定日](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks)
+
+スペースの表示中は1分ごとに確認します。バックグラウンドの定期ジョブは15分間隔で登録し、実行時刻はAndroidの通信状態や電力管理に従います。取得した一覧は端末内に保持し、連携解除時にそのスペースの一覧を削除します。 [Androidの定期ジョブ](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+
+実アカウントで使うには、LAMIのAndroid用OAuthクライアントがあるGoogle CloudプロジェクトでGoogle Tasks APIを有効にします。OAuth同意画面にはタスクを読み取る `tasks.readonly` と、アカウント確認用の `openid`、`userinfo.email` を追加します。 [Google Tasks APIの権限](https://developers.google.com/workspace/tasks/auth) · [AndroidでのGoogle認証](https://developer.android.com/identity/authorization)
+
 ### HTMLの保存とブラウザ実行
 
 完成したHTMLコードの**ダウンロード**から、**ダウンロード → LAMI**にUTF-8の `.html` ファイルを保存します。インラインのCSS・JavaScriptも保持します。生成中のコードにはこれらの操作を表示しません。保存後の**保存ファイルを開く**はAndroidのアプリ選択画面から開きます。
@@ -128,15 +170,17 @@ SM8750でNPUを試す場合は、lami-ozaki2の検証済み `sm8750_htp_context.
 
 ### スプライト編集とアニメーション設定
 
-**設定 → デバッグツール**から**Sprite Editor**と**Sprite Settings**を開けます。エディタではPNG取り込み、選択領域の編集、コピー／貼り付け、Undo／Redo、パレット・色の調整、背景除去、リサイズ、ローカル保存、PNG書き出し、現在のスプライトへの適用ができます。端末内のSaveとPNGのExportは別の操作です。
+**設定 → デバッグツール**から**Sprite Editor**と**Sprite Settings**を開けます。エディタではPNG取り込み、選択領域の編集、コピー／貼り付け、Undo／Redo、パレット・色の調整、背景除去、リサイズ、口枠の設定と合成プレビュー、ローカル保存、PNG書き出し、現在のスプライトへの適用ができます。端末内のSaveとPNGのExportは別の操作です。
 
-Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメーションを調整し、プレビュー・保存・設定JSONのコピーができます。これらのツールは実装済みで、QR共有とパーソナリティ一式の共有形式は計画段階です。
+Sprite Settingsでは、状態別のフレーム列・間隔・挿入アニメーション、通常枠・顔アップ枠、口枠の部分合成と口形を調整し、プレビュー・保存・設定JSONのコピーができます。チャット、ライブ会話、Aboutの実表示をライト／ダークで確認できます。QR共有とパーソナリティ一式の共有形式は計画段階です。
+
+キャラクター画像の推奨仕様は透過PNG、288×288px、3×3（各セル96px、通常切り出し88px）です。[スプライト画像の制作ガイドと設定方法](docs/ui/SPRITE_IMAGE_SPEC_JA.md)には、透過PNG/SVGのガイド、推奨表情配置、口枠の作り方、顔アップ範囲の調整方法を掲載しています。
 
 </details>
 
 ## モデルのダウンロードとセットアップ
 
-NemotronのGGUF・mmproj、日本語音声認識、LAMI Supertonic 3 Light5とLayaの配布準備状況は、[モデルのセットアップ](docs/model-setup.md)を参照してください。`takaX15`向けのHugging Face配布資料は[distribution/huggingface](distribution/huggingface/README.md)にあります。
+セットアップガイドでは、版を固定したNemotronのGGUF・mmprojと日本語音声認識モデルの入手方法を案内しています。LAMI Supertonic 3 Light5とLaya SM8750は、GitHubと同じアカウント名 `ninbyo02` で配布を準備中です。 [モデルのセットアップ](docs/model-setup.md) · [Hugging Faceのプロフィール](https://huggingface.co/ninbyo02) · [配布資料](distribution/huggingface/README.md)
 
 Light5の基本セットとGPU・NPU用追加データは、**設定 → 音声・補助モデルの取り込み**からフォルダまたはZIPを選んで取り込めます。保存後は音声モデル試聴で確認し、チャットの読み上げに適用します。対応端末・ランタイムの条件はセットアップ案内を参照してください。Layaの取り込みはDebug版のみです。
 

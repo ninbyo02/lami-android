@@ -7,12 +7,14 @@ import androidx.room.Room
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.task.TaskProject
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,7 +25,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
-class ChatDatabaseMigrationTo18Test {
+class ChatDatabaseLegacyMigrationTest {
     private lateinit var context: Context
 
     @Before fun setUp() {
@@ -86,6 +88,23 @@ class ChatDatabaseMigrationTo18Test {
         }
     }
 
+    @Test fun `v18 keeps chats and queued attachments and makes existing tasks unassigned`() = runBlocking {
+        val before = createLegacy(version = 18, withRows = true)
+        withMigratedDatabase { migrated ->
+            assertPreserved(before, migrated)
+            val dao = migrated.taskDao()
+            val db = migrated.openHelper.writableDatabase
+            assertNull(dao.task("saved-task")?.projectId)
+            val project = TaskProject(id = "new-project", title = "移行後のプロジェクト")
+            dao.insertProject(project)
+            db.execSQL("UPDATE agent_task SET projectId = ? WHERE id = 'saved-task'", arrayOf(project.id))
+            assertEquals(project.id, dao.task("saved-task")?.projectId)
+            db.execSQL("DELETE FROM task_project WHERE id = ?", arrayOf(project.id))
+            assertNull(dao.task("saved-task")?.projectId)
+            assertPreserved(before, migrated)
+        }
+    }
+
     private fun createLegacy(
         version: Int,
         withRows: Boolean,
@@ -123,7 +142,7 @@ class ChatDatabaseMigrationTo18Test {
                     VALUES(210, 99, 'orphan', 1, 1, 'content://fixture/orphan')
                 """.trimIndent())
             }
-            if (version == 17) db.execSQL("""
+            if (withRows && version >= 17) db.execSQL("""
                 INSERT INTO agent_task(id, originKey, planDigest, chatId, title, profileId, policyRevision, planRevision,
                     state, control, version, runVersion, finalMessageId, createdAtEpochMs, updatedAtEpochMs)
                 VALUES('saved-task', 'origin', 'plan', 70, '診断', 'local', 1, 1, 'COMPLETED', 'RUN', 2, 1, 110, 5, 6)
@@ -136,7 +155,11 @@ class ChatDatabaseMigrationTo18Test {
                 add("SELECT * FROM user_table WHERE chatId <= 80 ORDER BY chatId")
                 add("SELECT ${messageColumns.joinToString()} FROM chat_table WHERE messageID <= 120 ORDER BY messageID")
                 if (!alternateV16) add("SELECT * FROM pending_chat_attachment_deletion ORDER BY id")
-                if (version == 17) add("SELECT * FROM agent_task ORDER BY id")
+                if (version >= 17) {
+                    val taskColumns = entities.single { it.getString("tableName") == "agent_task" }
+                        .getJSONArray("fields").objects().joinToString { it.getString("columnName") }
+                    add("SELECT $taskColumns FROM agent_task ORDER BY id")
+                }
             }
             queries.associateWith { sql -> db.rawQuery(sql, null).use { it.values() } }
         }
@@ -169,7 +192,7 @@ class ChatDatabaseMigrationTo18Test {
 
     private fun assertPreserved(before: Map<String, List<List<Any?>>>, database: ChatDatabase) {
         val db = database.openHelper.writableDatabase
-        assertEquals(18, db.version)
+        assertEquals(20, db.version)
         before.forEach { (sql, expected) -> assertEquals(sql, expected, db.query(sql).use { it.values() }) }
         db.query("SELECT name FROM sqlite_master WHERE name IN ('agent_task','task_step','task_attempt','task_approval','task_event')")
             .use { assertEquals(5, it.count) }
@@ -177,7 +200,8 @@ class ChatDatabaseMigrationTo18Test {
 
     private inline fun withMigratedDatabase(assertions: (ChatDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ChatDatabase::class.java, DATABASE)
-            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19, ChatDatabase.MIGRATION_19_20)
+            .allowMainThreadQueries().build()
         try {
             assertions(database)
         } finally {
@@ -202,6 +226,6 @@ class ChatDatabaseMigrationTo18Test {
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
     private companion object {
-        const val DATABASE = "chat-migration-to-18"
+        const val DATABASE = "chat-legacy-migration"
     }
 }

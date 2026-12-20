@@ -20,6 +20,10 @@ private val equationTag = Regex("""\\tag\*?\{[^{}]*\}\s*$""")
 /** Finds complete math in a prose segment. Fenced code is separated by the chat parser. */
 internal fun findLatexMath(text: String): List<LatexMath> = scanLatexMath(text).formulas
 
+/** Completed replies are length-bounded by the verifier and can have more math than the renderer displays. */
+internal fun findLatexMathForVerification(text: String): List<LatexMath> =
+    scanLatexMath(text, holdIncomplete = false, limit = Int.MAX_VALUE).formulas
+
 internal fun LatexMath.isClosedInStream(text: String): Boolean =
     hasClosingDelimiter && !closingDollarMayChange(text, this)
 

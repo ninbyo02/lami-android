@@ -2,8 +2,12 @@
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
-BASE_BRANCH=${LAMI_REFACTOR_BASE_BRANCH:-main}
+BASE_BRANCH=${LAMI_REFACTOR_BASE_BRANCH:-future}
 MAX_RISK=${LAMI_REFACTOR_MAX_RISK:-1}
+if [[ "$BASE_BRANCH" == main ]]; then
+  echo "Refactor PRs must target future before promotion to main." >&2
+  exit 2
+fi
 PLAN_ONLY=${LAMI_REFACTOR_PLAN_ONLY:-0}
 NO_PUSH=${LAMI_REFACTOR_NO_PUSH:-0}
 JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}
@@ -114,10 +118,7 @@ python3 "$workspace/scripts/refactor_inventory.py" --max-risk "$MAX_RISK" --json
 
 (
   cd "$workspace"
-  ./gradlew --no-daemon --max-workers=4 \
-    -Dorg.gradle.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
-    -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true \
-    :app:testStandardDebugUnitTest :app:lintStandardDebug
+  python3 scripts/local_ci.py quick
   git diff --check "$base_sha" --
   git add -A
   commit_subject="refactor: reduce ${symbol} structural debt"
@@ -140,12 +141,15 @@ Safety envelope:
 - autonomous merge disabled
 - structural guard passed
 - \`git diff --check\` passed
-- Standard Debug unit tests passed
-- Standard Debug lint passed
+- local quick compilation passed
 
-Android CI remains the authoritative Debug/Release merge gate. Review is required before merge.
+Local CI verifies the PR test merge commit. Review is required before merge.
 EOF
   pr_url=$(gh pr create --repo "$repo" --base "$BASE_BRANCH" --head "$branch" \
     --title "$commit_subject" --body-file "$artifacts/pr-body.md")
   echo "Created review-gated refactor PR: $pr_url"
+  if [[ "$BASE_BRANCH" == future ]]; then
+    pr_number=$(gh pr view "$pr_url" --json number --jq .number)
+    python3 scripts/local_ci.py pr "$pr_number"
+  fi
 )

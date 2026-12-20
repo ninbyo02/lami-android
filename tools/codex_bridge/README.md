@@ -42,6 +42,24 @@ Lemonadeの公式資料で使われている `/v1` とLAMIの標準パス `/api/
 
 旧「Codex（PC）／codex-pc」設定は起動時に推論サービスとCodexトグルへ移行し、保存済みモデルと接続キーを保ちます。
 
+## Linkテスト決済
+
+PCにNode.jsと[公式Link CLI](https://github.com/stripe/link-cli)を用意し、本人のLinkアカウントに接続します。認証ファイルは個人用の非公開ディレクトリに保存します。
+
+```bash
+npm install -g @stripe/link-cli
+install -d -m 700 "$HOME/.config/lami-link-test"
+link_auth="$HOME/.config/lami-link-test/auth.json"
+LINK_AUTH_FILE="$link_auth" link-cli auth login --client-name "LAMI test" --no-financial-insights
+python3 tools/codex_bridge/install.py --link-cli "$(command -v link-cli)" --link-auth-file "$link_auth"
+```
+
+ログイン時に表示されたLinkの公式ページで接続を承認し、ウォレットにカードを登録します。PC接続を登録済みのLAMIチャットから「Linkで100円のテスト決済」と送るか、添付メニューの「Linkテスト決済」を開いてください。金額・カードを確認してテスト要求を作成するとLinkの承認画面が開きます。LAMIに戻ると承認結果とテスト用仮想カード情報の取得結果が表示されます。
+
+この機能はすべての支払い要求に `--test` を強制します。承認期限は30分です。途中で画面を閉じた場合は、同じチャットで「Linkのテスト決済の状況を教えて」と送ると続きの状態を確認できます。PCの接続キーで認証し、要求はチャットに紐づけて保存します。Linkアカウントとの通信と仮想カードの検証はPC側で行います。
+
+Link用の設定は既存の `~/.config/lami-codex-bridge/config.json` に保存されます。接続キーとLink認証情報は別々に保持し、CodexのPC作業をオンにする必要はありません。
+
 ## Lemonadeのモデルごとの設定
 
 ### LoomのCodex接続
@@ -221,6 +239,10 @@ YASAKANIのサービス詳細からモデル解放を依頼した場合も、PC�
 HTMLの作成・更新後は、PCに実際に保存されたファイルからダウンロード用コードを付けます。AIにソース全文を書き写させる必要はありません。長いコードはLAMIで折りたたんで表示しますが、ダウンロードには全文を保存します。
 
 実行されなかった `<tool_call>` などの文字列は完成した回答に混ぜず、同じCodex会話・同じ推論サービスとモデルへ差し戻します。保存したHTMLのJavaScript構文をNode.jsで検査し、失敗した場合も実ファイルの修正を指示します。再試行は最大2回です。検証失敗が残る場合は未完了だと表示し、壊れたファイルを完成版として添付しません。修正前のファイルがあれば、その版を明示してダウンロードできます。
+
+検証を通った単体HTMLは、ファイル名がチャットの自動タイトルになります。コードカードの **履歴** から過去の版をブラウザで開けます。**この版に戻す** を選ぶと、PCの同じファイルを更新して復元結果を新しい版として記録します。PCブリッジの既存のSQLiteに作品ごとの直近10版を保存し、同じ内容の再検証では現在の版番号を使います。
+
+**最新版をダウンロード** をもう一度押すと、スマホの「ダウンロード → LAMI」に保存済みの同じファイルを更新します。復元後も、このボタンでスマホのファイルに反映できます。履歴・復元・最新版の取得には、更新したLAMIアプリとPCブリッジへの接続が必要です。PCブリッジを更新したら `systemctl --user restart lami-codex-bridge.service` で読み込み直します。
 
 Node.js、Chrome/Chromium、インストール済みPlaywrightを用意し、以下のように設定すると、起動時のJavaScriptエラー・スマホ3サイズの横方向のはみ出し・スクロールで戻れないメニュー上端の切れも検査します。
 

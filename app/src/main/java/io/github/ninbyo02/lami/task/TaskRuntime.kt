@@ -67,13 +67,13 @@ internal class TaskRuntime(
     fun onVisible(owner: Any) = foreground.started(owner)
     fun onHidden(owner: Any) = foreground.stopped(owner)
 
-    suspend fun submit(originKey: String, chatId: Int?, plan: TaskPlan): String {
+    suspend fun submit(originKey: String, chatId: Int?, plan: TaskPlan, projectTitle: String? = null): String {
         currentCoroutineContext().ensureActive()
         val ticket = foreground.ticket()
         // Awaiting is optional for the caller. The commit and scheduling belong to app scope.
         return scope.async {
             recovery.await()
-            val creation = repository.create(originKey, chatId, plan)
+            val creation = repository.create(originKey, chatId, plan, projectTitle)
             if (creation.created) kick(creation.taskId, runVersion = 1, ticket = ticket)
             creation.taskId
         }.await()

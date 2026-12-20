@@ -153,17 +153,19 @@ internal class GenieXClient(private val context: Context) {
             turns: List<GenieXTurn>,
             onRequestSubmitted: (Long) -> Unit,
             onToken: (String) -> Unit,
-        ): String = generateReplyTraced(route, turns, onRequestSubmitted, onToken).text
+        ): String = generateReplyTraced(route, turns, onRequestSubmitted, onToken = onToken).text
 
         suspend fun generateReplyTraced(
             route: GenieXRoute,
             turns: List<GenieXTurn>,
             onRequestSubmitted: (Long) -> Unit,
+            claimRetry: (Exception) -> Boolean = { true },
             onToken: (String) -> Unit,
         ): GenieXReply = coroutineScope {
             val stop = lifetime.invokeOnCompletion { cancel() }
             try {
-                generateWithRequestTracking(route, turns, onRequestSubmitted, this@ResidentVision, onToken = onToken)
+                generateWithRequestTracking(route, turns, onRequestSubmitted, this@ResidentVision,
+                    claimRetry = claimRetry, onToken = onToken)
             } finally {
                 stop.dispose()
             }
@@ -232,12 +234,21 @@ internal class GenieXClient(private val context: Context) {
         onToken: (String) -> Unit,
     ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, onToken = onToken)
 
-    suspend fun generateLiveReplyTraced(
+    suspend fun generateChatReplyTraced(
         route: GenieXRoute,
         turns: List<GenieXTurn>,
         onRequestSubmitted: (Long) -> Unit,
         onToken: (String) -> Unit,
-    ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, live = true, onToken = onToken)
+    ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, longTextReply = true, onToken = onToken)
+
+    suspend fun generateLiveReplyTraced(
+        route: GenieXRoute,
+        turns: List<GenieXTurn>,
+        onRequestSubmitted: (Long) -> Unit,
+        claimRetry: (Exception) -> Boolean = { true },
+        onToken: (String) -> Unit,
+    ): GenieXReply = generateWithRequestTracking(route, turns, onRequestSubmitted, live = true,
+        claimRetry = claimRetry, onToken = onToken)
 
     private suspend fun generateWithRequestTracking(
         route: GenieXRoute,
@@ -245,12 +256,15 @@ internal class GenieXClient(private val context: Context) {
         onRequestSubmitted: ((Long) -> Unit)?,
         residentVision: ResidentVision? = null,
         live: Boolean = false,
+        longTextReply: Boolean = false,
+        claimRetry: (Exception) -> Boolean = { true },
         onToken: (String) -> Unit,
     ): GenieXReply {
         val history = turns.toRequestJson()
         val hasImages = turns.any { it.orderedImagePaths.isNotEmpty() }
         val hasAudio = turns.any { it.audioPath != null }
         val hasMedia = hasImages || hasAudio
+        val maxOutputTokens = if (longTextReply && !hasMedia) GENIEX_CHAT_MAX_OUTPUT_TOKENS else GENIEX_DEFAULT_MAX_OUTPUT_TOKENS
         val resident = residentVision ?: if (hasMedia) null else synchronized(this) {
             textResident?.takeIf { it.route == route }?.lease
         }
@@ -263,7 +277,10 @@ internal class GenieXClient(private val context: Context) {
         }
         if (route.usesGpuTextProfile && !hasMedia) {
             return try {
-                generateOnce(route, history, onRequestSubmitted, resident, retainResident, textOnly = true, onToken = deliver)
+                generateOnce(
+                    route, history, onRequestSubmitted, resident, retainResident, maxOutputTokens,
+                    textOnly = true, onToken = deliver,
+                )
             } catch (failure: IOException) {
                 if (receivedToken || failure !is ServiceDisconnected && failure !is GpuTextBackendFailed) throw failure
                 val capabilities = withContext(Dispatchers.IO) { readGenieXDeviceCapabilities(context) }
@@ -272,17 +289,24 @@ internal class GenieXClient(private val context: Context) {
                     capabilities.cpu -> ComputeTarget.CPU
                     else -> throw failure
                 }
+                if (!claimRetry(failure)) throw failure
                 Log.w("LamiGenieX", "Retrying GPU text on ${fallback.name} before any response was delivered")
-                generateOnce(route.copy(compute = fallback), history, onRequestSubmitted, textOnly = true, onToken = onToken)
+                generateOnce(
+                    route.copy(compute = fallback), history, onRequestSubmitted,
+                    maxOutputTokens = maxOutputTokens, textOnly = true, onToken = onToken,
+                )
             }
         }
         return try {
             try {
-                generateOnce(route, history, onRequestSubmitted, resident, retainResident, onToken = deliver)
+                generateOnce(route, history, onRequestSubmitted, resident, retainResident, maxOutputTokens, onToken = deliver)
             } catch (disconnected: ServiceDisconnected) {
-                if (receivedToken || resident == null && !live) throw disconnected
+                if (receivedToken || resident == null && !live || !claimRetry(disconnected)) throw disconnected
                 Log.i("LamiGenieX", "Reconnecting inference before the first response token")
-                generateOnce(route, history, onRequestSubmitted, resident, retainVision = false, onToken = deliver)
+                generateOnce(
+                    route, history, onRequestSubmitted, resident, retainVision = false,
+                    maxOutputTokens = maxOutputTokens, onToken = deliver,
+                )
             }
         } catch (disconnected: ServiceDisconnected) {
             if (route.compute == ComputeTarget.NPU || !hasMedia || receivedToken) throw disconnected
@@ -294,14 +318,18 @@ internal class GenieXClient(private val context: Context) {
                     else -> null
                 }
             } ?: throw disconnected
+            if (!claimRetry(disconnected)) throw disconnected
             Log.i("LamiGenieX", "Retrying media generation on ${fallback.name} after ${route.compute.name} service disconnected")
             generateOnce(route.copy(compute = fallback), history, onRequestSubmitted, residentVision,
                 retainVision = false, onToken = onToken)
         }
     }
 
-    suspend fun generateOnSelectedCompute(route: GenieXRoute, turns: List<GenieXTurn>): String =
-        generateOnce(route, turns.toRequestJson(), maxOutputTokens = GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS) {}.text
+    suspend fun generateOnSelectedCompute(
+        route: GenieXRoute,
+        turns: List<GenieXTurn>,
+        maxOutputTokens: Int = GENIEX_STRUCTURED_MAX_OUTPUT_TOKENS,
+    ): String = generateOnce(route, turns.toRequestJson(), maxOutputTokens = maxOutputTokens) {}.text
 
     suspend fun probeToolCalling(route: GenieXRoute): ToolProbeResult = try {
         withTimeoutOrNull(180_000L) {
@@ -324,13 +352,14 @@ internal class GenieXClient(private val context: Context) {
         onRequestSubmitted: ((Long) -> Unit)? = null,
         residentVision: ResidentVision? = null,
         retainVision: Boolean = true,
-        maxOutputTokens: Int = GENIEX_CHAT_MAX_OUTPUT_TOKENS,
+        maxOutputTokens: Int = GENIEX_DEFAULT_MAX_OUTPUT_TOKENS,
         textOnly: Boolean = false,
         onToken: (String) -> Unit,
     ): GenieXReply = genieXNpuActivity.during(route.compute) {
         var answer: GenieXReply? = null
         try {
-            withTimeout(180_000L) {
+            val timeoutMs = if (maxOutputTokens == GENIEX_CHAT_MAX_OUTPUT_TOKENS) 360_000L else 180_000L
+            withTimeout(timeoutMs) {
                 events(onRequestSubmitted) { service, id, callback ->
                     val projector = if (textOnly || residentVision?.textOnly == true) "" else route.model.projectorFile()?.path.orEmpty()
                     fun submit(ownerId: Long) {

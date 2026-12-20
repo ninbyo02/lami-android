@@ -2,6 +2,9 @@ package io.github.ninbyo02.lami.ui.components
 
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import io.github.ninbyo02.lami.data.SpriteFaceCrop
+import io.github.ninbyo02.lami.data.SpriteFaceOffset
+import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -39,6 +42,16 @@ class SpriteDrawGeometryTest {
 
     @Test fun `invalid base geometry remains undrawn`() {
         assertNull(resolve(sizes = mapOf(1 to IntSize(0, 20))))
+    }
+
+    @Test fun `normal and face maps resolve the same frame using their own source rectangles`() {
+        val normal = requireNotNull(SpriteSheetConfig.default3x3().centeredGrid(288, 288))
+        val config = normal.copy(faceCrop = SpriteFaceCrop(64, List(9) { SpriteFaceOffset(12, 1) }))
+        val full = resolve(config.displayBoxes(false).toFrameMaps(config))
+        val face = resolve(config.displayBoxes(true).toFrameMaps(config))
+        assertEquals(SpriteFrameRegion(IntOffset(100, 4), IntSize(88, 88)), full?.region)
+        assertEquals(SpriteFrameRegion(IntOffset(112, 5), IntSize(64, 64)), face?.region)
+        assertEquals(full?.dstOffset, face?.dstOffset)
     }
 
     @Test fun `geometry cache reuses frames and retains only bounded entries`() {

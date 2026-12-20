@@ -1,13 +1,18 @@
 package io.github.ninbyo02.lami.db.repository
 
 import androidx.room.Room
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
-import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.dao.CHAT_HISTORY_PREVIEW_LENGTH
 import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
+import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageErrorCode
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.db.entity.TitleSource
+import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
+import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
+import io.github.ninbyo02.lami.sesame.sesameResultCardMetadata
 import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticContext
 import io.github.ninbyo02.lami.ui.screens.home.LocalRouteDiagnosticFlags
 import io.github.ninbyo02.lami.ui.screens.home.appendStreamingChunk
@@ -21,6 +26,8 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +63,48 @@ class ChatRepositoryMessageLifecycleTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `only the saved SESAME reply carries its card after another turn`() = runTest {
+        val card = SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration")
+        val reply = "「玄関」の解錠状態を確認しました。"
+        val id = repository.insertCompletedTurn(1, "玄関を開けて", reply, replySourceSummary = card.encode()).toInt()
+        repository.insertCompletedTurn(1, "こんにちは", reply)
+
+        val rows = repository.observeChatHistory(1).first().rows
+        assertEquals(listOf(id), rows.filter { it.sesameResultCardMetadata() != null }.map { it.messageID })
+        val receipt = rows.single { it.messageID == id }
+        assertEquals(reply, receipt.message)
+        assertEquals(card, receipt.sesameResultCardMetadata())
+    }
+
+    @Test
+    fun `verified HTML titles an automatic chat once and survives in the saved message`() = runTest {
+        fun manifest(path: String) = CodexHtmlMessage.encode(
+            "http://pc.test:18081/v1/",
+            JSONArray().put(JSONObject().put("id", "a".repeat(32)).put("path", path).put("version", 1)),
+        )
+
+        val chat = repository.newChat(Chat(title = "New chat", titleSource = TitleSource.TEMP))
+        repository.insert(Message(chatId = chat, message = "ゲームを作って", isSendbyMe = true))
+        val draft = Message(chatId = chat, message = "", isSendbyMe = false, status = MessageStatus.GENERATING)
+        val draftId = repository.insertAssistantMessageAndAutoTitleAndReturnId(draft).toInt()
+        assertEquals(TitleSource.AUTO, database.chatDao().getChatById(chat)?.titleSource)
+
+        assertTrue(repository.completeAssistantMessage(draftId, "保存しました。"))
+        val verified = requireNotNull(repository.getMessageById(draftId))
+            .copy(codexHtmlManifest = manifest("games/落ちもの.html"))
+        repository.updateMessage(verified)
+        assertEquals("落ちもの.html", database.chatDao().getChatById(chat)?.title)
+        assertEquals(TitleSource.CODEX_HTML, database.chatDao().getChatById(chat)?.titleSource)
+        assertEquals(verified.codexHtmlManifest, repository.getMessages(chat).first().last().codexHtmlManifest)
+        repository.updateMessage(verified.copy(codexHtmlManifest = manifest("another.html")))
+        assertEquals("落ちもの.html", database.chatDao().getChatById(chat)?.title)
+
+        val manual = repository.newChat(Chat(title = "手で付けた名前", titleSource = TitleSource.MANUAL))
+        repository.insertAssistantMessageAndAutoTitleAndReturnId(verified.copy(chatId = manual, messageID = 0))
+        assertEquals("手で付けた名前", database.chatDao().getChatById(manual)?.title)
     }
 
     @Test
@@ -134,6 +183,24 @@ class ChatRepositoryMessageLifecycleTest {
         ).toInt()
         assertTrue(repository.completeAssistantMessage(id, reply))
         assertEquals(reply, repository.readHistoryBody(id))
+    }
+
+    @Test
+    fun `original response survives completion without entering bounded history queries`() = runTest {
+        val original = "x".repeat(262_142) + "🍀" + "あ".repeat(800_000)
+        val id = repository.insertAssistantMessageAndAutoTitleAndReturnId(
+            Message(chatId = 1, message = "", isSendbyMe = false, status = MessageStatus.GENERATING),
+        ).toInt()
+
+        assertTrue(repository.completeAssistantMessage(id, "final", originalResponse = original))
+        assertFalse(repository.completeAssistantMessage(id, "stale", originalResponse = "stale"))
+        assertEquals(null, repository.getMessages(1).first().single().originalResponse)
+        assertEquals(null, repository.getRecentModelMessages(1, 10).single().originalResponse)
+        val saved = requireNotNull(repository.getMessageById(id))
+        assertEquals("final", saved.message)
+        assertEquals(original, saved.originalResponse)
+        repository.updateMessage(saved.copy(localSourceSummary = "metadata"))
+        assertEquals(original, repository.getMessageById(id)?.originalResponse)
     }
 
     @Test

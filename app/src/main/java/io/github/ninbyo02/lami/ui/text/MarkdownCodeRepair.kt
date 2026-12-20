@@ -1958,7 +1958,7 @@ object MarkdownCodeRepair {
             "$1. **$2**: ",
         )
         normalized = normalized.replace(
-            Regex("([。．.!?！？])\\s*(\\d+\\.)"),
+            Regex("([。．!?！？]|(?<![0-9])\\.)\\s*(\\d+\\.)(?![0-9])"),
             "$1\n\n$2 ",
         )
         normalized = normalized.replace(
@@ -1967,7 +1967,7 @@ object MarkdownCodeRepair {
         )
         normalized = normalized.replace(Regex("([。．.!?！？])\\s*(\\*\\*\\*.+?\\*\\*:)"), "$1\n$2")
         normalized = normalized.replace(Regex("([。．.!?！？])\\s*(#{1,6})"), "$1\n$2")
-        normalized = normalized.replace(Regex("(?m)^(\\s{0,3}#{2,6}\\s*[^\\n]*?)(\\d+\\.\\s*\\S.*)$"), "$1\n$2")
+        normalized = normalized.replace(Regex("(?m)^(\\s{0,3}#{2,6}\\s*[^\\n]*?)(\\d+\\.(?![0-9])\\s*\\S.*)$"), "$1\n$2")
         normalized = normalized.replace(
             Regex("(?m)^(\\s{0,3}#{1,6}\\s+[^\\n]+?)(?=(この|本|上記|また|ここ|それ)[^\\n]*[。．])"),
             "$1\n",
@@ -2032,7 +2032,7 @@ object MarkdownCodeRepair {
             return "${headingMatch.groupValues[1]} ${headingMatch.groupValues[2]}"
         }
 
-        val boldBulletMatch = Regex("^(\\s*)\\*\\*\\*(.+)\\*\\*:(\\s*)$").matchEntire(line)
+        val boldBulletMatch = Regex("^(\\s*)\\*\\*\\*(.+?)(?<!\\*)\\*\\*:(.*)$").matchEntire(line)
         if (boldBulletMatch != null) {
             val indent = boldBulletMatch.groupValues[1]
             val content = boldBulletMatch.groupValues[2].trim()
@@ -2053,14 +2053,14 @@ object MarkdownCodeRepair {
             return "${excessiveNumberedSpaceMatch.groupValues[1]} ${excessiveNumberedSpaceMatch.groupValues[2]}"
         }
 
-        val numberedBulletMissingSpaceMatch = Regex("^(\\s*\\d+\\.)(\\S.*)$").matchEntire(line)
+        val numberedBulletMissingSpaceMatch = Regex("^(\\s*\\d+\\.)([^\\s0-9].*)$").matchEntire(line)
         if (numberedBulletMissingSpaceMatch != null) {
             val prefix = numberedBulletMissingSpaceMatch.groupValues[1]
             val content = numberedBulletMissingSpaceMatch.groupValues[2]
             return "$prefix $content"
         }
 
-        val starBulletMissingSpaceMatch = Regex("^(\\s*\\*)(\\S.*)$").matchEntire(line)
+        val starBulletMissingSpaceMatch = Regex("^(\\s*\\*)([^\\s*][^*]*)$").matchEntire(line)
         if (starBulletMissingSpaceMatch != null) {
             val prefix = starBulletMissingSpaceMatch.groupValues[1]
             val content = starBulletMissingSpaceMatch.groupValues[2]

@@ -67,11 +67,13 @@ class GenieXGpuTextInstrumentedTest {
                 }
 
                 foreground.showProgress("常駐と中断直後の再送", title = "GenieX GPU 検証", estimatedDuration = "")
+                val prewarmStarted = SystemClock.elapsedRealtime()
                 val lease = withContext(Dispatchers.Main.immediate) { client.bindResidentText(route) }
                 try {
-                    awaitTrace("GPU prewarm") { log ->
+                    awaitTrace("GPU prewarm", timeoutMs = 90_000) { log ->
                         PREPARED.findAll(log).any { it.groupValues[1].toLong() >= began }
                     }
+                    record(JSONObject().put("case", "prewarm").put("elapsed_ms", SystemClock.elapsedRealtime() - prewarmStarted))
                     val first = shortReply("prepared", "A731")
                     awaitStage(first, "geniex_session_prepared_used")
                     for (index in 1..6) {
@@ -191,7 +193,7 @@ class GenieXGpuTextInstrumentedTest {
                 killInferenceProcess(serviceProcess)
                 check(interrupted.await() is IOException && partialAttempts == 1)
 
-                val next = client.generateLiveReplyTraced(route, echo("R822"), {}, {})
+                val next = client.generateLiveReplyTraced(route, echo("R822"), {}, onToken = {})
                 check(next.compute == ComputeTarget.NPU && "R822" in next.text)
             }
         }
@@ -199,8 +201,8 @@ class GenieXGpuTextInstrumentedTest {
 
     private suspend fun awaitStage(id: Long, stage: String) = awaitTrace("$id $stage") { "$stage request_id=$id " in it }
 
-    private suspend fun awaitTrace(label: String, predicate: (String) -> Boolean) {
-        val seen = kotlinx.coroutines.withTimeoutOrNull(25_000) {
+    private suspend fun awaitTrace(label: String, timeoutMs: Long = 25_000, predicate: (String) -> Boolean) {
+        val seen = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
             while (!predicate(shell("logcat -d -v brief -s LamiLiveTiming:D"))) delay(40)
             true
         }

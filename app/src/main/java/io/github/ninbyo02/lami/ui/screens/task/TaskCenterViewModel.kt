@@ -54,8 +54,8 @@ internal class TaskCenterViewModel(private val runtime: TaskRuntime) : ViewModel
         _interaction.update { if (it.pending) it else it.copy(approvalId = approvalId, notice = null) }
     }
 
-    fun create(chatId: Int?, plan: TaskPlan) = submit {
-        runtime.submit(newTaskId(), chatId, plan)
+    fun create(chatId: Int?, plan: TaskPlan, projectTitle: String) = submit {
+        runtime.submit(newTaskId(), chatId, plan, projectTitle)
         _interaction.update { it.copy(notice = null) }
     }
 

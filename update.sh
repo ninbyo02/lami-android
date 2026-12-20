@@ -56,7 +56,7 @@ Subcommands:
   ./update.sh switch [options]      # create/switch branch from PR or commit (optionally push & update WORK_BRANCH)
   ./update.sh test   [options]      # build/install test on temp branch (no detached), then return & cleanup
   ./update.sh here-install [options]# build+install current branch (no pull)
-  ./update.sh promote [options]     # merge current branch into main, build, push, then install stable(main)
+  ./update.sh promote [options]     # verify and merge future -> main PR, then sync future
 
 update options:
   --host HOST          ADB connect host (allowed: 10.1.0.2, 10.5.5.3, 192.168.52.52; default: 10.5.5.3)
@@ -841,6 +841,10 @@ cmd_publish() {
   if [[ -z "$branch" ]]; then
     branch="$cur"
   fi
+  if [[ "$remote" == "$REMOTE_NAME" && "$no_push" -eq 0 && "$dry_run" -eq 0 &&
+        ( "$branch" == "main" || "$branch" == "future" ) ]]; then
+    die "Use a work branch and a locally verified PR to update $branch."
+  fi
 
   print_head_commit
 
@@ -1024,6 +1028,7 @@ cmd_switch() {
 }
 
 cmd_test() {
+  local phone_host="$DEFAULT_PHONE_HOST"
   local pr=""
   local commit=""
   local port="$DEFAULT_PORT"
@@ -1199,26 +1204,25 @@ cmd_here_install() {
   ok "here-install completed."
 }
 
-# Promote current feature branch into main, then optionally install stable(main).
+# Promote future through a protected PR; sync the resulting merge commit back.
 cmd_promote() {
   local base="main"
   local no_push=0
-  local dirty_mode="stop"
   local do_install=0
   local port="$DEFAULT_PORT"
   local flavor="$DEFAULT_ANDROID_FLAVOR"
   local clean=0
-  local msg=""
+  local msg="Promote future to main"
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --base) base="${2:?Missing base branch}"; shift 2 ;;
       --no-push) no_push=1; shift ;;
-      --wip) dirty_mode="wip"; shift ;;
-      --no-wip) dirty_mode="stop"; shift ;;
+      --wip) die "Commit changes on a work branch and merge its PR into future first." ;;
+      --no-wip) shift ;;
       --install) do_install=1; shift ;;
-      --port|-p) port="${2:?Missing port}"; shift 2 ;;
-      --flavor) flavor="$(normalize_android_flavor "${2:?Missing flavor}")"; shift 2 ;;
+      --port|-p) port="$(validate_adb_port "${2:?Missing port}")"; shift 2 ;;
+      --flavor) flavor="$(normalize_android_flavor "${2:?Missing flavor name}")"; shift 2 ;;
       --clean-install|-c) clean=1; shift ;;
       --message) msg="${2:?Missing message}"; shift 2 ;;
       --verbose|-v) VERBOSE=1; shift ;;
@@ -1228,69 +1232,65 @@ cmd_promote() {
   done
 
   require_cmd git
+  require_cmd gh
+  require_cmd python3
   ensure_git_repo
-  [[ -x ./gradlew ]] || die "gradlew not found or not executable. Run from repo root."
-
-  # ★追加: 実行開始時点のHEADを表示
-  print_head_commit
-
-  local auto_wip_commit=0
-  handle_dirty_wip_mode "promote" "$dirty_mode" auto_wip_commit
-
-  local from_branch
-  from_branch="$(current_branch_or_die)"
-  [[ "$from_branch" != "$base" ]] || die "You are already on '$base'. Promote from a feature branch."
-
-  git fetch -q "${REMOTE_NAME}" || true
-
-  info "Switching to base: $base"
-  git switch -q "$base"
-  git pull --ff-only "${REMOTE_NAME}" "$base" >/dev/null 2>&1 || true
-
-  # ★追加: baseへ切替後のHEADを表示
-  print_head_commit
-
-  if [[ -z "$msg" ]]; then
-    msg="merge: ${from_branch} -> ${base}"
+  [[ "$base" == "main" && "$(current_branch_or_die)" == "future" ]] ||
+    die "Promote only from future to main. Use a PR to future for work branches."
+  [[ -z "$(git status --porcelain)" ]] || die "Promotion requires a clean future checkout."
+  git fetch --no-tags "$REMOTE_NAME" main future
+  local head main_sha repo pr sync_pr
+  head=$(git rev-parse HEAD)
+  [[ "$head" == "$(git rev-parse "$REMOTE_NAME/future")" ]] ||
+    die "Update the local future checkout from origin/future first."
+  if ! git diff --quiet "$REMOTE_NAME/main" "$REMOTE_NAME/future"; then
+    git merge-base --is-ancestor "$REMOTE_NAME/main" HEAD ||
+      die "Synchronize main into future before promotion."
   fi
-
-  info "Merging with --no-ff: $from_branch"
-  git merge --no-ff "$from_branch" -m "$msg"
-
-  # ★追加: merge後のHEADを表示
-  print_head_commit
-
-  info "Running compileDebugKotlin on $base..."
-  ./gradlew :app:compileDebugKotlin
-  ok "build ok on $base"
-
   if [[ "$no_push" -eq 1 ]]; then
-    warn "Skipped push (--no-push)."
-  else
-    info "Pushing $base to ${REMOTE_NAME}..."
-    git push "${REMOTE_NAME}" "$base"
-    ok "pushed: ${REMOTE_NAME}/${base}"
+    [[ "$do_install" -eq 0 ]] || die "--install requires a merged main promotion."
+    python3 scripts/local_ci.py promote
+    return
   fi
 
+  repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+  if ! git diff --quiet "$REMOTE_NAME/main" "$REMOTE_NAME/future"; then
+    pr=$(gh pr list --repo "$repo" --state open --base main --head future --json number --jq '.[0].number // empty')
+    if [[ -z "$pr" ]]; then
+      gh pr create --repo "$repo" --base main --head future --title "$msg" \
+        --body "Promotion gated by the complete local CI on the PR test merge commit."
+      pr=$(gh pr list --repo "$repo" --state open --base main --head future --json number --jq '.[0].number // empty')
+    fi
+    [[ -n "$pr" ]] || die "Could not find the promotion PR."
+    python3 scripts/local_ci.py pr "$pr"
+    gh pr merge "$pr" --repo "$repo" --merge --match-head-commit "$head"
+    git fetch --no-tags "$REMOTE_NAME" main future
+  fi
+
+  main_sha=$(git rev-parse "$REMOTE_NAME/main")
+  if [[ "$main_sha" != "$(git rev-parse "$REMOTE_NAME/future")" ]]; then
+    git merge-base --is-ancestor "$REMOTE_NAME/future" "$REMOTE_NAME/main" ||
+      die "Future advanced during promotion. Merge main into a work branch and open a future PR."
+    git diff --quiet "$REMOTE_NAME/main" "$REMOTE_NAME/future" ||
+      die "Future and main differ; synchronize via a reviewed future PR."
+    sync_pr=$(gh pr list --repo "$repo" --state open --base future --head main --json number --jq '.[0].number // empty')
+    if [[ -z "$sync_pr" ]]; then
+      gh pr create --repo "$repo" --base future --head main --title "Sync future after promotion" \
+        --body "Keep the verified main merge commit in future; source trees are identical."
+      sync_pr=$(gh pr list --repo "$repo" --state open --base future --head main --json number --jq '.[0].number // empty')
+    fi
+    [[ -n "$sync_pr" ]] || die "Could not find the synchronization PR."
+    python3 scripts/local_ci.py pr "$sync_pr"
+    gh pr merge "$sync_pr" --repo "$repo" --merge --match-head-commit "$main_sha"
+    git fetch --no-tags "$REMOTE_NAME" future
+    git merge --ff-only "$REMOTE_NAME/future"
+  fi
   if [[ "$do_install" -eq 1 ]]; then
-    require_cmd adb
-    local device_count
-    device_count="$(adb_connect_and_count "$phone_host" "$port")"
-    [[ "$device_count" -ge 1 ]] || die "No device detected for install."
-    do_clean_uninstall_if_requested "$clean" "$flavor"
-    info "Installing stable build from $base with $(install_task_for_flavor "$flavor")..."
-    run_install_debug "$flavor"
-    ok "stable install ok: $base"
+    local install_args=(--commit "$main_sha" --install --flavor "$flavor" --port "$port")
+    if [[ "$clean" -eq 1 ]]; then install_args+=(--clean-install); fi
+    cmd_test "${install_args[@]}"
   fi
-
-  info "Returning to original branch: $from_branch"
-  git switch -q "$from_branch"
-
-  # ★追加: 復帰後のHEADを表示
-  print_head_commit
-
-  [[ "$auto_wip_commit" -eq 1 ]] && warn "NOTE: local WIP commit created. Undo: git reset --soft HEAD~1"
-  ok "promote completed."
+  ok "promote completed through verified pull requests"
 }
 
 # ------------------------------------------------------------------------------

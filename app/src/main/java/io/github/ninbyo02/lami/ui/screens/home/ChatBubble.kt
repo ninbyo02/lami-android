@@ -81,8 +81,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.spaces.hasSpaceTypeScript
 import io.github.ninbyo02.lami.drive.DriveLiteChatCheck
 import io.github.ninbyo02.lami.drive.DriveLiteChatVerifier
+import io.github.ninbyo02.lami.drive.DriveLiteChatReview
+import io.github.ninbyo02.lami.drive.DriveLiteResult
+import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.text.PythonCodeSyntaxInspector
 import io.github.ninbyo02.lami.ui.text.PythonCodeWarning
@@ -94,6 +98,9 @@ import io.github.ninbyo02.lami.ui.text.canDownloadHtml
 import io.github.ninbyo02.lami.ui.text.UNEXECUTED_EDIT_WARNING
 import io.github.ninbyo02.lami.ui.text.parseFencedCodeSegments
 import io.github.ninbyo02.lami.ui.text.prepareHtmlAttachments
+import io.github.ninbyo02.lami.codex.CodexHtmlClient
+import io.github.ninbyo02.lami.codex.CodexHtmlFile
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.ui.text.LatexMarkdownText
 import io.github.ninbyo02.lami.ui.text.PrepareLatexRenderer
 import io.github.ninbyo02.lami.ui.text.normalizeJapaneseMarkdownEmphasis
@@ -709,7 +716,7 @@ private fun decodeAttachmentUriStrings(attachmentUriStringsJson: String?): List<
 }
 
 @Composable
-fun PlainAssistantMessage(
+internal fun PlainAssistantMessage(
     message: String,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     isStreaming: Boolean = false,
@@ -724,7 +731,13 @@ fun PlainAssistantMessage(
     onInferenceStatsClick: (() -> Unit)? = null,
     verifyNumbers: Boolean = false,
     verificationQuestion: String? = null,
+    verificationResponse: String? = null,
+    verificationRevision: Long? = null,
+    loadVerificationResponse: (suspend () -> String?)? = null,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
+    messageContent: (@Composable () -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -758,18 +771,41 @@ fun PlainAssistantMessage(
     }
     val generationLimitLabel = assistantGenerationLimitLabel(inferenceStats?.finishReason)
     val canVerifyNumbers = verifyNumbers && generationLimitLabel == null
-    val checks = if (canVerifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED) {
-        remember(segments, verificationQuestion) {
-            DriveLiteChatVerifier.verify(
-                prose = segments.filterIsInstance<Segment.Text>().map { it.text },
-                precedingQuestion = verificationQuestion.takeIf { segments.size == 1 },
-            )
+    val review = if (canVerifyNumbers && !isStreaming && lifecycleStatus == MessageStatus.COMPLETED) {
+        val responseForVerification = verificationResponse ?: message
+        val state = remember(responseForVerification, verificationQuestion, verificationRevision) {
+            mutableStateOf<DriveLiteChatReview?>(null)
         }
+        LaunchedEffect(responseForVerification, verificationQuestion, verificationRevision) {
+            val storedResponse = try {
+                loadVerificationResponse?.invoke()
+            } catch (_: android.database.sqlite.SQLiteException) {
+                null
+            }
+            state.value = withContext(Dispatchers.Default) {
+                val original = (storedResponse ?: responseForVerification).substringBefore(WEB_SEARCH_SOURCE_DELIMITER)
+                val prose = if (original.length > DriveLiteChatVerifier.MAX_REPLY_LENGTH) listOf(original)
+                else parseFencedCodeSegments(original).filterIsInstance<Segment.Text>().map { it.text }
+                DriveLiteChatVerifier.review(prose = prose, precedingQuestion = verificationQuestion)
+            }
+        }
+        state.value
     } else {
-        emptyList()
+        null
     }
-    val (formulaChecks, proseChecks) = remember(checks) {
-        checks.filter { it.tex != null }.groupBy { it.tex.orEmpty() } to checks.filter { it.tex == null }
+    val visibleChecks = remember(review) {
+        val steps = review?.steps.orEmpty()
+        if (steps.size <= MAX_DRIVE_LITE_STEP_DETAILS) steps
+        else steps.sortedBy { it.result is DriveLiteResult.Verified }.take(MAX_DRIVE_LITE_STEP_DETAILS)
+    }
+    val (formulaChecks, proseChecks) = remember(visibleChecks, segments, messageContent == null) {
+        val renderedFormulas = if (messageContent == null && visibleChecks.any { it.tex != null }) {
+            segments.filterIsInstance<Segment.Text>().asSequence()
+                .flatMap { findLatexMath(normalizeJapaneseMarkdownEmphasis(it.text)).asSequence() }
+                .map(LatexMath::tex).toSet()
+        } else emptySet()
+        val (inline, belowReply) = visibleChecks.partition { it.tex in renderedFormulas }
+        inline.groupBy { it.tex.orEmpty() } to belowReply
     }
 
     Column(
@@ -778,13 +814,19 @@ fun PlainAssistantMessage(
             .padding(contentPadding)
             .testTag("assistantPlainMessage")
     ) {
-        MessageSegments(
-            segments = segments,
-            enableTextSelection = shouldEnableAssistantTextSelection,
-            isStreaming = isStreaming,
-            formulaChecks = formulaChecks,
-            verifyStreamingMath = canVerifyNumbers && isStreaming,
-        )
+        if (messageContent != null) {
+            messageContent()
+        } else {
+            MessageSegments(
+                segments = segments,
+                enableTextSelection = shouldEnableAssistantTextSelection,
+                isStreaming = isStreaming,
+                formulaChecks = formulaChecks,
+                verifyStreamingMath = canVerifyNumbers && isStreaming,
+                codexHtmlMessage = codexHtmlMessage,
+                codexHtmlClient = codexHtmlClient,
+            )
+        }
         val unstableTail = streamingSplit.unstable
         if (unstableTail.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -808,7 +850,7 @@ fun PlainAssistantMessage(
             Spacer(modifier = Modifier.height(8.dp))
             PythonSyntaxWarningSummary(warnings = pythonSyntaxWarnings)
         }
-        if (proseChecks.isNotEmpty()) DriveLiteChatVerification(proseChecks)
+        if (review != null) DriveLiteChatVerification(review, proseChecks, visibleChecks.size)
         if (!isStreaming) generationLimitLabel?.let { label ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -1186,6 +1228,8 @@ private fun MessageSegments(
     isStreaming: Boolean = false,
     formulaChecks: Map<String, List<DriveLiteChatCheck>> = emptyMap(),
     verifyStreamingMath: Boolean = false,
+    codexHtmlMessage: CodexHtmlMessage? = null,
+    codexHtmlClient: CodexHtmlClient? = null,
 ) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val markdownTextStyle = bodyMedium.copy(
@@ -1194,6 +1238,19 @@ private fun MessageSegments(
     )
     val inlineCodeBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
     val resources = LocalContext.current.resources
+    val codexFiles = remember(segments, codexHtmlMessage, codexHtmlClient, isStreaming) {
+        if (codexHtmlMessage == null || codexHtmlClient == null || isStreaming) emptyMap()
+        else {
+            val attachmentPositions = segments.mapIndexedNotNull { index, segment ->
+                (segment as? Segment.Code)?.pcHtmlPath?.let { it to index }
+            }.toMap()
+            codexHtmlMessage.artifacts.mapNotNull { artifact ->
+                attachmentPositions[artifact.path]?.let { index ->
+                    index to CodexHtmlFile(codexHtmlClient, codexHtmlMessage.bridgeUrl, artifact)
+                }
+            }.toMap()
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEachIndexed { index, segment ->
@@ -1269,6 +1326,7 @@ private fun MessageSegments(
                         showLineNumbers = shouldShowCodeLineNumbers,
                         allowHtmlDownload = canDownloadHtml(segment, isStreaming),
                         htmlFileName = segment.htmlFileName,
+                        codexFile = codexFiles[index],
                     )
                 }
             }
@@ -1438,6 +1496,7 @@ private fun CodeBlockCard(
     showLineNumbers: Boolean = true,
     allowHtmlDownload: Boolean = false,
     htmlFileName: String? = null,
+    codexFile: CodexHtmlFile? = null,
 ) {
     val clipboardManager = LocalClipboardManager.current
     val isHtml = remember(lang, code) { isHtmlCode(lang, code) }
@@ -1490,11 +1549,13 @@ private fun CodeBlockCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f, fill = false),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = lang?.takeIf { it.isNotBlank() } ?: "Code",
+                                text = codexFile?.artifact?.let { "${it.fileName} · v${it.version}" }
+                                    ?: (lang?.takeIf { it.isNotBlank() } ?: "Code"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = lerp(
                                     MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1526,8 +1587,8 @@ private fun CodeBlockCard(
                             )
                         }
                     }
-                    if (allowHtmlDownload && isHtml) {
-                        HtmlCodeDownloadActions(code, htmlFileName)
+                    if (allowHtmlDownload && isHtml && (codexFile != null || !hasSpaceTypeScript(code))) {
+                        HtmlCodeDownloadActions(code, htmlFileName, codexFile)
                     }
                     if (!showLineNumbers) {
                         Row(

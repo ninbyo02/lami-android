@@ -42,7 +42,8 @@ abstract class StageBundledAgentSkills : DefaultTask() {
             from(sourceDirectory) {
                 include("web-search/SKILL.md", "web-search/references/**",
                     "google-calendar/SKILL.md", "google-calendar/references/**",
-                    "device-motion/SKILL.md", "device-motion/references/**")
+                    "device-motion/SKILL.md", "device-motion/references/**",
+                    "link-test-payment/SKILL.md", "link-test-payment/references/**")
                 into("skills")
             }
             into(outputDirectory)
@@ -56,6 +57,11 @@ abstract class StageOzaki2Htp : DefaultTask() {
     abstract val libraries: DirectoryProperty
     @get:OutputDirectory
     abstract val assets: DirectoryProperty
+}
+
+abstract class StageStandardQairt : Exec() {
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
 }
 
 /** Native-library elements from runtime AARs are not matched by manifest merger keys. */
@@ -167,10 +173,24 @@ val imageBenchmark = providers.gradleProperty("lami.imageBenchmark")
 val tokenizerOnlyDiagnostic = providers.gradleProperty("lami.tokenizerOnlyDiagnostic")
     .map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyArtifactDir = providers.gradleProperty("lami.tokenizerOnlyArtifactDir")
+val haasJniDir = providers.gradleProperty("lami.haasJniDir")
 val tokenizerOnlyGpuEnabled = providers.gradleProperty("lami.tokenizerOnlyGpuEnabled").map { it.toBooleanStrict() }.orElse(true)
 val tokenizerOnlyForceFallback = providers.gradleProperty("lami.tokenizerOnlyForceFallback").map { it.toBooleanStrict() }.orElse(false)
 val tokenizerOnlyPackaged = tokenizerOnlyDiagnostic.get() || (tokenizerOnlyGpuEnabled.get() && tokenizerOnlyArtifactDir.isPresent)
 
+val workspaceMcpOAuth = providers.gradleProperty("lami.workspaceMcpOAuth")
+    .map { it.toBooleanStrict() }.orElse(false).get()
+val hotmailClientId = providers.gradleProperty("lami.hotmailClientId").orNull.orEmpty().trim()
+val hotmailSignatureHash = providers.gradleProperty("lami.hotmailSignatureHash").orNull.orEmpty().trim()
+require(hotmailClientId.isEmpty() == hotmailSignatureHash.isEmpty()) {
+    "Set lami.hotmailClientId and lami.hotmailSignatureHash together."
+}
+require(hotmailClientId.isEmpty() || Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}").matches(hotmailClientId)) {
+    "lami.hotmailClientId must be the Microsoft Entra application (client) ID."
+}
+require(hotmailSignatureHash.isEmpty() || Regex("[A-Za-z0-9+/]{27}=").matches(hotmailSignatureHash)) {
+    "lami.hotmailSignatureHash must be the Base64-encoded SHA-1 certificate hash."
+}
 
 android {
 
@@ -182,7 +202,7 @@ android {
     packaging.resources.merges += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md", "META-INF/NOTICE.md", "META-INF/NOTICE")
 
     defaultConfig {
-        applicationId = "io.github.ninbyo02.lami"
+        applicationId = if (workspaceMcpOAuth) "io.github.ninbyo02.lami.workspacemcp" else "io.github.ninbyo02.lami"
         minSdk = 34
         targetSdk = 36
         versionCode = 1
@@ -193,8 +213,16 @@ android {
         val buildPrNumber = resolveBuildPrNumber()
         buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
-        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
-        buildConfigField("String", "BUILD_PR_NUMBER", "\"$buildPrNumber\"")
+        // Keep commit and PR identifiers as runtime fields so a metadata-only
+        // change does not invalidate Kotlin's compile-time constant ABI.
+        buildConfigField("String", "GIT_SHA", "String.valueOf(\"$gitSha\")")
+        buildConfigField("String", "BUILD_PR_NUMBER", "String.valueOf(\"$buildPrNumber\")")
+        buildConfigField("Boolean", "WORKSPACE_MCP_OAUTH", workspaceMcpOAuth.toString())
+        buildConfigField("String", "HOTMAIL_CLIENT_ID", "\"$hotmailClientId\"")
+        buildConfigField("String", "HOTMAIL_SIGNATURE_HASH", "\"$hotmailSignatureHash\"")
+        manifestPlaceholders["lamiApplicationLabel"] = if (workspaceMcpOAuth) "Lami Workspace" else "@string/app_name"
+        manifestPlaceholders["hotmailRedirectPath"] = "/${hotmailSignatureHash.ifEmpty { "unconfigured" }}"
+        manifestPlaceholders["hotmailRedirectEnabled"] = hotmailClientId.isNotEmpty().toString()
         val generationSources = listOf("LamiSupertonicJapaneseText", "LamiSupertonicProsody", "LamiUniDicPronunciation",
             "JapaneseSpeechStream", "LamiSupertonicAudition", "SpeechTextBuilder", "ChatReplyPcm", "ChatReplyPacing",
             "SpeechJapaneseDateTime", "SpeechUnits", "VoiceAuditionTextChunks", "LamiJapaneseLoanwords", "JapaneseMorphology",
@@ -222,6 +250,9 @@ android {
             // Preserve learned readings after the memory mapping and code summary changes.
             "307c6854f7ce2b9d6ae199846aaf3f88c6336e45da8b0f9236685a53889bfaba" ->
                 "786a31c44cbe27eed209bd379e078c25bd73119c68f16aa5982561f028b8d9d3"
+            // Retaining an idle GPU session for microphone capture preserves the pronunciation rules.
+            "1e4da227bd91184ab81a9ef3ada10dec6dbf0c2b8d2b0e0d055d34b4903bc6bc" ->
+                "29401b5024579e93404866c2657f66aa14d89700a3b1765e0d04b3c2261893e6"
             else -> revision
         }
         buildConfigField("String", "SPEECH_QUALITY_FRONTEND_SHA", "\"$speechFrontend\"")
@@ -498,12 +529,9 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     sourceSets {
-        maybeCreate("standardDebug").apply {
-            if (standardDebugQairtEnabled) jniLibs.srcDir(standardQairtDebugJni)
-        }
+        maybeCreate("standardDebug")
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {
-                jniLibs.srcDir(standardQairtReleaseJni)
                 java.srcDir("src/standardNpuRuntime/java")
                 manifest.srcFile("src/standardNpuRuntime/AndroidManifest.xml")
             }
@@ -1193,21 +1221,20 @@ androidComponents.onVariants(androidComponents.selector().withFlavor("dispatchEx
 
     val capitalized = variant.name.replaceFirstChar(Char::uppercaseChar)
     val output = if (variant.buildType == "debug") standardQairtDebugJni else standardQairtReleaseJni
-    val stageRuntime = tasks.register<Exec>("stage${capitalized}Qairt250NativeLibs") {
+    val stageRuntime = tasks.register<StageStandardQairt>("stage${capitalized}Qairt250NativeLibs") {
         group = "build"
         inputs.file(standardQairtStager)
         inputs.file(standardQairtManifest)
         inputs.files(standardQairtSdk.map { sdk -> standardQairtSdkPaths.map(sdk::resolve) })
         inputs.dir(standardQairtNativeInputs)
-        outputs.dir(output)
+        libraries.set(output)
         doFirst {
             commandLine("python3", standardQairtStager, "--sdk", standardQairtSdk.get(),
-                "--native", standardQairtNativeInputs.get(), "--output", output.get().asFile)
+                "--native", standardQairtNativeInputs.get(), "--output", libraries.get().asFile)
         }
     }
-    tasks.matching { it.name == "merge${capitalized}JniLibFolders" }.configureEach {
-        dependsOn(stageRuntime)
-    }
+    // Register the producer with AGP so incremental builds track the selected variant's JNI inputs.
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(stageRuntime, StageStandardQairt::libraries)
 
     if (ozaki2HtpContext != null) {
         val source = layout.projectDirectory.file("src/main/cpp/lami_ozaki2_htp.cpp")
@@ -1594,9 +1621,21 @@ val localAutoLanguageSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu6.aar").asFile
 val localGpuStreamingSherpa = rootProject.layout.projectDirectory
     .file("artifacts/voice-audition/sherpa-onnx-1.13.6-lami-stream-gpu5.aar").asFile
+val localVoiceAuditionSherpas = listOf(localAutoLanguageSherpa, localGpuStreamingSherpa, localStreamingSherpa)
 val voiceAuditionSherpaOverride = providers.gradleProperty("lami.voiceAuditionSherpaAar").map { rootProject.file(it) }
     .orElse(providers.provider {
-        listOf(localAutoLanguageSherpa, localGpuStreamingSherpa, localStreamingSherpa).firstOrNull { it.isFile }
+        localVoiceAuditionSherpas.firstOrNull { it.isFile } ?: runCatching {
+            // Linked worktrees can share the main checkout's locally built voice runtime.
+            val commonDir = providers.exec {
+                commandLine("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().trim()
+            val checkout = File(commonDir).takeIf { it.name == ".git" && it.isDirectory }?.parentFile
+            checkout?.let { directory ->
+                localVoiceAuditionSherpas.map { directory.resolve("artifacts/voice-audition/${it.name}") }
+                    .firstOrNull { it.isFile }
+            }
+        }.getOrNull()
     })
 val voiceAuditionSherpaAar = layout.buildDirectory.file("generated/voice-audition/sherpa-onnx-1.13.6.aar")
 val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
@@ -1610,6 +1649,37 @@ val prepareVoiceAuditionRuntime by tasks.registering(Exec::class) {
         )
         voiceAuditionSherpaOverride.orNull?.let { args.addAll(listOf("--override", it.absolutePath)) }
         commandLine(args)
+    }
+}
+
+val haasJniRoot = layout.buildDirectory.dir("generated/haasAsrJniLibs")
+val haasAsrBuilder = rootProject.layout.projectDirectory.file("scripts/voice/build_haas_asr_android.sh")
+val haasAbis = listOf("arm64-v8a", "x86_64")
+val buildHaasAsrJni by tasks.registering(Exec::class) {
+    inputs.files(haasAsrBuilder, layout.projectDirectory.file("src/main/cpp/lami_haas_asr.cpp"),
+        layout.projectDirectory.file("src/main/cpp/lami_litert_gpu.h"))
+    inputs.property("ndkVersion", genieXAndroidNdkVersion)
+    outputs.files(haasJniRoot.map { directory ->
+        haasAbis.map { abi -> directory.file("$abi/liblami_haas_asr_jni.so") }
+    })
+    doFirst {
+        commandLine("bash", haasAsrBuilder.asFile.absolutePath,
+            genieXAndroidNdk.get().asFile.absolutePath, haasJniRoot.get().asFile.absolutePath)
+    }
+}
+val suppliedHaasJni = haasJniDir.orNull?.let { path ->
+    file(path).also { directory ->
+        require(haasAbis.any { directory.resolve("$it/liblami_haas_asr_jni.so").isFile }) {
+            "Build the Haas JNI before setting lami.haasJniDir"
+        }
+    }
+}
+if (suppliedHaasJni != null) {
+    android.sourceSets.getByName("main").jniLibs.srcDir(suppliedHaasJni)
+} else {
+    android.sourceSets.getByName("main").jniLibs.srcDir(haasJniRoot)
+    tasks.matching { it.name.endsWith("JniLibFolders") || it.name.endsWith("NativeLibs") }.configureEach {
+        dependsOn(buildHaasAsrJni)
     }
 }
 
@@ -1993,6 +2063,8 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.microsoft.identity.client:msal:8.7.0")
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("org.yaml:snakeyaml:2.7")
     implementation("androidx.datastore:datastore-preferences:1.1.1")

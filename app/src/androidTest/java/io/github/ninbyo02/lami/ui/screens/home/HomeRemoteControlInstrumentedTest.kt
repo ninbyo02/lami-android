@@ -9,9 +9,12 @@ import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumen
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.Companion.testBaseUrl
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.Instrumentation
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -41,6 +44,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -79,6 +83,8 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
+import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.InfraredTransmitSettingsStore
@@ -231,6 +237,57 @@ class HomeRemoteControlInstrumentedTest {
         compose.waitForIdle()
         compose.onNodeWithTag(SEND).assertIsEnabled()
         assertTrue(visitedRoutes.all { it == Routes.CHAT_ROOT })
+    }
+
+    @Test
+    fun sesameSuccessClosesTheCardAndAnUnconfirmedResultKeepsItInTheThread() {
+        val confirmed = "「玄関」の解錠状態を確認しました。"
+        val alreadySatisfied = "「玄関」の鍵はすでに解錠されています。"
+        val unconfirmed = "「玄関」の解錠結果は確認できていません。"
+        fixture.appendCompletedTurn("玄関を開けて", confirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.CONFIRMED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", alreadySatisfied,
+            SesameResultCardMetadata(SesameOperationOutcome.ALREADY_SATISFIED, "test-registration"))
+        fixture.appendCompletedTurn("玄関を開けて", unconfirmed,
+            SesameResultCardMetadata(SesameOperationOutcome.UNKNOWN, "test-registration"))
+        show()
+
+        val card = hasTestTag("sesame-conversation-result")
+        val messageList = hasAnyAncestor(hasTestTag(LIST))
+        val inThread = card and messageList
+        val refresh = hasTestTag("sesame-conversation-refresh")
+        fun assertSummaryInThread(reply: String) {
+            val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
+            compose.onNodeWithTag(LIST).performScrollToNode(summary)
+            compose.onNode(summary).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(summary)).assertIsDisplayed()
+            compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
+            compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
+        }
+        fun assertResultsInThread() {
+            assertSummaryInThread(confirmed)
+            assertSummaryInThread(alreadySatisfied)
+            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+            compose.onNode(inThread).assertIsDisplayed()
+            compose.onNode(refresh and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onNode(hasText(unconfirmed) and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onAllNodes(card).assertCountEquals(1)
+        }
+        assertResultsInThread()
+
+        val laterPrompt = "こんにちは"
+        send(laterPrompt)
+        compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
+
+        val laterReply = "こんにちは。次の話題です。"
+        fixture.appendCompletedTurn(laterPrompt, laterReply)
+        assertEquals(laterReply, fixture.messages().last().message)
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { visible.value = true }
+        compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
+        compose.waitForIdle()
+        assertResultsInThread()
     }
 
     @After fun cleanUp() {
@@ -854,10 +911,31 @@ class HomeRemoteControlInstrumentedTest {
             currentLocationReply(CurrentLocationFix(12.345678, -45.678901, 18f, 1_795_921_200_000, 500, "gps", false), "検査県検査市")
         }
         fixture.enableResultSpeech()
-        show(); send("ここは何処ですか")
+        show(); send("ここどこ？")
         compose.waitUntil(5_000) { reads.get() == 1 && fixture.cards().lastOrNull()?.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING }
         compose.onNodeWithTag(STATUS).assertTextContains("現在地を取得中", substring = true)
-        release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+        val openMap = compose.onNodeWithText("Google マップで開く")
+        openMap.assertDoesNotExist()
+        val launchedMap = AtomicReference<Intent>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW || intent.data?.host != "www.google.com") return null
+                launchedMap.set(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            release.complete(Unit); awaitPhase(InlineRemoteControlPhase.COMPLETED)
+            compose.onNodeWithText("開くと、この地点の座標をGoogle マップに渡します。").assertIsDisplayed()
+            assertNull(launchedMap.get())
+            openMap.assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { launchedMap.get() != null }
+            assertEquals("https://www.google.com/maps/search/?api=1&query=12.345678%2C-45.678901", launchedMap.get().data.toString())
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
         val row = fixture.cards().single()
         assertTrue(row.message.contains("検査県検査市")); assertTrue(row.message.contains("12.345678"))
         val metadata = row.remoteControlCardMetadata()!!
@@ -885,6 +963,7 @@ class HomeRemoteControlInstrumentedTest {
         assertTrue(row.remoteControlCardMetadata()!!.currentLocation)
         compose.onNodeWithText("Androidの現在地").assertIsDisplayed()
         compose.onNodeWithText("アプリの権限を開く").assertIsDisplayed()
+        compose.onNodeWithText("Google マップで開く").assertDoesNotExist()
         assertFalse(row.message.contains("緯度")); assertFalse(row.message.contains("Nature Remo"))
         assertEquals(1, fixture.spokenResults.size)
         assertTrue(fixture.normalMessages.isEmpty()); assertTrue(fixture.signals.isEmpty()); assertEquals(0, fixture.models.get())
@@ -2661,6 +2740,9 @@ class HomeRemoteControlInstrumentedTest {
             chats.chatDao().updateChatTitle(id, title, TitleSource.AUTO, TitleSource.TEMP)
         }
         fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
+        fun appendCompletedTurn(prompt: String, reply: String, card: SesameResultCardMetadata? = null) = runBlocking {
+            viewModel.insertCompletedTurn(chatId, prompt, reply, replySourceSummary = card?.encode())
+        }
         fun cards() = messages().filter { it.isRemoteControlCard() }
         fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }
         fun useProductionNormalNpu(model: File) {

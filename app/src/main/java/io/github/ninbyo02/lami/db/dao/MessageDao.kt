@@ -25,7 +25,7 @@ private const val MESSAGE_COLUMNS = """
 """
 private const val MESSAGE_BODY_BYTES = "length(CAST(message AS BLOB))"
 private const val BOUNDED_MESSAGE_COLUMNS = """
-    $MESSAGE_COLUMNS, codexHtmlManifest,
+    $MESSAGE_COLUMNS, codexHtmlManifest, NULL AS originalResponse,
     CASE WHEN $MESSAGE_BODY_BYTES <= $CHAT_HISTORY_BODY_CHUNK_BYTES THEN message ELSE '' END AS message,
     $MESSAGE_BODY_BYTES AS bodyBytes
 """
@@ -42,9 +42,9 @@ interface MessageDao {
     suspend fun insertMessage(message: Message)
 
     @Transaction
-    suspend fun insertCompletedTurn(prompt: Message, reply: Message) {
+    suspend fun insertCompletedTurn(prompt: Message, reply: Message): Long {
         insertMessage(prompt)
-        insertMessage(reply)
+        return insertMessageAndReturnId(reply)
     }
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -55,7 +55,7 @@ interface MessageDao {
 
     @Query(
         """
-        SELECT $MESSAGE_COLUMNS, codexHtmlManifest,
+        SELECT $MESSAGE_COLUMNS, codexHtmlManifest, NULL AS originalResponse,
             CASE WHEN isSendbyMe = 1 THEN message ELSE substr(message, 1, $CHAT_HISTORY_PREVIEW_LENGTH + 1) END AS message
         FROM chat_table WHERE chatId = :chatId ORDER BY messageID ASC
         """
@@ -68,16 +68,26 @@ interface MessageDao {
     @Transaction
     suspend fun readHistoryBody(messageId: Int): String? = readMessageBody(messageId, Long.MAX_VALUE)
 
-    private suspend fun readMessageBody(messageId: Int, maxBytes: Long): String? {
+    @Query("SELECT substr(CAST(originalResponse AS BLOB), :offset, :length) FROM chat_table WHERE messageID = :messageId")
+    suspend fun readOriginalResponseChunk(messageId: Int, offset: Long, length: Int): ByteArray?
+
+    private suspend fun readMessageBody(messageId: Int, maxBytes: Long): String? =
+        readChunkedText(messageId, maxBytes, ::readHistoryBodyChunk)
+
+    private suspend fun readChunkedText(
+        messageId: Int,
+        maxBytes: Long,
+        readChunk: suspend (Int, Long, Int) -> ByteArray?,
+    ): String? {
         val firstLength = minOf(maxBytes, CHAT_HISTORY_BODY_CHUNK_BYTES.toLong()).toInt()
-        val first = readHistoryBodyChunk(messageId, 1, firstLength) ?: return null
+        val first = readChunk(messageId, 1, firstLength) ?: return null
         if (first.size < firstLength || first.size.toLong() == maxBytes) return first.toString(Charsets.UTF_8)
         val bytes = ByteArrayOutputStream(first.size * 2)
         bytes.write(first)
         var read = first.size.toLong()
         while (read < maxBytes) {
             val length = minOf(maxBytes - read, CHAT_HISTORY_BODY_CHUNK_BYTES.toLong()).toInt()
-            val chunk = readHistoryBodyChunk(messageId, read + 1, length) ?: return null
+            val chunk = readChunk(messageId, read + 1, length) ?: return null
             bytes.write(chunk)
             read += chunk.size
             if (chunk.size < length) break
@@ -87,7 +97,7 @@ interface MessageDao {
 
     @Query(
         """
-        SELECT $MESSAGE_COLUMNS, NULL AS codexHtmlManifest,
+        SELECT $MESSAGE_COLUMNS, NULL AS codexHtmlManifest, NULL AS originalResponse,
             CASE WHEN $MESSAGE_BODY_BYTES <= min(:maxBodyBytes, $CHAT_HISTORY_BODY_CHUNK_BYTES)
                 THEN message ELSE '' END AS message,
             $MESSAGE_BODY_BYTES AS bodyBytes
@@ -115,7 +125,12 @@ interface MessageDao {
 
     @Transaction
     suspend fun getMessageById(messageId: Int): Message? =
-        getMessageRowById(messageId)?.let { hydrateMessage(it) }
+        getMessageRowById(messageId)?.let { row ->
+            // Raw responses may exceed the cursor-window limit. Load them only for explicit reads.
+            hydrateMessage(row)?.copy(
+                originalResponse = readChunkedText(messageId, Long.MAX_VALUE, ::readOriginalResponseChunk),
+            )
+        }
 
     private suspend fun hydrateMessage(row: ChatMessageRow, maxBodyBytes: Long = Long.MAX_VALUE): Message? {
         if (row.bodyBytes <= minOf(maxBodyBytes, CHAT_HISTORY_BODY_CHUNK_BYTES.toLong())) return row.record
@@ -166,6 +181,7 @@ interface MessageDao {
         """
         UPDATE chat_table
         SET message = :message,
+            originalResponse = :originalResponse,
             status = 'COMPLETED',
             errorCode = NULL,
             updatedAtEpochMs = :updatedAtEpochMs
@@ -178,6 +194,7 @@ interface MessageDao {
         messageId: Int,
         message: String,
         updatedAtEpochMs: Long,
+        originalResponse: String? = null,
     ): Int
 
     @Query(

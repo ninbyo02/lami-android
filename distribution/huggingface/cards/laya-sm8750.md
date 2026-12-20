@@ -23,7 +23,7 @@ LAMIの入力分類に用いる、Laya派生モデルのSM8750 HTP v79用コン�
 
 | 項目 | 内容 |
 | --- | --- |
-| 配布者 | takaX15 / LAMI |
+| 配布者 | ninbyo02 / LAMI |
 | 用途 | LAMIの固定プロンプトに対する入力分類 |
 | 対応ターゲット | Qualcomm SM8750 / HTP v79 |
 | QAIRT | 2.50.40.260831 |
@@ -48,7 +48,7 @@ LAMIの入力分類に用いる、Laya派生モデルのSM8750 HTP v79用コン�
 アップロード後は、配布時に案内する40文字のコミットSHAを`REVISION`に指定して取得します。非公開の候補には配布先へのアクセス権も必要です。
 
 ```bash
-hf download takaX15/lami-laya-sm8750 \
+hf download ninbyo02/lami-laya-sm8750 \
   --revision REVISION --local-dir ./lami-laya-sm8750
 
 cd lami-laya-sm8750

@@ -59,11 +59,15 @@ class Qairt244ModelPathResolverTest {
         val modelsDir = temporaryFolder.newFolder("local_models")
         val orphan = createModel(modelsDir, "100_${Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME}")
         val selected = createModel(modelsDir, "200_${Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME}")
+        val protected = createModel(modelsDir, "300_${Qairt244ModelPathResolver.LEGACY_MODEL_BASENAME}")
         val generic = createModel(modelsDir, "300_gemma-4-E2B-it.litertlm")
+        val loadedModel = requireNotNull(Qairt244ModelPathResolver.snapshotBeforeLoad(selected.absolutePath))
 
         val cleanup = Qairt244ModelPathResolver.cleanupOrphanedCompatibleCopies(
             localModelsDir = modelsDir,
             selectedModelPath = selected.absolutePath,
+            loadedModel = loadedModel,
+            protectedModelPath = protected.absolutePath,
         )
 
         assertTrue(cleanup.selectedPathValid)
@@ -71,7 +75,28 @@ class Qairt244ModelPathResolverTest {
         assertTrue(cleanup.failedPaths.isEmpty())
         assertFalse(orphan.exists())
         assertTrue(selected.exists())
+        assertTrue(protected.exists())
         assertTrue(generic.exists())
+    }
+
+    @Test
+    fun `cleanup preserves copies if the loaded model was truncated before cleanup`() {
+        val modelsDir = temporaryFolder.newFolder("local_models")
+        val previous = createModel(modelsDir, "100_${Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME}")
+        val selected = createModel(modelsDir, "200_${Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME}")
+        val loadedModel = requireNotNull(Qairt244ModelPathResolver.snapshotBeforeLoad(selected.absolutePath))
+        selected.writeText("mo")
+
+        assertTrue(Qairt244ModelPathResolver.resolve(modelsDir, selected.absolutePath).resolved)
+        val cleanup = Qairt244ModelPathResolver.cleanupOrphanedCompatibleCopies(
+            localModelsDir = modelsDir,
+            selectedModelPath = selected.absolutePath,
+            loadedModel = loadedModel,
+        )
+
+        assertFalse(cleanup.selectedPathValid)
+        assertTrue(cleanup.deletedPaths.isEmpty())
+        assertEquals("model", previous.readText())
     }
 
     private fun createModel(directory: File, name: String): File =

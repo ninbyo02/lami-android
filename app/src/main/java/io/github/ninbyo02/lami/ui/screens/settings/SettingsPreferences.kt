@@ -19,7 +19,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.SpriteSheetSelection
 import io.github.ninbyo02.lami.data.normalize
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.geniex.GenieXModel
@@ -37,6 +39,7 @@ import io.github.ninbyo02.lami.tts.LamiSupertonicGpuBundle
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
 import io.github.ninbyo02.lami.viewmodels.StrataConnectionSettings
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
+import io.github.ninbyo02.lami.viewmodels.OpenAiCompatibleConfig
 import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
 import io.github.ninbyo02.lami.viewmodels.resolveErrorKey
 import kotlinx.coroutines.flow.Flow
@@ -63,7 +66,8 @@ const val MIN_CHAT_LAMI_AVATAR_SIZE_DP = 48
 const val MAX_CHAT_LAMI_AVATAR_SIZE_DP = 64
 
 private val Context.dataStore by preferencesDataStore(
-    name = resolveSettingsDataStoreName()
+    name = resolveSettingsDataStoreName(),
+    produceMigrations = { context -> listOf(GenieXNpuCompatibilityMigration(context.applicationContext)) },
 )
 
 @VisibleForTesting
@@ -77,7 +81,7 @@ private fun resolveSettingsDataStoreName(): String {
     }
 }
 
-private fun isAndroidInstrumentationActive(): Boolean {
+internal fun isAndroidInstrumentationActive(): Boolean {
     return runCatching {
         val activityThreadClass = Class.forName("android.app.ActivityThread")
         val currentThread = activityThreadClass
@@ -921,6 +925,19 @@ class SettingsPreferences(private val context: Context) {
 
     internal suspend fun legacyServerSettings(): LegacyServerSettings = legacyServerSettingsFlow.first()
 
+    internal suspend fun codexConnectionForBridge(bridgeUrl: String): OpenAiCompatibleConfig? {
+        fun StrataConnectionSettings.config(): OpenAiCompatibleConfig? {
+            if (baseUrl.isBlank() || apiKey.isBlank()) return null
+            val config = RemoteProvider.CODEX.toOpenAiCompatibleConfig(baseUrl, this)
+            return config.takeIf { it.baseUrl == bridgeUrl && !it.defaultApiKey.isNullOrBlank() }
+        }
+        remoteConnectionProfileFlow.first().codex.connection.config()?.let { return it }
+        val registered = serverProfilesDao.hosts().firstNotNullOfOrNull { host ->
+            StrataConnectionSettings(host.codexUrl, host.codexKey).config()
+        }
+        return registered ?: legacyServerSettings().codex.connection.config()
+    }
+
     internal suspend fun remoteProfileFor(baseUrl: String, fallback: RemoteProvider? = null): RemoteConnectionProfile {
         val legacy = legacyServerSettings()
         val saved = serverProfilesDao.findConnection(baseUrl)
@@ -1001,11 +1018,17 @@ class SettingsPreferences(private val context: Context) {
         preferences[characterAnimationEnabledKey] ?: true
     }
 
-    val spriteSheetConfig: Flow<SpriteSheetConfig> = context.dataStore.data.map { preferences ->
+    val spriteSheetSelection: Flow<SpriteSheetSelection> = context.dataStore.data.map { preferences ->
         val json = preferences[spriteSheetConfigKey]
         val parsed = json?.let { SpriteSheetConfig.fromJson(it) }
-        parsed?.normalize(defaultSpriteSheetConfig) ?: defaultSpriteSheetConfig
-    }
+        SpriteSheetSelection(
+            config = parsed?.normalize(defaultSpriteSheetConfig) ?: defaultSpriteSheetConfig,
+            overrideEnabled = preferences[spriteCurrentSheetOverrideEnabledKey] ?: false,
+            updatedAt = preferences[spriteCurrentSheetOverrideUpdatedAtKey],
+        )
+    }.distinctUntilChanged()
+
+    val spriteSheetConfig: Flow<SpriteSheetConfig> = spriteSheetSelection.map { it.config }.distinctUntilChanged()
 
     val spriteCurrentSheetOverrideEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[spriteCurrentSheetOverrideEnabledKey] ?: false
@@ -1545,6 +1568,19 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[spriteCurrentSheetOverrideEnabledKey] = enabled
             preferences[spriteCurrentSheetOverrideUpdatedAtKey] = updatedAt
+        }
+    }
+
+    internal suspend fun saveSpriteSheetSelection(selection: SpriteSheetSelection) {
+        context.dataStore.edit { preferences ->
+            preferences[spriteSheetConfigKey] = selection.config.toJson()
+            preferences[spriteCurrentSheetOverrideEnabledKey] = selection.overrideEnabled
+            val updatedAt = selection.updatedAt
+            if (updatedAt == null) {
+                preferences.remove(spriteCurrentSheetOverrideUpdatedAtKey)
+            } else {
+                preferences[spriteCurrentSheetOverrideUpdatedAtKey] = updatedAt
+            }
         }
     }
 
@@ -3180,6 +3216,18 @@ internal class LiveReplyPreparationPreference(context: Context) {
     private val key = booleanPreferencesKey("live_reply_preparation")
 
     val enabled: Flow<Boolean> = store.data.map { it[key] ?: false }.distinctUntilChanged()
+
+    suspend fun setEnabled(value: Boolean) {
+        store.edit { it[key] = value }
+    }
+}
+
+internal class LiveHaasAsrPreference(context: Context) {
+    private val appContext = context.applicationContext
+    private val store = appContext.dataStore
+    private val key = booleanPreferencesKey("live_haas_asr_enabled")
+
+    val enabled: Flow<Boolean> = store.data.map { it[key] ?: LamiHaasAsr.enabledByDefault(appContext) }.distinctUntilChanged()
 
     suspend fun setEnabled(value: Boolean) {
         store.edit { it[key] = value }

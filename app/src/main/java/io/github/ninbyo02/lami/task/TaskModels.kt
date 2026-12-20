@@ -18,7 +18,14 @@ enum class TaskControl { RUN, PAUSE, CANCEL }
 enum class TaskBlock { USER_PAUSED, FOREGROUND_REQUIRED, RECOVERY_REQUIRED, POLICY_CHANGED, OUTCOME_UNKNOWN, CALENDAR_PERMISSION_REQUIRED }
 enum class EffectKind { READ_ONLY, WRITE }
 
-@Entity(tableName = "agent_task", indices = [Index(value = ["originKey"], unique = true), Index("chatId")])
+@Entity(tableName = "task_project")
+data class TaskProject(@PrimaryKey val id: String, val title: String)
+
+@Entity(
+    tableName = "agent_task",
+    foreignKeys = [ForeignKey(TaskProject::class, ["id"], ["projectId"], onDelete = ForeignKey.SET_NULL)],
+    indices = [Index(value = ["originKey"], unique = true), Index("chatId"), Index("projectId")],
+)
 data class AgentTask(
     @PrimaryKey val id: String,
     val originKey: String,
@@ -37,6 +44,7 @@ data class AgentTask(
     val finalMessageId: Int?,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
+    val projectId: String? = null,
 )
 
 @Entity(
@@ -142,6 +150,8 @@ data class TaskSnapshot(
     @Embedded val task: AgentTask,
     @Relation(entity = TaskStep::class, parentColumn = "id", entityColumn = "taskId")
     val steps: List<TaskStepSnapshot>,
+    @Relation(parentColumn = "projectId", entityColumn = "id")
+    val project: TaskProject? = null,
 ) {
     internal val currentStep get() = steps.filter { it.step.state != StepState.SUCCEEDED }.minByOrNull { it.step.ordinal }
 }

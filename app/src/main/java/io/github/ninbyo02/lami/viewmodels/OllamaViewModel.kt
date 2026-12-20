@@ -17,6 +17,7 @@ import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
@@ -30,6 +31,8 @@ import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerAttempt
+import io.github.ninbyo02.lami.ui.screens.home.generateLiveAnswer
 import io.github.ninbyo02.lami.ui.screens.home.NpuImageInputPolicy
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
@@ -63,6 +66,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Call as OkHttpCall
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -254,6 +259,11 @@ class OllamaViewModel(
 
     private val _chats = MutableStateFlow<List<Chat>>(emptyList())
     val chats: StateFlow<List<Chat>> = _chats
+    // Claiming a chat and deleting an abandoned placeholder must not overlap.
+    private val emptyChatCleanupMutex = Mutex()
+    private val displayedChats = mutableMapOf<Any, Int>()
+    private val scheduledEmptyChatDeletes = mutableMapOf<Int, Job>()
+    private var initialEmptyChatCleanupDone = false
     private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
     val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
     private val _isLoadingModels = MutableStateFlow(false)
@@ -337,9 +347,6 @@ class OllamaViewModel(
             chatRepository.allChats.collect {
                 _chats.value = it
             }
-        }
-        viewModelScope.launch {
-            chatRepository.cleanupEmptyTempPlaceholderChats()
         }
         viewModelScope.launch {
             chatRepository.interruptInFlightAssistantMessagesAfterRestart(
@@ -448,9 +455,13 @@ class OllamaViewModel(
         chatRepository.insert(message)
     }
 
-    internal suspend fun insertCompletedTurn(chatId: Int, prompt: String, reply: String, imageUri: String? = null) {
-        chatRepository.insertCompletedTurn(chatId, prompt, reply, imageUri)
-    }
+    internal suspend fun insertCompletedTurn(
+        chatId: Int,
+        prompt: String,
+        reply: String,
+        imageUri: String? = null,
+        replySourceSummary: String? = null,
+    ): Long = chatRepository.insertCompletedTurn(chatId, prompt, reply, imageUri, replySourceSummary)
 
     suspend fun markAssistantMessageGenerating(messageId: Int): Boolean =
         chatRepository.markAssistantMessageGenerating(messageId)
@@ -458,8 +469,8 @@ class OllamaViewModel(
     suspend fun updateGeneratingAssistantMessageContent(messageId: Int, message: String): Boolean =
         chatRepository.updateGeneratingAssistantMessageContent(messageId, message)
 
-    suspend fun completeAssistantMessage(messageId: Int, message: String): Boolean =
-        chatRepository.completeAssistantMessage(messageId, message)
+    suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String? = null): Boolean =
+        chatRepository.completeAssistantMessage(messageId, message, originalResponse = originalResponse)
 
     suspend fun cancelAssistantMessage(messageId: Int): Boolean =
         chatRepository.cancelAssistantMessage(messageId)
@@ -473,18 +484,59 @@ class OllamaViewModel(
         }
     }
 
-    suspend fun insertChatAndReturnId(chat: Chat): Int {
+    suspend fun insertChatAndReturnId(chat: Chat, displayOwner: Any? = null): Int = emptyChatCleanupMutex.withLock {
         val chatId = chatRepository.newChat(chat)
-        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
+        if (displayOwner != null) {
+            registerDisplayedChat(displayOwner, chatId)
+        } else if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title) && chatId > 0) {
             scheduleAutoDeleteForEmptyTempChat(chatId)
         }
-        return chatId
+        chatId
+    }
+
+    internal suspend fun retainDisplayedChat(owner: Any, chatId: Int): Boolean = emptyChatCleanupMutex.withLock {
+        if (chatRepository.getChatById(chatId) == null) return@withLock false
+        registerDisplayedChat(owner, chatId)
+        true
+    }
+
+    internal fun releaseDisplayedChat(owner: Any) = viewModelScope.launch {
+        emptyChatCleanupMutex.withLock {
+            scheduleCleanupAfterDisplay(displayedChats.remove(owner))
+        }
+    }
+
+    private suspend fun registerDisplayedChat(owner: Any, chatId: Int) {
+        scheduledEmptyChatDeletes.remove(chatId)?.cancel()
+        val previous = displayedChats.put(owner, chatId)
+        if (previous != chatId) scheduleCleanupAfterDisplay(previous)
+
+        // Wait for the first screen to claim its restored or newly created chat
+        // before removing placeholders left behind by an earlier application session.
+        if (!initialEmptyChatCleanupDone) {
+            chatRepository.cleanupEmptyTempPlaceholderChats(displayedChats.values.toSet())
+            initialEmptyChatCleanupDone = true
+        }
+    }
+
+    private suspend fun scheduleCleanupAfterDisplay(chatId: Int?) {
+        if (chatId == null || chatId in displayedChats.values) return
+        val chat = chatRepository.getChatById(chatId) ?: return
+        if (chat.titleSource == TitleSource.TEMP && isPlaceholderTitle(chat.title)) {
+            scheduleAutoDeleteForEmptyTempChat(chatId)
+        }
     }
 
     private fun scheduleAutoDeleteForEmptyTempChat(chatId: Int) {
-        viewModelScope.launch {
+        scheduledEmptyChatDeletes.remove(chatId)?.cancel()
+        scheduledEmptyChatDeletes[chatId] = viewModelScope.launch {
             delay(AUTO_DELETE_DELAY_MS)
-            chatRepository.deleteChatIfStillEmptyTempPlaceholder(chatId)
+            emptyChatCleanupMutex.withLock {
+                scheduledEmptyChatDeletes.remove(chatId)
+                if (chatId !in displayedChats.values) {
+                    chatRepository.deleteChatIfStillEmptyTempPlaceholder(chatId)
+                }
+            }
         }
     }
 
@@ -563,6 +615,7 @@ class OllamaViewModel(
         isLiveConversation: Boolean = false,
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
+        onLiveAnswerRetry: (() -> Unit)? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -695,13 +748,12 @@ class OllamaViewModel(
             onInferenceStarting?.invoke()
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
-            val generationStartedAtMs = SystemClock.elapsedRealtime()
-            val progress = LiveInferenceProgress(generationStartedAtMs)
-            val requestProgress = RemoteInferenceProgress(chatId, progress)
+            var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
+            var requestProgress = RemoteInferenceProgress(chatId, progress)
             _remoteInferenceProgress.value = requestProgress
             val contextWindowFetchState = resolveContextWindowFetchState(modelKey)
             prefetchEffectiveContextWindow(modelKey, profile.connection)
-            val streamingResult = withContext(Dispatchers.IO) {
+            suspend fun collectAnswer(attempt: LiveAnswerAttempt?): StreamingResult =
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
                         val videoTranscript = transcribeLemonadeVideoAudio(
@@ -732,6 +784,7 @@ class OllamaViewModel(
                         codexSettings = codexSettings.takeIf { useCodex },
                         connectionSettings = profile.connection,
                         unloadMode = profile.unloadMode,
+                        liveAttempt = attempt,
                     )
                 } else {
                     val request = OllamaRequest(
@@ -741,8 +794,26 @@ class OllamaViewModel(
                         options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
                         keepAlive = if (activeRemoteProvider == RemoteProvider.OLLAMA) profile.unloadMode.ollamaKeepAlive() else null,
                     )
-                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress)
+                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress, attempt)
                 }
+            val streamingResult = withContext(Dispatchers.IO) {
+                if (isLiveConversation && !useCodex) generateLiveAnswer(
+                    isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
+                    onRetry = { failure ->
+                        Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
+                        progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
+                        requestProgress = RemoteInferenceProgress(chatId, progress)
+                        _remoteInferenceProgress.value = requestProgress
+                        onLiveAnswerRetry?.invoke()
+                    },
+                    cancelGeneration = {
+                        if (isRemoteRequestGenerationActive(requestGeneration)) {
+                            activeRemoteCall?.cancel()
+                            activeOpenAiCompatibleCall?.cancel()
+                        }
+                    },
+                    generate = ::collectAnswer,
+                ) else collectAnswer(null)
             }
             ensureRemoteRequestGenerationActive(requestGeneration)
             val finalText = replyContext?.finalReply(streamingResult.text) ?: streamingResult.text
@@ -804,6 +875,8 @@ class OllamaViewModel(
                     outputText = finalText,
                     codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
                     codexSpeechText = streamingResult.codexSpeechText,
+                    codexHtmlManifest = streamingResult.codexHtmlManifest,
+                    originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != 0L) {
                     scheduleLemonadeAutoUnloadIfNeeded(
@@ -872,6 +945,7 @@ class OllamaViewModel(
         request: OllamaRequest,
         requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
+        liveAttempt: LiveAnswerAttempt?,
     ): StreamingResult {
         val progress = requestProgress.progress
         val call = api.generateTextStream(request)
@@ -892,6 +966,7 @@ class OllamaViewModel(
                 MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> null
             }
             val edgeGalleryTextBuilder = StringBuilder()
+            val originalResponse = StringBuilder()
             var doneReceived = false
             val streamingUiUpdateIntervalMs = 80L
             val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
@@ -917,6 +992,7 @@ class OllamaViewModel(
                         timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                     }
                     val chunkText = chunk.text
+                    if (chunkText != null) originalResponse.append(chunkText)
                     val shouldAppendChunk = when (activeMarkdownStreamingMode) {
                         MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
                             (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
@@ -942,7 +1018,7 @@ class OllamaViewModel(
                                 currentText.lastOrNull() in priorityFlushChars
                         if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
                             ensureRemoteRequestGenerationActive(requestGeneration)
-                            publishStreamingText(requestProgress, currentText)
+                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             lastUiUpdateAtMs = nowMs
                             latestFlushedText = currentText
@@ -956,7 +1032,7 @@ class OllamaViewModel(
                             MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
                         }
                         if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                            publishStreamingText(requestProgress, currentText)
+                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             latestFlushedText = currentText
                         }
@@ -978,11 +1054,12 @@ class OllamaViewModel(
             }
             if (latestFlushedText != finalizedTextForPersist) {
                 ensureRemoteRequestGenerationActive(requestGeneration)
-                publishStreamingText(requestProgress, finalizedTextForPersist)
+                publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
                 assistantUpdateCount += 1
             }
             return StreamingResult(
                 text = finalizedTextForPersist,
+                originalResponse = originalResponse.toString().trim().takeUnless { it == finalizedTextForPersist },
                 finalChunk = finalChunk,
                 timeToFirstTokenMs = timeToFirstTokenMs,
                 assistantUpdateCount = assistantUpdateCount,
@@ -1013,6 +1090,7 @@ class OllamaViewModel(
         codexSettings: CodexExecutionSettings? = null,
         connectionSettings: StrataConnectionSettings,
         unloadMode: LemonadeAutoUnloadMode,
+        liveAttempt: LiveAnswerAttempt? = null,
     ): StreamingResult {
         val progress = requestProgress.progress
         val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, connectionSettings)
@@ -1039,6 +1117,7 @@ class OllamaViewModel(
         var finishReason: String
         var finalUsage: OpenAiCompatibleStreamUsage? = null
         var codexReport: String? = null
+        var codexHtmlManifest: String? = null
         var responseModel: String? = null
         var timeToFirstTokenMs: Long? = null
         var assistantUpdateCount = 0
@@ -1082,7 +1161,7 @@ class OllamaViewModel(
                                 chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
                             if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
                                 ensureRemoteRequestGenerationActive(requestGeneration)
-                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text)
+                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
                                 assistantUpdateCount += 1
                                 latestFlushedText = currentText
                                 lastUiUpdateAtMs = nowMs
@@ -1091,6 +1170,9 @@ class OllamaViewModel(
                         if (chunk.done) {
                             finalUsage = chunk.usage
                             codexReport = chunk.codexReport
+                            if (codexSettings != null) {
+                                codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
+                            }
                             streamFinishReason = chunk.finishReason ?: "stop"
                             break
                         }
@@ -1113,7 +1195,7 @@ class OllamaViewModel(
         }
         if (latestFlushedText != finalText) {
             ensureRemoteRequestGenerationActive(requestGeneration)
-            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text)
+            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
             assistantUpdateCount += 1
         }
         if (provider == RemoteProvider.LEMONADE && codexSettings == null && unloadMode.delayMs == 0L) {
@@ -1143,10 +1225,17 @@ class OllamaViewModel(
             assistantUpdateCount = assistantUpdateCount,
             codexReport = codexReport,
             codexSpeechText = codexSpeech?.finish(codexReport),
+            codexHtmlManifest = codexHtmlManifest,
         )
     }
 
-    private fun publishStreamingText(requestProgress: RemoteInferenceProgress, text: String, codexSpeechText: String? = null) {
+    private fun publishStreamingText(
+        requestProgress: RemoteInferenceProgress,
+        text: String,
+        codexSpeechText: String? = null,
+        liveAttempt: LiveAnswerAttempt? = null,
+    ) {
+        if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return
         requestProgress.publishText(text, SystemClock.elapsedRealtime())
         onResponseReceived(text.length)
         _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)
@@ -1738,11 +1827,13 @@ class OllamaViewModel(
 
     private data class StreamingResult(
         val text: String,
+        val originalResponse: String? = null,
         val finalChunk: StreamChunk? = null,
         val timeToFirstTokenMs: Long? = null,
         val assistantUpdateCount: Int = 0,
         val codexReport: String? = null,
         val codexSpeechText: String? = null,
+        val codexHtmlManifest: String? = null,
     )
 
     private data class StreamChunk(

@@ -53,8 +53,9 @@ The feature list covers the development source. Experimental features have addit
 | Live conversation | Voice conversation with a character view, optional camera, and an interaction lock. Requires a configured chat model and a supported speech recognizer. |
 | Remote models | Register inference servers and choose a model in chat. Media and tool support depend on the selected server/model and capability checks. [Server types](#remote-backends) |
 | Local-model controls | Model import/selection, backend routing, lifecycle management, inference statistics, and diagnostics. The inference runtimes below remain experimental. |
-| Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, and `device-motion` skills are loaded by the app. |
+| Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, `device-motion`, and `link-test-payment` skills are loaded by the app. |
 | Calendar | Confirmed creation of timed single events from Japanese text or on-device Japanese OCR, and queries against calendars synchronized to the device. |
+| Link test payments | Create a JPY test spend request through the authenticated PC bridge and Link CLI, approve it in Link, and verify the test virtual card. [Setup and usage](tools/codex_bridge/README.md#linkテスト決済). |
 | Device level | Accelerometer-based tilt/stability readings, continuous level measurement, spoken guidance, and silence while holding the center. |
 | HTML | Download completed HTML to Downloads/LAMI and run it in an installed browser, including a local browser-player route for sensor APIs. |
 | Codex on a PC | Optional authenticated bridge to an installed Codex CLI, using the selected compatible service and model. [PC setup and supported services](tools/codex_bridge/README.md) |
@@ -64,6 +65,7 @@ The feature list covers the development source. Experimental features have addit
 
 ### Experimental
 
+- SESAME / WiFi Module 2 integration (added 2026-12-14): native setup, cloud status/battery, explicit lock, and device-authenticated unlock. Open **Settings → セサミの鍵** or type **セサミ** in chat. Real-lock and device-authentication validation is pending. [Setup and behavior](docs/sesame-wifi2-integration.md).
 - LiteRT-LM local CPU/GPU inference, model-dependent image/audio/video input, held-engine reuse, and performance tuning.
 - Qualcomm NPU inference, including a gated Conversation API route with asynchronous partial responses. Automatic routing can consider an eligible configured NPU model; a compatible build, native runtime, model, and device are still required.
 - GenieX GGUF inference and streaming, with backend/model/device-specific requirements.
@@ -114,15 +116,17 @@ With **CodexでPC作業** enabled, the PC bridge passes the selected supported s
 
 ### Sprite editing and animation settings
 
-Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグツール** (Debug tools). The editor supports PNG import, selection editing, copy/paste, undo/redo, palette and color adjustments, background removal, resizing, local saving, PNG export, and applying an edited image to the current sprite. Local Save and PNG Export are separate operations.
+Open **Sprite Editor** and **Sprite Settings** from **Settings → デバッグツール** (Debug tools). The editor supports PNG import, selection editing, copy/paste, undo/redo, palette and color adjustments, background removal, resizing, mouth-region configuration and preview, local saving, PNG export, and applying an edited image to the current sprite. Local Save and PNG Export are separate operations.
 
-Sprite Settings provides per-state frame sequences, timing, insertion animations, previews, persistent settings, and JSON copying. These tools are implemented; QR sharing and a complete personality-sharing package remain planned.
+Sprite Settings provides per-state frame sequences, timing, insertion animations, normal and face crop regions, mouth-region composition and mouth pose selection, previews, persistent settings, and JSON copying. Preview chat, live conversation, and About at their actual display sizes in light and dark themes. QR sharing and a complete personality-sharing package remain planned.
+
+For custom characters, use a transparent 288×288 px PNG with nine 96×96 px cells in a 3×3 grid and centered 88×88 px normal crops. The [sprite image specification and authoring guide (Japanese)](docs/ui/SPRITE_IMAGE_SPEC_JA.md) includes downloadable PNG/SVG guides, recommended expression placement, mouth-region sizing, and face crop adjustment instructions.
 
 </details>
 
 ## Model downloads and setup
 
-See [model downloads and setup](docs/model-setup.md) for the pinned Nemotron GGUF/mmproj downloads, Japanese ASR, and the preparation status of the LAMI Supertonic 3 Light5 and Laya distributions. Hugging Face release materials for `takaX15` are in [distribution/huggingface](distribution/huggingface/README.md).
+The setup guide covers pinned Nemotron GGUF/mmproj downloads and Japanese ASR. LAMI Supertonic 3 Light5 and Laya SM8750 are being prepared for distribution under `ninbyo02`, the same name used on GitHub. [Model setup (Japanese)](docs/model-setup.md) · [Hugging Face profile](https://huggingface.co/ninbyo02) · [Release materials](distribution/huggingface/README.md)
 
 Import the Light5 base bundle and optional GPU/NPU data from **Settings → 音声・補助モデルの取り込み** using a folder or ZIP. Preview the imported voice before applying it to chat. The setup guide lists the device and runtime requirements. Laya model import is available only in Debug builds.
 

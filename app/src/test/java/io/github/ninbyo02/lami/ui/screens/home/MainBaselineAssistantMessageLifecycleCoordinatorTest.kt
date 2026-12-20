@@ -420,7 +420,7 @@ class MainBaselineAssistantMessageLifecycleCoordinatorTest {
             return true
         }
 
-        override suspend fun completeAssistantMessage(messageId: Int, message: String): Boolean {
+        override suspend fun completeAssistantMessage(messageId: Int, message: String, originalResponse: String?): Boolean {
             calls += "complete:$messageId"
             if (!completeResult) return false
             val existing = messages[messageId] ?: return false
@@ -434,6 +434,7 @@ class MainBaselineAssistantMessageLifecycleCoordinatorTest {
                 if (terminalTransitionDelayMs > 0L) delay(terminalTransitionDelayMs)
                 messages[messageId] = existing.copy(
                     message = message,
+                    originalResponse = originalResponse,
                     status = MessageStatus.COMPLETED,
                     errorCode = null,
                 )

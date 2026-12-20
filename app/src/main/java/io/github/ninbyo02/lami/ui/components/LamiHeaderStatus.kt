@@ -127,6 +127,7 @@ fun HeaderAvatar(
     modelToolCheck: ModelToolCheckUi? = null,
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
     onLightErrorCycleFinished: (() -> Unit)? = null,
+    localModelPath: String? = null,
 ) {
     val avatarModifier = if (applyHeaderAvatarModifier) {
         modifier.headerAvatarModifier()
@@ -159,6 +160,7 @@ fun HeaderAvatar(
         modelToolCheck = modelToolCheck,
         modelCheckHistoryContent = modelCheckHistoryContent,
         onLightErrorCycleFinished = onLightErrorCycleFinished,
+        localModelPath = localModelPath,
         modifier = avatarModifier
             // 上端見切れを抑えるため、アバター側で安全マージンを追加確保
             .padding(top = 3.dp),

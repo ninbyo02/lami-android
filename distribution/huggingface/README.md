@@ -1,6 +1,6 @@
 # LAMIのHugging Face配布準備
 
-配布先アカウントは`takaX15`。このディレクトリには公開候補のカタログ、モデルカード、ライセンスを保存します。大きなモデル本体とローカル確認記録は`artifacts/huggingface-release-20261210/`に置きます。リポジトリの作成・アップロードは未実施です。
+配布先はGitHubと同じ `ninbyo02` です。このディレクトリには公開候補のカタログ、モデルカード、ライセンスを置いています。Light5とLayaは公開準備中です。 [Hugging Faceのプロフィール](https://huggingface.co/ninbyo02)
 
 利用者向けの入口は[モデルのセットアップ](../../docs/model-setup.md)です。
 
@@ -20,8 +20,8 @@ Light5とLayaはHugging Faceのメタデータ付きモデルカード形式で�
 
 | 対象 | 配布方法 | 準備状況 |
 | --- | --- | --- |
-| 学習済みSupertonic 3 Light5 | `takaX15/lami-supertonic3-light5`にCPU一式 | 7ファイルのハッシュを固定、カード・ライセンスを用意 |
-| LAMI Laya SM8750 | `takaX15/lami-laya-sm8750`にモデル・tokenizer | 3ファイルを固定。QAIRTランタイムは別途必要 |
+| 学習済みSupertonic 3 Light5 | `ninbyo02/lami-supertonic3-light5`にCPU一式 | 7ファイルのハッシュを固定、カード・ライセンスを用意 |
+| LAMI Laya SM8750 | `ninbyo02/lami-laya-sm8750`にモデル・tokenizer | 3ファイルを固定。QAIRTランタイムは別途必要 |
 | Nemotron 3.5 Bolt E4B GGUF＋mmproj | 既存配布元のコミットとハッシュを固定して案内 | Q4_0＋F16 mmproj、公式Q4_K_M＋BF16 mmprojを記録 |
 | 日本語ASR | 既存ReazonSpeechモデルの入手・取り込みを案内 | アプリ採用済みの4ファイル |
 | Light5 NPU追加データ | CPU一式と分けた対応端末用追加配布 | 2本のハッシュは既知。配布元の実ファイルは要回収 |
@@ -34,34 +34,34 @@ Light5、Laya、Nemotron本体、mmprojという選定は妥当ですが、利�
 
 `scripts/huggingface_models.py prepare`はカタログに明記したファイルだけをコピーし、全ファイルのサイズとSHA-256を照合します。ソースディレクトリ全体をアップロード用にコピーしません。開発用の絶対パスを含む元manifestは、移植可能な出所情報へ置き換えます。
 
-この作業環境での生成コマンドは以下です。`--output`は未作成のディレクトリを指定してください。
+既存の配布候補は `release-manifest.json` に生成時のリポジトリIDを保持しています。`ninbyo02` 向けの候補は、未作成の出力先を指定して再生成してください。
 
 ```bash
 python3 scripts/huggingface_models.py prepare supertonic3-light5 \
   --source supertonic=/home/sato/project/lami-supertonic-voice/clone/deployment/lami-supertonic3-v1/model \
   --source voice=/home/sato/project/lami-supertonic-voice/clone/reports/qwen-clear-high-20261124/selected-voice \
-  --output artifacts/huggingface-release-20261210/supertonic3-light5
+  --output artifacts/huggingface-release-ninbyo02/supertonic3-light5
 
 python3 scripts/huggingface_models.py prepare laya-sm8750 \
   --source laya=artifacts/laya-qairt250-migration-54kae3jr/bundle \
   --source laya-tokenizer=/home/sato/project/laya-lami-train/tokenizer \
-  --output artifacts/huggingface-release-20261210/laya-sm8750
+  --output artifacts/huggingface-release-ninbyo02/laya-sm8750
 ```
 
 梱包を確認します。余分なファイル・symlink・欠損・改変も拒否します。
 
 ```bash
 python3 scripts/huggingface_models.py verify supertonic3-light5 \
-  artifacts/huggingface-release-20261210/supertonic3-light5
+  artifacts/huggingface-release-ninbyo02/supertonic3-light5
 python3 scripts/huggingface_models.py verify laya-sm8750 \
-  artifacts/huggingface-release-20261210/laya-sm8750
+  artifacts/huggingface-release-ninbyo02/laya-sm8750
 ```
 
 Light5の`manifest.json`は既存の配置スクリプトでも検証できる形式です。Layaの配布候補はモデルのみで、既存の実行用バンドルとは区別します。
 
 ## 認証後の非公開アップロード
 
-準備・検証は標準ライブラリだけで実行できます。転送には`huggingface_hub`を使います。アクセストークンはチャットやリポジトリに貼らず、ローカルの`hf auth login`で設定します。本人確認だけでなく、`takaX15`配下に新規モデルリポジトリを作成して書き込める権限が必要です。初回の転送試行はリポジトリ作成時の403で停止しており、モデルのアップロードは行えていません。
+準備・検証は標準ライブラリだけで実行できます。転送には`huggingface_hub`を使います。アクセストークンはチャットやリポジトリに貼らず、ローカルの`hf auth login`で設定します。本人確認だけでなく、`ninbyo02`配下に新規モデルリポジトリを作成して書き込める権限が必要です。初回の転送試行はリポジトリ作成時の403で停止しており、モデルのアップロードは行えていません。
 
 ```bash
 python3 -m venv artifacts/huggingface-tools/.venv
@@ -69,12 +69,12 @@ artifacts/huggingface-tools/.venv/bin/pip install -r distribution/huggingface/re
 artifacts/huggingface-tools/.venv/bin/hf auth login
 
 artifacts/huggingface-tools/.venv/bin/python scripts/huggingface_models.py upload \
-  supertonic3-light5 artifacts/huggingface-release-20261210/supertonic3-light5
+  supertonic3-light5 artifacts/huggingface-release-ninbyo02/supertonic3-light5
 artifacts/huggingface-tools/.venv/bin/python scripts/huggingface_models.py upload \
-  laya-sm8750 artifacts/huggingface-release-20261210/laya-sm8750
+  laya-sm8750 artifacts/huggingface-release-ninbyo02/laya-sm8750
 ```
 
-アップロード用コマンドは`takaX15`の認証を確認し、非公開リポジトリだけを作成・更新します。既存の公開リポジトリは変更しません。転送前に再検証し、固定したファイル一覧だけを送信します。返された`revision`を利用者向けダウンロードへ固定してください。
+アップロード用コマンドは`ninbyo02`の認証を確認し、非公開リポジトリだけを作成・更新します。既存の公開リポジトリは変更しません。転送前に再検証し、固定したファイル一覧だけを送信します。返された`revision`を利用者向けダウンロードへ固定してください。
 
 上記は非公開の候補アップロードです。公開設定への切り替えは含みません。
 

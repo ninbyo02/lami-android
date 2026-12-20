@@ -69,6 +69,8 @@ import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
 import io.github.ninbyo02.lami.ui.components.CodexExecutionControl
 import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import io.github.ninbyo02.lami.util.validateUrlFormat
+import io.github.ninbyo02.lami.viewmodels.CodexDevelopmentStatus
+import io.github.ninbyo02.lami.viewmodels.fetchCodexDevelopmentStatus
 import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import io.github.ninbyo02.lami.viewmodels.ReleasableModel
 import io.github.ninbyo02.lami.viewmodels.RemoteModelRelease
@@ -161,6 +163,9 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                 }
                 if (notice.isNotBlank()) item { Text(notice) }
                 items(groups, key = { it.host.id }) { group ->
+                    var developmentStatus by remember(group.host.codexUrl, group.host.codexKey) {
+                        mutableStateOf<CodexDevelopmentStatus?>(null)
+                    }
                     val viaSsh = isSshServerHost(group.host.address)
                     val addressLabel by produceState(if (viaSsh) "SSH" else group.host.address, group.host.address) {
                         if (viaSsh) value = withContext(Dispatchers.IO) {
@@ -212,6 +217,24 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                                     modifier = Modifier.clickable(enabled = !busy) { notice = ""; hostEditor = group.host },
                                     headlineContent = { Text("CodexのPC接続") },
                                     supportingContent = { Text(group.host.codexUrl, style = MaterialTheme.typography.bodySmall) },
+                                )
+                                ListItem(
+                                    headlineContent = { Text("ChatGPTサブスク開発（プレビュー）") },
+                                    supportingContent = {
+                                        Text(developmentStatus?.userMessage ?: "現在のCodex接続とは別の経路・実行は未有効")
+                                    },
+                                    trailingContent = {
+                                        TextButton(
+                                            enabled = !busy && group.host.codexKey.isNotBlank(),
+                                            onClick = {
+                                                operate {
+                                                    developmentStatus = fetchCodexDevelopmentStatus(
+                                                        StrataConnectionSettings(group.host.codexUrl, group.host.codexKey),
+                                                    )
+                                                }
+                                            },
+                                        ) { Text("状態確認") }
+                                    },
                                 )
                             }
                             TextButton(enabled = !busy, onClick = {

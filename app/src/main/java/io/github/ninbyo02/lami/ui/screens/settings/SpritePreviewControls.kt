@@ -101,6 +101,9 @@ internal fun SpriteSettingsControls(
     onMoveXNegative: () -> Unit, onMoveXPositive: () -> Unit,
     onMoveYNegative: () -> Unit, onMoveYPositive: () -> Unit,
     onSizeDecrease: () -> Unit, onSizeIncrease: () -> Unit,
+    enabled: Boolean = true,
+    onHeightDecrease: (() -> Unit)? = null,
+    onHeightIncrease: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -127,6 +130,7 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onPrev,
+                        enabled = enabled,
                         modifier = buttonModifier.semantics { contentDescription = "Previous" },
                         colors = navigatorButtonColors,
                         contentPadding = buttonContentPadding,
@@ -142,6 +146,7 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onNext,
+                        enabled = enabled,
                         modifier = buttonModifier.semantics { contentDescription = "Next" },
                         colors = navigatorButtonColors,
                         contentPadding = buttonContentPadding,
@@ -157,6 +162,7 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onMoveXNegative,
+                        enabled = enabled,
                         modifier = buttonModifier,
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
@@ -168,6 +174,7 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onMoveXPositive,
+                        enabled = enabled,
                         modifier = buttonModifier.testTag("spriteAdjustMoveRight"),
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
@@ -183,28 +190,31 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onSizeDecrease,
+                        enabled = enabled,
                         modifier = buttonModifier.testTag("spriteAdjustSizeDecrease"),
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
                         shape = buttonShape
                     ) {
-                        Text("-")
+                        Text(if (onHeightDecrease != null) "W-" else "-")
                     }
                 }
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onSizeIncrease,
+                        enabled = enabled,
                         modifier = buttonModifier.testTag("spriteAdjustSizeIncrease"),
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
                         shape = buttonShape
                     ) {
-                        Text("+")
+                        Text(if (onHeightIncrease != null) "W+" else "+")
                     }
                 }
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onMoveYNegative,
+                        enabled = enabled,
                         modifier = buttonModifier,
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
@@ -216,6 +226,7 @@ internal fun SpriteSettingsControls(
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onMoveYPositive,
+                        enabled = enabled,
                         modifier = buttonModifier,
                         colors = defaultControlButtonColors,
                         contentPadding = buttonContentPadding,
@@ -223,6 +234,29 @@ internal fun SpriteSettingsControls(
                     ) {
                         Text("Y+")
                     }
+                }
+            }
+            if (onHeightDecrease != null && onHeightIncrease != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onHeightDecrease,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).height(buttonHeight).testTag("spriteAdjustMouthHeightDecrease"),
+                        colors = defaultControlButtonColors,
+                        contentPadding = buttonContentPadding,
+                        shape = buttonShape,
+                    ) { Text("H-") }
+                    FilledTonalButton(
+                        onClick = onHeightIncrease,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).height(buttonHeight).testTag("spriteAdjustMouthHeightIncrease"),
+                        colors = defaultControlButtonColors,
+                        contentPadding = buttonContentPadding,
+                        shape = buttonShape,
+                    ) { Text("H+") }
                 }
             }
         }

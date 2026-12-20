@@ -1,0 +1,3 @@
+# Optional PC-only preview; not installed by install.py.
+PyJWT[crypto]==2.13.0
+cryptography==50.0.0

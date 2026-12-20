@@ -5,6 +5,7 @@ import android.net.Uri
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.GenieXModelPair
 import io.github.ninbyo02.lami.geniex.isGenieXProjectorFor
+import io.github.ninbyo02.lami.litert.LiteRtLmModelFixture
 import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -14,6 +15,7 @@ import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -140,6 +142,48 @@ class LocalModelImportTest {
     }
 
     @Test
+    fun truncatedNpuReplacementKeepsThePreviousCopy() = runBlocking {
+        val name = Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME
+        val completeModel = completeLiteRtModel()
+        LocalModelImport.register(context, prefs, npuSlot, listOf(document(name, completeModel))) {}
+        val previous = File(requireNotNull(npuSlot.filePathFlow(prefs).first()))
+
+        val truncatedModel = completeModel.copyOf(completeModel.size - 1)
+        LocalModelImport.register(context, prefs, npuSlot, listOf(document(name, truncatedModel))) {}
+        val selected = File(requireNotNull(npuSlot.filePathFlow(prefs).first()))
+
+        assertTrue(previous != selected)
+        assertArrayEquals(truncatedModel, selected.readBytes())
+        assertTrue(previous.isFile)
+        val failure = runCatching {
+            LocalModelImport.initializeNpuModel(context, selected.path) {
+                error("A truncated model must be rejected before native initialization")
+            }
+        }
+        assertEquals(Qairt244ModelPathResolver.REASON_MODEL_FILE_INVALID, failure.exceptionOrNull()?.message)
+        assertArrayEquals(completeModel, previous.readBytes())
+    }
+
+    @Test
+    fun successfulNpuLoadRemovesTheUnusedCopy() = runBlocking {
+        val name = Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME
+        val completeModel = completeLiteRtModel()
+        val model = document(name, completeModel)
+        LocalModelImport.register(context, prefs, npuSlot, listOf(model)) {}
+        val previous = File(requireNotNull(npuSlot.filePathFlow(prefs).first()))
+
+        LocalModelImport.register(context, prefs, npuSlot, listOf(model)) {}
+        val selected = File(requireNotNull(npuSlot.filePathFlow(prefs).first()))
+        LocalModelImport.initializeNpuModel(context, selected.path) {
+            assertTrue(previous.isFile)
+            assertArrayEquals(completeModel, selected.readBytes())
+        }
+
+        assertFalse(previous.exists())
+        assertTrue(selected.isFile)
+    }
+
+    @Test
     fun wrongProjectorLeavesModelRegistrationIntact() = runBlocking {
         val root = context.filesDir.resolve("local_models/geniex").apply { mkdirs() }
         val bolt = GenieXModelPair.BOLT
@@ -229,6 +273,11 @@ class LocalModelImportTest {
         assertTrue(LocalModelImport.availableBytes(context) > 0)
         assertFalse(interrupted.exists())
     }
+
+    private fun completeLiteRtModel(): ByteArray = LiteRtLmModelFixture.writeModel(
+        context.cacheDir.resolve("complete-model-fixture.litertlm"),
+        LiteRtLmModelFixture.Section("tf_lite_prefill_decode"),
+    ).readBytes()
 
     private fun document(name: String, bytes: ByteArray): LocalModelDocument {
         val file = context.cacheDir.resolve(name).apply { writeBytes(bytes) }

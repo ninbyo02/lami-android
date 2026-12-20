@@ -1,13 +1,21 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.npu.Qairt244ModelPathResolver
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelDocument
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelSlot
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -17,18 +25,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Uses an already provisioned model directly; does not read or change chat/settings storage. */
+/** Uses an already provisioned model, with an optional isolated import and recovery check. */
 @RunWith(AndroidJUnit4::class)
 class IntegratedNpuInferenceSmokeInstrumentedTest {
     @Test
     fun selectedModelProducesTwoShortResponsesWithNativeStreaming() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val modelPath = InstrumentationRegistry.getArguments().getString("modelPath")?.trim()
-        require(!modelPath.isNullOrEmpty()) { "Instrumentation argument modelPath is required" }
-        val model = File(modelPath)
-        require(model.isAbsolute && model.isFile && model.canRead() && model.length() > 0L) {
-            "modelPath must identify an existing readable model in the target application's storage: $modelPath"
+        val args = InstrumentationRegistry.getArguments()
+        val provisionedPath = args.getString("modelPath")?.trim()
+        require(!provisionedPath.isNullOrEmpty()) { "Instrumentation argument modelPath is required" }
+        val provisioned = File(provisionedPath)
+        require(provisioned.isAbsolute && provisioned.isFile && provisioned.canRead() && provisioned.length() > 0L) {
+            "modelPath must identify an existing readable model in the target application's storage: $provisionedPath"
         }
+        var recoveryCopy: File? = null
+        val modelPath = if (args.getString("reconcileRecoveryImport") == "true") {
+            // This check intentionally creates and removes model copies in a separate validation application.
+            require(context.packageName.startsWith("io.github.ninbyo02.lami.npuvalidation."))
+            val prefs = SettingsPreferences(context)
+            val document = LocalModelDocument(Uri.fromFile(provisioned),
+                Qairt244ModelPathResolver.CANONICAL_MODEL_BASENAME, provisioned.length())
+            suspend fun importModel() = withTimeout(180_000) {
+                LocalModelImport.register(context, prefs, LocalModelSlot.NpuPreview, listOf(document)) {}
+                checkNotNull(LocalModelSlot.NpuPreview.filePathFlow(prefs).first())
+            }
+            val previous = importModel()
+            val selected = importModel()
+            check(previous != selected && File(previous).isFile && File(selected).isFile)
+            val recovery = File(previous)
+            recoveryCopy = recovery
+            val failure = runCatching {
+                LocalModelImport.initializeNpuModel(context, selected) { throw IOException("fixture initialization failure") }
+            }.exceptionOrNull()
+            check(failure is IOException && recovery.isFile) { "Failed initialization removed the recovery copy" }
+            selected
+        } else provisionedPath
+        val model = File(modelPath)
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()
         val turns = JSONArray()
@@ -41,6 +73,7 @@ class IntegratedNpuInferenceSmokeInstrumentedTest {
             .put("requested_max_output_tokens", MAX_OUTPUT_TOKENS)
             .put("started_at_epoch_ms", System.currentTimeMillis())
             .put("turns", turns)
+        recoveryCopy?.let { report.put("recovery_copy_preserved_after_failed_load", it.isFile) }
         val output = context.filesDir.resolve(RESULT_FILE)
         fun save() { output.writeText(report.toString(2)) }
         save()
@@ -121,6 +154,13 @@ class IntegratedNpuInferenceSmokeInstrumentedTest {
             } catch (failure: Throwable) {
                 failures += "cleanup:${failure.javaClass.simpleName}:${failure.message.orEmpty()}"
                 Log.e(LOG_TAG, "NPU smoke cleanup failed", failure)
+            }
+            recoveryCopy?.let { previous ->
+                report.put("recovery_copy_removed_after_successful_load", !previous.exists())
+                    .put("selected_model_preserved", model.isFile)
+                if (failures.isEmpty() && (previous.exists() || !model.isFile)) {
+                    failures += "recovery_copy_cleanup_failed"
+                }
             }
             report.put("status", if (failures.isEmpty()) "success" else "failure")
                 .put("failures", JSONArray(failures))

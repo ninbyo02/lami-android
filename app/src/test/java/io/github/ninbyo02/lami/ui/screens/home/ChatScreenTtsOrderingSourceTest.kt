@@ -112,8 +112,10 @@ class ChatScreenTtsOrderingSourceTest {
         val answer = liveDialog.substringAfter("answer = ", "").substringBefore("speaking =")
 
         assertTrue("The camera dialog must have a live turn", liveDialog.contains("val liveTurn = liveConversation.turn"))
+        val cardReplacement = "if (sesameResultContent != null) null else "
+        assertTrue("A live SESAME card replaces its duplicate answer text", answer.startsWith(cardReplacement))
         assertTrue("The final answer must take priority over the partial reply",
-            answer.startsWith("liveConversation.answer ?:"))
+            Regex("""^liveConversation\.answer\s*\?:""").containsMatchIn(answer.removePrefix(cardReplacement)))
         assertTrue("The foreground dialog must display the raw local stream",
             answer.contains("localStreamingResponseText"))
         assertTrue("A server live turn must use its raw server stream before applying the same ownership guard",

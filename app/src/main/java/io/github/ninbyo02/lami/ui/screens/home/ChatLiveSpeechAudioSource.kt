@@ -19,18 +19,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** PCM capture contract shared by the real microphone and deterministic recorded-input tests. */
+internal interface ChatLivePcmSource : AutoCloseable {
+    suspend fun stream(
+        feedback: ChatLiveSpeechAudioFeedback? = null,
+        onPcm: ((ByteArray, Int) -> Unit)? = null,
+        onStarted: suspend () -> Unit,
+    )
+    fun endInput()
+}
+
 /** An explicit PCM format avoids recognizer services misreading the device's native microphone format. */
 internal class ChatLiveSpeechAudioSource private constructor(
-    val descriptor: ParcelFileDescriptor,
-    private val writer: ParcelFileDescriptor,
-) : AutoCloseable {
+    private val reader: ParcelFileDescriptor?,
+    private val writer: ParcelFileDescriptor?,
+) : ChatLivePcmSource {
+    val descriptor: ParcelFileDescriptor get() = checkNotNull(reader)
     private val ending = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
     @SuppressLint("MissingPermission") // The recognizer checks permission before creating this session.
-    suspend fun stream(
-        feedback: ChatLiveSpeechAudioFeedback? = null,
-        onPcm: ((ByteArray, Int) -> Unit)? = null,
+    override suspend fun stream(
+        feedback: ChatLiveSpeechAudioFeedback?,
+        onPcm: ((ByteArray, Int) -> Unit)?,
         onStarted: suspend () -> Unit,
     ) = withContext(Dispatchers.IO) {
         val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -76,7 +87,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
                 onPcm?.invoke(buffer, count)
                 activity?.accept(buffer, count)?.let { feedback?.onSpeechActivity?.invoke(it) }
                 var offset = 0
-                while (offset < count && !closed.get() && !ending.get() && SystemClock.elapsedRealtime() < deadline) {
+                while (writer != null && offset < count && !closed.get() && !ending.get() && SystemClock.elapsedRealtime() < deadline) {
                     currentCoroutineContext().ensureActive()
                     try {
                         offset += Os.write(writer.fileDescriptor, buffer, offset, count - offset)
@@ -96,24 +107,26 @@ internal class ChatLiveSpeechAudioSource private constructor(
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
             } finally {
                 recorder.release()
-                runCatching { writer.close() } // EOF completes the recognizer's segmented input session.
+                runCatching { writer?.close() } // EOF completes the recognizer's segmented input session.
             }
         }
     }
 
-    fun endInput() { ending.set(true) }
+    override fun endInput() { ending.set(true) }
 
     override fun close() {
         ending.set(true)
         if (closed.compareAndSet(false, true)) {
-            runCatching { writer.close() }
-            runCatching { descriptor.close() }
+            runCatching { writer?.close() }
+            runCatching { reader?.close() }
         }
     }
 
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val MAX_CAPTURE_MS = 20_000L
+
+        fun openLocal() = ChatLiveSpeechAudioSource(null, null)
 
         fun open(): ChatLiveSpeechAudioSource {
             val pipe = ParcelFileDescriptor.createPipe()

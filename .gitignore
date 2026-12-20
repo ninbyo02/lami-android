@@ -101,3 +101,5 @@ __pycache__/
 
 # README screenshots are checked-in documentation assets.
 !/assets/screenshots/*.png
+!/docs/ui/sprite-image-guide.png
+!/docs/ui/sprite-mouth-composition-study.png

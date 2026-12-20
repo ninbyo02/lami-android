@@ -15,6 +15,7 @@ import com.geniex.sdk.bean.ChatTemplateGrammar
 import com.geniex.sdk.bean.GenerationConfig
 import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.ModelConfig
+import com.geniex.sdk.bean.ProfilingData
 import com.geniex.sdk.bean.SamplerConfig
 import com.geniex.sdk.bean.VlmChatMessage
 import com.geniex.sdk.bean.VlmContent
@@ -61,7 +62,15 @@ class GenieXService : Service() {
     private var generation: Job? = null
     private var preparation: Preparation? = null
 
+    @Volatile
+    private var loadedModelPath: String? = null
+
     private val binder = object : IGenieXService.Stub() {
+        override fun getLoadedContextTokens(modelPath: String): Int {
+            val canonicalPath = runCatching { File(modelPath).canonicalPath }.getOrNull()
+            return if (canonicalPath != null && loadedModelPath == canonicalPath) GENIEX_CONTEXT_TOKENS else 0
+        }
+
         override fun generate(
             requestId: Long,
             modelPath: String,
@@ -232,6 +241,7 @@ class GenieXService : Service() {
     }
 
     override fun onDestroy() {
+        loadedModelPath = null
         cancelPreparation()
         scope.cancel()
         CoroutineScope(Dispatchers.IO).launch { releaseIdleResident() }
@@ -268,6 +278,7 @@ class GenieXService : Service() {
     private fun closeResident() {
         val resident = residentSession ?: return
         residentSession = null
+        loadedModelPath = null
         resident.session.close()
         logGenieXTiming(resident.requestId, "geniex_session_released")
     }
@@ -276,6 +287,7 @@ class GenieXService : Service() {
     private fun retainResident(key: ResidentKey, session: Closeable, requestId: Long, needsReset: Boolean) {
         val resident = ResidentSession(serviceToken, key, session, requestId, needsReset)
         residentSession = resident
+        loadedModelPath = key.model.file.path
         scope.launch {
             val idleTimeout = if (key.projector == null && key.target == ComputeTarget.NPU) TEXT_RESIDENT_IDLE_TIMEOUT_MS
                 else RESIDENT_IDLE_TIMEOUT_MS
@@ -344,7 +356,7 @@ class GenieXService : Service() {
         // Full OpenCL offload can terminate the process while loading large weights on Android.
         val limitedGpuOffload = usesLimitedGpuOffload(model, target)
         return ModelConfig(
-            nCtx = 4096, nThreads = 4, nThreadsBatch = 4, nBatch = 512,
+            nCtx = GENIEX_CONTEXT_TOKENS, nThreads = 4, nThreadsBatch = 4, nBatch = 512,
             nUBatch = if (limitedGpuOffload) 64 else 256,
             nGpuLayers = if (limitedGpuOffload) 4 else -1,
         )
@@ -444,6 +456,7 @@ class GenieXService : Service() {
 
         val requestContext = currentCoroutineContext()
         var wrapper: Closeable? = null
+        var canRetainSession = true
         try {
             initializeSdk()
             logGenieXTiming(requestId, "geniex_sdk_ready")
@@ -471,6 +484,7 @@ class GenieXService : Service() {
                                 throw failure
                             }
                             wrapper = null
+                            loadedModelPath = null
                             retained.session.close()
                             logGenieXTiming(requestId, "geniex_session_reset_failed")
                         }
@@ -487,6 +501,7 @@ class GenieXService : Service() {
                     }
                     logGenieXTiming(requestId, "geniex_session_open_end")
                 }
+                loadedModelPath = model.path
             }
             currentCoroutineContext().ensureActive()
             val output = StringBuilder()
@@ -500,7 +515,7 @@ class GenieXService : Service() {
                 output.append(text)
                 callback.onToken(text)
             }
-            val profile = when (val engine = checkNotNull(wrapper)) {
+            val completion = when (val engine = checkNotNull(wrapper)) {
                 is LlmWrapper -> {
                     val template = engine.applyChatTemplate(
                         turns.map { ChatMessage(role = it.role, content = it.text) }.toTypedArray(), null, false,
@@ -508,11 +523,34 @@ class GenieXService : Service() {
                     logGenieXTiming(requestId, "geniex_prompt_ready")
                     // SDK tokenization, prefill and the first decode are inside this interval.
                     logGenieXTiming(requestId, "geniex_stream_start")
-                    consumeGenieXStream(
-                        stream = engine.generateStreamFlow(template.formattedText, config = generationConfig(maxTokens, template.chatTemplateGrammar)),
+                    suspend fun generate(prompt: String, tokenLimit: Int): GenieXCompletion =
+                        consumeGenieXStream(
+                            stream = engine.generateStreamFlow(prompt, config = generationConfig(tokenLimit, template.chatTemplateGrammar)),
+                            maxTokens = tokenLimit,
+                            stopStream = { engine.stopStream().getOrThrow() },
+                            onToken = emit,
+                        ).toCompletion(tokenLimit)
+
+                    generateGenieXText(
+                        prompt = template.formattedText,
                         maxTokens = maxTokens,
-                        stopStream = { engine.stopStream().getOrThrow() },
-                        onToken = emit,
+                        output = output,
+                        generate = ::generate,
+                        continueGeneration = { prompt, tokenLimit ->
+                            logGenieXTiming(requestId, "geniex_generation_continuation")
+                            canRetainSession = false
+                            try {
+                                // Replay the exact prefix with a clean cache. Retokenization can
+                                // otherwise roll back a different token at the prompt boundary.
+                                check(engine.reset() == 0) { "GenieX text reset failed before continuation" }
+                                generate(prompt, tokenLimit).also { canRetainSession = true }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: RuntimeException) {
+                                Log.w(TAG, "GenieX continuation failed after a partial reply", failure)
+                                null
+                            }
+                        },
                     )
                 }
                 is GenieXVlmSession -> {
@@ -536,13 +574,10 @@ class GenieXService : Service() {
                         maxTokens = maxTokens,
                         stopStream = { engine.stopStream() },
                         onToken = emit,
-                    )
+                    ).toCompletion(maxTokens)
                 }
                 else -> error("Unknown GenieX session")
             }
-            val completion = genieXCompletion(
-                profile?.stopReason, profile?.promptTokens, profile?.generatedTokens, maxTokens, profile?.decodeTimeMs,
-            )
             Log.i(TAG, "Generation finished: reason=${completion.finishReason} input_tokens=${completion.inputTokens} " +
                 "output_tokens=${completion.outputTokens} output_limit=$maxTokens")
             logGenieXTiming(requestId, "geniex_generation_done")
@@ -550,7 +585,7 @@ class GenieXService : Service() {
             check(reply.isNotBlank()) { "GenieX の応答が空でした" }
             currentCoroutineContext().ensureActive()
             val session = wrapper
-            if (residentKey != null && session != null) {
+            if (residentKey != null && session != null && canRetainSession) {
                 retainResident(residentKey, session, requestId, needsReset = true)
                 wrapper = null
                 logGenieXTiming(requestId, "geniex_session_retained")
@@ -561,7 +596,7 @@ class GenieXService : Service() {
             // Preserve only a stopped text model; reset its context before the next request.
             // Native/stop failures still close the model, as do media requests.
             val session = wrapper
-            if (residentKey != null && residentKey.projector == null && session is LlmWrapper &&
+            if (residentKey != null && residentKey.projector == null && session is LlmWrapper && canRetainSession &&
                 cancelled.suppressed.isEmpty()) {
                 retainResident(residentKey, session, requestId, needsReset = true)
                 wrapper = null
@@ -574,7 +609,10 @@ class GenieXService : Service() {
             ) throw GpuTextBackendFailure(failure)
             throw failure
         } finally {
-            wrapper?.close()
+            wrapper?.let {
+                loadedModelPath = null
+                it.close()
+            }
         }
     }
 
@@ -591,6 +629,9 @@ class GenieXService : Service() {
             temperature = 0.1f, topK = 50, repetitionPenalty = 1.1f, chatTemplateGrammar = grammar,
         ),
     )
+
+    private fun ProfilingData?.toCompletion(maxTokens: Int): GenieXCompletion =
+        genieXCompletion(this?.stopReason, this?.promptTokens, this?.generatedTokens, maxTokens, this?.decodeTimeMs)
 
     private companion object {
         const val TAG = "LamiGenieX"

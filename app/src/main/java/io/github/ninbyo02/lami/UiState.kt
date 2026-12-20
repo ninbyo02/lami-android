@@ -22,6 +22,8 @@ sealed interface UiState {
         val outputText: String,
         val codexReport: String? = null,
         val codexSpeechText: String? = null,
+        val codexHtmlManifest: String? = null,
+        val originalResponse: String? = null,
     ) : UiState
 
     data class Error(val errorMessage: String) : UiState
