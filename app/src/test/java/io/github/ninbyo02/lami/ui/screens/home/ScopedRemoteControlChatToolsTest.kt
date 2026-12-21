@@ -1,13 +1,17 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.os.SystemClock
 import io.github.ninbyo02.lami.infrared.*
 import io.github.ninbyo02.remotest.RemoSignal
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
@@ -37,6 +41,40 @@ class ScopedRemoteControlChatToolsTest {
         assertEquals(listOf(f.devices.first().actions.single().signal), f.transmissions)
         assertEquals(result.copy(replayed = true), f.tools.press(device.id, device.actions.single().id, id, device.revision))
         assertEquals(1, f.transmissions.size)
+    }
+
+    @Config(instrumentedPackages = ["io.github.ninbyo02.lami.infrared"])
+    @LooperMode(LooperMode.Mode.LEGACY)
+    @Test fun expiredRequestsCannotBeResentAfterWallClockRollback() {
+        val f = Fixture()
+        val device = f.tools.catalog().devices.first()
+        val action = device.actions.single()
+        val wallTime = 1_800_000_000_000L
+        val expiry = TimeUnit.MINUTES.toMillis(15) + 1
+        // In legacy mode Robolectric allows the wall clock to change independently of elapsed time.
+        ShadowSystemClock.setNanoTime(TimeUnit.MILLISECONDS.toNanos(wallTime))
+        val issuedAt = SystemClock.elapsedRealtime()
+        val requestId = newRemoteControlRequestId()
+        assertTrue(f.tools.press(device.id, action.id, requestId, device.revision).ok)
+        assertEquals(1, f.transmissions.size)
+
+        ShadowSystemClock.advanceBy(expiry, TimeUnit.MILLISECONDS)
+        ShadowSystemClock.setNanoTime(TimeUnit.MILLISECONDS.toNanos(wallTime + expiry))
+        // A new operation triggers cleanup of the expired request's cached result.
+        assertTrue(f.tools.press(device.id, action.id, newRemoteControlRequestId(), device.revision).ok)
+        assertEquals(RemoteControlStatus.REJECTED, f.tools.press(device.id, action.id, requestId, device.revision).status)
+        assertEquals(2, f.transmissions.size)
+
+        ShadowSystemClock.setNanoTime(TimeUnit.MILLISECONDS.toNanos(wallTime))
+        assertEquals(wallTime, ShadowSystemClock.currentTimeMillis())
+        assertEquals(issuedAt + expiry, SystemClock.elapsedRealtime())
+        val replay = f.tools.press(device.id, action.id, requestId, device.revision)
+        assertEquals(RemoteControlStatus.REJECTED, replay.status)
+        assertFalse(replay.emitted)
+        assertEquals(2, f.transmissions.size)
+
+        assertTrue(f.tools.press(device.id, action.id, newRemoteControlRequestId(), device.revision).ok)
+        assertEquals(3, f.transmissions.size)
     }
 
     @Test fun unknownCrossDeviceAndRealIdentifiersAreNeverFallbacksForScopedReferences() {
