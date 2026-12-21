@@ -46,6 +46,20 @@ class AssistantAutoSubmitIntentInstrumentedTest {
         var originalActivity: MainActivity? = null
         try {
             withContext(Dispatchers.Main.immediate) { monitor.addLifecycleCallback(listener) }
+            val beforeForgery = IntegratedAssistantRequests.state.value.latestId
+            withContext(Dispatchers.Main.immediate) {
+                context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra("io.github.ninbyo02.lami.assistant.START_LISTENING", true)
+                    putExtra("io.github.ninbyo02.lami.assistant.AUTO_SUBMIT", true)
+                    putExtra("io.github.ninbyo02.lami.assistant.SHOW_WHEN_LOCKED", true)
+                    identifier = "unissued"
+                })
+            }
+            originalActivity = withTimeout(15_000) { foreground.filterNotNull().first() }
+            delay(300)
+            assertEquals("Forged launcher extras must not start voice input", beforeForgery,
+                IntegratedAssistantRequests.state.value.latestId)
             for (explicit in listOf<Boolean?>(null, false, true)) {
                 if (explicit == true) {
                     val activity = checkNotNull(originalActivity)

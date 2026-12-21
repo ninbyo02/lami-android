@@ -7,10 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_manifest_processes import verify_manifest
 
 
-def manifest(body, attributes=""):
+def manifest(body, attributes="", package="test.app"):
     return ET.fromstring(
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-        'package="test.app"><application ' + attributes + '>' + body +
+        f'package="{package}"><application ' + attributes + '>' + body +
         '</application></manifest>')
 
 
@@ -52,6 +52,24 @@ class ManifestProcessesTest(unittest.TestCase):
         self.assertTrue(verify_manifest(manifest(
             '<processes><process android:process=":ui"/></processes>'
             '<activity android:name=".Main"/>', 'android:process=":ui"'))["passed"])
+
+    def test_lami_assistant_boundary_in_merged_variants(self):
+        components = (
+            '<service android:name="io.github.ninbyo02.lami.assistant.BluetoothAssistStandbyService" '
+            'android:exported="false"/>'
+            '<service android:name="io.github.ninbyo02.lami.assistant.JabraUsbButtonService" '
+            'android:exported="false"/>'
+            '<activity android:name="io.github.ninbyo02.lami.assistant.AssistantEntryActivity" '
+            'android:permission="android.permission.STATUS_BAR_SERVICE"/>'
+        )
+        for package in ("io.github.ninbyo02.lami", "io.github.ninbyo02.lami.npuvalidation"):
+            self.assertTrue(verify_manifest(manifest(components, package=package))["passed"])
+            for unsafe in (components.replace('android:exported="false"', 'android:exported="true"', 1),
+                           components.replace(' android:exported="false"', '', 1),
+                           components.replace('android:permission="android.permission.STATUS_BAR_SERVICE"', '')):
+                result = verify_manifest(manifest(unsafe, package=package))
+                self.assertFalse(result["passed"])
+                self.assertEqual(1, len(result["assistant_violations"]))
 
     def test_multiple_process_blocks_cannot_hide_missing_entries(self):
         with self.assertRaises(ValueError):
