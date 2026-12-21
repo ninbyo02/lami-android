@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import build_env
 
 GIB = 1024 ** 3
 CONTEXTS = {"future": "Local CI / integration", "main": "Local CI / promotion"}
@@ -24,6 +25,7 @@ TOKENIZER_PATHS = (
     "app/build.gradle.kts", "app/src/**/Standalone*",
     "app/src/**/LitertLmSentencePieceSection*", "gradle/**",
     "build.gradle.kts", "settings.gradle.kts",
+    "build-env.toml",
 )
 # These files are not inputs to the Android Gradle project or native builds.
 # All host checks still run when the CI implementation itself changes.
@@ -173,7 +175,7 @@ def matches(paths, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 
 
-def find_debug_receipt(root, state, sha, sdk):
+def find_debug_receipt(root, state, sha, sdk, fingerprint=None):
     """Reuse a recent actual Debug pass only for identical Android inputs."""
     reports = sorted(state.glob("*-*/result.json"),
                      key=lambda path: path.stat().st_mtime, reverse=True)
@@ -190,6 +192,8 @@ def find_debug_receipt(root, state, sha, sdk):
             continue
         if result.get("sdk", str(sdk)) != str(sdk):
             continue
+        if fingerprint is not None and result.get("environment_fingerprint") != fingerprint:
+            continue
         passed_steps = {step["name"] for step in result.get("steps", []) if step["exit"] == 0}
         if not DEBUG_PROOF_STEPS.issubset(passed_steps):
             continue
@@ -205,27 +209,8 @@ def find_debug_receipt(root, state, sha, sdk):
     return None
 
 
-def sdk_path(root):
-    candidates = [Path(os.environ[key]) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
-                  if os.environ.get(key)]
-    for checkout in (root, Path(git(root, "rev-parse", "--path-format=absolute",
-                                    "--git-common-dir")).parent):
-        properties = checkout / "local.properties"
-        if properties.is_file():
-            for line in properties.read_text().splitlines():
-                if line.startswith("sdk.dir="):
-                    candidates.append(Path(line.removeprefix("sdk.dir=")))
-    candidates.append(Path.home() / "Android/Sdk")
-    required = ("platforms/android-36/android.jar", "build-tools/36.0.0/zipalign",
-                "ndk/28.2.13676358/source.properties")
-    for sdk in candidates:
-        if all((sdk / path).is_file() for path in required):
-            return sdk
-    raise ValueError("Set ANDROID_HOME to a complete Android SDK 36, Build Tools 36.0.0 and NDK 28.2.13676358")
-
-
 class Runner:
-    def __init__(self, root, state, run_dir, args, sdk, mode, pr=None):
+    def __init__(self, root, state, run_dir, args, sdk, mode, environment, pr=None):
         self.root = root
         self.state = state
         self.log_dir = run_dir
@@ -237,8 +222,7 @@ class Runner:
         self.steps = []
         self.started = time.monotonic()
         self.deadline = self.started + 60 * args.timeout_minutes
-        self.env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
-                        CARGO_BUILD_JOBS=str(args.workers))
+        self.env = dict(environment, CARGO_BUILD_JOBS=str(args.workers))
         analyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
         if analyzer.is_file():
             self.env["APK_ANALYZER"] = str(analyzer)
@@ -334,7 +318,7 @@ class Runner:
                   "scripts.tests.test_build_tts_integrated", "scripts.tests.test_gpu_token_stage_identity",
                   "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
                   "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
-                  "scripts.tests.test_local_ci")
+                  "scripts.tests.test_local_ci", "scripts.tests.test_build_env")
         manifest = "diagnostics/resident-cp-rust/Cargo.toml"
         self.step("rust-test", "cargo", "test", "--offline", "--locked",
                   "--manifest-path", manifest, "--features", "ffi-host-test")
@@ -378,7 +362,8 @@ class Runner:
         self.step("sentencepiece-checkout", "git", "checkout", "--detach", pin, cwd=source)
         with tempfile.TemporaryDirectory(prefix="tokenizer-", dir=self.state) as temporary:
             args = [sys.executable, "scripts/run_tokenizer_ci.py",
-                    "--sentencepiece-source", source, "--ndk", self.sdk / "ndk/28.2.13676358",
+                    "--sentencepiece-source", source, "--ndk",
+                    self.sdk / "ndk" / build_env.load_spec(self.root)["android"]["ndk"],
                     "--output", temporary, "--local-ci", "--max-workers", self.args.workers,
                     "--ci-state", self.state, "--heap-gib", self.args.heap_gib]
             if self.args.offline:
@@ -515,13 +500,16 @@ def run_ci(args, root, common, state):
         args.timeout_minutes = {"quick": 20, "integration": 60, "promote": 135}[mode]
         if mode == "promote" and matches(paths, TOKENIZER_PATHS):
             args.timeout_minutes += 90
-    sdk = sdk_path(root)
+    sdk, environment, versions, fingerprint = build_env.resolve_environment(
+        workspace, config_root=root, require_rust=mode != "quick",
+        require_native=mode == "promote" and matches(paths, TOKENIZER_PATHS))
     run_dir = Path(tempfile.mkdtemp(prefix=f"{sha[:12]}-{mode}-", dir=state))
-    runner = Runner(workspace, state, run_dir, args, sdk, mode, pr)
+    runner = Runner(workspace, state, run_dir, args, sdk, mode, environment, pr)
     if mode != "quick" and not args.fresh_debug:
-        runner.reused_debug = find_debug_receipt(workspace, state, sha, sdk)
+        runner.reused_debug = find_debug_receipt(workspace, state, sha, sdk, fingerprint)
     result = {"sha": sha, "tree_sha": git(workspace, "rev-parse", "HEAD^{tree}"),
               "base_sha": base, "mode": mode, "sdk": str(sdk),
+              "environment": versions, "environment_fingerprint": fingerprint,
               "reused_debug_from": runner.reused_debug,
               "pr": asdict(pr) if pr else None, "passed": False}
     try:

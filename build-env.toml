@@ -1,0 +1,27 @@
+# Shared build contract; Gradle declarations are checked against this file.
+[host]
+os = "linux"
+arch = "x86_64"
+ubuntu = "24.04"
+java = 21
+python_min = "3.11"
+python_ci = "3.12"
+rust = "1.98.1"
+
+[android]
+compile_sdk = 36
+target_sdk = 36
+min_sdk = 34
+build_tools = "36.0.0"
+ndk = "28.2.13676358"
+
+[gradle]
+wrapper = "8.13"
+agp = "8.13.2"
+kotlin = "2.3.0"
+ksp = "2.3.0"
+
+[tokenizer]
+cmake = "3.28.3"
+ninja = "1.11.1"
+ninja_pip = "1.11.1.1"

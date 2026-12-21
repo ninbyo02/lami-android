@@ -59,6 +59,44 @@ python3 scripts/local_ci.py promote
 
 ローカルCIはLinux、JDK 21、Android SDK 36、Build Tools 36.0.0、NDK 28.2.13676358、Python 3.11以降、Cargo/Rust、Git、GitHub CLIを使う。Tokenizerのネイティブ検証には既存の固定CMake・Ninjaも必要となる。
 
+### デスクトップ・ノートPC・GitHub Actionsの共通ビルド仕様
+
+`build-env.toml` を共通契約とし、Gradle Wrapper、AGP、Kotlin/KSP、SDK・NDK、Rust、
+Tokenizerツールのバージョンを管理する。Gradle側の宣言も検査し、不一致はCIで失敗とする。
+Android Studioのバージョン自体は強制しない。IDEでは Gradle JDK 21 と同じSDKを指定する。
+JDKのベンダー・パッチ、Pythonのパッチ、Android platform-toolsは同一バイナリまで固定していない。
+GitHub ActionsはUbuntu 24.04、Python 3.12、JDK 21を使用する。
+
+Ubuntu 24.04 x86_64（WindowsのノートPCの場合はWSL2 Ubuntu 24.04）で実行する。
+リポジトリの変更を保護し、未コミットの既存作業をstash/reset/cleanしない。
+ノートPCをオンラインにしたら、最初に現在のOS、メモリー、空き容量、既存SDKを確認する。
+以下は通常の開発用であり、モデル・QAIRT・端末・署名鍵の移行を行わない。
+
+```bash
+# 読み取り専用（何もインストールしない）
+bash scripts/check_build_env.sh --native
+
+# 既存のSDK Command-line Toolsとrustupを使って不足分だけ導入。
+# JAVA_HOMEが古い場合は --jdk で明示する。
+bash scripts/setup_build_env.sh --install --sdk "$HOME/Android/Sdk" \
+  --write-env "$HOME/.config/lami/build-env.sh"
+
+# 新規Ubuntuのみ。不足するOSパッケージの追加にはsudoが必要（対話あり）。
+# システム全体のアップグレードや既存JDK削除は行わない。
+bash scripts/setup_build_env.sh --install-system --install \
+  --sdk "$HOME/Android/Sdk" --write-env "$HOME/.config/lami/build-env.sh"
+
+source "$HOME/.config/lami/build-env.sh"
+bash scripts/check_build_env.sh --native
+```
+
+- SDK Command-line Toolsがない場合は [Android公式ダウンロード](https://developer.android.com/studio) からLinux用を取得し、対象SDKの `cmdline-tools/latest/bin/sdkmanager` になるよう展開する。未承諾のAndroidライセンスは `--accept-licenses` を付けて対話で確認する。
+- Rustが未導入の場合は [rustup公式](https://rustup.rs/) の利用者向け手順で導入後、セットアップを再実行する。固定Rust・Clippyを利用者領域に導入し、システム既定のRustは変更しない。
+- 既存のJDK 17や旧SDKは削除せず、LAMI用プロセスの `JAVA_HOME`・`PATH`・`ANDROID_HOME`・`ANDROID_SDK_ROOT` のみを揃える。明示的に不正なJAVA_HOMEや矛盾するSDK環境変数はエラーとし、`--jdk`・`--sdk` で正しい場所を選択する。
+- OSパッケージ追加、SDK・Rust・ネイティブツールの導入は明示的なオプション実行時のみ。ダウンロード前に対象の25GiB空き容量を確認する。自動起動、バックグラウンド更新、他のアプリへの設定変更は行わない。
+- ノートPCの性能に応じてCIを軽くする（例: `python3 scripts/local_ci.py quick --workers 1 --heap-gib 4`）。合格基準を下げず、十分なRAMと容量があるときのみ総合CIを行う。低スペック機ではホスト検証やコンパイルのみを行い、公式PRの合否はデスクトップで登録する。
+- 通常のローカルCIは契約から環境を選択し、実効ツールバージョンとフィンガープリントを `result.json` に記録する。旧結果・環境が異なる結果からはDebugの合格を再利用しない。CIをノートPCで代替するときも、同時にデスクトップから同じPRのステータスを登録しない。
+
 - GitHubのPRテストマージコミットを専用のdetached worktreeで検証する。通常の作業checkoutとは別に、元のcheckoutの隣に `<repo>-local-ci` を作る。
 - 1つの共通Gitディレクトリにつき公式CIの同時実行は1つ。Gradle・Kotlinデーモンと差分コンパイル、ビルドキャッシュを有効にし、各ビルド種別のテスト・Lintを1回、パッケージ作成を別の1回にまとめる。
 - Gradleワーカー数は既定4、`--workers 1` から `4` で調整する。GradleとKotlinデーモンの各ヒープ上限は既定8GiBで、`--heap-gib 4` から `12` で調整する。実行中に空き容量25GiBを確保できなくなった場合は失敗として停止する。

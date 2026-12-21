@@ -21,11 +21,19 @@ concurrency:
 jobs:
   inventory:
     name: Structural debt inventory
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Read shared build contract
+        id: build-env
+        run: python3 scripts/build_env.py github-output
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ steps.build-env.outputs.python }}
 
       - name: Test refactor automation
         run: >-

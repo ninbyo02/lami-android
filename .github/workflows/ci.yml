@@ -20,7 +20,7 @@ concurrency:
 jobs:
   standard-debug:
     name: Standard debug verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       # Keep generated BuildConfig metadata stable across tests, lint and APK assembly.
@@ -29,11 +29,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
+      - name: Read shared build contract
+        id: build-env
+        run: python3 scripts/build_env.py github-output
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ steps.build-env.outputs.python }}
+
+      - name: Set up JDK
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: ${{ steps.build-env.outputs.java }}
           cache: gradle
 
       - name: Set up Gradle
@@ -49,9 +58,19 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "ndk;28.2.13676358"
+            "platforms;android-${{ steps.build-env.outputs.sdk }}" \
+            "build-tools;${{ steps.build-env.outputs.build_tools }}" \
+            "ndk;${{ steps.build-env.outputs.ndk }}"
+
+      - name: Set up pinned Rust
+        run: |
+          rustup toolchain install "${{ steps.build-env.outputs.rust }}" --profile minimal --component clippy
+          echo "RUSTUP_TOOLCHAIN=${{ steps.build-env.outputs.rust }}" >> "$GITHUB_ENV"
+
+      - name: Verify shared build environment
+        run: |
+          python3 scripts/build_env.py check
+          python3 -m unittest -v scripts.tests.test_build_env scripts.tests.test_local_ci
 
       - name: Make Gradle executable
         run: chmod +x gradlew
@@ -157,17 +176,26 @@ jobs:
 
   standard-release:
     name: Standard release verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
+      - name: Read shared build contract
+        id: build-env
+        run: python3 scripts/build_env.py github-output
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ steps.build-env.outputs.python }}
+
+      - name: Set up JDK
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: ${{ steps.build-env.outputs.java }}
           cache: gradle
 
       - name: Set up Gradle
@@ -183,9 +211,12 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "ndk;28.2.13676358"
+            "platforms;android-${{ steps.build-env.outputs.sdk }}" \
+            "build-tools;${{ steps.build-env.outputs.build_tools }}" \
+            "ndk;${{ steps.build-env.outputs.ndk }}"
+
+      - name: Verify shared build environment
+        run: python3 scripts/build_env.py check --android-only
 
       - name: Make Gradle executable
         run: chmod +x gradlew
@@ -214,7 +245,7 @@ jobs:
           while IFS= read -r -d "" artifact; do
             scripts/tests/test_standard_release_npu_packaging.sh "$artifact" disabled
           done < <(find app/build/outputs/bundle/standardRelease -type f -name "*.aab" -print0)
-          "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" > "$report_dir/zipalign-16k.txt"
+          "$ANDROID_SDK_ROOT/build-tools/${{ steps.build-env.outputs.build_tools }}/zipalign" -c -P 16 -v 4 "$apk" > "$report_dir/zipalign-16k.txt"
           stat -c '%s bytes %n' "$apk" > "$report_dir/artifact-sizes.txt"
           while IFS= read -r -d '' artifact; do
             stat -c '%s bytes %n' "$artifact" >> "$report_dir/artifact-sizes.txt"

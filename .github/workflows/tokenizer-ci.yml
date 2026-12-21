@@ -25,14 +25,17 @@ jobs:
           ref: 31646a467d2051eb904e0b45de3a73e91fe1c1e3
           path: build/tokenizer-source
           persist-credentials: false
+      - name: Read shared build contract
+        id: build-env
+        run: python3 scripts/build_env.py github-output
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ steps.build-env.outputs.java }}
       - uses: gradle/actions/setup-gradle@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ steps.build-env.outputs.python }}
       - name: Install pinned native build tools
         run: python -m pip install -r scripts/tokenizer_ci_requirements.txt
       - uses: android-actions/setup-android@v4
@@ -40,12 +43,14 @@ jobs:
           packages: platform-tools
       - name: Install pinned Android toolchain
         run: |
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          sdkmanager --install "platforms;android-${{ steps.build-env.outputs.sdk }}" "build-tools;${{ steps.build-env.outputs.build_tools }}" "ndk;${{ steps.build-env.outputs.ndk }}"
+      - name: Verify shared build environment
+        run: python3 scripts/build_env.py check --android-only --native
       - name: Run native and APK verification
         run: |
           python scripts/run_tokenizer_ci.py \
             --sentencepiece-source build/tokenizer-source \
-            --ndk "$ANDROID_HOME/ndk/28.2.13676358" \
+            --ndk "$ANDROID_HOME/ndk/${{ steps.build-env.outputs.ndk }}" \
             --output "$RUNNER_TEMP/tokenizer-ci"
       - name: Publish verification summary
         if: always()
