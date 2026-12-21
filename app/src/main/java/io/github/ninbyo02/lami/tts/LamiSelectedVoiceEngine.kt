@@ -1,7 +1,8 @@
 package io.github.ninbyo02.lami.tts
 
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,12 +12,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,6 +26,7 @@ internal class LamiSelectedVoiceEngine(
     private val playback: LiveVoicePlayback = LiveVoicePlayback(),
 ) : LamiVoiceEngine {
     private sealed interface Command {
+        data object InitialSelectionReady : Command
         data class StopForVoiceInput(val finished: kotlinx.coroutines.CompletableDeferred<Unit>) : Command
         data class Speak(val text: String, val replace: Boolean) : Command
         data class SpeakReply(val messageId: Int, val text: String) : Command
@@ -47,10 +46,7 @@ internal class LamiSelectedVoiceEngine(
     )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val preferred = selections.catch { failure ->
-        if (failure !is IOException) throw failure
-        emit(ANDROID_VOICE_MODEL_ID)
-    }.stateIn(scope, SharingStarted.Eagerly, null)
+    private val preferred = MutableStateFlow<String?>(null)
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val closed = AtomicBoolean()
     private val speaking = MutableStateFlow(false)
@@ -64,13 +60,51 @@ internal class LamiSelectedVoiceEngine(
     private var queueStopped = false
     private var reply: Reply? = null
 
+    init {
+        scope.launch {
+            selections.catch { failure ->
+                if (failure is CancellationException || failure !is Exception) throw failure
+                Logger.getLogger("LamiSelectedVoiceEngine").warning(
+                    "Voice model preference read failed: ${failure.javaClass.simpleName}"
+                )
+                emit(ANDROID_VOICE_MODEL_ID)
+            }.collect { modelId ->
+                val firstSelection = preferred.value == null
+                preferred.value = modelId
+                if (firstSelection) commands.trySend(Command.InitialSelectionReady)
+            }
+        }
+    }
+
     private val worker = scope.launch {
+        val pending = ArrayDeque<Command>()
+        var awaitingInitialSelection = true
         try {
-            val initial = preferred.filterNotNull().first()
-            if (!closed.get() && initial == ANDROID_VOICE_MODEL_ID) attach(initial)
-            for (command in commands) {
+            while (!closed.get()) {
+                val command = if (!awaitingInitialSelection && pending.isNotEmpty()) {
+                    pending.removeFirst()
+                } else {
+                    commands.receive()
+                }
                 if (closed.get()) break
+                if (awaitingInitialSelection) {
+                    // Preserve request order while settings load. A stop discards requests
+                    // made before it, and can complete without creating a voice engine.
+                    when (command) {
+                        is Command.Stop, is Command.StopForVoiceInput -> pending.clear()
+                        Command.InitialSelectionReady, Command.Shutdown -> Unit
+                        else -> {
+                            pending.addLast(command)
+                            continue
+                        }
+                    }
+                }
                 when (command) {
+                    Command.InitialSelectionReady -> {
+                        awaitingInitialSelection = false
+                        val initial = checkNotNull(preferred.value)
+                        if (!closed.get() && !queueStopped && initial == ANDROID_VOICE_MODEL_ID) attach(initial)
+                    }
                     is Command.Speak -> {
                         finishReply()
                         play(command)
@@ -105,12 +139,14 @@ internal class LamiSelectedVoiceEngine(
                             throw error
                         }
                     }
-                    is Command.Stop -> delegate?.let {
+                    is Command.Stop -> {
                         finishReply()
                         queueStopped = true
-                        if (command.keepIdleVoice && it is LamiChatModelVoiceEngine) it.stopForNewReply() else it.stop()
-                        playback.clear()
-                        publishBusy(it.isSpeaking.value)
+                        delegate?.let {
+                            if (command.keepIdleVoice && it is LamiChatModelVoiceEngine) it.stopForNewReply() else it.stop()
+                            playback.clear()
+                            publishBusy(it.isSpeaking.value)
+                        }
                     }
                     Command.Shutdown -> break
                 }
@@ -208,7 +244,7 @@ internal class LamiSelectedVoiceEngine(
     }
 
     private suspend fun selectEngine(replace: Boolean): LamiVoiceEngine? {
-        val selected = preferred.filterNotNull().first()
+        val selected = checkNotNull(preferred.value)
         val engine = delegate
         val keepQueue = !replace && !queueStopped && engine?.isSpeaking?.value == true
         val active = if (engine != null && (selected == activeModelId || keepQueue)) {
@@ -265,7 +301,7 @@ internal class LamiSelectedVoiceEngine(
     }
 
     private suspend fun prepareSelectedModel() {
-        val selected = preferred.filterNotNull().first()
+        val selected = checkNotNull(preferred.value)
         if (!selected.supportsChatModelPrewarm() || reply != null || delegate?.isSpeaking?.value == true) return
         if (activeModelId != selected) disposeDelegate()
         if (closed.get()) return
