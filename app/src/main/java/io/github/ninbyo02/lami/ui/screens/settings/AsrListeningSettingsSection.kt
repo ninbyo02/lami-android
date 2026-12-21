@@ -1,6 +1,5 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,12 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.BuildConfig
-import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_START_LISTENING
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_AUTO_SUBMIT
-import io.github.ninbyo02.lami.assistant.EXTRA_ASSISTANT_WAKE_WORD
+import io.github.ninbyo02.lami.assistant.AssistantLauncher
 import kotlinx.coroutines.launch
 
 @Composable
@@ -87,14 +83,7 @@ internal fun AsrListeningSettingsSection() {
                 preferences.setAsrListeningSettings(settings)
                 preferences.setVoiceInputSubmissionSettings(savedAutoSend == true, silenceSeconds)
                 preferences.setWakeWordPhrase(selectedPhrase)
-                if (startWaiting) {
-                    context.startActivity(Intent(context, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        putExtra(EXTRA_ASSISTANT_START_LISTENING, true)
-                        putExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, true)
-                        putExtra(EXTRA_ASSISTANT_WAKE_WORD, selectedPhrase)
-                    })
-                }
+                if (startWaiting) AssistantLauncher.launchAssist(context)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

@@ -101,14 +101,18 @@ class GenieXService : Service() {
                 val model = requireModel(modelPath, compute)
                 initializeSdk()
                 var engine: LlmWrapper? = null
+                var primaryFailure: Throwable? = null
                 try {
                     withContext(NonCancellable) {
                         engine = openLlm(model, compute, modelConfig(model, ComputeTarget.entries.single { it.value == compute }))
                     }
                     currentCoroutineContext().ensureActive()
                     GenieXReply(probeGenieXToolCalling(requireNotNull(engine)).name)
+                } catch (failure: Throwable) {
+                    primaryFailure = failure
+                    throw failure
                 } finally {
-                    engine?.close()
+                    engine?.let { closeGenieXSession(it, primaryFailure, { engine = null }, ::reportSessionCloseFailure) }
                 }
             }
 
@@ -153,10 +157,10 @@ class GenieXService : Service() {
                         throw cancelled
                     } catch (failure: Exception) {
                         logGenieXTiming(request.ownerId, "geniex_session_prepare_failed")
-                        Log.w(TAG, "GenieX model preparation failed", failure)
+                        Log.w(TAG, "GenieX model preparation failed: type=${failure.javaClass.simpleName}")
                     } catch (failure: LinkageError) {
                         logGenieXTiming(request.ownerId, "geniex_session_prepare_failed")
-                        Log.w(TAG, "GenieX model preparation could not load native libraries", failure)
+                        Log.w(TAG, "GenieX model preparation could not load native libraries: type=${failure.javaClass.simpleName}")
                     } finally {
                         if (preparation?.request === request) preparation = null
                     }
@@ -193,6 +197,7 @@ class GenieXService : Service() {
                 var cancelled = false
                 var failureMessage: String? = null
                 var gpuTextBackendFailed = false
+                var primaryFailure: Throwable? = null
                 try {
                     // A resend just after Stop must wait for the cancelled JNI stream to join.
                     if (previous != null) withContext(NonCancellable) { previous.join() }
@@ -203,20 +208,24 @@ class GenieXService : Service() {
                         answer.completion?.decodeDurationNs ?: -1L)
                     delivered = true
                 } catch (stopped: CancellationException) {
+                    primaryFailure = stopped
                     cancelled = true
                     throw stopped
                 } catch (failure: Exception) {
+                    primaryFailure = failure
                     Log.e(TAG, "GenieX inference failed on $compute: type=${failure.javaClass.simpleName}")
                     failureMessage = failure.localizedMessage?.take(240) ?: "GenieX 推論に失敗しました"
                     gpuTextBackendFailed = failure is GpuTextBackendFailure
                 } catch (failure: LinkageError) {
-                    Log.e(TAG, "GenieX native libraries could not load", failure)
+                    primaryFailure = failure
+                    Log.e(TAG, "GenieX native libraries could not load: type=${failure.javaClass.simpleName}")
                     failureMessage = "端末で GenieX の推論ライブラリを読み込めません"
                 } finally {
                     try {
                         if (!delivered && residentOwnerId != 0L) {
                             withContext(NonCancellable) {
-                                releaseIdleResident(residentOwnerId, preserveText = cancelled && textRequest)
+                                releaseIdleResident(residentOwnerId, preserveText = cancelled && textRequest,
+                                    primaryFailure = primaryFailure)
                             }
                         }
                     } finally {
@@ -264,23 +273,32 @@ class GenieXService : Service() {
         active.job.cancel()
     }
 
-    private suspend fun releaseIdleResident(ownerId: Long? = null, preserveText: Boolean = false) = withContext(Dispatchers.IO) {
+    private suspend fun releaseIdleResident(
+        ownerId: Long? = null,
+        preserveText: Boolean = false,
+        primaryFailure: Throwable? = null,
+    ) = withContext(Dispatchers.IO) {
         nativeMutex.withLock {
             val resident = residentSession
             if (resident != null && resident.serviceToken === serviceToken && (ownerId == null || resident.key.ownerId == ownerId)) {
                 if (preserveText && resident.key.projector == null && resident.session is LlmWrapper) return@withLock
-                closeResident()
+                closeResident(primaryFailure)
             }
         }
     }
 
     // Call with nativeMutex held and detach before closing, including after native errors.
-    private fun closeResident() {
+    private fun closeResident(primaryFailure: Throwable? = null) {
         val resident = residentSession ?: return
-        residentSession = null
-        loadedModelPath = null
-        resident.session.close()
-        logGenieXTiming(resident.requestId, "geniex_session_released")
+        val released = closeGenieXSession(resident.session, primaryFailure, {
+            residentSession = null
+            loadedModelPath = null
+        }, ::reportSessionCloseFailure)
+        logGenieXTiming(resident.requestId, if (released) "geniex_session_released" else "geniex_session_release_failed")
+    }
+
+    private fun reportSessionCloseFailure(failure: Throwable) {
+        Log.w(TAG, "GenieX session release failed: type=${failure.javaClass.simpleName}")
     }
 
     // The native lock protects both the session and ownership during idle eviction.
@@ -304,7 +322,7 @@ class GenieXService : Service() {
         try {
             callback.onError(message, gpuTextBackendFailed)
         } catch (disconnected: RemoteException) {
-            Log.d(TAG, "Chat disconnected", disconnected)
+            Log.d(TAG, "Chat disconnected: type=${disconnected.javaClass.simpleName}")
         }
     }
 
@@ -397,6 +415,7 @@ class GenieXService : Service() {
         logGenieXTiming(request.ownerId, "geniex_session_prepare_start")
         initializeSdk()
         var session: Closeable? = null
+        var primaryFailure: Throwable? = null
         try {
             withContext(NonCancellable) {
                 session = if (projector == null) openLlm(model, target.value, modelConfig(model, target))
@@ -409,8 +428,11 @@ class GenieXService : Service() {
             retainResident(key, opened, request.ownerId, needsReset = false)
             session = null
             logGenieXTiming(request.ownerId, if (projector == null) "geniex_text_session_prepared" else "geniex_session_prepared")
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            session?.close()
+            session?.let { closeGenieXSession(it, primaryFailure, { session = null }, ::reportSessionCloseFailure) }
         }
     }
 
@@ -456,6 +478,7 @@ class GenieXService : Service() {
 
         val requestContext = currentCoroutineContext()
         var wrapper: Closeable? = null
+        var primaryFailure: Throwable? = null
         var canRetainSession = true
         try {
             initializeSdk()
@@ -483,9 +506,10 @@ class GenieXService : Service() {
                             if (failure is CancellationException || (failure !is RuntimeException && failure !is LinkageError)) {
                                 throw failure
                             }
-                            wrapper = null
-                            loadedModelPath = null
-                            retained.session.close()
+                            closeGenieXSession(retained.session, failure, {
+                                wrapper = null
+                                loadedModelPath = null
+                            }, ::reportSessionCloseFailure)
                             logGenieXTiming(requestId, "geniex_session_reset_failed")
                         }
                     }
@@ -547,7 +571,7 @@ class GenieXService : Service() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: RuntimeException) {
-                                Log.w(TAG, "GenieX continuation failed after a partial reply", failure)
+                                Log.w(TAG, "GenieX continuation failed after a partial reply: type=${failure.javaClass.simpleName}")
                                 null
                             }
                         },
@@ -592,6 +616,7 @@ class GenieXService : Service() {
             }
             return GenieXReply(reply, completion)
         } catch (cancelled: CancellationException) {
+            primaryFailure = cancelled
             // consumeGenieXStream requests stop and joins its JNI producer before throwing.
             // Preserve only a stopped text model; reset its context before the next request.
             // Native/stop failures still close the model, as do media requests.
@@ -604,14 +629,17 @@ class GenieXService : Service() {
             }
             throw cancelled
         } catch (failure: Throwable) {
-            if (gpuText && failure !is RemoteException &&
+            val routedFailure = if (gpuText && failure !is RemoteException &&
                 (failure is Exception || failure is LinkageError || failure is OutOfMemoryError)
-            ) throw GpuTextBackendFailure(failure)
-            throw failure
+            ) GpuTextBackendFailure(failure) else failure
+            primaryFailure = routedFailure
+            throw routedFailure
         } finally {
-            wrapper?.let {
-                loadedModelPath = null
-                it.close()
+            wrapper?.let { session ->
+                closeGenieXSession(session, primaryFailure, {
+                    wrapper = null
+                    loadedModelPath = null
+                }, ::reportSessionCloseFailure)
             }
         }
     }

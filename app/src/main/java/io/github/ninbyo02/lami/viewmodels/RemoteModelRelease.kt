@@ -7,6 +7,10 @@ import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -106,7 +110,7 @@ internal class RemoteModelRelease(
         })
     }
 
-    private fun routerState(): ReleaseState {
+    private suspend fun routerState(): ReleaseState {
         val unsupported = "このOpenAI互換サーバーに対応するモデル解放APIが見つかりません"
         val response = try {
             request(managementRoot.child("models"), apiKey)
@@ -129,14 +133,14 @@ internal class RemoteModelRelease(
         })
     }
 
-    private fun vllmSleeping(): Boolean = try {
+    private suspend fun vllmSleeping(): Boolean = try {
         request(managementRoot.child("is_sleeping"), apiKey).getBoolean("is_sleeping")
     } catch (error: HttpFailure) {
         if (error.status in listOf(404, 405)) throw IOException("このvLLMサーバーではスリープAPIを利用できません", error)
         throw error
     }
 
-    private fun vllmState(): ReleaseState {
+    private suspend fun vllmState(): ReleaseState {
         if (vllmSleeping()) return ReleaseState(emptyList(), sleeping = true)
         val rows = request(requireNotNull(parseConnectionUrl(api.baseUrl)).child("models"), apiKey)
             .getJSONArray("data")
@@ -157,7 +161,7 @@ internal class RemoteModelRelease(
         return false
     }
 
-    private fun lmStudioState(): ReleaseState {
+    private suspend fun lmStudioState(): ReleaseState {
         val response = try {
             request(lmStudioModelsUrl(), apiKey)
         } catch (error: HttpFailure) {
@@ -182,7 +186,7 @@ internal class RemoteModelRelease(
 
     private fun lmStudioModelsUrl(): HttpUrl = requireNotNull(lmStudioNativeModelsUrl(api.baseUrl))
 
-    private fun nativeStrataState(): ReleaseState {
+    private suspend fun nativeStrataState(): ReleaseState {
         val status = request(managementRoot.child("v1/status"), apiKey)
         val model = status.getString("model")
         check(status.optString("service") == "strata" && model.isNotBlank()) {
@@ -199,11 +203,13 @@ internal class RemoteModelRelease(
     suspend fun release(
         model: String,
         expectedLastUse: Long? = null,
+        allowRelease: () -> Boolean = { true },
         onWaiting: () -> Unit = {},
     ): Boolean {
         require(model.isNotBlank())
         if (provider == RemoteProvider.YASAKANI) {
             if (models().none { it.id == model }) return true
+            if (!allowRelease()) return false
             val queued = withContext(Dispatchers.IO) { yasakani("unload", model) }
             val id = queued.getString("id")
             onWaiting()
@@ -226,6 +232,7 @@ internal class RemoteModelRelease(
         val loaded = state.models.firstOrNull { it.id == model } ?: return true
         if (expectedLastUse != null && loaded.lastUsed != expectedLastUse) return false
         check(!loaded.busy) { "モデルは使用中または固定されています" }
+        if (!allowRelease()) return false
         withContext(Dispatchers.IO) {
             when (provider) {
                 RemoteProvider.OLLAMA -> request(managementRoot.child("api/generate"), apiKey,
@@ -282,7 +289,7 @@ internal class RemoteModelRelease(
         yasakani("status").getString("model")
     }
 
-    private fun yasakani(action: String, model: String? = null): JSONObject {
+    private suspend fun yasakani(action: String, model: String? = null): JSONObject {
         check(bridge.baseUrl.isNotBlank() && bridge.apiKey.isNotBlank()) { "このPCのCodexブリッジを設定してください" }
         val endpoint = RemoteProvider.CODEX.toOpenAiCompatibleConfig(bridge.baseUrl, bridge)
         val sourceUrl = SshTunnels.codexSourceUrl(bridge.baseUrl, provider, api.baseUrl)
@@ -300,7 +307,7 @@ internal class RemoteModelRelease(
 
     private class HttpFailure(val status: Int) : IOException("サーバーの応答を確認してください（HTTP $status）")
 
-    private fun request(
+    private suspend fun request(
         url: HttpUrl,
         key: String?,
         body: JSONObject? = null,
@@ -310,10 +317,24 @@ internal class RemoteModelRelease(
             body?.let { post(it.toString().encodeToByteArray().toRequestBody(jsonMediaType)) }
         }.build()
         val client = if (waitForRelease) modelReleaseClient else modelStatusClient
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw HttpFailure(response.code)
-            val payload = response.body?.string().orEmpty()
-            if (payload.trimStart().startsWith('{')) JSONObject(payload) else JSONObject()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw HttpFailure(it.code)
+                            val payload = it.body?.string().orEmpty()
+                            if (payload.trimStart().startsWith('{')) JSONObject(payload) else JSONObject()
+                        }
+                    })
+                }
+            })
         }
     }
 }

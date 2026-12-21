@@ -123,7 +123,8 @@ class JabraUsbSetupActivity : Activity() {
     }
 
     private fun startButtons() {
-        startForegroundService(Intent(this, JabraUsbButtonService::class.java))
+        startForegroundService(Intent(this, JabraUsbButtonService::class.java)
+            .setAction(JabraUsbButtonService.ACTION_START))
         updateStatus("Connecting")
     }
 

@@ -47,9 +47,10 @@ internal object ChatLiveSpeechRecognizer {
         onPartialTranscript: (String) -> Unit = {},
         audioFeedback: ChatLiveSpeechAudioFeedback? = null,
         vocabulary: List<String> = emptyList(),
+        canStartRecording: () -> Boolean = { true },
     ): ChatLiveSpeechResult = recognizeWithComparison(
         context, onListening, onSpeechStart, onSpeechEnd, onPartialTranscript, audioFeedback,
-        comparison = null, vocabulary = vocabulary, mayCompare = { false },
+        comparison = null, vocabulary = vocabulary, canStartRecording = canStartRecording, mayCompare = { false },
     )
 
     suspend fun recognizeWithComparison(
@@ -65,6 +66,7 @@ internal object ChatLiveSpeechRecognizer {
         preferAddressedSpeech: Boolean = false,
         mayEndEarly: () -> Boolean = { false },
         localRecognition: ChatLiveSpeechRecognition? = null,
+        canStartRecording: () -> Boolean = { true },
         mayCompare: () -> Boolean,
     ): ChatLiveSpeechResult = sessionMutex.withLock { withContext(Dispatchers.Main.immediate) {
         val priority = io.github.ninbyo02.lami.tts.SpeechQualityRuntime.prioritize()
@@ -298,7 +300,10 @@ internal object ChatLiveSpeechRecognizer {
                                     }
                                 },
                             )
-                            if (result.isActive) input.stream(feedback, comparisonCapture?.audio?.let { it::append }) {
+                            if (!result.isActive) return@launch
+                            val recorded = input.stream(
+                                feedback, comparisonCapture?.audio?.let { it::append }, canStartRecording,
+                            ) {
                                 withContext(Dispatchers.Main.immediate) {
                                     if (result.isActive) {
                                         microphoneStartedAt = SystemClock.elapsedRealtime()
@@ -306,6 +311,7 @@ internal object ChatLiveSpeechRecognizer {
                                     }
                                 }
                             }
+                            if (!recorded) result.complete(ChatLiveSpeechResult.NoSpeech)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: SecurityException) {
