@@ -1,32 +1,48 @@
 package io.github.ninbyo02.lami.util
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object ChatAttachmentAudioPreparer {
     const val MAX_DURATION_SECONDS = 30
+    const val MAX_CACHED_SOURCE_BYTES = 64 * 1024 * 1024
+    private const val SOURCE_READ_TIMEOUT_MS = 30_000L
     private const val SAMPLE_RATE = 16_000
     private const val PREFIX = "litert-audio-"
     private const val DIRECTORY = "chat_attachments"
     private const val FORMAT_ERROR = "WAV または MP3 の音声を選択してください"
     private const val VIDEO_AUDIO_ERROR = "動画の音声を読み込めませんでした"
     private const val DURATION_ERROR = "音声は${MAX_DURATION_SECONDS}秒以内にしてください"
+    private const val SOURCE_SIZE_ERROR = "音声の一時読み込みは 64 MB 以下にしてください"
+    private const val SOURCE_TIMEOUT_ERROR = "音声の読み込みがタイムアウトしました"
 
     class InvalidAttachmentException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -156,40 +172,105 @@ internal object ChatAttachmentAudioPreparer {
     }
 
     private suspend fun openSource(extractor: MediaExtractor, context: Context, uri: Uri): File? {
+        var cached: File? = null
         try {
-            extractor.setDataSource(context, uri, null)
-            return null
-        } catch (failure: IOException) {
-            if (uri.scheme != "content") throw InvalidAttachmentException(FORMAT_ERROR, failure)
-        } catch (failure: IllegalArgumentException) {
-            throw InvalidAttachmentException(FORMAT_ERROR, failure)
-        }
+            if (uri.scheme != "content") {
+                extractor.setDataSource(context, uri, null)
+                return null
+            }
 
-        // A document provider can expose a pipe, which MediaExtractor cannot seek.
-        val cached = File.createTempFile("audio-source-", null, context.cacheDir)
-        try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw InvalidAttachmentException(FORMAT_ERROR)
-            input.use { source ->
-                cached.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val size = source.read(buffer)
-                        if (size < 0) break
-                        output.write(buffer, 0, size)
-                    }
+            val completed = withTimeoutOrNull(SOURCE_READ_TIMEOUT_MS) {
+                openContentDescriptor(context, uri).use { descriptor ->
+                    currentCoroutineContext().ensureActive()
+                    if (openSeekableSource(extractor, descriptor)) return@withTimeoutOrNull true
+
+                    // A document provider can expose a pipe, which MediaExtractor cannot seek.
+                    val file = File.createTempFile("audio-source-", null, context.cacheDir)
+                    cached = file
+                    copyContentSource(descriptor, file)
+                    extractor.setDataSource(file.absolutePath)
                 }
+                true
             }
-            try {
-                extractor.setDataSource(cached.absolutePath)
-            } catch (failure: IOException) {
-                throw InvalidAttachmentException(FORMAT_ERROR, failure)
-            }
+            if (completed == null) throw InvalidAttachmentException(SOURCE_TIMEOUT_ERROR)
             return cached
         } catch (failure: Throwable) {
-            cached.delete()
-            throw failure
+            cached?.delete()
+            throw when (failure) {
+                is CancellationException, is InvalidAttachmentException -> failure
+                is IOException, is IllegalArgumentException, is OperationCanceledException ->
+                    InvalidAttachmentException(FORMAT_ERROR, failure)
+                else -> failure
+            }
+        }
+    }
+
+    private suspend fun openContentDescriptor(context: Context, uri: Uri): AssetFileDescriptor =
+        suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation { runCatching { signal.cancel() } }
+            // A provider may ignore cancellation while opening a descriptor. Let the
+            // caller stop waiting and close any descriptor the provider returns later.
+            Dispatchers.IO.dispatch(continuation.context) {
+                if (!continuation.isActive) return@dispatch
+                try {
+                    val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r", signal)
+                        ?: throw InvalidAttachmentException(FORMAT_ERROR)
+                    continuation.resume(descriptor) { _, opened, _ -> runCatching { opened.close() } }
+                } catch (failure: Throwable) {
+                    continuation.resumeWithException(failure)
+                }
+            }
+        }
+
+    private fun openSeekableSource(extractor: MediaExtractor, descriptor: AssetFileDescriptor): Boolean {
+        val fd = descriptor.fileDescriptor
+        try {
+            Os.lseek(fd, 0, OsConstants.SEEK_CUR)
+        } catch (_: ErrnoException) {
+            return false
+        }
+        try {
+            extractor.setDataSource(descriptor)
+            return true
+        } catch (_: IOException) {
+            // Rewind before falling back to a stream, including assets with an offset.
+            try {
+                Os.lseek(fd, 0, OsConstants.SEEK_SET)
+            } catch (failure: ErrnoException) {
+                throw IOException(failure)
+            }
+            return false
+        }
+    }
+
+    private suspend fun copyContentSource(descriptor: AssetFileDescriptor, file: File) =
+        suspendCancellableCoroutine<Unit> { continuation ->
+            // Android closes the FD and wakes reads blocked on a provider's pipe.
+            // Keep the worker in this coroutine so its finally blocks finish before
+            // the caller can discard the temporary file.
+            continuation.invokeOnCancellation { runCatching { descriptor.close() } }
+            continuation.resumeWith(runCatching {
+                continuation.context.ensureActive()
+                descriptor.createInputStream().use { source ->
+                    file.outputStream().use { output ->
+                        copySourceBytes(source, output, continuation.context)
+                    }
+                }
+            })
+        }
+
+    internal fun copySourceBytes(source: InputStream, output: OutputStream, coroutineContext: CoroutineContext) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            coroutineContext.ensureActive()
+            val size = source.read(buffer, 0, minOf(buffer.size, MAX_CACHED_SOURCE_BYTES - total + 1))
+            coroutineContext.ensureActive()
+            if (size < 0) break
+            total += size
+            if (total > MAX_CACHED_SOURCE_BYTES) throw InvalidAttachmentException(SOURCE_SIZE_ERROR)
+            output.write(buffer, 0, size)
         }
     }
 
