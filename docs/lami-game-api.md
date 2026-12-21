@@ -62,3 +62,8 @@ test, not autonomous LLM/chat tool registration or Minecraft connectivity.
 contains state, cancellation, stale client, transport boundary, and actual
 headless Chrome/Chromium maze play (browser test skips when unavailable).
 Use the normal `python3 scripts/local_ci.py pr NUMBER` merge gate.
+
+## Remote Bedrock gateway (experimental)
+See [container build and manual verification](../tools/game-gateway/README.md).
+The remote adapter implements the same GameApi; explicit connection via the
+chat drawer requires HTTPS (except loopback). Existing HTML sessions are unchanged.

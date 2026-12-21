@@ -1,0 +1,17 @@
+services:
+  gateway:
+    build: .
+    image: lami-game-gateway:experimental
+    init: true
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8787}:8787"
+    env_file: .env
+    volumes:
+      - auth:/auth
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 1.0
+    restart: "no"
+volumes:
+  auth:

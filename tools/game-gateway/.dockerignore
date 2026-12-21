@@ -1,0 +1,4 @@
+.env
+.auth-cache
+node_modules
+.git
