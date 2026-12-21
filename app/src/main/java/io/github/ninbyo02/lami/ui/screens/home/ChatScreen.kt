@@ -3853,7 +3853,7 @@ internal fun Home(
                 throw cancelled
             } catch (failure: Exception) {
                 if (isCurrentLocalSend(request)) {
-                    Log.e("ChatScreen", "Local send failed", failure)
+                    Log.e("ChatScreen", "Local send failed: type=${failure.javaClass.simpleName}")
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar("ローカル送信を処理できませんでした。")
                     }
@@ -7457,7 +7457,7 @@ internal fun Home(
                                                         } catch (cancelled: CancellationException) {
                                                             throw cancelled
                                                         } catch (failure: Exception) {
-                                                            Log.e("ChatScreen", "Saving the local live reply failed", failure)
+                                                            Log.e("ChatScreen", "Saving the local live reply failed: type=${failure.javaClass.simpleName}")
                                                             if (liveConversation.turn === voiceQuestion) {
                                                                 liveConversation.turnError = if (voiceQuestion.topicReviewReply != null)
                                                                     "会話メモの返答を履歴に保存できませんでした。"
@@ -19471,10 +19471,11 @@ private fun InferenceStatsSheetContent(
     onNpuS1PersistentCustomJniStart: () -> Unit = {},
     onNpuS1PersistentCustomJniCancel: () -> Unit = {},
 ) {
-    var selectedDisplayMode by rememberSaveable { mutableStateOf(initialDisplayMode) }
+    var storedDisplayMode by rememberSaveable { mutableStateOf(initialDisplayMode) }
+    val selectedDisplayMode = allowedInferenceStatsMode(storedDisplayMode)
     var devDiagnosticsAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(initialDisplayMode) {
-        selectedDisplayMode = initialDisplayMode
+        storedDisplayMode = allowedInferenceStatsMode(initialDisplayMode)
     }
     val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
@@ -19555,6 +19556,7 @@ private fun InferenceStatsSheetContent(
         null
     }
     fun copyDevDiagnosticText(text: String, label: String) {
+        if (!BuildConfig.DEBUG) return
         clipboardManager.setText(AnnotatedString(text))
         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
     }
@@ -19589,8 +19591,8 @@ private fun InferenceStatsSheetContent(
                 InferenceStatsModeSelector(
                     selectedMode = selectedDisplayMode,
                     onModeSelected = { mode ->
-                        selectedDisplayMode = mode
-                        onDisplayModeChange(mode)
+                        storedDisplayMode = allowedInferenceStatsMode(mode)
+                        onDisplayModeChange(storedDisplayMode)
                     },
                 )
             }
@@ -20567,26 +20569,31 @@ internal fun buildInferenceStatsFullCopyText(
     npuPersistentHolderFiveTurnState: NpuPersistentHolderFiveTurnProbeState? = null,
     npuPersistentHolderTenTurnState: NpuPersistentHolderTenTurnProbeState? = null,
     npuS1PersistentCustomJniState: NpuS1PersistentCustomJniProbeState? = null,
+    includeDeveloperDetails: Boolean = BuildConfig.DEBUG,
 ): String {
+    val copyStats = if (includeDeveloperDetails) stats else stats.forPublicDiagnosticCopy()
+    val copyMode = allowedInferenceStatsMode(displayMode, includeDeveloperDetails)
+    val copySections = if (includeDeveloperDetails) sections else buildInferenceSummarySections(copyStats, copyMode)
+    val copyDetails = if (includeDeveloperDetails) detailSections else buildInferenceDetailSections(copyStats, copyMode)
     return buildString {
         appendLine("推論統計")
         appendLine()
         appendLine("[モデル情報]")
-        appendLine("使用モデル: ${formatModelName(stats) ?: "—"}")
+        appendLine("使用モデル: ${formatModelName(copyStats) ?: "—"}")
         appendLine()
 
-        sections.forEachIndexed { index, section ->
+        copySections.forEachIndexed { index, section ->
             appendSectionAsPlainText(
                 sectionTitle = section.title,
                 items = section.items,
             )
-            if (index != sections.lastIndex) appendLine()
+            if (index != copySections.lastIndex) appendLine()
         }
 
-        if (displayMode != InferenceStatsDisplayMode.SIMPLE) {
+        if (copyMode != InferenceStatsDisplayMode.SIMPLE) {
             appendLine()
             appendLine("[推論時間内訳]")
-            val breakdown = buildInferenceTimeBreakdown(stats)
+            val breakdown = buildInferenceTimeBreakdown(copyStats)
             if (breakdown == null) {
                 appendLine("—")
             } else {
@@ -20596,7 +20603,7 @@ internal fun buildInferenceStatsFullCopyText(
             }
             appendLine()
             appendLine("[コンテキスト使用量]")
-            when (val usage = buildContextUsageUi(stats)) {
+            when (val usage = buildContextUsageUi(copyStats)) {
                 null -> appendLine("—")
                 is ContextUsageUi.WithMax -> appendLine("${usage.used} / ${usage.max} tokens (${usage.percent}%)")
                 is ContextUsageUi.Loading -> {
@@ -20611,31 +20618,31 @@ internal fun buildInferenceStatsFullCopyText(
             }
         }
 
-        if (displayMode != InferenceStatsDisplayMode.SIMPLE) {
+        if (copyMode != InferenceStatsDisplayMode.SIMPLE) {
             appendLine()
             appendLine("[追加情報]")
-            if (detailSections.isEmpty()) {
+            if (copyDetails.isEmpty()) {
                 appendLine("—")
             } else {
-                detailSections.forEachIndexed { index, section ->
+                copyDetails.forEachIndexed { index, section ->
                     appendSectionAsPlainText(
                         sectionTitle = section.title,
                         items = section.items,
                     )
-                    if (index != detailSections.lastIndex) appendLine()
+                    if (index != copyDetails.lastIndex) appendLine()
                 }
             }
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && memoryRecoveryCheckState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && memoryRecoveryCheckState != null) {
             appendLine()
             appendLine(formatMemoryRecoveryCheckForDev(memoryRecoveryCheckState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuS1RepeatedRunState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuS1RepeatedRunState != null) {
             appendLine()
             appendLine(formatNpuS1RepeatedRunDiagnosticsForDev(npuS1RepeatedRunState))
         }
         if (
-            displayMode == InferenceStatsDisplayMode.DEVELOPER &&
+            copyMode == InferenceStatsDisplayMode.DEVELOPER &&
             npuNonStreamingRepeatedStabilityState != null
         ) {
             appendLine()
@@ -20645,35 +20652,35 @@ internal fun buildInferenceStatsFullCopyText(
                 ),
             )
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuS1PersistentEngineState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuS1PersistentEngineState != null) {
             appendLine()
             appendLine(formatNpuS1PersistentEngineDiagnosticsForDev(npuS1PersistentEngineState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderCreateCloseState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderCreateCloseState != null) {
             appendLine()
             appendLine(formatNpuPersistentHolderCreateCloseFullDumpForCopy(npuPersistentHolderCreateCloseState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuTrueEngineHolderCreateCloseState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuTrueEngineHolderCreateCloseState != null) {
             appendLine()
             appendLine(formatNpuTrueEngineHolderCreateCloseFullDumpForCopy(npuTrueEngineHolderCreateCloseState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderRunOnceState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderRunOnceState != null) {
             appendLine()
             appendLine(formatNpuPersistentHolderRunOnceFullDumpForCopy(npuPersistentHolderRunOnceState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderTwoTurnState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderTwoTurnState != null) {
             appendLine()
             appendLine(formatNpuPersistentHolderTwoTurnFullDumpForCopy(npuPersistentHolderTwoTurnState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderFiveTurnState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderFiveTurnState != null) {
             appendLine()
             appendLine(formatNpuPersistentHolderFiveTurnFullDumpForCopy(npuPersistentHolderFiveTurnState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderTenTurnState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuPersistentHolderTenTurnState != null) {
             appendLine()
             appendLine(formatNpuPersistentHolderTenTurnFullDumpForCopy(npuPersistentHolderTenTurnState))
         }
-        if (displayMode == InferenceStatsDisplayMode.DEVELOPER && npuS1PersistentCustomJniState != null) {
+        if (copyMode == InferenceStatsDisplayMode.DEVELOPER && npuS1PersistentCustomJniState != null) {
             appendLine()
             appendLine(formatNpuS1PersistentCustomJniDiagnosticsForDev(npuS1PersistentCustomJniState))
         }
@@ -20702,7 +20709,7 @@ internal fun InferenceStatsModeSelector(
             Icons.Outlined.Code,
             "開発者表示",
         ),
-    )
+    ).filter { (mode, _, _) -> allowedInferenceStatsMode(mode) == mode }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -95,6 +95,7 @@ class NormalChatGpuDiagnosticsTest {
     @Test
     fun `compact diagnostics include normal chat GPU failure fields`() {
         val routeDiagnostics = buildLocalRouteDiagnosticTrace(
+            includeDeveloperDetails = true,
             stage = "engine_create_exception",
             context = buildLocalRouteDiagnosticContext(
                 selectedModelName = "gemma",
@@ -136,12 +137,13 @@ class NormalChatGpuDiagnosticsTest {
             "normal_chat_exception_cause_chain=java.lang.IllegalStateException:create failed"
 
         val compact = buildLocalInferenceFailureCompactDiagnosticsText(
-            buildLocalInferenceFailureCompactInputFromTrace(
+            input = buildLocalInferenceFailureCompactInputFromTrace(
                 inputPrompt = "hello",
                 preferredBackendSetting = PreferredBackendDryRunSetting.GPU,
                 npuStandardRouteMode = NpuStandardRouteMode.OFF,
                 trace = LocalInferenceTrace(localFailureDiagnosticsText = routeDiagnostics),
             ),
+            includeDeveloperDetails = true,
         )
 
         assertTrue(compact.contains("gpu_selected_model_slot=generic_fallback"))

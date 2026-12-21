@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acceptAssistantIntent(intent)
-        val neuralTtsProbeRequested = intent.getBooleanExtra("lami_neural_tts_main_load_probe", false)
+        val neuralTtsProbeRequested = BuildConfig.DEBUG && intent.getBooleanExtra("lami_neural_tts_main_load_probe", false)
         if (neuralTtsProbeRequested) {
             val probeFile = applicationContext.filesDir.resolve("neural_tts_probe.txt")
             probeFile.writeText("probe_on_create requested=true\n")
