@@ -7,8 +7,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
-const val EXTRA_ASSISTANT_WAKE_WORD = "io.github.ninbyo02.lami.extra.ASSISTANT_WAKE_WORD"
-
 enum class AssistantVoicePhase(val promptPlaceholder: String?) {
     IDLE(null),
     PREPARING("音声認識を準備しています…"),

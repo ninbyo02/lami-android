@@ -36,11 +36,14 @@ class AssistantInvocationSourceContractTest {
             assertTrue("$state should block assistant capture", busy.contains(state))
         }
     }
-    @Test fun ordinaryLauncherCannotStartRecognitionAndExplicitAutoSendDecisionIsPreserved() {
-        val body = main().substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
-        assertTrue(body.indexOf("if (!request.getBooleanExtra(EXTRA_ASSISTANT_START_LISTENING, false)) return") < body.indexOf("IntegratedAssistantRequests.request(autoSubmit)"))
-        assertTrue(body.indexOf("request.removeExtra(EXTRA_ASSISTANT_START_LISTENING)") < body.indexOf("IntegratedAssistantRequests.request(autoSubmit)"))
-        val entry = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantEntryActivity.kt").readText()
-        assertTrue(entry.contains("request.getBooleanExtra(EXTRA_ASSISTANT_AUTO_SUBMIT, request.action == Intent.ACTION_ASSIST)"))
+    @Test fun micStartChecksAuthorizationAfterWaitingForRecognizer() {
+        val capture = capture()
+        assertTrue(capture.substringAfter("canStartRecording = {").substringBefore("},")
+            .contains("IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context)"))
+        val recognizer = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatLiveSpeechRecognizer.kt").readText()
+        assertTrue(recognizer.substringAfter("inputReady.await()").contains("input.stream("))
+        val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatLiveSpeechAudioSource.kt").readText()
+        val microphoneGuard = source.indexOf("if (!canStartRecording()) return@withContext false")
+        assertTrue(microphoneGuard in 0 until source.indexOf("recorder.startRecording()"))
     }
 }

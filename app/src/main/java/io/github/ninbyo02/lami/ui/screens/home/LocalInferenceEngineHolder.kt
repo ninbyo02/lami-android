@@ -235,7 +235,8 @@ internal class LocalInferenceEngineHolder(
         )
         val created = createdDiagnostic.engine
             ?: throw IllegalStateException(
-                "Failed to create local inference engine. modelPath=$modelPath stage=${createdDiagnostic.stage} class=${createdDiagnostic.className} message=${createdDiagnostic.message}",
+                "Failed to create local inference engine. stage=${createdDiagnostic.stage} class=${createdDiagnostic.className}" +
+                    if (BuildConfig.DEBUG) " modelPath=$modelPath message=${createdDiagnostic.message}" else "",
             )
         created.useCount += 1
         created.lastUsedAtElapsedMs = SystemClock.elapsedRealtime()

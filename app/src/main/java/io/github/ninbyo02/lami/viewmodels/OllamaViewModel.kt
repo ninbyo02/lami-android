@@ -46,6 +46,7 @@ import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.util.RemoteChatAttachments
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -79,6 +80,7 @@ import retrofit2.Call
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 data class ModelInfo(
     val name: String,
     val capabilities: ModelInputCapabilities = ModelInputCapabilities(),
@@ -239,7 +241,8 @@ class OllamaViewModel(
     private var remoteProvider: RemoteProvider = RemoteProvider.OLLAMA
     @Volatile
     private var lemonadeAutoUnloadMode: LemonadeAutoUnloadMode = LemonadeAutoUnloadMode.OFF
-    private var scheduledLemonadeUnloadJob: Job? = null
+    private val scheduledLemonadeUnloadJob = AtomicReference<Job?>()
+    private val remoteTransportMutex = Mutex()
     private data class ModelSource(val baseUrl: String, val provider: RemoteProvider)
     private data class ModelDetailsKey(val source: ModelSource, val modelName: String)
     private data class RemoteModelDetails(
@@ -628,7 +631,12 @@ class OllamaViewModel(
         _remoteInferenceProgress.value = null
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
+        var scheduleUnload: (() -> Unit)? = null
         try {
+            settingsPreferences.getPendingLemonadeAutoUnloadOrNull()?.let { pending ->
+                ensureRemoteRequestGenerationActive(requestGeneration)
+                settingsPreferences.clearPendingLemonadeAutoUnload(pending)
+            }
             val activeBaseUrl = RetrofitClient.approvedBaseUrl(expectedBaseUrl)
             val profile = activeBaseUrl?.let { settingsPreferences.remoteProfileFor(it) }
             if (activeBaseUrl == null || profile == null || RetrofitClient.approvedBaseUrl(activeBaseUrl) == null) {
@@ -797,23 +805,26 @@ class OllamaViewModel(
                     collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress, attempt)
                 }
             val streamingResult = withContext(Dispatchers.IO) {
-                if (isLiveConversation && !useCodex) generateLiveAnswer(
-                    isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
-                    onRetry = { failure ->
-                        Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
-                        progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
-                        requestProgress = RemoteInferenceProgress(chatId, progress)
-                        _remoteInferenceProgress.value = requestProgress
-                        onLiveAnswerRetry?.invoke()
-                    },
-                    cancelGeneration = {
-                        if (isRemoteRequestGenerationActive(requestGeneration)) {
-                            activeRemoteCall?.cancel()
-                            activeOpenAiCompatibleCall?.cancel()
-                        }
-                    },
-                    generate = ::collectAnswer,
-                ) else collectAnswer(null)
+                remoteTransportMutex.withLock {
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    if (isLiveConversation && !useCodex) generateLiveAnswer(
+                        isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
+                        onRetry = { failure ->
+                            Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
+                            progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
+                            requestProgress = RemoteInferenceProgress(chatId, progress)
+                            _remoteInferenceProgress.value = requestProgress
+                            onLiveAnswerRetry?.invoke()
+                        },
+                        cancelGeneration = {
+                            if (isRemoteRequestGenerationActive(requestGeneration)) {
+                                activeRemoteCall?.cancel()
+                                activeOpenAiCompatibleCall?.cancel()
+                            }
+                        },
+                        generate = ::collectAnswer,
+                    ) else collectAnswer(null)
+                }
             }
             ensureRemoteRequestGenerationActive(requestGeneration)
             val finalText = replyContext?.finalReply(streamingResult.text) ?: streamingResult.text
@@ -878,14 +889,16 @@ class OllamaViewModel(
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                 )
-                if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != 0L) {
-                    scheduleLemonadeAutoUnloadIfNeeded(
-                        baseUrl = activeBaseUrl,
-                        modelName = finalChunk?.model ?: model,
-                        requestGeneration = requestGeneration,
-                        mode = profile.unloadMode,
-                        connection = profile.connection,
-                    )
+                if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != null) {
+                    scheduleUnload = {
+                        scheduleLemonadeAutoUnloadIfNeeded(
+                            baseUrl = activeBaseUrl,
+                            modelName = finalChunk?.model ?: model,
+                            requestGeneration = requestGeneration,
+                            mode = profile.unloadMode,
+                            connection = profile.connection,
+                        )
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -905,6 +918,7 @@ class OllamaViewModel(
             if (!attachmentsRetained) prepared?.delete()
             if (isRemoteRequestGenerationActive(requestGeneration)) _remoteInferenceProgress.value = null
             if (activeRemoteRequestJob === job) activeRemoteRequestJob = null
+            if (isRemoteRequestGenerationActive(requestGeneration) && job?.isCancelled != true) scheduleUnload?.invoke()
         }
     }
 
@@ -912,6 +926,7 @@ class OllamaViewModel(
 
     fun cancelRemoteRequest() {
         remoteRequestGeneration += 1
+        cancelScheduledLemonadeUnload()
         val job = activeRemoteRequestJob
         val call = activeRemoteCall
         val compatibleCall = activeOpenAiCompatibleCall
@@ -1198,16 +1213,6 @@ class OllamaViewModel(
             publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
             assistantUpdateCount += 1
         }
-        if (provider == RemoteProvider.LEMONADE && codexSettings == null && unloadMode.delayMs == 0L) {
-            Log.i("LemonadeUnload", "Inline immediate auto-unload after Lemonade stream")
-            runCatching {
-                RemoteModelRelease(provider, baseUrl, connectionSettings).release(responseModel ?: model)
-            }.onSuccess { unloaded ->
-                Log.i("LemonadeUnload", "Inline immediate Lemonade unload result=$unloaded")
-            }.onFailure { error ->
-                Log.w("LemonadeUnload", "Inline immediate Lemonade unload failed: type=${error.javaClass.simpleName}")
-            }
-        }
         return StreamingResult(
             text = finalText,
             finalChunk = StreamChunk(
@@ -1303,28 +1308,40 @@ class OllamaViewModel(
     }
 
     private fun cancelScheduledLemonadeUnload() {
-        scheduledLemonadeUnloadJob?.cancel()
-        scheduledLemonadeUnloadJob = null
+        scheduledLemonadeUnloadJob.getAndSet(null)?.cancel()
+    }
+
+    private fun launchScheduledLemonadeUnload(work: suspend () -> Unit) {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                work()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("LemonadeUnload", "Auto-unload failed: ${failure.remoteFailureLogDetails()}")
+            } finally {
+                scheduledLemonadeUnloadJob.compareAndSet(currentCoroutineContext()[Job], null)
+            }
+        }
+        scheduledLemonadeUnloadJob.getAndSet(job)?.cancel()
+        job.start()
     }
 
     private fun restorePendingLemonadeAutoUnloadIfNeeded() {
         viewModelScope.launch {
+            val generation = remoteRequestGeneration
             val pending = settingsPreferences.getPendingLemonadeAutoUnloadOrNull() ?: return@launch
+            if (!isRemoteRequestGenerationActive(generation) || hasActiveRemoteRequest()) return@launch
             if (remoteProvider != RemoteProvider.LEMONADE || pending.mode != lemonadeAutoUnloadMode ||
                 pending.baseUrl.trimEnd('/') != baseUrl.value.trimEnd('/') || pending.expectedLastUse == null
             ) {
                 settingsPreferences.clearPendingLemonadeAutoUnload(pending)
                 return@launch
             }
-            schedulePendingLemonadeAutoUnload(pending, requestGeneration = remoteRequestGeneration)
-        }
-    }
-
-    private fun schedulePendingLemonadeAutoUnload(pending: PendingLemonadeAutoUnload, requestGeneration: Long) {
-        cancelScheduledLemonadeUnload()
-        scheduledLemonadeUnloadJob = viewModelScope.launch {
-            delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
-            if (isRemoteRequestGenerationActive(requestGeneration)) runLemonadeAutoUnload(pending)
+            launchScheduledLemonadeUnload {
+                delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
+                runLemonadeAutoUnload(pending, generation)
+            }
         }
     }
 
@@ -1337,38 +1354,53 @@ class OllamaViewModel(
     ) {
         val delayMs = mode.delayMs ?: return
         val targetModel = modelName?.takeIf { it.isNotBlank() } ?: return
-        cancelScheduledLemonadeUnload()
-        scheduledLemonadeUnloadJob = viewModelScope.launch {
-            val lastUse = try {
+        launchScheduledLemonadeUnload {
+            val lastUse = if (delayMs == 0L) null else try {
                 RemoteModelRelease(RemoteProvider.LEMONADE, baseUrl, connection)
-                    .models().firstOrNull { it.id == targetModel }?.lastUsed
+                    .models().firstOrNull { it.id == targetModel }?.lastUsed ?: return@launchScheduledLemonadeUnload
             } catch (error: IOException) {
                 Log.w("LemonadeUnload", "Failed to capture model state: ${error.remoteFailureLogDetails()}")
-                null
-            } ?: return@launch
-            if (!isRemoteRequestGenerationActive(requestGeneration)) return@launch
+                return@launchScheduledLemonadeUnload
+            }
+            if (!isRemoteRequestGenerationActive(requestGeneration) || hasActiveRemoteRequest()) return@launchScheduledLemonadeUnload
             val pending = PendingLemonadeAutoUnload(
                 baseUrl = baseUrl, targetModel = targetModel, mode = mode,
                 deadlineEpochMs = System.currentTimeMillis() + delayMs, expectedLastUse = lastUse,
             )
-            settingsPreferences.savePendingLemonadeAutoUnload(pending)
-            schedulePendingLemonadeAutoUnload(pending, requestGeneration)
+            if (delayMs > 0L) settingsPreferences.savePendingLemonadeAutoUnload(pending)
+            delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
+            runLemonadeAutoUnload(pending, requestGeneration)
         }
     }
 
-    private suspend fun runLemonadeAutoUnload(pending: PendingLemonadeAutoUnload) {
-        val lastUse = pending.expectedLastUse ?: return
+    private suspend fun runLemonadeAutoUnload(pending: PendingLemonadeAutoUnload, requestGeneration: Long) {
+        val job = currentCoroutineContext()[Job]
+        fun stillCurrent(): Boolean = isRemoteRequestGenerationActive(requestGeneration) &&
+            !hasActiveRemoteRequest() && scheduledLemonadeUnloadJob.get() === job &&
+            baseUrl.value.trimEnd('/') == pending.baseUrl.trimEnd('/')
         try {
-            if (baseUrl.value.trimEnd('/') != pending.baseUrl.trimEnd('/')) return
-            val profile = settingsPreferences.remoteProfileFor(pending.baseUrl, RemoteProvider.LEMONADE)
-            if (profile.provider != RemoteProvider.LEMONADE || profile.unloadMode != pending.mode) return
-            RemoteModelRelease(profile.provider, pending.baseUrl, profile.connection).release(pending.targetModel, lastUse)
+            remoteTransportMutex.withLock {
+                if (!stillCurrent()) return@withLock
+                val profile = settingsPreferences.remoteProfileFor(pending.baseUrl, RemoteProvider.LEMONADE)
+                if (profile.provider != RemoteProvider.LEMONADE || profile.unloadMode != pending.mode) return@withLock
+                RemoteModelRelease(profile.provider, pending.baseUrl, profile.connection).release(
+                    pending.targetModel, pending.expectedLastUse,
+                    allowRelease = {
+                        // Before the POST, a new request can cancel the pending job. Once
+                        // admitted, wait for the unload under this same transport lock.
+                        // Cancelling a sent POST cannot undo the server-side operation.
+                        stillCurrent() && scheduledLemonadeUnloadJob.compareAndSet(job, null)
+                    },
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: IOException) {
             Log.w("LemonadeUnload", "Failed to auto-unload Lemonade model: ${error.remoteFailureLogDetails()}")
         } catch (error: IllegalStateException) {
             Log.i("LemonadeUnload", "Auto-unload skipped: ${error.remoteFailureLogDetails()}")
         } finally {
-            settingsPreferences.clearPendingLemonadeAutoUnload(pending)
+            withContext(NonCancellable) { settingsPreferences.clearPendingLemonadeAutoUnload(pending) }
         }
     }
 

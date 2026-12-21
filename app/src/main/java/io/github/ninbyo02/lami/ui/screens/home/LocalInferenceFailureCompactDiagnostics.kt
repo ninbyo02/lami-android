@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -271,6 +272,7 @@ private val QAIRT244_GPU_PREFILL_PREINVOKE_NATIVE_MARKER_COMPACT_KEYS = listOf(
 
 internal fun buildLocalInferenceFailureCompactDiagnosticsText(
     input: LocalInferenceFailureCompactInput,
+    includeDeveloperDetails: Boolean = BuildConfig.DEBUG,
 ): String {
     val backendDiagnostics = npuS1BackendDiagnosticsForPreferredSetting(
         setting = input.preferredBackendSetting,
@@ -561,7 +563,8 @@ internal fun buildLocalInferenceFailureCompactDiagnosticsText(
             buildGpuPrefillProbeDiagnosticLines(
                 input.gpuPrefillProbeDiagnostics.filterKeys { key -> key in GPU_PREFILL_PROBE_DIAGNOSTIC_KEYS },
             )
-        ).joinToString("\n")
+        ).let { lines -> if (includeDeveloperDetails) lines else releaseSafeInferenceDiagnosticLines(lines) }
+        .joinToString("\n")
 }
 
 private fun buildQairt244GpuPrefillPreinvokeNativeMarkerCompactDiagnosticLines(

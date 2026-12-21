@@ -488,6 +488,7 @@ class InferenceStatsSheetContentTest {
             contextWindow = 4096,
         )
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = stats,
             displayMode = InferenceStatsDisplayMode.DETAILED,
             sections = listOf(
@@ -516,6 +517,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes memory recovery check in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -600,6 +602,7 @@ class InferenceStatsSheetContentTest {
             reason = "holder_closed_without_decode",
         )
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -640,6 +643,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes true engine holder create close dump in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -699,6 +703,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes holder run once dump in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -750,6 +755,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes holder two turn dump in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -823,6 +829,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes holder five turn dump in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -873,6 +880,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText includes holder ten turn dump in developer copy`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
@@ -926,6 +934,7 @@ class InferenceStatsSheetContentTest {
     @Test
     fun `buildInferenceStatsFullCopyText keeps benchmark placeholder when measured tokens are unavailable`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(),
             displayMode = InferenceStatsDisplayMode.DETAILED,
             sections = emptyList(),

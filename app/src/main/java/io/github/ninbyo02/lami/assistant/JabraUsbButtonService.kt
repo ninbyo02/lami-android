@@ -46,6 +46,10 @@ class JabraUsbButtonService : Service() {
             if (worker == null) stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action != ACTION_START) {
+            if (worker == null) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         if (!AssistantPackagePolicy.enabled(packageName, io.github.ninbyo02.lami.BuildConfig.DEBUG) ||
             !AssistantSystemSettings.isSelected(this)) {
             stopSelf()
@@ -269,6 +273,7 @@ class JabraUsbButtonService : Service() {
             private set
         @Volatile var centerMusicReserved = false
             private set
+        const val ACTION_START = "io.github.ninbyo02.lami.assistant.JABRA_USB_START"
         const val ACTION_STOP = "io.github.ninbyo02.lami.assistant.JABRA_USB_STOP"
         private const val CHANNEL = "jabra_usb"
     }

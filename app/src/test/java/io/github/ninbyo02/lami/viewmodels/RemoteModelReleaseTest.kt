@@ -1,7 +1,12 @@
 package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -14,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
@@ -120,13 +127,15 @@ class RemoteModelReleaseTest {
 
     @Test
     fun lemonadeChecksLastUseAndReleasesOnlyTheRequestedModel() = runBlocking {
+        val busy = AtomicBoolean(false)
         val released = CopyOnWriteArrayList<String>()
         LocalStreamingChatServer(management = { line, headers, body ->
             when {
                 line.startsWith("GET /api/v1/health ") -> {
                     val loaded = JSONArray()
                     listOf("chosen", "other").filter { it !in released }.forEach { name ->
-                        loaded.put(JSONObject().put("model_name", name).put("last_use", 200L))
+                        loaded.put(JSONObject().put("model_name", name).put("last_use", 200L)
+                            .put("busy", name == "chosen" && busy.get()))
                     }
                     200 to JSONObject().put("all_models_loaded", loaded).put("model_loaded", "other")
                 }
@@ -148,10 +157,44 @@ class RemoteModelReleaseTest {
             val url = "${server.url}/api/v1"
             val release = RemoteModelRelease(RemoteProvider.LEMONADE, url, StrataConnectionSettings(url, "fixture", true))
             assertFalse(release.release("chosen", expectedLastUse = 100L))
+            assertFalse(release.release("chosen", expectedLastUse = 200L, allowRelease = { false }))
+            busy.set(true)
+            assertNotNull(runCatching { release.release("chosen", expectedLastUse = 200L) }.exceptionOrNull())
+            busy.set(false)
             assertEquals(emptyList<String>(), released)
             assertTrue(release.release("chosen", expectedLastUse = 200L))
             assertEquals(listOf("chosen"), released)
             assertEquals(listOf("other"), release.models().map { it.id })
+        }
+    }
+
+    @Test
+    fun cancellingPendingHealthCheckDoesNotSendAnUnload() = runBlocking {
+        val healthStarted = CountDownLatch(1)
+        val finishHealth = CountDownLatch(1)
+        val unloads = CopyOnWriteArrayList<String>()
+        LocalStreamingChatServer(management = { line, _, _ ->
+            if (line.startsWith("GET /api/v1/health ")) {
+                healthStarted.countDown()
+                finishHealth.await(10, TimeUnit.SECONDS)
+                200 to JSONObject().put("all_models_loaded", JSONArray().put(
+                    JSONObject().put("model_name", "chosen").put("last_use", 200L)))
+            } else {
+                unloads += line
+                200 to JSONObject()
+            }
+        }).use { server ->
+            val url = "${server.url}/api/v1"
+            val release = RemoteModelRelease(RemoteProvider.LEMONADE, url, StrataConnectionSettings(url))
+            val job = launch { release.release("chosen", expectedLastUse = 200L) }
+            try {
+                assertTrue(withContext(Dispatchers.IO) { healthStarted.await(5, TimeUnit.SECONDS) })
+                withTimeout(2_000) { job.cancelAndJoin() }
+                assertTrue(unloads.isEmpty())
+            } finally {
+                finishHealth.countDown()
+                job.cancelAndJoin()
+            }
         }
     }
 

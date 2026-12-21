@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject APK process allowlists that Android's package installer rejects."""
+"""Verify APK process allowlists and assistant entry boundaries."""
 import argparse
 import json
 import os
@@ -42,8 +42,24 @@ def verify_manifest(root):
         {"type": tag, "name": name, "process": process}
         for tag, name, process in components if declared and process not in declared
     ]
-    return {"passed": not missing, "enforced": bool(declared),
-            "declared_processes": sorted(declared), "undefined_components": missing}
+    assistant_violations = []
+    namespace = "io.github.ninbyo02.lami"
+    if package == namespace or package.startswith(namespace + "."):
+        for component_type, names, attribute, expected in (
+            ("service", ("BluetoothAssistStandbyService", "JabraUsbButtonService"),
+             "exported", "false"),
+            ("activity", ("AssistantEntryActivity",), "permission", "android.permission.STATUS_BAR_SERVICE"),
+        ):
+            for name in names:
+                qualified = namespace + ".assistant." + name
+                matches = [node for node in app.findall(component_type)
+                           if node.get(ANDROID + "name") in (qualified, ".assistant." + name)]
+                if len(matches) != 1 or matches[0].get(ANDROID + attribute) != expected:
+                    assistant_violations.append({"component": qualified, "required": attribute,
+                                                 "expected": expected})
+    return {"passed": not missing and not assistant_violations, "enforced": bool(declared),
+            "declared_processes": sorted(declared), "undefined_components": missing,
+            "assistant_violations": assistant_violations}
 
 
 def load_manifest(path, analyzer=None):

@@ -1110,6 +1110,7 @@ internal fun buildLocalRouteDiagnosticTrace(
     flags: LocalRouteDiagnosticFlags = LocalRouteDiagnosticFlags(),
     elapsedMs: Long = 0L,
     gpuWatchdogTimeoutMs: Long = GPU_EXPERIMENTAL_STAGE_TIMEOUT_MS,
+    includeDeveloperDetails: Boolean = BuildConfig.DEBUG,
 ): String {
     val normalizedElapsedMs = elapsedMs.coerceAtLeast(0L)
     val failureStage = flags.failureStage?.takeIf { it.isNotBlank() } ?: "none"
@@ -1401,6 +1402,7 @@ internal fun buildLocalRouteDiagnosticTrace(
             buildNpuStandardRoutePhase1DiagnosticLines(npuStandardRouteDevGateDiagnostics) +
             buildGpuPrefillProbeDiagnosticLines(flags.gpuPrefillProbeDiagnostics)
         ).filterNot { it.substringBefore('=') in localRouteConversationTextFields }
+        .let { lines -> if (includeDeveloperDetails) lines else releaseSafeInferenceDiagnosticLines(lines) }
         .joinToString(" ")
 }
 

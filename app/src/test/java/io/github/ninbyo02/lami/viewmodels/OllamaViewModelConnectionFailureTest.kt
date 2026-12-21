@@ -31,6 +31,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -53,6 +55,7 @@ import io.github.ninbyo02.lami.db.entity.SelectedModel
 import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +130,69 @@ class OllamaViewModelConnectionFailureTest {
             } finally {
                 database.close()
             }
+        }
+    }
+
+    @Test
+    fun `a new Lemonade inference waits for an already admitted immediate unload`() = runTest(dispatcher) {
+        val loaded = AtomicBoolean(true)
+        val chatCount = AtomicInteger(0)
+        val unloading = CountDownLatch(1)
+        val finishUnload = CountDownLatch(1)
+        val secondChat = CountDownLatch(1)
+        val events = CopyOnWriteArrayList<String>()
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousMode = settings.lemonadeAutoUnloadModeFlow.first()
+        try {
+            settings.saveLemonadeAutoUnloadMode(LemonadeAutoUnloadMode.AFTER_RESPONSE)
+            LocalStreamingChatServer(management = { line, _, body ->
+                when {
+                    line.startsWith("GET /v1/health ") -> {
+                        val rows = org.json.JSONArray()
+                        if (loaded.get()) rows.put(JSONObject().put("model_name", "fixture-model").put("last_use", 10L))
+                        200 to JSONObject().put("all_models_loaded", rows)
+                    }
+                    line.startsWith("POST /v1/unload ") -> {
+                        assertEquals("fixture-model", JSONObject(body).getString("model_name"))
+                        unloading.countDown()
+                        check(finishUnload.await(10, TimeUnit.SECONDS))
+                        loaded.set(false)
+                        events += "unload-finished"
+                        200 to JSONObject()
+                    }
+                    else -> 200 to JSONObject()
+                }
+            }) { _, out ->
+                val chat = chatCount.incrementAndGet()
+                loaded.set(true)
+                events += "chat-$chat"
+                if (chat == 2) secondChat.countDown()
+                out.write("data: {\"choices\":[{\"delta\":{\"content\":\"回答\"}}]}\n\n")
+                out.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+                out.flush()
+            }.use { server ->
+                withReplyLoggingModel("${server.url}/v1", RemoteProvider.LEMONADE,
+                    ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                    try {
+                        vm.sendPrompt("first", "fixture-model", includeHistory = false)
+                        assertTrue(withContext(Dispatchers.IO) { unloading.await(5, TimeUnit.SECONDS) })
+                        val ready = CompletableDeferred<Unit>()
+                        val next = async {
+                            vm.sendPrompt("second", "fixture-model", includeHistory = false,
+                                onInferenceStarting = { ready.complete(Unit) })
+                        }
+                        withContext(Dispatchers.IO) { withTimeout(5_000) { ready.await() } }
+                        assertFalse(withContext(Dispatchers.IO) { secondChat.await(200, TimeUnit.MILLISECONDS) })
+                        finishUnload.countDown()
+                        next.await()
+                        assertTrue(events.indexOf("unload-finished") in 0 until events.indexOf("chat-2"))
+                    } finally {
+                        finishUnload.countDown()
+                    }
+                }
+            }
+        } finally {
+            settings.saveLemonadeAutoUnloadMode(previousMode)
         }
     }
 

@@ -102,6 +102,10 @@ internal fun AssistantCaptureEffect(
             Log.d(ASSISTANT_CAPTURE_LOG_TAG, "effect request=$requestId destination=$destinationId resumed=$resumed microphone_granted=$microphoneGranted permission=$permissionRequestId busy=$busy microphone=$microphone")
         val current = request ?: return@LaunchedEffect
         if (!resumed) return@LaunchedEffect
+        if (!isAssistantInputUnlocked(context)) {
+            IntegratedAssistantRequests.cancel(current.id)
+            return@LaunchedEffect
+        }
         if (busy) {
             if (IntegratedAssistantRequests.finish(current.id)) {
                 latestOnFailure("処理中のため音声入力を開始できません。完了してからもう一度呼び出してください。")
@@ -130,7 +134,8 @@ internal fun AssistantCaptureEffect(
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
             val result = captureOnce(context, microphone, owned.id)
-            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                !isAssistantInputUnlocked(context)) return@LaunchedEffect
             // Finishing is conditional: an old result must not clear a new request.
             if (!IntegratedAssistantRequests.finish(owned.id) ||
                 !IntegratedAssistantRequests.isLatest(owned.id)
@@ -168,32 +173,43 @@ private suspend fun captureOnce(
     requestId: Long,
 ): ChatLiveSpeechResult? = withTimeoutOrNull(25_000L) {
     integratedAssistantCaptureMutex.withLock {
-    val route = ChatLiveConversationAudioRoute.open(context, microphone)
-    try {
-        IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
-        val routeStatus = route.status.first { it.canListen || it.error != null }
-        if (!routeStatus.canListen) {
-            return@withTimeoutOrNull ChatLiveSpeechResult.Failed(
-                routeStatus.error ?: "マイクの音声経路を選択できませんでした。",
-            )
+        if (!isAssistantInputUnlocked(context)) {
+            IntegratedAssistantRequests.cancel(requestId)
+            return@withTimeoutOrNull null
         }
-        ChatLiveSpeechRecognizer.recognize(
-            context = context,
-            onListening = {
-                IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください")
-            },
-            onSpeechStart = {
-                IntegratedAssistantRequests.updateStatus(requestId, "聞き取っています…")
-            },
-            onSpeechEnd = {
-                IntegratedAssistantRequests.updateStatus(requestId, "音声を認識しています…")
-            },
-            onPartialTranscript = { text ->
-                IntegratedAssistantRequests.updateStatus(requestId, "聞き取り中：$text")
-            },
-        )
-    } finally {
-        route.close()
-    }
+        val route = ChatLiveConversationAudioRoute.open(context, microphone)
+        try {
+            IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
+            val routeStatus = route.status.first { it.canListen || it.error != null }
+            if (!routeStatus.canListen) {
+                return@withTimeoutOrNull ChatLiveSpeechResult.Failed(
+                    routeStatus.error ?: "マイクの音声経路を選択できませんでした。",
+                )
+            }
+            if (!isAssistantInputUnlocked(context)) {
+                IntegratedAssistantRequests.cancel(requestId)
+                return@withTimeoutOrNull null
+            }
+            ChatLiveSpeechRecognizer.recognize(
+                context = context,
+                canStartRecording = {
+                    IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context)
+                },
+                onListening = {
+                    IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください")
+                },
+                onSpeechStart = {
+                    IntegratedAssistantRequests.updateStatus(requestId, "聞き取っています…")
+                },
+                onSpeechEnd = {
+                    IntegratedAssistantRequests.updateStatus(requestId, "音声を認識しています…")
+                },
+                onPartialTranscript = { text ->
+                    IntegratedAssistantRequests.updateStatus(requestId, "聞き取り中：$text")
+                },
+            )
+        } finally {
+            route.close()
+        }
     }
 }
