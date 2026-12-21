@@ -1,13 +1,19 @@
 package io.github.ninbyo02.lami.tts
 
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,6 +21,178 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LamiSelectedVoiceEngineTest {
+    @Test
+    fun shutdownCancelsSettingsCollectionBeforeTheFirstSelection() = runTest {
+        val firstSelection = CompletableDeferred<String>()
+        var collectionStarted = false
+        var collectionStopped = false
+        var creations = 0
+        val engine = LamiSelectedVoiceEngine(flow {
+            collectionStarted = true
+            try {
+                emit(firstSelection.await())
+                awaitCancellation()
+            } finally {
+                collectionStopped = true
+            }
+        }, { creations++; FakeVoice() }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.speakQueued("設定を待つ読み上げ。")
+            engine.prepareForReply()
+            runCurrent()
+            assertTrue(collectionStarted)
+            assertEquals(0, creations)
+
+            withTimeout(1_000) { engine.shutdownAndAwait() }
+            runCurrent()
+            assertTrue(collectionStopped)
+            assertFalse(firstSelection.isCompleted)
+            assertEquals(0, creations)
+            assertFalse(engine.isSpeaking.value)
+            withTimeout(1_000) { engine.stopForVoiceInput() }
+        } finally {
+            // Release a broken worker as well, so the regression fails without leaking it.
+            firstSelection.complete(ANDROID_VOICE_MODEL_ID)
+            withTimeout(1_000) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
+    fun microphoneStopBeforeTheFirstSelectionDiscardsOnlyOlderRequests() = runTest {
+        val firstSelection = CompletableDeferred<String>()
+        val voice = FakeVoice()
+        val created = mutableListOf<String>()
+        val engine = LamiSelectedVoiceEngine(flow { emit(firstSelection.await()) }, { id ->
+            created += id
+            voice
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.prepareForReply()
+            engine.speakQueued("停止する読み上げ。")
+            engine.appendReplySpeech(1, "停止する返答。")
+            engine.finishReplySpeech()
+            runCurrent()
+
+            withTimeout(1_000) { engine.stopForVoiceInput() }
+            assertFalse(firstSelection.isCompleted)
+            assertTrue(created.isEmpty())
+            assertFalse(engine.isSpeaking.value)
+
+            firstSelection.complete(ANDROID_VOICE_MODEL_ID)
+            runCurrent()
+            assertTrue(created.isEmpty())
+            assertTrue(voice.requests.isEmpty())
+
+            engine.speakQueued("停止後の読み上げ。")
+            runCurrent()
+            assertEquals(listOf(ANDROID_VOICE_MODEL_ID), created)
+            assertEquals(listOf("停止後の読み上げ。"), voice.requests)
+        } finally {
+            firstSelection.complete(ANDROID_VOICE_MODEL_ID)
+            withTimeout(1_000) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
+    fun aDelayedFirstSelectionPlaysUncancelledRequestsInOrder() = runTest {
+        val firstSelection = CompletableDeferred<String>()
+        val voice = FakeVoice()
+        val created = mutableListOf<String>()
+        val engine = LamiSelectedVoiceEngine(flow { emit(firstSelection.await()) }, { id ->
+            created += id
+            voice
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            engine.speakQueued("最初の読み上げ。")
+            engine.speakQueued("続きの読み上げ。")
+            runCurrent()
+            assertTrue(created.isEmpty())
+
+            firstSelection.complete("kokoro-stage17")
+            runCurrent()
+            assertEquals(listOf("kokoro-stage17"), created)
+            assertEquals(listOf("最初の読み上げ。", "続きの読み上げ。"), voice.requests)
+        } finally {
+            firstSelection.complete("kokoro-stage17")
+            withTimeout(1_000) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
+    fun stopBeforeTheFirstSelectionDoesNotResumeStaleSpeech() = runTest {
+        for (keepIdleVoice in listOf(false, true)) {
+            val firstSelection = CompletableDeferred<String>()
+            val voice = FakeVoice()
+            var creations = 0
+            val engine = LamiSelectedVoiceEngine(flow { emit(firstSelection.await()) }, {
+                creations++
+                voice
+            }, StandardTestDispatcher(testScheduler))
+            try {
+                engine.speakForReply(1, "取り消す返答。")
+                runCurrent()
+                if (keepIdleVoice) engine.stopForNewReply() else engine.stop()
+                runCurrent()
+
+                firstSelection.complete(ANDROID_VOICE_MODEL_ID)
+                runCurrent()
+                assertEquals(0, creations)
+                assertTrue(voice.requests.isEmpty())
+
+                engine.speakForReply(2, "新しい返答。")
+                runCurrent()
+                assertEquals(listOf("新しい返答。"), voice.requests)
+            } finally {
+                firstSelection.complete(ANDROID_VOICE_MODEL_ID)
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+            }
+        }
+    }
+
+    @Test
+    fun selectionReadFailureBeforeTheFirstValueAllowsStopAndShutdown() = runTest {
+        for (failure in listOf(IOException("settings read failed"), IllegalStateException("settings unavailable"))) {
+            val voice = FakeVoice()
+            val created = mutableListOf<String>()
+            val engine = LamiSelectedVoiceEngine(flow { throw failure }, { id ->
+                created += id
+                voice
+            }, StandardTestDispatcher(testScheduler))
+            try {
+                engine.speak("設定読み込み失敗後の返答。")
+                runCurrent()
+                assertEquals(listOf(ANDROID_VOICE_MODEL_ID), created)
+                assertEquals(listOf("設定読み込み失敗後の返答。"), voice.requests)
+
+                withTimeout(1_000) { engine.stopForVoiceInput() }
+                assertTrue(voice.cleanupComplete)
+                assertFalse(engine.isSpeaking.value)
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+            } finally {
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+            }
+        }
+    }
+
+    @Test
+    fun emptyOrCancelledSettingsFlowAllowsStopAndShutdown() = runTest {
+        val selections = listOf(emptyFlow<String>(), flow { throw CancellationException("settings read cancelled") })
+        for (selection in selections) {
+            var creations = 0
+            val engine = LamiSelectedVoiceEngine(selection, { creations++; FakeVoice() }, StandardTestDispatcher(testScheduler))
+            try {
+                engine.speakQueued("設定がないときの読み上げ。")
+                runCurrent()
+                withTimeout(1_000) { engine.stopForVoiceInput() }
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+                assertEquals(0, creations)
+                assertFalse(engine.isSpeaking.value)
+            } finally {
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+            }
+        }
+    }
+
     @Test
     fun aBusyQueueStaysVisuallySilentUntilPlaybackAndStopRevokesTheTrack() = runTest {
         val playback = LiveVoicePlayback()
