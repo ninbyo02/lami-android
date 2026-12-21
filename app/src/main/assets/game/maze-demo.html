@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAMI 迷路</title><style>
+body{font:16px system-ui;background:#171526;color:#f5f0ff;max-width:480px;margin:30px auto;padding:20px;text-align:center}
+#board{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:350px;margin:18px auto}
+.cell{display:grid;place-items:center;aspect-ratio:1;background:#332d50;border-radius:6px;font-size:25px}
+.wall{background:#100e1b}.agent{background:#7c5bdf}.goal{background:#17674e}button{background:#45347f;color:white;border:0;padding:12px;margin:3px;border-radius:8px}
+</style><script src="lami-game.js"></script></head>
+<body><h1>LAMI 迷路</h1><p>ゴールまで一緒に進もう。</p><div id="board"></div>
+<p id="status">接続前</p><div><button data-dir="up">↑</button><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div>
+<script>
+const walls = [[1,0],[1,1],[3,2],[3,3]], goal = [4,4];
+let x=0,y=0, steps=0, session;
+const delta={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+function state(){return {position:[x,y],goal,walls,steps,won:x===4&&y===4};}
+function paint(){
+  const board=document.getElementById('board');board.replaceChildren();
+  for(let j=0;j<5;j++)for(let i=0;i<5;i++){
+    const c=document.createElement('div');c.className='cell';
+    if(walls.some(([a,b])=>a===i&&b===j))c.classList.add('wall');
+    if(i===4&&j===4){c.classList.add('goal');c.textContent='★';}
+    if(i===x&&j===y){c.classList.add('agent');c.textContent='L';}
+    board.append(c);
+  }
+  if(state().won)document.getElementById('status').textContent='ゴール！ '+steps+' 手';
+}
+function move(direction){
+  if(!Object.hasOwn(delta,direction))throw Error('Invalid direction');
+  const [dx,dy]=delta[direction],nx=x+dx,ny=y+dy;
+  if(nx<0||ny<0||nx>=5||ny>=5||walls.some(([a,b])=>a===nx&&b===ny))throw Error('Blocked');
+  x=nx;y=ny;steps++;paint();session?.emit({type:'move',position:[x,y]});return state();
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{try{move(b.dataset.dir)}catch(_){}});
+paint();
+if(window.LamiGame) LamiGame.start({
+  capabilities:[{name:'move',description:'Move one cell',parameters:{direction:{enum:['up','down','left','right']}}}],
+  observe:state,execute:(name,args,signal)=>{if(signal.aborted)throw Error('Cancelled');if(name!=='move')throw Error('Unsupported');return move(args.direction);}
+}).then(s=>{session=s;document.getElementById('status').textContent='LAMI 接続中';}).catch(e=>document.getElementById('status').textContent=e.message);
+</script></body></html>
