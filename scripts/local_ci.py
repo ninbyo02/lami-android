@@ -435,7 +435,7 @@ class Runner:
             # Separate invocations reuse the compiler daemon while allowing
             # Gradle to release build state before large APK packaging.
             self.step("debug-checks", *self.gradle, ":app:testStandardDebugUnitTest",
-                      ":app:lintStandardDebug")
+                      ":geniex-bridge:testDebugUnitTest", ":app:lintStandardDebug")
             self.step("rust-jni", sys.executable, "scripts/check_resident_cp_jni.py")
             self.step("debug-package", *self.gradle, ":app:assembleStandardDebug",
                       ":geniex-engine:assembleDebug")
