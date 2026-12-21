@@ -2,7 +2,9 @@ package io.github.ninbyo02.lami.tts
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -19,16 +21,19 @@ class LamiQwenEarlyPcmTest {
         codes.flatMap { f -> (0..3).map { (f * 4 + it + 1).toFloat() / 10_000 } }.toFloatArray()
     private data class Outcome(
         val report: QwenEarlyPcmReport, val emitted: FloatArray,
-        val arrivals: List<Pair<Long, Int>>, val fallbackCalls: Int,
+        val arrivals: List<Pair<Long, Int>>, val fallbackCalls: Int, val finishCalls: Int,
     )
     private suspend fun TestScope.trace(
         frames: Int = 24, interval: Long = 100, prefill: Long = 0,
         stallAfterBatch: Int = -1, stallMillis: Long = 0,
-        decoderFailureFrame: Int = -1, sink: suspend (FloatArray) -> Unit = {},
+        decoderFailureFrame: Int = -1, silent: Boolean = false, sink: suspend (FloatArray) -> Unit = {},
     ): Outcome {
         val output = mutableListOf<Float>()
         val arrivals = mutableListOf<Pair<Long, Int>>()
         var fallbackCalls = 0
+        var finishCalls = 0
+        var closed = false
+        val waveformOwner = ThreadLocal<Boolean>()
         val report = streamQwenEarlyPcm(
             config = config, checkActive = {},
             generate = { send ->
@@ -40,24 +45,40 @@ class LamiQwenEarlyPcmTest {
                 }
                 LongArray(frames) { it.toLong() }
             },
-            resetDecoder = {},
-            decodeBatch = { batch ->
-                if (batch[0] >= decoderFailureFrame && decoderFailureFrame >= 0) error("decoder failure")
-                pcm(batch)
+            resetDecoder = {
+                assertTrue(waveformOwner.get() == true)
+                assertFalse(closed)
             },
-            decodeFull = { codes -> fallbackCalls++; pcm(codes) },
+            decodeBatch = { batch ->
+                assertTrue(waveformOwner.get() == true)
+                assertFalse(closed)
+                if (batch[0] >= decoderFailureFrame && decoderFailureFrame >= 0) error("decoder failure")
+                if (silent) FloatArray(batch.size * config.samplesPerFrame) else pcm(batch)
+            },
+            decodeFull = { codes ->
+                assertFalse(waveformOwner.get() == true)
+                closed = true
+                fallbackCalls++
+                pcm(codes)
+            },
             emit = { samples ->
                 sink(samples)
                 arrivals.add(testScheduler.currentTime to samples.size)
                 output.addAll(samples.toList())
             },
+            finishDecoder = {
+                assertTrue(waveformOwner.get() == true)
+                assertFalse("Decoder was already closed", closed)
+                finishCalls++
+            },
+            onDecoderFailure = { closed = true },
             nowNanos = { testScheduler.currentTime * 1_000_000L },
-            workerContext = StandardTestDispatcher(testScheduler),
+            workerContext = StandardTestDispatcher(testScheduler) + waveformOwner.asContextElement(true),
         )
         println("TRACE frames=$frames interval_ms=$interval prefill_ms=$prefill stall_ms=$stallMillis " +
             "first_emit_ms=${report.firstEmitMillis} before_eos=${report.startedBeforeEos} " +
             "fallback_offset=${report.fullDecoderOffsetSamples}")
-        return Outcome(report, output.toFloatArray(), arrivals, fallbackCalls)
+        return Outcome(report, output.toFloatArray(), arrivals, fallbackCalls, finishCalls)
     }
 
     @Test fun fastProducerEmitsBeforeEosWithoutChangingSamples() = runTest {
@@ -65,6 +86,7 @@ class LamiQwenEarlyPcmTest {
         assertTrue(out.report.startedBeforeEos)
         assertEquals(400L, out.report.firstEmitMillis)
         assertEquals(0, out.fallbackCalls)
+        assertEquals(1, out.finishCalls)
         assertArrayEquals(pcm(LongArray(24) { it.toLong() }), out.emitted, 0f)
     }
     @Test fun fourAndEightTimesRealtimeStillOpenTheMeasuredGate() = runTest {
@@ -79,6 +101,7 @@ class LamiQwenEarlyPcmTest {
         assertFalse(out.report.startedBeforeEos)
         assertEquals(2_400L, out.report.firstEmitMillis)
         assertEquals(0, out.fallbackCalls)
+        assertEquals(1, out.finishCalls)
     }
     @Test fun startupBudgetExpiryRetainsEosBuffering() = runTest {
         val out = trace(prefill = 2_100)
@@ -96,6 +119,7 @@ class LamiQwenEarlyPcmTest {
         assertTrue(out.report.startedBeforeEos)
         assertEquals(128 * 4, out.report.fullDecoderOffsetSamples)
         assertEquals(1, out.fallbackCalls)
+        assertEquals(0, out.finishCalls)
         assertArrayEquals(pcm(LongArray(132) { it.toLong() }), out.emitted, 0f)
     }
     @Test fun overflowBeforePlaybackEmitsFullDecoderOnce() = runTest {
@@ -103,13 +127,77 @@ class LamiQwenEarlyPcmTest {
         assertFalse(out.report.startedBeforeEos)
         assertEquals(0, out.report.fullDecoderOffsetSamples)
         assertEquals(1, out.fallbackCalls)
+        assertEquals(0, out.finishCalls)
         assertArrayEquals(pcm(LongArray(132) { it.toLong() }), out.emitted, 0f)
     }
     @Test fun decoderFailureBeforeOutputFallsBackOnce() = runTest {
         val out = trace(decoderFailureFrame = 0)
         assertFalse(out.report.startedBeforeEos)
         assertEquals(1, out.fallbackCalls)
+        assertEquals(0, out.finishCalls)
         assertArrayEquals(pcm(LongArray(24) { it.toLong() }), out.emitted, 0f)
+    }
+    @Test fun silentDecoderFallsBackWithoutFinishingClosedDecoder() = runTest {
+        val out = trace(silent = true)
+        assertEquals(0, out.report.fullDecoderOffsetSamples)
+        assertEquals(1, out.fallbackCalls)
+        assertEquals(0, out.finishCalls)
+        assertEquals(1, out.arrivals.size)
+        assertArrayEquals(pcm(LongArray(24) { it.toLong() }), out.emitted, 0f)
+    }
+    @Test fun pipelineContinuesWithFullDecoderAfterStatefulFallback() = runTest {
+        for (appendFails in listOf(false, true)) {
+            var statefulAvailable = true
+            var resets = 0
+            var decoderFailures = 0
+            var finishes = 0
+            val fullCalls = mutableListOf<Long>()
+            val output = mutableListOf<FloatArray>()
+            streamQwenCodecPipeline(
+                inputs = flowOf(0L, 2L),
+                generate = { _, firstFrame, send -> send(longArrayOf(firstFrame, firstFrame + 1)) },
+                consume = { sequence, firstFrame, feed ->
+                    val decodeBatch: ((LongArray) -> FloatArray)? = if (statefulAvailable) {
+                        { batch ->
+                            if (appendFails) error("decoder failure")
+                            FloatArray(batch.size * config.samplesPerFrame)
+                        }
+                    } else null
+                    val report = streamQwenEarlyPcm(
+                        config = config, checkActive = {}, generate = feed::forward,
+                        resetDecoder = { assertTrue(statefulAvailable); resets++ },
+                        decodeBatch = decodeBatch,
+                        decodeFull = { codes ->
+                            assertArrayEquals(longArrayOf(firstFrame, firstFrame + 1), codes)
+                            assertFalse(statefulAvailable)
+                            fullCalls += sequence
+                            pcm(codes)
+                        },
+                        emit = { output += it },
+                        finishDecoder = { assertTrue(statefulAvailable); finishes++ },
+                        onDecoderFailure = {
+                            assertTrue(statefulAvailable)
+                            decoderFailures++
+                            statefulAvailable = false
+                        },
+                        nowNanos = { testScheduler.currentTime * 1_000_000L },
+                        workerContext = StandardTestDispatcher(testScheduler),
+                    )
+                    assertEquals(0, report.fullDecoderOffsetSamples)
+                    assertEquals(2 * config.samplesPerFrame, report.emittedSamples)
+                },
+                checkActive = {},
+                config = QwenCodecPipelineConfig(codeGroups = 1, batchFrames = 2),
+                producerContext = StandardTestDispatcher(testScheduler),
+            )
+            assertEquals(1, resets)
+            assertEquals(1, decoderFailures)
+            assertEquals(0, finishes)
+            assertEquals(listOf(0L, 1L), fullCalls)
+            assertEquals(2, output.size)
+            assertArrayEquals(pcm(longArrayOf(0, 1)), output[0], 0f)
+            assertArrayEquals(pcm(longArrayOf(2, 3)), output[1], 0f)
+        }
     }
     @Test fun decoderFailureAfterOutputPropagates() = runTest {
         assertEquals("decoder failure", failureOf { trace(decoderFailureFrame = 10) }.message)
@@ -149,6 +237,7 @@ class LamiQwenEarlyPcmTest {
     @Test fun producerCallbackCancellationWakesCoordinator() = runTest { cancellationCase("producer") }
     @Test fun resetCancellationWakesCoordinator() = runTest { cancellationCase("reset") }
     @Test fun decoderCancellationWakesCoordinator() = runTest { cancellationCase("decoder") }
+    @Test fun finishCancellationWakesCoordinator() = runTest { cancellationCase("finish") }
     @Test fun checkActiveCancellationWakesCoordinator() = runTest { cancellationCase("check") }
     @Test fun producerFailurePropagatesWithoutFullFallback() = runTest {
         var fullCalls = 0
@@ -158,6 +247,22 @@ class LamiQwenEarlyPcmTest {
         }
         assertEquals("producer failed", failure.message)
         assertEquals(0, fullCalls)
+    }
+    @Test fun finishFailurePropagatesWithoutReplayingDeliveredPcm() = runTest {
+        val codes = longArrayOf(0, 1)
+        val output = mutableListOf<Float>()
+        val failure = failureOf {
+            streamQwenEarlyPcm(
+                config = config, checkActive = {}, generate = { send -> send(codes); codes },
+                resetDecoder = {}, decodeBatch = ::pcm,
+                decodeFull = { error("No full decoder fallback") },
+                emit = { output.addAll(it.toList()) },
+                finishDecoder = { error("finish failure") },
+                workerContext = StandardTestDispatcher(testScheduler),
+            )
+        }
+        assertEquals("finish failure", failure.message)
+        assertArrayEquals(pcm(codes), output.toFloatArray(), 0f)
     }
     @Test fun directProducerCancellationDiscardsQueuedPcm() = runTest {
         var cancelled = false
@@ -214,6 +319,7 @@ class LamiQwenEarlyPcmTest {
                         pcm(it)
                     },
                     decodeFull = { fullCalls++; pcm(it) }, emit = {},
+                    finishDecoder = { if (where == "finish") throw CancellationException("cancel-finish") },
                     workerContext = StandardTestDispatcher(testScheduler),
                 )
             }
