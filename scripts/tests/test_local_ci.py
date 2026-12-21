@@ -119,6 +119,11 @@ class LocalCiTest(unittest.TestCase):
             report.write_text(json.dumps(data))
             with patch("local_ci.git", return_value="AGENTS.md\nscripts/local_ci.py"):
                 self.assertEqual(local_ci.find_debug_receipt(root, root, "b" * 40, root)["sha"], "a" * 40)
+                self.assertIsNone(local_ci.find_debug_receipt(root, root, "b" * 40, root, "new-env"))
+                data["environment_fingerprint"] = "new-env"
+                report.write_text(json.dumps(data))
+                self.assertIsNotNone(local_ci.find_debug_receipt(root, root, "b" * 40, root, "new-env"))
+                self.assertIsNone(local_ci.find_debug_receipt(root, root, "b" * 40, root, "different-env"))
             with patch("local_ci.git", return_value="app/build.gradle.kts"):
                 self.assertIsNone(local_ci.find_debug_receipt(root, root, "b" * 40, root))
             data["steps"].pop()

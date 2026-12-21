@@ -10,6 +10,7 @@
 
 ## ローカルCI
 
+- 共通ビルド契約は `build-env.toml`。バージョン変更時はGradle・ネイティブの宣言を揃え、`bash scripts/check_build_env.sh` と契約テストを実行する。セットアップは `scripts/setup_build_env.sh` を使い、既存SDK・JDK・他のアプリの環境を破壊しない。
 - 通常の開発中は `python3 scripts/local_ci.py quick`。関連テストを指定する場合は `--tests '*TestClass*'` を使う。
 - `future` 向けPRは `python3 scripts/local_ci.py pr <番号>` でStandard Debugのテスト、Lint、APK、ホスト検証を実行する。
 - `main` 向けPRは同じコマンドでStandard Debug・Releaseの全テスト、Lint、APK・AAB、パッケージ検証を合格条件にする。Tokenizerの入力・ビルド構成への変更は再現性・JNI・APK検証も実行する。
