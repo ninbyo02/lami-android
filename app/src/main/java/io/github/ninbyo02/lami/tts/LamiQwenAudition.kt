@@ -170,11 +170,10 @@ private class LamiQwenAuditionSession(
             val trace = currentCoroutineContext()[LiveConversationTtsTrace]
             val chunks = runtime.split(text).filter(String::isNotBlank)
             trace?.mark("qwen_waveform_prepare_start")
-            val stateful = runtime.prepareStatefulWaveform(checkActive)
-            check(!runtime.usesRealtime || stateful) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
+            val stateful = runtime.prepareWaveformForPlayback(checkActive)
             trace?.mark(if (stateful) "qwen_waveform_stateful" else "qwen_waveform_full")
             Log.i("LamiQwenTts", "Synthesis started; text_chunks=${chunks.size} stateful=$stateful")
-            if (!stateful) {
+            if (!stateful && !runtime.usesRealtime) {
                 for (chunk in chunks) emit(runtime.synthesize(chunk, checkActive))
             } else if (runtime.supportsCodecPipeline) {
                 runtime.streamPipelinedSynthesis(chunks.asFlow(), checkActive, emit)

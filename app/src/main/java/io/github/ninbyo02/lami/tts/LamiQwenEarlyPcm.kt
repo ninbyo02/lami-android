@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -101,22 +102,24 @@ private sealed interface QwenPcmEvent {
     data class Pcm(val samples: FloatArray, val nanos: Long) : QwenPcmEvent
     data class Eos(val frames: Int, val codes: LongArray, val finishedNanos: Long) : QwenPcmEvent
     data class DecoderFailed(val failure: Throwable) : QwenPcmEvent
-    data object DecoderDone : QwenPcmEvent
+    data object DecoderDrained : QwenPcmEvent
 }
 
 /**
  * Consumes decoded PCM concurrently with codec generation. All delivery/gating state belongs to
- * this coroutine; only the waveform worker touches the stateful decoder. The full decoder runs
- * after that worker has finished. Sink failures and cancellation never trigger replay.
+ * this coroutine; only the waveform worker resets, appends to and finishes the stateful decoder.
+ * A null decodeBatch selects full decoding for the segment. The full decoder runs after the
+ * waveform worker has stopped. Sink failures and cancellation never trigger replay.
  */
 internal suspend fun streamQwenEarlyPcm(
     config: QwenEarlyPcmConfig,
     checkActive: suspend () -> Unit,
     generate: suspend (suspend (LongArray) -> Unit) -> LongArray,
     resetDecoder: () -> Unit,
-    decodeBatch: (LongArray) -> FloatArray,
+    decodeBatch: ((LongArray) -> FloatArray)?,
     decodeFull: suspend (LongArray) -> FloatArray,
     emit: suspend (FloatArray) -> Unit,
+    finishDecoder: () -> Unit = {},
     readyAfterEos: (totalSamples: Int, bufferedSamples: Int) -> Boolean = { total, buffered -> buffered >= total },
     onDecoderFailure: (Throwable) -> Unit = {},
     onFullDecoderFallback: () -> Unit = {},
@@ -138,7 +141,8 @@ internal suspend fun streamQwenEarlyPcm(
     val batches = Channel<LongArray>(2)
     // At most 128 frames of PCM are queued. Production events are tiny, one per codec batch.
     val events = Channel<QwenPcmEvent>(Channel.UNLIMITED)
-    val waveform = launch(workerContext) {
+    val finishStateful = CompletableDeferred<Boolean>()
+    val waveform = if (decodeBatch == null) null else launch(workerContext) {
         try {
             var failure: Throwable? = null
             fun failed(cause: Throwable) {
@@ -169,7 +173,13 @@ internal suspend fun streamQwenEarlyPcm(
                     failed(cause)
                 }
             }
-            events.send(QwenPcmEvent.DecoderDone)
+            events.send(QwenPcmEvent.DecoderDrained)
+            // The coordinator has the EOS, audibility and playback state needed to decide
+            // whether the full decoder will replace this one.
+            if (finishStateful.await()) {
+                active()
+                finishDecoder()
+            }
         } catch (cancelled: CancellationException) {
             // A callback can throw cancellation without cancelling its Job. Wake the coordinator too.
             this@coroutineScope.cancel(cancelled)
@@ -185,7 +195,7 @@ internal suspend fun streamQwenEarlyPcm(
                 require(batch.isNotEmpty() && batch.size % config.codeGroups == 0)
                 frames += batch.size / config.codeGroups
                 events.send(QwenPcmEvent.Produced(frames, producedNanos()))
-                if (frames <= config.maxStatefulFrames) batches.send(batch)
+                if (waveform != null && frames <= config.maxStatefulFrames) batches.send(batch)
             }
             require(codes.size == frames * config.codeGroups)
             val finishedNanos = producerEosNanos() ?: nowNanos()
@@ -204,7 +214,7 @@ internal suspend fun streamQwenEarlyPcm(
     var decodedSamples = 0L
     var hasAudiblePcm = false
     var eos: QwenPcmEvent.Eos? = null
-    var decoderDone = false
+    var decoderDrained = waveform == null
     var decoderFailure: Throwable? = null
     var overflow = false
     var started = false
@@ -236,7 +246,7 @@ internal suspend fun streamQwenEarlyPcm(
         }
     }
 
-    while (eos == null || !decoderDone) {
+    while (eos == null || !decoderDrained) {
         active()
         when (val event = events.receive()) {
             is QwenPcmEvent.Produced -> {
@@ -267,16 +277,18 @@ internal suspend fun streamQwenEarlyPcm(
                 buffered.clear()
                 bufferedSamples = 0
             }
-            QwenPcmEvent.DecoderDone -> decoderDone = true
+            QwenPcmEvent.DecoderDrained -> decoderDrained = true
         }
         maybeStart()
     }
     producer.await()
-    waveform.join()
     val end = checkNotNull(eos)
+    val useFullDecoder = overflow || decoderFailure != null || !started
+    finishStateful.complete(!useFullDecoder)
+    waveform?.join()
     var fullOffset: Int? = null
-    if (overflow || decoderFailure != null || !started) {
-        if (!overflow && decoderFailure == null && !hasAudiblePcm) {
+    if (useFullDecoder) {
+        if (waveform != null && !overflow && decoderFailure == null && !hasAudiblePcm) {
             onDecoderFailure(IllegalStateException("The stateful waveform decoder returned silent PCM"))
         }
         active()

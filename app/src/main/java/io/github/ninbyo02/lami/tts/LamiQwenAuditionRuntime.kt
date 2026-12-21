@@ -203,6 +203,7 @@ internal class LamiQwenAuditionRuntime private constructor(
     private var gpuWaveformUnavailable = false
     private var statefulWaveform: LamiQwenStreamingWaveform? = null
     private var statefulWaveformUnavailable = false
+    private var realtimeFullFallback = false
     private var pairedPredictor: LamiQwenBf16PairStage? = null
     private var pairedPredictorUnavailable = false
     private var overlapUnavailable = false
@@ -370,9 +371,14 @@ internal class LamiQwenAuditionRuntime private constructor(
     }
 
     suspend fun prewarmWaveform(checkActive: suspend () -> Unit) {
-        if (prepareStatefulWaveform(checkActive)) return
-        check(!usesRealtime) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
+        if (prepareWaveformForPlayback(checkActive)) return
         if (residentWaveformRoute == null) openManagedGpuWaveform()
+    }
+
+    internal suspend fun prepareWaveformForPlayback(checkActive: suspend () -> Unit): Boolean {
+        val stateful = prepareStatefulWaveform(checkActive)
+        check(stateful || !usesRealtime || realtimeFullFallback) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
+        return stateful
     }
 
     suspend fun prepareStatefulWaveform(checkActive: suspend () -> Unit): Boolean {
@@ -380,7 +386,7 @@ internal class LamiQwenAuditionRuntime private constructor(
         val directWaveform = realtimeAssets?.waveform
         if (models == null && directWaveform == null) return false
         if (statefulWaveform != null) return true
-        if (statefulWaveformUnavailable) return false
+        if (statefulWaveformUnavailable || realtimeFullFallback) return false
         return try {
             if (directWaveform == null && !checkNotNull(models).hasStatefulWaveform()) {
                 statefulWaveformUnavailable = true
@@ -446,12 +452,12 @@ internal class LamiQwenAuditionRuntime private constructor(
         playbackLeadSamples: Int = 0,
         emit: suspend (FloatArray) -> Unit,
     ) {
-        if (!prepareStatefulWaveform(checkActive)) {
-            check(!usesRealtime) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
+        val stateful = prepareWaveformForPlayback(checkActive)
+        if (!stateful && !usesRealtime) {
             emit(synthesize(text, checkActive))
             return
         }
-        if (usesRealtime && realtimeSchedule == "codes_first") {
+        if (stateful && usesRealtime && realtimeSchedule == "codes_first") {
             streamCodesFirstSynthesis(text, checkActive, allowPartialPlayback, emit)
             return
         }
@@ -460,7 +466,7 @@ internal class LamiQwenAuditionRuntime private constructor(
             qwenEarlyPcmEnabled() -> QwenEarlyPcmConfig()
             else -> null
         }
-        if (earlyPcmConfig != null && allowPartialPlayback) {
+        if (earlyPcmConfig != null && (allowPartialPlayback || !stateful)) {
             streamEarlySynthesis(text, checkActive, playbackLeadSamples, earlyPcmConfig, emit)
         } else {
             streamGeneratedSynthesis(checkActive, allowPartialPlayback, emit, playbackLeadSamples = playbackLeadSamples) { batches ->
@@ -481,7 +487,7 @@ internal class LamiQwenAuditionRuntime private constructor(
         emit: suspend (FloatArray) -> Unit,
     ) {
         check(supportsCodecPipeline)
-        check(prepareStatefulWaveform(checkActive)) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
+        prepareWaveformForPlayback(checkActive)
         streamQwenCodecPipeline(
             inputs = texts.map { CodecPipelineWork(it) },
             generate = { _, work, batches ->
@@ -551,7 +557,8 @@ internal class LamiQwenAuditionRuntime private constructor(
             config.samplesPerFrame == LamiQwenBundleContract.SAMPLES_PER_FRAME &&
             config.codeGroups == CODE_GROUPS &&
             config.maxStatefulFrames == LamiQwenStatefulWaveform.MAX_FRAMES)
-        val decoder = checkNotNull(statefulWaveform)
+        val decoder = statefulWaveform
+        check(decoder != null || realtimeFullFallback) { "Qwen3-TTS 高速版の逐次デコーダーを読み込めません" }
         val trace = currentCoroutineContext()[LiveConversationTtsTrace]
         var firstBatch = true
         val report = streamQwenEarlyPcm(
@@ -564,39 +571,37 @@ internal class LamiQwenAuditionRuntime private constructor(
                     generateAudioCodesInBatches(text, batchFrames, batchFrames, checkActive, batches)
                 }
             },
-            resetDecoder = decoder::reset,
-            decodeBatch = { batch ->
-                if (firstBatch) trace?.mark("qwen_waveform_decode_start")
-                timedStatefulDecode(decoder, batch,
-                    ownedTiming ?: if (usesRealtime) activeRealtimeTiming else null).also { samples ->
-                    if (usesRealtime) decodedWaveformSamples.addAndGet(samples.size.toLong())
-                    if (firstBatch && samples.isNotEmpty()) {
-                        trace?.mark("qwen_first_decoded_pcm")
-                        firstBatch = false
+            resetDecoder = { decoder?.reset() },
+            decodeBatch = decoder?.let { waveform ->
+                { batch: LongArray ->
+                    if (firstBatch) trace?.mark("qwen_waveform_decode_start")
+                    timedStatefulDecode(waveform, batch,
+                        ownedTiming ?: if (usesRealtime) activeRealtimeTiming else null).also { samples ->
+                        if (usesRealtime) decodedWaveformSamples.addAndGet(samples.size.toLong())
+                        if (firstBatch && samples.isNotEmpty()) {
+                            trace?.mark("qwen_first_decoded_pcm")
+                            firstBatch = false
+                        }
                     }
                 }
             },
-            decodeFull = ::decodePlaybackPcm,
+            decodeFull = ::decodeFallbackPcm,
             emit = { samples ->
                 val timing = ownedTiming ?: if (usesRealtime) activeRealtimeTiming else null
                 if (timing != null && timing.firstEmitNs == 0L) timing.firstEmitNs = System.nanoTime()
                 emit(samples)
                 timing?.lastEmitReturnedNs = System.nanoTime()
             },
+            finishDecoder = { decoder?.finish() },
             readyAfterEos = { total, buffered ->
                 qwenPcmReadyForPlayback(total, buffered, true, playbackLeadSamples)
             },
             onDecoderFailure = ::disableStatefulWaveform,
-            onFullDecoderFallback = {
-                if (usesRealtime) fullDecoderFallbacks.incrementAndGet()
-                trace?.mark("qwen_waveform_fallback")
-            },
             onEarlyStart = { trace?.mark("qwen_early_pcm_start") },
             generationStartedNanos = ownedTiming?.startedNs,
             producedNanos = { codecFeed?.lastBatchProducedNanos ?: System.nanoTime() },
             producerEosNanos = { ownedTiming?.eosNs?.takeIf { it != 0L } },
         )
-        decoder.finish()
         Log.i("LamiQwenEarlyPcm", "early_pcm before_eos=${report.startedBeforeEos} " +
             "first_emit_ms=${report.firstEmitMillis} emitted_samples=${report.emittedSamples} " +
             "full_decoder_offset=${report.fullDecoderOffsetSamples}")
@@ -896,10 +901,18 @@ internal class LamiQwenAuditionRuntime private constructor(
         }
         if (fallbackCodes != null) {
             checkActive()
-            trace?.mark("qwen_waveform_fallback")
-            val samples = decodePlaybackPcm(fallbackCodes)
+            val samples = decodeFallbackPcm(fallbackCodes)
             checkActive()
             emit(samples)
+        }
+    }
+
+    private suspend fun decodeFallbackPcm(codes: LongArray): FloatArray {
+        if (usesRealtime) fullDecoderFallbacks.incrementAndGet()
+        currentCoroutineContext()[LiveConversationTtsTrace]?.mark("qwen_waveform_fallback")
+        return decodePlaybackPcm(codes).also {
+            // Keep the full decoder for subsequent realtime CPU segments after a successful fallback.
+            if (usesRealtime) realtimeFullFallback = true
         }
     }
 
