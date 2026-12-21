@@ -49,6 +49,8 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
     var showSensorDiagnostics by remember { mutableStateOf(false) }
     var openingPlayer by remember { mutableStateOf(false) }
     var showHistory by remember(codexFile) { mutableStateOf(false) }
+    var showGameControls by remember { mutableStateOf(false) }
+    var gameLaunched by remember { mutableStateOf(false) }
 
     fun exportHtml(action: HtmlFileAction) {
         if (fileAction != null) return
@@ -107,6 +109,7 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
         }
     }
 
+    if (showGameControls) GameControlDialog { showGameControls = false; gameLaunched = HtmlBrowserPlayer.activeGame() != null }
     if (showSensorDiagnostics) HtmlSensorDiagnosticsDialog { showSensorDiagnostics = false }
     if (showHistory && codexFile != null) {
         CodexHtmlHistoryDialog(codexFile, onDismiss = { showHistory = false })
@@ -177,6 +180,48 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
                 } finally { openingPlayer = false }
             }
         }) { Text(if (openingPlayer) "起動中…" else "ブラウザで実行（センサー対応）") }
+        if ("lami-game.js" in code) {
+            TextButton(enabled = !openingPlayer, modifier = Modifier.testTag("openHtmlGameApi"), onClick = {
+                openingPlayer = true
+                status = null
+                scope.launch {
+                    try {
+                        val url = HtmlBrowserPlayer.prepare(context, code, gameEnabled = true)
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, url), "ゲームを実行するブラウザを選択"))
+                        gameLaunched = true
+                        status = "ゲーム内で接続後、LAMIのゲーム操作を開いてください。"
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) {
+                        HtmlBrowserPlayer.stopGame()
+                        Log.w("HtmlCodeDownload", "Unable to open game API", failure)
+                        status = "ゲームAPIを起動できませんでした。"
+                    } finally { openingPlayer = false }
+                }
+            }) { Text("LAMIゲームAPIで実行") }
+            if (gameLaunched || HtmlBrowserPlayer.activeGame() != null) {
+                TextButton(onClick = { showGameControls = true }, modifier = Modifier.testTag("htmlGameControls")) {
+                    Text("ゲーム操作")
+                }
+            }
+        }
+        TextButton(enabled = !openingPlayer, onClick = {
+            openingPlayer = true
+            scope.launch {
+                try {
+                    val demo = withContext(Dispatchers.IO) {
+                        context.assets.open("game/maze-demo.html").bufferedReader().use { it.readText() }
+                    }
+                    val url = HtmlBrowserPlayer.prepare(context, demo, gameEnabled = true)
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, url), "迷路ゲームを開く"))
+                    gameLaunched = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { HtmlBrowserPlayer.stopGame(); status = "迷路の起動に失敗しました。" }
+                finally { openingPlayer = false }
+            }
+        }) { Text("ゲームAPI検証（迷路）") }
+        if ("lami-game.js" !in code && (gameLaunched || HtmlBrowserPlayer.activeGame() != null)) {
+            TextButton(onClick = { showGameControls = true }) { Text("ゲーム操作") }
+        }
         TextButton(onClick = { showSensorDiagnostics = true }, modifier = Modifier.testTag("htmlSensorDiagnostics")) {
             Text("センサー診断")
         }

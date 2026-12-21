@@ -336,3 +336,5 @@ edge-ai, local-ai, local-llm, litert, mediapipe, android-ai,
 on-device-ai, ai-assistant, sprite-animation, local-inference,
 offline-ai, character-ai
 -->
+
+- [LAMI Game API (experimental HTML game adapter)](docs/lami-game-api.md)
