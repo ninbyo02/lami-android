@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.util
 
+import com.google.gson.JsonParser
+import io.github.ninbyo02.lami.game.HtmlGameSession
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.net.InetAddress
@@ -13,8 +15,12 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** Serves only explicitly registered HTML. No file paths, listing, or application APIs. */
-internal class LoopbackHtmlServer(preferredPort: Int = 0) : Closeable {
+/** Serves registered HTML; an isolated opt-in instance may expose only the game session protocol. */
+internal class LoopbackHtmlServer(
+    preferredPort: Int = 0,
+    private val game: HtmlGameSession? = null,
+    private val gameSdk: String = "",
+) : Closeable {
     private val socket = ServerSocket().apply {
         reuseAddress = true
         try { bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), preferredPort), 8) }
@@ -44,6 +50,7 @@ internal class LoopbackHtmlServer(preferredPort: Int = 0) : Closeable {
         val token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         val path = "/play/$token/index.html"
         synchronized(pages) {
+            check(game == null || pages.isEmpty()) { "One HTML page per game server" }
             pages[path] = bytes
             while (pages.size > 8) pages.remove(pages.keys.first())
         }
@@ -70,8 +77,33 @@ internal class LoopbackHtmlServer(preferredPort: Int = 0) : Closeable {
             if (headers["host"] != "127.0.0.1:$port") { reply(client, 403, "Forbidden host"); return }
             val origin = headers["origin"]
             if (origin != null && origin != "http://127.0.0.1:$port") { reply(client, 403, "Forbidden origin"); return }
-            if (request[0] !in listOf("GET", "HEAD")) { reply(client, 405, "GET and HEAD only"); return }
             val path = request[1].substringBefore('?')
+            val gamePath = synchronized(pages) { if (game != null) pages.keys.singleOrNull()?.substringBeforeLast('/') else null }
+            if (gamePath != null && path == "$gamePath/game-api") {
+                if (request[0] != "POST") { reply(client, 405, "POST only"); return }
+                if (origin != "http://127.0.0.1:$port" || headers["x-lami-game"] != "1" ||
+                    headers["content-type"]?.substringBefore(';')?.trim() != "application/json" ||
+                    headers.containsKey("transfer-encoding")) { reply(client, 403, "Forbidden"); return }
+                val length = headers["content-length"]?.toIntOrNull()
+                if (length == null || length !in 1..65_536) { reply(client, 413, "Invalid body length"); return }
+                val body = ByteArray(length)
+                var read = 0
+                while (read < body.size) {
+                    val count = input.read(body, read, body.size - read)
+                    if (count < 0) return
+                    read += count
+                }
+                try {
+                    val response = game!!.browserRequest(JsonParser.parseString(body.toString(Charsets.UTF_8)).asJsonObject)
+                    reply(client, 200, content = response.toString().toByteArray(Charsets.UTF_8), type = "application/json")
+                } catch (_: Exception) { reply(client, 400, "Invalid game request") }
+                return
+            }
+            if (request[0] !in listOf("GET", "HEAD")) { reply(client, 405, "GET and HEAD only"); return }
+            if (gamePath != null && path == "$gamePath/lami-game.js") {
+                reply(client, 200, content = gameSdk.toByteArray(Charsets.UTF_8), head = request[0] == "HEAD", type = "application/javascript")
+                return
+            }
             val content = synchronized(pages) { pages[path] }
             if (content == null) {
                 reply(client, 404, "この実行ページは終了しました。LAMIからもう一度開いてください。")
@@ -83,10 +115,10 @@ internal class LoopbackHtmlServer(preferredPort: Int = 0) : Closeable {
         }
     }
 
-    private fun reply(client: Socket, status: Int, message: String = "", content: ByteArray = message.toByteArray(Charsets.UTF_8), head: Boolean = false) {
+    private fun reply(client: Socket, status: Int, message: String = "", content: ByteArray = message.toByteArray(Charsets.UTF_8), head: Boolean = false, type: String = "text/html") {
         val reason = if (status == 200) "OK" else "Error"
-        val headers = "HTTP/1.1 $status $reason\r\nContent-Type: ${if (status == 200) "text/html" else "text/plain"}; charset=utf-8\r\n" +
-            "Content-Length: ${content.size}\r\nConnection: close\r\nCache-Control: no-store\r\n" +
+        val headers = "HTTP/1.1 $status $reason\r\nContent-Type: ${if (status == 200) type else "text/plain"}; charset=utf-8\r\n" +
+            "Content-Length: ${content.size}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n" +
             "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             "Content-Security-Policy: frame-ancestors 'none'\r\n" +
             "Permissions-Policy: accelerometer=(self), gyroscope=(self), magnetometer=(self)\r\n\r\n"
@@ -98,6 +130,7 @@ internal class LoopbackHtmlServer(preferredPort: Int = 0) : Closeable {
     }
 
     override fun close() {
+        game?.close()
         socket.close()
         clients.forEach { runCatching { it.close() } }
         clients.clear()

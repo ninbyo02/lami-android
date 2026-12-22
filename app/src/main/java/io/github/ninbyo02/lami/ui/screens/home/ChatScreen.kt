@@ -12647,6 +12647,7 @@ internal fun Home(
                         onClick = { navigateToTasks(null) { closeDrawerForNavigation(drawerState) } },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.task_center_title)) }
+                    RemoteGameGatewayButton()
                     SpaceDrawerButton {
                         coroutineScope.launch {
                             closeDrawerSafely(drawerState)
