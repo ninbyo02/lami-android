@@ -503,6 +503,9 @@ android {
             }
         }
         release {
+            // Verification builds are unsigned. Production signing is performed
+            // only by the protected Android release workflow.
+            signingConfig = null
             if (imageBenchmark.get()) {
                 applicationIdSuffix = ".imagebench"
                 versionNameSuffix = "-imageBenchmarkRelease"
@@ -581,7 +584,8 @@ android {
 
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { variantBuilder ->
-        if (variantBuilder.productFlavors.any { it.first == "dispatchExperiment" && (it.second == "npuExperiment" || it.second == "galleryStackExperiment" || it.second == "galleryStackGpuProbe" || it.second == "gpuRuntimeAlignmentProbe" || it.second == "standardGpuRuntimeMinimalProbe" || it.second == "standardGpuMinimalRuntimeCandidate" || it.second == "standardGpuNoConstraintProvider" || it.second == "galleryAlignedNpuProbe" || it.second == "customBuildExperiment" || it.second == "trueEngineNpuProbe") }) {
+        // New experimental flavors must not acquire a Release variant implicitly.
+        if (variantBuilder.productFlavors != listOf("dispatchExperiment" to "standard")) {
             variantBuilder.enable = false
         }
     }
