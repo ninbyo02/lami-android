@@ -31,6 +31,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -38,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,8 +66,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -628,6 +632,129 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals("saved-server-model", modelPreferenceDao.selected["http://localhost:13511"]?.modelName)
         } finally {
             closeModel(viewModel)
+        }
+    }
+
+    @Test
+    fun `successful model refresh preserves loading streaming and completed inference`() = runTest(dispatcher) {
+        assertModelRefreshPreservesInference(succeeds = true)
+    }
+
+    @Test
+    fun `failed model refresh preserves loading streaming and completed inference`() = runTest(dispatcher) {
+        assertModelRefreshPreservesInference(succeeds = false)
+    }
+
+    private suspend fun TestScope.assertModelRefreshPreservesInference(succeeds: Boolean) {
+        val modelRequests = Channel<String>(Channel.UNLIMITED)
+        val modelResponses = LinkedBlockingQueue<Pair<Int, JSONObject>>()
+        val chatRequested = CompletableDeferred<Unit>()
+        val firstChunk = CountDownLatch(1)
+        val finishReply = CountDownLatch(1)
+        val prefix = "途中の回答、"
+        val suffix = "最後まで生成しました。"
+        fun models(vararg names: String): JSONObject = JSONObject().put("models", org.json.JSONArray().apply {
+            names.forEach { put(JSONObject().put("name", it)) }
+        })
+        val server = LocalStreamingChatServer(nativeChat = { _, out ->
+            chatRequested.complete(Unit)
+            check(firstChunk.await(15, TimeUnit.SECONDS))
+            out.appendLine(JSONObject().put("response", prefix).put("done", false).toString())
+            out.flush()
+            check(finishReply.await(15, TimeUnit.SECONDS))
+            out.appendLine(JSONObject().put("response", suffix).put("done", true).toString())
+            out.flush()
+        }, management = { line, _, _ ->
+            if (line.startsWith("POST /api/show ")) {
+                200 to JSONObject()
+            } else {
+                modelRequests.trySend(line).getOrThrow()
+                checkNotNull(modelResponses.poll(15, TimeUnit.SECONDS)) { "Model response was not released" }
+            }
+        })
+        server.use {
+            withReplyLoggingModel(server.url, RemoteProvider.OLLAMA,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                suspend fun startRefresh() {
+                    vm.loadAvailableModels()
+                    val request = withContext(Dispatchers.IO) { withTimeout(5_000) { modelRequests.receive() } }
+                    assertTrue(request, request.startsWith("GET /api/tags "))
+                    assertTrue(vm.isLoadingModels.value)
+                }
+                suspend fun completeRefresh(vararg names: String, success: Boolean = succeeds) {
+                    modelResponses.add(if (success) 200 to models(*names) else 503 to JSONObject())
+                    vm.isLoadingModels.first { !it }
+                    runCurrent()
+                    assertEquals(if (success) names.toList() else emptyList<String>(), vm.availableModels.value.map { it.name })
+                }
+                try {
+                    startRefresh()
+                    completeRefresh("fixture-model", success = true)
+                    assertEquals("fixture-model", vm.selectedModel.value)
+
+                    // The refresh starts before inference and returns while waiting for the first token.
+                    startRefresh()
+                    val inference = async { vm.sendPrompt("question", "fixture-model", includeHistory = false) }
+                    withContext(Dispatchers.IO) { withTimeout(5_000) { chatRequested.await() } }
+                    completeRefresh("fixture-model", "added-model")
+                    assertEquals(UiState.Loading, vm.uiState.value)
+                    assertEquals(LamiStatus.CONNECTING, vm.lamiAnimationStatus.value)
+                    assertEquals(LamiState.Thinking, vm.lamiUiState.value.state)
+                    assertTrue(vm.hasActiveRemoteRequest())
+
+                    firstChunk.countDown()
+                    assertEquals(UiState.Streaming(prefix), vm.uiState.first { it is UiState.Streaming || it is UiState.Error })
+                    val progress = requireNotNull(vm.remoteInferenceProgress.value)
+
+                    // A successful refresh can even remove the currently selected model from the list.
+                    startRefresh()
+                    completeRefresh()
+                    assertEquals(UiState.Streaming(prefix), vm.uiState.value)
+                    assertEquals(LamiStatus.THINKING, vm.lamiAnimationStatus.value)
+                    assertEquals(LamiState.Speaking(prefix.length), vm.lamiUiState.value.state)
+                    assertEquals(prefix, progress.displayText.value)
+                    assertFalse(progress.progress.isComplete)
+                    assertFalse(inference.isCompleted)
+                    if (succeeds) assertNull(vm.selectedModel.value)
+
+                    // This refresh completes after the inference has published its final response.
+                    startRefresh()
+                    finishReply.countDown()
+                    inference.await()
+                    val completed = vm.uiState.value as UiState.Success
+                    assertEquals(prefix + suffix, completed.outputText)
+                    completeRefresh("fixture-model")
+                    assertEquals(completed, vm.uiState.value)
+                    assertEquals(LamiStatus.TALKING, vm.lamiAnimationStatus.value)
+                    assertTrue(progress.progress.isComplete)
+                    assertNull(vm.remoteInferenceProgress.value)
+
+                    startRefresh()
+                    completeRefresh("fixture-model")
+                    assertEquals(completed, vm.uiState.value)
+
+                    // Even if a new inference completes and the UI consumes its result,
+                    // the earlier refresh must not claim the shared state again.
+                    vm.resetUiState()
+                    startRefresh()
+                    vm.sendPrompt("another question", "fixture-model", includeHistory = false)
+                    assertEquals(prefix + suffix, (vm.uiState.value as UiState.Success).outputText)
+                    vm.resetUiState()
+                    completeRefresh("fixture-model")
+                    assertEquals(UiState.Initial, vm.uiState.value)
+
+                    // A later idle refresh must still publish the normal success or error state.
+                    startRefresh()
+                    completeRefresh(success = false)
+                    assertTrue((vm.uiState.value as UiState.Error).errorMessage.contains("HTTP 503"))
+                    startRefresh()
+                    completeRefresh("fixture-model", success = true)
+                    assertEquals(UiState.Initial, vm.uiState.value)
+                } finally {
+                    firstChunk.countDown()
+                    finishReply.countDown()
+                }
+            }
         }
     }
 
