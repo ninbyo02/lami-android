@@ -1896,6 +1896,12 @@ class OllamaViewModel(
     fun loadAvailableModels() {
         viewModelScope.launch {
             val generation = ++modelLoadGeneration
+            val requestGeneration = remoteRequestGeneration
+            val uiStateBeforeLoad = when (val state = _uiState.value) {
+                UiState.Initial, is UiState.Error, is UiState.ModelsLoaded ->
+                    state.takeUnless { hasActiveRemoteRequest() }
+                else -> null
+            }
             _isLoadingModels.value = true
             val source = currentModelSource()
             updateAvailableModelsSource(source)
@@ -1917,7 +1923,9 @@ class OllamaViewModel(
                     }
                 }
                 refreshSelectedModel(models, source, generation)
-                if (isCurrentModelLoad(generation, source)) _uiState.value = UiState.Initial
+                if (isCurrentModelLoad(generation, source)) {
+                    publishModelLoadUiState(requestGeneration, uiStateBeforeLoad, UiState.Initial)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -1925,7 +1933,9 @@ class OllamaViewModel(
                 Log.e("OllamaError", "Error loading models: ${e.remoteFailureLogDetails()}")
                 _availableModels.value = emptyList()
                 val message = e.message ?: "Unknown error"
-                updateErrorState("Failed to load models: $message")
+                publishModelLoadUiState(
+                    requestGeneration, uiStateBeforeLoad, UiState.Error("Failed to load models: $message"),
+                )
             } finally {
                 if (generation == modelLoadGeneration) _isLoadingModels.value = false
             }
@@ -1934,6 +1944,16 @@ class OllamaViewModel(
 
     private fun isCurrentModelLoad(generation: Long, source: ModelSource): Boolean =
         generation == modelLoadGeneration && source == currentModelSource()
+
+    private fun publishModelLoadUiState(requestGeneration: Long, previousState: UiState?, result: UiState) {
+        // A newer inference can complete and reset UiState while the model load is suspended.
+        if (previousState == null || !isRemoteRequestGenerationActive(requestGeneration) || hasActiveRemoteRequest()) {
+            return
+        }
+        if (_uiState.compareAndSet(previousState, result) && result is UiState.Error) {
+            persistErrorCause(result.errorMessage)
+        }
+    }
 
     private suspend fun refreshSelectedModel(models: List<ModelInfo>, source: ModelSource, generation: Long) {
         val baseUrl = source.baseUrl
