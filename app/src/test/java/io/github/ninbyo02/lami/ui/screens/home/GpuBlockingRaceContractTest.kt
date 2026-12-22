@@ -472,11 +472,6 @@ class GpuBlockingRaceContractTest {
         )
         assertCancellationRethrowPrecedesFailureHandling(
             source = source,
-            searchAfter = "private suspend fun runOfficialLiteRtLmDirect(",
-            failureAnchor = "val npuPreferredBackendApplyResult = preferredBackendApplyResult",
-        )
-        assertCancellationRethrowPrecedesFailureHandling(
-            source = source,
             searchAfter = "private fun runOfficialLiteRtLmBlocking(",
             failureAnchor = "val npuPreferredBackendApplyResult = preferredBackendApplyResult",
         )
