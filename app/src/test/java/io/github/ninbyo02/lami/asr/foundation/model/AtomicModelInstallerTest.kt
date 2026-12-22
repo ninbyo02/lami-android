@@ -10,6 +10,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -70,6 +72,27 @@ class AtomicModelInstallerTest {
 
         assertEquals(fixture.manifest.contentFingerprint, reused.contentFingerprint)
         assertEquals(0, fixture.openCount)
+    }
+
+    @Test
+    fun `reused installation has a single chunked content verification pass`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        fixture.installer(root).install(fixture.manifest)
+
+        fun verificationChecks(bufferSize: Int): Int {
+            var checks = 0
+            fixture.installer(root, verifier = ModelArtifactVerifier(bufferSize)).install(
+                fixture.manifest,
+                CopyCancellationCheck { checks++ },
+            )
+            return checks
+        }
+
+        // Changing the read buffer changes only the number of chunk checks, once per file.
+        val additionalChunks = fixture.manifest.filesByRole.values.sumOf { it.sizeBytes - 1 }.toInt()
+        assertEquals(additionalChunks, verificationChecks(1) - verificationChecks(64 * 1024))
+        assertEquals(ModelFileRole.entries.size, fixture.openCount)
     }
 
     @Test
@@ -138,6 +161,22 @@ class AtomicModelInstallerTest {
     }
 
     @Test
+    fun `same size corruption introduced at publish is rejected`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val move = AtomicDirectoryMove { source, target ->
+            AtomicDirectoryMove.NIO.move(source, target)
+            Files.write(target.resolve("encoder.onnx"), "ENCODER".toByteArray())
+        }
+
+        val failure = assertThrows(ModelInstallationException::class.java) {
+            fixture.installer(root, atomicMove = move).install(fixture.manifest)
+        }
+
+        assertEquals("model installation failed: role=encoder reason=digest", failure.message)
+    }
+
+    @Test
     fun `installation cancellation cleans temp and is sanitized`() {
         val fixture = Fixture()
         val root = Files.createTempDirectory("model-installer")
@@ -146,14 +185,77 @@ class AtomicModelInstallerTest {
             fixture.installer(root).install(
                 fixture.manifest,
                 CopyCancellationCheck {
-                    checks += 1
-                    if (checks == 2) throw CancellationException("PRIVATE_CANCEL_CANARY")
+                    if (fixture.openCount > 0 && ++checks == 2) {
+                        throw CancellationException("PRIVATE_CANCEL_CANARY")
+                    }
                 },
             )
         }
 
         assertEquals("model installation cancelled", failure.message)
+        assertEquals(1, fixture.openCount)
         assertEquals(emptySet<String>(), relativeTree(root))
+    }
+
+    @Test
+    fun `cancellation before atomic publish cleans the copied directory`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val owner = Job()
+        val installer = fixture.installer(root, DirectorySync { directory ->
+            if (directory.fileName.toString().startsWith(".tmp-")) owner.cancel()
+        })
+
+        assertThrows(CancellationException::class.java) {
+            installer.install(fixture.manifest, CopyCancellationCheck { owner.ensureActive() })
+        }
+
+        assertEquals(ModelFileRole.entries.size, fixture.openCount)
+        assertEquals(emptySet<String>(), relativeTree(root))
+    }
+
+    @Test
+    fun `cancellation during published file verification rolls back a fresh installation`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        val owner = Job()
+        var publishedChecks = 0
+        val installer = fixture.installer(root, verifier = ModelArtifactVerifier(bufferSize = 1))
+
+        val failure = assertThrows(CancellationException::class.java) {
+            installer.install(fixture.manifest, CopyCancellationCheck {
+                // Allow tree and marker verification to finish, then cancel while hashing files.
+                if (Files.isDirectory(target) && ++publishedChecks == 20) owner.cancel()
+                owner.ensureActive()
+            })
+        }
+
+        assertEquals("model installation cancelled", failure.message)
+        assertEquals(emptySet<String>(), relativeTree(root))
+        assertEquals(fixture.manifest.contentFingerprint, installer.install(fixture.manifest).contentFingerprint)
+    }
+
+    @Test
+    fun `cancellation while hashing an existing installation preserves the verified files`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val installer = fixture.installer(root, verifier = ModelArtifactVerifier(bufferSize = 1))
+        installer.install(fixture.manifest)
+        val owner = Job()
+        var checks = 0
+
+        val failure = assertThrows(CancellationException::class.java) {
+            installer.install(fixture.manifest, CopyCancellationCheck {
+                if (++checks == 20) owner.cancel()
+                owner.ensureActive()
+            })
+        }
+
+        assertEquals("model installation cancelled", failure.message)
+        assertEquals(expectedTree(), relativeTree(target(root, fixture.manifest)))
+        assertEquals(fixture.manifest.contentFingerprint, installer.install(fixture.manifest).contentFingerprint)
+        assertEquals(ModelFileRole.entries.size, fixture.openCount)
     }
 
     @Test
@@ -328,9 +430,11 @@ class AtomicModelInstallerTest {
             root: Path,
             directorySync: DirectorySync = DirectorySync.NO_OP,
             atomicMove: AtomicDirectoryMove = AtomicDirectoryMove.NIO,
+            verifier: ModelArtifactVerifier = ModelArtifactVerifier(),
         ) = AtomicModelInstaller(
             root = root,
             source = this,
+            verifier = verifier,
             approvalPolicy = PinnedModelApprovalPolicy(setOf(manifest.approvalFingerprint)),
             directorySync = directorySync,
             atomicMove = atomicMove,
