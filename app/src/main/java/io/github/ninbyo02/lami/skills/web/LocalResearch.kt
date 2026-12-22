@@ -89,7 +89,7 @@ internal sealed interface ResearchProgress {
 internal class LocalResearch(
     private val generate: suspend (String) -> String,
     private val search: suspend (ResearchRoute, String) -> List<ResearchCandidate>,
-    private val read: suspend (String) -> WebResearchRead = WebSearchPageClient::readOriginal,
+    private val read: suspend (String) -> WebResearchRead = WebSearchPageClient.shared::readOriginal,
 ) {
     suspend fun run(topic: String, progress: (ResearchProgress) -> Unit = {}): ResearchRun {
         val cleanTopic = cleanWebSearchText(topic, RESEARCH_TOPIC_LIMIT)
