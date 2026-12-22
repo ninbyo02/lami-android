@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.infrared
 
+import android.os.SystemClock
 import io.github.ninbyo02.remotest.RemoErrorKind
 import io.github.ninbyo02.remotest.RemoException
 import io.github.ninbyo02.remotest.RemoSignal
@@ -117,12 +118,13 @@ data class RemoteControlPorts(
  * explicitly held frames, then release it on cancellation/lifecycle exit. The transmission lock
  * itself is also shared with the existing UI's dedicated configuration-send path.
  *
- * App-generated IDs include a timestamp and process nonce. Expired/foreign-process IDs are
- * always rejected, even after their memo is discarded. At most 4096 unexpired outcomes are
- * retained for 15 minutes, including failures and uncertainty. Restart invalidates old tokens
- * rather than making a previously transmitted request eligible for another execution.
+ * App-generated IDs include an elapsed-realtime timestamp and process nonce. Expired or
+ * foreign-process IDs are always rejected, even after their memo is discarded. At most 4096
+ * unexpired outcomes are retained for 15 minutes, including failures and uncertainty. Restart
+ * invalidates old tokens rather than making a previously transmitted request eligible for another execution.
+ * The clock must use elapsed-realtime milliseconds, including time spent in deep sleep.
  */
-class RemoteControlCoordinator(private val clock: () -> Long = System::currentTimeMillis) {
+class RemoteControlCoordinator(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     val transmissionLock = Any()
     private val monitor = Any()
     private var sessionOwner: Any? = null
@@ -190,8 +192,11 @@ class RemoteControlCoordinator(private val clock: () -> Long = System::currentTi
     }
 }
 
-/** Generate once per explicit user operation; retain the same token across duplicate delivery. */
-fun newRemoteControlRequestId(nowMillis: Long = System.currentTimeMillis()): String {
+/**
+ * Generate once per explicit user operation; retain the same token across duplicate delivery.
+ * Any supplied timestamp must use the coordinator's elapsed-realtime clock.
+ */
+fun newRemoteControlRequestId(nowMillis: Long = SystemClock.elapsedRealtime()): String {
     require(nowMillis >= 0)
     return "$nowMillis:${RemoteControlRequestTokens.processNonce}:${UUID.randomUUID()}"
 }
