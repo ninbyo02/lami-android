@@ -69,8 +69,10 @@ class RemoteControlApiInstrumentedTest {
         val conflict = api.press(f.generic.id, f.generic.actions[1].id, request, unknown.revision)
         assertEquals(RemoteControlStatus.CONFLICT, conflict.status)
         assertFalse(conflict.emitted)
-        val expired = api.press(f.generic.id, temperatureUp.id,
-            newRemoteControlRequestId(System.currentTimeMillis() - 16 * 60 * 1000L), unknown.revision)
+        val issuedAt = SystemClock.elapsedRealtime()
+        val laterApi = f.api(RemoteControlCoordinator { issuedAt + 16 * 60 * 1000L })
+        val expired = laterApi.press(f.generic.id, temperatureUp.id,
+            newRemoteControlRequestId(issuedAt), unknown.revision)
         assertEquals(RemoteControlStatus.REJECTED, expired.status)
         assertFalse(expired.emitted)
         assertEquals(1, f.sender.calls.get())

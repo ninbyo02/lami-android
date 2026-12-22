@@ -22,6 +22,8 @@ venv
 key.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
 
 # IntelliJ / Android Studio
 .idea/

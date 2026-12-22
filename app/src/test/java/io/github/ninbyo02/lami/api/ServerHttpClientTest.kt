@@ -2,7 +2,6 @@ package io.github.ninbyo02.lami.api
 
 import io.github.ninbyo02.lami.util.AUTHENTICATED_HTTPS_REQUIRED
 import io.github.ninbyo02.lami.viewmodels.LocalStreamingChatServer
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -11,15 +10,9 @@ import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.net.UnknownHostException
-import java.security.KeyStore
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.EventListener
@@ -148,7 +141,7 @@ class ServerHttpClientTest {
 
     @Test
     fun `authenticated HTTPS verifies TLS and delivers the credential to the trusted server`() {
-        val fixture = temporaryTlsFixture()
+        val fixture = createLocalTlsFixture(temporaryFolder.newFolder())
         val received = AtomicReference<String>()
         val listener = fixture.context.serverSocketFactory.createServerSocket(0, 8, loopback)
         LocalStreamingChatServer(
@@ -173,35 +166,6 @@ class ServerHttpClientTest {
             }
             assertTrue(received.get().contains("Authorization: Bearer https-fixture", ignoreCase = true))
         }
-    }
-
-    private data class TlsFixture(val context: SSLContext, val trustManager: X509TrustManager)
-
-    private fun temporaryTlsFixture(): TlsFixture {
-        val password = "local-fixture"
-        val keyStoreFile = File(temporaryFolder.newFolder(), "server.p12")
-        val executableName = if (File.separatorChar == '\\') "keytool.exe" else "keytool"
-        val keytool = File(System.getProperty("java.home"), "bin/$executableName")
-        val process = ProcessBuilder(
-            keytool.path, "-genkeypair", "-alias", "loopback", "-keyalg", "RSA", "-keysize", "2048",
-            "-dname", "CN=localhost", "-ext", "SAN=IP:127.0.0.1", "-validity", "2", "-storetype", "PKCS12",
-            "-keystore", keyStoreFile.path, "-storepass", password, "-noprompt",
-        ).redirectErrorStream(true).start()
-        if (!process.waitFor(20, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("Generating the temporary TLS fixture timed out")
-        }
-        check(process.exitValue() == 0) { process.inputStream.bufferedReader().use { it.readText() } }
-        val store = KeyStore.getInstance("PKCS12").apply {
-            keyStoreFile.inputStream().use { load(it, password.toCharArray()) }
-        }
-        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm(), "SunJSSE").apply {
-            init(store, password.toCharArray())
-        }
-        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm(), "SunJSSE").apply { init(store) }
-        val trustManager = trust.trustManagers.filterIsInstance<X509TrustManager>().single()
-        val context = SSLContext.getInstance("TLS", "SunJSSE").apply { init(keys.keyManagers, arrayOf(trustManager), null) }
-        return TlsFixture(context, trustManager)
     }
 
 }

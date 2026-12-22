@@ -2,7 +2,6 @@ package io.github.ninbyo02.remotest
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -19,7 +18,6 @@ import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.IrRemoteAction
 import io.github.ninbyo02.lami.infrared.IrRemoteDevice
 import io.github.ninbyo02.lami.infrared.IrSignalSource
-import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
 import io.github.ninbyo02.lami.infrared.SONY_TV_OPERATIONS
 import io.github.ninbyo02.lami.infrared.SonyTvOperation
 import io.github.ninbyo02.lami.infrared.sonyTvSignal
@@ -167,18 +165,8 @@ class SonyRemoteHoldInstrumentedTest {
         private var activity: InfraredRemotesActivity? = null
         fun action(operation: SonyTvOperation) = checkNotNull(actions[operation])
         fun open(): InfraredRemotesActivity {
-            val opened = instrumentation.startActivitySync(
-                InfraredRemotesActivity.operationIntent(instrumentation.targetContext)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ) as InfraredRemotesActivity
+            val opened = launchFakePhoneHoldActivity(instrumentation, transmitter::send)
             activity = opened
-            onMain {
-                InfraredRemotesActivity::class.java.getDeclaredField("transmitSignal").apply {
-                    isAccessible = true
-                    val fake: (RemoSignal) -> Unit = { transmitter.send(it) }
-                    set(opened, fake)
-                }
-            }
             instrumentation.waitForIdleSync()
             waitUntil("TV操作画面のフォーカスが得られませんでした。") { onMain { opened.hasWindowFocus() } }
             return opened
@@ -244,9 +232,6 @@ class SonyRemoteHoldInstrumentedTest {
                 RemoSignal("us", 38, listOf(9000, 4500, 560, 560, 560, 1690, 560)))))
         val fixtureIds = setOf(television.id, lighting.id)
         val baseline = store.load()
-        val capabilities = PhoneInfraredSender(target).capabilities()
-        assertTrue("この端末で40 kHzのTV操作を検証できません。", capabilities.hasEmitter &&
-            capabilities.problem == null && capabilities.carrierRangesHz.any { 40_000 in it })
         val fixture = Fixture(store, baseline, television, lighting, actions, learnedLookalike)
         var primaryFailure: Throwable? = null
         try {

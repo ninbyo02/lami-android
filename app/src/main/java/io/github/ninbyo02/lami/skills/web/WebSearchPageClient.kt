@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.skills.web
 
 import java.io.IOException
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.UnknownHostException
 import java.nio.charset.Charset
 import java.util.Locale
@@ -61,11 +62,20 @@ internal sealed interface WebResearchRead {
     data class Unavailable(val reason: WebResearchReadFailure, val httpStatus: Int? = null) : WebResearchRead
 }
 
-internal object WebSearchPageClient : WebSearchPageReader {
-    private const val MAX_BODY_BYTES = 262_144L
-    private const val RESEARCH_BODY_BYTES = 2_097_152L
-    private val client = OkHttpClient.Builder()
-        .dns(PublicWebSearchDns())
+internal class WebSearchPageClient(
+    dns: Dns = Dns.SYSTEM,
+    builder: OkHttpClient.Builder = OkHttpClient.Builder(),
+) : WebSearchPageReader {
+    companion object {
+        val shared by lazy { WebSearchPageClient() }
+        private const val MAX_BODY_BYTES = 262_144L
+        private const val RESEARCH_BODY_BYTES = 2_097_152L
+    }
+
+    private val client = builder
+        // A proxy may resolve the destination without invoking PublicWebSearchDns.
+        .proxy(Proxy.NO_PROXY)
+        .dns(PublicWebSearchDns(dns))
         .callTimeout(4, TimeUnit.SECONDS)
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
