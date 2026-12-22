@@ -96,6 +96,7 @@ internal class LiveConversationSpeechCapture(
     private val replyPreparation: LiveReplyPreparation? = null,
     private val speakerVerification: LiveSpeakerVerification? = null,
     private val recognizeSeparated: (suspend (FloatArray) -> ChatLiveSpeechResult)? = null,
+    private val includeFollowUpFrames: Boolean = false,
 ) {
     private val policy = LiveConversationTurnTakingPolicy()
     private var active = true
@@ -372,7 +373,7 @@ internal class LiveConversationSpeechCapture(
         }
         backchannels.finishUtterance()
         if (speech == ChatLiveSpeechResult.NoSpeech) {
-            reviewFollowUp(speech, decision = null)?.let { return it }
+            reviewFollowUp(speech, decision = null)?.let { return withFollowUpFrames(it) }
         }
         if (speech !is ChatLiveSpeechResult.Recognized) return LiveSpeechCaptureResult(speech)
         observeReply()
@@ -398,7 +399,7 @@ internal class LiveConversationSpeechCapture(
             taskContinuation?.accept?.invoke(decision.text) == true
         ) return LiveSpeechCaptureResult(speech, decision, speechEndedAt = speechEndedAt, continued = true)
         if (decision.address == LiveSpeechAddress.FOLLOW_UP || decision.intent == LiveSpeechIntent.IGNORE) {
-            reviewFollowUp(speech, decision)?.let { return it }
+            reviewFollowUp(speech, decision)?.let { return withFollowUpFrames(it) }
         }
         if (speakerVerification != null && decision.address == LiveSpeechAddress.EXPLICIT) {
             // Replace the reference even when overlap makes this utterance unsuitable for enrollment.
@@ -406,11 +407,18 @@ internal class LiveConversationSpeechCapture(
             else withSpeakerAudio(use = speakerVerification::replaceReference)
         }
         interruptIfNeeded(decision, final = true)
-        val frames = if (decision.intent == LiveSpeechIntent.REQUEST && decision.address != LiveSpeechAddress.FOLLOW_UP) {
+        val frames = if (decision.intent == LiveSpeechIntent.REQUEST &&
+            (includeFollowUpFrames || decision.address != LiveSpeechAddress.FOLLOW_UP)
+        ) {
             speechFrames ?: framesAt(speechStartedAt, clock())
         } else emptyList()
         return LiveSpeechCaptureResult(speech, decision, frames, speechEndedAt)
     }
+
+    private fun withFollowUpFrames(result: LiveSpeechCaptureResult): LiveSpeechCaptureResult =
+        if (includeFollowUpFrames && result.decision?.intent == LiveSpeechIntent.REQUEST) {
+            result.copy(frames = speechFrames ?: framesAt(speechStartedAt, clock()))
+        } else result
 
     private companion object {
         const val LOW_CONFIDENCE = 0.45f

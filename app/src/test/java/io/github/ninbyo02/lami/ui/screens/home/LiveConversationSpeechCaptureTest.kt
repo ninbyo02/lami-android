@@ -9,7 +9,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveConversationSpeechCaptureTest {
-    private class Fixture(enableFollowUp: Boolean = false, val enableRetry: Boolean = false) : AutoCloseable {
+    private class Fixture(
+        enableFollowUp: Boolean = false,
+        val enableRetry: Boolean = false,
+        screenSharing: Boolean = false,
+    ) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val final = CompletableDeferred<ChatLiveSpeechResult>()
         lateinit var callbacks: ChatLiveSpeechCallbacks
@@ -68,6 +72,7 @@ class LiveConversationSpeechCaptureTest {
             followUp = followUp,
             speakerVerification = verification.takeIf { enableFollowUp },
             recognizeSeparated = if (enableRetry) { waveform -> retryCalls++; decode(waveform) } else null,
+            includeFollowUpFrames = screenSharing,
         )
         suspend fun begin(safe: Boolean = true) {
             callbacks.audioFeedback.onEchoCancellationReady(safe)
@@ -124,6 +129,19 @@ class LiveConversationSpeechCaptureTest {
             assertEquals(LiveFollowUpRecognitionEvent(LiveFollowUpRecognitionOutcome.RECOVERED, retried = true),
                 result.followUpRecognition)
             assertEquals(LiveSpeechCapturePhase.RECOGNIZING_AGAIN, f.phases.last())
+        }
+    }
+
+    @Test fun screenSharingKeepsTheSpeechBoundaryFramesForFollowUpRequests() = runBlocking {
+        Fixture(enableFollowUp = true, screenSharing = true).use { f ->
+            f.allowFollowUp()
+            val task = async(start = CoroutineStart.UNDISPATCHED) { f.capture.recognize() }
+            f.begin()
+            f.captureVoice()
+            f.finish("もう少し短く")
+            val result = task.await()
+            assertEquals(LiveSpeechAddress.FOLLOW_UP, result.decision?.address)
+            assertEquals(f.frames, result.frames)
         }
     }
 
