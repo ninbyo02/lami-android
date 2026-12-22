@@ -332,6 +332,7 @@ class Runner:
         self.step("host-tests", sys.executable, "-m", "unittest", "-v",
                   "scripts.tests.test_cp_capture_guards", "scripts.tests.test_standard_gpu_opencl",
                   "scripts.tests.test_build_tts_integrated", "scripts.tests.test_gpu_token_stage_identity",
+                  "scripts.tests.test_verify_litertlm_variant",
                   "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
                   "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
                   "scripts.tests.test_local_ci", "scripts.tests.test_android_release")
@@ -424,6 +425,7 @@ class Runner:
             return
 
         self.host_checks()
+        self.step("litertlm-variant-dependencies", *self.gradle, ":app:verifyLiteRtLmVariantDependencies")
         if matches(paths, SIWC_PATHS):
             self.siwc()
         if self.reused_debug:
