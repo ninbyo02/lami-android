@@ -114,7 +114,7 @@ internal suspend fun searchResearchCrossref(query: String): List<ResearchCandida
         .addQueryParameter("rows", RESEARCH_HITS_PER_SEARCH.toString())
         .addQueryParameter("select", "DOI,title,URL")
         .build()
-    val json = WebSearchPageClient.readResearchIndex(url) ?: error("Crossref request failed")
+    val json = WebSearchPageClient.shared.readResearchIndex(url) ?: error("Crossref request failed")
     return parseResearchCrossref(json)
 }
 

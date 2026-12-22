@@ -1273,7 +1273,7 @@ internal fun Home(
     val remoteKeyboard = LocalSoftwareKeyboardController.current
     val webSearchBindings = LocalWebSearchHomeBindings.current
     val webSearches = remember(coroutineScope, webSearchBindings) {
-        fun conversation() = WebSearchConversation(coroutineScope, webSearchBindings?.pageReader ?: WebSearchPageClient) {
+        fun conversation() = WebSearchConversation(coroutineScope, webSearchBindings?.pageReader ?: WebSearchPageClient.shared) {
             WebSearchSkill.load(context.applicationContext)
         }
         HomeWebSearches(conversation(), LiveVisualSearch(conversation()), webSearchBindings)
