@@ -42,7 +42,7 @@ class WebSearchInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 val scope = rememberCoroutineScope()
-                state = remember { WebSearchConversation(scope, bindings?.pageReader ?: WebSearchPageClient) { WebSearchSkill.load(compose.activity) } }
+                state = remember { WebSearchConversation(scope, bindings?.pageReader ?: WebSearchPageClient.shared) { WebSearchSkill.load(compose.activity) } }
                 WebSearchPanel(state, bindings)
             }
         }

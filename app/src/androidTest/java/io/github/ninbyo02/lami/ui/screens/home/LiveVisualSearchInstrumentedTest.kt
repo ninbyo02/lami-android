@@ -66,7 +66,7 @@ class LiveVisualSearchInstrumentedTest {
             MaterialTheme {
                 scope = rememberCoroutineScope()
                 state = remember {
-                    LiveVisualSearch(WebSearchConversation(scope, WebSearchPageClient) { WebSearchSkill.load(context) })
+                    LiveVisualSearch(WebSearchConversation(scope, WebSearchPageClient.shared) { WebSearchSkill.load(context) })
                 }
                 Column {
                     Text(state.statusTitle.orEmpty())
