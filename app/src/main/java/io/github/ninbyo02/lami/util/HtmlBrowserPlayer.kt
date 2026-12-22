@@ -4,11 +4,34 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import io.github.ninbyo02.lami.game.GameApi
+import io.github.ninbyo02.lami.game.HtmlGameSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object HtmlBrowserPlayer {
     private var server: LoopbackHtmlServer? = null
+    private var gameServer: LoopbackHtmlServer? = null
+    private var game: HtmlGameSession? = null
+
+    @Synchronized fun activeGame(): GameApi? = game
+    @Synchronized fun stopGame() { gameServer?.close(); gameServer = null; game = null }
+
+    private fun registerGame(context: Context, code: String): Uri = synchronized(this) {
+        stopGame()
+        val session = HtmlGameSession()
+        val sdk = context.assets.open("game/lami-game.js").bufferedReader().use { it.readText() }
+        val isolated = LoopbackHtmlServer(game = session, gameSdk = sdk)
+        try {
+            val uri = Uri.parse(isolated.register(code))
+            gameServer = isolated
+            game = session
+            uri
+        } catch (failure: Exception) {
+            isolated.close()
+            throw failure
+        }
+    }
 
     private fun register(context: Context, code: String): Uri = synchronized(this) {
         if (server == null) {
@@ -20,8 +43,10 @@ internal object HtmlBrowserPlayer {
         Uri.parse(server!!.register(code))
     }
 
-    suspend fun prepare(context: Context, code: String): Uri {
-        val url = withContext(Dispatchers.IO) { register(context.applicationContext, code) }
+    suspend fun prepare(context: Context, code: String, gameEnabled: Boolean = false): Uri {
+        val url = withContext(Dispatchers.IO) {
+            if (gameEnabled) registerGame(context.applicationContext, code) else register(context.applicationContext, code)
+        }
         try {
             withContext(Dispatchers.Main) {
                 ContextCompat.startForegroundService(context, Intent(context, HtmlBrowserPlayerService::class.java))
@@ -33,5 +58,5 @@ internal object HtmlBrowserPlayer {
         return url
     }
 
-    @Synchronized fun close() { server?.close(); server = null }
+    @Synchronized fun close() { server?.close(); server = null; stopGame() }
 }
