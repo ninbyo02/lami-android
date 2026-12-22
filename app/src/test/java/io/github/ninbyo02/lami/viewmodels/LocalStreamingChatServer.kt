@@ -19,6 +19,7 @@ internal class LocalStreamingChatServer(
     private val chatStatus: Int = 200,
     private val listener: ServerSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")),
     private val responseHeaders: Map<String, String> = emptyMap(),
+    private val responseContentType: String = "application/json",
     private val chat: (JSONObject, BufferedWriter) -> Unit = { _, _ -> error("Unexpected chat request") },
 ) : Closeable {
     private val workers = Executors.newCachedThreadPool { task -> Thread(task, "shared-search-http").apply { isDaemon = true } }
@@ -62,7 +63,7 @@ internal class LocalStreamingChatServer(
                             val (status, json) = management(headers.substringBefore("\r\n"), headers, body.toString(Charsets.UTF_8))
                             val payload = json.toString()
                             val extraHeaders = responseHeaders.entries.joinToString("") { (name, value) -> "$name: $value\r\n" }
-                            out.write("HTTP/1.1 $status Fixture\r\nContent-Type: application/json\r\n" +
+                            out.write("HTTP/1.1 $status Fixture\r\nContent-Type: $responseContentType\r\n" +
                                 "Content-Length: ${payload.toByteArray(Charsets.UTF_8).size}\r\nConnection: close\r\n$extraHeaders\r\n")
                             out.write(payload)
                         } else out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
