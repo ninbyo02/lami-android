@@ -54,6 +54,25 @@ class LamiAnimationStatusMapperTest {
     }
 
     @Test
+    fun `active inference controls the avatar when the selected model disappears`() {
+        assertEquals(LamiStatus.CONNECTING, mapToAnimationLamiStatus(
+            lamiState = LamiState.Thinking,
+            uiState = UiState.Loading,
+            selectedModel = null,
+        ))
+        assertEquals(LamiStatus.THINKING, mapToAnimationLamiStatus(
+            lamiState = LamiState.Thinking,
+            uiState = UiState.Thinking(receivedCharacters = 120, receivedChunks = 8),
+            selectedModel = null,
+        ))
+        assertEquals(LamiStatus.THINKING, mapToAnimationLamiStatus(
+            lamiState = LamiState.Speaking(12),
+            uiState = UiState.Streaming("Partial text"),
+            selectedModel = null,
+        ))
+    }
+
+    @Test
     fun `returns error when uiState has non network error`() {
         val result = mapToAnimationLamiStatus(
             lamiState = LamiState.Idle,
