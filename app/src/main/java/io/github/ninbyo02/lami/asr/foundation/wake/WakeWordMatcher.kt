@@ -4,12 +4,12 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** Exact whole-utterance matching, not fuzzy matching or a substring trigger. */
-class WakeWordMatcher(phrase: String) {
+class WakeWordMatcher(phrase: String, acceptedLength: IntRange = 2..24) {
     private val normalizedPhrase = normalize(phrase)
 
     init {
         require(phrase.length <= 64)
-        require(normalizedPhrase.length in 2..24)
+        require(normalizedPhrase.length in acceptedLength)
         require(normalizedPhrase.all { it.isLetterOrDigit() || it == '\u30fc' })
     }
 

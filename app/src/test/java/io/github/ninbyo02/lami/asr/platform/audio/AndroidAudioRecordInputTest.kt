@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.asr.platform.audio
 
+import android.media.AudioDeviceInfo
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioInputState
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioInputStateObserver
 import org.junit.Assert.assertEquals
@@ -55,6 +56,22 @@ class AndroidAudioRecordInputTest {
             ),
             factory.request,
         )
+    }
+
+    @Test
+    fun `Bluetooth standby rejects samples if the input falls back to the phone microphone`() {
+        val factory = RecordingFactory(minBufferBytes = 1_280)
+        factory.record.deviceType = AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        val input = AndroidAudioRecordInput.create(factory, AudioInputSource.VOICE_COMMUNICATION,
+            expectedBluetoothInputType = AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        val frame = ShortArray(320)
+        try {
+            assertEquals(frame.size, input.read(frame, 0, frame.size))
+            factory.record.deviceType = AudioDeviceInfo.TYPE_BUILTIN_MIC
+            assertThrows(IllegalStateException::class.java) { input.read(frame, 0, frame.size) }
+        } finally {
+            input.release()
+        }
     }
 
     @Test
@@ -148,7 +165,9 @@ class AndroidAudioRecordInputTest {
                 return initialized
             }
         private var stateObserver = AudioInputStateObserver.NONE
+        var deviceType: Int? = null
         override fun routedDeviceId(): Int? = 3
+        override fun routedDeviceType(): Int? = deviceType
         override fun setRecordingStateObserver(observer: AudioInputStateObserver) {
             stateObserver = observer
         }

@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.assistant
 
 import android.Manifest
 import android.content.Intent
+import android.content.ComponentName
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.content.DialogInterface
 import android.os.Looper
@@ -43,6 +45,20 @@ class BluetoothSetupActivityTest {
     }
 
     @Test
+    fun microphoneCheckOpensADeclaredActivityAndPairingOpensAndroidBluetoothSettings() {
+        val controller = Robolectric.buildActivity(BluetoothAssistSetupActivity::class.java).setup()
+        val activity = controller.get()
+        val component = ComponentName(activity, BluetoothMicSetupActivity::class.java)
+        assertEquals(component.className, activity.packageManager.getActivityInfo(component, 0).name)
+        assertFalse(activity.packageManager.getActivityInfo(component, 0).exported)
+        button(activity.window.decorView, "マイク確認")!!.performClick()
+        assertEquals(component, shadowOf(activity).nextStartedActivity.component)
+        button(activity.window.decorView, "ペアリング・接続")!!.performClick()
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun confirmationRequiresExplicitStartBeforeAuthorizingVoiceInput() {
         val controller = Robolectric.buildActivity(BluetoothAssistSetupActivity::class.java,
             Intent().putExtra(BluetoothAssistSetupActivity.EXTRA_CONFIRM_VOICE_INPUT, true)).setup()
@@ -57,7 +73,7 @@ class BluetoothSetupActivityTest {
 
         val launch = checkNotNull(shadowOf(activity).nextStartedActivity)
         assertEquals(MainActivity::class.java.name, launch.component?.className)
-        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch))
+        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch)?.autoSubmit)
         assertNull(AssistantLauncher.consumeLaunch(activity, launch))
         controller.pause().stop().destroy()
     }
@@ -95,7 +111,9 @@ class BluetoothSetupActivityTest {
         assertEquals("通話用", spinner(activity.window.decorView)?.selectedItem)
         assertEquals("0", editText(activity.window.decorView)?.text.toString())
         assertEquals(PackageManager.PERMISSION_DENIED, activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
+        assertTrue(WakeWordStandby.interactiveMicrophoneUsers.value > 0)
         controller.pause().stop().destroy()
+        assertEquals(0, WakeWordStandby.interactiveMicrophoneUsers.value)
     }
 
     @Test

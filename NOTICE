@@ -17,6 +17,35 @@ LAMI bundles KaTeX 0.19.1 for local math typesetting. The upstream MIT license
 and the font license are in app/src/main/assets/chat_math/katex/.
 https://github.com/KaTeX/KaTeX/releases/tag/v0.19.1
 
+LAMI uses the Apache-2.0 Japanese phoneme keyword spotting model
+icefall-ja-phoneme-kws-cv25 and the MIT-licensed Silero VAD model for
+local wake word and speech detection. The upstream license and source
+notices are in app/src/main/assets/licenses/, and model sources and
+checksums are in app/src/main/assets/wake_word/manifest.json.
+https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25
+https://github.com/snakers4/silero-vad
+
+The optional Qualcomm SVA backend uses Shizuku API 13.1.5
+(MIT, Copyright (c) 2021 RikkaW). The Sound Trigger recognition configuration
+layout is based on android-dsp-wakeword documentation and implementation
+(MIT, Copyright (c) 2026 JPInert). Their notices use the MIT text below.
+LAMI obtains the optional proprietary Qualcomm SVA runtime from the device.
+The independently trained Japanese UDK base model lami-udk-ja.lm is licensed
+under Apache-2.0 and trained on CC0-1.0 Common Voice Japanese audio.
+Training source and corpus selection are in scripts/voice/sva_udk/.
+https://huggingface.co/datasets/FluidInference/cv-corpus-25.0-ja
+The optional legacy Qualcomm base model is obtained from installed vendor
+assets or a user-selected file or download. Vendor libraries and model weights
+are not included in the LAMI distribution.
+https://github.com/RikkaApps/Shizuku-API
+https://github.com/JPInert/android-dsp-wakeword
+
+The LAMI character wake replies were synthesized on-device with the project's
+accepted Supertonic 3 Light5 clear-high speaker, trained against the lami_cute
+Qwen3-TTS reference. The speaker identity, synthesis settings, archived phrase
+verification and audio checksums are recorded in
+app/src/main/assets/wake_word/lami_replies/manifest.json.
+
 LAMI includes third-party pronunciation data. The JMnedict-derived
 app/src/main/resources/lami/tts/names/ja-jmnedict.bin.gz is distributed under
 CC BY-SA 4.0. LAMI extracted and indexed spellings, readings and name types

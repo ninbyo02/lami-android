@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
 import io.github.ninbyo02.lami.MainActivity
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordDetection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,7 +32,7 @@ class AssistantEntryActivityTest {
         assertTrue(launch.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
         assertNull(launch.extras)
         val duplicate = Intent(launch)
-        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch))
+        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch)?.autoSubmit)
         assertNull(AssistantLauncher.consumeLaunch(activity, duplicate))
         assertTrue(activity.isFinishing)
     }
@@ -47,7 +48,7 @@ class AssistantEntryActivityTest {
 
         controller.newIntent(Intent(Intent.ACTION_ASSIST))
         val launch = checkNotNull(shadowOf(activity).nextStartedActivity)
-        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch))
+        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch)?.autoSubmit)
     }
 
     @Test
@@ -83,7 +84,7 @@ class AssistantEntryActivityTest {
         val newest = checkNotNull(shadowOf(context).nextStartedActivity)
 
         assertNull(AssistantLauncher.consumeLaunch(context, old))
-        assertEquals(false, AssistantLauncher.consumeLaunch(context, newest))
+        assertEquals(false, AssistantLauncher.consumeLaunch(context, newest)?.autoSubmit)
     }
 
     @Test
@@ -95,7 +96,39 @@ class AssistantEntryActivityTest {
             .addCategory(Intent.CATEGORY_LAUNCHER)
         assertNull(AssistantLauncher.consumeLaunch(context, launcherIntent))
         assertNull(AssistantLauncher.consumeLaunch(context, Intent(launcherIntent).apply { identifier = "unissued" }))
-        assertEquals(true, AssistantLauncher.consumeLaunch(context, launch))
+        assertEquals(true, AssistantLauncher.consumeLaunch(context, launch)?.autoSubmit)
+    }
+
+    @Test
+    fun wakeSessionRequiresASingleUseDetectionTicket() {
+        val context = RuntimeEnvironment.getApplication()
+        AssistantLauncher.launchWakeWord(context, "external")
+        assertNull(shadowOf(context).nextStartedActivity)
+
+        val detection = WakeWordDetection("天気を教えて")
+        val ticket = WakeWordStandby.issue(detection)
+        AssistantLauncher.launchWakeWord(context, ticket)
+        val launch = checkNotNull(shadowOf(context).nextStartedActivity)
+        val duplicate = Intent(launch)
+        val authorization = checkNotNull(AssistantLauncher.consumeLaunch(context, launch))
+        assertTrue(authorization.autoSubmit)
+        assertEquals(detection, authorization.wakeDetection)
+        assertNull(AssistantLauncher.consumeLaunch(context, duplicate))
+        AssistantLauncher.launchWakeWord(context, ticket)
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun lockedDeviceCannotStartWakeCapture() {
+        val context = RuntimeEnvironment.getApplication()
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        val ticket = WakeWordStandby.issue(WakeWordDetection())
+        keyguard.setIsDeviceLocked(true)
+        AssistantLauncher.launchWakeWord(context, ticket)
+        assertNull(shadowOf(context).nextStartedActivity)
+        keyguard.setIsDeviceLocked(false)
+        AssistantLauncher.launchWakeWord(context, ticket)
+        assertNull(shadowOf(context).nextStartedActivity)
     }
 
     @Test

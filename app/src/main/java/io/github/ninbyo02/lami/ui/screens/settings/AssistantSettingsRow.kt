@@ -1,24 +1,42 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import android.Manifest
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.ninbyo02.lami.assistant.AssistantSystemSettings
 import io.github.ninbyo02.lami.assistant.BluetoothAssistSetupActivity
 import io.github.ninbyo02.lami.assistant.JabraUsbSetupActivity
+import io.github.ninbyo02.lami.assistant.PioneerBluetoothConnection
+import io.github.ninbyo02.lami.assistant.PioneerPairingState
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun AssistantSettingsRow() {
@@ -48,13 +66,61 @@ internal fun AssistantSettingsRow() {
 @Composable
 internal fun BluetoothHeadsetSettingsRow() {
     val context = LocalContext.current
-    SettingsNavRowItem(
-        headline = "ヘッドセットから呼び出す（Bluetooth）",
-        supporting = "Pioneer SE-MS7BT・開始操作で有効（5〜60分）",
-        leadingIcon = Icons.Filled.Bluetooth,
-        testTag = "bluetooth-assistant-settings",
-        onClick = { context.startActivity(Intent(context, BluetoothAssistSetupActivity::class.java)) },
-    )
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var status by remember(context) { mutableStateOf(PioneerBluetoothConnection.read(context)) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        status = PioneerBluetoothConnection.read(context)
+        if (!granted) Toast.makeText(context, "近くのデバイスの許可はAndroidのアプリ設定から変更できます", Toast.LENGTH_LONG).show()
+    }
+    // Refresh from Android while Settings is visible, including when returning
+    // from the system pairing screen or when either audio profile reconnects.
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                status = PioneerBluetoothConnection.read(context)
+                delay(1_000)
+            }
+        }
+    }
+    Column {
+        SettingsNavRowItem(
+            headline = "ヘッドセットから呼び出す（Bluetooth）",
+            supporting = "Pioneer SE-MS7BT",
+            leadingIcon = Icons.Filled.Bluetooth,
+            testTag = "bluetooth-assistant-settings",
+            onClick = { context.startActivity(Intent(context, BluetoothAssistSetupActivity::class.java)) },
+        )
+        Column(modifier = Modifier.padding(start = 50.dp, end = 12.dp, bottom = 4.dp)) {
+            Text(
+                text = status.pairing.label,
+                color = if (status.pairing == PioneerPairingState.PAIRED) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("bluetooth-pairing-status"),
+            )
+            Text(status.connectionLabel, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("bluetooth-profile-status"))
+            if (status.pairing == PioneerPairingState.PERMISSION_REQUIRED) {
+                TextButton(onClick = { permission.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
+                    Text("状態確認を許可")
+                }
+            } else {
+                status.guidance?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            Row {
+                TextButton(onClick = { PioneerBluetoothConnection.openSettings(context) },
+                    modifier = Modifier.testTag("bluetooth-pair-or-connect")) {
+                    Text(status.settingsAction)
+                }
+                TextButton(onClick = { PioneerBluetoothConnection.openMicrophoneCheck(context) },
+                    modifier = Modifier.testTag("bluetooth-microphone-check")) {
+                    Text("マイク確認")
+                }
+            }
+        }
+    }
 }
 
 @Composable

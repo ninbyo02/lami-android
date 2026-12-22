@@ -20,7 +20,10 @@ class AssistantInvocationSourceContractTest {
         val body = capture().substringAfter("onListening = {").substringBefore("onSpeechStart =")
         assertTrue(body.contains("話しかけてください"))
         assertFalse(main().contains("FLAG_IGNORE_GLOBAL_SETTING"))
-        assertFalse(File("src/main/AndroidManifest.xml").readText().contains("android.permission.VIBRATE"))
+        val wake = File("src/main/java/io/github/ninbyo02/lami/assistant/LamiVoiceInteractionService.kt").readText()
+        assertTrue(wake.contains("Settings.System.HAPTIC_FEEDBACK_ENABLED"))
+        assertFalse(wake.contains("FLAG_BYPASS_INTERRUPTION_POLICY"))
+        assertFalse(wake.contains("FLAG_IGNORE_GLOBAL_SETTING"))
     }
     @Test fun microphoneWaitsForPlaybackCleanupAndOtherCaptureMustBeIdle() {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
@@ -29,7 +32,7 @@ class AssistantInvocationSourceContractTest {
         assertTrue(preparation.contains("keepIdleVoice = true"))
         assertTrue(preparation.contains("ttsController.stopForVoiceInput()"))
         val body = capture().substringAfter("val owned = IntegratedAssistantRequests.claim")
-        assertTrue(body.indexOf("latestPrepareCapture()") < body.indexOf("captureOnce(context"))
+        assertTrue(body.indexOf("latestPrepareCapture()") in 0 until body.indexOf("captureOnce(context"))
         assertTrue(capture().indexOf("if (busy)") < capture().indexOf("val owned = IntegratedAssistantRequests.claim"))
         val busy = source.substringAfter("val assistantExternalBusy =").substringBefore("val assistantComposer =")
         for (state in listOf("attachSheetOpen", "driveLiteVerificationOpen", "expandDialogOpen", "hasComposerMedia")) {
@@ -38,8 +41,8 @@ class AssistantInvocationSourceContractTest {
     }
     @Test fun micStartChecksAuthorizationAfterWaitingForRecognizer() {
         val capture = capture()
-        assertTrue(capture.substringAfter("canStartRecording = {").substringBefore("},")
-            .contains("IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context)"))
+        assertTrue(capture.contains("val authorized = { IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context) }"))
+        assertEquals(2, Regex("canStartRecording = authorized").findAll(capture).count())
         val recognizer = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatLiveSpeechRecognizer.kt").readText()
         assertTrue(recognizer.substringAfter("inputReady.await()").contains("input.stream("))
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatLiveSpeechAudioSource.kt").readText()

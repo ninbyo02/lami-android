@@ -2,7 +2,9 @@ package io.github.ninbyo02.lami.assistant
 
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
 enum class HeadsetVolumeFeedbackPhase { NORMAL, RELEASE_CUE, SETTLED, FAILED }
@@ -24,7 +26,11 @@ data class HeadsetVolumeAnnouncement(
 object HeadsetVolumeAnnouncements {
     @Volatile var chatForeground: Boolean = false
     @Volatile var conversationActive: Boolean = false
-    @Volatile var assistantWorkActive: Boolean = false
+    private val mutableAssistantWorkActive = MutableStateFlow(false)
+    internal val assistantWorkActiveFlow = mutableAssistantWorkActive.asStateFlow()
+    var assistantWorkActive: Boolean
+        get() = mutableAssistantWorkActive.value
+        set(value) { mutableAssistantWorkActive.value = value }
     @Volatile var lastVolumeSpeechEndMs: Long = -1L
     private val flow = MutableSharedFlow<HeadsetVolumeAnnouncement>(
         extraBufferCapacity = 1,

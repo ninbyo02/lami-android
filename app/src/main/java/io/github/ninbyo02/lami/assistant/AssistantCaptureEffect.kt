@@ -21,11 +21,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
+import io.github.ninbyo02.lami.asr.recognizeWakeCommand
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -48,6 +51,7 @@ internal fun AssistantCaptureEffect(
     busy: Boolean,
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
     prepareCapture: suspend () -> Unit = {},
+    prepareWakeReply: suspend () -> FloatArray? = { null },
     onTranscript: (text: String, autoSubmit: Boolean, requestId: Long) -> Unit,
     onFailure: (message: String) -> Unit,
 ) {
@@ -64,6 +68,7 @@ internal fun AssistantCaptureEffect(
     val latestOnTranscript by rememberUpdatedState(onTranscript)
     val latestOnFailure by rememberUpdatedState(onFailure)
     val latestPrepareCapture by rememberUpdatedState(prepareCapture)
+    val latestPrepareWakeReply by rememberUpdatedState(prepareWakeReply)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
 
@@ -133,7 +138,8 @@ internal fun AssistantCaptureEffect(
             latestPrepareCapture()
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-            val result = captureOnce(context, microphone, owned.id)
+            val result = owned.recognizedCommand?.let { ChatLiveSpeechResult.Recognized(it) }
+                ?: captureOnce(context, microphone, owned.id, owned.fromWakeWord, latestPrepareWakeReply)
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                 !isAssistantInputUnlocked(context)) return@LaunchedEffect
             // Finishing is conditional: an old result must not clear a new request.
@@ -171,45 +177,56 @@ private suspend fun captureOnce(
     context: Context,
     microphone: LiveConversationMicPreference,
     requestId: Long,
+    fromWakeWord: Boolean = false,
+    prepareWakeReply: suspend () -> FloatArray? = { null },
 ): ChatLiveSpeechResult? = withTimeoutOrNull(25_000L) {
     integratedAssistantCaptureMutex.withLock {
-        if (!isAssistantInputUnlocked(context)) {
-            IntegratedAssistantRequests.cancel(requestId)
-            return@withTimeoutOrNull null
-        }
-        val route = ChatLiveConversationAudioRoute.open(context, microphone)
-        try {
-            IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
-            val routeStatus = route.status.first { it.canListen || it.error != null }
-            if (!routeStatus.canListen) {
-                return@withTimeoutOrNull ChatLiveSpeechResult.Failed(
-                    routeStatus.error ?: "マイクの音声経路を選択できませんでした。",
-                )
-            }
-            if (!isAssistantInputUnlocked(context)) {
+        WakeWordStandby.acquireInteractiveCommunicationRoute().use {
+            val authorized = { IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context) }
+            if (!authorized()) {
                 IntegratedAssistantRequests.cancel(requestId)
                 return@withTimeoutOrNull null
             }
-            ChatLiveSpeechRecognizer.recognize(
-                context = context,
-                canStartRecording = {
-                    IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context)
-                },
-                onListening = {
-                    IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください")
-                },
-                onSpeechStart = {
-                    IntegratedAssistantRequests.updateStatus(requestId, "聞き取っています…")
-                },
-                onSpeechEnd = {
-                    IntegratedAssistantRequests.updateStatus(requestId, "音声を認識しています…")
-                },
-                onPartialTranscript = { text ->
-                    IntegratedAssistantRequests.updateStatus(requestId, "聞き取り中：$text")
-                },
-            )
-        } finally {
-            route.close()
+            val route = ChatLiveConversationAudioRoute.open(context, microphone)
+            try {
+                IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
+                val routeStatus = route.status.first { it.canListen || it.error != null }
+                if (!routeStatus.canListen) {
+                    return@withTimeoutOrNull ChatLiveSpeechResult.Failed(
+                        routeStatus.error ?: "マイクの音声経路を選択できませんでした。",
+                    )
+                }
+                if (!authorized()) {
+                    IntegratedAssistantRequests.cancel(requestId)
+                    return@withTimeoutOrNull null
+                }
+                val onListening = { IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください") }
+                val onSpeechStart = { IntegratedAssistantRequests.updateStatus(requestId, "聞き取っています…") }
+                val onSpeechEnd = { IntegratedAssistantRequests.updateStatus(requestId, "音声を認識しています…") }
+                if (fromWakeWord) {
+                    withContext(Dispatchers.IO) {
+                        recognizeWakeCommand(
+                            context, routeStatus.headset, onListening, onSpeechStart, onSpeechEnd,
+                            prepareReply = prepareWakeReply,
+                            expectedBluetoothInputType = routeStatus.bluetoothInputType,
+                            canStartRecording = authorized,
+                        )
+                    }
+                } else {
+                    ChatLiveSpeechRecognizer.recognize(
+                        context = context,
+                        canStartRecording = authorized,
+                        onListening = onListening,
+                        onSpeechStart = onSpeechStart,
+                        onSpeechEnd = onSpeechEnd,
+                        onPartialTranscript = { text ->
+                            IntegratedAssistantRequests.updateStatus(requestId, "聞き取り中：$text")
+                        },
+                    )
+                }
+            } finally {
+                route.close()
+            }
         }
     }
 }

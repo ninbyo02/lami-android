@@ -1833,6 +1833,54 @@ val prepareSpeechPhonemeAssets by tasks.registering(Exec::class) {
 }
 android.sourceSets.getByName("main").assets.srcDir(speechPhonemeAssets)
 tasks.named("preBuild").configure { dependsOn(prepareSpeechPhonemeAssets) }
+val wakeWordAssets = layout.buildDirectory.dir("generated/wakeWordAssets")
+val prepareWakeWordAssets by tasks.registering(Exec::class) {
+    val manifest = layout.projectDirectory.file("src/main/assets/wake_word/manifest.json")
+    inputs.files(manifest, speechQualityAssetScript)
+    outputs.dir(wakeWordAssets)
+    doFirst {
+        val args = mutableListOf("python3", speechQualityAssetScript.asFile.absolutePath,
+            "--manifest", manifest.asFile.absolutePath,
+            "--cache", rootProject.layout.projectDirectory.dir("artifacts/wake-word-ja").asFile.absolutePath,
+            "--output", wakeWordAssets.get().dir("wake_word").asFile.absolutePath)
+        if (speechQualityOfflineBuild) args += "--offline"
+        commandLine(args)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(wakeWordAssets)
+tasks.named("preBuild").configure { dependsOn(prepareWakeWordAssets) }
+
+// Only the small, open-source enrollment helper belongs in the isolated shell process's
+// classpath. Qualcomm's runtime, models and libraries are obtained from the device at runtime.
+val svaAndroidJar = androidComponents.sdkComponents.sdkDirectory.map { it.file("platforms/android-36/android.jar") }
+val compileSvaTrainer by tasks.registering(JavaCompile::class) {
+    source(fileTree("src/svaTrainer/java") { include("**/*.java") })
+    classpath = files(svaAndroidJar)
+    options.release.set(11)
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/svaTrainer/classes"))
+}
+val jarSvaTrainerClasses by tasks.registering(Jar::class) {
+    from(compileSvaTrainer.flatMap { it.destinationDirectory })
+    archiveFileName.set("trainer-classes.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/svaTrainer"))
+}
+val svaTrainerAssets = layout.buildDirectory.dir("generated/svaTrainerAssets")
+val prepareSvaTrainer by tasks.registering(Exec::class) {
+    inputs.file(jarSvaTrainerClasses.flatMap { it.archiveFile })
+    inputs.file(svaAndroidJar)
+    outputs.dir(svaTrainerAssets)
+    doFirst {
+        val sdk = androidComponents.sdkComponents.sdkDirectory.get().asFile
+        val d8 = sdk.resolve("build-tools/36.0.0").resolve(if (System.getProperty("os.name").startsWith("Windows")) "d8.bat" else "d8")
+        val output = svaTrainerAssets.get().file("sva/trainer.jar").asFile
+        output.parentFile.mkdirs()
+        commandLine(d8, "--min-api", "34", "--lib", svaAndroidJar.get().asFile, "--output", output,
+            jarSvaTrainerClasses.get().archiveFile.get().asFile)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(svaTrainerAssets)
+tasks.named("preBuild").configure { dependsOn(prepareSvaTrainer) }
+
 val smartTurnAssets = layout.buildDirectory.dir("generated/smartTurnAssets")
 val prepareSmartTurnAssets by tasks.registering(Exec::class) {
     val manifest = layout.projectDirectory.file("src/main/assets/smart_turn/manifest.json")
@@ -2135,6 +2183,8 @@ dependencies {
     genieXAndroidAar("com.qualcomm.qti:geniex-android:0.10.0@aar")
     implementation(files(packageGenieXAndroid.flatMap { it.archiveFile }).builtBy(packageGenieXAndroid))
     implementation(files(voiceAuditionSherpaAar).builtBy(prepareVoiceAuditionRuntime))
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     implementation(project(":geniex-bridge"))
     implementation(libs.androidx.lifecycle.runtime.compose)

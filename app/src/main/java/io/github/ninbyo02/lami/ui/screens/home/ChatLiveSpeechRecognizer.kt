@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -68,12 +69,13 @@ internal object ChatLiveSpeechRecognizer {
         localRecognition: ChatLiveSpeechRecognition? = null,
         canStartRecording: () -> Boolean = { true },
         mayCompare: () -> Boolean,
-    ): ChatLiveSpeechResult = sessionMutex.withLock { withContext(Dispatchers.Main.immediate) {
+    ): ChatLiveSpeechResult = sessionMutex.withLock { WakeWordStandby.withInteractiveMicrophone { withContext(Dispatchers.Main.immediate) {
         val priority = io.github.ninbyo02.lami.tts.SpeechQualityRuntime.prioritize()
         try {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 return@withContext ChatLiveSpeechResult.Failed(MICROPHONE_PERMISSION_MESSAGE)
             }
+            if (!canStartRecording()) return@withContext ChatLiveSpeechResult.NoSpeech
             if (localRecognition != null) {
                 return@withContext localRecognition.recognize(ChatLiveSpeechCallbacks(
                     onListening, onSpeechStart, onSpeechEnd, onPartialTranscript,
@@ -361,7 +363,7 @@ internal object ChatLiveSpeechRecognizer {
                 }
             }
         } finally { priority?.close() }
-    } }
+    } } }
 
     private fun recognitionIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

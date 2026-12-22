@@ -125,7 +125,7 @@ private class AndroidVoiceAuditionSession @MainThread constructor(private val co
     }
 }
 
-private class AndroidPcmSynthesis(private val id: String) : UtteranceProgressListener() {
+internal class AndroidPcmSynthesis(private val id: String) : UtteranceProgressListener() {
     val result = CompletableDeferred<AndroidSynthesizedPcm>()
     private val bytes = ByteArrayOutputStream()
     private var format: AndroidPcmFormat? = null
@@ -186,12 +186,12 @@ private class AndroidPcmSynthesis(private val id: String) : UtteranceProgressLis
     }
 }
 
-private data class AndroidPcmFormat(val rate: Int, val encoding: Int, val channels: Int, val sampleBytes: Int) {
+internal data class AndroidPcmFormat(val rate: Int, val encoding: Int, val channels: Int, val sampleBytes: Int) {
     val frameBytes = channels * sampleBytes
     val maxBytes = rate * frameBytes * 30
 }
 
-private data class AndroidSynthesizedPcm(val format: AndroidPcmFormat, val bytes: ByteArray) {
+internal data class AndroidSynthesizedPcm(val format: AndroidPcmFormat, val bytes: ByteArray) {
     fun toAuditionSamples(): FloatArray {
         val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val mono = FloatArray(bytes.size / format.frameBytes) {

@@ -3,8 +3,14 @@ package io.github.ninbyo02.lami.assistant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordDetection
 
-data class IntegratedAssistantRequest(val id: Long, val autoSubmit: Boolean)
+data class IntegratedAssistantRequest(
+    val id: Long,
+    val autoSubmit: Boolean,
+    val fromWakeWord: Boolean = false,
+    val recognizedCommand: String? = null,
+)
 
 data class IntegratedAssistantRequestState(
     val latestId: Long = 0L,
@@ -30,6 +36,8 @@ object IntegratedAssistantRequests {
     val state: StateFlow<IntegratedAssistantRequestState> = queue.state
 
     fun request(autoSubmit: Boolean = false): IntegratedAssistantRequest = queue.request(autoSubmit)
+    internal fun requestFromWakeWord(detection: WakeWordDetection): IntegratedAssistantRequest =
+        queue.request(autoSubmit = true, fromWakeWord = true, recognizedCommand = detection.command)
     fun isLatest(id: Long): Boolean = queue.isLatest(id)
     fun cancel(id: Long): Boolean = queue.cancel(id)
     fun cancelLatest(): Boolean = queue.cancelLatest()
@@ -47,8 +55,8 @@ internal class IntegratedAssistantRequestQueue {
     val state: StateFlow<IntegratedAssistantRequestState> = mutableState.asStateFlow()
 
     @Synchronized
-    fun request(autoSubmit: Boolean): IntegratedAssistantRequest {
-        val request = IntegratedAssistantRequest(mutableState.value.latestId + 1L, autoSubmit)
+    fun request(autoSubmit: Boolean, fromWakeWord: Boolean = false, recognizedCommand: String? = null): IntegratedAssistantRequest {
+        val request = IntegratedAssistantRequest(mutableState.value.latestId + 1L, autoSubmit, fromWakeWord, recognizedCommand)
         mutableState.value = IntegratedAssistantRequestState(
             latestId = request.id,
             pending = request,

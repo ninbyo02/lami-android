@@ -1,21 +1,29 @@
 package io.github.ninbyo02.lami.tts
 
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 
 /** Keeps a queued stream on one engine and applies a new preference at the next playback boundary. */
@@ -33,6 +41,12 @@ internal class LamiSelectedVoiceEngine(
         data class AppendReply(val messageId: Int, val text: String) : Command
         data object FinishReply : Command
         data object PrepareForReply : Command
+        data class PrepareBackchannel(
+            val text: String,
+            val maxDurationMs: Int,
+            val expectedModelId: String?,
+            val finished: CompletableDeferred<FloatArray?>,
+        ) : Command
         data object ReleasePreparedModel : Command
         data object ReleaseIdlePreparedModel : Command
         data class Stop(val keepIdleVoice: Boolean) : Command
@@ -59,6 +73,7 @@ internal class LamiSelectedVoiceEngine(
     private var activeModelId: String? = null
     private var queueStopped = false
     private var reply: Reply? = null
+    private var wakePlayback: Closeable? = null
 
     init {
         scope.launch {
@@ -89,9 +104,14 @@ internal class LamiSelectedVoiceEngine(
                 if (closed.get()) break
                 if (awaitingInitialSelection) {
                     // Preserve request order while settings load. A stop discards requests
-                    // made before it, and can complete without creating a voice engine.
+                    // made before it, including backchannel callers awaiting a result.
                     when (command) {
-                        is Command.Stop, is Command.StopForVoiceInput -> pending.clear()
+                        is Command.Stop, is Command.StopForVoiceInput -> {
+                            pending.forEach { request ->
+                                if (request is Command.PrepareBackchannel) request.finished.complete(null)
+                            }
+                            pending.clear()
+                        }
                         Command.InitialSelectionReady, Command.Shutdown -> Unit
                         else -> {
                             pending.addLast(command)
@@ -116,6 +136,7 @@ internal class LamiSelectedVoiceEngine(
                     is Command.AppendReply -> appendReply(command)
                     Command.FinishReply -> finishReply()
                     Command.PrepareForReply -> prepareSelectedModel()
+                    is Command.PrepareBackchannel -> prepareBackchannel(command)
                     Command.ReleasePreparedModel -> {
                         finishReply()
                         (delegate as? LamiPreparedVoiceEngine)?.releaseWhenIdle()
@@ -193,6 +214,19 @@ internal class LamiSelectedVoiceEngine(
     fun appendReplySpeech(messageId: Int, text: String) = enqueue(Command.AppendReply(messageId, text))
     fun finishReplySpeech() = enqueue(Command.FinishReply)
     fun prepareForReply() = enqueue(Command.PrepareForReply)
+    suspend fun prepareBackchannel(text: String, maxDurationMs: Int = 1_200, expectedModelId: String? = null): FloatArray? {
+        if (closed.get()) return null
+        val finished = CompletableDeferred<FloatArray?>()
+        if (commands.trySend(Command.PrepareBackchannel(text, maxDurationMs, expectedModelId, finished)).isFailure) return null
+        return try {
+            kotlinx.coroutines.selects.select {
+                finished.onAwait { it }
+                worker.onJoin { if (finished.isCompleted) finished.await() else null }
+            }
+        } finally {
+            finished.cancel()
+        }
+    }
     fun releasePreparedModel() = enqueue(Command.ReleasePreparedModel)
     fun releaseIdlePreparedModel() = enqueue(Command.ReleaseIdlePreparedModel)
 
@@ -309,6 +343,45 @@ internal class LamiSelectedVoiceEngine(
         (active as? LamiPreparedVoiceEngine)?.prewarm()
     }
 
+    private suspend fun prepareBackchannel(command: Command.PrepareBackchannel): Unit = supervisorScope {
+        if (!command.finished.isActive || reply != null || delegate?.isSpeaking?.value == true) {
+            command.finished.complete(null)
+            return@supervisorScope
+        }
+        val preparation = async(start = CoroutineStart.LAZY) {
+            val selected = checkNotNull(preferred.value)
+            if (command.expectedModelId != null && selected != command.expectedModelId) return@async null
+            if (selected == ANDROID_VOICE_MODEL_ID && command.expectedModelId == null) return@async null
+            val active = selectEngine(replace = true) ?: return@async null
+            if (activeModelId != selected) return@async null
+            val samples = when (active) {
+                is LamiPreparedVoiceEngine -> active.prepareBackchannel(command.text, command.maxDurationMs)
+                is AndroidTtsController -> active.prepareWakeReply(command.text, command.maxDurationMs)
+                else -> null
+            }
+            if (command.expectedModelId != null && preferred.value != selected) {
+                samples?.fill(0f)
+                null
+            } else samples
+        }
+        val cancellation = command.finished.invokeOnCompletion { failure ->
+            if (failure != null) preparation.cancel()
+        }
+        try {
+            val samples = preparation.await()
+            if (!command.finished.complete(samples)) samples?.fill(0f)
+        } catch (cancelled: CancellationException) {
+            command.finished.cancel(cancelled)
+            currentCoroutineContext().ensureActive()
+        } catch (failure: Exception) {
+            command.finished.completeExceptionally(failure)
+        } catch (failure: LinkageError) {
+            command.finished.completeExceptionally(failure)
+        } finally {
+            cancellation.dispose()
+        }
+    }
+
     private fun attach(modelId: String): LamiVoiceEngine = create(modelId).also { engine ->
         activeModelId = modelId
         delegate = engine
@@ -325,8 +398,15 @@ internal class LamiSelectedVoiceEngine(
         previous?.shutdownAndAwait()
     }
 
+    @Synchronized
     private fun publishBusy(value: Boolean) {
         if (speaking.value == value) return
+        if (value) {
+            wakePlayback = WakeWordStandby.pauseForPlayback()
+        } else {
+            wakePlayback?.close()
+            wakePlayback = null
+        }
         speaking.value = value
         playbackListener(value)
     }
