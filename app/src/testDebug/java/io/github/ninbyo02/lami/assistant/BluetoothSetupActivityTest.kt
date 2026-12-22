@@ -1,7 +1,10 @@
 package io.github.ninbyo02.lami.assistant
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.DialogInterface
+import android.os.Looper
 import android.widget.TextView
 import android.widget.EditText
 import android.widget.Button
@@ -10,14 +13,17 @@ import android.widget.Spinner
 import android.media.MediaRecorder
 import android.view.View
 import android.view.ViewGroup
+import io.github.ninbyo02.lami.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
@@ -30,8 +36,46 @@ class BluetoothSetupActivityTest {
         assertFalse(activity.isFinishing)
         val labels = labels(activity.window.decorView)
         assertTrue(labels.contains("Bluetooth待機"))
+        assertTrue(labels.contains("音声入力を開始"))
         assertTrue(labels.contains("マイク確認"))
         assertFalse(BluetoothAssistStandbyService.standbyRunning)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun confirmationRequiresExplicitStartBeforeAuthorizingVoiceInput() {
+        val controller = Robolectric.buildActivity(BluetoothAssistSetupActivity::class.java,
+            Intent().putExtra(BluetoothAssistSetupActivity.EXTRA_CONFIRM_VOICE_INPUT, true)).setup()
+        val activity = controller.get()
+        val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+        assertTrue(dialog.isShowing)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertNull(shadowOf(activity).lastRequestedPermission)
+
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val launch = checkNotNull(shadowOf(activity).nextStartedActivity)
+        assertEquals(MainActivity::class.java.name, launch.component?.className)
+        assertEquals(true, AssistantLauncher.consumeLaunch(activity, launch))
+        assertNull(AssistantLauncher.consumeLaunch(activity, launch))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun confirmationOnExistingScreenCanBeCancelledWithoutStartingVoiceInput() {
+        val controller = Robolectric.buildActivity(BluetoothAssistSetupActivity::class.java).setup()
+        val activity = controller.get()
+        controller.newIntent(Intent().putExtra(BluetoothAssistSetupActivity.EXTRA_CONFIRM_VOICE_INPUT, true))
+        val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+        assertTrue(dialog.isShowing)
+        assertNull(shadowOf(activity).nextStartedActivity)
+
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertNull(shadowOf(activity).lastRequestedPermission)
         controller.pause().stop().destroy()
     }
 
