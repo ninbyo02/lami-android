@@ -35,6 +35,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.asr.foundation.wake.DEFAULT_WAKE_WORD
 import io.github.ninbyo02.lami.assistant.AssistantSystemSettings
+import io.github.ninbyo02.lami.assistant.BluetoothAssistStandbyService
 import io.github.ninbyo02.lami.assistant.LamiVoiceInteractionService
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,7 @@ internal fun WakeWordSettingsSection() {
     val configuration by preferences.wakeWordConfigurationFlow.collectAsState(initial = null)
     val status by WakeWordStandby.status.collectAsState()
     val backend by WakeWordStandby.backend.collectAsState()
+    val bluetoothButtonStandby by BluetoothAssistStandbyService.standbyRunningFlow.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var selected by remember { mutableStateOf(LamiVoiceInteractionService.isSelected(context)) }
     var phrase by remember { mutableStateOf(DEFAULT_WAKE_WORD) }
@@ -130,6 +132,10 @@ internal fun WakeWordSettingsSection() {
             },
             style = MaterialTheme.typography.bodySmall,
         )
+        if (configuration?.enabled == true && bluetoothButtonStandby) {
+            Text("Bluetoothボタン待機中のウェイクワードには本体マイクを使用します。",
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (!selected) {
             TextButton(onClick = { AssistantSystemSettings.open(context) }) { Text("標準アシスタントを設定") }
         }

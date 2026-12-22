@@ -79,6 +79,7 @@ class BluetoothAssistStandbyServiceTest {
         service.onStartCommand(Intent(BluetoothAssistStandbyService.ACTION_START), 0, 1)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals("待機中", BluetoothAssistStandbyService.statusText)
+        assertTrue(BluetoothAssistStandbyService.standbyRunningFlow.value)
         val session = ReflectionHelpers.getField<MediaSession>(service, "session")
         callback = Shadow.extract<StandbySessionShadow>(session).installedCallback
     }
@@ -86,6 +87,7 @@ class BluetoothAssistStandbyServiceTest {
     @After
     fun stopStandby() {
         controller.destroy()
+        assertEquals(false, BluetoothAssistStandbyService.standbyRunningFlow.value)
     }
 
     @Test
