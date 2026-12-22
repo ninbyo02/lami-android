@@ -14,6 +14,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioRecordFrameSourceTest {
+    @Test fun `finite DSP microphone drains frames and returns EOF without restarting`() = runBlocking {
+        var startCount = 0
+        var released = false
+        val input = object : FiniteAudioCaptureInput {
+            override val isInitialized = true
+            override var endOfInput = false
+                private set
+            override fun start() { startCount++ }
+            override fun routedDeviceId(): Int? = null
+            override fun read(target: ShortArray, offset: Int, length: Int): Int {
+                if (endOfInput) return 0
+                val count = minOf(length, 320)
+                target.fill(100, offset, offset + count)
+                endOfInput = true
+                return count
+            }
+            override fun stop() = Unit
+            override fun release() { released = true }
+        }
+        AudioRecordFrameSource(input, MicrophonePermissionGate { true }).use { source ->
+            val frame = FloatArray(320)
+            assertTrue(source.readFloatInto(frame))
+            assertEquals(100 / 32768f, frame.first(), 0f)
+            assertFalse(source.readFloatInto(frame))
+            assertFalse(source.readFloatInto(frame))
+        }
+        assertEquals(1, startCount)
+        assertTrue(released)
+    }
+
     @Test fun `explicit finish drains captured frames without reopening microphone`() {
         val queued = CountDownLatch(1)
         val stopped = CountDownLatch(1)

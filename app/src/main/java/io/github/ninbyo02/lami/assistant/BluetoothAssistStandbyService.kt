@@ -22,6 +22,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import java.io.Closeable
 import java.io.FileDescriptor
 import java.io.PrintWriter
 import kotlin.math.PI
@@ -35,10 +36,13 @@ class BluetoothAssistStandbyService : Service() {
     private var session: MediaSession? = null
     private var tone: AudioTrack? = null
     private var focus: AudioFocusRequest? = null
+    private var confirmationPlayback: Closeable? = null
     private var armed = false
     private var window: BluetoothStandbyWindow? = null
-    private var targetId = -1
+    private var target: AudioDeviceInfo? = null
+    private var disconnectedAt: Long? = null
     private val policy = BluetoothAssistKeyPolicy()
+    private val audioPolicy = BluetoothStandbyAudioPolicy(SystemClock::elapsedRealtime)
     private val diagnostics = ArrayDeque<String>()
     private var playbackRegistered = false
     private val playbackMonitor = object : AudioManager.AudioPlaybackCallback() {
@@ -49,11 +53,11 @@ class BluetoothAssistStandbyService : Service() {
     private val monitor = object : Runnable {
         override fun run() {
             if (session == null) return
+            val now = SystemClock.elapsedRealtime()
             val reason = when {
-                window?.remaining(SystemClock.elapsedRealtime()) == 0L -> "待機時間が終了しました"
-                targetDevice()?.id != targetId -> "Pioneerの接続が切れました"
+                window?.remaining(now) == 0L -> "待機時間が終了しました"
                 !isDefaultAssistant() -> "既定アシスタントが変更されました"
-                else -> audioInterruption()
+                else -> audioInterruption() ?: checkConnection(now)
             }
             if (reason != null) end(reason)
             else {
@@ -89,7 +93,8 @@ class BluetoothAssistStandbyService : Service() {
             })
             return START_NOT_STICKY
         }
-        targetId = target.id
+        this.target = target
+        disconnectedAt = null
         window = BluetoothStandbyWindow(SystemClock.elapsedRealtime(),
             intent.getIntExtra(EXTRA_MINUTES, BluetoothStandbyWindow.DEFAULT_MINUTES))
         remainingMillis = window!!.remaining(SystemClock.elapsedRealtime())
@@ -131,28 +136,52 @@ class BluetoothAssistStandbyService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun targetDevice(): AudioDeviceInfo? = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
-            it.productName.toString().contains("SE-MS7BT", ignoreCase = true) }
+    private fun targetDevice(): AudioDeviceInfo? {
+        val devices = PioneerBluetoothConnection.mediaOutputs(audio)
+        val selected = target ?: return devices.firstOrNull()
+        return devices.firstOrNull { it.id == selected.id && PioneerBluetoothConnection.sameMediaDevice(selected, it) }
+            ?: devices.singleOrNull { PioneerBluetoothConnection.sameMediaDevice(selected, it) }
+    }
+
+    private fun checkConnection(now: Long): String? {
+        val current = targetDevice()
+        if (current != null) {
+            target = current
+            if (disconnectedAt != null) {
+                disconnectedAt = null
+                if (armed) statusText = "待機中"
+                record("Pioneer reconnected")
+            }
+            return null
+        }
+        val since = disconnectedAt ?: now.also {
+            disconnectedAt = it
+            statusText = "Pioneerの再接続を待っています"
+            record("Pioneer route temporarily unavailable")
+        }
+        return if (now - since >= RECONNECT_GRACE_MS) "Pioneerの接続が切れました" else null
+    }
 
     private fun isDefaultAssistant(): Boolean = AssistantSystemSettings.isSelected(this)
 
     private fun assistantActive(): Boolean = HeadsetVolumeAnnouncements.conversationActive ||
-        HeadsetVolumeAnnouncements.assistantWorkActive || IntegratedAssistantRequests.state.value.isBusy
+        HeadsetVolumeAnnouncements.assistantWorkActive || IntegratedAssistantRequests.state.value.isBusy ||
+        WakeWordStandby.playbackUsers.value > 0 || WakeWordStandby.interactiveMicrophoneUsers.value > 0
 
-    private fun audioInterruption(): String? = bluetoothStandbyAudioInterruption(
+    private fun audioInterruption(): String? = audioPolicy.interruption(
         audio.isMusicActive, audio.mode, assistantActive(), armed)
 
     private fun ownsButton(): Boolean = standbyRunning && armed &&
         (window?.remaining(SystemClock.elapsedRealtime()) ?: 0L) > 0L &&
-        targetDevice()?.id == targetId && isDefaultAssistant() &&
-        audioInterruption() == null
+        targetDevice() != null && isDefaultAssistant() &&
+        bluetoothStandbyAudioInterruption(audio.isMusicActive, audio.mode, assistantActive(), armed) == null
 
     private fun eligible(): Boolean = ownsButton() && !assistantActive() && isAssistantInputUnlocked(this) &&
         window?.canLaunch(SystemClock.elapsedRealtime()) == true
 
     private fun playConfirmation(target: AudioDeviceInfo) {
         statusText = "接続確認中"
+        confirmationPlayback = WakeWordStandby.pauseForPlayback()
         val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -204,10 +233,15 @@ class BluetoothAssistStandbyService : Service() {
     }
 
     private fun releaseTone() {
-        tone?.let { runCatching { it.stop() }; it.release() }
-        tone = null
-        focus?.let { audio.abandonAudioFocusRequest(it) }
-        focus = null
+        try {
+            tone?.let { runCatching { it.stop() }; it.release() }
+            tone = null
+            focus?.let { audio.abandonAudioFocusRequest(it) }
+            focus = null
+        } finally {
+            confirmationPlayback?.close()
+            confirmationPlayback = null
+        }
     }
 
     private fun showConfirmation() {
@@ -277,7 +311,7 @@ class BluetoothAssistStandbyService : Service() {
         releaseTone()
         session?.release()
         session = null
-        if (statusText == "待機中" || statusText == "接続確認中") {
+        if (statusText == "待機中" || statusText == "接続確認中" || statusText == "Pioneerの再接続を待っています") {
             statusText = "停止中"
             record("Stopped")
         }
@@ -290,6 +324,7 @@ class BluetoothAssistStandbyService : Service() {
         const val ACTION_STOP = "io.github.ninbyo02.lami.assistant.BLUETOOTH_STANDBY_STOP"
         const val EXTRA_MINUTES = "standby_minutes"
         private const val CHANNEL = "lami_bluetooth_standby"
+        private const val RECONNECT_GRACE_MS = 60_000L
         @Volatile var standbyRunning = false
             private set
         @Volatile var remainingMillis = 0L

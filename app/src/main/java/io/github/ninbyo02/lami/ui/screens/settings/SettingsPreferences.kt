@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
 import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
+import io.github.ninbyo02.lami.asr.foundation.wake.DEFAULT_WAKE_WORD
+import io.github.ninbyo02.lami.asr.foundation.wake.JapaneseWakeWord
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordConfiguration
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
 
 import io.github.ninbyo02.lami.tts.TtsEngineChoice
@@ -403,6 +406,8 @@ class SettingsPreferences(private val context: Context) {
     private val asrEndSilenceKey = intPreferencesKey("asr_end_silence_millis")
     private val asrNoSpeechTimeoutKey = intPreferencesKey("asr_no_speech_timeout_millis")
     private val wakeWordPhraseKey = stringPreferencesKey("asr_wake_word_phrase")
+    private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
+    private val wakeWordReadingKey = stringPreferencesKey("wake_word_reading")
     private val voiceInputAutoSendKey = booleanPreferencesKey("voice_input_auto_send")
     private val voiceInputSilenceSecondsKey = intPreferencesKey("voice_input_silence_seconds")
     val voiceInputAutoSendFlow = context.dataStore.data.map { it[voiceInputAutoSendKey] ?: false }
@@ -428,7 +433,28 @@ class SettingsPreferences(private val context: Context) {
     }
 
     val wakeWordPhraseFlow = context.dataStore.data.map { preferences ->
-        preferences[wakeWordPhraseKey] ?: "ラミ"
+        preferences[wakeWordPhraseKey] ?: DEFAULT_WAKE_WORD
+    }
+
+    internal val wakeWordConfigurationFlow = context.dataStore.data.map { preferences ->
+        WakeWordConfiguration(
+            enabled = preferences[wakeWordEnabledKey] ?: false,
+            phrase = preferences[wakeWordPhraseKey] ?: DEFAULT_WAKE_WORD,
+            reading = preferences[wakeWordReadingKey].orEmpty(),
+        )
+    }
+
+    internal suspend fun setWakeWordConfiguration(phrase: String, reading: String, enabled: Boolean) {
+        val wakeWord = JapaneseWakeWord.compile(phrase, reading)
+        context.dataStore.edit { preferences ->
+            preferences[wakeWordPhraseKey] = wakeWord.phrase
+            preferences[wakeWordReadingKey] = wakeWord.reading
+            preferences[wakeWordEnabledKey] = enabled
+        }
+    }
+
+    internal suspend fun disableWakeWord() {
+        context.dataStore.edit { preferences -> preferences[wakeWordEnabledKey] = false }
     }
 
     suspend fun setAsrListeningSettings(value: AsrListeningSettings) {
@@ -441,8 +467,19 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun setWakeWordPhrase(value: String) {
-        WakeWordMatcher(value)
-        context.dataStore.edit { preferences -> preferences[wakeWordPhraseKey] = value.trim() }
+        WakeWordMatcher(value, 1..64)
+        val phrase = value.trim()
+        context.dataStore.edit { preferences ->
+            if ((preferences[wakeWordPhraseKey] ?: DEFAULT_WAKE_WORD) != phrase) {
+                if (preferences[wakeWordEnabledKey] == true) {
+                    val wakeWord = JapaneseWakeWord.compile(phrase)
+                    preferences[wakeWordReadingKey] = wakeWord.reading
+                } else {
+                    preferences.remove(wakeWordReadingKey)
+                }
+            }
+            preferences[wakeWordPhraseKey] = phrase
+        }
     }
 
 

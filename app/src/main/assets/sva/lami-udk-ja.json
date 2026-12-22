@@ -1,0 +1,419 @@
+{
+  "source_feature_sha256": "c9fa9ff6d4ba1d4bc78e542a4c08614f51ee2311d52cc7d9d244f355b3463d9d",
+  "sha256": "3d94b1e6b0167dd637e15bff906b4aa7ab8bbd1136cc2720f741fc66ce8c15a6",
+  "file_size": 546268,
+  "independent_acoustic_states": 387,
+  "background_gaussians": 16,
+  "background_samples": 150000,
+  "refine_iterations": 2,
+  "training_frames": 2257869,
+  "recording_count": 3940,
+  "seed": 2048,
+  "transition_penalty": 0.5,
+  "silence_floor": 0.2,
+  "speech_scale": 1.25,
+  "silence_chain": true,
+  "max_arcs": 64,
+  "training_seconds": 30.004,
+  "model_name": "LAMI Japanese UDK acoustic base v2",
+  "model_version": 2,
+  "license": "Apache-2.0",
+  "dataset": {
+    "repository": "FluidInference/cv-corpus-25.0-ja",
+    "revision": "365b7654cd582e20e8000921ef7b0e32caa1906a",
+    "license": "CC0-1.0",
+    "training_clips": 2660,
+    "training_contributors": 2060,
+    "augmented_clips": 1280,
+    "validation_clips": 64,
+    "holdout_clips": 64,
+    "additional_evaluation_contributors": 70,
+    "selection_manifest": "scripts/voice/sva_udk/expanded-corpus-selection.json",
+    "original_selection_manifest": "scripts/voice/sva_udk/corpus-selection.json"
+  },
+  "augmentation": [
+    {
+      "count": 480,
+      "seed": 2051,
+      "snr_db": [
+        5,
+        25
+      ],
+      "gain_jitter": false,
+      "selection": "original"
+    },
+    {
+      "count": 800,
+      "seed": 4091,
+      "snr_db": [
+        6,
+        28
+      ],
+      "gain_jitter": true,
+      "selection": "expanded"
+    }
+  ],
+  "training_source": "scripts/voice/sva_udk/",
+  "feature_frontend": "Installed Qualcomm SVA UDK runtime on NX733J, 39 dimensions",
+  "numpy_version": "2.5.3",
+  "scikit_learn_version": "1.9.1",
+  "worker_threads": 2,
+  "vendor_model_weights_used": false,
+  "validation": {
+    "type": "NX733J CPU-side SVA reference detector on seven distinct synthetic and held-out public utterances with tempo, gain and noise variants; 64 non-keyword clips per enrolled phrase",
+    "selection_basis": "Recall-first model selection at threshold 40 across all development phrases",
+    "v1": [
+      {
+        "threshold": 40,
+        "detected": 230,
+        "positives": 252,
+        "negative_candidates": 96,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 2,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 30,
+            "positives": 36,
+            "negative_candidates": 4,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 20,
+            "positives": 36,
+            "negative_candidates": 3,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 25,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 4,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 2,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 56,
+            "negatives": 64
+          }
+        ]
+      },
+      {
+        "threshold": 45,
+        "detected": 222,
+        "positives": 252,
+        "negative_candidates": 81,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 23,
+            "positives": 36,
+            "negative_candidates": 2,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 19,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 19,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 3,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 54,
+            "negatives": 64
+          }
+        ]
+      },
+      {
+        "threshold": 50,
+        "detected": 219,
+        "positives": 252,
+        "negative_candidates": 65,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 22,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 17,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 14,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 3,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 45,
+            "negatives": 64
+          }
+        ]
+      }
+    ],
+    "v2": [
+      {
+        "threshold": 40,
+        "detected": 234,
+        "positives": 252,
+        "negative_candidates": 96,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 34,
+            "positives": 36,
+            "negative_candidates": 9,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 20,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 34,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 53,
+            "negatives": 64
+          }
+        ]
+      },
+      {
+        "threshold": 45,
+        "detected": 232,
+        "positives": 252,
+        "negative_candidates": 75,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 33,
+            "positives": 36,
+            "negative_candidates": 5,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 19,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 28,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 42,
+            "negatives": 64
+          }
+        ]
+      },
+      {
+        "threshold": 50,
+        "detected": 227,
+        "positives": 252,
+        "negative_candidates": 52,
+        "negatives": 448,
+        "phrases": [
+          {
+            "phrase": "怖くないよ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "おいおい。",
+            "detected": 29,
+            "positives": 36,
+            "negative_candidates": 1,
+            "negatives": 64
+          },
+          {
+            "phrase": "前回の公開音声（難例）",
+            "detected": 18,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "オッケー、ラミィ",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 21,
+            "negatives": 64
+          },
+          {
+            "phrase": "また会ったね",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "池の中に魚がいます。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 0,
+            "negatives": 64
+          },
+          {
+            "phrase": "明日は休校です。",
+            "detected": 36,
+            "positives": 36,
+            "negative_candidates": 30,
+            "negatives": 64
+          }
+        ]
+      }
+    ],
+    "note": "The repeated public negatives and transformed positives are development fixtures. HAL wake events, independent end-to-end recognition and power are evaluated separately."
+  }
+}

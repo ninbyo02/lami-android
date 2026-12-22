@@ -9,6 +9,8 @@ import android.media.AudioTimestamp
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -466,6 +468,7 @@ internal suspend fun playVoicePcm(
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
     var playing = false
+    var wakePlayback: Closeable? = null
     var drained = false
     var presented = false
     val outputOnset = if (trace?.observesPlayback == true) LivePcmOutputOnset() else null
@@ -535,6 +538,7 @@ internal suspend fun playVoicePcm(
         onWritten?.invoke(first, 0, primed)
         val startThreshold = track.setStartThresholdInFrames(primed)
         playbackContext.ensureActive()
+        wakePlayback = WakeWordStandby.pauseForPlayback()
         track.play()
         playing = true
         val startedAt = SystemClock.elapsedRealtime()
@@ -586,7 +590,11 @@ internal suspend fun playVoicePcm(
             runCatching { trace.audioTrackInterrupted(track.underrunCount) }
         }
         if (playing) runCatching { track.pause() }
-        track.release()
+        try {
+            track.release()
+        } finally {
+            wakePlayback?.close()
+        }
         trace?.audioTrackReleased(if (drained) "drained" else if (playing) "interrupted" else "not_started")
     }
 }

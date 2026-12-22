@@ -17,7 +17,7 @@ class AssistantModelOverlapContractTest {
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("requests.captureDestinationId == destinationId"))
         assertTrue(capture.indexOf("if (!resumed) return@LaunchedEffect") < capture.indexOf("val owned = IntegratedAssistantRequests.claim"))
-        assertTrue(capture.indexOf("latestPrepareCapture()") < capture.indexOf("val result = captureOnce("))
+        assertTrue(capture.indexOf("latestPrepareCapture()") in 0 until capture.indexOf("?: captureOnce("))
     }
     @Test fun activityStopCancelsCaptureAndTheAudioRouteIsAlwaysReleased() {
         val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()

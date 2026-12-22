@@ -39,6 +39,11 @@ interface AudioCaptureInput {
     fun release()
 }
 
+/** A hardware-trigger capture has a bounded audio history and tail, then a normal EOF. */
+internal interface FiniteAudioCaptureInput : AudioCaptureInput {
+    val endOfInput: Boolean
+}
+
 /**
  * AudioRecord owner with a single capture worker and a bounded memory-only handoff.
  * The default capacity is 500 ms; callers may provide a larger bounded capacity. Capture starts
@@ -51,7 +56,17 @@ class AudioRecordFrameSource(
     private val observer: AudioCaptureObserver = AudioCaptureObserver.NONE,
     private val capacityFrames: Int = CAPACITY_FRAMES,
     private val workerJoinTimeoutMillis: Long = WORKER_JOIN_TIMEOUT_MILLIS,
+    private val publishLevels: Boolean = true,
 ) : AudioFrameSource {
+    @Deprecated("Preserve the original capture constructor for existing compiled callers.", level = DeprecationLevel.HIDDEN)
+    constructor(
+        input: AudioCaptureInput,
+        permissionGate: MicrophonePermissionGate,
+        observer: AudioCaptureObserver = AudioCaptureObserver.NONE,
+        capacityFrames: Int = CAPACITY_FRAMES,
+        workerJoinTimeoutMillis: Long = WORKER_JOIN_TIMEOUT_MILLIS,
+    ) : this(input, permissionGate, observer, capacityFrames, workerJoinTimeoutMillis, publishLevels = true)
+
     private val monitor = Any()
     private val channel = BoundedPcmFrameChannel(capacityFrames)
     private var worker: Thread? = null
@@ -76,13 +91,23 @@ class AudioRecordFrameSource(
     }
 
     override suspend fun read(): Pcm16Frame? {
+        prepareRead()
+        return channel.take()
+    }
+
+    internal suspend fun readFloatInto(target: FloatArray): Boolean {
+        require(target.size == FRAME_SAMPLES)
+        prepareRead()
+        return channel.takeFloatInto(target)
+    }
+
+    private suspend fun prepareRead() {
         currentCoroutineContext().ensureActive()
         if (!finishing) {
             try { ensureStarted() } catch (cancelled: AudioCaptureCancellationException) {
                 if (!finishing) throw cancelled
             }
         }
-        return channel.take()
     }
 
     private fun ensureStarted() {
@@ -147,7 +172,10 @@ class AudioRecordFrameSource(
                 }
                 if (count <= 0) {
                     if (isStopRequested()) return
-                    channel.fail(AudioCaptureFailure.READ_FAILED)
+                    if (input is FiniteAudioCaptureInput && input.endOfInput) {
+                        finishing = true
+                        channel.finish()
+                    } else channel.fail(AudioCaptureFailure.READ_FAILED)
                     return
                 }
                 var sourceOffset = 0
@@ -164,6 +192,7 @@ class AudioRecordFrameSource(
                     if (frameOffset == FRAME_SAMPLES) {
                         if (isStopRequested()) return
                         if (
+                            publishLevels &&
                             completedFrameCount % METER_INTERVAL_FRAMES == 0 &&
                             shouldPublishMeterLevel()
                         ) {

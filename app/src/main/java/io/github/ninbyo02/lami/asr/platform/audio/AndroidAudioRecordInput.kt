@@ -34,6 +34,8 @@ internal interface PlatformAudioRecord {
 
     fun routedDeviceId(): Int?
 
+    fun routedDeviceType(): Int? = null
+
     fun setRecordingStateObserver(observer: AudioInputStateObserver) = Unit
 
     fun start()
@@ -57,6 +59,7 @@ internal class AudioCaptureInitializationException :
 /** Android AudioRecord adapter. All platform exceptions are sanitized at the factory boundary. */
 internal class AndroidAudioRecordInput private constructor(
     private val record: PlatformAudioRecord,
+    private val expectedBluetoothInputType: Int?,
 ) : AudioCaptureInput {
     override val isInitialized: Boolean
         get() = record.isInitialized
@@ -68,8 +71,14 @@ internal class AndroidAudioRecordInput private constructor(
 
     override fun start() = record.start()
 
-    override fun read(target: ShortArray, offset: Int, length: Int): Int =
-        record.read(target, offset, length)
+    override fun read(target: ShortArray, offset: Int, length: Int): Int {
+        val count = record.read(target, offset, length)
+        val expected = expectedBluetoothInputType
+        if (count > 0 && expected != null && record.routedDeviceType() != expected) {
+            throw IllegalStateException("Bluetooth microphone routing changed")
+        }
+        return count
+    }
 
     override fun stop() = record.stop()
 
@@ -80,6 +89,7 @@ internal class AndroidAudioRecordInput private constructor(
         fun create(
             factory: AudioRecordPlatformFactory = FrameworkAudioRecordFactory,
             source: AudioInputSource = AudioInputSource.MIC,
+            expectedBluetoothInputType: Int? = null,
         ): AndroidAudioRecordInput {
             val request = AudioRecordRequest(
                 source = source,
@@ -94,7 +104,7 @@ internal class AndroidAudioRecordInput private constructor(
                 val bufferBytes = maxOf(minimum, MINIMUM_OWNED_BUFFER_BYTES)
                 created = factory.create(request, bufferBytes)
                 if (!created.isInitialized) throw AudioCaptureInitializationException()
-                return AndroidAudioRecordInput(created)
+                return AndroidAudioRecordInput(created, expectedBluetoothInputType)
             } catch (_: RuntimeException) {
                 try {
                     created?.release()
@@ -170,6 +180,8 @@ private class FrameworkAudioRecord(
         get() = record.state == AudioRecord.STATE_INITIALIZED
 
     override fun routedDeviceId(): Int? = record.routedDevice?.id
+
+    override fun routedDeviceType(): Int? = record.routedDevice?.type
 
     override fun setRecordingStateObserver(observer: AudioInputStateObserver) {
         if (Build.VERSION.SDK_INT < 29) {

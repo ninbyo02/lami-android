@@ -26,4 +26,15 @@ class BluetoothStandbyAudioPolicyTest {
         assertNotNull(bluetoothStandbyAudioInterruption(false, AudioManager.MODE_IN_CALL, true))
         assertNotNull(bluetoothStandbyAudioInterruption(false, AudioManager.MODE_IN_COMMUNICATION, false))
     }
+
+    @Test fun playbackStateMaySettleAfterLamiFinishesSpeaking() {
+        var now = 1000L
+        val policy = BluetoothStandbyAudioPolicy { now }
+        assertNull(policy.interruption(true, AudioManager.MODE_NORMAL, true, true))
+        now += 1_000
+        assertNull(policy.interruption(true, AudioManager.MODE_NORMAL, false, true))
+        assertNotNull(policy.interruption(false, AudioManager.MODE_IN_CALL, false, true))
+        now += 1_500
+        assertNotNull(policy.interruption(true, AudioManager.MODE_NORMAL, false, true))
+    }
 }

@@ -1,0 +1,40 @@
+{
+  "model": "icefall-ja-phoneme-kws-cv25",
+  "source": "https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25",
+  "revision": "3d616c79a6775e8d95432074d626d3232aaf09d1",
+  "license": "Apache-2.0",
+  "command_vad": {
+    "name": "silero_vad.onnx",
+    "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "original_model": "https://github.com/snakers4/silero-vad",
+    "license": "MIT",
+    "bytes": 643854,
+    "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+  },
+  "files": [
+    {
+      "name": "encoder-epoch-60-avg-1-chunk-16-left-64.onnx",
+      "bytes": 12533711,
+      "sha256": "eb3f3db94a3fb77aed1d49fb8ac85988fcc43d620f07ee147b1799342c4b7284",
+      "url": "https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25/resolve/3d616c79a6775e8d95432074d626d3232aaf09d1/sherpa-onnx/encoder-epoch-60-avg-1-chunk-16-left-64.onnx"
+    },
+    {
+      "name": "decoder-epoch-60-avg-1-chunk-16-left-64.onnx",
+      "bytes": 479507,
+      "sha256": "65c9bd816404351f125220f07eca9744dd89b53adb789cb33362aa06447a6596",
+      "url": "https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25/resolve/3d616c79a6775e8d95432074d626d3232aaf09d1/sherpa-onnx/decoder-epoch-60-avg-1-chunk-16-left-64.onnx"
+    },
+    {
+      "name": "joiner-epoch-60-avg-1-chunk-16-left-64.onnx",
+      "bytes": 56955,
+      "sha256": "bbbbb09e252cba8b177d77f131a11196d862e05f7683b6e440194575d08849d1",
+      "url": "https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25/resolve/3d616c79a6775e8d95432074d626d3232aaf09d1/sherpa-onnx/joiner-epoch-60-avg-1-chunk-16-left-64.onnx"
+    },
+    {
+      "name": "tokens.txt",
+      "bytes": 235,
+      "sha256": "18f07551806c882ada1eed9aff8bb1d449d8629623146940a6cee4390eb317b8",
+      "url": "https://huggingface.co/mitsu-h/icefall-ja-phoneme-kws-cv25/resolve/3d616c79a6775e8d95432074d626d3232aaf09d1/sherpa-onnx/tokens.txt"
+    }
+  ]
+}

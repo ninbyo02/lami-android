@@ -6,10 +6,12 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsetsController
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -19,10 +21,16 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 class BluetoothAssistSetupActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
+    private lateinit var pairingStatus: TextView
+    private lateinit var profileStatus: TextView
+    private lateinit var pairingGuidance: TextView
+    private lateinit var pairingButton: Button
+    private lateinit var permissionButton: Button
     private lateinit var toggle: Switch
     private lateinit var duration: Spinner
     private var updating = false
@@ -63,9 +71,45 @@ class BluetoothAssistSetupActivity : Activity() {
             setPadding(0, space, 0, space)
         })
         layout.addView(TextView(this).apply {
-            text = "対応機種：Pioneer SE-MS7BT\n待機をオンにすると確認音が鳴り、再生ボタンの短押しで音声入力の確認画面を開きます。音声入力を開始すると認識結果を自動送信します。通知からもこの画面を開けます。音楽・通話・切断時は待機を終了します。"
+            text = "Pioneer SE-MS7BT"
             textSize = 16f
             gravity = Gravity.CENTER
+        })
+        pairingStatus = TextView(this).apply {
+            textSize = 19f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, space / 2, 0, 0)
+        }
+        layout.addView(pairingStatus)
+        profileStatus = TextView(this).apply {
+            textSize = 15f
+            gravity = Gravity.CENTER
+        }
+        layout.addView(profileStatus)
+        pairingGuidance = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+        }
+        layout.addView(pairingGuidance)
+        permissionButton = Button(this).apply {
+            text = "ペアリング状態の確認を許可"
+            setOnClickListener { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 52) }
+        }
+        layout.addView(permissionButton)
+        pairingButton = Button(this).apply {
+            setOnClickListener { PioneerBluetoothConnection.openSettings(this@BluetoothAssistSetupActivity) }
+        }
+        layout.addView(pairingButton)
+        layout.addView(Button(this).apply {
+            text = "マイク確認"
+            setOnClickListener { PioneerBluetoothConnection.openMicrophoneCheck(this@BluetoothAssistSetupActivity) }
+        })
+        layout.addView(TextView(this).apply {
+            text = "待機をオンにすると確認音が鳴り、再生ボタンの短押しで音声入力の確認画面を開きます。確認後、認識結果を自動送信します。音楽・通話・1分以上の切断時は待機を終了します。"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, space, 0, 0)
         })
         status = TextView(this).apply {
             textSize = 16f
@@ -101,18 +145,14 @@ class BluetoothAssistSetupActivity : Activity() {
         layout.addView(toggle)
         layout.addView(Button(this).apply {
             text = "音声入力を開始"
-            setOnClickListener { AssistantLauncher.launchAssist(this@BluetoothAssistSetupActivity) }
-        })
-        if (io.github.ninbyo02.lami.BuildConfig.DEBUG) {
-            layout.addView(Button(this).apply {
-                text = "マイク確認"
-                setOnClickListener {
-                    startActivity(Intent().setClassName(packageName,
-                        "io.github.ninbyo02.lami.assistant.BluetoothMicSetupActivity"))
+            setOnClickListener {
+                if (isAssistantInputUnlocked(this@BluetoothAssistSetupActivity)) {
+                    AssistantLauncher.launchAssist(this@BluetoothAssistSetupActivity)
                 }
-            })
-        }
+            }
+        })
         setContentView(ScrollView(this).apply { addView(layout) })
+        update()
         showRequestedConfirmation(intent)
     }
 
@@ -134,7 +174,9 @@ class BluetoothAssistSetupActivity : Activity() {
             .setTitle("音声入力を開始しますか？")
             .setMessage("開始するとマイクで音声を認識し、認識結果を自動送信します。")
             .setNegativeButton("キャンセル", null)
-            .setPositiveButton("開始") { _, _ -> AssistantLauncher.launchAssist(this) }
+            .setPositiveButton("開始") { _, _ ->
+                if (isAssistantInputUnlocked(this)) AssistantLauncher.launchAssist(this)
+            }
             .show()
     }
 
@@ -153,8 +195,16 @@ class BluetoothAssistSetupActivity : Activity() {
     }
 
     private fun update() {
+        val connection = PioneerBluetoothConnection.read(this)
+        pairingStatus.text = connection.pairing.label
+        profileStatus.text = connection.connectionLabel
+        pairingGuidance.text = connection.guidance.orEmpty()
+        pairingGuidance.visibility = if (connection.guidance != null) View.VISIBLE else View.GONE
+        permissionButton.visibility = if (connection.pairing == PioneerPairingState.PERMISSION_REQUIRED) View.VISIBLE else View.GONE
+        pairingButton.text = connection.settingsAction
         updating = true
         toggle.isChecked = BluetoothAssistStandbyService.standbyRunning
+        toggle.isEnabled = BluetoothAssistStandbyService.standbyRunning || connection.mediaConnected
         duration.isEnabled = !BluetoothAssistStandbyService.standbyRunning
         val seconds = BluetoothAssistStandbyService.remainingMillis / 1000
         status.text = (if (notificationDenied && !BluetoothAssistStandbyService.standbyRunning)
@@ -168,6 +218,11 @@ class BluetoothAssistSetupActivity : Activity() {
         if (requestCode == 51) {
             notificationDenied = grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
             if (!notificationDenied) startStandby()
+            update()
+        } else if (requestCode == 52) {
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "近くのデバイスの許可はAndroidのアプリ設定から変更できます", Toast.LENGTH_LONG).show()
+            }
             update()
         }
     }

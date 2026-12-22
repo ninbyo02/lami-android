@@ -1,7 +1,10 @@
 package io.github.ninbyo02.lami.asr.foundation.audio
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -17,6 +20,36 @@ class BoundedPcmFrameChannelTest {
         val frame = runBlocking { channel.take() }
         assertEquals(16_000, frame?.sampleRateHz)
         assertEquals(ShortArray(320) { it.toShort() }.toList(), frame?.copySamples()?.toList())
+    }
+
+    @Test
+    fun `standby reads PCM directly and drains only complete frames at EOF`() = runBlocking {
+        val channel = BoundedPcmFrameChannel(capacityFrames = 2)
+        val first = ShortArray(320) { (it * 100 - 16_000).toShort() }
+        val second = ShortArray(320) { Short.MIN_VALUE }
+        channel.offerPcm16(first)
+        channel.offerPcm16(second)
+        channel.finish()
+        val target = FloatArray(320)
+
+        assertTrue(channel.takeFloatInto(target))
+        assertArrayEquals(FloatArray(320) { first[it] / 32768f }, target, 0f)
+        assertTrue(channel.takeFloatInto(target))
+        assertArrayEquals(FloatArray(320) { -1f }, target, 0f)
+        assertFalse(channel.takeFloatInto(target))
+    }
+
+    @Test
+    fun `cancelled standby reader preserves a queued frame for its owner`() = runBlocking {
+        val channel = BoundedPcmFrameChannel(capacityFrames = 1)
+        channel.offerPcm16(ShortArray(320) { 42 })
+        val readerContext = kotlinx.coroutines.Job().apply { cancel() }
+        val target = FloatArray(320)
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            runBlocking(readerContext) { channel.takeFloatInto(target) }
+        }
+        assertTrue(channel.takeFloatInto(target))
+        assertArrayEquals(FloatArray(320) { 42 / 32768f }, target, 0f)
     }
 
     @Test

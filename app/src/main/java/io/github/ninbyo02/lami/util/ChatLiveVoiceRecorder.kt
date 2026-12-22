@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -27,7 +28,7 @@ internal object ChatLiveVoiceRecorder {
         release: Deferred<Boolean>,
         onRecordingStarted: suspend () -> Unit = {},
         onLimitReached: suspend () -> Unit = {},
-    ): ByteArray? = withContext(Dispatchers.IO) {
+    ): ByteArray? = WakeWordStandby.withInteractiveMicrophone { withContext(Dispatchers.IO) {
         if (release.isCompleted) return@withContext null
 
         val samples = ShortArray(SAMPLE_RATE * MAX_DURATION_SECONDS)
@@ -63,7 +64,7 @@ internal object ChatLiveVoiceRecorder {
         if (!release.isCompleted) onLimitReached()
         if (!release.await() || sampleCount < MIN_SAMPLES) return@withContext null
         encodeWave(samples, sampleCount)
-    }
+    } }
 
     @SuppressLint("MissingPermission") // The dialog requests microphone permission before starting a gesture.
     private fun openRecorder(): AudioRecord {

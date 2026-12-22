@@ -107,6 +107,56 @@ class BluetoothAssistStandbyServiceTest {
     }
 
     @Test
+    fun lamiReplyPlaybackRetainsStandbyForAnotherShortPress() {
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+        val looper = shadowOf(Looper.getMainLooper())
+        WakeWordStandby.pauseForPlayback().use {
+            audio.setIsMusicActive(true)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertTrue(BluetoothAssistStandbyService.standbyRunning)
+        }
+        looper.idleFor(Duration.ofSeconds(1))
+        assertTrue(BluetoothAssistStandbyService.standbyRunning)
+        audio.setIsMusicActive(false)
+        looper.idleFor(Duration.ofSeconds(3))
+        assertConfirmationOnly(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    }
+
+    @Test
+    fun temporaryAudioPortLossPausesButtonsAndRecoversWithoutRestartingStandby() {
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+        val looper = shadowOf(Looper.getMainLooper())
+        audio.setOutputDevices(emptyList())
+        looper.idleFor(Duration.ofSeconds(20))
+        assertTrue(BluetoothAssistStandbyService.standbyRunning)
+        assertEquals("Pioneerの再接続を待っています", BluetoothAssistStandbyService.statusText)
+        sendKey(KeyEvent.ACTION_DOWN, KeyCharacterMap.VIRTUAL_KEYBOARD)
+        sendKey(KeyEvent.ACTION_UP, KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertNull(shadowOf(service).nextStartedActivity)
+
+        val reconnected = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP).build()
+        val port = ReflectionHelpers.getField<Any>(reconnected, "mPort")
+        ReflectionHelpers.setField(port, "mName", "SE-MS7BT")
+        ReflectionHelpers.setField(port, "mRole", 2)
+        audio.setOutputDevices(listOf(reconnected))
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals("待機中", BluetoothAssistStandbyService.statusText)
+        assertConfirmationOnly(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    }
+
+    @Test
+    fun extendedDisconnectionEndsStandbyAfterReconnectWindow() {
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+        val looper = shadowOf(Looper.getMainLooper())
+        audio.setOutputDevices(emptyList())
+        looper.idleFor(Duration.ofSeconds(30))
+        assertTrue(BluetoothAssistStandbyService.standbyRunning)
+        looper.idleFor(Duration.ofSeconds(32))
+        assertEquals(false, BluetoothAssistStandbyService.standbyRunning)
+        assertEquals("Pioneerの接続が切れました", BluetoothAssistStandbyService.statusText)
+    }
+
+    @Test
     fun lockedDeviceDoesNotOpenConfirmation() {
         shadowOf(service.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
         sendKey(KeyEvent.ACTION_DOWN, KeyCharacterMap.VIRTUAL_KEYBOARD)
