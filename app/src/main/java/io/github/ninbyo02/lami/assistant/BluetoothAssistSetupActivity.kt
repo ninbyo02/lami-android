@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -26,6 +27,7 @@ class BluetoothAssistSetupActivity : Activity() {
     private lateinit var duration: Spinner
     private var updating = false
     private var notificationDenied = false
+    private var confirmationDialog: AlertDialog? = null
     private val preferences by lazy { getSharedPreferences("bluetooth_standby", MODE_PRIVATE) }
     private val refresh = object : Runnable {
         override fun run() {
@@ -61,7 +63,7 @@ class BluetoothAssistSetupActivity : Activity() {
             setPadding(0, space, 0, space)
         })
         layout.addView(TextView(this).apply {
-            text = "対応機種：Pioneer SE-MS7BT\n待機をオンにすると確認音が鳴り、再生ボタンの短押しでLAMIを呼び出せます。音楽・通話・切断時は待機を終了します。"
+            text = "対応機種：Pioneer SE-MS7BT\n待機をオンにすると確認音が鳴り、再生ボタンの短押しで音声入力の確認画面を開きます。音声入力を開始すると認識結果を自動送信します。通知からもこの画面を開けます。音楽・通話・切断時は待機を終了します。"
             textSize = 16f
             gravity = Gravity.CENTER
         })
@@ -98,7 +100,7 @@ class BluetoothAssistSetupActivity : Activity() {
         }
         layout.addView(toggle)
         layout.addView(Button(this).apply {
-            text = "音声入力を試す"
+            text = "音声入力を開始"
             setOnClickListener { AssistantLauncher.launchAssist(this@BluetoothAssistSetupActivity) }
         })
         if (io.github.ninbyo02.lami.BuildConfig.DEBUG) {
@@ -111,6 +113,29 @@ class BluetoothAssistSetupActivity : Activity() {
             })
         }
         setContentView(ScrollView(this).apply { addView(layout) })
+        showRequestedConfirmation(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::status.isInitialized) showRequestedConfirmation(intent)
+    }
+
+    private fun showRequestedConfirmation(intent: Intent) {
+        if (!intent.getBooleanExtra(EXTRA_CONFIRM_VOICE_INPUT, false)) return
+        intent.removeExtra(EXTRA_CONFIRM_VOICE_INPUT)
+        showVoiceInputConfirmation()
+    }
+
+    private fun showVoiceInputConfirmation() {
+        if (!isAssistantInputUnlocked(this) || confirmationDialog?.isShowing == true) return
+        confirmationDialog = AlertDialog.Builder(this)
+            .setTitle("音声入力を開始しますか？")
+            .setMessage("開始するとマイクで音声を認識し、認識結果を自動送信します。")
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("開始") { _, _ -> AssistantLauncher.launchAssist(this) }
+            .show()
     }
 
     private fun startStandby() {
@@ -155,5 +180,14 @@ class BluetoothAssistSetupActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        confirmationDialog?.dismiss()
+        super.onDestroy()
+    }
+
+    companion object {
+        internal const val EXTRA_CONFIRM_VOICE_INPUT = "confirm_voice_input"
     }
 }

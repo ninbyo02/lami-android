@@ -4,7 +4,7 @@ import android.view.KeyEvent
 
 internal data class BluetoothKeyResult(val consume: Boolean, val launch: Boolean = false)
 
-/** Only a matching short press can complete the one-shot opt-in trial. */
+/** Recognizes a matching short press. The caller determines which action it authorizes. */
 internal class BluetoothAssistKeyPolicy {
     private var held: KeyEvent? = null
     private var repeated = false
