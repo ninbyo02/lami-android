@@ -8,30 +8,47 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object HtmlBrowserPlayer {
-    private var server: LoopbackHtmlServer? = null
+    private const val MAX_SESSIONS = 8
+    private val sessions = LinkedHashSet<LoopbackHtmlServer>()
 
-    private fun register(context: Context, code: String): Uri = synchronized(this) {
-        if (server == null) {
-            val preferences = context.getSharedPreferences("html_browser_player", Context.MODE_PRIVATE)
-            val preferred = preferences.getInt("port", 0)
-            server = try { LoopbackHtmlServer(preferred) } catch (_: Exception) { LoopbackHtmlServer() }
-            preferences.edit().putInt("port", server!!.port).apply()
+    @Synchronized
+    private fun publish(session: LoopbackHtmlServer) {
+        sessions.add(session)
+        if (sessions.size > MAX_SESSIONS) {
+            val oldest = sessions.first()
+            sessions.remove(oldest)
+            oldest.close()
         }
-        Uri.parse(server!!.register(code))
     }
 
-    suspend fun prepare(context: Context, code: String): Uri {
-        val url = withContext(Dispatchers.IO) { register(context.applicationContext, code) }
+    @Synchronized
+    private fun discard(session: LoopbackHtmlServer) {
+        sessions.remove(session)
+        session.close()
+    }
+
+    suspend fun prepare(context: Context, code: String, allowMotionSensors: Boolean = false): Uri {
+        var pending: LoopbackHtmlServer? = null
+        var delivered = false
         try {
+            // Keep ownership even if cancellation occurs when returning from I/O.
+            withContext(Dispatchers.IO) { pending = LoopbackHtmlServer(code, allowMotionSensors) }
+            val session = checkNotNull(pending)
+            val url = Uri.parse(session.url)
             withContext(Dispatchers.Main) {
                 ContextCompat.startForegroundService(context, Intent(context, HtmlBrowserPlayerService::class.java))
+                publish(session)
             }
-        } catch (failure: Exception) {
-            close()
-            throw failure
+            delivered = true
+            return url
+        } finally {
+            if (!delivered) pending?.let(::discard)
         }
-        return url
     }
 
-    @Synchronized fun close() { server?.close(); server = null }
+    @Synchronized
+    fun close() {
+        sessions.forEach { it.close() }
+        sessions.clear()
+    }
 }

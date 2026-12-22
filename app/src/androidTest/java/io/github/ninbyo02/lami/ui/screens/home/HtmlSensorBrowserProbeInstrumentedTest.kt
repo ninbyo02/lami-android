@@ -20,8 +20,9 @@ class HtmlSensorBrowserProbeInstrumentedTest {
         val html = app.assets.open("html/sensor-diagnostic.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val name = "LAMI_sensor_check_probe_${System.currentTimeMillis()}.html"
         val localPlayer = InstrumentationRegistry.getArguments().getString("browserSensorMode") == "loopback"
+        val allowMotionSensors = InstrumentationRegistry.getArguments().getString("browserMotionSensors") != "0"
         ActivityScenario.launch(ComponentActivity::class.java).use {
-            val uri = if (localPlayer) runBlocking { HtmlBrowserPlayer.prepare(app, html) }
+            val uri = if (localPlayer) runBlocking { HtmlBrowserPlayer.prepare(app, html, allowMotionSensors) }
                 else HtmlCodeDownload.save(app.contentResolver, html, name)
             app.filesDir.resolve("html-sensor-browser-probe.json").writeText(JSONObject().put("uri", uri.toString()).put("fileName", if(localPlayer) "" else name).toString())
             val intent = if (localPlayer) Intent(Intent.ACTION_VIEW, uri) else HtmlCodeDownload.openIntent(uri)
