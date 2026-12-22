@@ -1,15 +1,12 @@
 package io.github.ninbyo02.lami.asr.foundation.model
 
 import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -63,10 +60,16 @@ class AtomicModelInstaller(
     ): VerifiedModel {
         manifest.requireInstallable()
         check(approvalPolicy.isApproved(manifest)) { "model manifest is not allowlisted" }
-        return synchronized(rootMonitor) {
-            withFileSystemLock {
-                installLocked(manifest, cancellation)
+        try {
+            cancellation.check()
+            return synchronized(rootMonitor) {
+                cancellation.check()
+                withFileSystemLock {
+                    installLocked(manifest, cancellation)
+                }
             }
+        } catch (_: CancellationException) {
+            throw SanitizedInstallationCancellation()
         }
     }
 
@@ -80,7 +83,7 @@ class AtomicModelInstaller(
                     false
                 } else {
                     try {
-                        verifyInstalled(manifest, target)
+                        VerifiedModel.fromVerifiedInstallation(manifest, target, verifier)
                         false
                     } catch (_: ModelInstallationException) {
                         deleteTree(target)
@@ -97,24 +100,31 @@ class AtomicModelInstaller(
         manifest: ModelArtifactManifest,
         cancellation: CopyCancellationCheck,
     ): VerifiedModel {
+        cancellation.check()
         cleanStaleTemps()
+        cancellation.check()
         val target = targetFor(manifest)
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return verifyInstalled(manifest, target)
+            return VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
         }
 
         createDirectoriesSafely(target.parent)
         val temp = root.resolve(".tmp-${UUID.randomUUID()}")
         var moved = false
         try {
+            cancellation.check()
             Files.createDirectory(temp)
             copyDeclaredFiles(manifest, temp, cancellation)
+            cancellation.check()
             writeCompletionMarker(temp, manifest.contentFingerprint)
-            verifyExactTree(manifest, temp)
+            verifier.verifyInstallationTree(manifest, temp, cancellation)
             syncDirectory(temp)
+            cancellation.check()
             try {
                 atomicMove.move(temp, target)
                 moved = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Error) {
                 if (failure.isFatalModelFailure()) throw failure
                 throw operationFailure("atomic-move", failure)
@@ -123,11 +133,15 @@ class AtomicModelInstaller(
             }
             syncDirectory(target.parent)
             syncDirectory(root)
-            return verifyInstalled(manifest, target)
-        } catch (_: SanitizedInstallationCancellation) {
-            throw SanitizedInstallationCancellation()
-        } catch (_: CancellationException) {
-            throw SanitizedInstallationCancellation()
+            return VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
+        } catch (cancelled: CancellationException) {
+            if (moved) {
+                // A fresh installation has not completed verification yet. Roll back its own
+                // published directory while the installer still holds both locks.
+                deleteTreeBestEffort(target)
+                cleanEmptyParentsBestEffort(target.parent, manifest)
+            }
+            throw cancelled
         } catch (failure: ModelInstallationException) {
             throw failure
         } catch (failure: ModelArtifactVerificationException) {
@@ -152,6 +166,7 @@ class AtomicModelInstaller(
     ) {
         val buffer = ByteArray(64 * 1024)
         ModelFileRole.entries.forEach { role ->
+            cancellation.check()
             val file = manifest.filesByRole.getValue(role)
             val destination = temp.resolve(file.relativePath).normalize()
             check(destination.startsWith(temp)) { "model destination escaped temp" }
@@ -172,6 +187,8 @@ class AtomicModelInstaller(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: ModelArtifactVerificationException) {
+                // Closing a cancelled document descriptor can surface as an I/O failure.
+                cancellation.check()
                 throw verificationAsInstallationFailure(failure)
             } catch (failure: Error) {
                 if (failure.isFatalModelFailure()) throw failure
@@ -179,6 +196,7 @@ class AtomicModelInstaller(
                     "model installation failed: role=${role.safeName()} type=${failure.safeType()}",
                 )
             } catch (failure: Throwable) {
+                cancellation.check()
                 throw ModelInstallationException(
                     "model installation failed: role=${role.safeName()} type=${failure.safeType()}",
                 )
@@ -187,7 +205,7 @@ class AtomicModelInstaller(
     }
 
     private fun writeCompletionMarker(temp: Path, fingerprint: String) {
-        val marker = temp.resolve(COMPLETION_MARKER)
+        val marker = temp.resolve(MODEL_COMPLETION_MARKER)
         FileChannel.open(
             marker,
             StandardOpenOption.CREATE_NEW,
@@ -201,124 +219,6 @@ class AtomicModelInstaller(
             channel.force(true)
         }
     }
-
-    private fun verifyInstalled(
-        manifest: ModelArtifactManifest,
-        target: Path,
-    ): VerifiedModel {
-        verifyExactTree(manifest, target)
-        val marker = readCompletionMarker(target.resolve(COMPLETION_MARKER))
-        if (marker != manifest.contentFingerprint) {
-            throw ModelInstallationException("model installation failed: reason=marker")
-        }
-
-        val buffer = ByteArray(64 * 1024)
-        ModelFileRole.entries.forEach { role ->
-            val file = manifest.filesByRole.getValue(role)
-            val path = target.resolve(file.relativePath).normalize()
-            try {
-                Files.newByteChannel(
-                    path,
-                    setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS),
-                ).use { channel ->
-                    Channels.newInputStream(channel).use { input ->
-                        verifier.copyAndVerify(file, input, output = null, buffer = buffer)
-                    }
-                }
-            } catch (failure: ModelArtifactVerificationException) {
-                throw verificationAsInstallationFailure(failure)
-            } catch (failure: Error) {
-                if (failure.isFatalModelFailure()) throw failure
-                throw ModelInstallationException(
-                    "model installation failed: role=${role.safeName()} type=${failure.safeType()}",
-                )
-            } catch (failure: Throwable) {
-                throw ModelInstallationException(
-                    "model installation failed: role=${role.safeName()} type=${failure.safeType()}",
-                )
-            }
-        }
-        return VerifiedModel.fromVerifiedInstallation(manifest, target)
-    }
-
-    private fun readCompletionMarker(marker: Path): String {
-        try {
-            if (Files.size(marker) != FINGERPRINT_LENGTH.toLong()) {
-                throw ModelInstallationException("model installation failed: reason=marker")
-            }
-            Files.newByteChannel(
-                marker,
-                setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS),
-            ).use { channel ->
-                val buffer = ByteBuffer.allocate(FINGERPRINT_LENGTH + 1)
-                while (buffer.hasRemaining() && channel.read(buffer) >= 0) {
-                    // Read one bounded marker and one sentinel byte.
-                }
-                if (buffer.position() != FINGERPRINT_LENGTH) {
-                    throw ModelInstallationException("model installation failed: reason=marker")
-                }
-                buffer.flip()
-                val bytes = ByteArray(FINGERPRINT_LENGTH)
-                buffer.get(bytes)
-                return String(bytes, StandardCharsets.US_ASCII)
-            }
-        } catch (failure: ModelInstallationException) {
-            throw failure
-        } catch (failure: Error) {
-            if (failure.isFatalModelFailure()) throw failure
-            throw operationFailure("read-marker", failure)
-        } catch (failure: Throwable) {
-            throw operationFailure("read-marker", failure)
-        }
-    }
-
-    private fun verifyExactTree(manifest: ModelArtifactManifest, tree: Path) {
-        if (!Files.isDirectory(tree, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(tree)) {
-            throw ModelInstallationException("model installation failed: reason=unexpected-tree")
-        }
-        val expectedFiles = manifest.filesByRole.values.map { it.relativePath }.toMutableSet().apply {
-            add(COMPLETION_MARKER)
-        }
-        val expectedDirectories = mutableSetOf<String>()
-        manifest.filesByRole.values.forEach { file ->
-            var parent = tree.fileSystem.getPath(file.relativePath).parent
-            while (parent != null) {
-                expectedDirectories += parent.toString().replace('\\', '/')
-                parent = parent.parent
-            }
-        }
-
-        try {
-            Files.walk(tree).use { paths ->
-                val iterator = paths.iterator()
-                while (iterator.hasNext()) {
-                    val path = iterator.next()
-                    if (path == tree) continue
-                    if (Files.isSymbolicLink(path)) unexpectedTree()
-                    val relative = tree.relativize(path).toString().replace('\\', '/')
-                    when {
-                        Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> {
-                            if (relative !in expectedDirectories) unexpectedTree()
-                        }
-                        Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> {
-                            if (relative !in expectedFiles) unexpectedTree()
-                        }
-                        else -> unexpectedTree()
-                    }
-                }
-            }
-        } catch (failure: ModelInstallationException) {
-            throw failure
-        } catch (failure: Error) {
-            if (failure.isFatalModelFailure()) throw failure
-            throw operationFailure("verify-tree", failure)
-        } catch (failure: Throwable) {
-            throw operationFailure("verify-tree", failure)
-        }
-    }
-
-    private fun unexpectedTree(): Nothing =
-        throw ModelInstallationException("model installation failed: reason=unexpected-tree")
 
     private fun targetFor(manifest: ModelArtifactManifest): Path {
         val target = root.resolve(manifest.id)
@@ -411,6 +311,8 @@ class AtomicModelInstaller(
     private fun syncDirectory(directory: Path) {
         try {
             directorySync.sync(directory)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Error) {
             if (failure.isFatalModelFailure()) throw failure
             throw operationFailure("directory-sync", failure)
@@ -441,8 +343,8 @@ class AtomicModelInstaller(
             }
         } catch (failure: ModelInstallationException) {
             throw failure
-        } catch (_: SanitizedInstallationCancellation) {
-            throw SanitizedInstallationCancellation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Error) {
             if (failure.isFatalModelFailure()) throw failure
             throw operationFailure("lock", failure)
@@ -484,8 +386,6 @@ class AtomicModelInstaller(
         CancellationException("model installation cancelled")
 
     private companion object {
-        const val COMPLETION_MARKER = ".install-complete"
-        const val FINGERPRINT_LENGTH = 64
         const val LOCK_FILE = ".installer.lock"
         const val TEMP_PREFIX = ".tmp-"
         val ROOT_MONITORS = ConcurrentHashMap<String, Any>()
