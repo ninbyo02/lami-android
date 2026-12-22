@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.asr
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
@@ -416,13 +417,7 @@ private class WakeMicrophone(
 ) : AutoCloseable {
     private val interrupted = AtomicBoolean(false)
     private val source = AudioRecordFrameSource(
-        input = input ?: run {
-            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                throw SecurityException("microphone permission is not granted")
-            }
-            AndroidAudioRecordInput.create(source = sourceType,
-                expectedBluetoothInputType = expectedBluetoothInputType)
-        },
+        input = input ?: openMicrophone(sourceType, expectedBluetoothInputType),
         permissionGate = AndroidMicrophonePermissionGate(context),
         observer = AudioCaptureObserver { event ->
             when (event) {
@@ -434,6 +429,17 @@ private class WakeMicrophone(
         capacityFrames = if (input == null) 100 else 550,
         publishLevels = false,
     )
+
+    // The permission is checked immediately before constructing the recorder.
+    // AudioRecordFrameSource checks it again before recording and on every read.
+    @SuppressLint("MissingPermission")
+    private fun openMicrophone(sourceType: AudioInputSource, expectedBluetoothInputType: Int?): AudioCaptureInput {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("microphone permission is not granted")
+        }
+        return AndroidAudioRecordInput.create(source = sourceType,
+            expectedBluetoothInputType = expectedBluetoothInputType)
+    }
 
     suspend fun readWakeCandidate(
         spotter: JapaneseKeywordSpotter,
