@@ -1,8 +1,10 @@
 package io.github.ninbyo02.remotest
 
 import android.app.Activity
+import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.InputDevice
@@ -15,16 +17,25 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import io.github.ninbyo02.lami.infrared.InfraredHoldController
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
+import io.github.ninbyo02.lami.infrared.InfraredTransmitRouter
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.IrRemoteAction
 import io.github.ninbyo02.lami.infrared.IrRemoteDevice
 import io.github.ninbyo02.lami.infrared.IrSignalSource
 import io.github.ninbyo02.lami.infrared.PanasonicLightingOperation
-import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
+import io.github.ninbyo02.lami.infrared.PhoneIrCapabilities
+import io.github.ninbyo02.lami.infrared.RemoteControlCoordinator
 import io.github.ninbyo02.lami.infrared.panasonicLightingSignal
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -166,6 +177,85 @@ class InfraredHoldInstrumentedTest {
     }
 
     @Test
+    fun changedRegistrationRejectsLongPressOnStaleButton() = withFixture { fixture ->
+        assertStaleHoldRejected(fixture) { fixture.changeBrightnessChannel() }
+    }
+
+    @Test
+    fun changedSelectionRejectsLongPressOnStaleButton() = withFixture { fixture ->
+        assertStaleHoldRejected(fixture) { fixture.selectTelevision() }
+    }
+
+    @Test
+    fun registrationChangeDuringFirstFrameCancelsHeldTransmission() = withFixture { fixture ->
+        val activity = fixture.open()
+        val bright = onMain { sendButton(activity, fixture.bright) }
+        val controller = holdController(activity)
+        val entered = CountDownLatch(1)
+        val finishFrame = CountDownLatch(1)
+        fixture.transmitter.onNextFrame.set {
+            entered.countDown()
+            check(finishFrame.await(5, TimeUnit.SECONDS))
+        }
+        val down = touchDown(bright)
+        try {
+            assertTrue("最初の送信が始まりませんでした。", entered.await(5, TimeUnit.SECONDS))
+            onMain {
+                fixture.changeBrightnessChannel()
+                assertFalse("登録変更の通知で長押しが停止しませんでした。", controller.isActive)
+                assertTrue("送信中のフレームが終わるまで操作を占有する必要があります。", controller.isBusy)
+                assertFalse(deviceSpinner(activity).isEnabled)
+            }
+        } finally {
+            finishFrame.countDown()
+        }
+        waitUntil("連続送信終了後に操作が有効になりません。") { onMain { deviceSpinner(activity).isEnabled } }
+        release(bright, down)
+        assertStops(fixture)
+        assertEquals("登録変更後に古い信号を送信しました。", 1, fixture.transmitter.snapshot().size)
+        assertEquals(fixture.bright.signal, fixture.transmitter.snapshot().single().signal)
+        assertEquals(fixture.changedBrightness,
+            fixture.store.load().single { it.id == fixture.lighting.id }.actions.single { it.id == fixture.bright.id })
+    }
+
+    @Test
+    fun savedSelectionChangeStopsRepeatsEvenBeforePreferenceCallbackRuns() = withFixture { fixture ->
+        assertChangedTargetStopsBeforeCallback(fixture) { fixture.selectTelevision() }
+        assertEquals(fixture.television.id, fixture.preferences.getString(SELECTION_KEY, null))
+        fixture.assertSavedDataUnchanged()
+    }
+
+    @Test
+    fun registrationChangeStopsRepeatsEvenBeforePreferenceCallbackRuns() = withFixture { fixture ->
+        assertChangedTargetStopsBeforeCallback(fixture) { fixture.changeBrightnessChannel() }
+        assertEquals(fixture.changedBrightness,
+            fixture.store.load().single { it.id == fixture.lighting.id }.actions.single { it.id == fixture.bright.id })
+    }
+
+    @Test
+    fun releaseWhileFrameWaitsForTransmitLockPreventsEmission() = withFixture { fixture ->
+        val activity = fixture.open()
+        val bright = onMain { sendButton(activity, fixture.bright) }
+        val controller = holdController(activity)
+        synchronized(RemoteControlCoordinator.shared.transmissionLock) {
+            val down = touchDown(bright)
+            waitUntil("連続送信ワーカーが送信ロックで待機しませんでした。") {
+                Thread.getAllStackTraces().any { (thread, stack) ->
+                    thread.name == "LamiInfraredHold" && thread.state == Thread.State.BLOCKED &&
+                        stack.any { it.className == InfraredRemotesActivity::class.java.name && it.methodName == "transmitSerially" }
+                }
+            }
+            release(bright, down)
+            assertFalse(controller.isActive)
+            assertTrue(controller.isBusy)
+        }
+        waitUntil("取消済みの送信ワーカーが終了しません。") { onMain { deviceSpinner(activity).isEnabled } }
+        assertStops(fixture)
+        assertEquals("送信ロック待ちで取り消されたフレームを送信しました。", 0, fixture.transmitter.snapshot().size)
+        fixture.assertSavedDataUnchanged()
+    }
+
+    @Test
     fun failedHeldFrameReleasesBusyStateAndNeverRetriesAutomatically() = withFixture { fixture ->
         val activity = fixture.open()
         val bright = onMain { sendButton(activity, fixture.bright) }
@@ -197,6 +287,7 @@ class InfraredHoldInstrumentedTest {
     }
 
     private inner class Fixture(
+        val preferences: SharedPreferences,
         val store: InfraredRemoteStore,
         val baseline: List<IrRemoteDevice>,
         val lighting: IrRemoteDevice,
@@ -208,24 +299,26 @@ class InfraredHoldInstrumentedTest {
         val tvPower: IrRemoteAction,
     ) {
         val transmitter = FakeTransmitter()
+        val changedBrightness = bright.copy(signal = panasonicLightingSignal(PanasonicLightingOperation.BRIGHTER, 2, 38))
         var activity: InfraredRemotesActivity? = null
         fun open(): InfraredRemotesActivity {
-            val opened = instrumentation.startActivitySync(
-                InfraredRemotesActivity.operationIntent(instrumentation.targetContext)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ) as InfraredRemotesActivity
+            val opened = launchFakePhoneHoldActivity(instrumentation, transmitter::send)
             activity = opened
-            // A shared private I/O function keeps the complete UI path testable without a public
-            // production hook, and also intercepts any erroneous click following a long press.
-            onMain {
-                val field = InfraredRemotesActivity::class.java.getDeclaredField("transmitSignal")
-                field.isAccessible = true
-                val fake: (RemoSignal) -> Unit = { transmitter.send(it) }
-                field.set(opened, fake)
-            }
             instrumentation.waitForIdleSync()
             waitUntil("操作画面のフォーカスが得られませんでした。") { onMain { opened.hasWindowFocus() } }
             return opened
+        }
+        fun changeBrightnessChannel() {
+            val current = store.load()
+            val updated = current.map { device ->
+                if (device.id == lighting.id) device.copy(actions = device.actions.map {
+                    if (it.id == bright.id) changedBrightness else it
+                }) else device
+            }
+            store.save(updated, expected = current)
+        }
+        fun selectTelevision() {
+            check(preferences.edit().putString(SELECTION_KEY, television.id).commit())
         }
         fun finish() {
             activity?.let { current -> onMain { current.finish() } }
@@ -249,6 +342,7 @@ class InfraredHoldInstrumentedTest {
         private val concurrent = AtomicInteger(0)
         val maxConcurrent = AtomicInteger(0)
         val failNext = AtomicReference<Throwable?>(null)
+        val onNextFrame = AtomicReference<(() -> Unit)?>(null)
         fun send(signal: RemoSignal) {
             val simultaneous = concurrent.incrementAndGet()
             maxConcurrent.updateAndGet { maxOf(it, simultaneous) }
@@ -256,6 +350,7 @@ class InfraredHoldInstrumentedTest {
                 Thread.currentThread().id)
             synchronized(emissions) { emissions.add(emission) }
             try {
+                onNextFrame.getAndSet(null)?.invoke()
                 // Model a synchronous emitter that takes time to finish a frame.
                 SystemClock.sleep(30)
                 failNext.getAndSet(null)?.let { throw it }
@@ -291,10 +386,7 @@ class InfraredHoldInstrumentedTest {
         val fixtures = listOf(lighting, television)
         val fixtureIds = fixtures.mapTo(HashSet()) { it.id }
         val baseline = store.load()
-        val capabilities = PhoneInfraredSender(target).capabilities()
-        assertTrue("この端末で38 kHzのUI入力を検証できません。", capabilities.hasEmitter &&
-            capabilities.problem == null && capabilities.carrierRangesHz.any { 38_000 in it })
-        val fixture = Fixture(store, baseline, lighting, television, bright, dim, full, learnedLookalike, tvPower)
+        val fixture = Fixture(preferences, store, baseline, lighting, television, bright, dim, full, learnedLookalike, tvPower)
         var primaryFailure: Throwable? = null
         try {
             store.save(baseline + fixtures, expected = baseline)
@@ -338,6 +430,59 @@ class InfraredHoldInstrumentedTest {
         }
         return down
     }
+
+    private fun assertStaleHoldRejected(fixture: Fixture, change: () -> Unit) {
+        val activity = fixture.open()
+        val bright = onMain { sendButton(activity, fixture.bright) }
+        onMain(change)
+        val down = touchDown(bright)
+        waitUntil("古い登録内容に対する長押しが拒否されませんでした。") {
+            fixture.transmitter.snapshot().isNotEmpty() || onMain {
+                views(activity.window.decorView).filterIsInstance<TextView>().any {
+                    it.tag == "remote-ui-status" && it.text.contains("登録内容か対象が変わった")
+                }
+            }
+        }
+        release(bright, down)
+        assertStops(fixture)
+        assertEquals("古い機器・操作の信号を送信しました。", 0, fixture.transmitter.snapshot().size)
+    }
+
+    private fun assertChangedTargetStopsBeforeCallback(fixture: Fixture, change: () -> Unit) {
+        val activity = fixture.open()
+        val bright = onMain { sendButton(activity, fixture.bright) }
+        val controller = holdController(activity)
+        val entered = CountDownLatch(1)
+        val changeTarget = CountDownLatch(1)
+        fixture.transmitter.onNextFrame.set {
+            entered.countDown()
+            check(changeTarget.await(5, TimeUnit.SECONDS))
+            change()
+        }
+        val down = touchDown(bright)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            // SharedPreferences dispatches a worker's change notification on the main looper.
+            // Keep that looper occupied until the next frame has had to validate its target.
+            onMain {
+                changeTarget.countDown()
+                waitUntil("登録内容か対象が変わっても連続送信が終了しません。") {
+                    !controller.isBusy || fixture.transmitter.snapshot().size > 1
+                }
+                assertEquals("対象変更後のフレームを送信しました。", 1, fixture.transmitter.snapshot().size)
+                assertFalse(controller.isBusy)
+            }
+        } finally {
+            changeTarget.countDown()
+        }
+        waitUntil("連続送信終了後に操作が有効になりません。") { onMain { deviceSpinner(activity).isEnabled } }
+        release(bright, down)
+        assertStops(fixture)
+        assertEquals(1, fixture.transmitter.snapshot().size)
+    }
+
+    private fun holdController(activity: Activity) = InfraredRemotesActivity::class.java.getDeclaredField("holdController")
+        .apply { isAccessible = true }.get(activity) as InfraredHoldController
 
     private fun touchDown(button: Button): Long = onMain {
         assertTrue(button.isEnabled)
@@ -435,4 +580,28 @@ class InfraredHoldInstrumentedTest {
     }
 
     private companion object { const val SELECTION_KEY = "selected_device_id" }
+}
+
+/** Exercise routing and signal preparation on both hardware and an emulator without an IR emitter. */
+internal fun launchFakePhoneHoldActivity(instrumentation: Instrumentation, transmit: (RemoSignal) -> Unit): InfraredRemotesActivity {
+    val router = InfraredTransmitRouter(
+        loadSettings = { InfraredTransmitSettings() },
+        phoneCapabilities = { PhoneIrCapabilities(true, listOf(38_000..38_000, 40_000..40_000)) },
+        phoneTransmit = transmit,
+        remoTransmit = { _, _, _ -> error("Hold tests must never send to Remo") },
+    )
+    val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+    val callback = ActivityLifecycleCallback { created, stage ->
+        if (created is InfraredRemotesActivity && stage == Stage.CREATED) {
+            InfraredRemotesActivity::class.java.getDeclaredField("transmitRouter\$delegate")
+                .apply { isAccessible = true }.set(created, lazyOf(router))
+        }
+    }
+    monitor.addLifecycleCallback(callback)
+    return try {
+        instrumentation.startActivitySync(InfraredRemotesActivity.operationIntent(instrumentation.targetContext)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InfraredRemotesActivity
+    } finally {
+        monitor.removeLifecycleCallback(callback)
+    }
 }

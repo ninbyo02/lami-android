@@ -83,7 +83,7 @@ open class InfraredRemotesActivity : Activity() {
     private val cloudAcProvider by lazy { androidNatureCloudAcProvider(this) }
     private var transmitSnapshot: InfraredTransmitSnapshot? = null
     private val routedTransmission = ThreadLocal<InfraredTransmitSnapshot>()
-    @Volatile private var holdingTransmitSnapshot: InfraredTransmitSnapshot? = null
+    @Volatile private var holdingTarget: HoldTarget? = null
     private var sourceRefreshPending = false
     private lateinit var transmitSourceInfo: TextView
     private var transmitGuidance: TextView? = null
@@ -104,7 +104,6 @@ open class InfraredRemotesActivity : Activity() {
     private lateinit var holdController: InfraredHoldController
     private val repeatButtons = mutableListOf<Button>()
     private var holdingButton: Button? = null
-    private var holdingActionName: String? = null
     private var holdFailure: String? = null
     private val buttons = mutableListOf<Button>()
     private val rowButtons = mutableListOf<Button>()
@@ -241,6 +240,11 @@ open class InfraredRemotesActivity : Activity() {
             runOnUiThread {
                 val id = inlineVoiceExpectedId
                 if (id != null && !inlineVoiceTargetMatches(id)) cancelInlineVoice()
+                if (prefs === preferences && holdingTarget != null && holdController.isActive) {
+                    holdFailure = HOLD_TARGET_CHANGED
+                    report(HOLD_TARGET_CHANGED, true)
+                    cancelRepeatInteraction()
+                }
                 if (prefs === preferences && lamiVoiceRequest?.let { !lamiVoiceTargetMatches(it) } == true) {
                     cancelLamiVoice()
                 }
@@ -251,6 +255,13 @@ open class InfraredRemotesActivity : Activity() {
     private data class InlineVoiceButtonStyle(
         val label: CharSequence, val description: CharSequence?, val colors: ColorStateList,
         val tint: ColorStateList?, val minHeight: Int, val minimumHeight: Int,
+    )
+
+    private data class HoldTarget(
+        val deviceId: String,
+        val action: IrRemoteAction,
+        val snapshot: InfraredTransmitSnapshot,
+        val registration: String,
     )
 
     private class LamiVoiceRequest(
@@ -360,11 +371,10 @@ open class InfraredRemotesActivity : Activity() {
                 controlCoordinator.endExclusiveSession(holdSessionOwner)
                 runOnUiThread {
                     if (!isDestroyed && holdingButton != null) {
-                        val name = holdingActionName.orEmpty()
+                        val name = holdingTarget?.action?.name.orEmpty()
                         holdingButton?.apply { isPressed = false; parent?.requestDisallowInterceptTouchEvent(false) }
                         holdingButton = null
-                        holdingActionName = null
-                        holdingTransmitSnapshot = null
+                        holdingTarget = null
                         busy = false
                         if (holdFailure == null) report("「" + name + "」の連続操作を停止しました。")
                         holdFailure = null
@@ -1640,8 +1650,15 @@ open class InfraredRemotesActivity : Activity() {
     }
 
     private fun transmitSerially(signal: RemoSignal) {
-        val snapshot = holdingTransmitSnapshot ?: throw IOException("連続操作の送信元を確認できません。")
-        synchronized(transmitLock) { transmitUsingSnapshot(signal, snapshot) }
+        synchronized(transmitLock) {
+            if (!holdController.isActive) return
+            val target = holdingTarget ?: throw IOException("連続操作の対象を確認できません。")
+            val current = isHoldTargetCurrent(target)
+            // A frame may have been accepted by the controller before it acquired transmitLock.
+            if (!holdController.isActive) return
+            if (!current) throw IOException(HOLD_TARGET_CHANGED)
+            transmitUsingSnapshot(signal, target.snapshot)
+        }
     }
 
     private fun <T> withManualTransmission(work: () -> T): T {
@@ -2538,15 +2555,39 @@ open class InfraredRemotesActivity : Activity() {
             identifyPanasonicLightingPreset(action.signal)?.operation?.isRepeatable == true) ||
             supportsSonyTvContinuousAction(action))
 
+    private fun captureHoldTarget(action: IrRemoteAction, snapshot: InfraredTransmitSnapshot): HoldTarget? = runCatching {
+        synchronized(preferences) {
+            val device = selectedDevice() ?: return@synchronized null
+            val registration = preferences.getString(InfraredRemoteStore.STORAGE_KEY, null) ?: return@synchronized null
+            val registered = InfraredRemoteJson.decode(registration).singleOrNull { it.id == device.id }
+            if (registered != device || device.actions.singleOrNull { it.id == action.id } != action ||
+                preferences.getString("selected_device_id", null) != device.id) return@synchronized null
+            HoldTarget(device.id, action, snapshot, registration)
+        }
+    }.getOrNull()
+
+    // Compare the exact validated document so Sony's 45 ms repeats need not reparse every stored signal.
+    private fun isHoldTargetCurrent(target: HoldTarget): Boolean = runCatching {
+        synchronized(preferences) {
+            selectedId == target.deviceId && preferences.getString("selected_device_id", null) == target.deviceId &&
+                preferences.getString(InfraredRemoteStore.STORAGE_KEY, null) == target.registration
+        }
+    }.getOrDefault(false)
+
     private fun startContinuousAction(button: Button, action: IrRemoteAction): Boolean {
         if (isLearningScreen || busy || lamiVoiceRequest != null || hasInlineVoiceWork() || !hasWindowFocus() ||
             isFinishing || !button.isEnabled || !button.isPressed ||
             !storageAvailable || !emitterAvailable || !supportsContinuousAction(action)) return false
         val snapshot = operationSnapshot() ?: return true
         if (snapshot.source != InfraredTransmitSource.PHONE) return false
-        val sonyPlan = try { sonyTvHoldPlan(action, phoneCapabilities) }
+        val target = captureHoldTarget(action, snapshot)
+        if (target == null) {
+            report(HOLD_TARGET_CHANGED, true)
+            return true
+        }
+        val sonyPlan = try { sonyTvHoldPlan(target.action, phoneCapabilities) }
             catch (error: Exception) { report(error.message.orEmpty(), true); return true }
-        val signal = try { sonyPlan?.initialSignal ?: prepareSelectedTransmission(action) }
+        val signal = try { sonyPlan?.initialSignal ?: prepareSelectedTransmission(target.action, target.snapshot) }
             catch (error: Exception) { report(error.message.orEmpty(), true); return true }
         if (!controlCoordinator.tryBeginExclusiveSession(holdSessionOwner)) {
             report("別のリモコン操作が進行中です。操作が終わってからお試しください。", true)
@@ -2554,8 +2595,7 @@ open class InfraredRemotesActivity : Activity() {
         }
         busy = true
         holdingButton = button
-        holdingTransmitSnapshot = snapshot
-        holdingActionName = action.name
+        holdingTarget = target
         holdFailure = null
         button.parent?.requestDisallowInterceptTouchEvent(true)
         updateEnabled()
@@ -2564,8 +2604,7 @@ open class InfraredRemotesActivity : Activity() {
             controlCoordinator.endExclusiveSession(holdSessionOwner)
             button.parent?.requestDisallowInterceptTouchEvent(false)
             holdingButton = null
-            holdingActionName = null
-            holdingTransmitSnapshot = null
+            holdingTarget = null
             busy = false
             updateEnabled()
             return false
@@ -3485,6 +3524,7 @@ open class InfraredRemotesActivity : Activity() {
         private const val INLINE_TV_MIC_PERMISSION = 505
         private const val LAMI_REMOTE_MIC_PERMISSION = 506
         private const val LAMI_VOICE_LABEL = "LAMIに話す"
+        private const val HOLD_TARGET_CHANGED = "登録内容か対象が変わったため、連続送信を中止しました。"
         private const val VOICE_COMMAND = "command"
         private const val VOICE_TV_TEXT = "tv_text"
         private val CATEGORIES = listOf("テレビ", "照明", "エアコン", "扇風機", "オーディオ", "その他")
