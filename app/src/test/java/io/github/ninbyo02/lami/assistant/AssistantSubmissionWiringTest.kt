@@ -24,6 +24,19 @@ class AssistantSubmissionWiringTest {
         assertFalse(main.contains("setShowWhenLocked("))
         assertFalse(main.contains("setTurnScreenOn("))
     }
+    @Test fun voiceInteractionServicesAreRestrictedToAndroidAndKeyguardLaunchIsDisabled() {
+        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+        val manifest = parser.parse(File("src/main/AndroidManifest.xml"))
+        val ns = "http://schemas.android.com/apk/res/android"
+        val services = manifest.getElementsByTagName("service")
+        val names = setOf(".assistant.LamiVoiceInteractionService", ".assistant.LamiVoiceInteractionSessionService")
+        val protectedServices = (0 until services.length).map { services.item(it) as org.w3c.dom.Element }
+            .filter { it.getAttributeNS(ns, "name") in names }
+        assertEquals(names, protectedServices.map { it.getAttributeNS(ns, "name") }.toSet())
+        assertTrue(protectedServices.all { it.getAttributeNS(ns, "permission") == "android.permission.BIND_VOICE_INTERACTION" })
+        val metadata = parser.parse(File("src/main/res/xml/lami_voice_interaction_service.xml")).documentElement
+        assertEquals("false", metadata.getAttributeNS(ns, "supportsLaunchVoiceAssistFromKeyguard"))
+    }
     @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
         val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
         val authorization = entry.indexOf("AssistantLauncher.consumeLaunch(this, request) ?: return")

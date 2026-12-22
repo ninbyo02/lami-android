@@ -140,10 +140,11 @@ class AndroidTtsController internal constructor(
             }
 
             override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                if (audio == null || audio.isEmpty() || utteranceId == null) return
                 cueSynthesis?.onAudioAvailable(utteranceId, audio)
                 // Only the first PCM callback is needed for latency measurement. Do not
                 // post every audio buffer or retain/copy PCM on the application thread.
-                if (audio == null || audio.isEmpty() || utteranceId == null || !awaitingFirstAudio.remove(utteranceId)) return
+                if (!awaitingFirstAudio.remove(utteranceId)) return
                 val readyAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
                     val submittedAt = submittedUtterances[utteranceId]?.submittedAtMs ?: return@post

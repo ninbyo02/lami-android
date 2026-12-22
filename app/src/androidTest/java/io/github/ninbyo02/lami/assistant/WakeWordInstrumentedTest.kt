@@ -28,7 +28,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -118,6 +117,7 @@ class WakeWordInstrumentedTest {
             preferences.setWakeWordConfiguration(phrase, "", true)
             key(223) // KEYCODE_SLEEP
             withTimeout(30_000) { while (power.isInteractive) delay(100) }
+            assumeTrue("Screen-off invocation requires a device without an active keyguard", isAssistantInputUnlocked(context))
             withTimeout(30_000) { WakeWordStandby.status.first { it == WakeWordStandbyStatus.LISTENING } }
             val baseline = IntegratedAssistantRequests.state.value.latestId
             val invocation = async {
@@ -166,9 +166,7 @@ class WakeWordInstrumentedTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 val ready = CompletableDeferred<Unit>()
                 val result = async(Dispatchers.IO) {
-                    WakeWordStandby.microphone.withLock {
-                        recognizeWakeCommand(context, false, { ready.complete(Unit) }, {}, {})
-                    }
+                    recognizeWakeCommand(context, false, { ready.complete(Unit) }, {}, {})
                 }
                 try {
                     withTimeout(20_000) { ready.await() }

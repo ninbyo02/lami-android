@@ -5,4 +5,4 @@
     android:sessionService="io.github.ninbyo02.lami.assistant.LamiVoiceInteractionSessionService"
     android:recognitionService="unused_on_android_12_and_later"
     android:supportsAssist="true"
-    android:supportsLaunchVoiceAssistFromKeyguard="true" />
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />
