@@ -25,9 +25,10 @@ class AudioRecordFrameSourceTest {
             override fun routedDeviceId(): Int? = null
             override fun read(target: ShortArray, offset: Int, length: Int): Int {
                 if (endOfInput) return 0
-                target.fill(100, offset, offset + length)
+                val count = minOf(length, 320)
+                target.fill(100, offset, offset + count)
                 endOfInput = true
-                return length
+                return count
             }
             override fun stop() = Unit
             override fun release() { released = true }

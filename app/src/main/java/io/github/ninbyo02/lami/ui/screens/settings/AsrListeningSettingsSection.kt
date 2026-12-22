@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
+import io.github.ninbyo02.lami.asr.foundation.wake.DEFAULT_WAKE_WORD
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordMatcher
 import io.github.ninbyo02.lami.assistant.AssistantLauncher
 import kotlinx.coroutines.launch
@@ -46,7 +47,7 @@ internal fun AsrListeningSettingsSection() {
     var threshold by remember { mutableStateOf("650") }
     var silence by remember { mutableStateOf("800") }
     var noSpeech by remember { mutableStateOf("10000") }
-    var phrase by remember { mutableStateOf("ラミ") }
+    var phrase by remember { mutableStateOf(DEFAULT_WAKE_WORD) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var savingAutoSend by remember { mutableStateOf(false) }
@@ -71,8 +72,8 @@ internal fun AsrListeningSettingsSection() {
             error = "RMSは100～4000、終了無音は420～800 ms、発話待ちは3000～10000 ms。時間は20 ms刻みです。"
             return
         }
-        if (runCatching { WakeWordMatcher(phrase) }.isFailure) {
-            error = "呼びかけは2～24文字の文字・数字で指定してください。"
+        if (runCatching { WakeWordMatcher(phrase, 1..64) }.isFailure) {
+            error = "呼びかけは1～64文字の文字・数字で指定してください。"
             return
         }
         val selectedPhrase = phrase.trim()
@@ -142,7 +143,7 @@ internal fun AsrListeningSettingsSection() {
         Button(onClick = { save(false) }, enabled = !saving && !savingAutoSend && savedSettings != null && savedPhrase != null && savedAutoSend != null && savedSilenceSeconds != null) { Text("保存") }
         if (BuildConfig.DEBUG) {
             Button(onClick = { save(true) }, enabled = !saving && !savingAutoSend && savedSettings != null && savedPhrase != null && savedAutoSend != null && savedSilenceSeconds != null) {
-                Text("呼びかけ待機を開始（60秒・試験）")
+                Text("音声入力を開始（試験）")
             }
         }
     }

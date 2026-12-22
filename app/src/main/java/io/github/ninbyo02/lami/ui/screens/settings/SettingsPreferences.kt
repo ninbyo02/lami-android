@@ -467,10 +467,18 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun setWakeWordPhrase(value: String) {
-        WakeWordMatcher(value)
+        WakeWordMatcher(value, 1..64)
+        val phrase = value.trim()
         context.dataStore.edit { preferences ->
-            if (preferences[wakeWordPhraseKey] != value.trim()) preferences.remove(wakeWordReadingKey)
-            preferences[wakeWordPhraseKey] = value.trim()
+            if ((preferences[wakeWordPhraseKey] ?: DEFAULT_WAKE_WORD) != phrase) {
+                if (preferences[wakeWordEnabledKey] == true) {
+                    val wakeWord = JapaneseWakeWord.compile(phrase)
+                    preferences[wakeWordReadingKey] = wakeWord.reading
+                } else {
+                    preferences.remove(wakeWordReadingKey)
+                }
+            }
+            preferences[wakeWordPhraseKey] = phrase
         }
     }
 

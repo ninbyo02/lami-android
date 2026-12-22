@@ -149,7 +149,7 @@ internal fun WakeWordSettingsSection() {
             singleLine = true,
             enabled = !saving,
         )
-        Text("呼びかけを確認すると短く振動します。待機中の音声は端末内で処理し、音声入力・再生やアシスタント処理中は待機を休止します。",
+        Text("呼びかけを確認すると端末の触覚設定に応じて短く振動します。待機中の音声は端末内で処理し、音声入力・再生やアシスタント処理中は待機を休止します。",
             style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Button(onClick = { save(configuration?.enabled == true) }, enabled = configuration != null && !saving,
