@@ -52,7 +52,8 @@ internal fun AssistantSettingsRow() {
     }
     SettingsNavRowItem(
         headline = "標準アシスタントに設定",
-        supporting = if (selected) "LAMIが選択されています" else "Androidの設定でLAMIを選択します",
+        supporting = if (selected) "LAMIが選択されています。画面について質問するには、Androidで画面の内容とスクリーンショットの使用を許可してください。"
+            else "Androidの設定でLAMIを選択します",
         leadingIcon = Icons.Filled.Mic,
         testTag = "assistant-settings",
         onClick = {

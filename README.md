@@ -51,6 +51,7 @@ The feature list covers the development source. Experimental features have addit
 |---|---|
 | Chat and history | Jetpack Compose chat, streaming display, Markdown/code blocks, attachments, Room-backed conversation storage, and chat-title search. |
 | Live conversation | Voice conversation with a character view, optional camera, and an interaction lock. Requires a configured chat model and a supported speech recognizer. |
+| Screen questions | Ask about the screen shown when invoking LAMI as the Android assistant. Requires an image-capable model and permission to use screenshots. |
 | Remote models | Register inference servers and choose a model in chat. Media and tool support depend on the selected server/model and capability checks. [Server types](#remote-backends) |
 | Local-model controls | Model import/selection, backend routing, lifecycle management, inference statistics, and diagnostics. The inference runtimes below remain experimental. |
 | Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, `device-motion`, and `link-test-payment` skills are loaded by the app. |

@@ -88,6 +88,21 @@ class AssistantEntryActivityTest {
     }
 
     @Test
+    fun screenTicketStaysInsideTheSingleUseLaunchAuthorization() {
+        val context = RuntimeEnvironment.getApplication()
+        val ticket = AssistantScreenHandoff.issue(null)
+        AssistantLauncher.launchAssist(context, screenTicket = ticket)
+        val launch = checkNotNull(shadowOf(context).nextStartedActivity)
+        val duplicate = Intent(launch)
+
+        assertNull(launch.extras)
+        assertEquals(ticket, AssistantLauncher.consumeLaunch(context, launch)?.screenTicket)
+        assertNull(AssistantLauncher.consumeLaunch(context, duplicate))
+        checkNotNull(AssistantScreenHandoff.consume(ticket))
+        assertNull(AssistantScreenHandoff.consume(ticket))
+    }
+
+    @Test
     fun ordinaryMainIntentsCannotConsumeAnAuthorization() {
         val context = RuntimeEnvironment.getApplication()
         AssistantLauncher.launchAssist(context)

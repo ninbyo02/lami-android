@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import io.github.ninbyo02.lami.assistant.AssistantLauncher
+import io.github.ninbyo02.lami.assistant.AssistantScreenHandoff
 import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
 
 import android.content.pm.ActivityInfo
@@ -358,8 +359,9 @@ class MainActivity : ComponentActivity() {
     private fun acceptAssistantIntent(request: Intent) {
         val launch = AssistantLauncher.consumeLaunch(this, request) ?: return
         val wake = launch.wakeDetection
-        if (wake != null) IntegratedAssistantRequests.requestFromWakeWord(wake)
-        else IntegratedAssistantRequests.request(launch.autoSubmit)
+        val screen = launch.screenTicket?.let(AssistantScreenHandoff::consume)
+        if (wake != null) IntegratedAssistantRequests.requestFromWakeWord(wake, screen)
+        else IntegratedAssistantRequests.request(launch.autoSubmit, screen)
     }
 
     private fun prepareStartupVoice(preferences: SettingsPreferences) {
