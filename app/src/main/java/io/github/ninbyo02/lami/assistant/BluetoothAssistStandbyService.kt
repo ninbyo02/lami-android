@@ -104,14 +104,13 @@ class BluetoothAssistStandbyService : Service() {
                     val result = policy.handle(event, ownsButton())
                     record("key=${event.keyCode} action=${event.action} repeat=${event.repeatCount} " +
                         "device=${event.deviceId}:${event.device?.name} eligible=$eligible " +
-                        "consume=${result.consume} launch=${result.launch}")
-                    if (result.launch && eligible) launch("Short media press")
+                        "consume=${result.consume} shortPress=${result.launch}")
+                    if (result.launch && eligible) showConfirmation()
                     return result.consume
                 }
 
                 override fun onPlay() {
-                    record("Transport onPlay eligible=${eligible()}")
-                    if (eligible()) launch("Transport play")
+                    record("Transport play; not an assist trigger")
                 }
 
                 override fun onPause() { record("Transport pause; not an assist trigger") }
@@ -149,7 +148,7 @@ class BluetoothAssistStandbyService : Service() {
         targetDevice()?.id == targetId && isDefaultAssistant() &&
         audioInterruption() == null
 
-    private fun eligible(): Boolean = ownsButton() && !assistantActive() &&
+    private fun eligible(): Boolean = ownsButton() && !assistantActive() && isAssistantInputUnlocked(this) &&
         window?.canLaunch(SystemClock.elapsedRealtime()) == true
 
     private fun playConfirmation(target: AudioDeviceInfo) {
@@ -211,12 +210,16 @@ class BluetoothAssistStandbyService : Service() {
         focus = null
     }
 
-    private fun launch(source: String) {
+    private fun showConfirmation() {
         window?.launched(SystemClock.elapsedRealtime())
-        record("Assist requested: $source")
+        // Audio output presence and a matching KeyEvent pair cannot authenticate
+        // the physical sender. A media session controller can also send key pairs.
+        record("Voice input confirmation requested: short media press")
         try {
-            AssistantLauncher.launchAssist(this)
-            record("Standby retained after assist request")
+            startActivity(Intent(this, BluetoothAssistSetupActivity::class.java)
+                .putExtra(BluetoothAssistSetupActivity.EXTRA_CONFIRM_VOICE_INPUT, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP))
         } catch (error: Exception) {
             end("LAMIを開けませんでした: ${error.message}")
         }
@@ -245,7 +248,7 @@ class BluetoothAssistStandbyService : Service() {
         startForeground(51, Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("LAMI Bluetooth待機")
-            .setContentText("Pioneer / ${window?.minutes ?: BluetoothStandbyWindow.DEFAULT_MINUTES}分")
+            .setContentText("Pioneer / ${window?.minutes ?: BluetoothStandbyWindow.DEFAULT_MINUTES}分・音声入力は画面で確認")
             .setContentIntent(setup).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build()).build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
