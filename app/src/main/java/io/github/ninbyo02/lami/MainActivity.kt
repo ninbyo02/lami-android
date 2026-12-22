@@ -16,7 +16,6 @@ import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.resolveSupertonicChatModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -52,8 +51,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -87,7 +84,6 @@ import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,9 +97,8 @@ class MainActivity : ComponentActivity() {
 
     private var startupState by mutableStateOf<StartupState>(StartupState.Preparing)
     private val readyTaskRuntime get() = (startupState as? StartupState.Ready)?.startup?.taskRuntime
-    private var initialRoutePending = false
+    private lateinit var navigationRequests: MainActivityNavigation
     private val taskVisibilityOwner = Any()
-    private var launcherChatRequestId by mutableStateOf(0L)
     internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
     private val heldEngineLifecycleBridge by lazy {
         HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
@@ -111,8 +106,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        initialRoutePending = savedInstanceState == null || savedInstanceState.getBoolean(STARTUP_ROUTE_PENDING)
-        val shouldRestoreLastRoute = initialRoutePending
+        navigationRequests = MainActivityNavigation(
+            initialRoutePending = savedInstanceState == null || savedInstanceState.getBoolean(STARTUP_ROUTE_PENDING),
+            launcherChatPending = savedInstanceState?.getBoolean(LAUNCHER_CHAT_PENDING) == true,
+        )
+        val shouldRestoreLastRoute = navigationRequests.initialRoutePending
         setContent {
             when (val state = startupState) {
                 is StartupState.Ready -> MainContent(state, shouldRestoreLastRoute)
@@ -198,68 +196,12 @@ class MainActivity : ComponentActivity() {
             }
             // Initialise navigation
             val navController = rememberNavController()
-            val assistantRequests by IntegratedAssistantRequests.state.collectAsState()
-            LaunchedEffect(showStartupSplash, launcherChatRequestId) {
-                if (showStartupSplash || launcherChatRequestId == 0L) return@LaunchedEffect
-                navController.currentBackStackEntryFlow.first()
-                if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
-                navController.returnToChat()
-            }
-            LaunchedEffect(showStartupSplash, assistantRequests.latestId) {
-                val request = assistantRequests.pending ?: return@LaunchedEffect
-                if (showStartupSplash) return@LaunchedEffect
-                navController.currentBackStackEntryFlow.first()
-                navController.returnToChat()
-                val destination = navController.currentBackStackEntry ?: return@LaunchedEffect
-                val settled = combine(destination.lifecycle.currentStateFlow, navController.currentBackStackEntryFlow) { state, top ->
-                    when {
-                        top.id != destination.id || state == Lifecycle.State.DESTROYED -> false
-                        state == Lifecycle.State.RESUMED -> true
-                        else -> null
-                    }
-                }.first { it != null }
-                if (settled == true) IntegratedAssistantRequests.markDestinationReady(request.id, destination.id)
-                else IntegratedAssistantRequests.cancelIfInFlight(request.id)
-            }
             LaunchedEffect(showStartupSplash) {
-                // The splash branch does not compose NavHost yet. Navigating before the
-                // graph is installed crashes NavController during cold start.
                 if (showStartupSplash) return@LaunchedEffect
-                // UIテスト時や、すでにNavHostが作られたActivityの再生成時は復元ナビゲーションを行わない。
-                if (RuntimeFlags.isUiTestRuntime() || !shouldRestoreLastRoute || IntegratedAssistantRequests.state.value.isBusy) {
-                    initialRoutePending = false
-                    return@LaunchedEffect
+                navigationRequests.collectRequests(navController) {
+                    // Instrumentation tests start on a predictable screen.
+                    if (RuntimeFlags.isUiTestRuntime()) null else settingsPreferences.lastRoute.first()
                 }
-
-                val restored = settingsPreferences.lastRoute.first()
-                val allowedRoutes = setOf(
-                    Routes.HOME,
-                    Routes.CHAT_ROOT,
-                    Routes.SETTINGS,
-                    Routes.ABOUT,
-                    Routes.NOTICE,
-                    SettingsRoute.LocalBaseModel.route,
-                    SettingsRoute.LocalGenericFallbackModel.route,
-                    SettingsRoute.SpriteSettings.route,
-                    SettingsRoute.SpriteEditor.route
-                )
-                val targetRoute = resolveStartRoute(restored = restored, allowed = allowedRoutes)
-                // NavHost生成後に必要な場合のみ遷移して復元する。
-                // showStartupSplash=false と NavHost の graph install は同一 frame 内で競合し得るため、
-                // 初期 back stack が生成されるまで待ってから navigate する。
-                if (targetRoute != Routes.CHAT_ROOT) {
-                    navController.currentBackStackEntryFlow.first()
-                    if (IntegratedAssistantRequests.state.value.isBusy) {
-                        initialRoutePending = false
-                        return@LaunchedEffect
-                    }
-                    navController.navigate(targetRoute) {
-                        launchSingleTop = true
-                        // ベースを固定して復元時のBackStack重複を防ぐ
-                        popUpTo(Routes.CHAT_ROOT) { inclusive = false }
-                    }
-                }
-                initialRoutePending = false
             }
             Crossfade(targetState = showStartupSplash, label = "startup-to-app") { showSplash ->
                 if (showSplash) {
@@ -409,7 +351,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         acceptAssistantIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            launcherChatRequestId++
+            navigationRequests.requestLauncherChat()
         }
     }
 
@@ -450,7 +392,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         // A rotation while loading may occur before NavHost has a state to save.
-        outState.putBoolean(STARTUP_ROUTE_PENDING, initialRoutePending)
+        outState.putBoolean(STARTUP_ROUTE_PENDING, navigationRequests.initialRoutePending)
+        outState.putBoolean(LAUNCHER_CHAT_PENDING, navigationRequests.launcherChatPending)
         super.onSaveInstanceState(outState)
     }
 
@@ -488,35 +431,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val STARTUP_ROUTE_PENDING = "startup_route_pending"
-
-private val chatDestinationRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
-
-private fun NavController.returnToChat() {
-    // A chat below Settings already owns the conversation and draft.
-    while (currentDestination?.route !in chatDestinationRoutes) {
-        if (!popBackStack()) {
-            navigate(Routes.CHAT_ROOT) { launchSingleTop = true }
-            return
-        }
-    }
-}
-
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.isChatSwitch(): Boolean =
-    initialState.destination.route in chatDestinationRoutes &&
-        targetState.destination.route in chatDestinationRoutes
+private const val LAUNCHER_CHAT_PENDING = "launcher_chat_pending"
 
 
 private fun androidx.compose.ui.graphics.Color.isDark(): Boolean {
     return ((red * 0.299f) + (green * 0.587f) + (blue * 0.114f)) < 0.5f
-}
-
-internal fun resolveStartRoute(
-    restored: String?,
-    allowed: Set<String>
-): String {
-    if (restored == null) return Routes.CHAT_ROOT
-    val chatId = restored.takeIf { it.startsWith("${Routes.CHAT}/") }
-        ?.removePrefix("${Routes.CHAT}/")?.toIntOrNull()?.takeIf { it > 0 }
-    val isChat = restored == Routes.HOME || restored == Routes.CHAT_ROOT || chatId != null
-    return if (isChat && (restored in allowed || chatId != null)) restored else Routes.CHAT_ROOT
 }
