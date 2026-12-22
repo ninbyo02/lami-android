@@ -38,8 +38,10 @@ def expected_files(sdk, native, manifest_path=MANIFEST):
         raise ValueError("Unexpected Standard QAIRT SDK manifest version")
     if f'#define QNN_SDK_BUILD_ID "{BUILD_ID}"' not in (sdk / "include/QNN/QnnSdkBuildId.h").read_text().splitlines():
         raise ValueError(f"Use the pinned QAIRT SDK {BUILD_ID}")
-    if f"sdk_build={BUILD_ID}" not in (native / "build-provenance.txt").read_text().splitlines():
-        raise ValueError("Rebuild the Standard LiteRT inputs with rebuild_qairt250_standard_native_stack.sh")
+    provenance = (native / "build-provenance.txt").read_text().splitlines()
+    for key in ("sdk_build", "litert_lm_commit", "litert_commit"):
+        if f"{key}={manifest[key]}" not in provenance:
+            raise ValueError(f"Unexpected {key} in Standard LiteRT inputs; rebuild with rebuild_qairt250_standard_native_stack.sh")
 
     inputs = {}
     for relative, sha in manifest["sdk"].items():

@@ -32,7 +32,8 @@ class IntegratedBuildTests(unittest.TestCase):
         header.parent.mkdir(parents=True)
         header.write_text(f'#define QNN_SDK_BUILD_ID "{builder.runtime_gate.BUILD_ID}"\n')
         self.files = {}
-        sdk_paths = json.loads((builder.ROOT / builder.SDK_MANIFEST).read_text())["sdk"]
+        runtime_contract = json.loads((builder.ROOT / builder.SDK_MANIFEST).read_text())
+        sdk_paths = runtime_contract["sdk"]
         pins = {}
         for relative in sdk_paths:
             path = self.sdk / relative
@@ -49,9 +50,7 @@ class IntegratedBuildTests(unittest.TestCase):
                 self.files[path.name] = data
             pins[relative] = builder.runtime_gate.digest(path)
         (self.root / "config").mkdir()
-        (self.root / builder.SDK_MANIFEST).write_text(json.dumps({
-            "sdk_build": builder.runtime_gate.BUILD_ID, "sdk": pins,
-        }))
+        (self.root / builder.SDK_MANIFEST).write_text(json.dumps({**runtime_contract, "sdk": pins}))
         sums = []
         for name in sorted(builder.runtime_gate.LITERT_LIBRARIES):
             data = f"LiteRT fixture {name}".encode()
@@ -62,7 +61,8 @@ class IntegratedBuildTests(unittest.TestCase):
             self.files[name] = data
             sums.append(f"{builder.runtime_gate.digest(path)}  {name}")
         (self.source / "SHA256SUMS").write_text("\n".join(sums))
-        (self.source / "build-provenance.txt").write_text(f"sdk_build={builder.runtime_gate.BUILD_ID}\n")
+        (self.source / "build-provenance.txt").write_text("".join(
+            f"{key}={runtime_contract[key]}\n" for key in ("sdk_build", "litert_lm_commit", "litert_commit")))
         (self.root / "scripts").mkdir()
         shutil.copyfile(SCRIPT.with_name("stage_standard_qairt250.py"), self.root / "scripts/stage_standard_qairt250.py")
         self.calls = []
@@ -108,6 +108,12 @@ class IntegratedBuildTests(unittest.TestCase):
         self.assertEqual(len(self.files) - len(builder.runtime_gate.DELEGATE_LIBRARIES), result["library_count"])
         self.assertFalse((self.root / builder.NATIVE_DIRECTORY).exists())
         run.assert_not_called()
+
+    def test_wrong_litert_lm_commit_fails_even_with_matching_native_checksums(self):
+        provenance = self.source / "build-provenance.txt"
+        provenance.write_text(provenance.read_text().replace("litert_lm_commit=", "old_litert_lm_commit="))
+        with self.assertRaisesRegex(ValueError, "Unexpected litert_lm_commit"):
+            builder.build_integrated(self.root, self.source, verify_only=True)
 
     def test_rejects_jni_without_the_sampler_patch_even_when_its_checksum_matches(self):
         name = builder.runtime_gate.KOTLIN_CONVERSATION_JNI
