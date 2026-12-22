@@ -6,6 +6,10 @@ import java.util.Properties
 import java.util.zip.ZipFile
 import com.android.build.api.variant.BuildConfigField
 import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.artifacts.ArtifactCollection
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
@@ -148,6 +152,44 @@ val liteRtLmAndroidStandardGpuNoConstraintProviderDebugVersion = "0.11.0"
 val liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion = "0.11.0"
 val liteRtLmAndroidCustomBuildExperimentDebugVersion = "0.11.0"
 val liteRtLmAndroidTrueEngineNpuProbeDebugVersion = "0.11.0"
+val mediaPipeGenAiVersion = "0.10.33"
+val legacyQnnVersion = "2.34.0"
+// These experiments stage their own complete Qualcomm stack. Do not supplement
+// it with a different generation of the Maven QNN runtime.
+val stagedQnnRuntimeFlavors = setOf("customBuildExperiment", "trueEngineNpuProbe", "galleryStackExperiment",
+    "galleryAlignedNpuProbe", "galleryStackGpuProbe", "gpuRuntimeAlignmentProbe")
+val nativeRuntimeModules = setOf(
+    "com.google.ai.edge.litertlm:litertlm-android",
+    "com.google.mediapipe:tasks-genai",
+    "com.qualcomm.qti:qnn-runtime",
+    "com.qualcomm.qti:qnn-litert-delegate",
+)
+val verifyLiteRtLmVariantDependencies = tasks.register("verifyLiteRtLmVariantDependencies") {
+    group = "verification"
+    description = "Verifies the actual compile and runtime AARs of every enabled app variant."
+}
+val liteRtLmReports = providers.gradleProperty("lami.liteRtLmReportDir").map(::file)
+    .orElse(layout.buildDirectory.dir("reports/litertlm").map { it.asFile })
+
+fun Configuration.nativeRuntimeAars(): ArtifactCollection = incoming.artifactView {
+    componentFilter { component ->
+        component is ModuleComponentIdentifier && "${component.group}:${component.module}" in nativeRuntimeModules
+    }
+    attributes.attribute(Attribute.of("artifactType", String::class.java), "aar")
+}.artifacts
+
+fun checkedNativeRuntimeAars(configuration: Configuration, artifacts: ArtifactCollection,
+                             expected: Map<String, String>): Map<ModuleComponentIdentifier, File> {
+    val unresolved = configuration.incoming.resolutionResult.allDependencies.filterIsInstance<UnresolvedDependencyResult>()
+    require(unresolved.isEmpty()) { "${configuration.name} has unresolved dependencies: ${unresolved.map { it.attempted }}" }
+    val selected = artifacts.artifacts.map { it.id.componentIdentifier as ModuleComponentIdentifier to it.file }
+    val versions = selected.associate { (id, _) -> "${id.group}:${id.module}" to id.version }
+    require(selected.size == expected.size && versions == expected) {
+        "${configuration.name} native runtime mismatch: expected $expected, resolved $versions"
+    }
+    return selected.toMap()
+}
+
 val genieXAndroidNdkVersion = "28.2.13676358"
 val standardNpuRuntimeEnabled = providers.gradleProperty("lami.standardNpuRuntimeEnabled")
     .map { it.toBooleanStrict() }
@@ -557,7 +599,9 @@ android {
             jniLibs.srcDir("src/standardGpuRuntimeMinimalProbeDebug/jniLibs")
         }
         create("standardGpuMinimalRuntimeCandidateDebug") {
-            jniLibs.srcDir("src/standardGpuMinimalRuntimeCandidateDebug/jniLibs")
+            // The staged pair is a byte-identical copy of the resolved AAR pair.
+            // The verifier checks any staged copies; the AAR is the sole provider.
+            jniLibs.setSrcDirs(emptyList<String>())
         }
         create("standardGpuNoConstraintProviderDebug") {
             jniLibs.srcDir("src/standardGpuNoConstraintProviderDebug/jniLibs")
@@ -656,12 +700,6 @@ androidComponents {
         }
         if (variant.buildType == "debug" && flavor == "standardGpuMinimalRuntimeCandidate") {
             listOf(
-                "**/libLiteRt.so",
-                "**/liblitertlm_jni.so",
-            ).forEach { pattern ->
-                variant.packaging.jniLibs.pickFirsts.add(pattern)
-            }
-            listOf(
                 "**/libLiteRtDispatch_Qualcomm.so",
                 "**/libLiteRtCompilerPlugin_Qualcomm.so",
                 "**/libGemmaModelConstraintProvider.so",
@@ -673,20 +711,6 @@ androidComponents {
         }
         if (variant.buildType == "debug" && flavor == "standardGpuNoConstraintProvider") {
             variant.packaging.jniLibs.excludes.add("**/libGemmaModelConstraintProvider.so")
-        }
-        if (variant.buildType == "debug" && flavor == "customBuildExperiment") {
-            // The custom experiment stages an explicit QAIRT runtime in the app
-            // source set. Prefer those files over duplicate QNN AAR entries so
-            // host-AOT and device runtime can be tested with the same QAIRT build.
-            listOf(
-                "**/libQnnSystem.so",
-                "**/libQnnHtp.so",
-                "**/libQnnHtpPrepare.so",
-                "**/libQnnHtpV79Stub.so",
-                "**/libQnnHtpV79Skel.so",
-            ).forEach { pattern ->
-                variant.packaging.jniLibs.pickFirsts.add(pattern)
-            }
         }
         val liteRtLmVersion = when {
             variant.buildType == "debug" && flavor == "customBuildExperiment" -> liteRtLmAndroidCustomBuildExperimentDebugVersion
@@ -706,6 +730,94 @@ androidComponents {
             "LITERTLM_ANDROID_VERSION",
             BuildConfigField("String", "\"$liteRtLmVersion\"", "Resolved LiteRT-LM Android dependency version for this variant"),
         )
+
+        val capitalized = variant.name.replaceFirstChar(Char::uppercaseChar)
+        val expectedRuntime = mutableMapOf(
+            "com.google.ai.edge.litertlm:litertlm-android" to liteRtLmVersion,
+            "com.google.mediapipe:tasks-genai" to mediaPipeGenAiVersion,
+        )
+        if (flavor != "standard") {
+            expectedRuntime["com.qualcomm.qti:qnn-litert-delegate"] = legacyQnnVersion
+            if (flavor !in stagedQnnRuntimeFlavors) expectedRuntime["com.qualcomm.qti:qnn-runtime"] = legacyQnnVersion
+        }
+        if (bundledStandardQairt || flavor in setOf("customBuildExperiment", "trueEngineNpuProbe")) {
+            val contract = groovy.json.JsonSlurper().parse(rootProject.file("config/standard_qairt250_runtime.json")) as Map<*, *>
+            require(liteRtLmVersion == contract["litert_lm_version"]) {
+                "${variant.name} requires the LiteRT-LM JVM API used to build the pinned native runtime."
+            }
+        }
+        val compileAars = variant.compileConfiguration.nativeRuntimeAars()
+        val runtimeAars = variant.runtimeConfiguration.nativeRuntimeAars()
+        val verifier = rootProject.file("scripts/verify_litertlm_variant.py")
+        val report = liteRtLmReports.map { it.resolve("${variant.name}.json") }
+        val ndk = androidComponents.sdkComponents.ndkDirectory
+        val verifyDependencies = tasks.register("verify${capitalized}LiteRtLmDependencies") {
+            group = "verification"
+            inputs.file(verifier)
+            doLast {
+                require(variant.packaging.jniLibs.pickFirsts.get().isEmpty()) {
+                    "${variant.name} must explicitly select native library providers instead of using pickFirst."
+                }
+                val compile = checkedNativeRuntimeAars(variant.compileConfiguration, compileAars, expectedRuntime)
+                val runtime = checkedNativeRuntimeAars(variant.runtimeConfiguration, runtimeAars, expectedRuntime)
+                require(compile == runtime) { "${variant.name} compile and runtime resolve different native AARs" }
+                exec {
+                    commandLine(listOf("python3", verifier, "dependencies", "--variant", variant.name,
+                        "--ndk", ndk.get().asFile, "--report", report.get()) +
+                        runtime.entries.flatMap { (id, file) -> listOf("--aar", "${id.group}:${id.module}:${id.version}=$file") })
+                }
+            }
+        }
+        verifyLiteRtLmVariantDependencies.configure { dependsOn(verifyDependencies) }
+        tasks.matching { it.name == "merge${capitalized}NativeLibs" }.configureEach { dependsOn(verifyDependencies) }
+
+        val merged = variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS)
+        fun nativeVerificationCommand(): List<Any> {
+            val command = mutableListOf<Any>("python3", verifier, "verify", "--report", report.get(),
+                "--merged", merged.get().asFile, "--ndk", ndk.get().asFile, "--min-sdk", variant.minSdk.apiLevel)
+            if (bundledStandardQairt) {
+                command.addAll(listOf("--overlay-dir", (if (variant.buildType == "debug") standardQairtDebugJni else standardQairtReleaseJni).get().asFile,
+                    "--overlay-aar", standardQairtSdk.get().resolve("lib/android/qtld-release.aar")))
+            } else if (flavor != "standard") {
+                command.addAll(listOf("--overlay-dir", file("src/${variant.name}/jniLibs")))
+                if (flavor == "standardGpuMinimalRuntimeCandidate") command.add("--identical-overlay")
+            }
+            command.addAll(variant.packaging.jniLibs.excludes.get().flatMap { listOf("--exclude", it) })
+            command.addAll(variant.packaging.jniLibs.keepDebugSymbols.get().flatMap { listOf("--keep-symbols", it) })
+            return command
+        }
+
+        tasks.register("verify${capitalized}LiteRtLmNativeMerge") {
+            group = "verification"
+            dependsOn(verifyDependencies)
+            inputs.dir(merged)
+            doLast { exec { commandLine(nativeVerificationCommand()) } }
+        }
+        val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
+        val apkLoader = variant.artifacts.getBuiltArtifactsLoader()
+        val verifyApk = tasks.register("verify${capitalized}LiteRtLmApk") {
+            group = "verification"
+            dependsOn(verifyDependencies)
+            inputs.dir(merged)
+            inputs.dir(apkDirectory)
+            doLast {
+                val apks = requireNotNull(apkLoader.load(apkDirectory.get())).elements
+                require(apks.isNotEmpty()) { "No APK was built for ${variant.name}" }
+                apks.forEach { apk -> exec { commandLine(nativeVerificationCommand() + listOf("--artifact", apk.outputFile)) } }
+            }
+        }
+        tasks.matching { it.name == "assemble$capitalized" }.configureEach { dependsOn(verifyApk) }
+        if (variant.buildType == "release") {
+            val bundle = variant.artifacts.get(SingleArtifact.BUNDLE)
+            val verifyBundle = tasks.register("verify${capitalized}LiteRtLmBundle") {
+                group = "verification"
+                dependsOn(verifyDependencies)
+                inputs.dir(merged)
+                inputs.file(bundle)
+                doLast { exec { commandLine(nativeVerificationCommand() + listOf("--artifact", bundle.get().asFile)) } }
+            }
+            tasks.matching { it.name == "bundle$capitalized" }.configureEach { dependsOn(verifyBundle) }
+        }
     }
 }
 
@@ -722,10 +834,9 @@ configurations.matching { configuration ->
     exclude(group = "com.qualcomm.qti", module = "qnn-litert-delegate")
 }
 
-// customBuildExperiment stages an explicit QAIRT runtime under its source set.
-// The isolated experiment supplies its own native runtime.
+// Keep experiments that stage a Qualcomm runtime isolated from the Maven SDK.
 configurations.matching { configuration ->
-    configuration.name.startsWith("customBuildExperiment")
+    stagedQnnRuntimeFlavors.any { configuration.name.startsWith(it) }
 }.configureEach {
     exclude(group = "com.qualcomm.qti", module = "qnn-runtime")
 }
@@ -2080,15 +2191,15 @@ dependencies {
     add("customBuildExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidCustomBuildExperimentDebugVersion")
     add("trueEngineNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidTrueEngineNpuProbeDebugVersion")
     releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
-    implementation("com.qualcomm.qti:qnn-runtime:2.34.0")
+    implementation("com.qualcomm.qti:qnn-runtime:$legacyQnnVersion")
     if (standardDebugQairtEnabled) {
         add("standardDebugImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
     }
     if (standardNpuRuntimeEnabled.get()) {
         add("standardReleaseImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
     }
-    implementation("com.qualcomm.qti:qnn-litert-delegate:2.34.0")
-    implementation("com.google.mediapipe:tasks-genai:0.10.33")
+    implementation("com.qualcomm.qti:qnn-litert-delegate:$legacyQnnVersion")
+    implementation("com.google.mediapipe:tasks-genai:$mediaPipeGenAiVersion")
     implementation("com.google.mediapipe:tasks-audio:1.2.2")
     implementation("org.pytorch:executorch-android:1.4.0")
     

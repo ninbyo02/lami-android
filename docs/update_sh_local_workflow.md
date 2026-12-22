@@ -70,6 +70,14 @@ GitHubの必須ステータスはfutureの `Local CI / integration` とmainの `
 
 GitHub-hostedのAndroid、Tokenizer、SIWC、Refactor Loopは例外時の手動実行用として残す。通常運用では無効化し、古いブランチからの重複実行も防ぐ。公開リポジトリなので開発PCに外部PRを自動実行するセルフホストランナーを登録しない。
 
-Kotlin 2.3.0のローカルCIは、差分コンパイルを使えるKotlinデーモンで起動する。コミットSHAとPR番号はAPKのBuildConfigに保持し、コンパイル時定数としてアプリ全体に埋め込まない。
+Kotlin 2.3.20のローカルCIは、差分コンパイルを使えるKotlinデーモンで起動する。コミットSHAとPR番号はAPKのBuildConfigに保持し、コンパイル時定数としてアプリ全体に埋め込まない。
+
+## ネイティブ依存関係の検証
+
+`./gradlew :app:verifyLiteRtLmVariantDependencies` は全有効variantのcompile/runtime classpathから実際に解決されたLiteRT-LM、MediaPipe GenAI、QualcommのAARを取得し、バージョン、JNIメソッド、ABI別のライブラリを検証する。Standard Debug/ReleaseのLiteRT-LMは0.11.0、`npuExperimentDebug`は0.10.0を使用する。`scripts/check_litertlm_flavor_dependencies.sh` は追加でStandard両構成の`dependencies`と`dependencyInsight`の結果を保存する。
+
+各variantの `assemble` と `bundleStandardRelease` は同梱されたライブラリを検査する。個別のJNIマージは `:app:verifyStandardDebugLiteRtLmNativeMerge` のように検証できる。StandardのローカルQAIRT構成はSDK、LiteRT/LiteRT-LMのソースコミット、チェックサムを照合する。独自のQualcommスタックを配置する実験構成はMavenのQNNランタイムを除外する。最小GPU候補のローカルコピーは解決済みAARと同一であることを確認する。異なるJNI API、意図しないネイティブライブラリ、重複プロバイダーを含むAPK/AABは検証に失敗する。
+
+ビルドツールはKotlin 2.3.20、AGP 8.13.2、Gradle 8.13、JDK 21を使用する。公式の互換性範囲は [Kotlin Gradleプラグイン](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)、[AGP 8.13のリリースノート](https://developer.android.com/build/releases/agp-8-13-0-release-notes)、[GradleのJava互換性](https://docs.gradle.org/current/userguide/compatibility.html#java)で確認できる。
 
 Debugの重複実行を避けるため、直近24時間の実際の合格記録にDebugテスト・Lint、JNI検証、APK、マニフェスト、Room検証の成功ログが揃い、Gitの差分が空またはCI制御スクリプトとそのテスト・手順書・AGENTS.mdだけに限られる場合は、Debugの合格記録を再利用する。その他の変更ではDebugを再実行する。ホスト検証とmain向けRelease・必要なTokenizer検証は省略しない。再利用元のSHAと結果への参照を新しいCI結果に記録する。全Debug検証を改めて行いたい場合は `--fresh-debug` を指定する。
