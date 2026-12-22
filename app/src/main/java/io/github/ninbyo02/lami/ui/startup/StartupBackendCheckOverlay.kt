@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,11 +31,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.ninbyo02.lami.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -96,6 +102,57 @@ internal fun StartupBackendSplash(
             onFinished = { currentOnFinished() },
         )
     }
+    StartupSplashFrame(modifier) {
+        val title = sequence.title
+        if (title == null) {
+            StartupProgressIndicator()
+        } else {
+            Column(
+                modifier = Modifier.widthIn(max = 176.dp).fillMaxWidth().padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                sequence.items.forEachIndexed { index, item ->
+                    AnimatedVisibility(
+                        visible = index < sequence.visibleCount,
+                        enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it / 3 }),
+                    ) {
+                        BackendStatusRow(item)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StartupPreparationSplash(failed: Boolean, onRetry: () -> Unit) {
+    StartupSplashFrame(Modifier.testTag(if (failed) "startup-failed" else "startup-preparing")) {
+        if (failed) {
+            Text(
+                text = stringResource(R.string.startup_initialization_failed),
+                modifier = Modifier.padding(horizontal = 24.dp),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onRetry, modifier = Modifier.testTag("startup-retry")) {
+                Text(stringResource(R.string.startup_retry))
+            }
+        } else {
+            StartupProgressIndicator()
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.startup_preparing), color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun StartupSplashFrame(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Box(modifier.fillMaxSize().background(LamiDark)) {
         Column(
             modifier = Modifier
@@ -112,29 +169,7 @@ internal fun StartupBackendSplash(
                 letterSpacing = 5.sp,
             )
             Spacer(Modifier.height(40.dp))
-            val title = sequence.title
-            if (title == null) {
-                StartupProgressIndicator()
-            } else {
-                Column(
-                    modifier = Modifier.widthIn(max = 176.dp).fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    sequence.items.forEachIndexed { index, item ->
-                        AnimatedVisibility(
-                            visible = index < sequence.visibleCount,
-                            enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it / 3 }),
-                        ) {
-                            BackendStatusRow(item)
-                        }
-                    }
-                }
-            }
+            content()
         }
     }
 }

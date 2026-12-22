@@ -1,4 +1,7 @@
 <resources>
+    <string name="startup_preparing">LAMIを準備中…</string>
+    <string name="startup_initialization_failed">LAMIの初期化に失敗しました。再試行してください。</string>
+    <string name="startup_retry">再試行</string>
     <string name="about">アプリについて</string>
     <string name="about_license_title">ライセンス</string>
     <string name="about_license_line1">本プロジェクトは Apache License, Version 2.0 に基づいて配布されています。</string>

@@ -1,4 +1,7 @@
 <resources>
+    <string name="startup_preparing">Preparing LAMI…</string>
+    <string name="startup_initialization_failed">LAMI could not start. Please try again.</string>
+    <string name="startup_retry">Retry</string>
     <string name="app_name" translatable="false">Lami</string>
     <string name="about">About</string>
     <string name="version" translatable="false">1.0.0</string>

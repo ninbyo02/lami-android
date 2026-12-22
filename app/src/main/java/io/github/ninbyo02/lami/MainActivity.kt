@@ -9,12 +9,8 @@ import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
-import io.github.ninbyo02.lami.tts.LamiExecuTorchModelLoader
-import io.github.ninbyo02.lami.tts.LamiExecuTorchForwardProbe
-import io.github.ninbyo02.lami.tts.LamiExecuTorchCodePredictorProbe
-import io.github.ninbyo02.lami.tts.LamiSpeechDecoderAudioProbe
-import io.github.ninbyo02.lami.tts.LamiNeuralModelBundle
 import io.github.ninbyo02.lami.tts.LamiLight5GpuStartupPreload
+import io.github.ninbyo02.lami.tts.NeuralTtsStartupDiagnostics
 import io.github.ninbyo02.lami.tts.LamiSupertonicGpuBundle
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.resolveSupertonicChatModel
@@ -28,6 +24,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
@@ -62,25 +59,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import io.github.ninbyo02.lami.api.RetrofitClient
-import io.github.ninbyo02.lami.db.AppDatabase
-import io.github.ninbyo02.lami.db.ChatDatabase
-import io.github.ninbyo02.lami.db.repository.BaseUrlRepository
-import io.github.ninbyo02.lami.db.repository.ChatRepository
-import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
-import io.github.ninbyo02.lami.spaces.SpaceStore
-import io.github.ninbyo02.lami.task.TaskRuntime
-import io.github.ninbyo02.lami.task.readTaskRuntimeStatus
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
-import io.github.ninbyo02.lami.ui.screens.settings.migrateLegacyCodexConnection
-import io.github.ninbyo02.lami.ui.screens.settings.ServerProfiles
 import io.github.ninbyo02.lami.ui.screens.settings.ServerSettingsScreen
 import io.github.ninbyo02.lami.ui.screens.settings.Settings
 import io.github.ninbyo02.lami.ui.screens.settings.NoticeScreen
@@ -93,23 +79,29 @@ import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
 import io.github.ninbyo02.lami.ui.common.ProjectSnackbar
 import io.github.ninbyo02.lami.ui.common.TopAppBarHeight
 import io.github.ninbyo02.lami.ui.startup.StartupBackendSplash
+import io.github.ninbyo02.lami.ui.startup.StartupPreparationSplash
 import io.github.ninbyo02.lami.ui.startup.loadStartupCheckPlan
 import io.github.ninbyo02.lami.ui.theme.OllamaTheme
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
-import io.github.ninbyo02.lami.viewmodels.OllamaViewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    private lateinit var viewModel: OllamaViewModel
-    private lateinit var taskRuntime: TaskRuntime
+    private sealed interface StartupState {
+        data object Preparing : StartupState
+        data class Ready(val startup: MainActivityStartup, val viewModel: OllamaViewModel) : StartupState
+        data object Failed : StartupState
+    }
+
+    private var startupState by mutableStateOf<StartupState>(StartupState.Preparing)
+    private val readyTaskRuntime get() = (startupState as? StartupState.Ready)?.startup?.taskRuntime
+    private var initialRoutePending = false
     private val taskVisibilityOwner = Any()
     private var launcherChatRequestId by mutableStateOf(0L)
     internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
@@ -117,97 +109,85 @@ class MainActivity : ComponentActivity() {
         HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        acceptAssistantIntent(intent)
-        val neuralTtsProbeRequested = BuildConfig.DEBUG && intent.getBooleanExtra("lami_neural_tts_main_load_probe", false)
-        if (neuralTtsProbeRequested) {
-            val probeFile = applicationContext.filesDir.resolve("neural_tts_probe.txt")
-            probeFile.writeText("probe_on_create requested=true\n")
-            val probe: (String) -> Unit = { line ->
-                probeFile.appendText("${System.currentTimeMillis()} $line\n")
-            }
-            val model = LamiNeuralModelBundle.managed(applicationContext).root.resolve("stateless-28-int4-cache64.pte")
-            probe("probe_model exists=${model.isFile} bytes=${model.length()} path=${model.absolutePath}")
-            runCatching {
-                probe("probe_module_load=start")
-                LamiExecuTorchModelLoader().use { loader ->
-                    loader.loadMainTalker(model)
-                    check(loader.isMainTalkerLoaded)
-                    probe("probe_module_load=loaded")
-                }
-            }.onSuccess {
-                probe("main_pte_load_probe=success bytes=${model.length()}")
-                runCatching { LamiExecuTorchForwardProbe.run(model) }
-                    .onSuccess { probe("main_pte_forward_probe $it") }
-                    .onFailure { probe("main_pte_forward_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
-                val cpModel = LamiNeuralModelBundle.managed(applicationContext).root.resolve("cp-stateless-fp32-cache32.pte")
-                probe("cp_probe_model exists=${cpModel.isFile} bytes=${cpModel.length()}")
-                if (cpModel.isFile) {
-                    runCatching { LamiExecuTorchCodePredictorProbe.run(cpModel) }
-                        .onSuccess { probe("cp_pte_forward_probe $it") }
-                        .onFailure { probe("cp_pte_forward_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
-                }
-                val decoderModel = LamiNeuralModelBundle.managed(applicationContext).root.resolve("speech-decoder-fp32-et14.pte")
-                probe("decoder_probe_model exists=${decoderModel.isFile} bytes=${decoderModel.length()}")
-                if (decoderModel.isFile) {
-                    runCatching { LamiSpeechDecoderAudioProbe.run(decoderModel) }
-                        .onSuccess { probe("decoder_audio_probe $it") }
-                        .onFailure { probe("decoder_audio_probe=failure class=${it.javaClass.name} message=${it.message.orEmpty()}") }
-                }
-            }
-                .onFailure { throwable ->
-                    probe("main_pte_load_probe=failure class=${throwable.javaClass.name} message=${throwable.message.orEmpty()}")
-                    probeFile.appendText(throwable.stackTraceToString() + "\n")
-                }
-        }
-        // Initialize Database & Repository
-        val database = ChatDatabase.Companion.getDatabase(applicationContext)
-        val repository = ChatRepository(database, SpaceStore.get(applicationContext)::chatsWithDrafts)
-        val baseUrlDataBase = AppDatabase.getDatabase(this) // 'this' is the Application context
-        val modelPreferenceRepository = ModelPreferenceRepository(baseUrlDataBase.modelPreferenceDao())
-        val baseUrlRepository = BaseUrlRepository(baseUrlDataBase.baseUrlDao())
-        val settingsPreferences = SettingsPreferences(applicationContext)
-        taskRuntime = TaskRuntime.get(applicationContext, database) { settingsPreferences.readTaskRuntimeStatus() }
-        val serverProfiles = ServerProfiles(baseUrlDataBase)
-
-        val initializationState = runBlocking {
-            migrateLegacyCodexConnection(baseUrlDataBase, settingsPreferences)
-            serverProfiles.importLegacy(settingsPreferences.legacyServerSettings())
-            RetrofitClient.initialize(baseUrlRepository, modelPreferenceRepository)
-        }
-        val resolvedBaseUrl = initializationState.baseUrl.trimEnd('/')
-        baseUrlRepository.updateActiveBaseUrl(resolvedBaseUrl)
-        val (initialSelectedModel, initialChatLamiAvatarSizeDp) = runBlocking {
-            val selectedModel = resolvedBaseUrl.takeIf { it.isNotBlank() }?.let { baseUrl ->
-                modelPreferenceRepository.getSelectedModel(baseUrl)
-            }
-            selectedModel to settingsPreferences.chatLamiAvatarSizeDpFlow.first()
-        }
-
-        // Initialize ViewModel with Factory
-        val factory = OllamaViewModelFactory(
-            repository,
-            modelPreferenceRepository,
-            settingsPreferences,
-            initialSelectedModel,
-            baseUrlRepository.activeBaseUrl,
-            initialChatLamiAvatarSizeDp = initialChatLamiAvatarSizeDp,
-        )
-        viewModel = ViewModelProvider(this, factory)[OllamaViewModel::class.java]
-        lifecycleScope.launch { serverProfiles.recognizeLegacyYasakaniConnections() }
-
-        lifecycleScope.launch {
-            // アプリ初回起動時に per-state JSON を必ず初期化する
-            settingsPreferences.ensurePerStateAnimationJsonsInitialized()
-        }
-
-        val shouldRestoreLastRoute = savedInstanceState == null
-        if (shouldRestoreLastRoute) prepareStartupVoice(settingsPreferences)
-
+        initialRoutePending = savedInstanceState == null || savedInstanceState.getBoolean(STARTUP_ROUTE_PENDING)
+        val shouldRestoreLastRoute = initialRoutePending
         setContent {
-            var showStartupSplash by remember { mutableStateOf(savedInstanceState == null) }
+            when (val state = startupState) {
+                is StartupState.Ready -> MainContent(state, shouldRestoreLastRoute)
+                else -> OllamaTheme(darkTheme = true, dynamicColor = false) {
+                    StartupPreparationSplash(failed = state == StartupState.Failed) {
+                        if (startupState == StartupState.Failed) initializeStartup(shouldRestoreLastRoute)
+                    }
+                }
+            }
+        }
+        acceptAssistantIntent(intent)
+        NeuralTtsStartupDiagnostics.start(this, savedInstanceState)
+        initializeStartup(shouldRestoreLastRoute)
+    }
+
+    private fun initializeStartup(shouldRestoreLastRoute: Boolean) {
+        startupState = StartupState.Preparing
+        lifecycleScope.launch {
+            val state = try {
+                val startup = loadMainActivityStartup(applicationContext)
+                val viewModel = ViewModelProvider(this@MainActivity, startup.viewModelFactory)[OllamaViewModel::class.java]
+                StartupState.Ready(startup, viewModel)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                reportStartupFailure(failure)
+                StartupState.Failed
+            } catch (failure: LinkageError) {
+                reportStartupFailure(failure)
+                StartupState.Failed
+            }
+            if (state is StartupState.Ready) {
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    state.startup.taskRuntime.onVisible(taskVisibilityOwner)
+                }
+                startupState = state
+                startBackgroundInitialization(state.startup)
+                if (shouldRestoreLastRoute) prepareStartupVoice(state.startup.settingsPreferences)
+            } else {
+                IntegratedAssistantRequests.cancelLatest()
+                startupState = state
+            }
+        }
+    }
+
+    private fun reportStartupFailure(failure: Throwable) {
+        if (BuildConfig.DEBUG) Log.e("LamiStartup", "App initialization failed", failure)
+        else Log.e("LamiStartup", "App initialization failed (${failure.javaClass.simpleName})")
+    }
+
+    private fun startBackgroundInitialization(startup: MainActivityStartup) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                startup.serverProfiles.recognizeLegacyYasakaniConnections()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("LamiStartup", "Server recognition failed (${failure.javaClass.simpleName})")
+            }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            // アプリ初回起動時に per-state JSON を必ず初期化する
+            startup.settingsPreferences.ensurePerStateAnimationJsonsInitialized().onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                Log.w("LamiStartup", "Sprite initialization failed (${failure.javaClass.simpleName})")
+            }
+        }
+    }
+
+    @Composable
+    @Suppress("DEPRECATION")
+    private fun MainContent(state: StartupState.Ready, shouldRestoreLastRoute: Boolean) {
+        with(state.startup) {
+            val viewModel = state.viewModel
+            var showStartupSplash by remember { mutableStateOf(shouldRestoreLastRoute) }
             val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
             LaunchedEffect(settingsData.screenOrientationMode) {
                 requestedOrientation = when (settingsData.screenOrientationMode) {
@@ -245,11 +225,11 @@ class MainActivity : ComponentActivity() {
                 // The splash branch does not compose NavHost yet. Navigating before the
                 // graph is installed crashes NavController during cold start.
                 if (showStartupSplash) return@LaunchedEffect
-                // UIテスト時は復元ナビゲーションを無効化して常にCHAT_ROOTから開始する
-                if (RuntimeFlags.isUiTestRuntime()) return@LaunchedEffect
-                // 回転などでActivity再生成時にlastRouteがSettingsだと意図せずSettingsへ遷移するため、
-                // savedInstanceStateがある場合は復元ナビゲーションをスキップして現在画面の復元を優先する
-                if (!shouldRestoreLastRoute || IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
+                // UIテスト時や、すでにNavHostが作られたActivityの再生成時は復元ナビゲーションを行わない。
+                if (RuntimeFlags.isUiTestRuntime() || !shouldRestoreLastRoute || IntegratedAssistantRequests.state.value.isBusy) {
+                    initialRoutePending = false
+                    return@LaunchedEffect
+                }
 
                 val restored = settingsPreferences.lastRoute.first()
                 val allowedRoutes = setOf(
@@ -269,13 +249,17 @@ class MainActivity : ComponentActivity() {
                 // 初期 back stack が生成されるまで待ってから navigate する。
                 if (targetRoute != Routes.CHAT_ROOT) {
                     navController.currentBackStackEntryFlow.first()
-                    if (IntegratedAssistantRequests.state.value.isBusy) return@LaunchedEffect
+                    if (IntegratedAssistantRequests.state.value.isBusy) {
+                        initialRoutePending = false
+                        return@LaunchedEffect
+                    }
                     navController.navigate(targetRoute) {
                         launchSingleTop = true
                         // ベースを固定して復元時のBackStack重複を防ぐ
                         popUpTo(Routes.CHAT_ROOT) { inclusive = false }
                     }
                 }
+                initialRoutePending = false
             }
             Crossfade(targetState = showStartupSplash, label = "startup-to-app") { showSplash ->
                 if (showSplash) {
@@ -462,14 +446,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        // A rotation while loading may occur before NavHost has a state to save.
+        outState.putBoolean(STARTUP_ROUTE_PENDING, initialRoutePending)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onStart() {
         super.onStart()
-        taskRuntime.onVisible(taskVisibilityOwner)
+        readyTaskRuntime?.onVisible(taskVisibilityOwner)
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
     }
 
     override fun onStop() {
-        taskRuntime.onHidden(taskVisibilityOwner)
+        readyTaskRuntime?.onHidden(taskVisibilityOwner)
         if (!isChangingConfigurations) {
             IntegratedAssistantRequests.cancelLatest()
         }
@@ -478,7 +468,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (::taskRuntime.isInitialized) taskRuntime.onHidden(taskVisibilityOwner)
+        readyTaskRuntime?.onHidden(taskVisibilityOwner)
         super.onDestroy()
     }
 
@@ -494,6 +484,8 @@ class MainActivity : ComponentActivity() {
         heldEngineLifecycleBridge.onLowMemory(scope = lifecycleScope)
     }
 }
+
+private const val STARTUP_ROUTE_PENDING = "startup_route_pending"
 
 private val chatDestinationRoutes = setOf(Routes.HOME, Routes.CHAT_ROOT, Routes.CHAT_WITH_ID_ROUTE)
 
