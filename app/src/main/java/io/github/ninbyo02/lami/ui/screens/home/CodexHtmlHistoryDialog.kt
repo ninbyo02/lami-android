@@ -42,6 +42,7 @@ internal fun CodexHtmlHistoryDialog(file: CodexHtmlFile, onDismiss: () -> Unit) 
     var error by remember(file) { mutableStateOf<String?>(null) }
     var status by remember(file) { mutableStateOf<String?>(null) }
     var restoreVersion by remember(file) { mutableStateOf<Long?>(null) }
+    var playVersion by remember(file) { mutableStateOf<Long?>(null) }
 
     suspend fun perform(action: suspend () -> Unit) {
         busy = true
@@ -89,15 +90,7 @@ internal fun CodexHtmlHistoryDialog(file: CodexHtmlFile, onDismiss: () -> Unit) 
                         Text("v$it から復元", style = MaterialTheme.typography.bodySmall)
                     }
                     Row {
-                        TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                perform {
-                                    val source = file.client.source(file.bridgeUrl, file.artifact, version.number)
-                                    val uri = HtmlBrowserPlayer.prepare(context, source.source)
-                                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "HTMLを開くアプリを選択"))
-                                }
-                            }
-                        }) { Text("ブラウザで開く") }
+                        TextButton(enabled = !busy, onClick = { playVersion = version.number }) { Text("ブラウザで開く") }
                         TextButton(
                             enabled = !busy,
                             modifier = Modifier.testTag("restoreCodexHtmlVersion${version.number}"),
@@ -110,6 +103,18 @@ internal fun CodexHtmlHistoryDialog(file: CodexHtmlFile, onDismiss: () -> Unit) 
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
     )
+    playVersion?.let { version ->
+        HtmlBrowserRunDialog(onDismiss = { playVersion = null }, onRun = { allowMotionSensors ->
+            playVersion = null
+            scope.launch {
+                perform {
+                    val source = file.client.source(file.bridgeUrl, file.artifact, version)
+                    val uri = HtmlBrowserPlayer.prepare(context, source.source, allowMotionSensors)
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "実行するブラウザを選択"))
+                }
+            }
+        })
+    }
     val selected = restoreVersion
     if (selected != null && latest != null) {
         AlertDialog(

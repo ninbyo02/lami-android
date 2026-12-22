@@ -158,7 +158,7 @@ class HtmlCodeDownloadInstrumentedTest {
                 }
             }
             composeTestRule.onNodeWithTag("htmlCodePreview").assertIsDisplayed()
-            composeTestRule.onNodeWithTag("openHtmlSensorPlayer").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("openHtmlBrowserPlayer").assertIsDisplayed()
             composeTestRule.onNodeWithText("ゲームを開始", substring = true).assertDoesNotExist()
             composeTestRule.onNodeWithTag("downloadHtmlCode").performClick()
             composeTestRule.waitUntil(10_000) {

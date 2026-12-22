@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAMI browser isolation probe</title>
+<h1>LAMI browser isolation probe</h1>
+<button id="navigate">Test blocked navigation</button>
+<button id="reload">Reload this page</button>
+<pre id="out"></pre>
+<script>
+const capture = 'http://127.0.0.1:__CAPTURE_PORT__/' + location.hostname + '/';
+const results = {
+    origin: window.origin,
+    secure: isSecureContext,
+    permissions: {},
+    storage: {},
+    requests: {},
+    violations: [],
+    motionEvents: 0,
+    rtcCandidates: 0
+};
+const render = () => {
+    document.getElementById('out').textContent = JSON.stringify(results, null, 2);
+};
+const record = (name, value) => {
+    results.requests[name] = value;
+    render();
+};
+
+document.addEventListener('securitypolicyviolation', event => {
+    results.violations.push({
+        directive: event.effectiveDirective,
+        uri: event.blockedURI
+    });
+    render();
+});
+
+for (const feature of ['accelerometer', 'gyroscope', 'magnetometer',
+        'ambient-light-sensor', 'camera', 'microphone', 'geolocation']) {
+    results.permissions[feature] = document.featurePolicy.allowsFeature(feature);
+}
+window.addEventListener('devicemotion', event => {
+    if (event.accelerationIncludingGravity?.x != null) results.motionEvents++;
+});
+
+for (const name of ['localStorage', 'sessionStorage', 'cookie', 'indexedDB']) {
+    try {
+        if (name === 'cookie') {
+            document.cookie = 'lami-isolation-probe=1';
+        } else if (name === 'indexedDB') {
+            indexedDB.open('lami-isolation-probe');
+        } else {
+            window[name].setItem('lami-isolation-probe', '1');
+        }
+        results.storage[name] = 'allowed';
+    } catch (error) {
+        results.storage[name] = error.name;
+    }
+}
+
+fetch(capture + 'fetch-no-cors', {mode: 'no-cors'})
+    .then(() => record('fetchNoCors', 'allowed'), error => record('fetchNoCors', error.name));
+fetch(capture + 'fetch-cors')
+    .then(() => record('fetchCors', 'allowed'), error => record('fetchCors', error.name));
+
+try {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', capture + 'xhr');
+    xhr.onload = () => record('xhr', 'allowed');
+    xhr.onerror = () => record('xhr', 'blocked');
+    xhr.send();
+} catch (error) {
+    record('xhr', error.name);
+}
+
+const externalImage = new Image();
+externalImage.onload = () => record('externalImage', 'allowed');
+externalImage.onerror = () => record('externalImage', 'blocked');
+externalImage.src = capture + 'image';
+
+const inlineImage = new Image();
+inlineImage.onload = () => record('inlineImage', 'allowed');
+inlineImage.onerror = () => record('inlineImage', 'blocked');
+inlineImage.src = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+
+try {
+    // The boolean is a queueing result. The capture server checks actual traffic.
+    record('beaconQueued', navigator.sendBeacon(capture + 'beacon', 'test'));
+} catch (error) {
+    record('beaconQueued', error.name);
+}
+try {
+    const socket = new WebSocket(capture.replace('http:', 'ws:') + 'websocket');
+    socket.onopen = () => { record('websocket', 'allowed'); socket.close(); };
+    socket.onerror = () => record('websocket', 'blocked');
+} catch (error) {
+    record('websocket', error.name);
+}
+
+const prefetch = document.createElement('link');
+prefetch.rel = 'prefetch';
+prefetch.href = capture + 'prefetch';
+document.head.append(prefetch);
+
+try {
+    const peer = new RTCPeerConnection({iceServers: [{urls: 'stun:127.0.0.1:__CAPTURE_PORT__'}]});
+    peer.onicecandidate = event => {
+        if (event.candidate) results.rtcCandidates++;
+    };
+    peer.createDataChannel('probe');
+    peer.createOffer().then(offer => peer.setLocalDescription(offer))
+        .catch(error => record('rtc', error.name));
+    setTimeout(() => peer.close(), 5000);
+} catch (error) {
+    record('rtc', error.name);
+}
+
+document.getElementById('navigate').onclick = () => { location.assign(capture + 'navigation'); };
+document.getElementById('reload').onclick = () => { location.reload(); };
+render();
+setInterval(render, 250);
+</script>
+</html>
