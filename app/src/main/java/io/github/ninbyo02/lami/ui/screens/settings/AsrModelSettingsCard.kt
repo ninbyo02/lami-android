@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.asr.platform.model.AndroidLocalModelStore
+import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,7 +60,14 @@ internal fun AsrModelSettingsCard() {
             if (store.isInstalledAndVerified()) {
                 true
             } else if (store.missingStagedFiles().isEmpty()) {
-                runCatching { store.loadOrInstall() }.isSuccess
+                try {
+                    store.loadOrInstall()
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
             } else {
                 false
             }
@@ -78,10 +86,17 @@ internal fun AsrModelSettingsCard() {
         scope.launch {
             state = AsrModelUiState.IMPORTING
             errorDetail = null
-            val result = withContext(Dispatchers.IO) {
-                runCatching { store.importSelected(uris) }
+            val installed = withContext(Dispatchers.IO) {
+                try {
+                    store.importSelected(uris)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
             }
-            if (result.isSuccess) {
+            if (installed) {
                 state = AsrModelUiState.INSTALLED
             } else {
                 state = AsrModelUiState.ERROR
