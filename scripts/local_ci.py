@@ -335,7 +335,7 @@ class Runner:
                   "scripts.tests.test_verify_litertlm_variant",
                   "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
                   "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
-                  "scripts.tests.test_local_ci")
+                  "scripts.tests.test_local_ci", "scripts.tests.test_android_release")
         manifest = "diagnostics/resident-cp-rust/Cargo.toml"
         self.step("rust-test", "cargo", "test", "--offline", "--locked",
                   "--manifest-path", manifest, "--features", "ffi-host-test")

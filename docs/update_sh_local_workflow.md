@@ -55,6 +55,8 @@ python3 scripts/local_ci.py promote
 
 `./update.sh promote` はcleanかつ最新のfuture上でのみ使用する。futureからmainへのPR、ローカル総合CI、PRマージ、mainからfutureへの同期を行う。`--no-push` は総合検証だけを実行する。個別機能の変更は先にfuture向けPRへ入れる。
 
+本番の署名・配布候補作成は [Android Releaseの署名と配布](android-release-signing.md) の手順に従う。
+
 ## CIの実行環境と上限
 
 ローカルCIはLinux、JDK 21、Android SDK 36、Build Tools 36.0.0、NDK 28.2.13676358、Python 3.11以降、Cargo/Rust、Git、GitHub CLIを使う。Tokenizerのネイティブ検証には既存の固定CMake・Ninjaも必要となる。

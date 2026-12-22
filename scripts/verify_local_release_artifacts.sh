@@ -2,6 +2,8 @@
 # Match the Standard Release packaging gate in the manual Android CI workflow.
 set -euo pipefail
 
+python3 scripts/prepare_android_release.py check-unsigned
+
 report_dir=app/build/reports/release-artifacts
 mkdir -p "$report_dir"
 mapfile -t apks < <(find app/build/outputs/apk/standard/release -type f -name '*.apk' | sort)

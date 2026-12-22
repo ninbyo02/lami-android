@@ -108,6 +108,9 @@ jobs:
       - name: Test manifest process verification
         run: python3 -m unittest scripts.tests.test_manifest_processes -v
 
+      - name: Test protected release artifact verification
+        run: python3 -m unittest scripts.tests.test_android_release -v
+
       - name: Run standard debug lint (non-NPU clean checkout)
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:lintStandardDebug --stacktrace
 
@@ -202,31 +205,10 @@ jobs:
       - name: Build standard release APK and AAB
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process :app:assembleStandardRelease :app:bundleStandardRelease --stacktrace
 
-      - name: Verify and inventory release artifacts
+      - name: Verify and inventory unsigned release artifacts
         run: |
-          set -euo pipefail
-          report_dir=app/build/reports/release-artifacts
-          mkdir -p "$report_dir"
-          find app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print0 \
-            | sort -z \
-            | xargs -0 sha256sum > "$report_dir/sha256sums.txt"
-          apk=$(find app/build/outputs/apk/standard/release -type f -name '*.apk' -print -quit)
-          test -n "$apk"
-          python3 scripts/verify_manifest_processes.py "$apk"
-          scripts/tests/test_standard_release_npu_packaging.sh "$apk" disabled
-          while IFS= read -r -d "" artifact; do
-            scripts/tests/test_standard_release_npu_packaging.sh "$artifact" disabled
-          done < <(find app/build/outputs/bundle/standardRelease -type f -name "*.aab" -print0)
-          "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" > "$report_dir/zipalign-16k.txt"
-          stat -c '%s bytes %n' "$apk" > "$report_dir/artifact-sizes.txt"
-          while IFS= read -r -d '' artifact; do
-            stat -c '%s bytes %n' "$artifact" >> "$report_dir/artifact-sizes.txt"
-          done < <(find app/build/outputs/bundle/standardRelease -type f -name '*.aab' -print0)
-          unzip -l "$apk" \
-            | awk '$4 ~ /^lib\// && $4 ~ /\.so$/ {split($4,a,"/"); bytes[a[2]]+=$1; files[a[2]]++} END {for (abi in bytes) printf "%s files=%d uncompressed_bytes=%d\n", abi, files[abi], bytes[abi]}' \
-            | sort > "$report_dir/native-library-inventory.txt"
-          cat "$report_dir/sha256sums.txt"
-          cat "$report_dir/native-library-inventory.txt"
+          export APK_ANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          bash scripts/verify_local_release_artifacts.sh
 
       - name: Upload release failure reports
         if: failure()
@@ -241,11 +223,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
-      - name: Upload release APK and AAB on explicit manual request
+      - name: Upload unsigned verification APK and AAB on explicit manual request
         if: github.event_name == 'workflow_dispatch' && inputs.upload_artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: lami-standard-release-build
+          name: lami-standard-release-unsigned-verification
           path: |
             app/build/outputs/apk/standard/release/*.apk
             app/build/outputs/bundle/standardRelease/*.aab
