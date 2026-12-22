@@ -11,6 +11,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -39,6 +40,7 @@ class ChatAttachmentAudioSourceInstrumentedTest {
     private lateinit var root: File
     private lateinit var cacheDirectory: File
     private lateinit var filesDirectory: File
+    private var wakeLock: PowerManager.WakeLock? = null
 
     @Before
     fun setUp() {
@@ -46,11 +48,21 @@ class ChatAttachmentAudioSourceInstrumentedTest {
         check(root.delete() && root.mkdir())
         cacheDirectory = root.resolve("cache").apply { check(mkdir()) }
         filesDirectory = root.resolve("files").apply { check(mkdir()) }
+        // Instrumentation can run with the screen off. Keep the CPU awake while
+        // exercising cancellation deadlines on a physical device.
+        wakeLock = context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LAMI:AudioSourceTest")
+            .apply { acquire(60_000L) }
     }
 
     @After
     fun tearDown() {
-        root.deleteRecursively()
+        try {
+            if (::root.isInitialized) root.deleteRecursively()
+        } finally {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+        }
     }
 
     @Test
@@ -157,7 +169,7 @@ class ChatAttachmentAudioSourceInstrumentedTest {
             ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
                 output.write(ByteArray(1024))
                 awaitPartialCache()
-                val failure = withTimeout(35_000) { request.await().exceptionOrNull() }
+                val failure = withTimeout(45_000) { request.await().exceptionOrNull() }
 
                 assertTrue(failure is ChatAttachmentAudioPreparer.InvalidAttachmentException)
                 assertEquals("音声の読み込みがタイムアウトしました", failure?.message)
