@@ -48,8 +48,10 @@ fun mapToAnimationLamiStatus(
 ): LamiAnimationStatus {
     if (isTtsPlaying) return LamiAnimationStatus.Speaking
 
+    // The model selection can change during an already running inference.
     val inferring = uiState is UiState.Loading || uiState is UiState.Thinking || uiState is UiState.Streaming
-    if (!inferring && lamiState is LamiState.Speaking) {
+    if (inferring) return LamiAnimationStatus.Thinking
+    if (lamiState is LamiState.Speaking) {
         return when (bucket(lamiState.textLength)) {
             2 -> LamiAnimationStatus.TalkLong
             3 -> LamiAnimationStatus.TalkCalm
@@ -71,7 +73,7 @@ fun mapToAnimationLamiStatus(
         return decideErrorSeverity(lastError, retryCount)
     }
 
-    if (inferring || lamiState is LamiState.Thinking) {
+    if (lamiState is LamiState.Thinking) {
         return LamiAnimationStatus.Thinking
     }
 
