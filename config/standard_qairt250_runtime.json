@@ -1,5 +1,8 @@
 {
   "sdk_build": "v2.50.40.260831140417",
+  "litert_lm_version": "0.11.0",
+  "litert_lm_commit": "c87189528a758db32ead241f4fc9c64836398ee7",
+  "litert_commit": "47615eb6eaec25e8dfcd1aba922c560a57cba0a2",
   "sdk": {
     "lib/aarch64-android/libQnnDsp.so": "294144177935432e17639c87fa7c2381fae779983653be6792e79f800cbf4b2b",
     "lib/aarch64-android/libQnnDspV66Stub.so": "4ce2db0b0e4c7d26826ae14ded7b4323429d0dc555b4e0ba915e7240a76fc447",
