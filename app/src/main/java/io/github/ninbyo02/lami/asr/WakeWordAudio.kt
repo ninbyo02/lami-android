@@ -1,7 +1,8 @@
 package io.github.ninbyo02.lami.asr
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import io.github.ninbyo02.lami.assistant.WakeWordVerificationResult
@@ -407,7 +408,7 @@ private data class WakeAudioCandidate(val utterance: WakeAudioUtterance, val bar
 private class WakeCaptureEnded : IllegalStateException("Wake capture ended")
 
 /** Reuse the existing bounded AudioRecord owner and keep the keyword stream independent of speech endpoints. */
-private class WakeMicrophone @SuppressLint("MissingPermission") constructor(
+private class WakeMicrophone(
     private val context: Context,
     sourceType: AudioInputSource = AudioInputSource.MIC,
     input: AudioCaptureInput? = null,
@@ -415,8 +416,13 @@ private class WakeMicrophone @SuppressLint("MissingPermission") constructor(
 ) : AutoCloseable {
     private val interrupted = AtomicBoolean(false)
     private val source = AudioRecordFrameSource(
-        input = input ?: AndroidAudioRecordInput.create(source = sourceType,
-            expectedBluetoothInputType = expectedBluetoothInputType),
+        input = input ?: run {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("microphone permission is not granted")
+            }
+            AndroidAudioRecordInput.create(source = sourceType,
+                expectedBluetoothInputType = expectedBluetoothInputType)
+        },
         permissionGate = AndroidMicrophonePermissionGate(context),
         observer = AudioCaptureObserver { event ->
             when (event) {
