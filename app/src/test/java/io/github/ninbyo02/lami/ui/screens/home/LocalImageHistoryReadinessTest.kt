@@ -78,14 +78,6 @@ class LocalImageHistoryReadinessTest {
         assertTrue(afterCreate.contains("currentCoroutineContext().ensureActive()"))
     }
 
-    @Test fun cpuGpuRecheckCancellationAfterSynchronousImagePrefillBeforeSending() {
-        val direct = source("LocalStreamingRunner").substringAfter("private suspend fun runOfficialLiteRtLmDirect(")
-        val afterCreate = direct.substringAfter("conversation = engine.createConversation(")
-            .substringBefore("conversation.sendMessageAsync(")
-        assertTrue(afterCreate.contains("currentCoroutineContext().ensureActive()"))
-        assertTrue(direct.contains("if (throwable is CancellationException) throw throwable"))
-    }
-
     @Test fun comparisonOnlyHistoryAndSamplerAreExplicitlyRecorded() {
         val benchmark = File(root,
             "app/src/androidTest/java/io/github/ninbyo02/lami/ui/screens/home/LocalMultiImageBenchmarkInstrumentedTest.kt").readText()

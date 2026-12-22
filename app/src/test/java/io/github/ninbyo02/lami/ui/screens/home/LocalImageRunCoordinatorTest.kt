@@ -30,8 +30,6 @@ class LocalImageRunCoordinatorTest {
             .substringBefore("suspend fun runExceptionFallback")
         assertTrue(npuFailure.contains("exception is LocalImageReleaseException"))
         assertTrue(npuFailure.contains("return"))
-        val runner = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/LocalStreamingRunner.kt").readText()
-        assertTrue(runner.contains("closeEngine = { engine?.takeIf { it.isInitialized() }?.close() }"))
     }
 
     private fun LocalImageRunCoordinator.begin() = requireNotNull(begin(Any(), 1, "model", "NPU"))

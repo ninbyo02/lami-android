@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,6 +93,7 @@ internal interface LocalStreamingRunner<T> {
 
 internal class DefaultLocalStreamingRunner<T>(
     private val timeoutMs: Long,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val runInference: suspend (
         prompt: String,
         localBaseModelFilePath: String?,
@@ -112,7 +114,7 @@ internal class DefaultLocalStreamingRunner<T>(
         mediaPipeProbeContext: Context?,
         initialTurns: List<LocalConversationTurn>,
         onPartial: (String) -> Unit,
-    ): T? = withContext(Dispatchers.IO) {
+    ): T? = withContext(dispatcher) {
         withTimeoutOrNull(timeoutMs) {
             runInference(
                 prompt,
@@ -7565,7 +7567,7 @@ internal fun runOfficialBlockingConversationSingleNamespace(
     )
 }
 
-private suspend fun runOfficialLiteRtLmDirect(
+internal suspend fun runOfficialLiteRtLmDirect(
     prompt: String,
     localImageFilePaths: List<String> = emptyList(),
     modelPath: String,
@@ -7579,6 +7581,7 @@ private suspend fun runOfficialLiteRtLmDirect(
     onPartial: (String) -> Unit,
     appendTrace: (String) -> Unit,
     onFailureDiagnostics: ((String) -> Unit)? = null,
+    createEngine: (EngineConfig) -> LocalOfficialStreamingEngine = ::LiteRtOfficialStreamingEngine,
 ): LocalOfficialFlowStreamingResult? {
     safeAppendTrace(appendTrace, "UPSTREAM official-direct flowStart")
     safeAppendTrace(
@@ -7592,6 +7595,8 @@ private suspend fun runOfficialLiteRtLmDirect(
     var preferredBackendApplyResult: PreferredBackendApplyResult? = null
     var failureStage = "engine-create"
     return runCatching {
+        val requestContext = currentCoroutineContext()
+        requestContext.ensureActive()
         val engineConfig = buildLiteRtEngineConfig(
             modelPath = modelPath,
             cacheDirPath = cacheDirPath,
@@ -7605,8 +7610,8 @@ private suspend fun runOfficialLiteRtLmDirect(
             },
         )
         safeAppendTrace(appendTrace, "UPSTREAM official-direct engineConfig-created")
-        var engine: Engine? = null
-        var conversation: Any? = null
+        var engine: LocalOfficialStreamingEngine? = null
+        var conversation: LocalOfficialStreamingConversation? = null
         var successReached = false
         var measuredTokenSnapshot: LocalInferenceMeasuredTokenSnapshot? = null
         var result: LocalOfficialFlowStreamingResult? = null
@@ -7616,22 +7621,20 @@ private suspend fun runOfficialLiteRtLmDirect(
         )
         try {
             failureStage = "engine-create"
-            engine = Engine(engineConfig)
+            engine = createEngine(engineConfig)
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-created")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineCreated")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-start")
             failureStage = "engine-initialize"
-            enableLiteRtLmBenchmarkMetrics()
             engine.initialize()
-            LocalLiteRtContexts.track(engine)
-            currentCoroutineContext().ensureActive()
+            requestContext.ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engine-initialize-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct engineInitialized")
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
             conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
-            currentCoroutineContext().ensureActive()
+            requestContext.ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
 
@@ -7643,19 +7646,11 @@ private suspend fun runOfficialLiteRtLmDirect(
             var partialCount = 0
             var firstPartialMs: Long? = null
             var lastNonEmptyChunkAtMs: Long? = null
-            val messageFlow = if (localImageFilePaths.isNotEmpty()) {
-                conversation.sendMessageAsync(
-                    buildLiteRtLmContents(prompt, localImageFilePaths),
-                    LocalConversationPolicy.generationExtraContext,
-                )
-            } else {
-                conversation.sendMessageAsync(
-                    prompt,
-                    LocalConversationPolicy.generationExtraContext,
-                )
-            }
+            requestContext.ensureActive()
+            val messageFlow = conversation.sendMessageAsync(prompt, localImageFilePaths)
             messageFlow.collect { message ->
-                currentCoroutineContext().ensureActive()
+                // Native callbacks may still run in the producer's own context after Stop.
+                requestContext.ensureActive()
                 val chunkArrivalElapsedMs = SystemClock.elapsedRealtime()
                 val rawContents = message.contents.toString()
                 val normalizedContents = rawContents.trim()
@@ -7693,9 +7688,11 @@ private suspend fun runOfficialLiteRtLmDirect(
                     }
                     lastNonEmptyChunkAtMs = SystemClock.elapsedRealtime()
                     partialCount += 1
+                    requestContext.ensureActive()
                     onPartial(builder.toString())
                 }
             }
+            requestContext.ensureActive()
 
             val built = builder.toString()
             val response = built.trim()
@@ -7708,20 +7705,19 @@ private suspend fun runOfficialLiteRtLmDirect(
             if (response.isBlank()) throw OfficialFlowFallbackException("blank_response")
             measuredCollector.observe(
                 timing = "after-response",
-                conversation = conversation,
+                conversation = conversation.resource,
             )
             if (BuildConfig.DEBUG) {
                 measuredCollector.observe(
                     timing = "around-success-reached",
-                    conversation = conversation,
+                    conversation = conversation.resource,
                 )
             }
-            successReached = true
             measuredTokenSnapshot = measuredCollector.adoptedSnapshot()
             measuredTokenSnapshot = mergeTokenizerRecountSnapshot(
                 base = measuredTokenSnapshot,
-                conversation = conversation,
-                tokenizerSessionSource = engine,
+                conversation = conversation.resource,
+                tokenizerSessionSource = engine.resource,
                 mediaPipeProbeModelPath = modelPath,
                 mediaPipeProbeContext = mediaPipeProbeContext,
                 promptText = prompt,
@@ -7742,23 +7738,25 @@ private suspend fun runOfficialLiteRtLmDirect(
                 officialChunkMetrics = officialChunkMetricsCollector.snapshot(),
                 measuredTokenSnapshot = measuredTokenSnapshot,
             )
+            requestContext.ensureActive()
+            successReached = true
         } finally {
             if (imageCapacity > 0) {
                 val imageCloseStarted = SystemClock.elapsedRealtime()
-                if (!successReached) runCatching { (conversation as? Conversation)?.cancelProcess() }
-                LocalLiteRtContexts.untrack(engine)
+                if (!successReached) runCatching { conversation?.cancelProcess() }
+                LocalLiteRtContexts.untrack(engine?.resource as? Engine)
                 releaseLocalImageResources(
-                    conversation = conversation,
-                    engine = engine,
-                    closeConversation = { conversation?.let { (it as Conversation).close() } },
-                    closeEngine = { engine?.takeIf { it.isInitialized() }?.close() },
+                    conversation = conversation?.resource,
+                    engine = engine?.resource,
+                    closeConversation = { conversation?.resource?.close() },
+                    closeEngine = { engine?.takeIf { it.isInitialized() }?.resource?.close() },
                 )
                 conversation = null
                 engine = null
                 safeAppendTrace(appendTrace, "LOCAL_IMAGE native_release_ms=${SystemClock.elapsedRealtime() - imageCloseStarted} confirmed=true")
             }
             if (!successReached) {
-                (conversation as? Conversation)?.let { activeConversation ->
+                conversation?.let { activeConversation ->
                     runCatching { activeConversation.cancelProcess() }
                         .onSuccess {
                             safeAppendTrace(appendTrace, "UPSTREAM official-direct cancelProcess success")
@@ -7774,20 +7772,20 @@ private suspend fun runOfficialLiteRtLmDirect(
             if (BuildConfig.DEBUG) {
                 measuredCollector.observe(
                     timing = "before-close",
-                    conversation = conversation,
+                    conversation = conversation?.resource,
                 )
                 measuredTokenSnapshot = measuredCollector.adoptedSnapshot()
                 measuredCollector.emitAdoptedTrace()
             }
             val conversationCloseOutcome = tryCloseWithOutcome(
                 label = "conversation",
-                target = conversation,
+                target = conversation?.resource,
                 appendTrace = appendTrace,
                 path = "fallback-official-flow",
             )
             val engineCloseOutcome = tryCloseWithOutcome(
                 label = "engine",
-                target = engine,
+                target = engine?.resource,
                 appendTrace = appendTrace,
                 path = "fallback-official-flow",
             )
@@ -7845,6 +7843,7 @@ private suspend fun runOfficialLiteRtLmDirect(
                 onPartial = onPartial,
                 appendTrace = appendTrace,
                 onFailureDiagnostics = onFailureDiagnostics,
+                createEngine = createEngine,
             )
         }
         safeAppendTrace(
