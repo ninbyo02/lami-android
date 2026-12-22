@@ -8,24 +8,37 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.Lifecycle
 import androidx.room.withTransaction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.assistant.AssistantLauncher
+import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
+import io.github.ninbyo02.lami.assistant.isAssistantInputUnlocked
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.entity.BaseUrl
+import io.github.ninbyo02.lami.navigation.Routes
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.tts.NeuralTtsStartupDiagnostics
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -69,6 +82,75 @@ class MainActivityStartupInstrumentedTest {
         } finally {
             release.complete(Unit)
             runBlocking { withTimeout(10_000) { transaction.await() } }
+        }
+    }
+
+    @Test
+    fun launcherAndAssistantDuringStartupWithSavedSettingsSettleOnChat() {
+        assertTrue("The assistant test requires an unlocked device", isAssistantInputUnlocked(context))
+        val preferences = SettingsPreferences(context)
+        val previousRoute = runBlocking { preferences.lastRoute.first() }
+        runBlocking { preferences.saveLastRoute(Routes.SETTINGS) }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val transaction = CoroutineScope(Dispatchers.IO).async {
+            AppDatabase.getDatabase(context).withTransaction {
+                entered.complete(Unit)
+                withTimeoutOrNull(60_000) { release.await() }
+            }
+        }
+        var requestId = 0L
+        try {
+            runBlocking { withTimeout(10_000) { entered.await() } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                awaitNode("startup-preparing")
+                openFromLauncher(scenario)
+                val before = IntegratedAssistantRequests.state.value.latestId
+                scenario.onActivity { AssistantLauncher.launchAssist(it, autoSubmit = false) }
+                val requested = runBlocking {
+                    withTimeout(10_000) {
+                        IntegratedAssistantRequests.state.first { it.latestId > before && it.pending != null }
+                    }
+                }
+                requestId = requested.latestId
+                assertFalse(checkNotNull(requested.pending).autoSubmit)
+                assertFalse(transaction.isCompleted)
+                openFromLauncher(scenario)
+                assertFalse(transaction.isCompleted)
+
+                // Observe the real hand-off on the main thread and cancel before voice capture can submit.
+                val settled = CoroutineScope(Dispatchers.Main.immediate).async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(25_000) {
+                        IntegratedAssistantRequests.state.first {
+                            it.latestId != requestId || it.captureDestinationId != null || !it.isBusy
+                        }.also { IntegratedAssistantRequests.cancel(requestId) }
+                    }
+                }
+                try {
+                    release.complete(Unit)
+                    runBlocking { withTimeout(10_000) { transaction.await() } }
+                    // Advance the Compose clock through the splash and navigation transitions.
+                    awaitNode("chat-composer-input")
+                    compose.waitUntil(25_000) { settled.isCompleted }
+                    val destination = runBlocking { settled.await() }
+                    assertEquals(requestId, destination.latestId)
+                    assertNotNull("The assistant request ended before its destination was ready", destination.captureDestinationId)
+                    compose.onNodeWithTag("chat-composer-input").assertIsDisplayed()
+                } finally {
+                    settled.cancel()
+                }
+            }
+        } finally {
+            if (requestId != 0L) IntegratedAssistantRequests.cancel(requestId)
+            release.complete(Unit)
+            runBlocking {
+                try {
+                    withTimeout(10_000) { transaction.await() }
+                } finally {
+                    if (previousRoute != null) preferences.saveLastRoute(previousRoute)
+                    else clearSavedRoute()
+                }
+            }
         }
     }
 
@@ -150,5 +232,31 @@ class MainActivityStartupInstrumentedTest {
 
     private fun awaitNode(tag: String) {
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun openFromLauncher(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { activity ->
+            activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        }
+        compose.waitUntil(5_000) {
+            var received = false
+            scenario.onActivity { activity ->
+                received = activity.intent.action == Intent.ACTION_MAIN && activity.intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            received
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun clearSavedRoute() {
+        val getter = Class.forName("io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferencesKt")
+            .getDeclaredMethod("getDataStore", Context::class.java)
+        getter.isAccessible = true
+        val store = getter.invoke(null, context) as DataStore<Preferences>
+        store.edit { it.remove(stringPreferencesKey("last_route")) }
     }
 }

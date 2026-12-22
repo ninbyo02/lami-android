@@ -10,8 +10,11 @@ import org.junit.Test
 class AssistantModelOverlapContractTest {
     @Test fun integratedCaptureWaitsForResumedChatAndPlaybackCleanup() {
         val main = File("src/main/java/io/github/ninbyo02/lami/MainActivity.kt").readText()
-        assertTrue(main.contains("Lifecycle.State.RESUMED"))
-        assertTrue(main.contains("IntegratedAssistantRequests.markDestinationReady(request.id, destination.id)"))
+        val navigation = File("src/main/java/io/github/ninbyo02/lami/MainActivityNavigation.kt").readText()
+        val collectRequests = main.indexOf("navigationRequests.collectRequests(navController)")
+        assertTrue(main.indexOf("if (showStartupSplash) return@LaunchedEffect") in 0 until collectRequests)
+        assertTrue(navigation.contains("state == Lifecycle.State.RESUMED -> true"))
+        assertTrue(navigation.contains("if (settled == true) IntegratedAssistantRequests.markDestinationReady(request.id, destination.id)"))
         assertTrue(main.contains("StartupBackendSplash("))
         assertTrue(main.contains("onFinished = { showStartupSplash = false }"))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
