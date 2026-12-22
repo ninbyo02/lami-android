@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- recognitionService must be supplied in the metadata. Android 12+ ignores it;
+     LAMI requires Android 14 and performs recognition inside its own voice session. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="io.github.ninbyo02.lami.assistant.LamiVoiceInteractionSessionService"
+    android:recognitionService="unused_on_android_12_and_later"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

@@ -12,6 +12,10 @@ This project includes software distributed under the MIT License:
 - Upstream project: Ollama
 - Upstream maintainer: sonusid1325
 - Upstream URL: https://github.com/sonusid1325/ollama-android
+- Shizuku API 13.1.5, Copyright (c) 2021 RikkaW
+- https://github.com/RikkaApps/Shizuku-API
+- android-dsp-wakeword recognition configuration, Copyright (c) 2026 JPInert
+- https://github.com/JPInert/android-dsp-wakeword
 
 The MIT License text is included below.
 

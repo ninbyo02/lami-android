@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -16,11 +17,31 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LamiSelectedVoiceEngineTest {
+    @Test
+    fun modelVoicePlaybackPausesWakeStandbyAndReleasesItAfterSpeech() = runTest {
+        val voice = FakeVoice()
+        val engine = LamiSelectedVoiceEngine(MutableStateFlow("kokoro-stage17"), { voice },
+            StandardTestDispatcher(testScheduler))
+        try {
+            engine.speakQueued("読み上げ。")
+            runCurrent()
+            assertTrue(engine.isSpeaking.value)
+            assertEquals(1, WakeWordStandby.playbackUsers.value)
+            voice.finish()
+            runCurrent()
+            assertFalse(engine.isSpeaking.value)
+            assertEquals(0, WakeWordStandby.playbackUsers.value)
+        } finally {
+            engine.shutdownAndAwait()
+        }
+    }
+
     @Test
     fun shutdownCancelsSettingsCollectionBeforeTheFirstSelection() = runTest {
         val firstSelection = CompletableDeferred<String>()
@@ -194,6 +215,45 @@ class LamiSelectedVoiceEngineTest {
     }
 
     @Test
+    fun stoppingWhileSettingsLoadCompletesPendingBackchannel() = runTest {
+        for (microphoneStop in listOf(false, true)) {
+            val firstSelection = CompletableDeferred<String>()
+            val voice = FakeCueVoice()
+            var creations = 0
+            val engine = LamiSelectedVoiceEngine(flow { emit(firstSelection.await()) }, {
+                creations++
+                voice
+            }, StandardTestDispatcher(testScheduler))
+            try {
+                val olderCue = async { engine.prepareBackchannel("はい。") }
+                runCurrent()
+                assertFalse(olderCue.isCompleted)
+
+                if (microphoneStop) {
+                    withTimeout(1_000) { engine.stopForVoiceInput() }
+                } else {
+                    engine.stop()
+                    runCurrent()
+                }
+                assertNull(withTimeout(1_000) { olderCue.await() })
+                assertFalse(firstSelection.isCompleted)
+                assertEquals(0, creations)
+
+                val newCue = async { engine.prepareBackchannel("どうぞ。") }
+                runCurrent()
+                assertFalse(newCue.isCompleted)
+                firstSelection.complete("kokoro-stage17")
+                assertEquals(listOf(0.25f, -0.25f), withTimeout(1_000) { newCue.await() }?.toList())
+                assertEquals(listOf("どうぞ。"), voice.cueRequests)
+                assertEquals(1, creations)
+            } finally {
+                firstSelection.complete("kokoro-stage17")
+                withTimeout(1_000) { engine.shutdownAndAwait() }
+            }
+        }
+    }
+
+    @Test
     fun aBusyQueueStaysVisuallySilentUntilPlaybackAndStopRevokesTheTrack() = runTest {
         val playback = LiveVoicePlayback()
         val engine = LamiSelectedVoiceEngine(
@@ -240,6 +300,71 @@ class LamiSelectedVoiceEngineTest {
             assertFalse(engine.isSpeaking.value)
         } finally {
             allowClose.complete(Unit)
+            engine.shutdownAndAwait()
+        }
+    }
+
+    @Test
+    fun listeningCueUsesSelectedLocalVoiceWithoutStartingChatPlayback() = runTest {
+        val voice = FakeCueVoice()
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow("kokoro-stage17"), { voice }, StandardTestDispatcher(testScheduler),
+        )
+        try {
+            val prepared = async { engine.prepareBackchannel("はい。") }
+            runCurrent()
+            assertEquals(listOf("はい。"), voice.cueRequests)
+            assertEquals(listOf(0.25f, -0.25f), prepared.await()?.toList())
+            assertTrue(voice.requests.isEmpty())
+            assertFalse(engine.isSpeaking.value)
+        } finally {
+            engine.shutdownAndAwait()
+        }
+    }
+
+    @Test
+    fun cancellingListeningCueLetsLaterVoiceCommandsProceed() = runTest {
+        val voice = FakeCueVoice(CompletableDeferred())
+        val engine = LamiSelectedVoiceEngine(
+            MutableStateFlow("kokoro-stage17"), { voice }, StandardTestDispatcher(testScheduler),
+        )
+        try {
+            val prepared = async { engine.prepareBackchannel("はい。") }
+            runCurrent()
+            assertFalse(prepared.isCompleted)
+            prepared.cancel()
+            runCurrent()
+            assertTrue(voice.cueFinished)
+            engine.speak("通常の読み上げ")
+            runCurrent()
+            assertEquals(listOf("通常の読み上げ"), voice.requests)
+        } finally {
+            engine.shutdownAndAwait()
+        }
+    }
+
+    @Test
+    fun cachedWakeCuePreparationRejectsAChangedVoiceSelection() = runTest {
+        val selection = MutableStateFlow("voice-a")
+        val gate = CompletableDeferred<Unit>()
+        val first = FakeCueVoice(gate)
+        val second = FakeCueVoice()
+        val engine = LamiSelectedVoiceEngine(selection, { if (it == "voice-a") first else second },
+            StandardTestDispatcher(testScheduler))
+        try {
+            val cue = async { engine.prepareBackchannel("はい！", expectedModelId = "voice-a") }
+            runCurrent()
+            assertEquals(listOf("はい！"), first.cueRequests)
+            selection.value = "voice-b"
+            runCurrent()
+            gate.complete(Unit)
+            assertNull(cue.await())
+            assertNull(engine.prepareBackchannel("どうぞ。", expectedModelId = "voice-a"))
+            assertTrue(second.cueRequests.isEmpty())
+            assertEquals(listOf(0.25f, -0.25f), engine.prepareBackchannel("どうぞ。", expectedModelId = "voice-b")?.toList())
+            assertEquals(listOf("どうぞ。"), second.cueRequests)
+        } finally {
+            gate.complete(Unit)
             engine.shutdownAndAwait()
         }
     }
@@ -614,7 +739,7 @@ class LamiSelectedVoiceEngineTest {
         }
     }
 
-    private class FakeVoice(private val allowClose: CompletableDeferred<Unit>? = null) : LamiVoiceEngine {
+    private open class FakeVoice(private val allowClose: CompletableDeferred<Unit>? = null) : LamiVoiceEngine {
         override val isSpeaking = MutableStateFlow(false)
         val requests = mutableListOf<String>()
         var closed = false
@@ -641,6 +766,22 @@ class LamiSelectedVoiceEngineTest {
         fun finish() {
             isSpeaking.value = false
             listener(false)
+        }
+    }
+
+    private class FakeCueVoice(private val cueGate: CompletableDeferred<Unit>? = null) : FakeVoice(), LamiPreparedVoiceEngine {
+        val cueRequests = mutableListOf<String>()
+        var cueFinished = false
+        override fun prewarm() = Unit
+        override fun releaseWhenIdle() = Unit
+        override suspend fun prepareBackchannel(text: String, maxDurationMs: Int): FloatArray {
+            cueRequests += text
+            return try {
+                cueGate?.await()
+                floatArrayOf(0.25f, -0.25f)
+            } finally {
+                cueFinished = true
+            }
         }
     }
 }

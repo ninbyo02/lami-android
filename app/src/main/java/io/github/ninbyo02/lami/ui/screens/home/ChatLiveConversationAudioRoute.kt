@@ -18,6 +18,7 @@ internal data class ChatLiveConversationAudioRouteStatus(
     val canListen: Boolean,
     val error: String? = null,
     val headset: Boolean = false,
+    val bluetoothInputType: Int? = null,
 )
 
 /** Scope a communication-device request to a visible live conversation. */
@@ -25,6 +26,7 @@ internal data class ChatLiveConversationAudioRouteStatus(
 internal class ChatLiveConversationAudioRoute private constructor(
     context: Context,
     private val preference: LiveConversationMicPreference,
+    private val manageCommunicationMode: Boolean,
 ) : AutoCloseable {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -91,7 +93,7 @@ internal class ChatLiveConversationAudioRoute private constructor(
                 return
             }
             releaseRequest()
-            if (manager.mode == AudioManager.MODE_NORMAL) {
+            if (manageCommunicationMode && manager.mode == AudioManager.MODE_NORMAL) {
                 manager.mode = AudioManager.MODE_IN_COMMUNICATION
                 ownsCommunicationMode = true
             }
@@ -115,7 +117,8 @@ internal class ChatLiveConversationAudioRoute private constructor(
         handler.removeCallbacks(routeTimeout)
         val current = runCatching { audio?.communicationDevice }.getOrNull()
         if (current?.id == target.id) {
-            mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true, headset = target.isHeadset)
+            mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true,
+                headset = target.isHeadset, bluetoothInputType = target.bluetoothInputType)
         } else {
             mutableStatus.value = ChatLiveConversationAudioRouteStatus("${routeName(target)} に接続中", false)
             handler.postDelayed(routeTimeout, ROUTE_TIMEOUT_MS)
@@ -173,8 +176,12 @@ internal class ChatLiveConversationAudioRoute private constructor(
         private const val TAG = "LiveConversationAudio"
         private const val ROUTE_TIMEOUT_MS = 30_000L
 
-        fun open(context: Context, preference: LiveConversationMicPreference): ChatLiveConversationAudioRoute =
-            ChatLiveConversationAudioRoute(context, preference)
+        fun open(
+            context: Context,
+            preference: LiveConversationMicPreference,
+            manageCommunicationMode: Boolean = true,
+        ): ChatLiveConversationAudioRoute =
+            ChatLiveConversationAudioRoute(context, preference, manageCommunicationMode)
     }
 }
 
@@ -203,6 +210,9 @@ private val AudioDeviceInfo.isHeadset: Boolean
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> true
         else -> false
     }
+
+private val AudioDeviceInfo.bluetoothInputType: Int?
+    get() = type.takeIf { it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it == AudioDeviceInfo.TYPE_BLE_HEADSET }
 
 private val AudioDeviceInfo.isPhone: Boolean
     get() = type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE

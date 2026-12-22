@@ -4,6 +4,7 @@ package io.github.ninbyo02.lami.tts
 internal interface LamiPreparedVoiceEngine : LamiVoiceEngine {
     override fun prewarm()
     fun releaseWhenIdle()
+    suspend fun prepareBackchannel(text: String, maxDurationMs: Int = 1_200): FloatArray? = null
 }
 
 internal fun chatVoiceIdleRetentionMillis(modelId: String): Long = when {

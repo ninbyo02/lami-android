@@ -206,7 +206,7 @@ internal class LamiChatModelVoiceEngine(
     }
 
     /** Prepare optional listening cues on the existing session, without marking answer playback busy. */
-    suspend fun prepareBackchannel(text: String, maxDurationMs: Int = 1_200): FloatArray? = withContext(Dispatchers.Main.immediate) {
+    override suspend fun prepareBackchannel(text: String, maxDurationMs: Int): FloatArray? = withContext(Dispatchers.Main.immediate) {
         if (closed || queue.isBusy || playbackJobs.isNotEmpty()) return@withContext null
         val owner = currentCoroutineContext()[Job]
         shortClipPreparation = owner

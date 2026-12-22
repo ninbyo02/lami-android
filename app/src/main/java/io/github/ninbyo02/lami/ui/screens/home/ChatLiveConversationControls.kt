@@ -61,6 +61,8 @@ import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import io.github.ninbyo02.lami.laya.LayaChatTrial
 import java.io.Closeable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -243,16 +245,17 @@ internal fun ChatLiveConversationControls(
         val retained = if (audioActive) retainIntentRuntime(context) else null
         onDispose { retained?.close() }
     }
-    DisposableEffect(context, config.microphone, audioActive) {
-        if (audioActive) {
+    LaunchedEffect(context, config.microphone, audioActive) {
+        if (!audioActive) return@LaunchedEffect
+        WakeWordStandby.acquireInteractiveCommunicationRoute().use {
             val route = ChatLiveConversationAudioRoute.open(context, config.microphone)
             audioRoute = route
-            onDispose {
+            try {
+                awaitCancellation()
+            } finally {
                 audioRoute = null
                 route.close()
             }
-        } else {
-            onDispose {}
         }
     }
     val routeStatus = audioRoute?.status?.collectAsState()?.value

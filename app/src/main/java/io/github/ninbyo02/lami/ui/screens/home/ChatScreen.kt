@@ -241,6 +241,7 @@ import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
 import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
+import io.github.ninbyo02.lami.tts.WakeReplyPreparer
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.LiveConversationModelTts
 import io.github.ninbyo02.lami.tts.CommittedLiveOpeningPcm
@@ -1532,6 +1533,9 @@ internal fun Home(
         LamiVoiceEngineFactory.createForChat(
             context.applicationContext, settingsPreferences.ttsVoiceModelIdFlow, startupPreload = startupPreload,
         )
+    }
+    val wakeReplies = remember(settingsPreferences, ttsController) {
+        WakeReplyPreparer(context.applicationContext, settingsPreferences, ttsController)
     }
     val isTtsSpeaking by ttsController.isSpeaking.collectAsState()
     var keepTtsTalkingInHeader by remember(effectiveChatId) { mutableStateOf(false) }
@@ -5421,6 +5425,9 @@ internal fun Home(
         inferenceRunning = isInferenceRunningUi,
         ordinaryChat = liveConversation.sessionId == null && liveConversation.turn == null,
         speaking = isTtsSpeaking,
+        wakeReplies = wakeReplies,
+        wakeReplyPreparationAllowed = displayedChatReady && !assistantRequests.isBusy &&
+            pendingAssistantSubmission == null && !isComposerStopActive,
     )
 
     LaunchedEffect(ttsEnabled) {
@@ -12217,7 +12224,7 @@ internal fun Home(
                                     SideEffect {
                                         HeadsetVolumeAnnouncements.conversationActive = liveConversation.sessionId != null
                                         HeadsetVolumeAnnouncements.assistantWorkActive = assistantExternalBusy ||
-                                            assistantRequests.isBusy || pendingAssistantSubmission != null
+                                            assistantRequests.isBusy || pendingAssistantSubmission != null || isTtsSpeaking
                                     }
                                     // A fresh chat may still be obtaining its ID. Do not discard its request.
                                     if (displayedChatReady) {
@@ -12233,6 +12240,7 @@ internal fun Home(
                                                 stopTtsWithCleanup(currentSpeakingAssistantMessageId, armTapGuards = false, keepIdleVoice = true)
                                                 ttsController.stopForVoiceInput()
                                             },
+                                            prepareWakeReply = wakeReplies::prepareNext,
                                             onTranscript = { text, autoSubmit, id ->
                                                 if (IntegratedAssistantRequests.isLatest(id) &&
                                                     captureOwner.acceptsTranscript(assistantComposer) && text.isNotBlank()

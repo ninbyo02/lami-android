@@ -27,7 +27,8 @@ class AssistantSubmissionWiringTest {
     @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
         val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
         val authorization = entry.indexOf("AssistantLauncher.consumeLaunch(this, request) ?: return")
-        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.request(autoSubmit)"))
+        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.request(launch.autoSubmit)"))
+        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.requestFromWakeWord("))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
         assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id)"))

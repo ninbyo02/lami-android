@@ -79,29 +79,40 @@ class BoundedPcmFrameChannel(
     }
 
     /** Frame allocation and defensive ownership copy occur on the consumer, not capture, thread. */
-    suspend fun take(): Pcm16Frame? {
+    suspend fun take(): Pcm16Frame? = takeValue<Pcm16Frame?>(null) { slot ->
+        Pcm16Frame(SAMPLE_RATE_HZ, slot)
+    }
+
+    /** Keep lossless frame order without allocating a frame or a second PCM array in standby. */
+    internal suspend fun takeFloatInto(target: FloatArray): Boolean {
+        require(target.size == FRAME_SAMPLES)
+        return takeValue(false) { slot ->
+            for (index in slot.indices) target[index] = slot[index] / 32768f
+            true
+        }
+    }
+
+    private suspend inline fun <T> takeValue(eof: T, consume: (ShortArray) -> T): T {
         val context = currentCoroutineContext()
         while (true) {
             val signal = synchronized(monitor) {
                 context.ensureActive()
                 terminalFailure?.let { throw AudioCaptureException(it) }
                 if (cancelled) throw AudioCaptureCancellationException()
-                if (size > 0) return takeFrameLocked()
-                if (closed) return null
+                if (size > 0) {
+                    val slot = slots[head]
+                    val result = consume(slot)
+                    slot.fill(0)
+                    head = (head + 1) % capacityFrames
+                    size -= 1
+                    return result
+                }
+                if (closed) return eof
                 readable ?: CompletableDeferred<Unit>().also { readable = it }
             }
             // The signal carries no PCM. A cancelled reader leaves the slots under channel ownership.
             signal.await()
         }
-    }
-
-    private fun takeFrameLocked(): Pcm16Frame {
-        val slot = slots[head]
-        val frame = Pcm16Frame(SAMPLE_RATE_HZ, slot)
-        slot.fill(0)
-        head = (head + 1) % capacityFrames
-        size -= 1
-        return frame
     }
 
     fun fail(failure: AudioCaptureFailure) {

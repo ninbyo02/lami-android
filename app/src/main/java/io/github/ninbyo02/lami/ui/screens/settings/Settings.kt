@@ -374,6 +374,7 @@ fun Settings(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item(key = "assistant-settings") { Card { AssistantSettingsRow() } }
+            item(key = "wake-word-settings") { Card { WakeWordSettingsSection() } }
             item(key = "bluetooth-assistant-settings") { Card { BluetoothHeadsetSettingsRow() } }
             item(key = "usb-assistant-settings") { Card { UsbHeadsetSettingsRow() } }
             item {

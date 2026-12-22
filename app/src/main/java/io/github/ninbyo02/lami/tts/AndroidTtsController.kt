@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.tts
 
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -8,6 +9,12 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import io.github.ninbyo02.lami.util.DebugTraceFile
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import java.io.Closeable
+import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +53,8 @@ class AndroidTtsController internal constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
     private var tts: TextToSpeech? = null
+    private val initialized = CompletableDeferred<Boolean>()
+    @Volatile private var cueSynthesis: AndroidPcmSynthesis? = null
     private var isReady = false
     private var initializationFailed = false
     private var isShutdown = false
@@ -55,6 +64,7 @@ class AndroidTtsController internal constructor(
     @Volatile
     private var lastPlaybackEndedAtMs: Long = 0L
     private var playbackStateRevision = 0L
+    private var wakePlayback: Closeable? = null
     private val submittedUtterances = mutableMapOf<String, SubmittedUtterance>()
     private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
     private var mouthTrack: LiveVoicePlayback.Track? = null
@@ -89,6 +99,7 @@ class AndroidTtsController internal constructor(
             Log.e(LOG_TAG, "initialized status=failure error_code=$status")
             isReady = false
             initializationFailed = true
+            initialized.complete(false)
             playbackQueue.setReady(false)
             stopInternal()
             return
@@ -100,6 +111,7 @@ class AndroidTtsController internal constructor(
             if (engine == null || voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
                 Log.w(LOG_TAG, "initialized status=failure reason=offline_japanese_voice_unavailable")
                 initializationFailed = true
+                initialized.complete(false)
                 playbackQueue.setReady(false)
                 stopInternal()
                 return
@@ -123,7 +135,12 @@ class AndroidTtsController internal constructor(
                 }
             }
 
+            override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                cueSynthesis?.onBeginSynthesis(utteranceId, sampleRateInHz, audioFormat, channelCount)
+            }
+
             override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                cueSynthesis?.onAudioAvailable(utteranceId, audio)
                 // Only the first PCM callback is needed for latency measurement. Do not
                 // post every audio buffer or retain/copy PCM on the application thread.
                 if (audio == null || audio.isEmpty() || utteranceId == null || !awaitingFirstAudio.remove(utteranceId)) return
@@ -135,19 +152,23 @@ class AndroidTtsController internal constructor(
             }
 
             override fun onDone(utteranceId: String?) {
+                cueSynthesis?.onDone(utteranceId)
                 mainHandler.post { finishUtterance(utteranceId, "playback_done", completed = true) }
             }
 
             @Deprecated("Deprecated by Android; kept for compatibility with older TTS callbacks.")
             override fun onError(utteranceId: String?) {
+                cueSynthesis?.onError(utteranceId, TextToSpeech.ERROR)
                 mainHandler.post { finishUtterance(utteranceId, "playback_error error_code=legacy") }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
+                cueSynthesis?.onError(utteranceId, errorCode)
                 mainHandler.post { finishUtterance(utteranceId, "playback_error error_code=$errorCode") }
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                cueSynthesis?.onStop(utteranceId, interrupted)
                 mainHandler.post {
                     if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
                     if (interrupted) stopInternal()
@@ -157,6 +178,37 @@ class AndroidTtsController internal constructor(
         })
         isReady = true
         playbackQueue.setReady(!waitingForPlaceReadings)
+        initialized.complete(true)
+    }
+
+    /** Generate a wake cue with the same configured offline speaker, rate and pitch as chat. */
+    internal suspend fun prepareWakeReply(text: String, maxDurationMs: Int): FloatArray? = withContext(Dispatchers.Main.immediate) {
+        if (!initialized.await() || isShutdown || playbackQueue.isBusy || cueSynthesis != null) return@withContext null
+        val engine = tts ?: return@withContext null
+        val selected = engine.voice ?: return@withContext null
+        if (selected.locale.language != Locale.JAPANESE.language || selected.isNetworkConnectionRequired ||
+            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED in selected.features.orEmpty()) return@withContext null
+        val spoken = prepareSpeech(text, flush = false).joinToString("")
+        if (spoken.isBlank()) return@withContext null
+        val file = File.createTempFile("wake-reply-", ".wav", appContext.cacheDir)
+        val request = AndroidPcmSynthesis(file.name)
+        cueSynthesis = request
+        var completed = false
+        try {
+            check(engine.setSpeechRate(currentSpeechRate) == TextToSpeech.SUCCESS &&
+                engine.setPitch(currentPitch) == TextToSpeech.SUCCESS &&
+                engine.synthesizeToFile(spoken, Bundle(), file, file.name) == TextToSpeech.SUCCESS)
+            val pcm = request.result.await()
+            completed = true
+            withContext(Dispatchers.Default) { liveBackchannelPcm(pcm.toAuditionSamples(), maxDurationMs) }
+        } finally {
+            if (cueSynthesis === request) {
+                cueSynthesis = null
+                if (!completed) runCatching { engine.stop() }
+            }
+            request.result.cancel()
+            file.delete()
+        }
     }
 
     override fun setOnPlaybackStateChanged(listener: (Boolean) -> Unit) {
@@ -308,6 +360,7 @@ class AndroidTtsController internal constructor(
     }
 
     private fun stopInternal() {
+        cueSynthesis?.result?.cancel()
         closeMouth()
         playbackQueue.stop()
         submittedUtterances.clear()
@@ -328,14 +381,23 @@ class AndroidTtsController internal constructor(
 
     override fun shutdown() = onMain {
         isShutdown = true
+        initialized.complete(false)
         stopInternal()
         playbackQueue.setReady(false)
         runCatching { tts?.shutdown() }
         tts = null
         isReady = false
+        wakePlayback?.close()
+        wakePlayback = null
     }
 
     private fun notifyPlaybackState(isPlaying: Boolean) {
+        if (isPlaying) {
+            if (wakePlayback == null) wakePlayback = WakeWordStandby.pauseForPlayback()
+        } else {
+            wakePlayback?.close()
+            wakePlayback = null
+        }
         _isSpeaking.value = isPlaying
         val revision = ++playbackStateRevision
         mainHandler.post {

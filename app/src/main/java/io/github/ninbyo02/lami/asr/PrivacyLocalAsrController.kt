@@ -23,6 +23,8 @@ import io.github.ninbyo02.lami.asr.platform.audio.AndroidMicrophonePermissionGat
 import io.github.ninbyo02.lami.asr.platform.audio.AudioInputSource
 import io.github.ninbyo02.lami.asr.platform.model.AndroidLocalModelStore
 import io.github.ninbyo02.lami.asr.platform.sherpa.SherpaOfflineAsrEngine
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import java.io.Closeable
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,7 +94,8 @@ internal class PrivacyLocalAsrController(
     private val lifecycleMonitor = Any()
     private val closeMutex = Mutex()
     private val activeOperations = mutableSetOf<Job>()
-    private val ownedCaptures = mutableSetOf<AutoCloseable>()
+    private val ownedCaptures = mutableMapOf<AutoCloseable, Closeable>()
+    private val meetingCaptureOpenMutex = Mutex()
     private var lifecycle = Lifecycle.OPEN
     private var meetingCapture: ContinuousAudioFrameSource? = null
     private var singleCapture: AudioRecordFrameSource? = null
@@ -179,14 +182,20 @@ internal class PrivacyLocalAsrController(
     private suspend fun recordSingleUtterance(wakeCandidate: Boolean): PrivacyAsrScreenState = whileOpen {
         try {
             if (finishRequested.get()) return@whileOpen readyState("音声入力を停止しました。")
-            conversationAudio.start()
-            val source = synchronized(lifecycleMonitor) {
-                checkOpen()
-                check(singleCapture == null) { "single capture is already active" }
-                createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES).also {
-                    singleCapture = it
-                    ownedCaptures += it
+            val microphone = WakeWordStandby.acquireInteractiveMicrophone()
+            val source = try {
+                conversationAudio.start()
+                synchronized(lifecycleMonitor) {
+                    checkOpen()
+                    check(singleCapture == null) { "single capture is already active" }
+                    createCaptureSource(DEFAULT_CAPTURE_BUFFER_FRAMES).also {
+                        singleCapture = it
+                        ownedCaptures[it] = microphone
+                    }
                 }
+            } catch (failure: Throwable) {
+                microphone.close()
+                throw failure
             }
             try {
                 if (finishRequested.get()) source.finish()
@@ -215,7 +224,6 @@ internal class PrivacyLocalAsrController(
     override suspend fun recordMeetingUtterance(): PrivacyAsrScreenState =
         whileOpen {
             try {
-                conversationAudio.start()
                 recognize(openMeetingSegmentSource())
             } catch (_: CancellationException) {
                 val context = currentCoroutineContext()
@@ -351,17 +359,31 @@ internal class PrivacyLocalAsrController(
         )
     }
 
-    private fun openMeetingSegmentSource(): AudioFrameSource =
+    private suspend fun openMeetingSegmentSource(): AudioFrameSource = meetingCaptureOpenMutex.withLock {
+        val existing = synchronized(lifecycleMonitor) {
+            checkOpen()
+            meetingCapture?.openSegment()
+        }
+        if (existing != null) return@withLock existing
+        val microphone = WakeWordStandby.acquireInteractiveMicrophone()
+        val capture = try {
+            conversationAudio.start()
+            synchronized(lifecycleMonitor) {
+                checkOpen()
+                ContinuousAudioFrameSource(createCaptureSource(MEETING_CAPTURE_BUFFER_FRAMES)).also {
+                    meetingCapture = it
+                    ownedCaptures[it] = microphone
+                }
+            }
+        } catch (failure: Throwable) {
+            microphone.close()
+            throw failure
+        }
         synchronized(lifecycleMonitor) {
             checkOpen()
-            val capture = meetingCapture ?: ContinuousAudioFrameSource(
-                createCaptureSource(MEETING_CAPTURE_BUFFER_FRAMES),
-            ).also {
-                meetingCapture = it
-                ownedCaptures += it
-            }
             capture.openSegment()
         }
+    }
 
     private fun detachMeetingCapture(): ContinuousAudioFrameSource? =
         synchronized(lifecycleMonitor) {
@@ -383,7 +405,7 @@ internal class PrivacyLocalAsrController(
 
     private fun closeCapture(capture: AutoCloseable) {
         capture.close()
-        synchronized(lifecycleMonitor) { ownedCaptures -= capture }
+        synchronized(lifecycleMonitor) { ownedCaptures.remove(capture) }?.close()
     }
 
     private fun safeNotifyCaptureEvent(event: AudioCaptureEvent) {
@@ -452,7 +474,7 @@ internal class PrivacyLocalAsrController(
 
         val captures = synchronized(lifecycleMonitor) {
             meetingCapture = null
-            ownedCaptures.toList()
+            ownedCaptures.keys.toList()
         }
         var failureMessage: String? = null
         fun release(operation: String, action: () -> Unit) {

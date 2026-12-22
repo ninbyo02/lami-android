@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 
 internal enum class BluetoothMicInput(val label: String, val source: Int) {
     COMMUNICATION("通話用", MediaRecorder.AudioSource.VOICE_COMMUNICATION),
@@ -31,6 +32,7 @@ internal class BluetoothMicProbe(
     private val handler = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger()
     private val capturing = AtomicBoolean()
+    private var captureCompletion: CompletableDeferred<Unit>? = null
     @Volatile private var cancellationReason = "停止中"
     @Volatile private var recorder: AudioRecord? = null
     private var samples: ShortArray? = null
@@ -38,6 +40,7 @@ internal class BluetoothMicProbe(
     private var playbackFocus: AudioFocusRequest? = null
     private var primed = false
     private var primedModeOwned = false
+    private var primedTarget: AudioDeviceInfo? = null
     private var primeDeadline = 0L
     private var conversationTarget: AudioDeviceInfo? = null
     private var conversationFocus: AudioFocusRequest? = null
@@ -75,24 +78,24 @@ internal class BluetoothMicProbe(
     private val primePoll = object : Runnable {
         override fun run() {
             if (!primed) return
-            if (audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                diagnostic("preconnectedOutput=${audio.communicationDevice?.let(::deviceSummary)}")
-                if (isConversationActive) {
-                    try {
+            try {
+                if (primedTarget?.id == audio.communicationDevice?.id) {
+                    diagnostic("preconnectedOutput=${audio.communicationDevice?.let(::deviceSummary)}")
+                    if (isConversationActive) {
                         startConversationHold(checkNotNull(conversationTarget))
                         state("会話接続保持中 (60秒)・マイク停止", false)
                         handler.post(conversationPoll)
-                    } catch (error: Exception) {
-                        cancel("会話接続を保持できませんでした: ${error.message}")
+                    } else {
+                        state("接続保持中 (10秒)", false)
+                        handler.postDelayed(primeTimeout, 10_000)
                     }
-                } else {
-                    state("接続保持中 (10秒)", false)
-                    handler.postDelayed(primeTimeout, 10_000)
-                }
-            } else if (SystemClock.elapsedRealtime() >= primeDeadline) {
-                releasePrimedRoute()
-                state("Bluetooth通話用の接続が開始しませんでした", false)
-            } else handler.postDelayed(this, 50)
+                } else if (SystemClock.elapsedRealtime() >= primeDeadline) {
+                    releasePrimedRoute()
+                    state("Bluetooth通話用の接続が開始しませんでした。接続設定を確認してください", false)
+                } else handler.postDelayed(this, 50)
+            } catch (error: Exception) {
+                cancel("通話接続を保持できませんでした: ${error.message}")
+            }
         }
     }
 
@@ -123,10 +126,10 @@ internal class BluetoothMicProbe(
             check(audio.mode == AudioManager.MODE_NORMAL && !audio.isMusicActive) {
                 "音楽・通話を停止してください"
             }
-            check(pioneerOutput() != null) { "Pioneerが接続されていません" }
-            val target = audio.availableCommunicationDevices
-                .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }.singleOrNull()
-            checkNotNull(target) { "Bluetooth通話用の接続がありません" }
+            val media = checkNotNull(pioneerOutput()) { "Pioneerが接続されていません" }
+            val target = checkNotNull(PioneerBluetoothConnection.communicationOutput(audio, media)) {
+                "Bluetooth通話用の接続がありません。接続設定を確認してください"
+            }
             if (conversation) {
                 samples = null
                 val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -147,16 +150,17 @@ internal class BluetoothMicProbe(
             }
             check(audio.setCommunicationDevice(target)) { "Bluetoothへの切り替えが拒否されました" }
             primed = true
+            primedTarget = target
             if (conversation) {
                 conversationTarget = target
                 conversationDeadline = SystemClock.elapsedRealtime() + 60_000
                 handler.postDelayed(conversationTimeout, 60_000)
                 diagnostic("conversationStarted deadline=$conversationDeadline selectedOutput=${deviceSummary(target)}")
             }
-            primeDeadline = SystemClock.elapsedRealtime() + 3500
+            primeDeadline = SystemClock.elapsedRealtime() + ROUTE_TIMEOUT_MS
             diagnostic("preconnectStrategy=${if (reduceSwitching) "routeOnly" else "communicationMode"} " +
                 "selectedOutput=${deviceSummary(target)}")
-            state("通話接続中", false)
+            state("通話接続中", true)
             handler.post(primePoll)
         } catch (error: Exception) {
             releasePrimedRoute()
@@ -169,7 +173,7 @@ internal class BluetoothMicProbe(
         handler.removeCallbacks(primeTimeout)
         handler.removeCallbacks(conversationTimeout)
         handler.removeCallbacks(conversationPoll)
-        conversationHold?.let { runCatching { it.stop() }; it.release() }
+        conversationHold?.let { runCatching { it.stop() }; runCatching { it.release() } }
         conversationHold = null
         if (primed) runCatching { audio.clearCommunicationDevice() }
         if (primedModeOwned) {
@@ -179,9 +183,10 @@ internal class BluetoothMicProbe(
         if (isConversationActive) diagnostic("conversationReleased")
         conversationTarget = null
         conversationDeadline = 0L
-        conversationFocus?.let { audio.abandonAudioFocusRequest(it) }
+        conversationFocus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
         conversationFocus = null
         primed = false
+        primedTarget = null
         primedModeOwned = false
     }
 
@@ -191,24 +196,41 @@ internal class BluetoothMicProbe(
         require(repetitions == 1 || repetitions == 3)
         if (playback != null || !capturing.compareAndSet(false, true)) return
         val inheritedMode = if (primed) primedModeOwned else null
+        val inheritedTarget = primedTarget
         val retainConnection = isConversationActive
         if (primed && !retainConnection) {
             handler.removeCallbacks(primePoll)
             handler.removeCallbacks(primeTimeout)
             primed = false
+            primedTarget = null
             primedModeOwned = false
         }
         samples = null
         cancellationReason = "停止中"
         val id = generation.incrementAndGet()
+        val completion = CompletableDeferred<Unit>()
+        captureCompletion = completion
         state("Bluetooth接続中", true)
-        handler.postDelayed(captureTimeout, if (repetitions == 1) 15_000 else 40_000)
-        Thread({ capture(id, reduceSwitching, inputType, cutMilliseconds, inheritedMode, repetitions, retainConnection) },
-            "LamiBluetoothMic").start()
+        handler.postDelayed(captureTimeout, if (repetitions == 1) 20_000 else 45_000)
+        try {
+            Thread({ capture(id, reduceSwitching, inputType, cutMilliseconds, inheritedMode, inheritedTarget,
+                repetitions, retainConnection, completion) }, "LamiBluetoothMic").start()
+        } catch (failure: RuntimeException) {
+            handler.removeCallbacks(captureTimeout)
+            capturing.set(false)
+            if (inheritedTarget != null && !retainConnection) {
+                runCatching { audio.clearCommunicationDevice() }
+                if (inheritedMode == true) runCatching { audio.mode = AudioManager.MODE_NORMAL }
+            }
+            releasePrimedRoute()
+            completion.complete(Unit)
+            state("録音を開始できませんでした: ${failure.message}", false)
+        }
     }
 
     private fun capture(id: Int, reduceSwitching: Boolean, inputType: BluetoothMicInput,
-        cutMilliseconds: Int, inheritedMode: Boolean?, repetitions: Int, retainConnection: Boolean) {
+        cutMilliseconds: Int, inheritedMode: Boolean?, inheritedTarget: AudioDeviceInfo?, repetitions: Int,
+        retainConnection: Boolean, completion: CompletableDeferred<Unit>) {
         var modeOwned = inheritedMode == true && !retainConnection
         var routeOwned = inheritedMode != null && !retainConnection
         var focus: AudioFocusRequest? = null
@@ -233,11 +255,12 @@ internal class BluetoothMicProbe(
                 "音楽・通話を停止してください"
             }
             check(!audio.isMicrophoneMute) { "マイクがミュートされています" }
-            check(pioneerOutput() != null) { "Pioneerが接続されていません" }
+            val media = checkNotNull(pioneerOutput()) { "Pioneerが接続されていません" }
             val devices = audio.availableCommunicationDevices
             diagnostic("communicationCandidates=" + devices.joinToString(transform = ::deviceSummary))
-            val target = devices.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }.singleOrNull()
-            checkNotNull(target) { "Bluetooth通話用の接続がありません" }
+            val target = checkNotNull(inheritedTarget ?: PioneerBluetoothConnection.communicationOutput(audio, media)) {
+                "Bluetooth通話用の接続がありません。接続設定を確認してください"
+            }
             checkCurrent(id)
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -260,16 +283,23 @@ internal class BluetoothMicProbe(
                 check(audio.setCommunicationDevice(target)) { "Bluetoothへの切り替えが拒否されました" }
                 routeOwned = true
             }
-            val until = SystemClock.elapsedRealtime() + 3500
+            val until = SystemClock.elapsedRealtime() + ROUTE_TIMEOUT_MS
             while (audio.communicationDevice?.id != target.id) {
                 checkCurrent(id)
                 check(SystemClock.elapsedRealtime() < until) { "Bluetooth通話用の接続が開始しませんでした" }
                 Thread.sleep(50)
             }
             checkCurrent(id)
-            val source = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }.singleOrNull()
-            checkNotNull(source) { "Bluetooth入力が見つかりません" }
+            var selectedInput = PioneerBluetoothConnection.microphoneInput(audio, target)
+            val inputDeadline = SystemClock.elapsedRealtime() + INPUT_TIMEOUT_MS
+            while (selectedInput == null) {
+                checkCurrent(id)
+                checkHeldConnection(captureMode, target)
+                check(SystemClock.elapsedRealtime() < inputDeadline) { "Bluetooth入力が見つかりません" }
+                Thread.sleep(50)
+                selectedInput = PioneerBluetoothConnection.microphoneInput(audio, target)
+            }
+            val source = checkNotNull(selectedInput)
             diagnostic("selectedOutput=${deviceSummary(target)} selectedInput=${deviceSummary(source)}")
             val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT)
@@ -332,24 +362,28 @@ internal class BluetoothMicProbe(
         } finally {
             synchronized(this) {
                 recorder = null
-                input?.let { runCatching { it.stop() }; it.release() }
+                input?.let { runCatching { it.stop() }; runCatching { it.release() } }
             }
             if (routeOwned) runCatching { audio.clearCommunicationDevice() }
             if (modeOwned) {
                 runCatching { audio.mode = AudioManager.MODE_NORMAL }
             }
-            focus?.let { audio.abandonAudioFocusRequest(it) }
-            diagnostic("cleanup mode=${audio.mode} communication=${audio.communicationDevice?.let(::deviceSummary)}")
+            focus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
+            runCatching { diagnostic("cleanup mode=${audio.mode} communication=${audio.communicationDevice?.let(::deviceSummary)}") }
             val finalResult = result
             val finalSamples = captured
             handler.post {
-                handler.removeCallbacks(captureTimeout)
-                capturing.set(false)
-                if (generation.get() == id) {
-                    if (retainConnection && finalSamples == null) releasePrimedRoute()
-                    samples = finalSamples
-                    state(finalResult, false)
-                } else state(cancellationReason, false)
+                try {
+                    handler.removeCallbacks(captureTimeout)
+                    capturing.set(false)
+                    if (generation.get() == id) {
+                        if (retainConnection && finalSamples == null) releasePrimedRoute()
+                        samples = finalSamples
+                        state(finalResult, false)
+                    } else state(cancellationReason, false)
+                } finally {
+                    completion.complete(Unit)
+                }
             }
         }
     }
@@ -370,6 +404,7 @@ internal class BluetoothMicProbe(
         val leadIn = BluetoothMicLeadIn(cutMilliseconds, RATE)
         var offset = 0
         var inputConfirmed = false
+        val routeDeadline = SystemClock.elapsedRealtime() + INPUT_TIMEOUT_MS
         val recordingMessage = if (repetitions == 1) "録音中 (5秒)" else "録音中 $clip/$repetitions (5秒)"
         handler.post { if (generation.get() == id) state(
             if (cutMilliseconds == 0) recordingMessage else "先頭カット中 ($cutMilliseconds ms)", true) }
@@ -381,6 +416,12 @@ internal class BluetoothMicProbe(
             check(count > 0) { "音声を読み取れませんでした: $count" }
             val actual = input.routedDevice
             if (actual?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO || actual.id != source.id) {
+                // The recorder can start before Android finishes routing SCO.
+                // Discard all samples until the actual Bluetooth input is verified.
+                if (!inputConfirmed && SystemClock.elapsedRealtime() < routeDeadline) {
+                    block.fill(0, 0, count)
+                    continue
+                }
                 diagnostic("rejectedActualInput=${actual?.let(::deviceSummary)}")
                 error(if (actual?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
                     "内蔵マイクに切り替わったため停止しました" else "Bluetooth入力を確認できませんでした")
@@ -470,31 +511,38 @@ internal class BluetoothMicProbe(
         state(if (capturing.get()) "停止処理中" else reason, capturing.get())
     }
 
+    suspend fun cancelAndAwait() {
+        cancel()
+        captureCompletion?.await()
+    }
+
     private fun releasePlayback() {
         handler.removeCallbacks(playbackEnd)
-        playback?.let { runCatching { it.stop() }; it.release() }
+        playback?.let { runCatching { it.stop() }; runCatching { it.release() } }
         playback = null
-        playbackFocus?.let { audio.abandonAudioFocusRequest(it) }
+        playbackFocus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
         playbackFocus = null
     }
 
     private fun state(value: String, busy: Boolean) { onState(value, busy, samples != null) }
-    private fun pioneerOutput(): AudioDeviceInfo? = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
-            it.productName.toString().contains("SE-MS7BT", ignoreCase = true) }
+    private fun pioneerOutput(): AudioDeviceInfo? = PioneerBluetoothConnection.mediaOutput(audio)
     private fun deviceSummary(device: AudioDeviceInfo): String =
         "type=${device.type},id=${device.id},name=${device.productName}"
 
     @Synchronized private fun diagnostic(value: String) {
         if (lines.size == 64) lines.removeFirst()
         lines.addLast("${SystemClock.elapsedRealtime()} $value")
-        context.openFileOutput("bluetooth-mic-probe.txt", Context.MODE_PRIVATE).bufferedWriter().use { writer ->
-            lines.forEach(writer::appendLine)
+        runCatching {
+            context.openFileOutput("bluetooth-mic-probe.txt", Context.MODE_PRIVATE).bufferedWriter().use { writer ->
+                lines.forEach(writer::appendLine)
+            }
         }
     }
 
     companion object {
         const val RATE = 16_000
+        private const val ROUTE_TIMEOUT_MS = 5_000L
+        private const val INPUT_TIMEOUT_MS = 1_500L
 
         internal fun acceptsCaptureMode(requested: Int, reported: Int, musicActive: Boolean): Boolean =
             !musicActive && (reported == requested || reported == AudioManager.MODE_NORMAL)

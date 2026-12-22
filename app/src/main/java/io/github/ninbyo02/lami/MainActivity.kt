@@ -414,8 +414,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun acceptAssistantIntent(request: Intent) {
-        val autoSubmit = AssistantLauncher.consumeLaunch(this, request) ?: return
-        IntegratedAssistantRequests.request(autoSubmit)
+        val launch = AssistantLauncher.consumeLaunch(this, request) ?: return
+        val wake = launch.wakeDetection
+        if (wake != null) IntegratedAssistantRequests.requestFromWakeWord(wake)
+        else IntegratedAssistantRequests.request(launch.autoSubmit)
     }
 
     private fun prepareStartupVoice(preferences: SettingsPreferences) {
