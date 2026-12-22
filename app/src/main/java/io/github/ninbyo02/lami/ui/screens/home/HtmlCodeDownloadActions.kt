@@ -48,6 +48,7 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
     var status by remember(code, fileName) { mutableStateOf<String?>(null) }
     var showSensorDiagnostics by remember { mutableStateOf(false) }
     var openingPlayer by remember { mutableStateOf(false) }
+    var showPlayerOptions by remember(code, fileName) { mutableStateOf(false) }
     var showHistory by remember(codexFile) { mutableStateOf(false) }
 
     fun exportHtml(action: HtmlFileAction) {
@@ -111,6 +112,23 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
     if (showHistory && codexFile != null) {
         CodexHtmlHistoryDialog(codexFile, onDismiss = { showHistory = false })
     }
+    if (showPlayerOptions) {
+        HtmlBrowserRunDialog(onDismiss = { showPlayerOptions = false }, onRun = { allowMotionSensors ->
+            showPlayerOptions = false
+            openingPlayer = true
+            status = null
+            scope.launch {
+                try {
+                    val url = HtmlBrowserPlayer.prepare(context, code, allowMotionSensors)
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, url), "実行するブラウザを選択"))
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    Log.w("HtmlCodeDownload", "Unable to open the local HTML player", failure)
+                    status = "ブラウザでの実行を開始できませんでした。もう一度お試しください。"
+                } finally { openingPlayer = false }
+            }
+        })
+    }
 
     Column {
         FlowRow {
@@ -163,20 +181,11 @@ internal fun HtmlCodeDownloadActions(code: String, fileName: String?, codexFile:
                 Text("保存ファイルを開く")
             }
         }
-        TextButton(enabled = !openingPlayer, modifier = Modifier.testTag("openHtmlSensorPlayer"), onClick = {
-            openingPlayer = true
-            status = null
-            scope.launch {
-                try {
-                    val url = HtmlBrowserPlayer.prepare(context, code)
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, url), "実行するブラウザを選択"))
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
-                    Log.w("HtmlCodeDownload", "Unable to open the local HTML player", failure)
-                    status = "ブラウザでの実行を開始できませんでした。もう一度お試しください。"
-                } finally { openingPlayer = false }
-            }
-        }) { Text(if (openingPlayer) "起動中…" else "ブラウザで実行（センサー対応）") }
+        TextButton(
+            enabled = !openingPlayer,
+            modifier = Modifier.testTag("openHtmlBrowserPlayer"),
+            onClick = { showPlayerOptions = true },
+        ) { Text(if (openingPlayer) "起動中…" else "ブラウザで実行") }
         TextButton(onClick = { showSensorDiagnostics = true }, modifier = Modifier.testTag("htmlSensorDiagnostics")) {
             Text("センサー診断")
         }

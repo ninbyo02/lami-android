@@ -97,7 +97,7 @@ internal fun HtmlSensorDiagnosticsDialog(onDismiss: () -> Unit) {
                         val html = withContext(Dispatchers.IO) {
                             context.assets.open("html/sensor-diagnostic.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
                         }
-                        val url = HtmlBrowserPlayer.prepare(context, html)
+                        val url = HtmlBrowserPlayer.prepare(context, html, allowMotionSensors = true)
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, url), "診断するブラウザを選択"))
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { launchError = "診断ページを開けませんでした。もう一度お試しください。" }
