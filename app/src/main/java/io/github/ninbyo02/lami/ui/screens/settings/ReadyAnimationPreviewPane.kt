@@ -41,6 +41,7 @@ internal data class ReadyAnimationPreviewModel(
     val insertionDefaultIntervalMs: Int,
     val shouldShowDefaultInterval: Boolean,
     val insertionDefaults: InsertionAnimationSettings,
+    val mouthReplacementEnabled: Boolean,
 )
 
 @Composable
@@ -199,6 +200,7 @@ internal fun ReadyAnimationPreviewPane(
                         config = spriteSheetConfig,
                         animationFrame = previewState.frameIndex,
                         useDynamicColor = model.useDynamicColor,
+                        allowMouthReplacement = model.mouthReplacementEnabled,
                         onClose = { showDisplayPreview = false },
                     )
                 }

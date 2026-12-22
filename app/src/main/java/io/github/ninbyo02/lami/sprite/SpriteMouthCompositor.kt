@@ -77,7 +77,7 @@ internal class SpriteMouthCompositor private constructor(
 
 private fun BoxPosition.toRect() = Rect(x, y, x + width, y + height)
 
-/** Normal 288px/576px sheets prewarm all three mouth poses. Large sheets use a bounded LRU. */
+/** Prewarm the requested base and vowel combinations when they fit the cache budget. */
 internal class SpriteMouthCompositionCache(
     private val compositor: SpriteMouthCompositor,
     private val budgetBytes: Long = 8L * 1024 * 1024,
@@ -91,13 +91,14 @@ internal class SpriteMouthCompositionCache(
 
     fun normalOrigin(index: Int): IntOffset? = compositor.normalOrigin(index)
 
-    suspend fun prepare(donors: List<Int>) = withContext(Dispatchers.Default) {
+    suspend fun prepare(donors: List<Int>, bases: List<Int> = (0 until compositor.frameCount).toList()) = withContext(Dispatchers.Default) {
         val indices = donors.distinct().filter { it in 0 until compositor.frameCount }
-        val estimated = (0 until compositor.frameCount).sumOf(compositor::byteCount) * indices.size
+        val baseIndices = bases.distinct().filter { it in 0 until compositor.frameCount }
+        val estimated = baseIndices.sumOf(compositor::byteCount) * indices.size
         if (estimated > budgetBytes) return@withContext
         mutex.withLock {
             try {
-                for (base in 0 until compositor.frameCount) {
+                for (base in baseIndices) {
                     for (mouth in indices) {
                         currentCoroutineContext().ensureActive()
                         loadLocked(SpriteMouthFrameKey(base, mouth))

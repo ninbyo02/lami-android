@@ -241,6 +241,7 @@ import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
 import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
+import io.github.ninbyo02.lami.tts.shouldShowSpriteMuteMask
 import io.github.ninbyo02.lami.tts.WakeReplyPreparer
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
 import io.github.ninbyo02.lami.tts.LiveConversationModelTts
@@ -477,6 +478,7 @@ private data class LocalLiveConversationAudio(
     val readAloudUnavailable: Boolean,
     val lifecycle: Lifecycle,
     val playbackEpoch: AtomicLong,
+    val readAloudEnabled: Boolean,
 )
 
 @Composable
@@ -536,7 +538,7 @@ private fun rememberLocalLiveConversationAudio(
             controller?.shutdown()
         }
     }
-    return LocalLiveConversationAudio(microphone, controller, speaking, unavailable, lifecycle, playbackEpoch)
+    return LocalLiveConversationAudio(microphone, controller, speaking, unavailable, lifecycle, playbackEpoch, readAloud)
 }
 
 @Composable
@@ -1498,6 +1500,7 @@ internal fun Home(
     val ttsEnabled by settingsPreferences.ttsEnabledFlow.collectAsState(
         initial = true,
     )
+    val showMuteMask by settingsPreferences.showMuteMaskFlow.collectAsState(initial = false)
     val chatTtsVoiceModelId by settingsPreferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val streamingChatVoice = chatTtsVoiceModelId.supportsNpuStreamingSpeech()
     val conversationAudio = rememberLocalLiveConversationAudio(context, settingsPreferences, liveConversation.sessionId)
@@ -1534,6 +1537,16 @@ internal fun Home(
             context.applicationContext, settingsPreferences.ttsVoiceModelIdFlow, startupPreload = startupPreload,
         )
     }
+    val speechOutputSilence = rememberSpeechOutputMuteState(
+        enabled = showMuteMask,
+        voiceModelId = chatTtsVoiceModelId,
+        playback = ttsController.playbackState,
+    )
+    val showLiveMuteMask = shouldShowSpriteMuteMask(
+        showMuteMask, conversationAudio.readAloudEnabled, speechOutputSilence.live,
+    )
+    val showHeaderMuteMask = if (liveConversation.sessionId != null) showLiveMuteMask
+        else shouldShowSpriteMuteMask(showMuteMask, ttsEnabled, speechOutputSilence.chat)
     val wakeReplies = remember(settingsPreferences, ttsController) {
         WakeReplyPreparer(context.applicationContext, settingsPreferences, ttsController)
     }
@@ -6808,6 +6821,7 @@ internal fun Home(
                     turnError = liveConversation.turnError ?: liveCalendarReading.failure ?:
                         LIVE_CONVERSATION_CLEANUP_FAILED.takeIf { localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED },
                     readAloudUnavailable = conversationAudio.readAloudUnavailable,
+                    showMuteMask = showLiveMuteMask,
                     backchannelVoice = conversationAudio.tts,
                     visualSearch = webSearches.live,
                     operationStatus = when (calendarRequest?.stage) {
@@ -7078,6 +7092,7 @@ internal fun Home(
                                 localInferenceAvailable = localInferenceAvailable,
                                 localInferenceEngineState = localInferenceEngineState,
                                 debugOverlayEnabled = false,
+                                showMuteMask = showHeaderMuteMask,
                                 syncEpochMs = animationEpochMs,
                                 openControlRequestKey = openLamiControlRequestKey,
                                 onLightErrorCycleFinished = dismissLightCodexFailure,

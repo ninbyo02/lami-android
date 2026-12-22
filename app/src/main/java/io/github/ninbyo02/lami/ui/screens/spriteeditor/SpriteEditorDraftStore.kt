@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.AtomicFile
 import android.util.Log
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
+import io.github.ninbyo02.lami.data.normalize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,8 +61,12 @@ internal class SpriteEditorDraftStore(directory: File) {
                     }
                 }
                 val decoded = requireNotNull(bitmap)
-                require(config?.fitsImage(decoded.width, decoded.height) != false)
-                SpriteEditorDraft(ensureArgb8888(decoded), config, applied = applied)
+                val migrated = config?.let {
+                    require(it.validateNormalGeometry() == null)
+                    it.normalize()
+                }
+                require(migrated?.fitsImage(decoded.width, decoded.height) != false)
+                SpriteEditorDraft(ensureArgb8888(decoded), migrated, applied = applied)
             }.onFailure { Log.w("SpriteEditorDraftStore", "Unable to load sprite editor draft", it) }.getOrNull()
         }
     }

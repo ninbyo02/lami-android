@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import io.github.ninbyo02.lami.data.JapaneseVowel
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,22 +16,26 @@ internal data class LiveVoicePlaybackState(
     val mouth: LiveVoiceMouth = LiveVoiceMouth.CLOSED,
     val isSentencePause: Boolean = false,
     val replyExpression: LiveReplyExpressionCue? = null,
+    val vowel: JapaneseVowel? = null,
 )
 
 /** Output workers and the UI share ownership only for the current reply or cue. */
-internal class LiveVoicePlayback {
+internal class LiveVoicePlayback(private val loadVowelModel: () -> JapaneseVowelModel? = { null }) {
     private val mutableState = MutableStateFlow(LiveVoicePlaybackState())
     val state = mutableState.asStateFlow()
     private var current: Track? = null
 
+    fun vowelModel(): JapaneseVowelModel? = loadVowelModel()
+
     inner class Track internal constructor(val output: LiveVoiceOutput) : AbstractCoroutineContextElement(Key), AutoCloseable {
-        fun present(mouth: LiveVoiceMouth) = present(mouth, isSentencePause = false)
+        fun vowelEstimator(sampleRate: Int): JapaneseVowelModel.Estimator? = vowelModel()?.estimator(sampleRate)
 
-        fun present(mouth: LiveVoiceMouth, isSentencePause: Boolean = false) =
-            present(mouth, isSentencePause, replyExpression = null)
-
-        fun present(mouth: LiveVoiceMouth, isSentencePause: Boolean, replyExpression: LiveReplyExpressionCue?) =
-            update(this, mouth, isSentencePause, replyExpression)
+        fun present(
+            mouth: LiveVoiceMouth,
+            isSentencePause: Boolean = false,
+            replyExpression: LiveReplyExpressionCue? = null,
+            vowel: JapaneseVowel? = null,
+        ) = update(this, mouth, isSentencePause, replyExpression, vowel)
 
         override fun close() = release(this)
     }
@@ -46,10 +51,12 @@ internal class LiveVoicePlayback {
         mouth: LiveVoiceMouth,
         isSentencePause: Boolean,
         replyExpression: LiveReplyExpressionCue?,
+        vowel: JapaneseVowel?,
     ) {
         if (current !== track || mutableState.value.output == null && mouth == LiveVoiceMouth.CLOSED) return
         mutableState.value = LiveVoicePlaybackState(track.output, mouth, isSentencePause,
-            replyExpression.takeIf { track.output == LiveVoiceOutput.PCM_REPLY })
+            replyExpression.takeIf { track.output == LiveVoiceOutput.PCM_REPLY },
+            vowel.takeIf { mouth != LiveVoiceMouth.CLOSED && !isSentencePause })
     }
 
     @Synchronized private fun release(track: Track) {
@@ -192,24 +199,25 @@ internal class LivePcmSentencePauses(
     }
 }
 
-/** Summarize the frames accepted by AudioTrack. The queue holds levels and offsets only. */
-internal class LivePcmMouthTimeline(
-    private val sampleRate: Int = LamiPcmContract.SAMPLE_RATE,
-    private val sentencePauses: LivePcmSentencePauses? = null,
+internal const val PCM_MOUTH_SILENCE_HOLD_MS = 55L
+internal const val PCM_MOUTH_STALL_MS = 80L
+
+internal data class PcmMouthSegment(
+    val first: Long,
+    val last: Long,
+    val mouth: LiveVoiceMouth,
+    val vowel: JapaneseVowel?,
+)
+
+/** Summarize PCM already submitted for playback, in its native sample coordinates. */
+internal class PcmMouthAnalyzer(
+    private val sampleRate: Int,
+    private val vowelEstimator: JapaneseVowelModel.Estimator? = null,
 ) {
-    private data class Segment(val first: Long, val last: Long, val mouth: LiveVoiceMouth)
-
-    private val queued = ArrayDeque<Segment>()
-    private var submitted = 0L
-    private var latest: Segment? = null
-    private var played = 0L
-    private var advancedAt = 0L
-    var isSentencePause = false
-        private set
-    var replyExpression: LiveReplyExpressionCue? = null
+    var submittedFrames = 0L
         private set
 
-    fun queue(samples: FloatArray, offset: Int, count: Int) {
+    fun queue(samples: FloatArray, offset: Int, count: Int, onSegment: (PcmMouthSegment) -> Unit) {
         val end = offset + count
         var start = offset
         while (start < end) {
@@ -225,34 +233,61 @@ internal class LivePcmMouthTimeline(
                 }
                 energy += sample * sample
             }
+            val vowel = vowelEstimator?.accept(samples, start, endOfSegment - start, voiced = first >= 0)
             if (first >= 0) {
                 val meanSquare = energy / (endOfSegment - start)
                 val mouth = if (meanSquare >= WIDE_MOUTH_MEAN_SQUARE) LiveVoiceMouth.OPEN else LiveVoiceMouth.SMALL
-                queued.addLast(Segment(submitted + first - offset + 1, submitted + last - offset + 1, mouth))
+                onSegment(PcmMouthSegment(submittedFrames + first - offset + 1,
+                    submittedFrames + last - offset + 1, mouth, vowel))
             }
             start = endOfSegment
         }
-        submitted += count
+        submittedFrames += count
+    }
+
+    private companion object {
+        const val WIDE_MOUTH_MEAN_SQUARE = 0.01f
+    }
+}
+
+/** The streaming AudioTrack queue retains only poses which have not yet been presented. */
+internal class LivePcmMouthTimeline(
+    private val sampleRate: Int = LamiPcmContract.SAMPLE_RATE,
+    private val sentencePauses: LivePcmSentencePauses? = null,
+    vowelEstimator: JapaneseVowelModel.Estimator? = null,
+) {
+    private val analyzer = PcmMouthAnalyzer(sampleRate, vowelEstimator)
+    private val queued = ArrayDeque<PcmMouthSegment>()
+    private var latest: PcmMouthSegment? = null
+    private var played = 0L
+    private var advancedAt = 0L
+    var isSentencePause = false
+        private set
+    var replyExpression: LiveReplyExpressionCue? = null
+        private set
+    var vowel: JapaneseVowel? = null
+        private set
+
+    fun queue(samples: FloatArray, offset: Int, count: Int) {
+        analyzer.queue(samples, offset, count, queued::addLast)
     }
 
     fun presented(frame: Long, now: Long): LiveVoiceMouth {
+        vowel = null
         if (frame > played) {
             played = frame
             advancedAt = now
         }
         while (queued.firstOrNull()?.let { it.first <= played } == true) latest = queued.removeFirst()
-        isSentencePause = sentencePauses?.isPausedAt(played) == true
-        replyExpression = sentencePauses?.expressionAt(played)
+        val canonicalFrame = played * LamiPcmContract.SAMPLE_RATE / sampleRate
+        isSentencePause = sentencePauses?.isPausedAt(canonicalFrame) == true
+        replyExpression = sentencePauses?.expressionAt(canonicalFrame)
         if (isSentencePause) return LiveVoiceMouth.CLOSED
         val segment = latest ?: return LiveVoiceMouth.CLOSED
-        return if (played - segment.last <= sampleRate * SILENCE_HOLD_MS / 1_000 && now - advancedAt < STALL_MS) {
+        return if (played - segment.last <= sampleRate * PCM_MOUTH_SILENCE_HOLD_MS / 1_000 && now - advancedAt < PCM_MOUTH_STALL_MS) {
+            vowel = segment.vowel
             segment.mouth
         } else LiveVoiceMouth.CLOSED
     }
 
-    private companion object {
-        const val WIDE_MOUTH_MEAN_SQUARE = 0.01f
-        const val SILENCE_HOLD_MS = 55L
-        const val STALL_MS = 80L
-    }
 }

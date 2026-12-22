@@ -173,6 +173,7 @@ fun LamiAvatar(
     modelCheckHistoryContent: (@Composable () -> Unit)? = null,
     onLightErrorCycleFinished: (() -> Unit)? = null,
     localModelPath: String? = null,
+    showMuteMask: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val selectModelAndKeepSheetOpen: (String) -> Unit = { modelName ->
@@ -295,6 +296,7 @@ fun LamiAvatar(
             )
             .semantics {
                 contentDescription = "Lami コントロールを開く"
+                if (showMuteMask) stateDescription = "音声出力ミュート中"
             }
             .then(
                 if (debugEnabled && debugOverlayEnabled) {
@@ -319,6 +321,7 @@ fun LamiAvatar(
                 blinkEffectEnabled = blinkEffectEnabled,
                 debugOverlayEnabled = debugOverlayEnabled,
                 onLightErrorCycleFinished = onLightErrorCycleFinished,
+                showMuteMask = showMuteMask,
             ),
             frameOverrides = LamiStatusSpriteFrameOverrides(mouthFrameIndexProvider = mouthFrameProvider),
             // Streaming text updates must not restart the speech or thinking loop.

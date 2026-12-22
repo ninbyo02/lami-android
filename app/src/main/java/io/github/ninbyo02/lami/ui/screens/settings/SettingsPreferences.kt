@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.asr.foundation.vad.AsrListeningSettings
 import io.github.ninbyo02.lami.asr.foundation.wake.DEFAULT_WAKE_WORD
 import io.github.ninbyo02.lami.asr.foundation.wake.JapaneseWakeWord
@@ -19,10 +20,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
-import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.SpriteSheetSelection
 import io.github.ninbyo02.lami.data.normalize
@@ -32,6 +33,8 @@ import io.github.ninbyo02.lami.geniex.isGgufModelName
 import io.github.ninbyo02.lami.geniex.isLiteRtModelName
 import io.github.ninbyo02.lami.ui.animation.SpriteAnimationDefaults
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
+import io.github.ninbyo02.lami.ui.components.DEFAULT_MOUTH_REPLACEMENT_STATUSES
+import io.github.ninbyo02.lami.ui.components.LamiSpriteStatus
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteMode
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRoutePreferences
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
@@ -489,6 +492,7 @@ class SettingsPreferences(private val context: Context) {
     private val dynamicColorKey = booleanPreferencesKey("dynamic_color_enabled")
     private val characterAnimationEnabledKey = booleanPreferencesKey("character_animation_enabled")
     private val spriteSheetConfigKey = stringPreferencesKey("sprite_sheet_config")
+    private val spriteMouthReplacementAnimationsKey = stringSetPreferencesKey("sprite_mouth_replacement_animations")
     private val spriteCurrentSheetOverrideEnabledKey = booleanPreferencesKey("sprite_current_sheet_override_enabled")
     private val spriteCurrentSheetOverrideUpdatedAtKey = longPreferencesKey("sprite_current_sheet_override_updated_at")
     private val readyFrameSequenceKey = stringPreferencesKey("ready_frame_sequence")
@@ -540,6 +544,7 @@ class SettingsPreferences(private val context: Context) {
     private val genieXComputeKey = stringPreferencesKey("geniex_compute")
     private val ttsEngineKey = stringPreferencesKey("tts_engine")
     private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
+    private val showMuteMaskKey = booleanPreferencesKey("sprite_show_mute_mask")
     private val ttsVoiceModelIdKey = stringPreferencesKey("tts_voice_model_id")
     private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
     private val liveConversationReadAloudKey = booleanPreferencesKey("live_conversation_read_aloud")
@@ -817,6 +822,10 @@ class SettingsPreferences(private val context: Context) {
         preferences[ttsEnabledKey] ?: true
     }
 
+    val showMuteMaskFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[showMuteMaskKey] ?: false
+    }.distinctUntilChanged()
+
     val ttsVoiceModelIdFlow: Flow<String> = context.dataStore.data.map { preferences ->
         preferences[ttsVoiceModelIdKey]?.takeIf(String::isNotBlank) ?: ANDROID_VOICE_MODEL_ID
     }.distinctUntilChanged()
@@ -1055,12 +1064,33 @@ class SettingsPreferences(private val context: Context) {
         preferences[characterAnimationEnabledKey] ?: true
     }
 
+    private fun mouthReplacementAnimationKeys(preferences: Preferences): Set<String> {
+        preferences[spriteMouthReplacementAnimationsKey]?.let { return it }
+        val legacy = preferences[spriteSheetConfigKey]?.let { SpriteSheetConfig.fromJson(it) }
+            ?.mouthFrames
+        // Keep the old master switch OFF when the user had already assigned mouth shapes.
+        return if (legacy?.vowelFrames != null && !legacy.vowelSyncEnabled) emptySet()
+        else DEFAULT_MOUTH_REPLACEMENT_STATUSES.map { it.name }.toSet()
+    }
+
+    private fun preserveMouthReplacementDefaults(preferences: MutablePreferences) {
+        if (preferences[spriteMouthReplacementAnimationsKey] == null) {
+            preferences[spriteMouthReplacementAnimationsKey] = mouthReplacementAnimationKeys(preferences)
+        }
+    }
+
+    internal val spriteMouthReplacementAnimations: Flow<Set<LamiSpriteStatus>> = context.dataStore.data.map { preferences ->
+        val keys = mouthReplacementAnimationKeys(preferences)
+        LamiSpriteStatus.entries.filter { it.name in keys }.toSet()
+    }.distinctUntilChanged()
+
     val spriteSheetSelection: Flow<SpriteSheetSelection> = context.dataStore.data.map { preferences ->
         val json = preferences[spriteSheetConfigKey]
         val parsed = json?.let { SpriteSheetConfig.fromJson(it) }
+        val overrideEnabled = preferences[spriteCurrentSheetOverrideEnabledKey] ?: false
         SpriteSheetSelection(
-            config = parsed?.normalize(defaultSpriteSheetConfig) ?: defaultSpriteSheetConfig,
-            overrideEnabled = preferences[spriteCurrentSheetOverrideEnabledKey] ?: false,
+            config = parsed?.normalize(defaultSpriteSheetConfig, bundledImage = !overrideEnabled) ?: defaultSpriteSheetConfig,
+            overrideEnabled = overrideEnabled,
             updatedAt = preferences[spriteCurrentSheetOverrideUpdatedAtKey],
         )
     }.distinctUntilChanged()
@@ -1235,6 +1265,7 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun saveSpriteSheetConfig(config: SpriteSheetConfig) {
         context.dataStore.edit { preferences ->
+            preserveMouthReplacementDefaults(preferences)
             preferences[spriteSheetConfigKey] = config.toJson()
         }
     }
@@ -1610,6 +1641,7 @@ class SettingsPreferences(private val context: Context) {
 
     internal suspend fun saveSpriteSheetSelection(selection: SpriteSheetSelection) {
         context.dataStore.edit { preferences ->
+            preserveMouthReplacementDefaults(preferences)
             preferences[spriteSheetConfigKey] = selection.config.toJson()
             preferences[spriteCurrentSheetOverrideEnabledKey] = selection.overrideEnabled
             val updatedAt = selection.updatedAt
@@ -1632,7 +1664,11 @@ class SettingsPreferences(private val context: Context) {
     }
 
     // state別JSONが正（保存の本命）
-    suspend fun saveSpriteAnimationJson(state: SpriteState, json: String) {
+    suspend fun saveSpriteAnimationJson(
+        state: SpriteState,
+        json: String,
+        mouthReplacement: Pair<LamiSpriteStatus, Boolean>? = null,
+    ) {
         val normalizedJson = normalizePerStateAnimationJsonMeta(json) ?: json
         if (BuildConfig.DEBUG) {
             val key = spriteAnimationJsonPreferencesKey(state)
@@ -1652,6 +1688,10 @@ class SettingsPreferences(private val context: Context) {
         }
         context.dataStore.edit { preferences ->
             preferences[spriteAnimationJsonPreferencesKey(state)] = normalizedJson
+            mouthReplacement?.let { (status, enabled) ->
+                val keys = mouthReplacementAnimationKeys(preferences)
+                preferences[spriteMouthReplacementAnimationsKey] = if (enabled) keys + status.name else keys - status.name
+            }
         }
         if (BuildConfig.DEBUG) {
             val key = spriteAnimationJsonPreferencesKey(state)
@@ -2124,6 +2164,12 @@ class SettingsPreferences(private val context: Context) {
     suspend fun setTtsEnabled(value: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[ttsEnabledKey] = value
+        }
+    }
+
+    suspend fun setShowMuteMask(value: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[showMuteMaskKey] = value
         }
     }
 

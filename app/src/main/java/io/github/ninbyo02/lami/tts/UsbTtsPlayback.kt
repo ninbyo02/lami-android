@@ -6,7 +6,6 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import io.github.ninbyo02.lami.BuildConfig
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -59,13 +58,7 @@ internal class UsbTtsPlayback(
     override fun isActive(): Boolean = synchronized(lock) { request != null }
     override fun isUsbActive(): Boolean = synchronized(lock) { request?.device != null }
 
-    override fun target(): AudioDeviceInfo? {
-        if (!BuildConfig.APPLICATION_ID.endsWith(".assistantprobe")) return null
-        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).singleOrNull {
-            (it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE) &&
-                it.productName.toString().contains("Jabra Evolve2 40 SE", ignoreCase = true)
-        }
-    }
+    override fun target(): AudioDeviceInfo? = preferredChatSpeechUsbOutput(audio, androidVoice = true)
 
     override fun begin(id: String, device: AudioDeviceInfo?): File = synchronized(lock) {
         stop()

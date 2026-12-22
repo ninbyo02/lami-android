@@ -112,6 +112,7 @@ internal data class ChatLiveConversationConfig(
     val onLinkTestQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val sesameResultContent: (@Composable () -> Unit)? = null,
+    val showMuteMask: Boolean = false,
 )
 
 private fun ChatLiveConversationConfig.isSearchStop(text: String, requireAddress: Boolean): Boolean =
@@ -624,6 +625,7 @@ internal fun ChatLiveConversationControls(
                     playback = playback,
                     output = output,
                     preparingVoice = preparingVoice,
+                    showMuteMask = config.showMuteMask,
                 )
                 Text(
                     it,

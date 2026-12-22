@@ -4,7 +4,9 @@ package io.github.ninbyo02.lami.ui.screens.settings
 
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
@@ -15,6 +17,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import io.github.ninbyo02.lami.sprite.SpriteSheetData
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +67,8 @@ internal fun ReadyAnimationTab(
     selectionState: AnimationSelectionState,
     baseState: BaseAnimationUiState,
     insertionState: InsertionAnimationUiState,
+    mouthReplacementEnabled: Boolean,
+    onMouthReplacementEnabledChange: (Boolean) -> Unit,
     isImeVisible: Boolean,
     contentPadding: PaddingValues,
     devUnlocked: Boolean,
@@ -212,6 +219,7 @@ internal fun ReadyAnimationTab(
                     insertionDefaultIntervalMs = insertionState.defaultIntervalMs,
                     shouldShowDefaultInterval = insertionState.shouldShowDefaultInterval,
                     insertionDefaults = insertionState.defaults,
+                    mouthReplacementEnabled = mouthReplacementEnabled,
                 ),
                 previewUiState = readyPreviewUiState,
                 isImeVisible = isImeVisible,
@@ -299,6 +307,32 @@ internal fun ReadyAnimationTab(
                     insertionState = insertionState,
                     onFieldFocus = ::handleFieldFocus,
                 )
+            }
+            item {
+                val mouthFrames = spriteSheetConfig.effectiveMouthFrames(sheetData?.isOverride == true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("口形差し替え許可", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            when {
+                                mouthFrames?.requiresCropReview == true -> "調整の口パク設定で口枠を確認"
+                                mouthFrames?.activeVowels == null -> "調整の口パク設定で母音の口形を登録"
+                                mouthFrames.permittedFrames.isNullOrEmpty() -> "口パク設定で開口コマを許可"
+                                else -> "母音に合わせて許可コマの口形を変更"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(
+                        checked = mouthReplacementEnabled,
+                        onCheckedChange = onMouthReplacementEnabledChange,
+                        modifier = Modifier.testTag("spriteAnimationMouthReplacement"),
+                    )
+                }
             }
             item {
                 DevMenuSectionHost(
