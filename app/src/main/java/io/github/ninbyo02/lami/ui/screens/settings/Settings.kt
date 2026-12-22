@@ -223,6 +223,7 @@ fun Settings(
     val showGenieXBackendHelp = ggufConfigured &&
         (!liteRtConfigured || localRouting.selectedEngine == LocalModelEngine.GENIEX)
     val ttsEnabled by settingsPreferences.ttsEnabledFlow.collectAsState(initial = true)
+    val showMuteMask by settingsPreferences.showMuteMaskFlow.collectAsState(initial = false)
     val ttsVoiceModelId by settingsPreferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val devEnableStreamingSentenceTts by settingsPreferences.devEnableStreamingSentenceTtsFlow
         .collectAsState(initial = false)
@@ -1049,6 +1050,16 @@ fun Settings(
                         onCheckedChange = { enabled ->
                             scope.launch { settingsPreferences.setTtsEnabled(enabled) }
                         }
+                    )
+                    SettingsToggleRowItem(
+                        headline = "音声出力OFF時にマスクを表示",
+                        supporting = "チャット・ライブ会話で読み上げOFF、ミュート、音量ゼロ時に表示",
+                        leadingIcon = null,
+                        checked = showMuteMask,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsPreferences.setShowMuteMask(enabled) }
+                        },
+                        modifier = Modifier.testTag("settingsShowMuteMask"),
                     )
                 }
                 if (BuildConfig.DEBUG) {

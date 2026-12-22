@@ -68,6 +68,7 @@ internal fun LiveConversationListeningAvatar(
     playback: StateFlow<LiveVoicePlaybackState>? = null,
     output: LiveVoiceOutput? = null,
     preparingVoice: Boolean = false,
+    showMuteMask: Boolean = false,
 ) {
     val animate = animationsEnabled && phase != LiveConversationAvatarPhase.PAUSED
     val nod = remember { Animatable(0f) }
@@ -101,7 +102,7 @@ internal fun LiveConversationListeningAvatar(
     LaunchedEffect(replyCue) {
         if (replyCue != null) replyNod.nodOnce()
     }
-    val canShowSpeechPose = phase != LiveConversationAvatarPhase.PAUSED &&
+    val canShowSpeechPose = !showMuteMask && phase != LiveConversationAvatarPhase.PAUSED &&
         phase != LiveConversationAvatarPhase.ERROR && phase != LiveConversationAvatarPhase.THINKING &&
         playbackState != null
     val showSpeechPose = canShowSpeechPose &&
@@ -147,13 +148,13 @@ internal fun LiveConversationListeningAvatar(
         Box(Modifier.size(LiveAvatarSize).testTag("live-conversation-listening-avatar")
             .semantics {
                 contentDescription = if (showReaction) "ラミィが相槌を返しています" else "ラミィ"
-                stateDescription = phase.description
+                stateDescription = if (showMuteMask) "${phase.description}・音声出力ミュート中" else phase.description
             }) {
             LamiStatusSprite(
                 status = sprite,
                 layout = liveAvatarLayout(),
                 options = LamiStatusSpriteOptions(animationsEnabled = animate && !still && speechFrame == null,
-                    debugOverlayEnabled = false),
+                    debugOverlayEnabled = false, showMuteMask = showMuteMask),
                 frameOverrides = LamiStatusSpriteFrameOverrides(
                     frameIndexProvider = speechFrame,
                     mouthFrameIndexProvider = mouthFrameProvider,

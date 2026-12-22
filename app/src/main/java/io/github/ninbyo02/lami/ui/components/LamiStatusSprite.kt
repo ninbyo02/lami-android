@@ -85,7 +85,7 @@ data class LamiStatusSpriteLayout(
     val maxSizeDp: Dp = 100.dp,
     val contentOffsetDp: Dp = 2.dp,
     val contentOffsetYDp: Dp = 0.dp,
-    val useFaceCrop: Boolean = false,
+    val useFaceCrop: Boolean = false, // Legacy layout argument; all avatars use normal frames.
 )
 
 data class LamiStatusSpriteOptions(
@@ -94,6 +94,7 @@ data class LamiStatusSpriteOptions(
     val blinkEffectEnabled: Boolean = true,
     val debugOverlayEnabled: Boolean = true,
     val onLightErrorCycleFinished: (() -> Unit)? = null,
+    val showMuteMask: Boolean = false,
 )
 
 data class LamiStatusSpriteFrameOverrides(
@@ -228,7 +229,8 @@ private data class LamiSpritePlayback(
     val lastInsertionResolvedIntervalMsState: MutableState<Int?>,
     val lastInsertionFramesState: MutableState<List<Int>?>,
     val frameOverrideProvider: (() -> Int)?,
-    val mouthFrameIndexProvider: (() -> Int?)?,
+    val mouthFrameIndexProvider: ((Int) -> Int?)?,
+    val showMuteMask: Boolean,
     val waitingForErrorSettings: Boolean,
     val onLightErrorCycleFinished: (() -> Unit)?,
 )
@@ -815,6 +817,7 @@ private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playb
                 ),
                 spriteSheetConfig = spriteSheetConfig,
                 sheetData = sheetData,
+                showMuteMask = showMuteMask,
             )
         }
         if (overlayOn) {
@@ -875,14 +878,8 @@ fun LamiStatusSprite(
     val useMouthComposition = spriteSheetConfig.effectiveMouthMode(sheetData?.isOverride == true) ==
         SpriteMouthMode.REGION
     val mouthFrames = spriteSheetConfig.effectiveMouthFrames(sheetData?.isOverride == true)
-    val mouthFrameIndexProvider: (() -> Int?)? = remember(useMouthComposition, mouthFrames, frameOverrides.mouthFrameIndexProvider) {
-        val provider = frameOverrides.mouthFrameIndexProvider
-        if (useMouthComposition && mouthFrames != null && provider != null) {
-            { provider(mouthFrames) }
-        } else null
-    }
-    val frameMaps = remember(spriteSheetConfig, layout.useFaceCrop) {
-        spriteSheetConfig.displayBoxes(layout.useFaceCrop).toFrameMaps(spriteSheetConfig)
+    val frameMaps = remember(spriteSheetConfig) {
+        spriteSheetConfig.displayBoxes(useFaceCrop = false).toFrameMaps(spriteSheetConfig)
     }
     val maxFrameIndex = remember(spriteSheetConfig) { (spriteSheetConfig.frameCount - 1).coerceAtLeast(0) }
     val resolvedFrameSrcOffsetMap = remember(
@@ -911,6 +908,7 @@ fun LamiStatusSprite(
     val settingsPreferences = remember(context) {
         SettingsPreferences(context.applicationContext)
     }
+    val mouthReplacementAnimations by settingsPreferences.spriteMouthReplacementAnimations.collectAsState(initial = emptySet())
     val isError = status.toSpriteState() == SpriteState.ERROR
     val errorAnimation = if (isError) {
         key(errorCause, resolvedErrorKey) {
@@ -932,6 +930,17 @@ fun LamiStatusSprite(
             !blinkEffectEnabled && errorAdjustedStatus == LamiSpriteStatus.Ready -> LamiSpriteStatus.Idle
             else -> errorAdjustedStatus
         }
+    }
+    val mouthFrameIndexProvider: ((Int) -> Int?)? = remember(
+        useMouthComposition, mouthFrames, resolvedStatus, options.animationsEnabled,
+        frameOverrides.mouthFrameIndexProvider, mouthReplacementAnimations,
+    ) {
+        val provider = frameOverrides.mouthFrameIndexProvider
+        if (useMouthComposition && options.animationsEnabled && resolvedStatus in mouthReplacementAnimations &&
+            mouthFrames?.activeVowels != null && !mouthFrames.permittedFrames.isNullOrEmpty() && provider != null
+        ) {
+            { baseIndex: Int -> if (mouthFrames.permitsReplacement(baseIndex)) provider(mouthFrames) else null }
+        } else null
     }
     val spriteStateForAnim = resolvedStatus.toSpriteState()
     val perStateAnimJson = if (spriteStateForAnim == SpriteState.ERROR) {
@@ -1183,6 +1192,7 @@ fun LamiStatusSprite(
             lastInsertionFramesState = lastInsertionFramesState,
             frameOverrideProvider = frameOverrides.frameIndexProvider,
             mouthFrameIndexProvider = mouthFrameIndexProvider,
+            showMuteMask = options.showMuteMask,
             waitingForErrorSettings = spriteStateForAnim == SpriteState.ERROR && errorAnimation == null,
             onLightErrorCycleFinished = onLightErrorCycleFinished,
         ),

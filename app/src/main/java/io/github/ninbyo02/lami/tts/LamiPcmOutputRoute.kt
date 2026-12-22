@@ -12,7 +12,6 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import io.github.ninbyo02.lami.BuildConfig
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,13 +26,7 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
     private val lock = Any()
     private val failed = Channel<Unit>(Channel.CONFLATED)
     val failures: ReceiveChannel<Unit> get() = failed
-    private val usbDevice = if (io.github.ninbyo02.lami.assistant.AssistantPackagePolicy.enabled(
-            BuildConfig.APPLICATION_ID, BuildConfig.DEBUG)) {
-        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).singleOrNull {
-            (it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE) &&
-                it.productName.toString().contains("Jabra Evolve2 40 SE", ignoreCase = true)
-        }
-    } else null
+    private val usbDevice = preferredChatSpeechUsbOutput(audio, androidVoice = false)
     private var failure: String? = null
     private var closed = false
     private var routeVerified = false

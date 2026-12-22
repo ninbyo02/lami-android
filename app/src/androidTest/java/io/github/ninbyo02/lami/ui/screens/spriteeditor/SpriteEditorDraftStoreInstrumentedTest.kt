@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.data.SpriteMouthCrop
 import io.github.ninbyo02.lami.data.SpriteMouthFrames
 import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteVowelFrames
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -29,8 +30,9 @@ class SpriteEditorDraftStoreInstrumentedTest {
             }
             val config = SpriteSheetConfig.default3x3().withBundledMouthDefaults().let {
                 it.copy(
-                    mouthFrames = SpriteMouthFrames(1, 4, 8),
-                    mouthCrop = SpriteMouthCrop.BUNDLED.move(0, 38, 53, it.boxes),
+                    mouthFrames = SpriteMouthFrames(1, 4, 8, SpriteVowelFrames(0, 2, 3, 5, 6),
+                        vowelSyncEnabled = true, permittedFrames = listOf(1, 2, 3)),
+                    mouthCrop = SpriteMouthCrop.BUNDLED.move(38, 53, it.boxes),
                 )
             }
             val writer = SpriteEditorDraftStore(directory)

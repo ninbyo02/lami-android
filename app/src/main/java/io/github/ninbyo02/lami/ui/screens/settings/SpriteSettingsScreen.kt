@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -110,13 +109,15 @@ import androidx.navigation.NavController
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
-import io.github.ninbyo02.lami.data.SpriteFaceCrop
-import io.github.ninbyo02.lami.data.SpriteFaceOffset
 import io.github.ninbyo02.lami.data.SpriteMouthFrames
 import io.github.ninbyo02.lami.data.SpriteMouthCrop
 import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteMuteMaskConfig
+import io.github.ninbyo02.lami.data.SpriteMuteMaskColor
 import io.github.ninbyo02.lami.data.normalize
 import io.github.ninbyo02.lami.ui.components.drawSpriteSheetGuide
+import io.github.ninbyo02.lami.ui.components.LamiSpriteStatus
+import io.github.ninbyo02.lami.ui.components.DEFAULT_MOUTH_REPLACEMENT_STATUSES
 import io.github.ninbyo02.lami.sprite.LamiSpriteSheetRepository
 import io.github.ninbyo02.lami.sprite.SpriteSheetLoadResult
 import io.github.ninbyo02.lami.sprite.rememberLamiSpriteSheetState
@@ -161,19 +162,20 @@ internal enum class AnimationType(
     val internalKey: String,
     val displayLabel: String,
     val spriteState: SpriteState,
+    val spriteStatus: LamiSpriteStatus,
     val selectedKey: String = internalKey,
 ) {
-    READY("Ready", "Ready", SpriteState.READY),
-    LISTENING("Listening", "Listening", SpriteState.LISTENING),
-    TALKING("Talking", "Speaking", SpriteState.SPEAKING, selectedKey = "TalkDefault"),
-    IDLE("Idle", "Idle", SpriteState.IDLE),
-    THINKING("Thinking", "Thinking", SpriteState.THINKING),
-    TALK_SHORT("TalkShort", "TalkShort", SpriteState.TALK_SHORT),
-    TALK_LONG("TalkLong", "TalkLong", SpriteState.TALK_LONG),
-    TALK_CALM("TalkCalm", "TalkCalm", SpriteState.TALK_CALM),
-    ERROR_LIGHT("ErrorLight", "ErrorLight", SpriteState.ERROR),
-    ERROR_HEAVY("ErrorHeavy", "ErrorHeavy", SpriteState.ERROR),
-    OFFLINE_LOOP("OfflineLoop", "OfflineLoop", SpriteState.OFFLINE);
+    READY("Ready", "Ready", SpriteState.READY, LamiSpriteStatus.Ready),
+    LISTENING("Listening", "Listening", SpriteState.LISTENING, LamiSpriteStatus.Listening),
+    TALKING("Talking", "Speaking", SpriteState.SPEAKING, LamiSpriteStatus.Speaking, selectedKey = "TalkDefault"),
+    IDLE("Idle", "Idle", SpriteState.IDLE, LamiSpriteStatus.Idle),
+    THINKING("Thinking", "Thinking", SpriteState.THINKING, LamiSpriteStatus.Thinking),
+    TALK_SHORT("TalkShort", "TalkShort", SpriteState.TALK_SHORT, LamiSpriteStatus.TalkShort),
+    TALK_LONG("TalkLong", "TalkLong", SpriteState.TALK_LONG, LamiSpriteStatus.TalkLong),
+    TALK_CALM("TalkCalm", "TalkCalm", SpriteState.TALK_CALM, LamiSpriteStatus.TalkCalm),
+    ERROR_LIGHT("ErrorLight", "ErrorLight", SpriteState.ERROR, LamiSpriteStatus.ErrorLight),
+    ERROR_HEAVY("ErrorHeavy", "ErrorHeavy", SpriteState.ERROR, LamiSpriteStatus.ErrorHeavy),
+    OFFLINE_LOOP("OfflineLoop", "OfflineLoop", SpriteState.OFFLINE, LamiSpriteStatus.OfflineLoop);
 
     companion object {
         val options = listOf(
@@ -200,6 +202,7 @@ internal enum class AnimationType(
         get() = this == READY || this == TALKING
 }
 
+// Kept for saved state produced by older versions of the adjustment screen.
 private enum class SpriteAdjustRegion { NORMAL, FACE, MOUTH }
 
 private enum class SpriteTab {
@@ -402,17 +405,15 @@ fun SpriteSettingsScreen(navController: NavController) {
     var selectedNumber by rememberSaveable { mutableStateOf(1) }
     var boxSizePx by rememberSaveable { mutableStateOf(DEFAULT_BOX_SIZE_PX) }
     var boxPositions by rememberSaveable(stateSaver = boxPositionsSaver()) { mutableStateOf(defaultBoxPositions()) }
-    var faceCrop by rememberSaveable { mutableStateOf<SpriteFaceCrop?>(null) }
     var mouthFrames by rememberSaveable { mutableStateOf<SpriteMouthFrames?>(null) }
     var mouthCrop by rememberSaveable { mutableStateOf<SpriteMouthCrop?>(null) }
     var mouthMode by rememberSaveable { mutableStateOf<SpriteMouthMode?>(null) }
+    var muteMask by rememberSaveable { mutableStateOf<SpriteMuteMaskConfig?>(null) }
     var showMouthFramesDialog by rememberSaveable { mutableStateOf(false) }
-    var adjustRegion by rememberSaveable { mutableStateOf(SpriteAdjustRegion.NORMAL) }
-    val editFace = adjustRegion == SpriteAdjustRegion.FACE
-    val editMouth = adjustRegion == SpriteAdjustRegion.MOUTH
+    var showMuteMaskDialog by rememberSaveable { mutableStateOf(false) }
     var restoredSheetKey by rememberSaveable { mutableStateOf<String?>(null) }
     var isSavingSpriteSheet by remember { mutableStateOf(false) }
-    var showSpriteGuide by rememberSaveable { mutableStateOf(true) }
+    var showSpriteGuide by rememberSaveable { mutableStateOf(false) }
     var showAdjustDisplayPreview by rememberSaveable { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var displayScale by remember { mutableStateOf(1f) }
@@ -519,6 +520,11 @@ fun SpriteSettingsScreen(navController: NavController) {
     var talkingInsertionProbabilityError by rememberSaveable { mutableStateOf<String?>(null) }
     var talkingInsertionCooldownError by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedAnimation by rememberSaveable { mutableStateOf(AnimationType.READY) }
+    val storedMouthReplacementAnimations by settingsPreferences.spriteMouthReplacementAnimations
+        .collectAsState(initial = DEFAULT_MOUTH_REPLACEMENT_STATUSES)
+    var mouthReplacementDrafts by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
+    val mouthReplacementEnabled = mouthReplacementDrafts[selectedAnimation.spriteStatus.name]
+        ?: (selectedAnimation.spriteStatus in storedMouthReplacementAnimations)
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     val extraAnimationStates = remember { mutableStateMapOf<AnimationType, AnimationInputState>() }
     var didApplyReadyPerState by rememberSaveable { mutableStateOf(false) }
@@ -547,10 +553,10 @@ fun SpriteSettingsScreen(navController: NavController) {
             SpriteSheetSnapshot(
                 boxSizePx = boxSizePx,
                 boxPositions = boxPositions,
-                faceCrop = faceCrop,
                 mouthFrames = mouthFrames,
                 mouthCrop = mouthCrop,
                 mouthMode = mouthMode,
+                muteMask = muteMask,
             )
         }
     }
@@ -731,19 +737,16 @@ fun SpriteSettingsScreen(navController: NavController) {
 
     LaunchedEffect(sheetData?.selection, sheetData?.config, sheetData?.isOverride) {
         val data = sheetData ?: return@LaunchedEffect
-        val resolvedConfig = data.config.normalize(defaultSpriteSheetConfig)
+        val resolvedConfig = data.config.normalize(defaultSpriteSheetConfig, bundledImage = !data.isOverride)
         val sheetKey = "${data.selection.updatedAt}:${data.isOverride}:${resolvedConfig.toJson()}"
         if (restoredSheetKey != sheetKey) {
             val resolvedBoxes = resolvedConfig.boxes.sortedBy { it.frameIndex }
             boxSizePx = resolvedConfig.frameWidth.coerceAtLeast(1)
             boxPositions = resolvedBoxes.map { position -> BoxPosition(position.x, position.y) }
-            faceCrop = resolvedConfig.faceCrop
             mouthFrames = resolvedConfig.mouthFrames
             mouthCrop = resolvedConfig.mouthCrop
             mouthMode = resolvedConfig.mouthMode
-            if (editFace && faceCrop == null || editMouth && mouthCrop == null) {
-                adjustRegion = SpriteAdjustRegion.NORMAL
-            }
+            muteMask = resolvedConfig.muteMask
             selectedNumber = selectedNumber.coerceIn(1, boxPositions.size.coerceAtLeast(1))
             savedSpriteSheetSnapshot = currentSpriteSheetSnapshot
             restoredSheetKey = sheetKey
@@ -1675,48 +1678,12 @@ fun SpriteSettingsScreen(navController: NavController) {
             frameWidth = boxSizePx,
             frameHeight = if (keepBoxSizes) spriteSheetConfig.frameHeight else boxSizePx,
             boxes = boxes,
-            faceCrop = faceCrop?.takeIf { boxes.isNotEmpty() }?.clampedTo(boxes),
+            faceCrop = null,
             mouthFrames = mouthFrames,
             mouthCrop = mouthCrop,
             mouthMode = mouthMode,
+            muteMask = muteMask,
         )
-    }
-
-    fun startFaceEditing() {
-        val boxes = buildSpriteSheetConfig().boxes
-        if (boxes.isEmpty() || sheetData == null || isSavingSpriteSheet) return
-        if (faceCrop == null) {
-            faceCrop = SpriteFaceCrop(
-                sizePx = boxes.minOf { minOf(it.width, it.height) },
-                offsets = List(boxes.size) { SpriteFaceOffset(0, 0) },
-            )
-        }
-        adjustRegion = SpriteAdjustRegion.FACE
-    }
-
-    fun startMouthEditing() {
-        val data = sheetData ?: return
-        if (isSavingSpriteSheet) return
-        val config = buildSpriteSheetConfig()
-        if (mouthCrop == null) {
-            mouthCrop = suggestedMouthCrop(data, config) ?: return
-            mouthMode = SpriteMouthMode.REGION
-            mouthFrames = mouthFrames ?: SpriteMouthFrames.standardComposition(config.frameCount)
-        }
-        adjustRegion = SpriteAdjustRegion.MOUTH
-    }
-
-    fun updateMouthSize(deltaWidth: Int, deltaHeight: Int) {
-        val crop = mouthCrop ?: return
-        if (isSavingSpriteSheet) return
-        mouthCrop = crop.resized(crop.widthPx + deltaWidth, crop.heightPx + deltaHeight, buildSpriteSheetConfig().boxes)
-    }
-
-    fun copyFaceOffsetToAll() {
-        val face = faceCrop ?: return
-        val offset = face.offsets.getOrNull(selectedIndex) ?: return
-        faceCrop = face.copy(offsets = List(face.offsets.size) { offset })
-            .clampedTo(buildSpriteSheetConfig().boxes)
     }
 
     val isSpriteSheetDirty by remember {
@@ -1728,6 +1695,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                 didApplyTalkingBaseSettings ||
                 didApplyReadyInsertionSettings ||
                 didApplyTalkingInsertionSettings ||
+                mouthReplacementDrafts.isNotEmpty() ||
                 isSpriteSheetDirty
         }
     }
@@ -1785,16 +1753,6 @@ fun SpriteSettingsScreen(navController: NavController) {
 
     fun updateBoxSize(delta: Int) {
         if (sheetData == null || isSavingSpriteSheet) return
-        val face = faceCrop
-        if (editFace && face != null) {
-            faceCrop = face.copy(sizePx = face.sizePx + delta).clampedTo(buildSpriteSheetConfig().boxes)
-            return
-        }
-        if (editMouth) {
-            updateMouthSize(delta, 0)
-            return
-        }
-        val oldBoxes = buildSpriteSheetConfig().boxes
         val maxSize = minOf(safeImageWidth, safeImageHeight).coerceAtLeast(1)
         val desiredSize = (boxSizePx + delta).coerceIn(1, maxSize)
         if (desiredSize != boxSizePx) {
@@ -1806,29 +1764,13 @@ fun SpriteSettingsScreen(navController: NavController) {
                 )
             }
             val newBoxes = buildSpriteSheetConfig().boxes
-            faceCrop = faceCrop?.clampedTo(newBoxes)
-            mouthCrop = mouthCrop?.rebased(oldBoxes, newBoxes)
+            mouthCrop = mouthCrop?.clampedTo(newBoxes)
         }
     }
 
     fun updateSelectedPosition(deltaX: Int, deltaY: Int) {
         if (sheetData == null || isSavingSpriteSheet || selectedIndex !in boxPositions.indices) return
         val normalBoxes = buildSpriteSheetConfig().boxes
-        val face = faceCrop
-        if (editFace && face != null) {
-            val current = face.offsets.getOrNull(selectedIndex) ?: return
-            val offsets = face.offsets.toMutableList().apply {
-                this[selectedIndex] = SpriteFaceOffset(current.x + deltaX, current.y + deltaY)
-            }
-            faceCrop = face.copy(offsets = offsets).clampedTo(normalBoxes)
-            return
-        }
-        if (editMouth) {
-            val crop = mouthCrop ?: return
-            val offset = crop.offsets.getOrNull(selectedIndex) ?: return
-            mouthCrop = crop.move(selectedIndex, offset.x + deltaX, offset.y + deltaY, normalBoxes)
-            return
-        }
         val current = boxPositions[selectedIndex]
         val bounds = normalBoxes[selectedIndex]
         val updated = BoxPosition(
@@ -1837,7 +1779,7 @@ fun SpriteSettingsScreen(navController: NavController) {
         )
         if (updated != current) {
             boxPositions = boxPositions.toMutableList().also { it[selectedIndex] = updated }
-            mouthCrop = mouthCrop?.rebased(normalBoxes, buildSpriteSheetConfig().boxes)
+            mouthCrop = mouthCrop?.clampedTo(buildSpriteSheetConfig().boxes)
         }
     }
 
@@ -2527,6 +2469,7 @@ fun SpriteSettingsScreen(navController: NavController) {
         restoreDirtyFlagsOnFailure: (() -> Unit)? = null,
     ) {
         val animation = selectedAnimation
+        val mouthReplacement = mouthReplacementDrafts[animation.spriteStatus.name]?.let { animation.spriteStatus to it }
         coroutineScope.launch {
             var perStateSaved: SpriteState? = null
             var perStateKey: String? = null
@@ -2672,7 +2615,7 @@ fun SpriteSettingsScreen(navController: NavController) {
                     )
                 }
                 val perStateSaveResult = runCatching {
-                    settingsPreferences.saveSpriteAnimationJson(targetState, perStateJsonString)
+                    settingsPreferences.saveSpriteAnimationJson(targetState, perStateJsonString, mouthReplacement)
                 }
                 if (BuildConfig.DEBUG) {
                     perStateSaveResult.fold(
@@ -2723,6 +2666,11 @@ fun SpriteSettingsScreen(navController: NavController) {
                     )
                 }
             }.onSuccess {
+                mouthReplacement?.let { (status, enabled) ->
+                    if (mouthReplacementDrafts[status.name] == enabled) {
+                        mouthReplacementDrafts = HashMap(mouthReplacementDrafts).apply { remove(status.name) }
+                    }
+                }
                 readyPerStateJsonSnapshot?.let { json ->
                     didApplyReadyPerState = true
                     lastAppliedReadyPerStateJson = json
@@ -3840,6 +3788,14 @@ fun SpriteSettingsScreen(navController: NavController) {
                                     selectionState = selectionState,
                                     baseState = baseState,
                                     insertionState = insertionState,
+                                    mouthReplacementEnabled = mouthReplacementEnabled,
+                                    onMouthReplacementEnabledChange = { enabled ->
+                                        val status = selectedAnimation.spriteStatus
+                                        mouthReplacementDrafts = HashMap(mouthReplacementDrafts).apply {
+                                            if (enabled == (status in storedMouthReplacementAnimations)) remove(status.name)
+                                            else put(status.name, enabled)
+                                        }
+                                    },
                                     isImeVisible = imeVisible,
                                     contentPadding = contentPadding,
                                     devUnlocked = devUnlocked,
@@ -3876,12 +3832,22 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             mouthFrames = config.mouthFrames
                                             mouthMode = config.mouthMode
                                             mouthCrop = config.mouthCrop
-                                            if (editMouth && mouthCrop == null) adjustRegion = SpriteAdjustRegion.NORMAL
                                             showMouthFramesDialog = false
                                         },
                                         onDismiss = { showMouthFramesDialog = false },
+                                    )
+                                }
+                                if (showMuteMaskDialog && sheetData != null) {
+                                    SpriteMuteMaskSettingsDialog(
+                                        sheet = sheetData,
+                                        config = draftConfig,
                                         initialFrame = selectedIndex,
                                         useDynamicColor = useDynamicColor,
+                                        onConfirm = { mask ->
+                                            muteMask = mask
+                                            showMuteMaskDialog = false
+                                        },
+                                        onDismiss = { showMuteMaskDialog = false },
                                     )
                                 }
                                 val previewHeaderText = if (bmp != null) {
@@ -3889,27 +3855,11 @@ fun SpriteSettingsScreen(navController: NavController) {
                                 } else {
                                     "画像読み込み中"
                                 }
-                                val selectedBox = if (editMouth) {
-                                    mouthCrop?.regions(draftConfig.boxes)?.firstOrNull { it.frameIndex == selectedIndex }
-                                } else draftConfig.displayBoxes(editFace).firstOrNull { it.frameIndex == selectedIndex }
-                                val relativeOffset = when (adjustRegion) {
-                                    SpriteAdjustRegion.FACE -> faceCrop?.offsets?.getOrNull(selectedIndex)
-                                    SpriteAdjustRegion.MOUTH -> mouthCrop?.offsets?.getOrNull(selectedIndex)
-                                    SpriteAdjustRegion.NORMAL -> null
-                                }
-                                val coordinateText = when {
-                                    relativeOffset != null -> "相対: ${relativeOffset.x},${relativeOffset.y}"
-                                    selectedBox != null -> "座標: ${selectedBox.x},${selectedBox.y}"
-                                    else -> "座標: -"
-                                }
+                                val selectedBox = draftConfig.boxesWithInternalIndex().firstOrNull { it.frameIndex == selectedIndex }
+                                val coordinateText = selectedBox?.let { "座標: ${it.x},${it.y}" } ?: "座標: -"
                                 val currentSize = selectedBox?.let { "${it.width}×${it.height}" } ?: "-"
                                 val statusLine1Text = previewHeaderText
-                                val regionLabel = when (adjustRegion) {
-                                    SpriteAdjustRegion.NORMAL -> "通常"
-                                    SpriteAdjustRegion.FACE -> "顔アップ"
-                                    SpriteAdjustRegion.MOUTH -> "口枠"
-                                }
-                                val statusLine2Text = "$regionLabel ${selectedNumber}/${boxPositions.size} | ${currentSize}px | $coordinateText"
+                                val statusLine2Text = "通常枠 ${selectedNumber}/${boxPositions.size} | ${currentSize}px | $coordinateText"
                                 val statusTextStyle = MaterialTheme.typography.labelMedium.copy(
                                     lineHeight = MaterialTheme.typography.labelMedium.fontSize
                                 )
@@ -3959,8 +3909,6 @@ fun SpriteSettingsScreen(navController: NavController) {
                                                             scale = scale,
                                                             selectedIndex = selectedIndex,
                                                             showRecommended = showSpriteGuide,
-                                                            editingFace = editFace,
-                                                            editingMouth = editMouth,
                                                         )
                                                     }
                                                 }
@@ -3996,50 +3944,44 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             )
                                         }
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            FilterChip(
-                                                selected = adjustRegion == SpriteAdjustRegion.NORMAL,
-                                                onClick = { adjustRegion = SpriteAdjustRegion.NORMAL },
-                                                enabled = !isSavingSpriteSheet,
-                                                label = { Text("通常枠") },
-                                            )
-                                            FilterChip(
-                                                selected = editFace,
-                                                onClick = { startFaceEditing() },
-                                                enabled = sheetData != null && !isSavingSpriteSheet,
-                                                label = { Text(if (faceCrop == null) "顔アップ設定" else "顔アップ枠") },
-                                                modifier = Modifier.testTag("spriteAdjustFaceMode"),
-                                            )
-                                            FilterChip(
-                                                selected = editMouth,
-                                                onClick = { startMouthEditing() },
-                                                enabled = sheetData != null && !isSavingSpriteSheet,
-                                                label = { Text(if (mouthCrop == null) "口枠設定" else "口枠") },
-                                                modifier = Modifier.testTag("spriteAdjustMouthMode"),
-                                            )
-                                        }
-                                        Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            val mode = draftConfig.mouthMode ?: draftConfig.effectiveMouthMode(sheetData?.isOverride == true)
-                                            val mouth = if (mode == SpriteMouthMode.STATE_ANIMATION) null
-                                                else draftConfig.mouthFrames ?: draftConfig.effectiveMouthFrames(sheetData?.isOverride == true)
+                                            val mode = draftConfig.effectiveMouthMode(sheetData?.isOverride == true)
+                                            val mouth = draftConfig.effectiveMouthFrames(sheetData?.isOverride == true)
                                             TextButton(
                                                 onClick = { showMouthFramesDialog = true },
                                                 enabled = sheetData != null && !isSavingSpriteSheet,
                                                 modifier = Modifier.testTag("spriteAdjustMouthFrames"),
                                             ) { Text("口パク設定") }
                                             Column(Modifier.weight(1f)) {
-                                                Text(mode.displayLabel(), style = MaterialTheme.typography.labelMedium)
-                                                if (mouth != null) Text(
-                                                    "閉 ${mouth.closed + 1} / 小 ${mouth.small + 1} / 大 ${mouth.open + 1}",
+                                                val label = when {
+                                                    mode == SpriteMouthMode.FULL_FRAME -> "コマ全体の音声連動"
+                                                    mouth?.requiresCropReview == true -> "口枠の再確認が必要"
+                                                    mouth?.activeVowels != null -> "口形設定済み"
+                                                    else -> "口形未設定"
+                                                }
+                                                Text(label, style = MaterialTheme.typography.labelMedium)
+                                                if (mode == SpriteMouthMode.REGION) Text(
+                                                    "許可 ${mouth?.permittedFrames.orEmpty().size}/${draftConfig.frameCount} コマ",
                                                     style = MaterialTheme.typography.labelSmall,
                                                 )
                                             }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            TextButton(
+                                                onClick = { showMuteMaskDialog = true },
+                                                enabled = sheetData != null && !isSavingSpriteSheet &&
+                                                    draftConfig.fitsImage(safeImageWidth, safeImageHeight),
+                                                modifier = Modifier.testTag("spriteAdjustMuteMask"),
+                                            ) { Text("マスク設定") }
+                                            val mask = draftConfig.muteMask ?: SpriteMuteMaskConfig()
+                                            val colorLabel = if (mask.effectiveColor == SpriteMuteMaskColor.BLACK) "黒" else "白"
+                                            Text("$colorLabel / ${mask.scalePercent}%",
+                                                modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                                             TextButton(
                                                 onClick = { showAdjustDisplayPreview = true },
                                                 enabled = sheetData != null && draftConfig.fitsImage(safeImageWidth, safeImageHeight),
@@ -4055,83 +3997,17 @@ fun SpriteSettingsScreen(navController: NavController) {
                                             onMoveXPositive = { onMove(1, 0) },
                                             onMoveYNegative = { onMove(0, -1) },
                                             onMoveYPositive = { onMove(0, 1) },
-                                            onSizeDecrease = { updateBoxSize(if (editMouth) -1 else -4) },
-                                            onSizeIncrease = { updateBoxSize(if (editMouth) 1 else 4) },
+                                            onSizeDecrease = { updateBoxSize(-4) },
+                                            onSizeIncrease = { updateBoxSize(4) },
                                             enabled = sheetData != null && !isSavingSpriteSheet,
-                                            onHeightDecrease = if (editMouth) ({ updateMouthSize(0, -1) }) else null,
-                                            onHeightIncrease = if (editMouth) ({ updateMouthSize(0, 1) }) else null,
                                         )
-                                        if (editFace && faceCrop != null) {
-                                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                TextButton(
-                                                    onClick = { copyFaceOffsetToAll() },
-                                                    enabled = !isSavingSpriteSheet,
-                                                    modifier = Modifier.testTag("spriteAdjustCopyFaceOffset"),
-                                                ) { Text("位置を全コマへ適用") }
-                                                TextButton(
-                                                    onClick = { faceCrop = null; adjustRegion = SpriteAdjustRegion.NORMAL },
-                                                    enabled = !isSavingSpriteSheet,
-                                                    modifier = Modifier.testTag("spriteAdjustDisableFace"),
-                                                ) { Text("顔アップ解除") }
-                                            }
-                                            Text(
-                                                "共通サイズ・コマごとの相対位置（チャット左上／ライブ会話）",
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        }
-                                        if (editMouth && mouthCrop != null && sheetData != null) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                SpriteMouthRegionThumbnail(sheetData, selectedBox, modifier = Modifier.size(56.dp))
-                                                Text("幅・高さは全コマ共通、X・Yは通常枠からの相対位置", modifier = Modifier.weight(1f),
-                                                    style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                TextButton(
-                                                    onClick = {
-                                                        mouthCrop = mouthCrop?.copyPositionToAll(selectedIndex, draftConfig.boxes)
-                                                    },
-                                                    enabled = !isSavingSpriteSheet,
-                                                    modifier = Modifier.testTag("spriteAdjustCopyMouthOffset"),
-                                                ) { Text("位置を全コマへ適用") }
-                                                TextButton(
-                                                    onClick = { mouthCrop = suggestedMouthCrop(sheetData, draftConfig) },
-                                                    enabled = !isSavingSpriteSheet,
-                                                ) { Text("目安に戻す") }
-                                            }
-                                        }
                                         val sheetValidation = draftConfig.validate()
                                         if (sheetValidation != null) {
                                             Text(sheetValidation, modifier = Modifier.padding(horizontal = 12.dp),
                                                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                         }
-                                        val outsideFace = draftConfig.mouthOutsideFaceFrames()
-                                        if (outsideFace.isNotEmpty() && draftConfig.effectiveMouthMode(sheetData?.isOverride == true) == SpriteMouthMode.REGION) {
-                                            Text(
-                                                "顔アップ枠からはみ出す口枠: ${outsideFace.joinToString("、") { (it + 1).toString() }}",
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                color = MaterialTheme.colorScheme.error,
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
                                         TextButton(onClick = { showSpriteGuide = !showSpriteGuide }) {
                                             Text(if (showSpriteGuide) "制作ガイド ON" else "制作ガイド OFF")
-                                        }
-                                        if (showSpriteGuide) {
-                                            Text(
-                                                buildString {
-                                                    append("青 通常")
-                                                    if (faceCrop != null) append("　紫 顔アップ")
-                                                    if (mouthCrop != null) append("　青緑 口枠")
-                                                    append("　緑 安全範囲　橙 円形")
-                                                },
-                                                modifier = Modifier.padding(horizontal = 12.dp),
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
                                         }
                                     }
                                 }

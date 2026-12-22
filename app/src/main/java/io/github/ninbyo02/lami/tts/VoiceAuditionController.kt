@@ -472,7 +472,9 @@ internal suspend fun playVoicePcm(
     var drained = false
     var presented = false
     val outputOnset = if (trace?.observesPlayback == true) LivePcmOutputOnset() else null
-    val mouthTimeline = liveMouth?.let { LivePcmMouthTimeline(rate, playbackContext[LivePcmSentencePauses]) }
+    val mouthTimeline = liveMouth?.let {
+        LivePcmMouthTimeline(rate, playbackContext[LivePcmSentencePauses], it.vowelEstimator(rate))
+    }
     val onWritten = mouthTimeline?.let { it::queue }
     val monitorUnderruns = trace != null && Log.isLoggable("LamiPcmPlayback", Log.INFO)
     var reportedUnderruns = 0
@@ -498,7 +500,7 @@ internal suspend fun playVoicePcm(
         if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
         mouthTimeline?.let {
             val mouth = it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime())
-            liveMouth.present(mouth, isSentencePause = it.isSentencePause, replyExpression = it.replyExpression)
+            liveMouth.present(mouth, isSentencePause = it.isSentencePause, replyExpression = it.replyExpression, vowel = it.vowel)
         }
         if (presentation == null || presented) return
         val target = presentationFrame ?: return

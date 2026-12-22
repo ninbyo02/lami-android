@@ -36,7 +36,11 @@ class AndroidTtsController internal constructor(
 ) : LamiVoiceEngine {
     constructor(context: Context, requireOfflineJapanese: Boolean = false) : this(context, requireOfflineJapanese, null)
 
-    private data class SubmittedUtterance(val submittedAtMs: Long, val endsSentence: Boolean)
+    private data class SubmittedUtterance(
+        val submittedAtMs: Long,
+        val endsSentence: Boolean,
+        val mouthAnalysis: AndroidTtsMouthAnalysis?,
+    )
 
     companion object {
         const val DEFAULT_SPEECH_RATE: Float = DEFAULT_TTS_SPEECH_RATE
@@ -65,10 +69,11 @@ class AndroidTtsController internal constructor(
     private var lastPlaybackEndedAtMs: Long = 0L
     private var playbackStateRevision = 0L
     private var wakePlayback: Closeable? = null
-    private val submittedUtterances = mutableMapOf<String, SubmittedUtterance>()
+    private val submittedUtterances = ConcurrentHashMap<String, SubmittedUtterance>()
     private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
     private var mouthTrack: LiveVoicePlayback.Track? = null
     private var mouthUtteranceId: String? = null
+    private var mouthPoll: Runnable? = null
     private var readyUntilMs = 0L
     private val _isSpeaking = MutableStateFlow(false)
     override val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -127,7 +132,7 @@ class AndroidTtsController internal constructor(
                 val startedAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
                     if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
-                    openMouth(utteranceId)
+                    openMouth(utteranceId, startedAt)
                     val latency = startedAt - (submittedUtterances[utteranceId]?.submittedAtMs ?: return@post)
                     val message = "playback_started utterance_id=$utteranceId submit_to_start_ms=$latency"
                     Log.i(LOG_TAG, message)
@@ -137,23 +142,30 @@ class AndroidTtsController internal constructor(
 
             override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
                 cueSynthesis?.onBeginSynthesis(utteranceId, sampleRateInHz, audioFormat, channelCount)
+                if (utteranceId != null) submittedUtterances[utteranceId]?.mouthAnalysis?.begin(sampleRateInHz, audioFormat, channelCount)
             }
 
             override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
                 if (audio == null || audio.isEmpty() || utteranceId == null) return
                 cueSynthesis?.onAudioAvailable(utteranceId, audio)
-                // Only the first PCM callback is needed for latency measurement. Do not
-                // post every audio buffer or retain/copy PCM on the application thread.
-                if (!awaitingFirstAudio.remove(utteranceId)) return
                 val readyAt = SystemClock.elapsedRealtime()
-                mainHandler.post {
-                    val submittedAt = submittedUtterances[utteranceId]?.submittedAtMs ?: return@post
-                    trace("first_audio_ready utterance_id=$utteranceId submit_to_audio_ms=${readyAt - submittedAt}")
+                if (awaitingFirstAudio.remove(utteranceId)) {
+                    mainHandler.post {
+                        val submittedAt = submittedUtterances[utteranceId]?.submittedAtMs ?: return@post
+                        trace("first_audio_ready utterance_id=$utteranceId submit_to_audio_ms=${readyAt - submittedAt}")
+                    }
                 }
+                // Analyze on the engine callback thread. The UI receives only the presented pose.
+                submittedUtterances[utteranceId]?.mouthAnalysis?.audioAvailable(audio)
+            }
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId != null) submittedUtterances[utteranceId]?.mouthAnalysis?.anchor(frame, SystemClock.elapsedRealtime())
             }
 
             override fun onDone(utteranceId: String?) {
                 cueSynthesis?.onDone(utteranceId)
+                if (utteranceId != null) submittedUtterances[utteranceId]?.mouthAnalysis?.end()
                 mainHandler.post { finishUtterance(utteranceId, "playback_done", completed = true) }
             }
 
@@ -292,6 +304,7 @@ class AndroidTtsController internal constructor(
         // Refill before logging/callback delivery so synthesis can overlap playback.
         playbackQueue.onFinished(utteranceId)
         if (mouthUtteranceId == utteranceId) {
+            stopMouthPoll()
             if (completed && submitted?.endsSentence == true && playbackQueue.isBusy) {
                 mouthUtteranceId = null
                 readyUntilMs = SystemClock.uptimeMillis() + ANDROID_SENTENCE_POSE_MS
@@ -321,7 +334,8 @@ class AndroidTtsController internal constructor(
             engine.setSpeechRate(currentSpeechRate)
             engine.setPitch(currentPitch)
             val endsSentence = ChatReplyPacing.endsSentence(text.trimEnd { it.isWhitespace() || it in "\"'”’" })
-            submittedUtterances[utteranceId] = SubmittedUtterance(SystemClock.elapsedRealtime(), endsSentence)
+            submittedUtterances[utteranceId] = SubmittedUtterance(SystemClock.elapsedRealtime(), endsSentence,
+                playback?.vowelModel()?.let(::AndroidTtsMouthAnalysis))
             awaitingFirstAudio.add(utteranceId)
             val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val result = engine.speak(text, queueMode, null, utteranceId)
@@ -339,10 +353,30 @@ class AndroidTtsController internal constructor(
 
     override fun stop() = onMain { stopInternal() }
 
-    private fun openMouth(utteranceId: String) {
+    private fun openMouth(utteranceId: String, startedAt: Long) {
         val track = mouthTrack ?: playback?.begin(LiveVoiceOutput.ANDROID_REPLY) ?: return
+        stopMouthPoll()
         mouthTrack = track
         mouthUtteranceId = utteranceId
+        val analysis = submittedUtterances[utteranceId]?.mouthAnalysis
+        if (analysis != null) {
+            analysis.start(startedAt)
+            val poll = object : Runnable {
+                override fun run() {
+                    if (mouthUtteranceId != utteranceId) return
+                    if (SystemClock.uptimeMillis() < readyUntilMs) {
+                        mainHandler.postAtTime(this, readyUntilMs)
+                        return
+                    }
+                    val pose = analysis.atPlaybackTime(SystemClock.elapsedRealtime())
+                    track.present(pose?.mouth ?: LiveVoiceMouth.SMALL, vowel = pose?.vowel)
+                    mainHandler.postDelayed(this, 20L)
+                }
+            }
+            mouthPoll = poll
+            mainHandler.post(poll)
+            return
+        }
         if (SystemClock.uptimeMillis() >= readyUntilMs) {
             track.present(LiveVoiceMouth.SMALL)
         } else {
@@ -354,10 +388,16 @@ class AndroidTtsController internal constructor(
     }
 
     private fun closeMouth() {
+        stopMouthPoll()
         mouthTrack?.close()
         mouthTrack = null
         mouthUtteranceId = null
         readyUntilMs = 0L
+    }
+
+    private fun stopMouthPoll() {
+        mouthPoll?.let(mainHandler::removeCallbacks)
+        mouthPoll = null
     }
 
     private fun stopInternal() {

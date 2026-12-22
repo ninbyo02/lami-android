@@ -117,7 +117,9 @@ object LamiSpriteSheetRepository {
         forceReload: Boolean = false,
     ): SpriteSheetLoadResult = loadMutex.withLock {
         val selection = SettingsPreferences(context.applicationContext).spriteSheetSelection.first()
-        val requested = if (config == null) selection else selection.copy(config = config.normalize())
+        val requested = if (config == null) selection else selection.copy(
+            config = config.normalize(bundledImage = !selection.overrideEnabled),
+        )
         loadSelection(context, requested, forceReload)
     }
 
@@ -147,7 +149,7 @@ object LamiSpriteSheetRepository {
         }
         if (current == null) loadState.value = SpriteSheetLoadResult.Loading
         val override = if (selection.overrideEnabled) loadOverride(context, selection) else null
-        val bitmap = override ?: decodeResource(context)
+        val bitmap = override ?: decodeBundledBitmap(context)
         if (bitmap == null) {
             val failure = SpriteSheetLoadResult.Error("Failed to decode sprite sheet (override and drawable)")
             loadState.value = failure
@@ -197,7 +199,7 @@ object LamiSpriteSheetRepository {
                 val previous = settings.spriteSheetSelection.first()
                 check(previous == expectedSelection) { "適用中の画像または設定が変更されました。再確認してください" }
                 val revision = nextRevision(previous)
-                val selection = SpriteSheetSelection(config, true, revision)
+                val selection = SpriteSheetSelection(config.copy(faceCrop = null), true, revision)
                 val target = resolveCurrentSpriteSheetOverrideFile(context)
                 val pending = pendingOverrideFile(target, revision)
                 var committed = false
@@ -228,7 +230,7 @@ object LamiSpriteSheetRepository {
             ?: error("スプライト画像を読み込めません")
         check(!data.requestedOverrideMissing) { "適用する画像を再選択してください" }
         require(config.fitsImage(data.bitmap.width, data.bitmap.height)) { "切り出し範囲が画像内に収まっていません" }
-        val selection = previous.copy(config = config)
+        val selection = previous.copy(config = config.copy(faceCrop = null))
         settings.saveSpriteSheetSelection(selection)
         publish(data.bitmap, selection, data.isOverride)
     }
@@ -240,7 +242,7 @@ object LamiSpriteSheetRepository {
                     val settings = SettingsPreferences(context.applicationContext)
                     val previous = settings.spriteSheetSelection.first()
                     check(previous == expectedSelection) { "適用中の画像または設定が変更されました。再確認してください" }
-                    val bitmap = decodeResource(context) ?: error("標準画像を読み込めません")
+                    val bitmap = decodeBundledBitmap(context) ?: error("標準画像を読み込めません")
                     val selection = SpriteSheetSelection(SpriteSheetConfig.default3x3(), false, nextRevision(previous))
                     settings.saveSpriteSheetSelection(selection)
                     val target = resolveCurrentSpriteSheetOverrideFile(context)
@@ -332,7 +334,7 @@ object LamiSpriteSheetRepository {
         return cellWidth > 0 && cellHeight > 0
     }
 
-    private suspend fun decodeResource(context: Context): Bitmap? = withContext(Dispatchers.IO) {
+    internal suspend fun decodeBundledBitmap(context: Context): Bitmap? = withContext(Dispatchers.IO) {
         BitmapFactory.decodeResource(context.resources, R.drawable.lami_sprite_3x3_288)?.also { bitmap ->
             if (bitmap.width <= 0 || bitmap.height <= 0) {
                 Log.w(TAG, "Decoded bitmap is empty: ${bitmap.width}x${bitmap.height}")

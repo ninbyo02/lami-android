@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveVoicePlaybackTest {
+    @Test fun nativeRateOutputKeepsSentenceMarkersAlignedWithCanonicalPcm() {
+        val pauses = LivePcmSentencePauses()
+        val timeline = LivePcmMouthTimeline(sampleRate = 48_000, sentencePauses = pauses)
+        val first = FloatArray(480) { 0.3f } + FloatArray(240)
+        val next = FloatArray(120) + FloatArray(480) { 0.3f }
+        pauses.queue(first)
+        pauses.endSentence()
+        pauses.queue(next)
+        val canonical = first + next
+        val native = FloatArray(canonical.size * 2) { canonical[it / 2] }
+        timeline.queue(native, 0, native.size)
+
+        assertEquals(LiveVoiceMouth.OPEN, timeline.presented(960, 100))
+        assertFalse(timeline.isSentencePause)
+        assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(962, 101))
+        assertTrue(timeline.isSentencePause)
+        assertEquals(LiveVoiceMouth.CLOSED, timeline.presented(1_680, 115))
+        assertEquals(LiveVoiceMouth.OPEN, timeline.presented(1_682, 116))
+        assertFalse(timeline.isSentencePause)
+    }
+
     @Test fun onlyDirectReplyOpeningsChooseAnExpression() {
         assertEquals(LiveReplyExpression.BRIGHT, liveReplyExpressionCue("それは、よかったですね。")?.expression)
         assertEquals(LiveReplyExpression.BRIGHT, liveReplyExpressionCue("おめでとうございます！")?.expression)
