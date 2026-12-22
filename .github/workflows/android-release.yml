@@ -1,0 +1,105 @@
+name: Prepare signed Android release
+
+# Only the protected default branch can use either signing environment.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Direct APK distribution or Google Play upload bundle
+        type: choice
+        options:
+          - apk
+          - play
+        required: true
+      version_code:
+        description: Approved version code of the Standard Release artifact
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-production-release
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'apk' || inputs.target == 'play')
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    environment: android-release-${{ inputs.target }}
+    env:
+      RELEASE_TARGET: ${{ inputs.target }}
+      RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+    steps:
+      - name: Check out approved main commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Require explicit signing credentials and approved certificate
+        env:
+          LAMI_RELEASE_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          LAMI_RELEASE_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          LAMI_RELEASE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          LAMI_RELEASE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          LAMI_RELEASE_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: python3 scripts/prepare_android_release.py check-config --version-code "$RELEASE_VERSION_CODE"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: platform-tools
+
+      - name: Install pinned Android build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Build unsigned Standard Release APK and AAB
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Plami.standardNpuRuntimeEnabled=false -Plami.imageBenchmark=false -Plami.workspaceMcpOAuth=false \
+            :app:assembleStandardRelease :app:bundleStandardRelease
+
+      - name: Verify unsigned Standard packages and native release boundary
+        run: |
+          export APK_ANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          bash scripts/verify_local_release_artifacts.sh
+
+      - name: Download pinned bundletool for Play manifest verification
+        if: inputs.target == 'play'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar \
+            -o "$RUNNER_TEMP/bundletool-all-1.18.1.jar"
+          echo "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  $RUNNER_TEMP/bundletool-all-1.18.1.jar" | sha256sum --check
+
+      - name: Sign and verify only the requested release artifact
+        env:
+          LAMI_RELEASE_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          LAMI_RELEASE_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          LAMI_RELEASE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          LAMI_RELEASE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          LAMI_RELEASE_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          python3 scripts/prepare_android_release.py prepare \
+            --target "$RELEASE_TARGET" --version-code "$RELEASE_VERSION_CODE" \
+            --bundletool "$RUNNER_TEMP/bundletool-all-1.18.1.jar" \
+            --output-dir "$RUNNER_TEMP/verified-android-release"
+
+      - name: Upload verified signed package for distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lami-standard-release-${{ inputs.target }}-${{ inputs.version_code }}
+          path: ${{ runner.temp }}/verified-android-release/
+          if-no-files-found: error
+          retention-days: 3
