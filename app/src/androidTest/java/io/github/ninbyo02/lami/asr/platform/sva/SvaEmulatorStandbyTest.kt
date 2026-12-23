@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.asr.platform.sva
 
+import android.app.UiAutomation
 import android.content.ComponentName
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
@@ -174,18 +175,21 @@ class SvaEmulatorStandbyTest {
             SvaWakeWordStore.setEnabled(context, true)
             preferences.setLiveConversationMicPreference(LiveConversationMicPreference.PHONE)
             shell("pm grant $packageName android.permission.RECORD_AUDIO")
-            shell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT $packageName")
             val component = ComponentName(context, LamiVoiceInteractionService::class.java).flattenToShortString()
             // Instrumentation may terminate the prior process while Android
             // retains its service binding. Reselect the same test assistant.
-            shell("settings put secure voice_interaction_service ''")
+            shell("cmd role remove-role-holder --user 0 android.app.role.ASSISTANT $packageName")
+            shell("settings delete secure voice_interaction_service")
             await("Previous voice interaction service disconnects") {
                 !shell("dumpsys voiceinteraction").contains("mComponent=$component")
             }
-            shell("settings put secure assistant ${quote(component)}")
-            shell("settings put secure voice_interaction_service ${quote(component)}")
+            shell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT $packageName")
+            shell("settings put secure assistant $component")
+            shell("settings put secure voice_interaction_service $component")
             await("LAMI becomes the selected voice interaction service") {
-                LamiVoiceInteractionService.isSelected(context)
+                val dump = shell("dumpsys voiceinteraction")
+                LamiVoiceInteractionService.isSelected(context) && dump.contains("mComponent=$component") &&
+                    Regex("mBound=true mService=(?!null)\\S+").containsMatchIn(dump)
             }
             baseline = WakeWordStandby.svaDiagnostics
             preferences.setWakeWordConfiguration(phrase.phrase, phrase.reading, true)
@@ -201,7 +205,7 @@ class SvaEmulatorStandbyTest {
                 if (oldRole.isBlank()) {
                     shell("cmd role remove-role-holder --user 0 android.app.role.ASSISTANT $packageName")
                 } else if (oldRole != packageName) {
-                    shell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT ${quote(oldRole)}")
+                    shell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT $oldRole")
                 }
                 restoreSecure("assistant", oldAssistant)
                 restoreSecure("voice_interaction_service", oldService)
@@ -268,14 +272,12 @@ class SvaEmulatorStandbyTest {
     }
 
     private fun restoreSecure(key: String, value: String) {
-        if (value == "null") shell("settings delete secure $key")
-        else shell("settings put secure $key ${quote(value)}")
+        if (value == "null" || value.isBlank()) shell("settings delete secure $key")
+        else shell("settings put secure $key $value")
     }
 
-    private fun quote(value: String): String = "'${value.replace("'", "'\\''")}'"
-
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
-        instrumentation.uiAutomation.executeShellCommand(command),
+        instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY).executeShellCommand(command),
     ).bufferedReader().use { it.readText().trim() }
 
     private companion object {
