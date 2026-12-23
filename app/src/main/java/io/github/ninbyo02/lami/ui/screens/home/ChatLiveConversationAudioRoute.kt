@@ -19,6 +19,7 @@ internal data class ChatLiveConversationAudioRouteStatus(
     val error: String? = null,
     val headset: Boolean = false,
     val bluetoothInputType: Int? = null,
+    val preferredCaptureDevice: AudioDeviceInfo? = null,
 )
 
 /** Scope a communication-device request to a visible live conversation. */
@@ -27,6 +28,7 @@ internal class ChatLiveConversationAudioRoute private constructor(
     context: Context,
     private val preference: LiveConversationMicPreference,
     private val manageCommunicationMode: Boolean,
+    private val useVoiceRecognitionOnPhone: Boolean,
 ) : AutoCloseable {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -79,6 +81,21 @@ internal class ChatLiveConversationAudioRoute private constructor(
                     LiveConversationMicPreference.AUTO -> publishDefault()
                     LiveConversationMicPreference.HEADSET -> publishFailure("マイク付きヘッドセットを接続してください。")
                     LiveConversationMicPreference.PHONE -> publishFailure("端末の音声経路を選択できませんでした。")
+                }
+                return
+            }
+            if (useVoiceRecognitionOnPhone && target.isPhone) {
+                // HAAS screen sharing uses half-duplex VOICE_RECOGNITION capture.
+                // A communication-device request can switch the vendor microphone
+                // processing to call mode even when the selected input is the phone.
+                releaseRequest()
+                val microphone = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                if (microphone == null) {
+                    publishFailure("端末のマイクを選択できませんでした。")
+                } else {
+                    mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true,
+                        preferredCaptureDevice = microphone)
                 }
                 return
             }
@@ -180,8 +197,9 @@ internal class ChatLiveConversationAudioRoute private constructor(
             context: Context,
             preference: LiveConversationMicPreference,
             manageCommunicationMode: Boolean = true,
+            useVoiceRecognitionOnPhone: Boolean = false,
         ): ChatLiveConversationAudioRoute =
-            ChatLiveConversationAudioRoute(context, preference, manageCommunicationMode)
+            ChatLiveConversationAudioRoute(context, preference, manageCommunicationMode, useVoiceRecognitionOnPhone)
     }
 }
 

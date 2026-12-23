@@ -291,12 +291,16 @@ class PhysicalRealtimeScreenConversationAudit {
                             false
                         }
                         stage(instrumentation, "turn_${number}_microphone_checked",
+                            "audio_mode" to audio.mode.toString(),
                             "interactive_users" to WakeWordStandby.interactiveMicrophoneUsers.value.toString(),
                             "recording_configs" to audio.activeRecordingConfigurations.size.toString(),
                             "recording_devices" to audio.activeRecordingConfigurations.joinToString { it.audioDevice?.type.toString() },
                             "communication_device" to audio.communicationDevice?.type.toString(),
                             "microphone_ready" to (microphoneReady == true).toString())
                         check(microphoneReady == true) { "The live recognition loop did not acquire an unsilenced microphone" }
+                        if (micPreference == LiveConversationMicPreference.PHONE) {
+                            check(audio.mode == AudioManager.MODE_NORMAL) { "HAAS phone microphone entered call mode" }
+                        }
                     }
                     if (captureOnly) {
                         val frame = checkNotNull(latestFrame)

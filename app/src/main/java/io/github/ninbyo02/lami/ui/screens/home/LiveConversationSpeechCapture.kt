@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.media.AudioDeviceInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,6 +30,7 @@ internal data class ChatLiveSpeechAudioFeedback(
     val canEndFollowUp: (String) -> Boolean = { false },
     val canRetryFollowUp: () -> Boolean = { false },
     val onFinalConfidence: (Float?) -> Unit = {},
+    val preferredCaptureDevice: AudioDeviceInfo? = null,
 )
 
 internal data class LiveSpeechReplyState(
@@ -99,6 +101,7 @@ internal class LiveConversationSpeechCapture(
     private val recognizeSeparated: (suspend (FloatArray) -> ChatLiveSpeechResult)? = null,
     private val includeFollowUpFrames: Boolean = false,
     private val speakerDuplexEnabled: Boolean = true,
+    private val preferredCaptureDevice: AudioDeviceInfo? = null,
 ) {
     private val policy = LiveConversationTurnTakingPolicy()
     private var active = true
@@ -344,6 +347,7 @@ internal class LiveConversationSpeechCapture(
                 },
                 audioFeedback = ChatLiveSpeechAudioFeedback(
                     requestEchoCancellation = speakerDuplexEnabled || headset(),
+                    preferredCaptureDevice = preferredCaptureDevice,
                     speakerAudio = speakerAudio,
                     canEndFollowUp = { text ->
                         active && !preparationBlocked && followUpIsCurrent() && isLiveConversationFollowUp(text)

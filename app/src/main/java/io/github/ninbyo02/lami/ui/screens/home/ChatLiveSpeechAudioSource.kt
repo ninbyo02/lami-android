@@ -71,6 +71,9 @@ internal class ChatLiveSpeechAudioSource private constructor(
             currentCoroutineContext().ensureActive()
             if (closed.get() || ending.get()) return@withContext false
             if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Microphone not initialized")
+            feedback?.preferredCaptureDevice?.let { device ->
+                if (!recorder.setPreferredDevice(device)) throw IOException("Preferred microphone unavailable")
+            }
             activity = feedback?.let {
                 openVad?.invoke()?.let { vad -> ChatLiveSpeechActivityDetector(it.speakerAudio, vad) }
                     ?: ChatLiveSpeechActivityDetector(it.speakerAudio)

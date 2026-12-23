@@ -265,14 +265,18 @@ internal fun ChatLiveConversationControls(
 
     var audioRoute by remember { mutableStateOf<ChatLiveConversationAudioRoute?>(null) }
     val audioActive = resumed && config.enabled && microphoneGranted
+    // HAAS can decode residual speaker echo into unrelated words even when Android
+    // reports AEC as enabled. A screen conversation needs a clean next utterance.
+    val speakerDuplexEnabled = !useHaas || config.screenSessionId == null
     DisposableEffect(context, audioActive, retainIntentRuntime) {
         val retained = if (audioActive) retainIntentRuntime(context) else null
         onDispose { retained?.close() }
     }
-    LaunchedEffect(context, config.microphone, audioActive) {
+    LaunchedEffect(context, config.microphone, audioActive, speakerDuplexEnabled) {
         if (!audioActive) return@LaunchedEffect
         WakeWordStandby.acquireInteractiveCommunicationRoute().use {
-            val route = ChatLiveConversationAudioRoute.open(context, config.microphone)
+            val route = ChatLiveConversationAudioRoute.open(context, config.microphone,
+                useVoiceRecognitionOnPhone = !speakerDuplexEnabled)
             audioRoute = route
             try {
                 awaitCancellation()
@@ -283,9 +287,6 @@ internal fun ChatLiveConversationControls(
         }
     }
     val routeStatus = audioRoute?.status?.collectAsState()?.value
-    // HAAS can decode residual speaker echo into unrelated words even when Android
-    // reports AEC as enabled. A screen conversation needs a clean next utterance.
-    val speakerDuplexEnabled = !useHaas || config.screenSessionId == null
     val pauseHaasSpeakerCapture = !speakerDuplexEnabled && routeStatus?.headset != true
     val speakerReplyActive = pauseHaasSpeakerCapture && config.speaking
     var speakerReplySettling by remember(pauseHaasSpeakerCapture) { mutableStateOf(false) }
@@ -339,7 +340,8 @@ internal fun ChatLiveConversationControls(
             }
         }
     }
-    LaunchedEffect(mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart, followUp, visualSearch, prepareReply) {
+    LaunchedEffect(mayListen, audioRoute, routeStatus?.label, routeStatus?.preferredCaptureDevice?.id,
+        backchannels, recognizer, recognitionRestart, followUp, visualSearch, prepareReply) {
         if (!mayListen) return@LaunchedEffect
         val recovery = LiveSpeechRecovery()
         val speaker = followUp?.let { LiveConversationSpeaker(context.assets) }
@@ -431,6 +433,7 @@ internal fun ChatLiveConversationControls(
                     speakerVerification = speaker,
                     recognizeSeparated = followUpRecognizer?.let { it::recognize },
                     speakerDuplexEnabled = speakerDuplexEnabled,
+                    preferredCaptureDevice = routeStatus?.preferredCaptureDevice,
                 ).recognize()
                 currentCoroutineContext().ensureActive()
                 captured.followUpRecognition?.let { event ->
