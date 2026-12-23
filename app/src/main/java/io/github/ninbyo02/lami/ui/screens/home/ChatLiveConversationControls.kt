@@ -283,6 +283,20 @@ internal fun ChatLiveConversationControls(
         }
     }
     val routeStatus = audioRoute?.status?.collectAsState()?.value
+    // HAAS can decode residual speaker echo into unrelated words even when Android
+    // reports AEC as enabled. A screen conversation needs a clean next utterance.
+    val speakerDuplexEnabled = !useHaas || config.screenSessionId == null
+    val pauseHaasSpeakerCapture = !speakerDuplexEnabled && routeStatus?.headset != true
+    val speakerReplyActive = pauseHaasSpeakerCapture && config.speaking
+    var speakerReplySettling by remember(pauseHaasSpeakerCapture) { mutableStateOf(false) }
+    LaunchedEffect(speakerReplyActive) {
+        if (speakerReplyActive) {
+            speakerReplySettling = true
+        } else if (speakerReplySettling) {
+            delay(350)
+            speakerReplySettling = false
+        }
+    }
     var echoCancellationReady by remember(audioRoute, backchannels) { mutableStateOf(false) }
     val backchannelSpeechAllowed = !config.captureSuspended && !config.busy && backchannelEnabled && voice != null &&
         (routeStatus?.headset == true || echoCancellationReady)
@@ -296,7 +310,7 @@ internal fun ChatLiveConversationControls(
     var recognitionRestart by remember { mutableStateOf(0) }
     var awaitingTurn by remember { mutableStateOf(false) }
     val mayListen = audioActive && !config.captureSuspended && (recognitionOverride != null || haasPreference != null) &&
-        routeStatus?.canListen == true &&
+        routeStatus?.canListen == true && !speakerReplyActive && !speakerReplySettling &&
         recognitionError == null
     val followUpMode = requireAddress && followUpEnabled
     val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
@@ -416,6 +430,7 @@ internal fun ChatLiveConversationControls(
                     replyPreparation = replyPreparation,
                     speakerVerification = speaker,
                     recognizeSeparated = followUpRecognizer?.let { it::recognize },
+                    speakerDuplexEnabled = speakerDuplexEnabled,
                 ).recognize()
                 currentCoroutineContext().ensureActive()
                 captured.followUpRecognition?.let { event ->
@@ -643,6 +658,7 @@ internal fun ChatLiveConversationControls(
         config.screenSessionId != null && !cameraReady -> "画面を取得中…"
         config.screenSessionId == null && config.camera?.enabled != false && !cameraReady ->
             config.camera?.error ?: "カメラを準備中…（声でオフにできます）"
+        speakerReplySettling -> "マイクを準備中…"
         routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
         else -> captureNotice ?: if (repeatAfterSpeechFailure && capturePhase == LiveSpeechCapturePhase.WAITING) {
             "先ほどの発話をもう一度お願いします。"

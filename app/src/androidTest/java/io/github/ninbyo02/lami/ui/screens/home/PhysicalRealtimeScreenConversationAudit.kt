@@ -310,6 +310,10 @@ class PhysicalRealtimeScreenConversationAudit {
                             it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
                     }
                     stage(instrumentation, "turn_${number}_question_heard", "question" to asked.message.take(250))
+                    val questionWords = liveSpeechWords(asked.message)
+                    check(questionWords in setOf("この画面を説明して", "この画面を説明してください", "この画面を説明して下さい")) {
+                        "Unexpected words in the spoken test question: ${asked.message.take(250)}"
+                    }
                     val attachmentDifference = decodeLastAttachment(context, asked).let {
                         try { screenDifference(reference, it) } finally { it.recycle() }
                     }
@@ -340,6 +344,9 @@ class PhysicalRealtimeScreenConversationAudit {
                     withTimeout(90_000) {
                         while (!hasCompletedPlayback(automation, trace ?: questionTrace(automation, speakingAt))) delay(200)
                     }
+                    val userMessages = db.messageDao().getAllMessages(chat.chatId).first()
+                        .count { it.messageID > previousMessageId && it.isSendbyMe }
+                    check(userMessages == 1) { "Unexpected microphone turns while reading the reply: $userMessages" }
                     stage(instrumentation, "turn_${number}_speech_played")
                     assertTrue(ScreenConversationShare.state.value.inPip)
                     return actual

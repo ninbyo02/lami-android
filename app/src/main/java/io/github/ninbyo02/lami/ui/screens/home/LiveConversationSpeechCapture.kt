@@ -98,6 +98,7 @@ internal class LiveConversationSpeechCapture(
     private val speakerVerification: LiveSpeakerVerification? = null,
     private val recognizeSeparated: (suspend (FloatArray) -> ChatLiveSpeechResult)? = null,
     private val includeFollowUpFrames: Boolean = false,
+    private val speakerDuplexEnabled: Boolean = true,
 ) {
     private val policy = LiveConversationTurnTakingPolicy()
     private var active = true
@@ -121,6 +122,8 @@ internal class LiveConversationSpeechCapture(
         backchannelEnabled && !it.busy && !it.speaking && !interrupted
     }
 
+    private fun duplexSafe(): Boolean = headset() || (speakerDuplexEnabled && echoCancellationReady)
+
     private fun observeReply() {
         if (!continuationCaptured) {
             continuationCaptured = true
@@ -128,7 +131,7 @@ internal class LiveConversationSpeechCapture(
         }
         val reply = current()
         if (reply.busy || reply.speaking) preparationBlocked = true
-        policy.observe(reply.busy, reply.speaking, headset() || echoCancellationReady, reply.text)
+        policy.observe(reply.busy, reply.speaking, duplexSafe(), reply.text)
     }
 
     private fun interruptIfNeeded(decision: LiveSpeechDecision, final: Boolean = false) {
@@ -148,7 +151,7 @@ internal class LiveConversationSpeechCapture(
 
     private fun interimQuestion(text: String): String? {
         if (!active || interrupted || speechEndedAt != null || microphoneSpeechStartedAt == null ||
-            taskContinuation != null || !(headset() || echoCancellationReady) || !current().readingReply
+            taskContinuation != null || !duplexSafe() || !current().readingReply
         ) return null
         return policy.interimQuestion(text, requireAddress())
     }
@@ -350,8 +353,8 @@ internal class LiveConversationSpeechCapture(
                     onEchoCancellationReady = { ready ->
                         if (active) {
                             echoCancellationReady = ready
-                            if (!ready && !headset()) cancelInterimQuestion()
-                            echoReady(ready)
+                            if (!duplexSafe()) cancelInterimQuestion()
+                            echoReady(ready && speakerDuplexEnabled)
                         }
                     },
                     onSpeechActivity = { activity ->
