@@ -337,9 +337,14 @@ class LamiFirstAudioTimingTest {
         assertEquals(1, Regex("""track\.play\(\)""").findAll(source).count())
         assertEquals(1, Regex("""onStarted\(\)""").findAll(source).count())
         assertTrue("Capture before post-start threshold changes or writes", Regex(
-            """track\.play\(\)\s*}\s*val playbackStartedAtNs = SystemClock\.elapsedRealtimeNanos\(\)\s*onStarted\(\)""",
+            """track\.play\(\)\s*}\s*val playbackStartedAtNs = SystemClock\.elapsedRealtimeNanos\(\)\s*reportStarted\(playbackStartedAtNs\)""",
         ).containsMatchIn(source))
-        assertTrue(source.indexOf("onStarted()") < source.indexOf("track.setStartThresholdInFrames(1)"))
+        val report = source.substringAfter("fun reportStarted(playbackStartedAtNs: Long) {")
+            .substringBefore("fun playbackHead()")
+        assertTrue("Forward the start before diagnostic progress", report.indexOf("onStarted()") in
+            0 until report.indexOf("onProgress("))
+        assertTrue("Use the captured timestamp", report.contains("timestampNs = playbackStartedAtNs"))
+        assertTrue(source.indexOf("reportStarted(playbackStartedAtNs)") < source.indexOf("track.setStartThresholdInFrames(1)"))
     }
 
     @Test fun pipelineProbeSamplesPlaybackClockBeforeCallbackBookkeeping() {

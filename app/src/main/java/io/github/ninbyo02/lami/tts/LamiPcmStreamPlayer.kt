@@ -60,11 +60,11 @@ internal object LamiPcmStreamPlayer {
             val route = LamiPcmOutputRoute(context, track, authorization).also { output = it }
             val routeFrames = route.prepare()
             var reportedStart = false
-            fun reportStarted() {
+            fun reportStarted(playbackStartedAtNs: Long) {
                 if (reportedStart) return
                 reportedStart = true
                 onStarted()
-                onProgress(TtsStreamingProgress(TtsStreamEvent.PLAYBACK_STARTED, timestampNs = SystemClock.elapsedRealtimeNanos()))
+                onProgress(TtsStreamingProgress(TtsStreamEvent.PLAYBACK_STARTED, timestampNs = playbackStartedAtNs))
             }
             fun playbackHead() = (track.playbackHeadPosition - routeFrames).coerceAtLeast(0)
             val underrunSession = LamiPlaybackUnderrunAccounting.session(track.underrunCount)
@@ -94,14 +94,19 @@ internal object LamiPcmStreamPlayer {
                         offset += count
                         submitted += count
                         // Private speech already started the track with silent preflight frames.
-                        if (authorization != null) reportStarted()
+                        if (authorization != null && !reportedStart) {
+                            reportStarted(SystemClock.elapsedRealtimeNanos())
+                        }
                     }
                 }
                 observe("written")
             }
             write(first)
-            route.mutate { track.play() }
-            reportStarted()
+            if (authorization == null) {
+                route.mutate { track.play() }
+                val playbackStartedAtNs = SystemClock.elapsedRealtimeNanos()
+                reportStarted(playbackStartedAtNs)
+            }
             observe("started")
             // A short final remainder must resume after an underrun even when it
             // contains fewer frames than the initial prebuffer threshold.
