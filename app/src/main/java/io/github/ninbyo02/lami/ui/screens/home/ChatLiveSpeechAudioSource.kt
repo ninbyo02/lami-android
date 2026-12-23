@@ -35,7 +35,7 @@ internal interface ChatLivePcmSource : AutoCloseable {
 internal class ChatLiveSpeechAudioSource private constructor(
     private val reader: ParcelFileDescriptor?,
     private val writer: ParcelFileDescriptor?,
-    private val openVad: (() -> VadEngine)? = null,
+    private val openVad: ((ChatLiveSpeechAudioFeedback) -> VadEngine)? = null,
 ) : ChatLivePcmSource {
     val descriptor: ParcelFileDescriptor get() = checkNotNull(reader)
     private val ending = AtomicBoolean(false)
@@ -75,7 +75,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
             if (closed.get() || ending.get()) return@withContext false
             if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Microphone not initialized")
             activity = feedback?.let {
-                openVad?.invoke()?.let { vad -> ChatLiveSpeechActivityDetector(it.speakerAudio, vad) }
+                openVad?.invoke(it)?.let { vad -> ChatLiveSpeechActivityDetector(it.speakerAudio, vad) }
                     ?: ChatLiveSpeechActivityDetector(it.speakerAudio)
             }
             if (feedback?.requestEchoCancellation == true) {
@@ -173,7 +173,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
         const val SAMPLE_RATE = 16_000
         private const val MAX_CAPTURE_MS = 20_000L
 
-        fun openLocal(openVad: (() -> VadEngine)? = null) = ChatLiveSpeechAudioSource(null, null, openVad)
+        fun openLocal(openVad: ((ChatLiveSpeechAudioFeedback) -> VadEngine)? = null) = ChatLiveSpeechAudioSource(null, null, openVad)
 
         fun open(): ChatLiveSpeechAudioSource {
             val pipe = ParcelFileDescriptor.createPipe()

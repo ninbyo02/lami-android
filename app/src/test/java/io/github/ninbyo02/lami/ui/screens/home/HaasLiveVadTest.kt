@@ -76,4 +76,15 @@ class HaasLiveVadTest {
             assertTrue(List(10) { vad.accept(Pcm16Frame(16_000, voice)) }.contains(VadEvent.SpeechStarted))
         }
     }
+
+    @Test fun aPhoneScreenTurnRequiresSustainedNearbySpeechPeaks() {
+        val weak = ShortArray(320) { (600 * sin(2 * PI * 200 * it / 16_000)).toInt().toShort() }
+        val voiced = ShortArray(320) { (900 * sin(2 * PI * 200 * it / 16_000)).toInt().toShort() }
+        HaasLiveVad(EnergyVadEngine(startThresholdRms = 200.0, continueThresholdRms = 100.0),
+            minimumStartPeakRms = 500.0).use { vad ->
+            assertTrue(List(70) { vad.accept(Pcm16Frame(16_000, weak)) }.all { it == VadEvent.Silence })
+            assertEquals(1, List(10) { vad.accept(Pcm16Frame(16_000, voiced)) }.count { it == VadEvent.SpeechStarted })
+            assertEquals(VadEvent.Speech, vad.accept(Pcm16Frame(16_000, weak)))
+        }
+    }
 }

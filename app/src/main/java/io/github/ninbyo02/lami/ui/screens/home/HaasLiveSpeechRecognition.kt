@@ -53,7 +53,10 @@ internal class HaasLiveSpeechRecognition(
     )
 
     constructor(context: Context, openAudioSource: () -> ChatLivePcmSource = {
-        ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context.applicationContext) }
+        ChatLiveSpeechAudioSource.openLocal { feedback ->
+            HaasLiveVad.open(context.applicationContext,
+                phoneScreenCapture = feedback.preferredCaptureDevice != null && !feedback.requestEchoCancellation)
+        }
     }) :
         this(LamiHaasAsr(context), openAudioSource)
 

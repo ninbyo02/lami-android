@@ -8,8 +8,12 @@ import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
 import kotlin.math.sqrt
 
 /** Require speech-like signal evidence before allowing a neural VAD start to begin a HAAS request. */
-internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
+internal class HaasLiveVad(
+    private val neuralVad: VadEngine,
+    private val minimumStartPeakRms: Double = 0.0,
+) : VadEngine {
     private val recent = BooleanArray(10) // 200 ms, including the frames before Silero confirms speech.
+    private val recentRms = DoubleArray(recent.size)
     private var next = 0
     private var evidenceCount = 0
     private var speaking = false
@@ -39,12 +43,14 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
             else maxOf(100.0, noiseRms * 2.0)
         if (recent[next]) evidenceCount--
         recent[next] = signal.speechShape && signal.rms >= minimumRms
+        recentRms[next] = if (recent[next]) signal.rms else 0.0
         if (recent[next]) evidenceCount++
         next = (next + 1) % recent.size
 
         weakFrames = if (speaking && evidenceCount == 0) weakFrames + 1 else 0
         return when {
-            detected && !speaking && framesSeen >= 8 && evidenceCount >= 4 -> {
+            detected && !speaking && framesSeen >= 8 && evidenceCount >= 4 &&
+                recentRms.count { it >= minimumStartPeakRms } >= 2 -> {
                 speaking = true
                 speechPeakRms = signal.rms
                 VadEvent.SpeechStarted
@@ -82,6 +88,7 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
 
     private fun clearEvidence() {
         recent.fill(false)
+        recentRms.fill(0.0)
         next = 0
         evidenceCount = 0
         speaking = false
@@ -116,8 +123,11 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
     }
 
     companion object {
-        fun open(context: Context): HaasLiveVad = HaasLiveVad(
+        fun open(context: Context, phoneScreenCapture: Boolean = false): HaasLiveVad = HaasLiveVad(
             SileroCommandVad(context, threshold = 0.65f, minSpeechDuration = 0.12f),
+            // A phone screen conversation also needs evidence of nearby speech.
+            // Quiet room input can have convincing neural VAD probabilities.
+            minimumStartPeakRms = if (phoneScreenCapture) 500.0 else 0.0,
         )
     }
 }

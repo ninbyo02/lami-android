@@ -21,9 +21,10 @@ class HaasRecognitionSessionTest {
         val audio = byteArrayOf(0x34, 0x12, 0xfe.toByte(), 0xff.toByte())
         val context = TestBindingContext { binding ->
             object : IHaasRecognitionService.Stub() {
-                override fun prepare() = Unit
-                override fun transcribe(pcm: ByteArray): String {
+                override fun prepare(cpuEncoder: Boolean) = Unit
+                override fun transcribe(pcm: ByteArray, cpuEncoder: Boolean): String {
                     assertArrayEquals(audio, pcm)
+                    assertEquals(false, cpuEncoder)
                     if (binding == 1) throw DeadObjectException()
                     return "現在の画面"
                 }
@@ -37,18 +38,40 @@ class HaasRecognitionSessionTest {
         assertEquals(2, context.unbindings)
     }
 
-    @Test fun repeatedProcessDeathStopsAfterOneReconnect() = runBlocking {
+    @Test fun repeatedGpuProcessDeathPreservesThePcmOnTheCpuEncoder() = runBlocking {
+        val audio = byteArrayOf(0x34, 0x12, 0xfe.toByte(), 0xff.toByte())
+        val backends = mutableListOf<Boolean>()
+        val context = TestBindingContext { binding ->
+            object : IHaasRecognitionService.Stub() {
+                override fun prepare(cpuEncoder: Boolean) = Unit
+                override fun transcribe(pcm: ByteArray, cpuEncoder: Boolean): String {
+                    assertArrayEquals(audio, pcm)
+                    backends += cpuEncoder
+                    if (binding <= 2) throw DeadObjectException()
+                    return "現在の画面"
+                }
+            }
+        }
+        HaasRecognitionSession(context).use { session ->
+            repeat(2) { assertEquals("現在の画面", session.transcribe(shortArrayOf(0x1234, -2))) }
+            assertEquals(listOf(false, false, true, true), backends)
+            assertEquals(3, context.bindings)
+        }
+        assertEquals(3, context.unbindings)
+    }
+
+    @Test fun repeatedProcessDeathStopsAfterTheCpuFallback() = runBlocking {
         val context = TestBindingContext {
             object : IHaasRecognitionService.Stub() {
-                override fun prepare() { throw DeadObjectException() }
-                override fun transcribe(pcm: ByteArray): String = error("not called")
+                override fun prepare(cpuEncoder: Boolean) { throw DeadObjectException() }
+                override fun transcribe(pcm: ByteArray, cpuEncoder: Boolean): String = error("not called")
             }
         }
         HaasRecognitionSession(context).use { session ->
             val failure = runCatching { session.prepare() }.exceptionOrNull()
             check(failure is java.io.IOException)
-            assertEquals(2, context.bindings)
-            assertEquals(2, context.unbindings)
+            assertEquals(3, context.bindings)
+            assertEquals(3, context.unbindings)
         }
     }
 

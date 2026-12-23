@@ -22,10 +22,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Owns one bound model session; serialize calls so PCM fits within the Binder transaction budget. */
-internal class HaasRecognitionSession(private val context: Context) : AutoCloseable {
+internal class HaasRecognitionSession(private val context: Context, initialCpuEncoder: Boolean = false) : AutoCloseable {
     private val calls = Mutex()
     private var connection: Connection? = null
     private var closed = false
+    private var cpuEncoder = initialCpuEncoder
 
     private class ProcessDisconnected(message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -41,19 +42,19 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
         override fun onNullBinding(name: ComponentName) = disconnect(this)
     }
 
-    suspend fun prepare() = request { it.prepare() }
+    suspend fun prepare() = request { service, cpu -> service.prepare(cpu) }
 
     suspend fun transcribe(samples: ShortArray): String {
         val buffer = ByteBuffer.allocate(samples.size * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         buffer.asShortBuffer().put(samples)
         return try {
-            request { it.transcribe(buffer.array()) }
+            request { service, cpu -> service.transcribe(buffer.array(), cpu) }
         } finally {
             buffer.array().fill(0)
         }
     }
 
-    private suspend fun <T> request(action: (IHaasRecognitionService) -> T): T = calls.withLock {
+    private suspend fun <T> request(action: (IHaasRecognitionService, Boolean) -> T): T = calls.withLock {
         try {
             requestOnce(action)
         } catch (_: ProcessDisconnected) {
@@ -62,11 +63,22 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
             currentCoroutineContext().ensureActive()
             Log.w("LamiHaas", "Recognition service disconnected; reconnecting once")
             delay(250)
-            requestOnce(action)
+            try {
+                requestOnce(action)
+            } catch (failure: ProcessDisconnected) {
+                if (cpuEncoder) throw failure
+                // Some devices kill the encoder process during GPU initialization.
+                // Preserve the utterance and use the same HAAS model on the CPU.
+                currentCoroutineContext().ensureActive()
+                cpuEncoder = true
+                Log.w("LamiHaas", "GPU recognition service repeatedly disconnected; using CPU encoder")
+                delay(250)
+                requestOnce(action)
+            }
         }
     }
 
-    private suspend fun <T> requestOnce(action: (IHaasRecognitionService) -> T): T {
+    private suspend fun <T> requestOnce(action: (IHaasRecognitionService, Boolean) -> T): T {
         val current = connect()
         val service = try {
             withTimeoutOrNull(15_000) { current.service.await() }
@@ -77,7 +89,7 @@ internal class HaasRecognitionSession(private val context: Context) : AutoClosea
         }
         return withContext(Dispatchers.IO) {
             try {
-                action(service)
+                action(service, cpuEncoder)
             } catch (failure: DeadObjectException) {
                 disconnect(current)
                 throw ProcessDisconnected("Haas recognition process disconnected", failure)

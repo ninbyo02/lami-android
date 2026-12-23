@@ -429,9 +429,9 @@ class PhysicalRealtimeScreenConversationAudit {
         val noise = ByteBuffer.allocate(16_000 * 2 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
             repeat(16_000 * 2) { putShort(random.nextInt(-3_000, 3_001).toShort()) }
         }.array()
-        fun events(pcm: ByteArray): List<Boolean> {
+        fun events(pcm: ByteArray, phoneScreenCapture: Boolean = false): List<Boolean> {
             val input = ByteArray(640 * 10) + pcm + ByteArray(640 * 30)
-            return ChatLiveSpeechActivityDetector(vad = HaasLiveVad.open(context)).use { detector ->
+            return ChatLiveSpeechActivityDetector(vad = HaasLiveVad.open(context, phoneScreenCapture)).use { detector ->
                 buildList {
                     for (offset in input.indices step 640) {
                         val frame = input.copyOfRange(offset, minOf(offset + 640, input.size))
@@ -442,10 +442,16 @@ class PhysicalRealtimeScreenConversationAudit {
         }
         val noiseEvents = events(noise)
         val speechEvents = events(speech)
+        val quietSpeech = speech.copyOf()
+        ByteBuffer.wrap(quietSpeech).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().let { samples ->
+            for (index in 0 until samples.capacity()) samples.put(index, (samples.get(index) * 0.1).toInt().toShort())
+        }
+        val quietPhoneEvents = events(quietSpeech, phoneScreenCapture = true)
         stage(instrumentation, "silero_fixture_checked", "noise_events" to noiseEvents.toString(),
-            "speech_events" to speechEvents.toString())
+            "speech_events" to speechEvents.toString(), "quiet_phone_speech_events" to quietPhoneEvents.toString())
         check(noiseEvents.isEmpty()) { "Non-speech noise triggered speech detection" }
         check(speechEvents.contains(true) && speechEvents.last() == false) { "Recorded Japanese speech was not detected" }
+        check(quietPhoneEvents.contains(true) && quietPhoneEvents.last() == false) { "Quiet phone speech was not detected" }
     }
 
     @Test(timeout = 180_000)
@@ -483,7 +489,7 @@ class PhysicalRealtimeScreenConversationAudit {
                     withTimeout(60_000) { checkNotNull(engine).prepare() }
                     projectionId = enterMicrophoneAuditPip(scenario, instrumentation)
                 }
-                ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context) }.use { source ->
+                ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context, phoneScreenCapture = pipAudit) }.use { source ->
                     coroutineScope {
                         val capture = launch {
                             source.stream(
@@ -562,7 +568,8 @@ class PhysicalRealtimeScreenConversationAudit {
                             HaasLiveSpeechRecognition(context) { RecordedFixtureSource(context, queue) }.use { recognizer ->
                                 val result = withTimeout(40_000) { recognizer.recognize(ChatLiveSpeechCallbacks(
                                     onListening = {}, onSpeechStart = {}, onSpeechEnd = {}, onPartialTranscript = {},
-                                    audioFeedback = ChatLiveSpeechAudioFeedback(),
+                                    audioFeedback = ChatLiveSpeechAudioFeedback(preferredCaptureDevice = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }),
                                 )) }
                                 replayDecoded = (result as? ChatLiveSpeechResult.Recognized)?.text?.let(::isExpectedScreenRequest) == true
                             }
@@ -748,6 +755,31 @@ class PhysicalRealtimeScreenConversationAudit {
         Regex("(?:この|その|今の|現在の)?画面(?:を|の内容を|について)?(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
             .matches(liveSpeechWords(text))
 
+    @Test(timeout = 180_000)
+    fun cpuFallbackRecognizesTheSameHaasQuestionOnPhysicalDevice() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalHaasCpuAudit") == "true")
+        val context = instrumentation.targetContext
+        SettingsPreferences(context).disableWakeWord()
+        val bytes = context.cacheDir.resolve("physical-realtime-screen-audit/question-16k.pcm").readBytes()
+        val samples = ShortArray(bytes.size / 2)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                LamiHaasAsr(context, useCpuEncoder = true).use { engine ->
+                    val started = SystemClock.elapsedRealtime()
+                    withTimeout(120_000) { engine.prepare() }
+                    stage(instrumentation, "physical_haas_cpu_ready", "prepare_ms" to (SystemClock.elapsedRealtime() - started).toString())
+                    val decodeStarted = SystemClock.elapsedRealtime()
+                    val text = withTimeout(45_000) { engine.transcribe(samples) }
+                    stage(instrumentation, "physical_haas_cpu_checked", "decode_ms" to (SystemClock.elapsedRealtime() - decodeStarted).toString(),
+                        "expected" to isExpectedScreenRequest(text).toString())
+                    check(isExpectedScreenRequest(text)) { "CPU HAAS did not preserve the known Japanese request" }
+                }
+            }
+        } finally { samples.fill(0); bytes.fill(0) }
+    }
+
     private class RecordedFixtureSource(private val context: Context, private val queue: Channel<ByteArray>) : ChatLivePcmSource {
         @Volatile private var ending = false
         override suspend fun stream(
@@ -758,7 +790,8 @@ class PhysicalRealtimeScreenConversationAudit {
             val bytes = ByteArray(640 * 10) + queue.receive()
             onStarted()
             feedback?.onEchoCancellationReady?.invoke(true)
-            val activity = ChatLiveSpeechActivityDetector(feedback?.speakerAudio, HaasLiveVad.open(context))
+            val activity = ChatLiveSpeechActivityDetector(feedback?.speakerAudio, HaasLiveVad.open(context,
+                phoneScreenCapture = feedback?.preferredCaptureDevice != null && feedback.requestEchoCancellation == false))
             try {
                 var offset = 0
                 var deadline = SystemClock.elapsedRealtimeNanos()
