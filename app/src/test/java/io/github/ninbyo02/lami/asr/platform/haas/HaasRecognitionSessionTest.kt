@@ -1,18 +1,17 @@
 package io.github.ninbyo02.lami.asr.platform.haas
 
-import android.app.Application
 import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.DeadObjectException
-import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -55,7 +54,7 @@ class HaasRecognitionSessionTest {
 
     private class TestBindingContext(
         private val serviceForBinding: (Int) -> IHaasRecognitionService.Stub,
-    ) : ContextWrapper(ApplicationProvider.getApplicationContext<Application>()) {
+    ) : ContextWrapper(RuntimeEnvironment.getApplication()) {
         var bindings = 0
             private set
         var unbindings = 0
