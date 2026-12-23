@@ -21,8 +21,8 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 plugins {
-    id("com.google.devtools.ksp")
-    id("androidx.room")
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
@@ -152,8 +152,8 @@ val liteRtLmAndroidStandardGpuNoConstraintProviderDebugVersion = "0.11.0"
 val liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion = "0.11.0"
 val liteRtLmAndroidCustomBuildExperimentDebugVersion = "0.11.0"
 val liteRtLmAndroidTrueEngineNpuProbeDebugVersion = "0.11.0"
-val mediaPipeGenAiVersion = "0.10.33"
-val legacyQnnVersion = "2.34.0"
+val mediaPipeGenAiVersion = libs.versions.mediaPipeGenAi.get()
+val legacyQnnVersion = libs.versions.legacyQnn.get()
 // These experiments stage their own complete Qualcomm stack. Do not supplement
 // it with a different generation of the Maven QNN runtime.
 val stagedQnnRuntimeFlavors = setOf("customBuildExperiment", "trueEngineNpuProbe", "galleryStackExperiment",
@@ -572,6 +572,12 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric changes JVM-wide security providers. OkHttp caches
+            // the first TLS platform, so mixing Conscrypt on/off within a
+            // worker can give it a trust manager from the wrong provider.
+            it.systemProperty("robolectric.conscryptMode", "OFF")
+        }
     }
     sourceSets {
         maybeCreate("standardDebug")
@@ -2180,60 +2186,51 @@ tasks.matching { it.name.endsWith("DebugJniLibFolders") || it.name.endsWith("Deb
 }
 
 dependencies {
-    genieXAndroidAar("com.qualcomm.qti:geniex-android:0.10.0@aar")
+    genieXAndroidAar(variantOf(libs.geniex.android) { artifactType("aar") })
     implementation(files(packageGenieXAndroid.flatMap { it.archiveFile }).builtBy(packageGenieXAndroid))
     implementation(files(voiceAuditionSherpaAar).builtBy(prepareVoiceAuditionRuntime))
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     implementation(project(":geniex-bridge"))
-    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(project(":infrared"))
+
+    implementation(libs.shizuku.api)
+    // The app manifest references ShizukuProvider from this artifact.
+    implementation(libs.shizuku.provider)
+    implementation(libs.kuromoji)
+    implementation(libs.androidx.camera.core)
+    // CameraX loads this default camera backend through its manifest metadata.
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
-    implementation("com.google.zxing:core:3.5.4")
-    implementation("com.github.mwiede:jsch:2.28.9")
-    implementation("com.google.mlkit:face-detection:16.1.7")
-    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
-    implementation("com.google.mediapipe:tasks-vision:1.2.2")
-    //Variables
-    val navVersion = "2.8.6"
-    val roomVersion = "2.7.1"
-    val markdown = "0.5.6"
+    implementation(libs.zxing.core)
+    implementation(libs.jsch)
+    implementation(libs.mlkit.face.detection)
+    implementation(libs.mlkit.text.recognition.japanese)
+    implementation(libs.mediapipe.tasks.vision)
 
-    //Markdown
-    implementation("com.github.jeziellago:compose-markdown:$markdown")
-    val commonmarkVersion = "0.13.0"
-    implementation("com.atlassian.commonmark:commonmark:$commonmarkVersion")
-    implementation("com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
-    implementation("com.atlassian.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion")
+    implementation(libs.compose.markdown)
+    implementation(libs.commonmark.core)
+    implementation(libs.commonmark.strikethrough)
+    implementation(libs.commonmark.tables)
+    implementation(libs.androidx.navigation.compose)
+    // Room 2.7 incorporates the former room-ktx APIs in room-runtime.
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
 
-    //implemented
-    //noinspection UseTomlInstead
-    implementation("androidx.navigation:navigation-compose:$navVersion")
-    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation(libs.retrofit.core)
+    implementation(libs.retrofit.converter.gson)
+    implementation(libs.gson)
+    implementation(libs.okhttp)
+    implementation(libs.okio)
+    implementation(libs.google.play.services.auth)
+    implementation(libs.google.play.services.tasks)
+    implementation(libs.msal)
+    implementation(libs.jsoup)
+    implementation(libs.snakeyaml)
+    implementation(libs.androidx.datastore.preferences)
 
-    // See Add the KSP plugin to your project
-    ksp("androidx.room:room-compiler:$roomVersion")
-
-    // If this project only uses Java source, use the Java annotationProcessor
-    // No additional plugins are necessary
-//    annotationProcessor("androidx.room:room-compiler:$roomVersion")
-
-    // optional - Kotlin Extensions and Coroutines support for Room
-    implementation("androidx.room:room-ktx:$roomVersion")
-
-    // For APIs
-    implementation("com.squareup.retrofit2:retrofit:2.9.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.9.0")
-    implementation("com.squareup.okhttp3:okhttp:4.9.3")
-    implementation("com.google.android.gms:play-services-auth:22.0.0")
-    implementation("com.microsoft.identity.client:msal:8.7.0")
-    implementation("org.jsoup:jsoup:1.24.1")
-    implementation("org.yaml:snakeyaml:2.7")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-    add("standardImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidDebugVersion")
+    // Keep the explicit LiteRT-LM pins coupled to each variant's native ABI contract.
+    add("standardDebugImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidDebugVersion")
+    add("standardReleaseImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
     add("npuExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidNpuExperimentDebugVersion")
     add("galleryStackExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackExperimentDebugVersion")
     add("galleryStackGpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryStackGpuProbeDebugVersion")
@@ -2244,40 +2241,54 @@ dependencies {
     add("galleryAlignedNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidGalleryAlignedNpuProbeDebugVersion")
     add("customBuildExperimentImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidCustomBuildExperimentDebugVersion")
     add("trueEngineNpuProbeImplementation", "com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidTrueEngineNpuProbeDebugVersion")
-    releaseImplementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmAndroidReleaseVersion")
-    implementation("com.qualcomm.qti:qnn-runtime:$legacyQnnVersion")
+    // Only the experimental flavors use the Maven QNN delegate. The flavors
+    // that stage their own Qualcomm runtime use those libraries instead.
+    android.productFlavors.names.filter { it != "standard" }.forEach { flavor ->
+        add("${flavor}Implementation", libs.qnn.litert.delegate)
+        if (flavor !in stagedQnnRuntimeFlavors) {
+            add("${flavor}Implementation", libs.qnn.runtime)
+        }
+    }
     if (standardDebugQairtEnabled) {
         add("standardDebugImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
     }
     if (standardNpuRuntimeEnabled.get()) {
         add("standardReleaseImplementation", files(standardQairtSdk.map { it.resolve("lib/android/qtld-release.aar") }))
     }
-    implementation("com.qualcomm.qti:qnn-litert-delegate:$legacyQnnVersion")
-    implementation("com.google.mediapipe:tasks-genai:$mediaPipeGenAiVersion")
-    implementation("com.google.mediapipe:tasks-audio:1.2.2")
-    implementation("org.pytorch:executorch-android:1.4.0")
-    
+    implementation(libs.mediapipe.tasks.genai)
+    implementation(libs.mediapipe.tasks.audio)
+    implementation(libs.executorch)
 
-    //Generated
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.base)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.base)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.base)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.runtime)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
+
     testImplementation(libs.junit)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.monitor)
+    // The instrumentation APK resolves its own test runtime graph.
     androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    debugImplementation(libs.androidx.ui.test.manifest)
 }

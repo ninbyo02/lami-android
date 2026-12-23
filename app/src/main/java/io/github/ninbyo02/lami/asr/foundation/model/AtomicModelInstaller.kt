@@ -57,7 +57,53 @@ class AtomicModelInstaller(
     fun install(
         manifest: ModelArtifactManifest,
         cancellation: CopyCancellationCheck = CopyCancellationCheck.NONE,
-    ): VerifiedModel {
+    ): VerifiedModel = install(manifest, cancellation, afterInstall = {})
+
+    internal fun install(
+        manifest: ModelArtifactManifest,
+        cancellation: CopyCancellationCheck,
+        afterInstall: () -> Unit,
+    ): VerifiedModel = withModelLock(manifest, cancellation) { target ->
+        installLocked(manifest, target, cancellation).also { afterInstall() }
+    }
+
+    internal fun isInstalledAndVerified(
+        manifest: ModelArtifactManifest,
+        cancellation: CopyCancellationCheck,
+        afterVerification: () -> Unit = {},
+    ): Boolean = withModelLock(manifest, cancellation) { target ->
+        if (recoverVerifiedInstallation(manifest, target, cancellation) == null) {
+            false
+        } else {
+            afterVerification()
+            true
+        }
+    }
+
+    fun removeInstallation(manifest: ModelArtifactManifest, afterRemoval: () -> Unit = {}) {
+        withModelLock(manifest) { target ->
+            removeInstallationLocked(manifest, target)
+            afterRemoval()
+        }
+    }
+
+    fun removeCorruptInstallation(manifest: ModelArtifactManifest): Boolean =
+        withModelLock(manifest) { target ->
+            if (recoverVerifiedInstallation(manifest, target, CopyCancellationCheck.NONE) != null ||
+                !Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                false
+            } else {
+                removeInstallationLocked(manifest, target)
+                true
+            }
+        }
+
+    private fun <T> withModelLock(
+        manifest: ModelArtifactManifest,
+        cancellation: CopyCancellationCheck = CopyCancellationCheck.NONE,
+        block: (Path) -> T,
+    ): T {
         manifest.requireInstallable()
         check(approvalPolicy.isApproved(manifest)) { "model manifest is not allowlisted" }
         try {
@@ -65,7 +111,10 @@ class AtomicModelInstaller(
             return synchronized(rootMonitor) {
                 cancellation.check()
                 withFileSystemLock {
-                    installLocked(manifest, cancellation)
+                    cancellation.check()
+                    cleanStaleTemps()
+                    cancellation.check()
+                    block(targetFor(manifest))
                 }
             }
         } catch (_: CancellationException) {
@@ -73,44 +122,19 @@ class AtomicModelInstaller(
         }
     }
 
-    fun removeCorruptInstallation(manifest: ModelArtifactManifest): Boolean {
-        manifest.requireInstallable()
-        check(approvalPolicy.isApproved(manifest)) { "model manifest is not allowlisted" }
-        return synchronized(rootMonitor) {
-            withFileSystemLock {
-                val target = targetFor(manifest)
-                if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                    false
-                } else {
-                    try {
-                        VerifiedModel.fromVerifiedInstallation(manifest, target, verifier)
-                        false
-                    } catch (_: ModelInstallationException) {
-                        deleteTree(target)
-                        syncDirectory(target.parent)
-                        cleanEmptyParents(target.parent, manifest)
-                        true
-                    }
-                }
-            }
-        }
-    }
-
     private fun installLocked(
         manifest: ModelArtifactManifest,
+        target: Path,
         cancellation: CopyCancellationCheck,
     ): VerifiedModel {
-        cancellation.check()
-        cleanStaleTemps()
-        cancellation.check()
-        val target = targetFor(manifest)
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
-        }
-
+        recoverVerifiedInstallation(manifest, target, cancellation)?.let { return it }
+        val replacing = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+        val backup = repairBackupFor(target)
         createDirectoriesSafely(target.parent)
-        val temp = root.resolve(".tmp-${UUID.randomUUID()}")
-        var moved = false
+        val temp = root.resolve("$TEMP_PREFIX${UUID.randomUUID()}")
+        var backedUp = false
+        var published = false
+        var verified = false
         try {
             cancellation.check()
             Files.createDirectory(temp)
@@ -120,27 +144,21 @@ class AtomicModelInstaller(
             verifier.verifyInstallationTree(manifest, temp, cancellation)
             syncDirectory(temp)
             cancellation.check()
-            try {
-                atomicMove.move(temp, target)
-                moved = true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Error) {
-                if (failure.isFatalModelFailure()) throw failure
-                throw operationFailure("atomic-move", failure)
-            } catch (failure: Throwable) {
-                throw operationFailure("atomic-move", failure)
+            if (replacing) {
+                moveDirectory(target, backup)
+                backedUp = true
+                syncDirectory(target.parent)
+                cancellation.check()
             }
+            moveDirectory(temp, target)
+            published = true
             syncDirectory(target.parent)
             syncDirectory(root)
-            return VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
+            val model = VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
+            verified = true
+            if (backedUp) deleteTreeBestEffort(backup)
+            return model
         } catch (cancelled: CancellationException) {
-            if (moved) {
-                // A fresh installation has not completed verification yet. Roll back its own
-                // published directory while the installer still holds both locks.
-                deleteTreeBestEffort(target)
-                cleanEmptyParentsBestEffort(target.parent, manifest)
-            }
             throw cancelled
         } catch (failure: ModelInstallationException) {
             throw failure
@@ -152,10 +170,91 @@ class AtomicModelInstaller(
         } catch (failure: Throwable) {
             throw operationFailure("install", failure)
         } finally {
-            if (!moved) {
-                deleteTreeBestEffort(temp)
+            if (!verified) {
+                if (backedUp) {
+                    restoreBackupBestEffort(target, backup, published)
+                } else if (published) {
+                    deleteTreeBestEffort(target)
+                }
+            }
+            if (!published) deleteTreeBestEffort(temp)
+            if (!verified) {
                 cleanEmptyParentsBestEffort(target.parent, manifest)
             }
+        }
+    }
+
+    private fun recoverVerifiedInstallation(
+        manifest: ModelArtifactManifest,
+        target: Path,
+        cancellation: CopyCancellationCheck,
+    ): VerifiedModel? {
+        // A process can stop after either rename. Keep a verified published model,
+        // or restore the previous tree before retrying with a new source.
+        val backup = repairBackupFor(target)
+        val existing = verifyIfPresent(manifest, target, cancellation)
+        if (existing != null) {
+            if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) deleteTreeBestEffort(backup)
+            return existing
+        }
+        if (!Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) return null
+        cancellation.check()
+        ensureNoSymlinkComponents(backup)
+        deleteTree(target)
+        moveDirectory(backup, target)
+        syncDirectory(target.parent)
+        return verifyIfPresent(manifest, target, cancellation)
+    }
+
+    private fun verifyIfPresent(
+        manifest: ModelArtifactManifest,
+        target: Path,
+        cancellation: CopyCancellationCheck,
+    ): VerifiedModel? {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            VerifiedModel.fromVerifiedInstallation(manifest, target, verifier, cancellation)
+        } catch (_: ModelInstallationException) {
+            cancellation.check()
+            null
+        }
+    }
+
+    private fun repairBackupFor(target: Path): Path =
+        target.resolveSibling(".repair-backup-${target.fileName}")
+
+    private fun restoreBackupBestEffort(target: Path, backup: Path, published: Boolean) {
+        try {
+            if (published) deleteTree(target)
+            moveDirectory(backup, target)
+            syncDirectory(target.parent)
+        } catch (_: Throwable) {
+            // Keep the backup for recovery on the next locked operation.
+        }
+    }
+
+    private fun removeInstallationLocked(manifest: ModelArtifactManifest, target: Path) {
+        val backup = repairBackupFor(target)
+        // Remove an interrupted repair's backup first so it cannot resurrect the removed model.
+        if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) {
+            deleteTree(backup)
+            syncDirectory(target.parent)
+        }
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            deleteTree(target)
+            syncDirectory(target.parent)
+        }
+        cleanEmptyParents(target.parent, manifest)
+    }
+
+    private fun moveDirectory(source: Path, target: Path) {
+        try {
+            atomicMove.move(source, target)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (failure.isFatalModelFailure()) throw failure
+            throw operationFailure("atomic-move", failure)
         }
     }
 
