@@ -292,6 +292,20 @@ class Deployment:
             yield
 
     def save(self, state):
+        # The registry must survive deletion of a submitting work branch or
+        # worktree. Pin every recorded source before publishing its JSON.
+        sources = {state["head"], *state["queued"], *state["observations"].values()}
+        if state["installed"]:
+            sources.add(state["installed"]["commit"])
+        if state["pending"]:
+            sources.add(state["pending"]["receipt"]["commit"])
+        prefix = f"refs/lami-device/{self.device.identity}/{self.package}"
+        commands = []
+        for source in sorted(sources):
+            require(re.fullmatch(r"[0-9a-f]{40}", source), "Invalid recorded source commit.")
+            commands.append(f"update {prefix}/{source} {source}\n")
+        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.root,
+                       input="".join(commands), text=True, check=True)
         write_json(self.state_file, state)
 
     def load(self):
@@ -375,6 +389,20 @@ class Deployment:
                 path.unlink()
         print(f"Verified {self.package}: {receipt['commit']} {receipt['sha256']}", flush=True)
 
+    def record_drift(self, state, actual):
+        if actual == state["expected_sha256"]:
+            return
+        name = actual or "absent"
+        require(name == "absent" or SHA256.fullmatch(name), "Invalid observed SHA-256.")
+        path = self.directory / "drift" / (name + ".json")
+        previous = json.loads(path.read_text()) if path.exists() else {}
+        record = {**previous, "first_seen": previous.get("first_seen", timestamp()),
+                  "last_seen": timestamp(), "expected_sha256": state["expected_sha256"],
+                  "observed_sha256": actual, "managed_head": state["head"]}
+        write_json(path, record)
+        state["last_drift"] = record
+        self.save(state)
+
     def resolve_pending(self, state):
         actual = self.device.installed_sha(self.package)
         pending = state["pending"]
@@ -395,8 +423,10 @@ class Deployment:
                 state["pending"] = None
                 self.save(state)
             else:
+                self.record_drift(state, actual)
                 raise DeploymentError(f"Interrupted installation and unexpected APK: {actual}. "
                                       "Inspect/reconcile the currently installed APK.")
+        self.record_drift(state, actual)
         return actual
 
     def require_current(self, state):
@@ -664,7 +694,8 @@ class Deployment:
                           "expected_sha256": state["expected_sha256"], "installed_sha256": actual,
                           "matches": hash_matches, "source_matches_managed": source_matches,
                           "known_future_included": future_included,
-                          "queued": state["queued"], "registry": str(self.state_file)}, indent=2))
+                          "queued": state["queued"], "last_drift": state.get("last_drift"),
+                          "registry": str(self.state_file)}, indent=2))
         require(hash_matches, "Installed APK differs from the verified registry; reconcile first.")
         self.worktree(state)
         require(not state["queued"], "Requested source commits are still awaiting integration.")
