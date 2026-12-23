@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.assistant
 
+import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -16,12 +17,16 @@ object AssistantSystemSettings {
             ?.substringBefore('/') == context.packageName
     }.getOrDefault(false)
 
-    fun open(context: Context): Boolean {
+    // Standard Android requires the user to choose the assistant in system Settings.
+    fun openSettings(launch: (Intent) -> Unit): Boolean {
         for (action in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) {
-            if (runCatching {
-                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.isSuccess) return true
+            if (runCatching { launch(Intent(action)) }.isSuccess) return true
         }
         return false
+    }
+
+    fun open(context: Context): Boolean = openSettings { intent ->
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }

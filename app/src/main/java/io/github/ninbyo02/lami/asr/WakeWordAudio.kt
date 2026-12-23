@@ -371,7 +371,7 @@ internal suspend fun recognizeWakeCommand(
                         reply?.fill(0f)
                         return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
                     }
-                    playWakeAcknowledgement(context, headset, reply)
+                    playWakeAcknowledgement(context, headset, reply, expectedBluetoothInputType)
                     if (!canStartRecording()) return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
                     microphone.readUtterance(it, endpoint, onListening, onSpeechStart)
                 }
