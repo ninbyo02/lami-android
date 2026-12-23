@@ -664,45 +664,14 @@ run_install_future() {
 }
 
 run_install_dirty_current() {
-  local host="$1"
-  local port="$2"
-  local flavor="${3:-$DEFAULT_FLAVOR}"
-  validate_host "$host"
-  validate_port "$port"
-  flavor="$(validate_flavor "$flavor")"
-  mkdir -p "$LOG_DIR"
-  local timestamp log_file task apk app_id
-  timestamp="$(date +%Y%m%d-%H%M%S)"
-  log_file="$LOG_DIR/install-dirty-current-${timestamp}-${host}-${port}-${flavor}.log"
-  case "$flavor" in
-    standard) task=":app:assembleStandardDebug"; apk="app/build/outputs/apk/standard/debug/app-standard-debug.apk"; app_id="io.github.ninbyo02.lami" ;;
-    customBuildExperiment) task=":app:assembleCustomBuildExperimentDebug"; apk="app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk"; app_id="io.github.ninbyo02.lami.customnpu" ;;
-    *) fail ;;
-  esac
-  {
-    echo "== LAMI install dirty current =="
-    echo "time=$(date -Is)"
-    echo "host=$(hostname)"
-    echo "user=$(id -un)"
-    echo "adb_target=${host}:${port}"
-    echo "flavor=${flavor}"
-    echo "task=${task}"
-    echo "apk=${apk}"
-    cd "$REPO"
-    echo "== git status =="
-    git status --short --branch
-    echo "== build rerun tasks =="
-    ./gradlew --no-daemon "$task" --rerun-tasks
-    test -f "$apk"
-    echo "== apk built =="
-    ls -l "$apk"
-    adb devices -l || true
-    adb connect "${host}:${port}"
-    echo "== install apk =="
-    adb -s "${host}:${port}" install -r "$apk"
-    echo "== INSTALL DIRTY CURRENT OK =="
-  } 2>&1 | tee "$log_file"
-  ln -sfn "$log_file" "$LOG_DIR/latest.log"
+  # Keep the remote command name for existing clients, but require a committed
+  # candidate and use the same device registry as every normal deployment.
+  cd "$REPO"
+  if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Commit the intended changes on a local work branch before installing." >&2
+    return 1
+  fi
+  run_install_future "$@"
 }
 
 run_compile_dirty_standard() {
@@ -2685,7 +2654,7 @@ allowed commands:
   standard-npu-jni-symbol-check
   update-live-controller-from-repo
   install-future <10.5.5.3|192.168.52.52> <port> [standard|npuExperiment|galleryStackExperiment|galleryAlignedNpuProbe|customBuildExperiment|trueEngineNpuProbe|standardGpuMinimalRuntimeCandidate|standardGpuNoConstraintProvider|gpunoconstraint|no-constraint]
-  install-dirty-current <10.5.5.3|192.168.52.52> <port> [standard|customBuildExperiment]
+  install-dirty-current <10.5.5.3|192.168.52.52> <port> [standard|customBuildExperiment] (requires committed source)
   test-dirty-sprite-bitmap-ops # fixed SpriteBitmapOpsTest, preserves dirty worktree
   test-dirty-npu-only-model-selection # fixed LocalInferenceModelSlotTest, preserves dirty worktree
   test-dirty-runtime-gate-expectations # fixed two-class focused test, preserves dirty worktree

@@ -397,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qwen-model-dir", type=Path)
     parser.add_argument("--supertonic-model-dir", type=Path)
     parser.add_argument("--kokoro-model-dir", type=Path, help="Verified Kokoro scratch bundle directory")
-    parser.add_argument("--apk", type=Path, help="Optional debug APK to install with adb install -r")
+    parser.add_argument("--apk", type=Path, help="Optional debug APK for an isolated, unmanaged comparison package")
     parser.add_argument("--dry-run", action="store_true", help="Validate local files only; never invoke adb")
     args = parser.parse_args(argv)
     try:
@@ -424,7 +424,12 @@ def main(argv: list[str] | None = None) -> int:
         adb = Adb(args.serial, args.package)
         require(adb.run("get-state") == "device", "ADB target is not authorized/connected")
         if args.apk is not None:
-            adb.run("install", "-r", str(args.apk.resolve()))
+            subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("device_update.py")),
+                 "probe-install", "--serial", args.serial, "--package", args.package,
+                 "--apk", str(args.apk.resolve())],
+                cwd=Path(__file__).resolve().parent.parent, check=True,
+            )
         adb.app_run("pwd")  # Fail before upload if this is not an installed debuggable app.
         adb.run("shell", shlex.join(["am", "force-stop", args.package]))
         for bundle in bundles:

@@ -19,7 +19,10 @@ check_device="$(dirname -- "${BASH_SOURCE[0]}")/check_lami_test_device.sh"
 decoder_digest=$(sha256sum "$decoder" | cut -d ' ' -f 1)
 
 bash "$check_device" "${adb_command[@]}"
-"${adb_command[@]}" install -r "$app_apk"
+root_dir="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+app_apk="$(realpath "$app_apk")"
+(cd "$root_dir" && python3 scripts/device_update.py probe-install --serial "$serial" \
+    --package "$package" --apk "$app_apk")
 bash "$check_device" "${adb_command[@]}"
 "${adb_command[@]}" install -r -t "$test_apk"
 "${adb_command[@]}" shell -T run-as "$package" mkdir -p files/diagnostics/qwen-runtime
