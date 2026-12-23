@@ -157,7 +157,17 @@
     ":remo-test:releaseCompileClasspath",
     ":remo-test:releaseRuntimeClasspath",
     ":remo-test:releaseUnitTestCompileClasspath",
-    ":remo-test:releaseUnitTestRuntimeClasspath"
+    ":remo-test:releaseUnitTestRuntimeClasspath",
+    ":sva-adb:debugAndroidTestCompileClasspath",
+    ":sva-adb:debugAndroidTestRuntimeClasspath",
+    ":sva-adb:debugCompileClasspath",
+    ":sva-adb:debugRuntimeClasspath",
+    ":sva-adb:debugUnitTestCompileClasspath",
+    ":sva-adb:debugUnitTestRuntimeClasspath",
+    ":sva-adb:releaseCompileClasspath",
+    ":sva-adb:releaseRuntimeClasspath",
+    ":sva-adb:releaseUnitTestCompileClasspath",
+    ":sva-adb:releaseUnitTestRuntimeClasspath"
   ],
   "declarations": {
     ":app:androidTestImplementation": [
@@ -253,7 +263,8 @@
       "module org.pytorch:executorch-android:1.4.0",
       "module org.yaml:snakeyaml:2.7",
       "project :geniex-bridge",
-      "project :infrared"
+      "project :infrared",
+      "project :sva-adb"
     ],
     ":app:ksp": [
       "module androidx.room:room-compiler:2.7.1"
@@ -349,6 +360,15 @@
     ],
     ":remo-test:implementation": [
       "project :infrared"
+    ],
+    ":sva-adb:api": [
+      "module org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
+    ],
+    ":sva-adb:implementation": [
+      "module io.github.vvb2060.ndk:boringssl:20250114",
+      "module org.bouncycastle:bcpkix-jdk18on:1.83",
+      "module org.conscrypt:conscrypt-android:2.5.3",
+      "module org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
     ]
   },
   "resolved": [
@@ -817,7 +837,17 @@
         ":remo-test:releaseCompileClasspath",
         ":remo-test:releaseRuntimeClasspath",
         ":remo-test:releaseUnitTestCompileClasspath",
-        ":remo-test:releaseUnitTestRuntimeClasspath"
+        ":remo-test:releaseUnitTestRuntimeClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
         "org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
@@ -913,11 +943,24 @@
         ":geniex-engine:releaseCompileClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
         ":geniex-engine:releaseUnitTestCompileClasspath",
-        ":geniex-engine:releaseUnitTestRuntimeClasspath"
+        ":geniex-engine:releaseUnitTestRuntimeClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
-        "org.jetbrains:annotations:23.0.0"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
       ]
     },
     {
@@ -1011,13 +1054,20 @@
         ":geniex-engine:releaseRuntimeClasspath",
         ":geniex-engine:releaseUnitTestCompileClasspath",
         ":geniex-engine:releaseUnitTestRuntimeClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath",
-        ":remo-test:debugAndroidTestRuntimeClasspath"
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
+        "org.jetbrains:annotations:23.0.0"
       ]
     },
     {
@@ -1939,7 +1989,8 @@
         "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2",
         "org.jsoup:jsoup:1.24.1",
         "org.pytorch:executorch-android:1.4.0",
-        "org.yaml:snakeyaml:2.7"
+        "org.yaml:snakeyaml:2.7",
+        "project :sva-adb"
       ]
     },
     {
@@ -2654,6 +2705,59 @@
     {
       "classpaths": [
         ":app:customBuildExperimentDebugRuntimeClasspath",
+        ":app:customBuildExperimentDebugUnitTestCompileClasspath",
+        ":app:customBuildExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestCompileClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackExperimentDebugRuntimeClasspath",
+        ":app:galleryStackExperimentDebugUnitTestCompileClasspath",
+        ":app:galleryStackExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestCompileClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestCompileClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestRuntimeClasspath",
+        ":app:npuExperimentDebugRuntimeClasspath",
+        ":app:npuExperimentDebugUnitTestCompileClasspath",
+        ":app:npuExperimentDebugUnitTestRuntimeClasspath",
+        ":app:standardDebugRuntimeClasspath",
+        ":app:standardDebugUnitTestCompileClasspath",
+        ":app:standardDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestCompileClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestCompileClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestCompileClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestRuntimeClasspath",
+        ":app:standardReleaseRuntimeClasspath",
+        ":app:standardReleaseUnitTestCompileClasspath",
+        ":app:standardReleaseUnitTestRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
+      ],
+      "entries": [
+        "org.bouncycastle:bcprov-jdk18on:1.83"
+      ]
+    },
+    {
+      "classpaths": [
+        ":app:customBuildExperimentDebugRuntimeClasspath",
         ":app:customBuildExperimentDebugUnitTestRuntimeClasspath",
         ":app:galleryAlignedNpuProbeDebugRuntimeClasspath",
         ":app:galleryAlignedNpuProbeDebugUnitTestRuntimeClasspath",
@@ -2818,6 +2922,50 @@
         ":app:standardGpuNoConstraintProviderDebugUnitTestRuntimeClasspath",
         ":app:standardGpuRuntimeMinimalProbeDebugRuntimeClasspath",
         ":app:standardGpuRuntimeMinimalProbeDebugUnitTestRuntimeClasspath",
+        ":app:standardReleaseRuntimeClasspath",
+        ":app:standardReleaseUnitTestRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
+      ],
+      "entries": [
+        "io.github.vvb2060.ndk:boringssl:20250114",
+        "org.bouncycastle:bcpkix-jdk18on:1.83",
+        "org.bouncycastle:bcutil-jdk18on:1.83",
+        "org.conscrypt:conscrypt-android:2.5.3"
+      ]
+    },
+    {
+      "classpaths": [
+        ":app:customBuildExperimentDebugRuntimeClasspath",
+        ":app:customBuildExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackExperimentDebugRuntimeClasspath",
+        ":app:galleryStackExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestRuntimeClasspath",
+        ":app:npuExperimentDebugRuntimeClasspath",
+        ":app:npuExperimentDebugUnitTestRuntimeClasspath",
+        ":app:standardDebugRuntimeClasspath",
+        ":app:standardDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestRuntimeClasspath",
         ":app:trueEngineNpuProbeDebugRuntimeClasspath",
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath"
       ],
@@ -2917,7 +3065,6 @@
         "com.google.auto.value:auto-value-annotations:1.10.4",
         "com.ibm.icu:icu4j:74.2",
         "javax.annotation:javax.annotation-api:1.3.2",
-        "org.bouncycastle:bcprov-jdk18on:1.77",
         "org.ow2.asm:asm-analysis:9.7",
         "org.ow2.asm:asm-commons:9.7",
         "org.ow2.asm:asm-tree:9.7",
@@ -3224,6 +3371,7 @@
         "com.google.errorprone:error_prone_annotations:2.11.0",
         "com.google.guava:guava:31.1-jre",
         "com.google.j2objc:j2objc-annotations:1.3",
+        "org.bouncycastle:bcprov-jdk18on:1.77",
         "org.checkerframework:checker-qual:3.12.0"
       ]
     },
@@ -3698,10 +3846,22 @@
         ":geniex-engine:releaseCompileClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
         ":geniex-engine:releaseUnitTestCompileClasspath",
-        ":geniex-engine:releaseUnitTestRuntimeClasspath"
+        ":geniex-engine:releaseUnitTestRuntimeClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "org.jetbrains:annotations:13.0 -> org.jetbrains:annotations:23.0.0"
+        "org.jetbrains.kotlin:kotlin-stdlib:2.1.0 -> org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
       ]
     },
     {
@@ -3795,11 +3955,19 @@
         ":geniex-engine:releaseRuntimeClasspath",
         ":geniex-engine:releaseUnitTestCompileClasspath",
         ":geniex-engine:releaseUnitTestRuntimeClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath",
-        ":remo-test:debugAndroidTestRuntimeClasspath"
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestRuntimeClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugRuntimeClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:debugUnitTestRuntimeClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseRuntimeClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath",
+        ":sva-adb:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlin:kotlin-stdlib:2.1.0 -> org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
+        "org.jetbrains:annotations:13.0 -> org.jetbrains:annotations:23.0.0"
       ]
     },
     {
@@ -4295,7 +4463,12 @@
         ":remo-test:debugCompileClasspath",
         ":remo-test:debugUnitTestCompileClasspath",
         ":remo-test:releaseCompileClasspath",
-        ":remo-test:releaseUnitTestCompileClasspath"
+        ":remo-test:releaseUnitTestCompileClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath"
       ],
       "entries": [
         "org.jetbrains.kotlin:kotlin-stdlib:{strictly 2.3.20} -> org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
@@ -4357,11 +4530,18 @@
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
-        ":geniex-engine:releaseUnitTestCompileClasspath"
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
-        "org.jetbrains:annotations:{strictly 23.0.0} -> org.jetbrains:annotations:23.0.0"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-bom:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
       ]
     },
     {
@@ -4421,12 +4601,15 @@
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
         ":geniex-engine:releaseUnitTestCompileClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath"
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-bom:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
+        "org.jetbrains:annotations:{strictly 23.0.0} -> org.jetbrains:annotations:23.0.0"
       ]
     },
     {
@@ -5833,7 +6016,8 @@
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "com.google.guava:guava:31.1-jre -> com.google.guava:guava:33.3.1-android"
+        "com.google.guava:guava:31.1-jre -> com.google.guava:guava:33.3.1-android",
+        "org.bouncycastle:bcprov-jdk18on:1.77 -> org.bouncycastle:bcprov-jdk18on:1.83"
       ]
     },
     {
@@ -5859,7 +6043,6 @@
         "com.google.auto.value:auto-value-annotations:{strictly 1.10.4} -> com.google.auto.value:auto-value-annotations:1.10.4",
         "com.ibm.icu:icu4j:{strictly 74.2} -> com.ibm.icu:icu4j:74.2",
         "javax.annotation:javax.annotation-api:{strictly 1.3.2} -> javax.annotation:javax.annotation-api:1.3.2",
-        "org.bouncycastle:bcprov-jdk18on:{strictly 1.77} -> org.bouncycastle:bcprov-jdk18on:1.77",
         "org.ow2.asm:asm-analysis:{strictly 9.7} -> org.ow2.asm:asm-analysis:9.7",
         "org.ow2.asm:asm-commons:{strictly 9.7} -> org.ow2.asm:asm-commons:9.7",
         "org.ow2.asm:asm-tree:{strictly 9.7} -> org.ow2.asm:asm-tree:9.7",
@@ -5878,6 +6061,30 @@
         "org.robolectric:shadows-versioning:{strictly 4.12.2} -> org.robolectric:shadows-versioning:4.12.2",
         "org.robolectric:utils-reflector:{strictly 4.12.2} -> org.robolectric:utils-reflector:4.12.2",
         "org.robolectric:utils:{strictly 4.12.2} -> org.robolectric:utils:4.12.2"
+      ]
+    },
+    {
+      "classpaths": [
+        ":app:customBuildExperimentDebugUnitTestCompileClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestCompileClasspath",
+        ":app:galleryStackExperimentDebugUnitTestCompileClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestCompileClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestCompileClasspath",
+        ":app:npuExperimentDebugUnitTestCompileClasspath",
+        ":app:standardDebugUnitTestCompileClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestCompileClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestCompileClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestCompileClasspath",
+        ":app:standardReleaseUnitTestCompileClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath"
+      ],
+      "entries": [
+        "org.bouncycastle:bcprov-jdk18on:{strictly 1.83} -> org.bouncycastle:bcprov-jdk18on:1.83"
       ]
     },
     {
@@ -6079,6 +6286,7 @@
         "com.google.guava:failureaccess:{strictly 1.0.1} -> com.google.guava:failureaccess:1.0.1",
         "com.google.guava:guava:{strictly 31.1-jre} -> com.google.guava:guava:31.1-jre",
         "com.google.j2objc:j2objc-annotations:{strictly 1.3} -> com.google.j2objc:j2objc-annotations:1.3",
+        "org.bouncycastle:bcprov-jdk18on:{strictly 1.77} -> org.bouncycastle:bcprov-jdk18on:1.77",
         "org.checkerframework:checker-qual:{strictly 3.12.0} -> org.checkerframework:checker-qual:3.12.0"
       ]
     },
@@ -6193,6 +6401,21 @@
       ],
       "entries": [
         "androidx.annotation:annotation:1.2.0 -> androidx.annotation:annotation:1.8.1"
+      ]
+    },
+    {
+      "classpaths": [
+        ":sva-adb:debugAndroidTestCompileClasspath",
+        ":sva-adb:debugCompileClasspath",
+        ":sva-adb:debugUnitTestCompileClasspath",
+        ":sva-adb:releaseCompileClasspath",
+        ":sva-adb:releaseUnitTestCompileClasspath"
+      ],
+      "entries": [
+        "io.github.vvb2060.ndk:boringssl:{strictly 20250114} -> io.github.vvb2060.ndk:boringssl:20250114",
+        "org.bouncycastle:bcpkix-jdk18on:{strictly 1.83} -> org.bouncycastle:bcpkix-jdk18on:1.83",
+        "org.bouncycastle:bcutil-jdk18on:{strictly 1.83} -> org.bouncycastle:bcutil-jdk18on:1.83",
+        "org.conscrypt:conscrypt-android:{strictly 2.5.3} -> org.conscrypt:conscrypt-android:2.5.3"
       ]
     }
   ]

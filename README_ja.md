@@ -70,6 +70,7 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
 - Qualcomm NPU推論。条件付きのConversation API経路と非同期の部分応答を実装。Automaticの選択候補にも適格な設定済みNPUモデルを含みますが、対応ビルド・native runtime・モデル・端末が必要です。
 - GenieXによるGGUF推論とストリーミング。バックエンド・モデル・端末ごとに利用条件があります。
 - Qwen・Supertonicなどのニューラル音声、ストリーミング発話、読み・韻律調整、アクセラレーター別の音声ランタイム。対応するモデル資産とランタイムが必要です。
+- 対応するQualcomm Voice Activation端末での省電力DSP待機。設定の「LAMIのADBペア設定」からワイヤレスデバッグの6桁コードを通知へ入力して初回の接続を許可できます。端末再起動後はワイヤレスデバッグが有効な場合に接続を再試行します。従来のShizuku接続はLAMIのペア設定まで利用できます。
 - 独立したReazonSpeech／Sherpa ASRの基盤。現在のチャットのマイク導線はAndroidの端末内認識を使い、この基盤を標準の認識器とはしていません。
 - モデルとツールの互換性、対応端末の拡大。機能確認の成功は、その確認時の構成に対する証拠です。
 

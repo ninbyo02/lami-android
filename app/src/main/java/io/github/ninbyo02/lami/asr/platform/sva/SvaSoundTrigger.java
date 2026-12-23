@@ -29,7 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Owns one Qualcomm Sound Trigger session, running in the authorized Shizuku shell process.
+ * Owns one Qualcomm Sound Trigger session, running in the authorized ADB shell process.
  * The AOSP middleware references are resolved there because they are not public Android SDK APIs.
  */
 final class SvaSoundTrigger implements AutoCloseable {

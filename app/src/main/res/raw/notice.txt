@@ -7,6 +7,12 @@ Source: https://bitbucket.org/snakeyaml/snakeyaml
 Copyright SnakeYAML developers. Licensed under the Apache License, Version 2.0.
 Copyright (c) 2026 ninbyo02
 
+The built-in LAMI DSP ADB pairing and transport are adapted from Shizuku v13.6.0
+(Apache-2.0), Copyright RikkaApps and contributors.
+https://github.com/RikkaApps/Shizuku/tree/v13.6.0
+They use BoringSSL (Android prefab 20250114), Conscrypt 2.5.3, and Bouncy Castle
+1.83. License and notice texts are included in assets/licenses/sva-adb-crypto-NOTICES.txt.
+
 This project includes software distributed under the MIT License:
 
 - Upstream project: Ollama
