@@ -130,7 +130,9 @@ git lami-device install-apk --serial HOST:PORT \
 
 ### APKが入れ替わった場合と中断時の復旧
 
-管理外の操作でAPKが入れ替わると、`status` と次のdeployで不一致が検出される。
+`status` は端末APKの照合結果に加えて、管理ブランチのソースツリーと既知のfuture、
+待機中のコミットの状態を表示する。管理外の操作でAPKが入れ替わると、
+`status` と次のdeployで不一致が検出される。
 端末に実際に入っているAPKのビルド記録・ソースコミットを突き止め、両方の履歴を
 保持してから更新する。
 
@@ -156,7 +158,8 @@ git lami-device deploy --serial HOST:PORT
 
 別アプリIDの診断用APKも `device_update.py probe-install --serial HOST:PORT
 --package DIAGNOSTIC_APPLICATION_ID --apk PATH` で端末ロックとSHA-256照合を使う。
-管理対象のAPKを指定すると同じ管理条件が適用される。インストルメンテーション
+管理対象のAPKを指定すると既に検証済みの端末APKとの一致を確認する。別のAPKを使う
+診断では、先にdeployまたはinstall-apkで管理対象を更新する。インストルメンテーション
 用のtest APKや、専用エミュレータの独立テストは対応する検証手順を使用する。
 
 ## futureを起点とする開発と昇格

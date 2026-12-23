@@ -337,6 +337,11 @@ class Deployment:
                 with temporary.open("rb") as stream:
                     os.fsync(stream.fileno())
                 os.replace(temporary, destination)
+                directory = os.open(destination.parent, os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             finally:
                 temporary.unlink(missing_ok=True)
         require(sha256_file(destination) == receipt["sha256"], "Retained APK is corrupted.")
@@ -463,7 +468,8 @@ class Deployment:
         # Keep requested commits even when a merge conflicts or an APK drifts.
         # A later deployment must integrate them before it can replace the app.
         sources = [commit(self.root, ref) for ref in includes]
-        state["queued"] = list(dict.fromkeys([*state["queued"], *sources]))
+        state["queued"] = [target for target in dict.fromkeys([*state["queued"], *sources])
+                           if not ancestor(self.root, target, state["head"])]
         self.save(state)
 
     def prepare(self, state, includes):
@@ -624,15 +630,11 @@ class Deployment:
         if self.state_file.exists() or self.owner_file.exists() or (self.package == PACKAGE and not emulator):
             state = self.load()
             self.require_current(state)
-            if digest != actual:
-                # Benchmarks using the regular app must follow the same ancestry
-                # and source/APK checks as every other managed installation.
-                self.install_apk(state, argparse.Namespace(
-                    apk=apk, source=commit(self.root, "HEAD"), sha256=digest,
-                    clean_install=False, allow_removed=[], removal_reason=None))
-            else:
-                require(sha256_file(apk) == digest, "Probe APK changed during verification.")
-                print(f"Verified managed {self.package}: {digest}", flush=True)
+            require(digest == actual,
+                    "Diagnostic APK differs from the managed installation. "
+                    "Deploy the committed source or use install-apk with its recorded build SHA-256 first.")
+            require(sha256_file(apk) == digest, "Probe APK changed during verification.")
+            print(f"Verified managed {self.package}: {digest}", flush=True)
             return
         # Separate diagnostic packages and dedicated emulators can run exact
         # historical APKs without changing any managed branch on the phone.
@@ -649,17 +651,25 @@ class Deployment:
     def status(self, state):
         actual = self.resolve_pending(state)
         root = Path(state["worktree"])
+        head = commit(root, "HEAD")
+        known_future = commit(self.root, "origin/future")
+        installed = state["installed"]
+        hash_matches = actual == state["expected_sha256"]
+        source_matches = (installed is not None and actual is not None and
+                          installed["tree"] == git(root, "rev-parse", f"{head}^{{tree}}"))
+        future_included = ancestor(root, known_future, head)
         print(json.dumps({"branch": self.branch, "worktree": str(root),
-                          "managed_head": commit(root, "HEAD"),
-                          "last_verified": state["installed"]["commit"] if state["installed"] else None,
+                          "managed_head": head, "known_future": known_future,
+                          "last_verified": installed["commit"] if installed else None,
                           "expected_sha256": state["expected_sha256"], "installed_sha256": actual,
-                          "matches": actual == state["expected_sha256"],
-                          "queued": state["queued"],
-                          "registry": str(self.state_file)}, indent=2))
-        require(actual == state["expected_sha256"],
-                "Installed APK differs from the verified registry; reconcile first.")
+                          "matches": hash_matches, "source_matches_managed": source_matches,
+                          "known_future_included": future_included,
+                          "queued": state["queued"], "registry": str(self.state_file)}, indent=2))
+        require(hash_matches, "Installed APK differs from the verified registry; reconcile first.")
         self.worktree(state)
         require(not state["queued"], "Requested source commits are still awaiting integration.")
+        require(source_matches and future_included,
+                "Managed source or known future is ahead of the installed APK. Deploy the latest source.")
 
 
 def add_target(parser):

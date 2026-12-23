@@ -46,6 +46,9 @@ class FakeDevice:
     def installed_sha(self, package):
         return self.current
 
+    def shell(self, *args):
+        return "0"
+
     def install(self, apk, package, clean, opts, previous_sha):
         assert self.current == previous_sha
         digest = deploy.sha256_file(apk)
@@ -413,12 +416,40 @@ if ':app:assembleStandardDebug' in sys.argv:
             with other.locked():
                 self.fail("Another repository acquired the managed device")
 
+    def test_matching_hash_with_newer_managed_source_is_not_up_to_date(self):
+        _, source = self.work("not-deployed-yet", "new.txt")
+        with self.manager.locked():
+            state = self.manager.load()
+            self.manager.prepare(state, [source])
+            with self.assertRaisesRegex(deploy.DeploymentError, "ahead of the installed APK"):
+                self.manager.status(state)
+
     def test_managed_checkout_rewind_is_rejected(self):
         with self.manager.locked():
             state = self.manager.load()
             self.command(self.device_root, "reset", "--hard", self.base)
             with self.assertRaisesRegex(deploy.DeploymentError, "rewound"):
                 self.manager.prepare(state, [])
+
+    def test_empty_package_creates_one_dedicated_worktree(self):
+        self.device.current = None
+        other = deploy.Deployment(self.root, self.device, PACKAGE + ".fresh")
+        with other.locked():
+            other.register(argparse.Namespace(worktree=None, source=None, apk=None,
+                                              gradle_arg=[], verified_sha256=None))
+            state = other.load()
+            self.assertTrue(Path(state["worktree"]).is_dir())
+            self.assertEqual(deploy.commit(Path(state["worktree"]), "HEAD"), self.base)
+            self.assertIsNone(state["expected_sha256"])
+            self.assertEqual(deploy.git(Path(state["worktree"]), "branch", "--show-current"),
+                             other.branch)
+
+    def test_diagnostic_cannot_replace_a_managed_package(self):
+        apk = self.apk("unmanaged-diagnostic")
+        with self.manager.locked(), patch.object(deploy, "apk_package", return_value=PACKAGE):
+            with self.assertRaisesRegex(deploy.DeploymentError, "differs from the managed"):
+                self.manager.probe_install(apk)
+            self.assertEqual(self.device.installs, [])
 
     def test_register_previous_verified_even_if_current_apk_is_unknown(self):
         # A different package can be initialized independently without trusting
