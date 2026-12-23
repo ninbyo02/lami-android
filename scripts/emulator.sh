@@ -420,6 +420,13 @@ stop_emulator() {
   done
 }
 
+require_emulator_target() {
+  local serial="$1"
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]] || die "Use the device manager for a physical device."
+  [[ "$("$ADB_BIN" -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] ||
+    die "Historical APKs and connected tests require an Android emulator."
+}
+
 install_apk() {
   local serial="${1:-$EMU_SERIAL_DEFAULT}"
   local apk="${2:-}"
@@ -431,6 +438,7 @@ install_apk() {
   [[ -f "$apk" ]] || die "APK not found: $apk"
   need "$ADB_BIN"
 
+  require_emulator_target "$serial"
   wait_boot "$serial"
   log "Installing APK: ${apk} -> ${serial}"
   "$ADB_BIN" -s "$serial" install "${options[@]}" "$apk"
@@ -447,6 +455,7 @@ run_test() {
     extra=("$@")
   fi
 
+  require_emulator_target "$serial"
   wait_boot "$serial"
 
   # scripts/ から叩かれても repo root の gradlew を使う

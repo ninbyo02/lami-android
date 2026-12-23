@@ -31,8 +31,8 @@ fi
 
 grep -q 'adb connect "$ENDPOINT"' "$RUNNER" ||
   fail "runner must connect only to explicit endpoint"
-grep -q 'install -r "$APK"' "$RUNNER" ||
-  fail "runner must replace-install the selected APK"
+grep -q 'device_update.py probe-install --serial "$ENDPOINT"' "$RUNNER" ||
+  fail "runner must use the verified device installation path"
 grep -q 'shell monkey -p "$APP_ID"' "$RUNNER" ||
   fail "runner must cold-start the installed app before receiver validation"
 grep -q 'shell pidof "$APP_ID"' "$RUNNER" ||

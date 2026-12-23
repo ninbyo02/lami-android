@@ -320,7 +320,8 @@ main() {
   [[ -f "$APK" ]] || fail "APK not found: $APK"
   sha256sum "$APK" >"$OUT_DIR/apk_sha256.txt"
   if [[ "$INSTALL" == true ]]; then
-    adb -s "$ENDPOINT" install -r "$APK" >"$OUT_DIR/install.txt" 2>&1
+    python3 scripts/device_update.py probe-install --serial "$ENDPOINT" \
+      --package "$APP_ID" --apk "$APK" >"$OUT_DIR/install.txt" 2>&1
   fi
 
   adb -s "$ENDPOINT" shell dumpsys package "$APP_ID" \

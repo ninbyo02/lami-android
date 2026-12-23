@@ -26,7 +26,9 @@ mkdir -p "$out_dir"
 adb() { command adb -s "$endpoint" "$@"; }
 adb connect "$endpoint" >"$out_dir/adb_connect.txt"
 adb get-state | grep -Fxq device
-adb install -r "$apk" >"$out_dir/adb_install.txt"
+apk="$(realpath "$apk")"
+(cd "$root_dir" && python3 scripts/device_update.py probe-install \
+  --serial "$endpoint" --package "$app_id" --apk "$apk") >"$out_dir/adb_install.txt"
 # Clear Android's post-install stopped state, then leave the base process dead;
 # each turn is delivered to the isolated validation process.
 adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 \

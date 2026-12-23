@@ -318,7 +318,8 @@ execute_once() {
   fi
   printf 'artifact_integrity=pass\n' >"$OUT_DIR/run/artifact_integrity_check.txt"
   ./gradlew :app:assembleCustomBuildExperimentDebug >"$OUT_DIR/run/assemble.log" 2>&1
-  adb install -r app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/run/install.log" 2>&1
+  python3 scripts/device_update.py probe-install --package "$APP_ID" \
+    --apk app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/run/install.log" 2>&1
   adb logcat -c >/dev/null 2>&1 || true
   adb shell run-as "$APP_ID" rm -f \
     "files/qairt244_short_multitoken_smoke_result.txt" \

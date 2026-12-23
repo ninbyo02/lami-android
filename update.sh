@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# update.sh (single-dev safe mode)
+# update.sh (managed device mode)
 #
 # Design philosophy:
 #   - Safe by default: dirty worktree では commit / stash / reset せずに止まる
@@ -23,7 +23,7 @@ DEFAULT_PORT="40215"
 DEFAULT_ANDROID_FLAVOR="standard"
 VERBOSE=0
 CODEX_GUIDE_LINE="────────────────────────"
-CODEX_RECOMMENDED_BRANCH="work/oldest-buildable-good"
+CODEX_RECOMMENDED_BRANCH="future"
 
 # ===== Logging =====
 info() { echo "$*"; }
@@ -33,7 +33,7 @@ die()  { echo "❌ $*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-update.sh (single-dev safe mode)
+update.sh (managed device mode)
 
 Design philosophy:
   - Safe by default: dirty worktree では commit / stash / reset せずに止まる
@@ -49,20 +49,21 @@ Usage:
   ./update.sh                      # show help
 
 Subcommands:
-  ./update.sh update [options]      # fetch/pull WORK_BRANCH, then build+install
+  ./update.sh update [options]      # fast-forward WORK_BRANCH, then deploy through the managed device branch
   ./update.sh wip                   # explicitly create local WIP commit if dirty
   ./update.sh stash                 # explicitly stash current changes if dirty
   ./update.sh publish [options]     # commit current changes, then push current branch
   ./update.sh switch [options]      # create/switch branch from PR or commit (optionally push & update WORK_BRANCH)
-  ./update.sh test   [options]      # build/install test on temp branch (no detached), then return & cleanup
-  ./update.sh here-install [options]# build+install current branch (no pull)
+  ./update.sh test   [options]      # build historical commit, or integrate it for a managed install
+  ./update.sh here-install [options]# merge current commit into the managed device branch, then install
+  ./update.sh device <command> ...   # enable / register / status / queue / prepare / deploy / install-apk / reconcile
   ./update.sh promote [options]     # verify and merge future -> main PR, then sync future
 
 update options:
   --host HOST          ADB connect host (allowed: 10.1.0.2, 10.5.5.3, 192.168.52.52; default: 10.5.5.3)
   --port|-p PORT        ADB connect port (default: 40215)
   --flavor NAME         Android flavor to install: standard, npuExperiment, galleryStackExperiment, galleryAlignedNpuProbe, or customBuildExperiment, standardGpuMinimalRuntimeCandidate, or standardGpuNoConstraintProvider (default: standard)
-  --clean-install|-c    uninstall selected flavor before its install task
+  --clean-install|-c    explicitly uninstall selected flavor after source/APK verification
   --stash               stash dirty worktree before update, then stash pop after update
   --wip                 legacy explicit mode: create local WIP commit before update
   --no-wip              compatibility alias for default safe behavior
@@ -85,9 +86,10 @@ publish options:
 test options:
   --pr N | --commit SHA
   --build               run selected flavor Kotlin compile task (default if neither --build nor --install)
-  --install             run selected flavor install task (device required)
+  --install             integrate selected commit and deploy the latest managed device branch
   --flavor NAME         Android flavor to install: standard, npuExperiment, galleryStackExperiment, galleryAlignedNpuProbe, or customBuildExperiment, standardGpuMinimalRuntimeCandidate, or standardGpuNoConstraintProvider (default: standard)
-  --clean-install|-c    uninstall selected flavor before install task (requires --install)
+  --clean-install|-c    explicitly uninstall selected flavor after verification (requires --install)
+  --host HOST           ADB connect host (same as update)
   --port|-p PORT        ADB connect port (default: 40215)
   --keep-temp           keep temp branch after test (default: delete)
   --verbose|-v          show verbose logs (adb devices -l, etc.)
@@ -110,10 +112,17 @@ Examples:
   ./update.sh stash
   ./update.sh publish -m "docs: update README"
   ./update.sh publish --dry-run
-  ./update.sh test --pr 398 --install -c -v
+  ./update.sh test --pr 398 --build
+  ./update.sh device enable
+  git lami-device status --serial HOST:PORT
   ./update.sh here-install -p 42951
   ./update.sh here-install --flavor npuExperiment -p 42951
   ./update.sh promote --install -p 42951
+  ./update.sh device --help
+
+Device installations are serialized per physical device, preserve the managed branch
+and latest origin/future, and verify the installed APK SHA-256. Register an existing
+installation with its verified APK/source before deploying. See docs/update_sh_local_workflow.md.
 
 EOF
   exit 0
@@ -132,27 +141,24 @@ ensure_git_repo() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "Not a git repository."
 }
 
-resolve_adb_install_options() {
-  local install_options=""
-  if [[ -z "${LAMI_ADB_INSTALL_OPTIONS+x}" ]]; then
-    install_options="--no-streaming"
+device_manager() {
+  require_cmd python3
+  if git config --local --get alias.lami-device >/dev/null; then
+    git lami-device "$@"
   else
-    install_options="${LAMI_ADB_INSTALL_OPTIONS}"
+    python3 "$(git rev-parse --show-toplevel)/scripts/device_update.py" "$@"
   fi
-  echo "$install_options"
 }
 
 run_install_debug() {
-  local flavor="${1:-$DEFAULT_ANDROID_FLAVOR}"
-  local install_options=""
-  local task
-  task="$(install_task_for_flavor "$flavor")"
-  install_options="$(resolve_adb_install_options)"
-  if [[ -n "$install_options" ]]; then
-    ./gradlew ":app:${task}" "-Pandroid.injected.adb.installOptions=${install_options}"
-  else
-    ./gradlew ":app:${task}"
+  local flavor="$1" phone_host="$2" port="$3" clean="$4" source="$5"
+  local args=(deploy --serial "${phone_host}:${port}"
+    --package "$(resolve_app_id_for_flavor "$flavor")"
+    --flavor "$flavor" --include "$source")
+  if [[ "$clean" -eq 1 ]]; then
+    args+=(--clean-install)
   fi
+  device_manager "${args[@]}"
 }
 
 # Standard device builds must exercise the same Room lifecycle that Home uses.
@@ -403,99 +409,14 @@ validate_adb_port() {
   echo "$port"
 }
 
-adb_connect_and_count() {
-  local phone_host
-  local port
-  if [[ $# -eq 1 ]]; then
-    phone_host="$DEFAULT_PHONE_HOST"
-    port="$1"
-  else
-    phone_host="$1"
-    port="$2"
-  fi
-  info "Checking connected devices..." >&2
+adb_target_connected() {
+  local phone_host="$1" port="$2"
+  info "Checking target ${phone_host}:${port}..." >&2
   adb connect "${phone_host}:${port}" >/dev/null 2>&1 || true
-
-  if [[ "${VERBOSE}" -eq 1 ]]; then
-    adb devices -l >&2 || adb devices >&2 || true
-  else
-    # device list suppressed (use --verbose to show)
-    :
+  if [[ "$VERBOSE" -eq 1 ]]; then
+    adb devices -l >&2
   fi
-
-  local cnt
-  cnt="$(adb devices | awk 'NR>1 && $2=="device"{c++} END{print c+0}')"
-  [[ "$cnt" =~ ^[0-9]+$ ]] || { echo "❌ Device count is not numeric: $cnt" >&2; return 1; }
-  echo "$cnt"
-}
-
-resolve_app_id() {
-  # 1) build.gradle(.kts)
-  if [[ -f app/build.gradle.kts ]]; then
-    local id
-    id=$(grep -E 'applicationId\s*=' -m1 app/build.gradle.kts | sed -E 's/.*applicationId\s*=\s*"([^"]+)".*/\1/' || true)
-    if [[ -n "${id:-}" && "$id" != *applicationId* ]]; then
-      echo "$id"; return 0
-    fi
-  fi
-  if [[ -f app/build.gradle ]]; then
-    local id
-    id=$(grep -E 'applicationId\s+"[^"]+"' -m1 app/build.gradle | sed -E 's/.*applicationId\s+"([^"]+)".*/\1/' || true)
-    if [[ -n "${id:-}" && "$id" != *applicationId* ]]; then
-      echo "$id"; return 0
-    fi
-  fi
-
-  # 2) merged manifest
-  ./gradlew :app:processDebugMainManifest >/dev/null 2>&1 || ./gradlew :app:processDebugManifest >/dev/null 2>&1 || true
-
-  local mf=""
-  for p in \
-    "app/build/intermediates/merged_manifest/debug/AndroidManifest.xml" \
-    "app/build/intermediates/merged_manifests/debug/AndroidManifest.xml"
-  do
-    [[ -f "$p" ]] && mf="$p" && break
-  done
-
-  if [[ -n "$mf" ]]; then
-    local id
-    id=$(grep -Eo 'package="[^"]+"' -m1 "$mf" | sed -E 's/package="([^"]+)"/\1/' || true)
-    if [[ -n "${id:-}" ]]; then
-      echo "$id"; return 0
-    fi
-  fi
-
-  # 3) apk (requires aapt)
-  ./gradlew :app:assembleDebug >/dev/null 2>&1 || true
-  local apk="app/build/outputs/apk/debug/app-debug.apk"
-  if [[ -f "$apk" ]] && command -v aapt >/dev/null 2>&1; then
-    local id
-    id=$(aapt dump badging "$apk" | sed -n "s/package: name='\([^']*\)'.*/\1/p" | head -n1 || true)
-    if [[ -n "${id:-}" ]]; then
-      echo "$id"; return 0
-    fi
-  fi
-  return 1
-}
-
-do_clean_uninstall_if_requested() {
-  local clean="$1"
-  local flavor="${2:-$DEFAULT_ANDROID_FLAVOR}"
-  if [[ "$clean" -ne 1 ]]; then return 0; fi
-
-  info "Resolving applicationId..."
-  local app_id=""
-  if app_id="$(resolve_app_id_for_flavor "$flavor")"; then
-    ok "applicationId: $app_id"
-    info "Uninstalling $app_id ..."
-    adb uninstall "$app_id" >/dev/null 2>&1 || true
-  elif app_id="$(resolve_app_id)"; then
-    ok "applicationId: $app_id"
-    info "Uninstalling $app_id ..."
-    adb uninstall "$app_id" >/dev/null 2>&1 || true
-  else
-    die "Could not resolve applicationId (clean install requested)."
-  fi
+  [[ "$(adb -s "${phone_host}:${port}" get-state 2>/dev/null || true)" == "device" ]]
 }
 
 print_dirty_summary() {
@@ -533,6 +454,7 @@ handle_dirty_wip_mode() {
   local command_name="$1"
   local dirty_mode="$2"
   local auto_wip_commit_var="$3" # name of variable to set (bash indirection)
+  local build_only="${4:-0}"
 
   printf -v "$auto_wip_commit_var" "0"
   if ! is_worktree_dirty; then
@@ -545,11 +467,11 @@ handle_dirty_wip_mode() {
     return 0
   fi
 
-  if [[ "$command_name" == "here-install" ]] &&
+  if [[ "$build_only" -eq 1 && "$command_name" == "here-install" ]] &&
     git diff --name-only -- . ':(exclude)local.properties' | grep -Ev '^(app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/AssistantTtsText\.kt|app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen\.kt|app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatSendAvailability\.kt|app/src/test/java/io/github/ninbyo02/lami/ui/screens/home/ChatSendAvailabilityTest\.kt|update\.sh)$' >/dev/null; then
     :
-  elif [[ "$command_name" == "here-install" ]]; then
-    warn "dirty WIP accepted for local chat UI verification install."
+  elif [[ "$build_only" -eq 1 && "$command_name" == "here-install" ]]; then
+    warn "dirty WIP accepted for local chat UI build-only verification."
     return 0
   fi
 
@@ -708,10 +630,10 @@ cmd_update() {
   ensure_git_repo
   guard_work_branch
 
-  echo "🔧 update.sh (single-dev safe mode)"
+  echo "🔧 update.sh (managed device mode)"
   echo "📡 Target: ${phone_host}:${port}"
-  echo "📦 Android flavor: ${flavor} ($(install_task_for_flavor "$flavor"))"
-  [[ "$clean" -eq 1 ]] && echo "🧼 Clean install: ON (uninstall -> $(install_task_for_flavor "$flavor"))"
+  echo "📦 Android flavor: ${flavor} (managed deployment)"
+  [[ "$clean" -eq 1 ]] && echo "🧼 Clean install: ON (verify -> uninstall -> verified install)"
   [[ "$dry_run" -eq 1 ]] && echo "Dry-run: ON (stop after fetch/pull)"
   case "$dirty_mode" in
     stop) echo "Dirty policy: stop (no automatic commit/stash/reset)" ;;
@@ -724,18 +646,9 @@ cmd_update() {
 
   local auto_wip_commit=0
   local auto_stash=0
-  local skip_update_fast_forward=0
   if is_worktree_dirty; then
     case "$dirty_mode" in
-      stop)
-        if [[ "$flavor" == "customBuildExperiment" ]] &&
-          git diff -- app/build.gradle.kts app/src/debug/java/io/github/ninbyo02/lami/ui/screens/home/Qairt244ShortMultitokenSmoke.kt | grep -q 'TRUE_ENGINE_NPU_PROBE_HELD_RUN_ONCE_ENABLED.*true'; then
-          warn "dirty WIP accepted for local customBuildExperiment held-engine probe install; skipping fetch/pull."
-          skip_update_fast_forward=1
-        else
-          abort_dirty_update
-        fi
-        ;;
+      stop) abort_dirty_update ;;
       stash) stash_current_changes_if_dirty auto_stash ;;
       wip)
         create_wip_commit_if_dirty
@@ -745,16 +658,11 @@ cmd_update() {
     esac
   fi
 
-  if [[ "$skip_update_fast_forward" -eq 1 ]]; then
-    warn "Skipping git fetch/merge because this is a dirty local probe install."
-  else
-    info "Pulling latest changes..."
-    if ! run_update_fast_forward; then
-      abort_update_failure_with_stash_hint "$auto_stash"
-    fi
-
-    pop_update_stash_if_needed "$auto_stash"
+  info "Pulling latest changes..."
+  if ! run_update_fast_forward; then
+    abort_update_failure_with_stash_hint "$auto_stash"
   fi
+  pop_update_stash_if_needed "$auto_stash"
 
   # ★追加: pull後のHEADも表示（追跡しやすい）
   print_head_commit
@@ -772,19 +680,19 @@ cmd_update() {
   require_cmd adb
   [[ -x ./gradlew ]] || die "gradlew not found or not executable. Run from repo root."
 
-  verify_chat_database_for_install "$flavor"
-  local device_count
-  device_count="$(adb_connect_and_count "$phone_host" "$port")"
-  if [[ "$device_count" -lt 1 ]]; then
-    warn "No device detected. Running assembleDebug only."
-    ./gradlew :app:assembleDebug
-    exit 0
+  if ! adb_target_connected "$phone_host" "$port"; then
+    warn "Selected device is offline. Building the selected flavor without installation."
+    verify_chat_database_for_install "$flavor"
+    local task
+    task="$(install_task_for_flavor "$flavor")"
+    ./gradlew ":app:assemble${task#install}"
+    return
   fi
 
-  do_clean_uninstall_if_requested "$clean" "$flavor"
-
-  info "Device detected ($device_count). Running $(install_task_for_flavor "$flavor")..."
-  run_install_debug "$flavor"
+  if is_worktree_dirty; then
+    die "Managed deployment requires a committed source. Stashed changes were restored; commit them or use --wip."
+  fi
+  run_install_debug "$flavor" "$phone_host" "$port" "$clean" "$(git rev-parse HEAD)"
   ok "update completed."
 
   if [[ "$auto_wip_commit" -eq 1 ]]; then
@@ -855,6 +763,9 @@ cmd_publish() {
   cur="$(current_branch_or_die)"
   if [[ -z "$branch" ]]; then
     branch="$cur"
+  fi
+  if [[ "$no_push" -eq 0 && ( "$cur" == local/device/* || "$branch" == local/device/* ) ]]; then
+    die "Managed device branches are local only. Publish the original work branch instead."
   fi
   if [[ "$remote" == "$REMOTE_NAME" && "$no_push" -eq 0 && "$dry_run" -eq 0 &&
         ( "$branch" == "main" || "$branch" == "future" ) ]]; then
@@ -992,6 +903,9 @@ cmd_switch() {
     info "Auto branch name: $branch"
   fi
 
+  if [[ "$(current_branch_or_die)" == local/device/* || "$branch" == local/device/* ]]; then
+    die "Managed device branches are updated through update.sh device."
+  fi
   if branch_exists_local "$branch"; then
     if [[ "$force" -eq 0 ]]; then
       die "Local branch already exists: $branch (use --force to reuse/reset)"
@@ -1057,7 +971,8 @@ cmd_test() {
     case "$1" in
       --pr) pr="${2:?Missing PR number}"; shift 2 ;;
       --commit) commit="${2:?Missing commit sha}"; shift 2 ;;
-      --port|-p) port="${2:?Missing port}"; shift 2 ;;
+      --host) phone_host="$(validate_phone_host "${2:?Missing host}")"; shift 2 ;;
+      --port|-p) port="$(validate_adb_port "${2:?Missing port}")"; shift 2 ;;
       --flavor) flavor="$(normalize_android_flavor "${2:?Missing flavor}")"; shift 2 ;;
       --clean-install|-c) clean=1; shift ;;
       --build) do_build=1; shift ;;
@@ -1097,11 +1012,22 @@ cmd_test() {
     die "test requires --pr N or --commit SHA"
   fi
 
+  if [[ "$do_install" -eq 1 ]]; then
+    require_cmd adb
+    adb_target_connected "$phone_host" "$port" || die "Selected device is offline."
+    info "Integrating the requested commit into the managed device branch."
+    run_install_debug "$flavor" "$phone_host" "$port" "$clean" "$(git rev-parse --verify "${target_commit}^{commit}")"
+    ok "Test deployment completed."
+    return
+  fi
+
   local shortsha
   shortsha="$(git rev-parse --short "$target_commit")"
 
   local orig_branch
   orig_branch="$(current_branch_or_die)"
+  [[ "$orig_branch" != local/device/* ]] ||
+    die "Use a separate worktree for historical builds; keep the managed device checkout on its branch."
 
   local tmp_branch
   if [[ -n "$pr" ]]; then
@@ -1128,17 +1054,6 @@ cmd_test() {
     ok "build ok"
   fi
 
-  if [[ "$do_install" -eq 1 ]]; then
-    require_cmd adb
-    local device_count
-    device_count="$(adb_connect_and_count "$phone_host" "$port")"
-    [[ "$device_count" -ge 1 ]] || die "No device detected for install test."
-    do_clean_uninstall_if_requested "$clean" "$flavor"
-    info "Running $(install_task_for_flavor "$flavor")..."
-    run_install_debug "$flavor"
-    ok "install ok"
-  fi
-
   info "Restoring original branch: $orig_branch"
   git switch -q "$orig_branch"
 
@@ -1155,7 +1070,7 @@ cmd_test() {
   ok "test completed."
 }
 
-# Install current branch "as-is" (no pull), for UI verification.
+# Integrate the current committed source into the managed device branch.
 cmd_here_install() {
   local phone_host="$DEFAULT_PHONE_HOST"
   local port="$DEFAULT_PORT"
@@ -1187,34 +1102,25 @@ cmd_here_install() {
   print_head_commit
 
   local auto_wip_commit=0
-  handle_dirty_wip_mode "here-install" "$dirty_mode" auto_wip_commit
+  handle_dirty_wip_mode "here-install" "$dirty_mode" auto_wip_commit "$build_only"
 
   local cur
   cur="$(current_branch_or_die)"
-  info "here-install on current branch: $cur (no pull)"
+  info "here-install source branch: $cur"
 
-  local compile_task
-  compile_task="$(compile_task_for_flavor "$flavor")"
-  info "Running ${compile_task}..."
-  ./gradlew ":app:${compile_task}"
-  ok "build ok"
-
-  verify_chat_database_for_install "$flavor"
   if [[ "$build_only" -eq 1 ]]; then
+    local compile_task
+    compile_task="$(compile_task_for_flavor "$flavor")"
+    info "Running ${compile_task}..."
+    ./gradlew ":app:${compile_task}"
+    verify_chat_database_for_install "$flavor"
     ok "here-install completed (build-only)."
-    [[ "$auto_wip_commit" -eq 1 ]] && warn "NOTE: local WIP commit created. Undo: git reset --soft HEAD~1"
     return 0
   fi
 
   require_cmd adb
-  local device_count
-  device_count="$(adb_connect_and_count "$phone_host" "$port")"
-  [[ "$device_count" -ge 1 ]] || die "No device detected for install."
-
-  do_clean_uninstall_if_requested "$clean" "$flavor"
-  info "Running $(install_task_for_flavor "$flavor")..."
-  run_install_debug "$flavor"
-  ok "install ok (current branch)"
+  adb_target_connected "$phone_host" "$port" || die "Selected device is offline."
+  run_install_debug "$flavor" "$phone_host" "$port" "$clean" "$(git rev-parse HEAD)"
 
   [[ "$auto_wip_commit" -eq 1 ]] && warn "NOTE: local WIP commit created. Undo: git reset --soft HEAD~1"
   ok "here-install completed."
@@ -1225,6 +1131,7 @@ cmd_promote() {
   local base="main"
   local no_push=0
   local do_install=0
+  local phone_host="$DEFAULT_PHONE_HOST"
   local port="$DEFAULT_PORT"
   local flavor="$DEFAULT_ANDROID_FLAVOR"
   local clean=0
@@ -1237,6 +1144,7 @@ cmd_promote() {
       --wip) die "Commit changes on a work branch and merge its PR into future first." ;;
       --no-wip) shift ;;
       --install) do_install=1; shift ;;
+      --host) phone_host="$(validate_phone_host "${2:?Missing host}")"; shift 2 ;;
       --port|-p) port="$(validate_adb_port "${2:?Missing port}")"; shift 2 ;;
       --flavor) flavor="$(normalize_android_flavor "${2:?Missing flavor name}")"; shift 2 ;;
       --clean-install|-c) clean=1; shift ;;
@@ -1302,7 +1210,7 @@ cmd_promote() {
     git merge --ff-only "$REMOTE_NAME/future"
   fi
   if [[ "$do_install" -eq 1 ]]; then
-    local install_args=(--commit "$main_sha" --install --flavor "$flavor" --port "$port")
+    local install_args=(--commit "$main_sha" --install --flavor "$flavor" --host "$phone_host" --port "$port")
     if [[ "$clean" -eq 1 ]]; then install_args+=(--clean-install); fi
     cmd_test "${install_args[@]}"
   fi
@@ -1328,6 +1236,7 @@ case "$cmd" in
   test)   cmd_test "$@" ;;
   here-install) cmd_here_install "$@" ;;
   promote) cmd_promote "$@" ;;
+  device) device_manager "$@" ;;
   --help|-h|help) usage ;;
   *)
     usage

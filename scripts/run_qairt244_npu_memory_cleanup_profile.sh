@@ -398,7 +398,8 @@ run_profile() {
 
   bash scripts/stage_litert_custom_build_stack_for_experiment.sh "$ARTIFACT" >"$OUT_DIR/stage_custom_build.log" 2>&1
   ./gradlew :app:assembleCustomBuildExperimentDebug >"$OUT_DIR/assemble.log" 2>&1
-  adb install -r app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/install.log" 2>&1
+  python3 scripts/device_update.py probe-install --package "$APP_ID" \
+    --apk app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/install.log" 2>&1
 
   sample_memory after_install
   adb logcat -c >/dev/null 2>&1 || true

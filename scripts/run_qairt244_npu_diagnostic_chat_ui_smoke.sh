@@ -323,7 +323,8 @@ log "device: $DEVICE_SERIAL"
   exit 1
 }
 
-adb_cmd install -r app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/install.log" 2>&1 || {
+python3 scripts/device_update.py probe-install --serial "$DEVICE_SERIAL" --package "$APP_ID" \
+  --apk app/build/outputs/apk/customBuildExperiment/debug/app-customBuildExperiment-debug.apk >"$OUT_DIR/install.log" 2>&1 || {
   write_failure_summary "adb install failed; see install.log."
   exit 1
 }
