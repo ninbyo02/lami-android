@@ -572,6 +572,12 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric changes JVM-wide security providers. OkHttp caches
+            // the first TLS platform, so mixing Conscrypt on/off within a
+            // worker can give it a trust manager from the wrong provider.
+            it.systemProperty("robolectric.conscryptMode", "OFF")
+        }
     }
     sourceSets {
         maybeCreate("standardDebug")

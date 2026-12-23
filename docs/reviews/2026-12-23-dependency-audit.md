@@ -26,6 +26,7 @@
 | --- | --- |
 | OkHttp | appとinfraredは4.9.3を宣言していたが、appはCoilの4.12.0を採用（Retrofitから3.14.9も要求）。全47対象classpathsの直接要求を解決版4.12.0に揃え、infraredおよびremo-testでも同じ版を使用する。appとinfraredが直接利用するOkioはappで解決済みの3.8.0に統一した。 |
 | コルーチン | appの試験は1.9.0を宣言していたが、geniex-bridgeの1.10.2および同BOMにより24構成で1.10.2を解決。カタログの1.10.2に統一。 |
+| Robolectric/Conscrypt | OkHttp 4.12.0はJVMのTLS platformを初回にキャッシュする。Robolectric 4.12.2のConscrypt有効・無効が同じテストワーカーで混在するとSunJSSEのtrust managerをConscryptへ渡して失敗することを、同じ実解決JARで再現した。全アプリJVMテストの既定をSunJSSEに統一し、既存のローカルTLS接続試験を同じプロバイダで実行する。設定の適用範囲はJVM試験。 |
 | Room | 2.7.1のroom-ktx AARのclasses.jarは実クラス0件。2.7.0からAPIを含むroom-runtimeを直接宣言し、空のroom-ktxを削除。Roomプラグイン、ランタイム、コンパイラを同じ版の参照にする。 |
 | Lifecycle、Activity | lifecycle-runtime-ktx 2.8.7とactivity-ktx 1.10.1のAARも実クラス0件。明示したbaseモジュールへ置換。GenieXのActivity本体の版1.10.1を保持し、未使用となる旧Lifecycle/SavedStateのKTXも依存グラフから除去した。 |
 | remo-test | JVMテストのソースが存在しないため、同スコープのJUnitとorg.jsonを削除。infraredのJVMテスト用org.jsonおよびAndroidの計装テスト依存は保持。LAMI対象のmaintenance instrumentationではLifecycleとコルーチンのクラスが先にロードされるため、コルーチンをLAMI本体と同じ1.10.2に揃えた。 |
