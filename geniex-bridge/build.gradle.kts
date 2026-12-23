@@ -27,9 +27,10 @@ kotlin {
 }
 
 dependencies {
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    api(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
-    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.monitor)
 }

@@ -88,6 +88,14 @@ jobs:
       - name: Verify combined GPU runtime pin checks
         run: python3 -m unittest scripts.tests.test_standard_gpu_opencl scripts.tests.test_build_tts_integrated scripts.tests.test_verify_litertlm_variant -v
 
+      - name: Verify resolved dependencies and reviewed dependency inventory
+        run: |
+          python3 -m unittest scripts.tests.test_verify_dependency_audit -v
+          ./gradlew --no-daemon --max-workers=2 -Plami.allowMissingQairt244Jni=true -Plami.standardNpuRuntimeEnabled=false -Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar :verifyDependencyAudit --stacktrace
+
+      - name: Test the shared infrared HTTP client
+        run: ./gradlew --no-daemon --max-workers=2 -Plami.allowMissingQairt244Jni=true :infrared:testDebugUnitTest --stacktrace
+
       - name: Verify resolved native dependencies of all enabled variants
         run: ./gradlew --no-daemon --max-workers=2 -Plami.allowMissingQairt244Jni=true :app:verifyLiteRtLmVariantDependencies --stacktrace
 
@@ -122,6 +130,9 @@ jobs:
 
       - name: Assemble standard debug smoke and GenieX companion APKs
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process -Plami.allowMissingQairt244Jni=true :app:assembleStandardDebug :geniex-engine:assembleDebug --stacktrace
+
+      - name: Check duplicate classes across all application and instrumentation variants
+        run: ./gradlew --no-daemon --max-workers=2 -Plami.allowMissingQairt244Jni=true -Plami.standardNpuRuntimeEnabled=false -Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar :verifyDependencyClasses --stacktrace
 
       - name: Document standard debug native coverage
         run: |

@@ -74,6 +74,35 @@ GitHub-hostedのAndroid、Tokenizer、SIWC、Refactor Loopは例外時の手動�
 
 Kotlin 2.3.20のローカルCIは、差分コンパイルを使えるKotlinデーモンで起動する。コミットSHAとPR番号はAPKのBuildConfigに保持し、コンパイル時定数としてアプリ全体に埋め込まない。
 
+## 依存グラフの棚卸し
+
+通常のintegration・promotion CIは、全有効variantのcompile/runtime classpath、JVM・Androidテスト、
+KSPプロセッサ、GenieXのAAR取得構成を `:verifyDependencyAudit` で解決・検証する。
+`gradle/dependency-audit.json` はレビュー済みの直接宣言、選択されたモジュールと版、
+競合・制約により別の版が選択された要求を記録する。Gradleが解決した結果をこの記録と照合する。
+未解決、直接指定からの意図しない版の変更、compile/runtimeの共通モジュールの版不一致、
+レビュー済み依存の消失・追加・版変更はCIで失敗する。
+`:verifyDependencyClasses` は有効なアプリ・instrumentation APKすべてのAGP重複クラス検証を実行する。
+
+依存を意図して変更した場合は、非NPUの通常CIと同じ構成で実際の解決を確認する。
+
+```bash
+./gradlew -Plami.allowMissingQairt244Jni=true -Plami.standardNpuRuntimeEnabled=false \
+  -Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar :reportDependencyAudit
+./gradlew -Plami.allowMissingQairt244Jni=true :app:dependencyInsight \
+  --configuration standardDebugRuntimeClasspath --dependency okhttp
+python3 scripts/verify_dependency_audit.py \
+  --graph build/reports/dependency-audit/graph.json \
+  --baseline gradle/dependency-audit.json --write-baseline
+git diff -- gradle/dependency-audit.json
+```
+
+対象variantの `dependencies --configuration <構成名>` と `dependencyInsight`、
+ソース・マニフェスト・ネイティブ資産への影響を確認し、意図した差分だけをコミットする。
+正式CIの完全なグラフは各実行のログディレクトリの `dependency-graph.json` に保存される。
+固定したQAIRTや別のローカル音声AARを使う実験構成は、通常の棚卸しに加えて既存のvariant別ネイティブ検証を行う。
+初回の調査結果と維持理由は [依存棚卸し #2975](reviews/2026-12-23-dependency-audit.md) を参照する。
+
 ## ネイティブ依存関係の検証
 
 `./gradlew :app:verifyLiteRtLmVariantDependencies` は全有効variantのcompile/runtime classpathから実際に解決されたLiteRT-LM、MediaPipe GenAI、QualcommのAARを取得し、バージョン、JNIメソッド、ABI別のライブラリを検証する。Standard Debug/ReleaseのLiteRT-LMは0.11.0、`npuExperimentDebug`は0.10.0を使用する。`scripts/check_litertlm_flavor_dependencies.sh` は追加でStandard両構成の`dependencies`と`dependencyInsight`の結果を保存する。
