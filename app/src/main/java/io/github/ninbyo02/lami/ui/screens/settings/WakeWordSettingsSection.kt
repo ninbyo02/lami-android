@@ -56,6 +56,16 @@ internal fun WakeWordSettingsSection() {
     var reading by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val assistantSelection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        selected = LamiVoiceInteractionService.isSelected(context)
+    }
+
+    fun requestAssistantSelection() {
+        error = null
+        if (!AssistantSystemSettings.openSettings { assistantSelection.launch(it) }) {
+            error = "端末の設定から標準アシスタントにLAMIを設定してください。"
+        }
+    }
 
     DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -111,8 +121,7 @@ internal fun WakeWordSettingsSection() {
                             onComplete = { saving = false },
                         )
                     } else if (!LamiVoiceInteractionService.isSelected(context)) {
-                        error = "Androidの標準アシスタントとしてLAMIを選択してください。"
-                        AssistantSystemSettings.open(context)
+                        requestAssistantSelection()
                     } else if (!LamiVoiceInteractionService.hasMicrophonePermission(context) ||
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -137,7 +146,7 @@ internal fun WakeWordSettingsSection() {
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!selected) {
-            TextButton(onClick = { AssistantSystemSettings.open(context) }) { Text("標準アシスタントを設定") }
+            TextButton(onClick = ::requestAssistantSelection) { Text("標準アシスタントを設定") }
         }
         OutlinedTextField(
             value = phrase,
