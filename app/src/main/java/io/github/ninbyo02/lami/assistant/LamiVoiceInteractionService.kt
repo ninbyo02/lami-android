@@ -71,10 +71,16 @@ internal data class WakeWordMicrophoneSelection(
 internal fun selectWakeWordMicrophone(
     preference: LiveConversationMicPreference,
     availableHeadsetId: Int?,
-): WakeWordMicrophoneSelection = when (preference) {
-    LiveConversationMicPreference.AUTO -> WakeWordMicrophoneSelection(availableHeadsetId)
-    LiveConversationMicPreference.PHONE -> WakeWordMicrophoneSelection()
-    LiveConversationMicPreference.HEADSET -> WakeWordMicrophoneSelection(availableHeadsetId, availableHeadsetId == null)
+    bluetoothButtonStandby: Boolean = false,
+): WakeWordMicrophoneSelection {
+    // A classic headset's multi-function button controls the HFP audio link
+    // while SCO is active. Keep that link free for media-button delivery.
+    if (bluetoothButtonStandby) return WakeWordMicrophoneSelection()
+    return when (preference) {
+        LiveConversationMicPreference.AUTO -> WakeWordMicrophoneSelection(availableHeadsetId)
+        LiveConversationMicPreference.PHONE -> WakeWordMicrophoneSelection()
+        LiveConversationMicPreference.HEADSET -> WakeWordMicrophoneSelection(availableHeadsetId, availableHeadsetId == null)
+    }
 }
 
 /** Android binds the selected assistant on its own, including when the chat is not open. */
@@ -142,9 +148,12 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
             }.distinctUntilChanged()
             val recovery = SvaStandbyRecovery()
             var recoveryConfiguration: Pair<WakeWordConfiguration, Long>? = null
-            val microphoneSelection = combine(preferences.liveConversationMicPreferenceFlow.distinctUntilChanged(),
-                availableHeadsetId) { preference, headsetId ->
-                selectWakeWordMicrophone(preference, headsetId)
+            val microphoneSelection = combine(
+                preferences.liveConversationMicPreferenceFlow.distinctUntilChanged(),
+                availableHeadsetId,
+                BluetoothAssistStandbyService.standbyRunningFlow,
+            ) { preference, headsetId, bluetoothButtonStandby ->
+                selectWakeWordMicrophone(preference, headsetId, bluetoothButtonStandby)
             }.distinctUntilChanged()
             combine(preferences.wakeWordConfigurationFlow.distinctUntilChanged(), paused, SvaWakeWordStore.revision,
                 microphoneSelection) { configuration, shouldPause, revision, microphone ->
@@ -208,12 +217,12 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                             }
                         }
                         val dspRequested = SvaWakeWordStore.isEnabled(applicationContext)
-                        // Keep recovery across voice input and reply playback. Retry the DSP
-                        // on a later standby start, so a recovery deadline cannot interrupt speech.
+                        // Keep recovery across voice input and reply playback. Consume a pending
+                        // retry when starting a DSP attempt, including when its model is unavailable.
                         // A selected headset requires PCM from Android's communication input
                         // instead of the handset's hardware hotword detector.
                         val model = if (microphone.headsetDeviceId == null && dspRequested &&
-                            recovery.canUseDsp(SystemClock.elapsedRealtime()) && SvaShizuku.authorized())
+                            SvaShizuku.authorized() && recovery.beginDspAttempt(SystemClock.elapsedRealtime()))
                             SvaWakeWordStore.read(applicationContext, phrase) else null
                         if (model != null) {
                             // Preparation and rearming need to finish even with the screen off.
@@ -259,14 +268,22 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                         if (microphone.headsetDeviceId != null) {
                             listenOnHeadset(listener, confirmed)
                         } else {
+                            val retryWhenIdle = if (dspRequested && recovery.retryScheduled) {
+                                { recovery.canUseDsp(SystemClock.elapsedRealtime()) && SvaShizuku.authorized() }
+                            } else null
                             listener.awaitDetection(
                                 onListening = { WakeWordStandby.cpuListening(dspRequested) },
                                 onConfirmed = confirmed,
+                                retryWhenIdle = retryWhenIdle,
                             )
                         }
                     }
                     currentCoroutineContext().ensureActive()
                     if (!isSelected(this)) return
+                    if (detection == null) {
+                        Log.i(TAG, "sva_retry_after_cpu_idle")
+                        continue
+                    }
                     if (!hasMicrophonePermission(this) || audio.mode != AudioManager.MODE_NORMAL || !isAssistantInputUnlocked(this)) continue
                     val ticket = WakeWordStandby.issue(detection)
                     scope.launch {
@@ -321,12 +338,12 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                     check(status?.canListen == true && status.headset) { "Headset microphone unavailable" }
                     Log.i(TAG, "wake_headset_route type=${status.bluetoothInputType}")
                     withContext(Dispatchers.IO) {
-                        listener.awaitDetection(
+                        checkNotNull(listener.awaitDetection(
                             onListening = { WakeWordStandby.cpuListening(fallback = false, headset = true) },
                             onConfirmed = onConfirmed,
                             headset = true,
                             expectedBluetoothInputType = status.bluetoothInputType,
-                        )
+                        ))
                     }
                 } finally {
                     route.close()

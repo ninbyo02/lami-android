@@ -36,19 +36,36 @@ private const val HISTORY_WHITESPACE =
 internal fun Message.hasHistoryPreview() =
     !isSendbyMe && messageID > 0 && message.length > CHAT_HISTORY_PREVIEW_LENGTH
 
+internal class ChatUnavailableException(val chatId: Int) : IllegalStateException(
+    "チャットが見つかりません。入力内容を確認して、もう一度送信してください。",
+)
+
 @Dao
 interface MessageDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM user_table WHERE chatId = :chatId)")
+    suspend fun chatExists(chatId: Int): Boolean
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertMessage(message: Message)
+    suspend fun insertMessageRow(message: Message): Long
+
+    @Transaction
+    suspend fun insertMessageAndReturnId(message: Message): Long {
+        // The parent lookup and write must share a transaction with cleanup/deletion.
+        // A late callback for a removed chat must never recreate that chat or target another one.
+        if (!chatExists(message.chatId)) throw ChatUnavailableException(message.chatId)
+        return insertMessageRow(message)
+    }
+
+    @Transaction
+    suspend fun insertMessage(message: Message) {
+        insertMessageAndReturnId(message)
+    }
 
     @Transaction
     suspend fun insertCompletedTurn(prompt: Message, reply: Message): Long {
         insertMessage(prompt)
         return insertMessageAndReturnId(reply)
     }
-
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertMessageAndReturnId(message: Message): Long
 
     @Query("SELECT * FROM chat_table WHERE chatId = :chatId ORDER BY messageID ASC")
     fun getAllMessages(chatId: Int): Flow<List<Message>>

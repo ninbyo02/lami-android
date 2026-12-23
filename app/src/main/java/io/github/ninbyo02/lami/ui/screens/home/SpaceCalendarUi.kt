@@ -96,7 +96,7 @@ internal fun SpaceCalendarButton(store: SpaceStore, spaceId: String, calendar: S
 }
 
 @Composable
-private fun SpaceCalendarLinkDialog(
+internal fun SpaceCalendarLinkDialog(
     store: SpaceStore,
     spaceId: String,
     calendar: SpaceCalendarUi,

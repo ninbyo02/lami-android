@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 @Database(
     entities = [
@@ -45,6 +46,9 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun attachmentDeletionDao(): ChatAttachmentDeletionDao
     abstract fun taskDao(): TaskDao
+
+    // Repositories sharing this database must agree about which chats are in use.
+    internal val displayedChats = DisplayedChatRegistry()
 
     companion object {
         @Volatile
@@ -348,4 +352,9 @@ abstract class ChatDatabase : RoomDatabase() {
             }
         }
     }
+}
+
+internal class DisplayedChatRegistry {
+    val mutex = Mutex()
+    val owners = mutableMapOf<Any, Int>()
 }

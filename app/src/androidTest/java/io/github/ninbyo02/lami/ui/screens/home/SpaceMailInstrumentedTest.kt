@@ -33,6 +33,7 @@ import io.github.ninbyo02.lami.spaces.SpaceAccessGrant
 import io.github.ninbyo02.lami.spaces.SpaceConnectionIssue
 import io.github.ninbyo02.lami.spaces.SpaceMailProvider
 import io.github.ninbyo02.lami.spaces.SpaceMailRepository
+import io.github.ninbyo02.lami.spaces.SpaceNativePanel
 import io.github.ninbyo02.lami.spaces.SpaceMailSyncJob
 import java.io.File
 import java.nio.file.Files
@@ -75,7 +76,8 @@ class SpaceMailInstrumentedTest {
                 MaterialTheme {
                     Column {
                         SpaceConnectionPanels(spaceId, enabled = true, onManageMail = { managing = it }, onManageDrive = {}, onManageTasks = {},
-                            gmailOverride = gmail, hotmailOverride = hotmail)
+                            gmailOverride = gmail, hotmailOverride = hotmail,
+                            requested = setOf(SpaceNativePanel.GMAIL, SpaceNativePanel.HOTMAIL))
                         managing?.let { provider ->
                             SpaceMailDialog(spaceId, provider, onClose = { managing = null },
                                 repositoryOverride = if (provider == gmailProvider) gmail else hotmail)

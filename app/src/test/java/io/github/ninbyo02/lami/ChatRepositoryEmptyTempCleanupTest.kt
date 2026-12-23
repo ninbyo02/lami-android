@@ -136,12 +136,10 @@ private class EmptyChatCleanupFakeChatDao(
 }
 
 private class EmptyChatCleanupFakeMessageDao(private val messages: MutableList<Message>) : MessageDao {
-    override suspend fun insertMessage(message: Message) {
-        messages += message
-    }
+    override suspend fun chatExists(chatId: Int): Boolean = true
 
-    override suspend fun insertMessageAndReturnId(message: Message): Long {
-        insertMessage(message)
+    override suspend fun insertMessageRow(message: Message): Long {
+        messages += message
         return 1L
     }
 

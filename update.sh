@@ -155,6 +155,20 @@ run_install_debug() {
   fi
 }
 
+# Standard device builds must exercise the same Room lifecycle that Home uses.
+# Keep this before any optional clean uninstall so a failed regression never removes the running app.
+verify_chat_database_for_install() {
+  local flavor
+  flavor="$(normalize_android_flavor "${1:-$DEFAULT_ANDROID_FLAVOR}")"
+  [[ "$flavor" == "standard" ]] || return 0
+  info "Running chat database regression tests..."
+  ./gradlew :app:testStandardDebugUnitTest \
+    --tests 'io.github.ninbyo02.lami.viewmodels.DisplayedChatCleanupTest' \
+    --tests 'io.github.ninbyo02.lami.db.dao.MessageLifecycleDaoTest' \
+    --tests 'io.github.ninbyo02.lami.ui.screens.home.AssistantMessageLifecycleCoordinatorTest' \
+    --tests 'io.github.ninbyo02.lami.db.ChatDatabaseMigration*'
+}
+
 normalize_android_flavor() {
   local flavor="${1:-$DEFAULT_ANDROID_FLAVOR}"
   case "$flavor" in
@@ -758,6 +772,7 @@ cmd_update() {
   require_cmd adb
   [[ -x ./gradlew ]] || die "gradlew not found or not executable. Run from repo root."
 
+  verify_chat_database_for_install "$flavor"
   local device_count
   device_count="$(adb_connect_and_count "$phone_host" "$port")"
   if [[ "$device_count" -lt 1 ]]; then
@@ -1184,6 +1199,7 @@ cmd_here_install() {
   ./gradlew ":app:${compile_task}"
   ok "build ok"
 
+  verify_chat_database_for_install "$flavor"
   if [[ "$build_only" -eq 1 ]]; then
     ok "here-install completed (build-only)."
     [[ "$auto_wip_commit" -eq 1 ]] && warn "NOTE: local WIP commit created. Undo: git reset --soft HEAD~1"

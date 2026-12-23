@@ -106,7 +106,7 @@ class BluetoothAssistSetupActivity : Activity() {
             setOnClickListener { PioneerBluetoothConnection.openMicrophoneCheck(this@BluetoothAssistSetupActivity) }
         })
         layout.addView(TextView(this).apply {
-            text = "待機をオンにすると確認音が鳴り、再生ボタンの短押しで音声入力の確認画面を開きます。確認後、認識結果を自動送信します。音楽・通話・1分以上の切断時は待機を終了します。"
+            text = "待機をオンにすると確認音が鳴り、再生ボタンの短押しで音声入力の確認画面を開きます。ボタン待機中のウェイクワードは本体マイクで検出します。確認後は設定したマイクで音声を認識し、自動送信します。音楽・通話・1分以上の切断時は待機を終了します。"
             textSize = 15f
             gravity = Gravity.CENTER
             setPadding(0, space, 0, 0)
