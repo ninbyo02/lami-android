@@ -2,7 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.spriteeditor
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.net.Uri
@@ -127,7 +127,10 @@ import io.github.ninbyo02.lami.data.SpriteMouthCrop
 import io.github.ninbyo02.lami.data.SpriteMouthMode
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.SpriteSheetSelection
+import io.github.ninbyo02.lami.sprite.SpriteImageLimits
+import io.github.ninbyo02.lami.sprite.SpriteImageSizeException
 import io.github.ninbyo02.lami.sprite.SpriteSheetData
+import io.github.ninbyo02.lami.sprite.decodeSpritePng
 import io.github.ninbyo02.lami.ui.components.drawSpriteSheetGuide
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.SpriteDisplayPreviewDialog
@@ -386,7 +389,11 @@ fun SpriteEditorScreen(navController: NavController) {
     val exampleMouthCrop = remember(editorGuideConfig) {
         editorGuideConfig?.takeIf { it.mouthCrop == null }?.let { SpriteMouthCrop.suggested(it.boxes) }
     }
-    val draftStore = remember(context) { SpriteEditorDraftStore(File(context.filesDir, "sprite_editor")) }
+    val imageLimits = remember(context) { SpriteImageLimits.forDevice(context) }
+    val draftStore = remember(context, imageLimits) {
+        SpriteEditorDraftStore(File(context.filesDir, "sprite_editor"), imageLimits)
+    }
+    var isDecodingImage by remember { mutableStateOf(false) }
     var isSavingDraft by remember { mutableStateOf(false) }
     val showLamiGuide = editorGuideConfig != null && lamiGuideOverride == true
     var isMinecraftSkinOverlayEnabled by rememberSaveable { mutableStateOf(false) }
@@ -419,8 +426,7 @@ fun SpriteEditorScreen(navController: NavController) {
     var canvasStretchMode by rememberSaveable { mutableStateOf(CanvasStretchMode.None) }
     var lastToolOp by rememberSaveable(stateSaver = LastToolOpSaver) { mutableStateOf<LastToolOp?>(null) }
     val sheetState = rememberModalBottomSheetState()
-    val undoStack = remember { ArrayDeque<EditorSnapshot>() }
-    val redoStack = remember { ArrayDeque<EditorSnapshot>() }
+    val history = remember(imageLimits) { SpriteEditorHistory(imageLimits.historyBytes) }
     var fillStatusText by remember { mutableStateOf("Fill: mode=-") }
     var lastFillConnectedSeedType by remember { mutableStateOf<FillConnectedSeedType?>(null) }
     var currentColor by rememberSaveable { mutableStateOf(0xFF000000.toInt()) }
@@ -516,7 +522,7 @@ fun SpriteEditorScreen(navController: NavController) {
             appliedMessage = appliedMessage,
         )
         if (decision.adopted) {
-            pushUndoSnapshot(current, undoStack, redoStack)
+            history.record(current)
             val nextEditorState = current.withBitmap(result.bitmap)
             editorState = nextEditorState
             owner.take()
@@ -604,7 +610,7 @@ fun SpriteEditorScreen(navController: NavController) {
             scope.launch { showSnackbarMessage("Resize skipped (already <= ${targetMaxPx}px)") }
             return
         }
-        pushUndoSnapshot(current, undoStack, redoStack)
+        history.record(current)
         editorState = current.withBitmap(resizeResult.bitmap).withSelection(resizeResult.selection)
         isDirty = true
         lastToolOp = LastToolOp.ResizeSelection(targetMaxPx, anchor, stepFactor, downscaleMode, pixelArtMethod)
@@ -620,6 +626,7 @@ fun SpriteEditorScreen(navController: NavController) {
         val current = (LamiSpriteSheetRepository.loadLamiSpriteSheet(context) as? SpriteSheetLoadResult.Success)?.data
         // Once a draft has been applied, later changes in Sprite Settings are authoritative.
         val draft = savedDraft?.takeUnless { it.applied && current != null && !current.requestedOverrideMissing }
+        if (draft == null) savedDraft?.bitmap?.recycle()
         val bitmap = draft?.bitmap ?: current?.bitmap
         if (bitmap == null) {
             showSnackbarMessage("スプライト画像の読み込みに失敗しました")
@@ -639,12 +646,34 @@ fun SpriteEditorScreen(navController: NavController) {
     }
 
     fun openEditorBitmap(bitmap: Bitmap, source: String, dirty: Boolean, config: SpriteSheetConfig? = null) {
-        editorState?.let { pushUndoSnapshot(it, undoStack, redoStack) }
+        editorState?.let { history.record(it) }
         editorState = createInitialEditorState(bitmap, config).copy(imageSource = source)
         isDirty = dirty
         editUriString = null
         displayScale = 1f
         panOffset = Offset.Zero
+    }
+
+    suspend fun decodeEditorImage(source: ImageDecoder.Source, failureMessage: String): Bitmap? {
+        if (isDecodingImage) {
+            showSnackbarMessage("画像を読み込み中です")
+            return null
+        }
+        isDecodingImage = true
+        val result = try {
+            withContext(Dispatchers.IO) {
+                runCatching { decodeSpritePng(source, imageLimits) }
+            }
+        } finally {
+            isDecodingImage = false
+        }
+        return result.getOrElse { failure ->
+            showSnackbarMessage(
+                if (failure is SpriteImageSizeException) failure.message.orEmpty() else failureMessage,
+                SnackbarDuration.Long,
+            )
+            null
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -659,18 +688,16 @@ fun SpriteEditorScreen(navController: NavController) {
             if (persistResult.isFailure) {
                 showSnackbarMessage("権限の永続化に失敗しました(必要なら再選択してください)")
             }
-            val bitmap = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    BitmapFactory.decodeStream(input)
-                }
-            }
+            val safeBitmap = decodeEditorImage(
+                ImageDecoder.createSource(context.contentResolver, uri), "PNGの読み込みに失敗しました",
+            ) ?: return@launch
             val current = editorState
-            if (bitmap == null || current == null) {
+            if (current == null) {
+                safeBitmap.recycle()
                 showSnackbarMessage("PNGの読み込みに失敗しました")
                 return@launch
             }
-            pushUndoSnapshot(current, undoStack, redoStack)
-            val safeBitmap = ensureArgb8888(bitmap)
+            history.record(current)
             val nextSelection = rectNormalizeClamp(current.selection, safeBitmap.width, safeBitmap.height)
             val config = current.sheetConfig?.takeIf {
                 current.bitmap.width == safeBitmap.width && current.bitmap.height == safeBitmap.height &&
@@ -1733,7 +1760,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                     if (!current.bitmap.sameAs(reset.bitmap) ||
                                                         current.sheetConfig != reset.sheetConfig
                                                     ) {
-                                                        pushUndoSnapshot(current, undoStack, redoStack)
+                                                        history.record(current)
                                                         editorState = reset
                                                         editUriString = null
                                                         isDirty = true
@@ -1776,7 +1803,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                             onClick = {
                                                 updateState { current ->
                                                     val clip = copiedBitmap ?: current.clipboard ?: return@updateState current
-                                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                                    history.record(current)
                                                     val pasted = paste(
                                                         current.bitmap,
                                                         clip,
@@ -1800,14 +1827,8 @@ fun SpriteEditorScreen(navController: NavController) {
                                                 .testTag("spriteEditorUndo"),
                                             label = "Undo",
                                             onClick = {
-                                                val current = editorState
-                                                val snapshot = undoStack.removeLastOrNull()
-                                                if (current != null && snapshot != null) {
-                                                    redoStack.addLast(EditorSnapshot(current))
-                                                    if (redoStack.size > MAX_HISTORY) {
-                                                        redoStack.removeFirst()
-                                                    }
-                                                    editorState = current.applySnapshot(snapshot)
+                                                editorState?.let(history::undo)?.let { restored ->
+                                                    editorState = restored
                                                     isDirty = true
                                                 }
                                             },
@@ -1822,14 +1843,8 @@ fun SpriteEditorScreen(navController: NavController) {
                                                 .testTag("spriteEditorRedo"),
                                             label = "Redo",
                                             onClick = {
-                                                val current = editorState
-                                                val snapshot = redoStack.removeLastOrNull()
-                                                if (current != null && snapshot != null) {
-                                                    undoStack.addLast(EditorSnapshot(current))
-                                                    if (undoStack.size > MAX_HISTORY) {
-                                                        undoStack.removeFirst()
-                                                    }
-                                                    editorState = current.applySnapshot(snapshot)
+                                                editorState?.let(history::redo)?.let { restored ->
+                                                    editorState = restored
                                                     isDirty = true
                                                 }
                                             },
@@ -1845,7 +1860,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                             label = "Delete",
                                             onClick = {
                                                 updateState { current ->
-                                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                                    history.record(current)
                                                     val cleared = clearTransparent(current.bitmap, current.selection)
                                                     current.withBitmap(cleared)
                                                 }
@@ -1863,7 +1878,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                             label = "Fill Black",
                                             onClick = {
                                                 updateState { current ->
-                                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                                    history.record(current)
                                                     val filled = fillBlack(current.bitmap, current.selection)
                                                     current.withBitmap(filled)
                                                 }
@@ -1891,7 +1906,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                     } else {
                                                         when (op) {
                                                             LastToolOp.Grayscale -> {
-                                                                pushUndoSnapshot(current, undoStack, redoStack)
+                                                                history.record(current)
                                                                 val grayBitmap = toGrayscale(current.bitmap)
                                                                 editorState = current.withBitmap(grayBitmap)
                                                                 isDirty = true
@@ -1899,7 +1914,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                             }
 
                                                             LastToolOp.Outline -> {
-                                                                pushUndoSnapshot(current, undoStack, redoStack)
+                                                                history.record(current)
                                                                 val outlinedBitmap = addOuterOutline(current.bitmap)
                                                                 editorState = current.withBitmap(outlinedBitmap)
                                                                 isDirty = true
@@ -1907,7 +1922,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                             }
 
                                                             LastToolOp.Binarize -> {
-                                                                pushUndoSnapshot(current, undoStack, redoStack)
+                                                                history.record(current)
                                                                 val binarizedBitmap = toBinarize(current.bitmap)
                                                                 editorState = current.withBitmap(binarizedBitmap)
                                                                 isDirty = true
@@ -1919,7 +1934,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                             }
 
                                                             LastToolOp.ClearBackground -> {
-                                                                pushUndoSnapshot(current, undoStack, redoStack)
+                                                                history.record(current)
                                                                 val clearedBitmap = clearEdgeConnectedBackground(current.bitmap)
                                                                 editorState = current.withBitmap(clearedBitmap)
                                                                 isDirty = true
@@ -1927,7 +1942,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                             }
 
                                                             LastToolOp.ClearRegion -> {
-                                                                pushUndoSnapshot(current, undoStack, redoStack)
+                                                                history.record(current)
                                                                 val clearedBitmap = clearConnectedRegionFromSelection(
                                                                     current.bitmap,
                                                                     current.selection,
@@ -1956,7 +1971,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                                     }
 
                                                                     else -> {
-                                                                        pushUndoSnapshot(current, undoStack, redoStack)
+                                                                        history.record(current)
                                                                         editorState = current.withBitmap(fillResult.bitmap)
                                                                         isDirty = true
                                                                         scope.launch { showSnackbarMessage("Repeated: Fill Connected") }
@@ -1972,7 +1987,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                                                 if (contentBounds == null) {
                                                                     scope.launch { showSnackbarMessage("Repeated: No content in selection") }
                                                                 } else {
-                                                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                                                    history.record(current)
                                                                     val centeredBitmap = centerContentInRect(
                                                                         current.bitmap,
                                                                         current.selection,
@@ -2293,7 +2308,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     activeSheet = SheetType.None
                                     scope.launch { showSnackbarMessage("No sprite loaded") }
                                 } else {
-                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                    history.record(current)
                                     val grayBitmap = toGrayscale(current.bitmap)
                                     editorState = current.withBitmap(grayBitmap)
                                     isDirty = true
@@ -2307,7 +2322,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     activeSheet = SheetType.None
                                     scope.launch { showSnackbarMessage("No sprite loaded") }
                                 } else {
-                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                    history.record(current)
                                     val outlinedBitmap = addOuterOutline(current.bitmap)
                                     editorState = current.withBitmap(outlinedBitmap)
                                     isDirty = true
@@ -2321,7 +2336,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     activeSheet = SheetType.None
                                     scope.launch { showSnackbarMessage("No sprite loaded") }
                                 } else {
-                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                    history.record(current)
                                     val binarizedBitmap = toBinarize(current.bitmap)
                                     editorState = current.withBitmap(binarizedBitmap)
                                     isDirty = true
@@ -2337,7 +2352,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     activeSheet = SheetType.None
                                     scope.launch { showSnackbarMessage("No sprite loaded") }
                                 } else {
-                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                    history.record(current)
                                     val clearedBitmap = clearEdgeConnectedBackground(current.bitmap)
                                     editorState = current.withBitmap(clearedBitmap)
                                     isDirty = true
@@ -2351,7 +2366,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     activeSheet = SheetType.None
                                     scope.launch { showSnackbarMessage("No sprite loaded") }
                                 } else {
-                                    pushUndoSnapshot(current, undoStack, redoStack)
+                                    history.record(current)
                                     val clearedBitmap = clearConnectedRegionFromSelection(
                                         current.bitmap,
                                         current.selection,
@@ -2387,7 +2402,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                         }
 
                                         else -> {
-                                            pushUndoSnapshot(current, undoStack, redoStack)
+                                            history.record(current)
                                             editorState = current.withBitmap(fillResult.bitmap)
                                             isDirty = true
                                             lastToolOp = LastToolOp.FillConnected
@@ -2436,7 +2451,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     if (contentBounds == null) {
                                         scope.launch { showSnackbarMessage("No content in selection") }
                                     } else {
-                                        pushUndoSnapshot(current, undoStack, redoStack)
+                                        history.record(current)
                                         val centeredBitmap = centerContentInRect(current.bitmap, current.selection)
                                         editorState = current.withBitmap(centeredBitmap)
                                         isDirty = true
@@ -2597,9 +2612,8 @@ fun SpriteEditorScreen(navController: NavController) {
                             onClick = {
                                 recoveryFiles = null
                                 scope.launch {
-                                    val bitmap = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path) }
-                                    if (bitmap == null) showSnackbarMessage("画像を読み込めません")
-                                    else openEditorBitmap(bitmap, "復元した画像", true, appliedSheet?.selection?.config)
+                                    val bitmap = decodeEditorImage(ImageDecoder.createSource(file), "画像を読み込めません")
+                                    if (bitmap != null) openEditorBitmap(bitmap, "復元した画像", true, appliedSheet?.selection?.config)
                                 }
                             },
                         ) {
@@ -2631,7 +2645,7 @@ fun SpriteEditorScreen(navController: NavController) {
                     selection = current.selection.let { SpriteSheetBoxPosition(-1, it.x, it.y, it.w, it.h) },
                     onConfirm = { config ->
                         if (config != current.sheetConfig) {
-                            pushUndoSnapshot(current, undoStack, redoStack)
+                            history.record(current)
                             editorState = current.copy(sheetConfig = config)
                             isDirty = true
                         }
@@ -3599,6 +3613,12 @@ fun SpriteEditorScreen(navController: NavController) {
                                     requestedHeight = safeH,
                                     stretchMode = canvasStretchMode,
                                 )
+                                try {
+                                    imageLimits.requireSize(targetSize.width, targetSize.height)
+                                } catch (failure: SpriteImageSizeException) {
+                                    scope.launch { showSnackbarMessage(failure.message.orEmpty()) }
+                                    return@SpriteEditorCancelApplyRow
+                                }
                                 canvasWidthInput = TextFieldValue(targetSize.width.toString())
                                 canvasHeightInput = TextFieldValue(targetSize.height.toString())
                                 if (
@@ -3608,7 +3628,7 @@ fun SpriteEditorScreen(navController: NavController) {
                                     scope.launch { showSnackbarMessage("Canvas unchanged") }
                                     return@SpriteEditorCancelApplyRow
                                 }
-                                pushUndoSnapshot(current, undoStack, redoStack)
+                                history.record(current)
                                 val resizedBitmap = when (canvasStretchMode) {
                                     CanvasStretchMode.None -> resizeCanvas(
                                         current.bitmap,
@@ -3847,39 +3867,6 @@ private enum class MoveMode {
     Box,
 }
 
-private class EditorSnapshot(state: SpriteEditorState) {
-    val bitmap = ensureArgb8888(state.bitmap)
-    val selection = state.selection
-    val sheetConfig = state.sheetConfig
-    val imageSource = state.imageSource
-}
-
-private fun pushUndoSnapshot(
-    current: SpriteEditorState,
-    undoStack: ArrayDeque<EditorSnapshot>,
-    redoStack: ArrayDeque<EditorSnapshot>,
-) {
-    undoStack.addLast(EditorSnapshot(current))
-    if (undoStack.size > MAX_HISTORY) {
-        undoStack.removeFirst()
-    }
-    redoStack.clear()
-}
-
-private fun SpriteEditorState.applySnapshot(snapshot: EditorSnapshot): SpriteEditorState {
-    val normalized = rectNormalizeClamp(snapshot.selection, snapshot.bitmap.width, snapshot.bitmap.height)
-    val restoredBitmap = ensureArgb8888(snapshot.bitmap)
-    return copy(
-        bitmap = restoredBitmap,
-        imageBitmap = restoredBitmap.asImageBitmap(),
-        selection = normalized,
-        widthInput = normalized.w.toString(),
-        heightInput = normalized.h.toString(),
-        sheetConfig = snapshot.sheetConfig,
-        imageSource = snapshot.imageSource,
-    )
-}
-
 @Composable
 private fun SpriteEditorColorPaletteSheet(
     currentColor: Int,
@@ -4101,7 +4088,6 @@ private fun inheritedEditorConfig(
     return config
 }
 
-private const val MAX_HISTORY = 10
 private const val MIN_SCALE = 0.5f
 private const val MAX_SCALE = 16f
 
