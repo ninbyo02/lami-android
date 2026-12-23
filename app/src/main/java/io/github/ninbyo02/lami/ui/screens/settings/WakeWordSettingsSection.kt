@@ -62,7 +62,7 @@ internal fun WakeWordSettingsSection() {
 
     fun requestAssistantSelection() {
         error = null
-        if (!AssistantSystemSettings.requestSelection(context) { assistantSelection.launch(it) }) {
+        if (!AssistantSystemSettings.openSettings { assistantSelection.launch(it) }) {
             error = "端末の設定から標準アシスタントにLAMIを設定してください。"
         }
     }

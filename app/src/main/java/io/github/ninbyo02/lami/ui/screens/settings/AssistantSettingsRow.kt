@@ -25,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,10 +47,8 @@ internal fun AssistantSettingsRow() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var selected by remember { mutableStateOf(AssistantSystemSettings.isSelected(context)) }
-    var showManualSelection by rememberSaveable { mutableStateOf(false) }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         selected = AssistantSystemSettings.isSelected(context)
-        showManualSelection = !selected
     }
     fun openAndroidSettings() {
         if (!AssistantSystemSettings.openSettings { settingsLauncher.launch(it) }) {
@@ -80,7 +77,7 @@ internal fun AssistantSettingsRow() {
             HorizontalDivider(Modifier.padding(horizontal = 12.dp))
             SettingsNavRowItem(
                 headline = "画面アクセスの設定",
-                supporting = "Androidで画面のテキストとスクリーンショットの利用を許可",
+                supporting = "Androidで画面のテキスト・スクリーンショットを許可",
                 leadingIcon = Icons.Filled.Visibility,
                 testTag = "assistant-screen-access-settings",
                 onClick = ::openAndroidSettings,
@@ -88,25 +85,18 @@ internal fun AssistantSettingsRow() {
         } else {
             SettingsNavRowItem(
                 headline = "標準アシスタントに設定",
-                supporting = "確認画面でLAMIを選択します",
+                supporting = "Androidの設定でLAMIを選択します",
                 leadingIcon = Icons.Filled.Mic,
                 testTag = "assistant-settings",
-                onClick = {
-                    if (!AssistantSystemSettings.requestSelection(context) { settingsLauncher.launch(it) }) {
-                        Toast.makeText(context, "端末の設定から標準のアシスタントを選択してください", Toast.LENGTH_LONG).show()
-                    }
-                },
+                onClick = ::openAndroidSettings,
             )
-            if (showManualSelection) {
-                SettingsNavRowItem(
-                    headline = "Androidの設定から選択",
-                    supporting = null,
-                    leadingIcon = Icons.Filled.Mic,
-                    testTag = "assistant-manual-settings",
-                    onClick = ::openAndroidSettings,
-                )
-            }
         }
+        Text(
+            text = "設定後は端末の戻るボタン／ジェスチャーでLAMIに戻れます。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 50.dp, end = 12.dp, bottom = 10.dp),
+        )
     }
 }
 

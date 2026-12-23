@@ -17,16 +17,7 @@ object AssistantSystemSettings {
             ?.substringBefore('/') == context.packageName
     }.getOrDefault(false)
 
-    fun requestSelection(context: Context, launch: (Intent) -> Unit): Boolean {
-        val request = runCatching {
-            context.getSystemService(RoleManager::class.java)
-                ?.takeIf { it.isRoleAvailable(RoleManager.ROLE_ASSISTANT) }
-                ?.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
-        }.getOrNull()
-        if (request != null && runCatching { launch(request) }.isSuccess) return true
-        return openSettings(launch)
-    }
-
+    // Standard Android requires the user to choose the assistant in system Settings.
     fun openSettings(launch: (Intent) -> Unit): Boolean {
         for (action in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) {
             if (runCatching { launch(Intent(action)) }.isSuccess) return true
