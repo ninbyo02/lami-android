@@ -157,6 +157,32 @@ class HaasLiveSpeechRecognitionTest {
         }
     }
 
+    @Test fun delayedSpeechConfirmationRetainsTheQuietBeginningAndTail() = runTest {
+        val source = Source { feedback, pcm ->
+            // The first syllable precedes speech confirmation by 600 ms.
+            val beginning = ByteArray(19_200).also { it[1] = 0x20 }
+            pcm(beginning, beginning.size)
+            speak(feedback, pcm)
+            feedback.onSpeechActivity(LiveSpeechActivity(speaking = false))
+            // Preserve a trailing sound 300 ms after the VAD boundary.
+            val tail = ByteArray(16_000).also { it[9_601] = 0xe0.toByte() }
+            pcm(tail, tail.size)
+        }
+        var retainedBeginning = false
+        var retainedTail = false
+        HaasLiveSpeechRecognition(
+            prepareEngine = {}, transcribe = { samples ->
+                retainedBeginning = samples.any { it > 0 }
+                retainedTail = samples.any { it < 0 }
+                "この画面を説明して"
+            }, closeEngine = {}, openAudioSource = { source }, clock = { testScheduler.currentTime },
+        ).use { recognizer ->
+            assertEquals(ChatLiveSpeechResult.Recognized("この画面を説明して", 0L), recognizer.recognize(callbacks()))
+            assertTrue(retainedBeginning)
+            assertTrue(retainedTail)
+        }
+    }
+
     @Test fun microphoneFailureKeepsTheSelectedBackendAndUsesNormalRecovery() = runTest {
         HaasLiveSpeechRecognition(
             prepareEngine = {}, transcribe = { error("unexpected decode") }, closeEngine = {},

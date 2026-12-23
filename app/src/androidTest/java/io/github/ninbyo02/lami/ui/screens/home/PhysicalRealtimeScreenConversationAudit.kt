@@ -866,8 +866,8 @@ class PhysicalRealtimeScreenConversationAudit {
         val previousVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         val moderateVolume = maxOf(previousVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 4 / 5)
         // Give an acoustic Bluetooth route time to become audible before the question begins.
-        val playback = ShortArray(samples.size + 16_000)
-        samples.copyInto(playback, 12_800)
+        val playback = ShortArray(samples.size + 32_000)
+        samples.copyInto(playback, 24_000)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())

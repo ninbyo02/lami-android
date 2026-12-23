@@ -241,7 +241,9 @@ internal class HaasLiveSpeechRecognition(
         const val ENDPOINT_PROBE_DELAY_MS = 300L
         const val MINIMUM_DETECTED_SPEECH_SAMPLES = 1_920 // 120 ms of VAD-confirmed speech.
         const val MINIMUM_PROBE_SAMPLES = 11_200
-        const val PRE_ROLL_SAMPLES = 4_800
-        const val POST_ROLL_SAMPLES = 3_200
+        // Neural VAD and the phone's speech-peak confirmation can recognize
+        // the first vowel after a quiet initial syllable. Preserve both edges.
+        const val PRE_ROLL_SAMPLES = 12_800
+        const val POST_ROLL_SAMPLES = 6_400
     }
 }
