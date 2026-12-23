@@ -31,6 +31,7 @@ internal object LamiPcmStreamPlayer {
         stopOnEos: Boolean = false,
         onSnapshot: ((LamiPcmPlaybackSnapshot) -> Unit)? = null,
         eosNowNs: () -> Long = System::nanoTime,
+        authorization: SpeechOutputAuthorization? = null,
     ): Stats {
         fun received(chunk: FloatArray) {
             require(chunk.isNotEmpty())
@@ -42,22 +43,29 @@ internal object LamiPcmStreamPlayer {
         val minimum = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         check(minimum > 0)
         val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(authorization?.output?.attributes ?: AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setTransferMode(AudioTrack.MODE_STREAM)
             // The entire startup reserve fits before play(). A paused track
             // smaller than this reserve would make nonblocking write stall.
-            .setBufferSizeInBytes(maxOf(minimum, first.size * Float.SIZE_BYTES)).build()
+            .setBufferSizeInBytes(if (authorization != null) minimum else maxOf(minimum, first.size * Float.SIZE_BYTES)).build()
         var submitted = 0
         var stoppedForEos = false
         var completed = false
         var output: LamiPcmOutputRoute? = null
         try {
             check(track.state == AudioTrack.STATE_INITIALIZED)
-            val route = LamiPcmOutputRoute(context, track).also { output = it }
+            val route = LamiPcmOutputRoute(context, track, authorization).also { output = it }
             val routeFrames = route.prepare()
+            var reportedStart = false
+            fun reportStarted(playbackStartedAtNs: Long) {
+                if (reportedStart) return
+                reportedStart = true
+                onStarted()
+                onProgress(TtsStreamingProgress(TtsStreamEvent.PLAYBACK_STARTED, timestampNs = playbackStartedAtNs))
+            }
             fun playbackHead() = (track.playbackHeadPosition - routeFrames).coerceAtLeast(0)
             val underrunSession = LamiPlaybackUnderrunAccounting.session(track.underrunCount)
             fun observe(phase: String, pending: Int = 0, capturedHead: Int? = null) {
@@ -69,7 +77,8 @@ internal object LamiPcmStreamPlayer {
             }
             if (routeFrames == 0) track.setStartThresholdInFrames(minOf(first.size, track.bufferSizeInFrames))
             suspend fun write(samples: FloatArray) {
-                require(samples.isNotEmpty() && submitted.toLong() + samples.size <= LamiPcmContract.SAMPLE_RATE * 30L)
+                val limit = if (authorization != null) Int.MAX_VALUE.toLong() else LamiPcmContract.SAMPLE_RATE * 30L
+                require(samples.isNotEmpty() && submitted.toLong() + samples.size <= limit)
                 require(samples.all { it.isFinite() && it in -1f..1f })
                 var offset = 0
                 val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -81,15 +90,23 @@ internal object LamiPcmStreamPlayer {
                         track.write(samples, offset, samples.size - offset, AudioTrack.WRITE_NON_BLOCKING)
                     }
                     check(count >= 0) { "Streaming PCM write failed: $count" }
-                    if (count == 0) delay(5) else { offset += count; submitted += count }
+                    if (count == 0) delay(5) else {
+                        offset += count
+                        submitted += count
+                        // Private speech already started the track with silent preflight frames.
+                        if (authorization != null && !reportedStart) {
+                            reportStarted(SystemClock.elapsedRealtimeNanos())
+                        }
+                    }
                 }
                 observe("written")
             }
             write(first)
-            route.mutate { track.play() }
-            val playbackStartedAtNs = SystemClock.elapsedRealtimeNanos()
-            onStarted()
-            onProgress(TtsStreamingProgress(TtsStreamEvent.PLAYBACK_STARTED, timestampNs = playbackStartedAtNs))
+            if (authorization == null) {
+                route.mutate { track.play() }
+                val playbackStartedAtNs = SystemClock.elapsedRealtimeNanos()
+                reportStarted(playbackStartedAtNs)
+            }
             observe("started")
             // A short final remainder must resume after an underrun even when it
             // contains fewer frames than the initial prebuffer threshold.
@@ -99,7 +116,7 @@ internal object LamiPcmStreamPlayer {
                 val next = select<ChannelResult<FloatArray>?> {
                     chunks.onReceiveCatching { it }
                     route.failures.onReceive { route.ensureAllowed(); error("Speech output unavailable") }
-                    if (onSnapshot != null) onTimeout(20L) { null }
+                    if (onSnapshot != null || authorization != null) onTimeout(20L) { null }
                 }
                 if (next == null) { observe("waiting"); continue }
                 if (next.isClosed) {
