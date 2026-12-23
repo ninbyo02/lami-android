@@ -26,7 +26,7 @@ class WakeFeedbackInstrumentedTest {
     @Test(timeout = 45_000)
     fun wakeReplyAtMinimumScoVolumeUsesAudibleGainAndRestoresIt() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        assumeTrue(instrumentation.arguments.getString("wakeFeedbackAudit") == "true")
+        assumeTrue(InstrumentationRegistry.getArguments().getString("wakeFeedbackAudit") == "true")
         val context = instrumentation.targetContext
         val audio = context.getSystemService(AudioManager::class.java)
         assumeTrue(audio.availableCommunicationDevices.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO })
@@ -56,7 +56,7 @@ class WakeFeedbackInstrumentedTest {
                         val peakVolume = AtomicInteger(minimum)
                         val observer = launch(Dispatchers.IO) {
                             while (isActive) {
-                                peakVolume.accumulateAndGet(audio.getStreamVolume(stream), ::maxOf)
+                                peakVolume.accumulateAndGet(audio.getStreamVolume(stream)) { previous, current -> maxOf(previous, current) }
                                 delay(25L)
                             }
                         }
