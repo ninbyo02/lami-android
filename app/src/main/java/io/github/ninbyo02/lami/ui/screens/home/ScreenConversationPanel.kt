@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -26,11 +27,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +47,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.MainActivity
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
+import io.github.ninbyo02.lami.ui.screens.settings.LiveHaasAsrPreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 internal tailrec fun Context.screenConversationActivity(): MainActivity? = when (this) {
     is MainActivity -> this
@@ -58,15 +65,23 @@ internal fun Context.supportsScreenConversation(): Boolean =
 @Composable
 internal fun rememberScreenConversationLauncher(
     enabled: Boolean,
-    onStarted: (Long) -> Unit,
+    onStarted: (Long, LamiHaasAsr?) -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
     val activity = context.screenConversationActivity()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latestEnabled by rememberUpdatedState(enabled)
     val latestStarted by rememberUpdatedState(onStarted)
+    val recognitionOverride by rememberUpdatedState(LocalLiveSpeechRecognition.current)
+    val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf<Intent?>(null) }
     var requestPending by remember { mutableStateOf(false) }
+    var haasWarmup by remember { mutableStateOf<LamiHaasAsr?>(null) }
+    fun releaseWarmup() {
+        haasWarmup?.close()
+        haasWarmup = null
+    }
+    DisposableEffect(context) { onDispose { releaseWarmup() } }
     fun notice(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
@@ -75,21 +90,66 @@ internal fun rememberScreenConversationLauncher(
         if (result.resultCode == Activity.RESULT_OK && result.data != null) consent = result.data
         else {
             Log.d("LamiScreenConversation", "Screen sharing consent not granted")
+            releaseWarmup()
             requestPending = false
             notice("画面共有を開始するには共有の許可が必要です。")
         }
     }
     fun requestScreen() {
         if (!latestEnabled || activity == null) {
+            releaseWarmup()
             requestPending = false
             return
         }
-        try {
-            val manager = context.getSystemService(MediaProjectionManager::class.java)
-            shareLauncher.launch(manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()))
-        } catch (failure: RuntimeException) {
-            requestPending = false
-            notice("画面共有の許可画面を開けませんでした。")
+        scope.launch {
+            var warming: LamiHaasAsr? = null
+            try {
+                // The physical device can kill a cold GPU model process in PiP.
+                // Prepare the shared HAAS service with the full activity visible,
+                // before MediaProjection and the reply voice begin using resources.
+                if (recognitionOverride == null && LamiHaasAsr.enabledByDefault(context) &&
+                    LiveHaasAsrPreference(context).enabled.first()
+                ) {
+                    lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                    if (!latestEnabled) {
+                        requestPending = false
+                        return@launch
+                    }
+                    notice("音声認識を準備しています…")
+                    val engine = LamiHaasAsr(context.applicationContext)
+                    warming = engine
+                    try {
+                        val startedAt = SystemClock.elapsedRealtime()
+                        engine.prepare()
+                        Log.d("LamiHaas", "screen_warmup_ready duration_ms=${SystemClock.elapsedRealtime() - startedAt}")
+                        haasWarmup = engine
+                        warming = null
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w("LamiScreenConversation", "Unable to prepare HAAS before screen sharing", failure)
+                    } catch (failure: LinkageError) {
+                        Log.w("LamiScreenConversation", "Unable to initialize HAAS", failure)
+                    }
+                }
+                if (!latestEnabled) {
+                    releaseWarmup()
+                    requestPending = false
+                    return@launch
+                }
+                val manager = context.getSystemService(MediaProjectionManager::class.java)
+                shareLauncher.launch(manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()))
+            } catch (cancelled: CancellationException) {
+                releaseWarmup()
+                requestPending = false
+                throw cancelled
+            } catch (failure: RuntimeException) {
+                releaseWarmup()
+                requestPending = false
+                notice("画面共有の許可画面を開けませんでした。")
+            } finally {
+                warming?.close()
+            }
         }
     }
     val microphoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -107,9 +167,22 @@ internal fun rememberScreenConversationLauncher(
         requestPending = false
         if (latestEnabled && activity != null) {
             val id = activity.startScreenConversation(granted)
-            if (id != null) latestStarted(id)
-            else notice("画面共有を開始できませんでした。")
+            if (id != null) {
+                val warmup = haasWarmup
+                haasWarmup = null
+                try {
+                    latestStarted(id, warmup)
+                } catch (failure: Exception) {
+                    warmup?.close()
+                    ScreenConversationShare.stop(context.applicationContext, id)
+                    throw failure
+                }
+            } else {
+                releaseWarmup()
+                notice("画面共有を開始できませんでした。")
+            }
         } else {
+            releaseWarmup()
             Log.d("LamiScreenConversation", "Conversation unavailable after screen sharing consent")
             notice("会話モデルの状態を確認して、画面共有をもう一度開始してください。")
         }

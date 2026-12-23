@@ -442,8 +442,14 @@ private class LocalLiveConversationState(private val scope: CoroutineScope) {
     var pendingQuestion by mutableStateOf<LocalLiveVoiceQuestion?>(null)
     var sessionId by mutableStateOf<Long?>(null)
     var screenSessionId by mutableStateOf<Long?>(null)
+    var screenHaasWarmup: AutoCloseable? = null
     val screenSharing get() = screenSessionId != null
     val visualEnabled get() = screenSharing || camera.enabled
+
+    fun releaseScreenHaasWarmup() {
+        screenHaasWarmup?.close()
+        screenHaasWarmup = null
+    }
 
     fun voiceActive(state: Lifecycle.State): Boolean = ScreenConversationShare.isVoiceActive(screenSessionId, state)
 
@@ -1283,6 +1289,7 @@ internal fun Home(
     DisposableEffect(liveConversation, context.applicationContext) {
         onDispose {
             liveConversation.screenSessionId?.let { ScreenConversationShare.stop(context.applicationContext, it) }
+            liveConversation.releaseScreenHaasWarmup()
             liveConversation.clearMemory()
             liveConversation.latency.clear()
         }
@@ -4747,6 +4754,7 @@ internal fun Home(
         val screenId = liveConversation.screenSessionId
         liveConversation.sessionId = null
         liveConversation.screenSessionId = null
+        liveConversation.releaseScreenHaasWarmup()
         if (screenId != null) ScreenConversationShare.stop(context.applicationContext, screenId)
         cancelLiveCalendarRead()
         liveConversation.answer = null
@@ -6659,7 +6667,7 @@ internal fun Home(
             }
         }
     }
-    fun startLiveConversation(sessionId: Long, screenSharing: Boolean = false) {
+    fun startLiveConversation(sessionId: Long, screenSharing: Boolean = false, screenHaasWarmup: AutoCloseable? = null) {
         attachSheetOpen = false
         remoteConversation.cancel()
         liveConversation.answer = null
@@ -6670,6 +6678,8 @@ internal fun Home(
         liveConversation.camera.close()
         if (!screenSharing && liveConversation.preferredCamera && canAttachChatImage) liveConversation.camera.request(true)
         liveConversation.modelKey = liveConversationModelKey
+        liveConversation.releaseScreenHaasWarmup()
+        liveConversation.screenHaasWarmup = screenHaasWarmup
         liveConversation.screenSessionId = sessionId.takeIf { screenSharing }
         liveConversation.sessionId = sessionId
     }
@@ -6678,7 +6688,7 @@ internal fun Home(
         enabled = canUseLocalLiveConversation && canStartLocalCameraQuestion && canAttachChatImage &&
             liveConversation.sessionId == null && context.supportsScreenConversation() &&
             localImageRunState.phase != LocalImageRunPhase.RELEASE_FAILED,
-        onStarted = { startLiveConversation(it, screenSharing = true) },
+        onStarted = { id, warmup -> startLiveConversation(id, screenSharing = true, screenHaasWarmup = warmup) },
     )
     val attachmentSheetContent: @Composable () -> Unit = {
         if (attachSheetOpen) {

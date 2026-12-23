@@ -190,7 +190,7 @@ class PhysicalRealtimeScreenConversationAudit {
             }
             click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.contentDescription?.toString() == "Tools" })
             click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.text?.toString() == "画面を見ながらライブ会話" })
-            val consent = awaitNode(automation) { node ->
+            val consent = awaitNode(automation, timeoutMs = 90_000) { node ->
                 node.packageName?.toString() == "com.android.systemui" &&
                     node.text?.toString()?.trim()?.lowercase(Locale.ROOT) in
                         setOf("start", "start now", "share", "start sharing", "共有", "共有を開始", "画面を共有", "画面共有を開始", "今すぐ開始", "開始", "開始する")
@@ -521,14 +521,17 @@ class PhysicalRealtimeScreenConversationAudit {
         }
     }
 
-    private suspend fun awaitNode(automation: UiAutomation, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo =
-        withTimeout(30_000) {
-            while (true) {
-                find(automation.rootInActiveWindow, match)?.let { return@withTimeout it }
-                delay(100)
-            }
-            error("unreachable")
+    private suspend fun awaitNode(
+        automation: UiAutomation,
+        timeoutMs: Long = 30_000,
+        match: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo = withTimeout(timeoutMs) {
+        while (true) {
+            find(automation.rootInActiveWindow, match)?.let { return@withTimeout it }
+            delay(100)
         }
+        error("unreachable")
+    }
 
     private fun find(node: AccessibilityNodeInfo?, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (node == null || match(node)) return node
