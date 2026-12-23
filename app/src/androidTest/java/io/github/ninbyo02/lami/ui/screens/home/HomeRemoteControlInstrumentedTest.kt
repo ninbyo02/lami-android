@@ -83,6 +83,7 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.sesame.SesameConversationResultCard
 import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
 import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
@@ -243,7 +244,7 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     @Test
-    fun sesameSuccessClosesTheCardAndAnUnconfirmedResultKeepsItInTheThread() {
+    fun sesameResultsStayAsRepliesAndOnlyExplicitlyOpenedControlsAreShown() {
         val confirmed = "「玄関」の解錠状態を確認しました。"
         val alreadySatisfied = "「玄関」の鍵はすでに解錠されています。"
         val unconfirmed = "「玄関」の解錠結果は確認できていません。"
@@ -258,26 +259,38 @@ class HomeRemoteControlInstrumentedTest {
         val card = hasTestTag("sesame-conversation-result")
         val messageList = hasAnyAncestor(hasTestTag(LIST))
         val inThread = card and messageList
+        val expand = hasTestTag("sesame-conversation-expand")
         val refresh = hasTestTag("sesame-conversation-refresh")
+        val settings = hasTestTag("sesame-conversation-settings")
+        val close = hasTestTag("sesame-conversation-close")
         fun assertSummaryInThread(reply: String) {
             val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
             compose.onNodeWithTag(LIST).performScrollToNode(summary)
             compose.onNode(summary).assertIsDisplayed()
-            compose.onNode(refresh and hasAnyAncestor(summary)).assertIsDisplayed()
+            compose.onNode(expand and hasAnyAncestor(summary)).assertIsDisplayed()
             compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
             compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
         }
-        fun assertResultsInThread() {
-            assertSummaryInThread(confirmed)
-            assertSummaryInThread(alreadySatisfied)
-            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+        fun openUnconfirmed() {
+            val summary = hasTestTag("sesame-conversation-summary") and messageList and
+                hasAnyDescendant(hasText(unconfirmed))
+            compose.onNode(expand and hasAnyAncestor(summary)).performClick()
             compose.onNode(inThread).assertIsDisplayed()
             compose.onNode(refresh and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onNode(settings and hasAnyAncestor(inThread)).assertIsDisplayed()
             compose.onNode(hasText(unconfirmed) and hasAnyAncestor(inThread)).assertIsDisplayed()
-            compose.onAllNodes(card).assertCountEquals(1)
+            compose.onAllNodes(hasText(unconfirmed) and messageList).assertCountEquals(1)
         }
-        assertResultsInThread()
+        assertSummaryInThread(confirmed)
+        assertSummaryInThread(alreadySatisfied)
+        assertSummaryInThread(unconfirmed)
 
+        openUnconfirmed()
+        compose.onNode(close and hasAnyAncestor(inThread)).performClick()
+        assertSummaryInThread(unconfirmed)
+        compose.onAllNodes(card).assertCountEquals(0)
+
+        openUnconfirmed()
         val laterPrompt = "こんにちは"
         send(laterPrompt)
         compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
@@ -285,12 +298,51 @@ class HomeRemoteControlInstrumentedTest {
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
         assertEquals(laterReply, fixture.messages().last().message)
+        // Moving on to the next turn closes the old controls without erasing the warning.
+        assertSummaryInThread(unconfirmed)
         compose.runOnUiThread { visible.value = false }
         compose.waitForIdle()
         compose.runOnUiThread { visible.value = true }
         compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
         compose.waitForIdle()
-        assertResultsInThread()
+        assertSummaryInThread(confirmed)
+        assertSummaryInThread(alreadySatisfied)
+        assertSummaryInThread(unconfirmed)
+        compose.onAllNodes(card).assertCountEquals(0)
+    }
+
+    @Test
+    fun sesameResultControlActionsCollapseWithoutChangingTheRecordedResult() {
+        val reply = "「玄関」の現在の鍵の状態は確認できていません。"
+        var refreshed = 0
+        var settingsOpened = 0
+        compose.setContent {
+            MaterialTheme {
+                SesameConversationResultCard(
+                    message = reply,
+                    metadata = SesameResultCardMetadata(SesameOperationOutcome.UNKNOWN, "test-registration"),
+                    onRefresh = { refreshed++ },
+                    onOpenSettings = { settingsOpened++ },
+                )
+            }
+        }
+
+        fun assertCollapsed() {
+            compose.onNodeWithTag("sesame-conversation-summary").assertIsDisplayed()
+            compose.onAllNodesWithTag("sesame-conversation-result").assertCountEquals(0)
+            compose.onAllNodesWithText(reply).assertCountEquals(1)
+        }
+        assertCollapsed()
+        compose.onNodeWithTag("sesame-conversation-expand").performClick()
+        compose.onNodeWithTag("sesame-conversation-refresh").performClick()
+        assertCollapsed()
+        compose.onNodeWithTag("sesame-conversation-expand").performClick()
+        compose.onNodeWithTag("sesame-conversation-settings").performClick()
+        assertCollapsed()
+        compose.runOnIdle {
+            assertEquals(1, refreshed)
+            assertEquals(1, settingsOpened)
+        }
     }
 
     @Test
