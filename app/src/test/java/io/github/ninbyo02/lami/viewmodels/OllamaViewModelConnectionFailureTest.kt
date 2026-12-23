@@ -412,7 +412,7 @@ class OllamaViewModelConnectionFailureTest {
                 ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
                 try {
                     vm.sendPrompt("first", "fixture-model", includeHistory = false)
-                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals("回答", (vm.uiState.value as? UiState.Success)?.outputText)
                     assertEquals(ContextWindowFetchState.LOADING, vm.latestInferenceStats.value?.contextWindowFetchState)
                     finishFirstShow.countDown()
                     withContext(Dispatchers.IO) {
@@ -423,7 +423,7 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(1, showRequests.get())
 
                     vm.sendPrompt("second", "fixture-model", includeHistory = false)
-                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals("回答", (vm.uiState.value as? UiState.Success)?.outputText)
                     val stats = withContext(Dispatchers.IO) {
                         withTimeout(5_000) {
                             vm.latestInferenceStats.first { it?.contextWindowFetchState == ContextWindowFetchState.AVAILABLE }
