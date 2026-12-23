@@ -11,7 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from scripts import device_update as deploy
@@ -64,6 +64,66 @@ class FakeDevice:
         self.current = digest
         if self.interrupt == "installed":
             raise subprocess.CalledProcessError(1, "adb")
+
+
+class SelectedAssistantBindingTest(unittest.TestCase):
+    component = PACKAGE + "/.assistant.LamiVoiceInteractionService"
+    ready = "  mComponent=" + component + "\n  mBound=true mService=android.service.voice.IVoiceInteractionService$Stub$Proxy@abc"
+    stale = "  mComponent=" + component + "\n  mBound=true mService=null"
+
+    def test_only_the_running_selected_service_counts_as_connected(self):
+        self.assertTrue(deploy.assistant_bound(self.ready, self.component))
+        self.assertTrue(deploy.assistant_bound(self.ready, PACKAGE + "/" + deploy.VOICE_SERVICE))
+        self.assertFalse(deploy.assistant_bound(self.stale, self.component))
+        self.assertFalse(deploy.assistant_bound(self.ready.replace("mBound=true", "mBound=false"), self.component))
+        self.assertFalse(deploy.assistant_bound(self.ready.replace(self.component, "other/.Service"), self.component))
+
+    def device(self, selection=None, binding=None):
+        device = Mock()
+        device.identity = "known-device"
+        device.read_identity.return_value = device.identity
+        device.selection = selection if selection is not None else self.component
+        device.binding = binding if binding is not None else self.ready
+
+        def shell(*args):
+            if args[0] == "settings":
+                return device.selection
+            if args[0] == "am":
+                return "0"
+            if args[0] == "dumpsys":
+                return device.binding
+            if args[0] == "sh":
+                device.binding = self.ready
+                return ""
+            raise AssertionError(args)
+
+        device.shell.side_effect = shell
+        return device
+
+    @patch.object(deploy.time, "sleep")
+    def test_rebinds_stale_selected_assistant_once(self, _sleep):
+        device = self.device(binding=self.stale)
+        deploy.ensure_selected_assistant_binding(device, PACKAGE)
+        rebinds = [call for call in device.shell.call_args_list if call.args[0] == "sh"]
+        self.assertEqual(len(rebinds), 1)
+        self.assertEqual(rebinds[0].args[-1], self.component)
+        self.assertEqual(device.selection, self.component)
+        self.assertEqual(device.binding, self.ready)
+
+    @patch.object(deploy.time, "sleep")
+    def test_healthy_and_other_assistants_are_left_connected(self, sleep):
+        for device in [self.device(), self.device(selection="other/.Service"), self.device(selection="")]:
+            deploy.ensure_selected_assistant_binding(device, PACKAGE)
+            self.assertFalse(any(call.args[0] == "sh" for call in device.shell.call_args_list))
+        sleep.assert_not_called()
+
+    @patch.object(deploy.time, "sleep")
+    def test_selection_change_during_binding_wait_is_preserved(self, sleep):
+        device = self.device(binding=self.stale)
+        sleep.side_effect = lambda _: setattr(device, "selection", "other/.Service")
+        deploy.ensure_selected_assistant_binding(device, PACKAGE)
+        self.assertFalse(any(call.args[0] == "sh" for call in device.shell.call_args_list))
+        self.assertEqual(device.selection, "other/.Service")
 
 
 class DeviceWorkflowTest(unittest.TestCase):
