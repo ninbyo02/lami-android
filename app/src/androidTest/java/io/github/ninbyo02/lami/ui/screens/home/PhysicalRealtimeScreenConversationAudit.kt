@@ -51,14 +51,19 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.resolvedSettingsDataStoreNameForTesting
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -429,6 +434,67 @@ class PhysicalRealtimeScreenConversationAudit {
             "speech_events" to speechEvents.toString())
         check(noiseEvents.isEmpty()) { "Non-speech noise triggered speech detection" }
         check(speechEvents.contains(true) && speechEvents.last() == false) { "Recorded Japanese speech was not detected" }
+    }
+
+    @Test(timeout = 45_000)
+    fun actualMicrophoneRejectsAmbientNoiseAndDetectsExternalSpeech() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalMicrophoneVadAudit") == "true")
+        val context = instrumentation.targetContext
+        SettingsPreferences(context).disableWakeWord()
+        val audio = context.getSystemService(AudioManager::class.java)
+        val levels = Collections.synchronizedList(mutableListOf<Pair<Long, Double>>())
+        val events = Collections.synchronizedList(mutableListOf<Pair<Long, Boolean>>())
+        val started = CompletableDeferred<Unit>()
+        var questionAt = 0L
+        ActivityScenario.launch(MainActivity::class.java).use {
+            ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context) }.use { source ->
+                coroutineScope {
+                    val capture = launch {
+                        source.stream(
+                            feedback = ChatLiveSpeechAudioFeedback(
+                                onSpeechActivity = { activity -> events += SystemClock.elapsedRealtime() to activity.speaking },
+                            ),
+                            onPcm = { bytes, count ->
+                                var sum = 0.0
+                                var squares = 0.0
+                                val samples = count / 2
+                                for (index in 0 until samples) {
+                                    val value = ((bytes[index * 2].toInt() and 0xff) or
+                                        (bytes[index * 2 + 1].toInt() shl 8)).toShort().toDouble()
+                                    sum += value
+                                    squares += value * value
+                                }
+                                if (samples > 0) levels += SystemClock.elapsedRealtime() to
+                                    sqrt((squares / samples - (sum / samples) * (sum / samples)).coerceAtLeast(0.0))
+                            },
+                        ) { started.complete(Unit) }
+                    }
+                    withTimeout(8_000) { started.await() }
+                    withTimeout(3_000) {
+                        while (audio.activeRecordingConfigurations.none { !it.isClientSilenced &&
+                                it.audioDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }) delay(50)
+                    }
+                    stage(instrumentation, "physical_microphone_noise_baseline")
+                    delay(4_000)
+                    questionAt = SystemClock.elapsedRealtime()
+                    stage(instrumentation, "physical_microphone_speak_now")
+                    delay(7_000)
+                    source.endInput()
+                    withTimeout(3_000) { capture.join() }
+                }
+            }
+        }
+        val quiet = levels.filter { it.first < questionAt }.map { it.second }
+        val spoken = levels.filter { it.first >= questionAt }.map { it.second }
+        check(questionAt > 0 && quiet.isNotEmpty() && spoken.isNotEmpty())
+        val noiseStarts = events.count { it.first < questionAt && it.second }
+        val spokenStarts = events.count { it.first >= questionAt && it.second }
+        stage(instrumentation, "physical_microphone_vad_checked", "quiet_starts" to noiseStarts.toString(),
+            "spoken_starts" to spokenStarts.toString(), "quiet_rms_average" to quiet.average().toString(),
+            "quiet_rms_max" to quiet.maxOrNull().toString(), "spoken_rms_max" to spoken.maxOrNull().toString())
+        check(noiseStarts == 0) { "Ambient microphone input began a speech turn: $noiseStarts" }
+        check(spokenStarts >= 1 && events.any { it.first >= questionAt && !it.second }) { "The external spoken question was not detected" }
     }
 
     private class RecordedFixtureSource(private val context: Context, private val queue: Channel<ByteArray>) : ChatLivePcmSource {

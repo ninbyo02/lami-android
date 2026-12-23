@@ -343,7 +343,7 @@ internal class LiveConversationSpeechCapture(
                     }
                 },
                 audioFeedback = ChatLiveSpeechAudioFeedback(
-                    requestEchoCancellation = true,
+                    requestEchoCancellation = speakerDuplexEnabled || headset(),
                     speakerAudio = speakerAudio,
                     canEndFollowUp = { text ->
                         active && !preparationBlocked && followUpIsCurrent() && isLiveConversationFollowUp(text)
