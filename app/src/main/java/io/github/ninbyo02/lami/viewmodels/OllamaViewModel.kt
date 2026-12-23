@@ -38,6 +38,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
+import io.github.ninbyo02.lami.ui.screens.settings.RemoteConnectionProfile
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
@@ -80,6 +81,7 @@ import retrofit2.Call
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 data class ModelInfo(
     val name: String,
@@ -239,9 +241,18 @@ class OllamaViewModel(
     private var markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT
     @Volatile
     private var remoteProvider: RemoteProvider = RemoteProvider.OLLAMA
-    @Volatile
-    private var lemonadeAutoUnloadMode: LemonadeAutoUnloadMode = LemonadeAutoUnloadMode.OFF
-    private val scheduledLemonadeUnloadJob = AtomicReference<Job?>()
+    private data class LemonadeUnloadTarget(val baseUrl: String, val mode: LemonadeAutoUnloadMode) {
+        fun matches(pending: PendingLemonadeAutoUnload): Boolean =
+            baseUrl == pending.baseUrl.trimEnd('/') && mode == pending.mode
+    }
+    private data class ScheduledLemonadeUnload(
+        val job: Job,
+        val target: LemonadeUnloadTarget,
+        val requestGeneration: Long,
+    )
+    private val scheduledLemonadeUnload = AtomicReference<ScheduledLemonadeUnload?>()
+    // Serialize reservation reads and writes separately from the network transport.
+    private val lemonadePendingMutex = Mutex()
     private val remoteTransportMutex = Mutex()
     private data class ModelSource(val baseUrl: String, val provider: RemoteProvider)
     private data class ModelDetailsKey(val source: ModelSource, val modelName: String)
@@ -369,26 +380,14 @@ class OllamaViewModel(
                 .collect { provider ->
                     remoteProvider = provider
                     updateAvailableModelsSource(currentModelSource())
-                    if (provider != RemoteProvider.LEMONADE) {
-                        cancelScheduledLemonadeUnload()
-                        settingsPreferences.clearPendingLemonadeAutoUnload()
-                    } else {
-                        restorePendingLemonadeAutoUnloadIfNeeded()
-                    }
                 }
         }
         viewModelScope.launch {
-            settingsPreferences.lemonadeAutoUnloadModeFlow
-                .distinctUntilChanged()
-                .collect { mode ->
-                    lemonadeAutoUnloadMode = mode
-                    if (mode == LemonadeAutoUnloadMode.OFF) {
-                        cancelScheduledLemonadeUnload()
-                        settingsPreferences.clearPendingLemonadeAutoUnload()
-                    } else {
-                        restorePendingLemonadeAutoUnloadIfNeeded()
-                    }
-                }
+            combine(baseUrl, settingsPreferences.remoteConnectionProfileFlow) { url, profile ->
+                profile.lemonadeUnloadTarget(url)
+            }.distinctUntilChanged().collect {
+                reconcileLemonadeAutoUnload()
+            }
         }
         if (shouldAutoLoadModels) {
             viewModelScope.launch {
@@ -633,10 +632,17 @@ class OllamaViewModel(
         var attachmentsRetained = false
         var scheduleUnload: (() -> Unit)? = null
         try {
-            settingsPreferences.getPendingLemonadeAutoUnloadOrNull()?.let { pending ->
+            lemonadePendingMutex.withLock {
                 ensureRemoteRequestGenerationActive(requestGeneration)
-                settingsPreferences.clearPendingLemonadeAutoUnload(pending)
+                // The new request invalidates the record currently in DataStore, including
+                // a write that was already in progress when the old job was cancelled.
+                withContext(NonCancellable) {
+                    settingsPreferences.clearPendingLemonadeAutoUnloadIf {
+                        isRemoteRequestGenerationActive(requestGeneration)
+                    }
+                }
             }
+            ensureRemoteRequestGenerationActive(requestGeneration)
             val activeBaseUrl = RetrofitClient.approvedBaseUrl(expectedBaseUrl)
             val profile = activeBaseUrl?.let { settingsPreferences.remoteProfileFor(it) }
             if (activeBaseUrl == null || profile == null || RetrofitClient.approvedBaseUrl(activeBaseUrl) == null) {
@@ -1308,39 +1314,90 @@ class OllamaViewModel(
     }
 
     private fun cancelScheduledLemonadeUnload() {
-        scheduledLemonadeUnloadJob.getAndSet(null)?.cancel()
+        scheduledLemonadeUnload.getAndSet(null)?.job?.cancel()
     }
 
-    private fun launchScheduledLemonadeUnload(work: suspend () -> Unit) {
+    private fun launchScheduledLemonadeUnload(
+        target: LemonadeUnloadTarget,
+        requestGeneration: Long,
+        work: suspend (ScheduledLemonadeUnload) -> Unit,
+    ) {
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val scheduled = scheduledLemonadeUnload.get()
+                ?.takeIf { it.job === currentCoroutineContext()[Job] } ?: return@launch
             try {
-                work()
+                work(scheduled)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 Log.w("LemonadeUnload", "Auto-unload failed: ${failure.remoteFailureLogDetails()}")
             } finally {
-                scheduledLemonadeUnloadJob.compareAndSet(currentCoroutineContext()[Job], null)
+                scheduledLemonadeUnload.compareAndSet(scheduled, null)
             }
         }
-        scheduledLemonadeUnloadJob.getAndSet(job)?.cancel()
-        job.start()
+        val candidate = ScheduledLemonadeUnload(job, target, requestGeneration)
+        while (isRemoteRequestGenerationActive(requestGeneration) && !hasActiveRemoteRequest()) {
+            val previous = scheduledLemonadeUnload.get()
+            if (previous != null && previous.requestGeneration >= requestGeneration) break
+            if (scheduledLemonadeUnload.compareAndSet(previous, candidate)) {
+                previous?.job?.cancel()
+                if (!job.start()) scheduledLemonadeUnload.compareAndSet(candidate, null)
+                return
+            }
+        }
+        job.cancel()
     }
 
-    private fun restorePendingLemonadeAutoUnloadIfNeeded() {
-        viewModelScope.launch {
-            val generation = remoteRequestGeneration
-            val pending = settingsPreferences.getPendingLemonadeAutoUnloadOrNull() ?: return@launch
-            if (!isRemoteRequestGenerationActive(generation) || hasActiveRemoteRequest()) return@launch
-            if (remoteProvider != RemoteProvider.LEMONADE || pending.mode != lemonadeAutoUnloadMode ||
-                pending.baseUrl.trimEnd('/') != baseUrl.value.trimEnd('/') || pending.expectedLastUse == null
-            ) {
-                settingsPreferences.clearPendingLemonadeAutoUnload(pending)
-                return@launch
-            }
-            launchScheduledLemonadeUnload {
+    private fun RemoteConnectionProfile.lemonadeUnloadTarget(selectedUrl: String): LemonadeUnloadTarget? {
+        if (provider != RemoteProvider.LEMONADE || unloadMode.delayMs == null) return null
+        // A registered endpoint includes its URL in the same profile as its provider
+        // and mode. The legacy profile uses the already selected URL.
+        val url = connection.baseUrl.ifBlank { selectedUrl }.trimEnd('/')
+        if (url.isBlank()) return null
+        return LemonadeUnloadTarget(url, unloadMode)
+    }
+
+    private fun isLemonadeUnloadCurrent(scheduled: ScheduledLemonadeUnload): Boolean =
+        scheduledLemonadeUnload.get() === scheduled && scheduled.job.isActive &&
+            isRemoteRequestGenerationActive(scheduled.requestGeneration) && !hasActiveRemoteRequest() &&
+            baseUrl.value.trimEnd('/') == scheduled.target.baseUrl
+
+    private suspend fun currentLemonadeUnloadProfile(
+        scheduled: ScheduledLemonadeUnload,
+        pending: PendingLemonadeAutoUnload? = null,
+    ): RemoteConnectionProfile? {
+        if (!isLemonadeUnloadCurrent(scheduled)) return null
+        if (pending != null && pending.mode.delayMs != 0L &&
+            settingsPreferences.getPendingLemonadeAutoUnloadOrNull() != pending
+        ) return null
+        val profile = settingsPreferences.remoteConnectionProfileFlow.first()
+        return profile.takeIf {
+            it.lemonadeUnloadTarget(baseUrl.value) == scheduled.target && isLemonadeUnloadCurrent(scheduled)
+        }
+    }
+
+    private suspend fun reconcileLemonadeAutoUnload() = lemonadePendingMutex.withLock {
+        val pending = settingsPreferences.getPendingLemonadeAutoUnloadOrNull()
+        val scheduled = scheduledLemonadeUnload.get()
+        // Flow emissions are a trigger. Inspect the latest complete profile inside
+        // the reservation lock, so delayed collectors cannot apply stale settings.
+        val target = settingsPreferences.remoteConnectionProfileFlow.first().lemonadeUnloadTarget(baseUrl.value)
+        if (scheduled != null && scheduled.target != target &&
+            scheduledLemonadeUnload.compareAndSet(scheduled, null)
+        ) {
+            scheduled.job.cancel()
+        }
+        if (pending == null) return@withLock
+        if (target == null || !target.matches(pending) || pending.expectedLastUse == null || pending.mode.delayMs == 0L) {
+            settingsPreferences.clearPendingLemonadeAutoUnload(pending)
+            return@withLock
+        }
+        // Only startup can restore a saved reservation. A request in this ViewModel
+        // clears the previous reservation and owns any replacement it schedules.
+        if (remoteRequestGeneration == 0L) {
+            launchScheduledLemonadeUnload(target, 0L) { restored ->
                 delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
-                runLemonadeAutoUnload(pending, generation)
+                runLemonadeAutoUnload(pending, restored)
             }
         }
     }
@@ -1354,7 +1411,10 @@ class OllamaViewModel(
     ) {
         val delayMs = mode.delayMs ?: return
         val targetModel = modelName?.takeIf { it.isNotBlank() } ?: return
-        launchScheduledLemonadeUnload {
+        val target = LemonadeUnloadTarget(baseUrl.trimEnd('/'), mode)
+        launchScheduledLemonadeUnload(target, requestGeneration) { scheduled ->
+            val profile = currentLemonadeUnloadProfile(scheduled) ?: return@launchScheduledLemonadeUnload
+            if (profile.connection != connection) return@launchScheduledLemonadeUnload
             val lastUse = if (delayMs == 0L) null else try {
                 RemoteModelRelease(RemoteProvider.LEMONADE, baseUrl, connection)
                     .models().firstOrNull { it.id == targetModel }?.lastUsed ?: return@launchScheduledLemonadeUnload
@@ -1362,45 +1422,83 @@ class OllamaViewModel(
                 Log.w("LemonadeUnload", "Failed to capture model state: ${error.remoteFailureLogDetails()}")
                 return@launchScheduledLemonadeUnload
             }
-            if (!isRemoteRequestGenerationActive(requestGeneration) || hasActiveRemoteRequest()) return@launchScheduledLemonadeUnload
+            if (!isLemonadeUnloadCurrent(scheduled)) return@launchScheduledLemonadeUnload
             val pending = PendingLemonadeAutoUnload(
                 baseUrl = baseUrl, targetModel = targetModel, mode = mode,
                 deadlineEpochMs = System.currentTimeMillis() + delayMs, expectedLastUse = lastUse,
+                reservationId = UUID.randomUUID().toString(),
             )
-            if (delayMs > 0L) settingsPreferences.savePendingLemonadeAutoUnload(pending)
+            if (delayMs > 0L) {
+                val saved = lemonadePendingMutex.withLock {
+                    if (!isLemonadeUnloadCurrent(scheduled)) return@withLock false
+                    // Let an in-progress transaction finish before releasing the mutex.
+                    // A newer request or invalidation can then remove its actual result.
+                    withContext(NonCancellable) {
+                        settingsPreferences.savePendingLemonadeAutoUnload(pending) { stored, current ->
+                            stored == null && current.lemonadeUnloadTarget(this@OllamaViewModel.baseUrl.value) == target &&
+                                current.connection == connection && isLemonadeUnloadCurrent(scheduled)
+                        }
+                    }
+                }
+                if (!saved) return@launchScheduledLemonadeUnload
+            }
             delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
-            runLemonadeAutoUnload(pending, requestGeneration)
+            runLemonadeAutoUnload(pending, scheduled)
         }
     }
 
-    private suspend fun runLemonadeAutoUnload(pending: PendingLemonadeAutoUnload, requestGeneration: Long) {
-        val job = currentCoroutineContext()[Job]
-        fun stillCurrent(): Boolean = isRemoteRequestGenerationActive(requestGeneration) &&
-            !hasActiveRemoteRequest() && scheduledLemonadeUnloadJob.get() === job &&
-            baseUrl.value.trimEnd('/') == pending.baseUrl.trimEnd('/')
+    private suspend fun runLemonadeAutoUnload(
+        pending: PendingLemonadeAutoUnload,
+        scheduled: ScheduledLemonadeUnload,
+    ) {
+        var admitted = false
+        var preserveReservation = false
         try {
-            remoteTransportMutex.withLock {
-                if (!stillCurrent()) return@withLock
-                val profile = settingsPreferences.remoteProfileFor(pending.baseUrl, RemoteProvider.LEMONADE)
-                if (profile.provider != RemoteProvider.LEMONADE || profile.unloadMode != pending.mode) return@withLock
+            remoteTransportMutex.withLock transport@{
+                val profile = lemonadePendingMutex.withLock {
+                    currentLemonadeUnloadProfile(scheduled, pending)
+                } ?: return@transport
                 RemoteModelRelease(profile.provider, pending.baseUrl, profile.connection).release(
                     pending.targetModel, pending.expectedLastUse,
                     allowRelease = {
-                        // Before the POST, a new request can cancel the pending job. Once
-                        // admitted, wait for the unload under this same transport lock.
-                        // Cancelling a sent POST cannot undo the server-side operation.
-                        stillCurrent() && scheduledLemonadeUnloadJob.compareAndSet(job, null)
+                        lemonadePendingMutex.withLock admission@{
+                            if (!isLemonadeUnloadCurrent(scheduled)) return@admission false
+                            fun admit(current: RemoteConnectionProfile): Boolean =
+                                current.lemonadeUnloadTarget(baseUrl.value) == scheduled.target &&
+                                    current.connection == profile.connection && isLemonadeUnloadCurrent(scheduled) &&
+                                    scheduledLemonadeUnload.compareAndSet(scheduled, null)
+                            // Consume a delayed reservation and admit the POST in the
+                            // same DataStore transaction. A later inference still waits
+                            // on the transport lock once admission succeeds.
+                            admitted = if (pending.mode.delayMs == 0L) {
+                                admit(settingsPreferences.remoteConnectionProfileFlow.first())
+                            } else {
+                                withContext(NonCancellable) {
+                                    settingsPreferences.consumePendingLemonadeAutoUnload(pending, ::admit)
+                                }
+                            }
+                            admitted
+                        }
                     },
                 )
             }
         } catch (cancelled: CancellationException) {
+            // A restart during a health check can resume a still-valid durable
+            // reservation. New inference and settings changes invalidate it themselves.
+            preserveReservation = !admitted
             throw cancelled
         } catch (error: IOException) {
             Log.w("LemonadeUnload", "Failed to auto-unload Lemonade model: ${error.remoteFailureLogDetails()}")
         } catch (error: IllegalStateException) {
             Log.i("LemonadeUnload", "Auto-unload skipped: ${error.remoteFailureLogDetails()}")
         } finally {
-            withContext(NonCancellable) { settingsPreferences.clearPendingLemonadeAutoUnload(pending) }
+            if (pending.mode.delayMs != 0L && !preserveReservation) {
+                withContext(NonCancellable) {
+                    lemonadePendingMutex.withLock {
+                        settingsPreferences.clearPendingLemonadeAutoUnload(pending)
+                    }
+                }
+            }
         }
     }
 

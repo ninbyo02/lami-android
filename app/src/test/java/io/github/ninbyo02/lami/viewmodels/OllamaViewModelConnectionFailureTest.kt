@@ -58,6 +58,7 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
+import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -196,6 +197,75 @@ class OllamaViewModelConnectionFailureTest {
                 }
             }
         } finally {
+            settings.saveLemonadeAutoUnloadMode(previousMode)
+        }
+    }
+
+    @Test
+    fun `clearing an old Lemonade reservation preserves the replacement with another mode`() = runTest(dispatcher) {
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previous = settings.getPendingLemonadeAutoUnloadOrNull()
+        val old = PendingLemonadeAutoUnload("http://localhost:13305", "fixture-model",
+            LemonadeAutoUnloadMode.AFTER_5_MIN, 12345L, 10L)
+        val replacement = old.copy(mode = LemonadeAutoUnloadMode.AFTER_15_MIN)
+        try {
+            settings.savePendingLemonadeAutoUnload(old)
+            settings.savePendingLemonadeAutoUnload(replacement)
+            settings.clearPendingLemonadeAutoUnload(old)
+            assertEquals(replacement, settings.getPendingLemonadeAutoUnloadOrNull())
+        } finally {
+            settings.getPendingLemonadeAutoUnloadOrNull()?.let { settings.clearPendingLemonadeAutoUnload(it) }
+            previous?.let { settings.savePendingLemonadeAutoUnload(it) }
+        }
+    }
+
+    @Test
+    fun `a restored Lemonade reservation deleted during its health check cannot unload`() = runTest(dispatcher) {
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousMode = settings.lemonadeAutoUnloadModeFlow.first()
+        val previous = settings.getPendingLemonadeAutoUnloadOrNull()
+        val healthStarted = CountDownLatch(1)
+        val finishHealth = CountDownLatch(1)
+        val unloadPosted = CountDownLatch(1)
+        try {
+            settings.saveLemonadeAutoUnloadMode(LemonadeAutoUnloadMode.AFTER_5_MIN)
+            LocalStreamingChatServer(management = { line, _, _ ->
+                when {
+                    line.startsWith("GET /v1/health ") -> {
+                        healthStarted.countDown()
+                        check(finishHealth.await(10, TimeUnit.SECONDS))
+                        200 to JSONObject().put("all_models_loaded", org.json.JSONArray().put(
+                            JSONObject().put("model_name", "fixture-model").put("last_use", 10L)))
+                    }
+                    line.startsWith("POST /v1/unload ") -> {
+                        unloadPosted.countDown()
+                        200 to JSONObject()
+                    }
+                    else -> 200 to JSONObject()
+                }
+            }).use { server ->
+                val url = "${server.url}/v1"
+                val pending = PendingLemonadeAutoUnload(url, "fixture-model", LemonadeAutoUnloadMode.AFTER_5_MIN,
+                    System.currentTimeMillis() - 1000L, 10L)
+                settings.savePendingLemonadeAutoUnload(pending)
+                withReplyLoggingModel(url, RemoteProvider.LEMONADE, ChatRepository(FakeMessageDao(), FakeChatDao())) {
+                    try {
+                        assertTrue("The saved reservation must be restored", withContext(Dispatchers.IO) {
+                            healthStarted.await(5, TimeUnit.SECONDS)
+                        })
+                        settings.clearPendingLemonadeAutoUnload(pending)
+                        finishHealth.countDown()
+                        assertFalse("A deleted reservation sent an unload request", withContext(Dispatchers.IO) {
+                            unloadPosted.await(1, TimeUnit.SECONDS)
+                        })
+                    } finally {
+                        finishHealth.countDown()
+                    }
+                }
+            }
+        } finally {
+            settings.getPendingLemonadeAutoUnloadOrNull()?.let { settings.clearPendingLemonadeAutoUnload(it) }
+            previous?.let { settings.savePendingLemonadeAutoUnload(it) }
             settings.saveLemonadeAutoUnloadMode(previousMode)
         }
     }
@@ -978,7 +1048,7 @@ class OllamaViewModelConnectionFailureTest {
     }
 }
 
-private class FakeChatDao : ChatDao {
+internal class FakeChatDao : ChatDao {
     override suspend fun upsertChat(chat: Chat): Long = 1L
     override fun getAllChats() = flowOf(emptyList<Chat>())
     override suspend fun getChatById(chatId: Int): Chat? = null
@@ -989,7 +1059,7 @@ private class FakeChatDao : ChatDao {
     override suspend fun deleteChatRow(chat: Chat) = Unit
 }
 
-private class FakeMessageDao(private val initial: List<Message> = emptyList()) : MessageDao {
+internal class FakeMessageDao(private val initial: List<Message> = emptyList()) : MessageDao {
     override suspend fun insertMessage(message: Message) = Unit
     override suspend fun insertMessageAndReturnId(message: Message): Long = 1L
     override fun getAllMessages(chatId: Int) = flowOf(initial)
@@ -1045,7 +1115,7 @@ private class FakeMessageDao(private val initial: List<Message> = emptyList()) :
     override suspend fun deleteMessage(message: Message) = Unit
 }
 
-private class FakeModelPreferenceDao : ModelPreferenceDao {
+internal class FakeModelPreferenceDao : ModelPreferenceDao {
     val selected = linkedMapOf<String, SelectedModel>()
 
     override suspend fun getByBaseUrl(baseUrl: String): SelectedModel? = selected[baseUrl]
