@@ -12,8 +12,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -76,9 +76,9 @@ internal fun AssistantSettingsRow() {
             )
             HorizontalDivider(Modifier.padding(horizontal = 12.dp))
             SettingsNavRowItem(
-                headline = "画面アクセスの設定",
-                supporting = "Androidで画面のテキスト・スクリーンショットを許可",
-                leadingIcon = Icons.Filled.Visibility,
+                headline = "アシスタント設定を変更",
+                supporting = "標準アシスタント・画面アクセス",
+                leadingIcon = Icons.Filled.Settings,
                 testTag = "assistant-screen-access-settings",
                 onClick = ::openAndroidSettings,
             )
