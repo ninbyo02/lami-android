@@ -13,6 +13,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -52,11 +53,52 @@ class DisplayedChatCleanupTest {
             assertNull(database.chatDao().getChatById(abandonedId))
             assertNotNull(database.chatDao().getChatById(displayedId))
 
+            // Even a second repository on the same database must honor the screen's claim.
+            val cleanup = ChatRepository(database)
+            assertEquals(0, cleanup.cleanupEmptyTempPlaceholderChats())
+            assertFalse(cleanup.deleteChatIfStillEmptyTempPlaceholder(displayedId))
+
             advanceTimeBy(600_001)
             runCurrent()
 
             model.insertMessage(Message(chatId = displayedId, message = "こんにちは", isSendbyMe = true))
             assertEquals("こんにちは", database.messageDao().getAllMessages(displayedId).first().single().message)
+        }
+    }
+
+    @Test fun creationAndConcurrentCleanupCannotRemoveTheDisplayedChat() = runTest(dispatcher) {
+        withModel { model, database ->
+            val cleanup = ChatRepository(database)
+            val owner = Any()
+            repeat(10) {
+                val creating = async { model.insertChatAndReturnId(placeholder, displayOwner = owner) }
+                val cleaning = async { cleanup.cleanupEmptyTempPlaceholderChats() }
+                val displayedId = creating.await()
+                cleaning.await()
+
+                assertNotNull(database.chatDao().getChatById(displayedId))
+                model.insertMessage(Message(chatId = displayedId, message = "こんにちは", isSendbyMe = true))
+                assertEquals(1, database.messageDao().countMessages(displayedId))
+            }
+        }
+    }
+
+    @Test fun aChatRemovedByAnOlderBuildCanBeRecoveredWithoutReusingTheId() = runTest(dispatcher) {
+        withModel { model, database ->
+            val expiredId = database.chatDao().insertChat(placeholder).toInt()
+            assertTrue(ChatRepository(database).deleteChatIfStillEmptyTempPlaceholder(expiredId))
+
+            val owner = Any()
+            assertFalse(model.retainDisplayedChat(owner, expiredId))
+            val replacementId = model.insertChatAndReturnId(placeholder, displayOwner = owner)
+            assertTrue(replacementId > expiredId)
+            model.insertCompletedTurn(replacementId, "こんにちは", "こんにちは！")
+
+            assertNull(database.chatDao().getChatById(expiredId))
+            assertEquals(2, database.messageDao().countMessages(replacementId))
+            database.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                assertFalse(cursor.moveToFirst())
+            }
         }
     }
 

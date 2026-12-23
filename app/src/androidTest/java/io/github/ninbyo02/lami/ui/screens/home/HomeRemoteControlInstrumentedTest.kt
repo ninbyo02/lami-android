@@ -189,6 +189,7 @@ class HomeRemoteControlInstrumentedTest {
         }
         if (optIn != null && InstrumentationRegistry.getArguments().getString(optIn) != "true") return
         if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
+            testName.methodName == "missingChatRestoresAValidDestinationAndPreservesTheComposerDraft" ||
             testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
             testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel" ||
             testName.methodName == "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel" ||
@@ -292,6 +293,36 @@ class HomeRemoteControlInstrumentedTest {
         assertResultsInThread()
     }
 
+    @Test
+    fun missingChatRestoresAValidDestinationAndPreservesTheComposerDraft() {
+        val expiredChatId = fixture.createExpiredPlaceholder()
+        show(startChatId = expiredChatId)
+        compose.waitUntil(10_000) {
+            fixture.viewModel.chats.value.any { it.chatId > expiredChatId && it.titleSource == TitleSource.TEMP }
+        }
+        val recoveredChat = fixture.viewModel.chats.value.single { it.chatId > expiredChatId && it.titleSource == TitleSource.TEMP }
+        val question = "ラミィ、書斎ライトを消灯にして"
+        compose.onNodeWithTag(INPUT).performTextInput(question)
+        compose.waitUntil(5_000) { enabled(SEND) }
+        assertEquals(0, fixture.cleanupEmptyChats())
+
+        // Simulate an explicit deletion of the displayed row with a draft still in the composer.
+        fixture.deleteFixtureChat(recoveredChat)
+        compose.waitUntil(10_000) {
+            fixture.viewModel.chats.value.any { it.chatId > recoveredChat.chatId && it.titleSource == TitleSource.TEMP }
+        }
+        fixture.selectChat(fixture.viewModel.chats.value.single {
+            it.chatId > recoveredChat.chatId && it.titleSource == TitleSource.TEMP
+        }.chatId)
+        compose.onNodeWithTag(INPUT).assertTextContains(question)
+        compose.waitUntil(5_000) { enabled(SEND) }
+        compose.onNodeWithTag(SEND).performClick()
+        awaitPhase(InlineRemoteControlPhase.COMPLETED, timeoutMs = 10_000)
+        assertEquals(question, fixture.messages().single { it.isSendbyMe }.message)
+        assertEquals(1, fixture.cards().size)
+        assertEquals(0, fixture.foreignKeyViolations())
+    }
+
     @After fun cleanUp() {
         if (!::fixture.isInitialized) return
         fixture.releases.forEach { it.complete(Unit) }
@@ -302,7 +333,8 @@ class HomeRemoteControlInstrumentedTest {
         compose.runOnUiThread { fixture.viewModels.clear() }
         fixture.close()
         if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST,
-                "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel")) {
+                "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel",
+                "missingChatRestoresAValidDestinationAndPreservesTheComposerDraft")) {
             isolatedContext?.deleteOwnedState()
         } else {
             isolatedContext?.deleteOwnedPreferences()
@@ -2510,7 +2542,8 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
-        activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null) {
+        activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null,
+        startChatId: Int = fixture.chatId) {
         compose.setContent {
             MaterialTheme {
                 val snackbar = remember { SnackbarHostState() }
@@ -2526,7 +2559,7 @@ class HomeRemoteControlInstrumentedTest {
                     LaunchedEffect(nav) {
                         nav.currentBackStackEntryFlow.collect { visitedRoutes.add(it.destination.route.orEmpty()) }
                     }
-                    NavHost(navController = nav, startDestination = if (startAtRoot) Routes.CHAT_ROOT else Routes.chat(fixture.chatId)) {
+                    NavHost(navController = nav, startDestination = if (startAtRoot) Routes.CHAT_ROOT else Routes.chat(startChatId)) {
                         composable(Routes.CHAT_ROOT) { Home(nav, fixture.viewModel) }
                         composable(Routes.CHAT_WITH_ID_ROUTE,
                             arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) { type = NavType.IntType })) { entry ->
@@ -2671,7 +2704,8 @@ class HomeRemoteControlInstrumentedTest {
                     return id
                 }
             }
-            viewModel = OllamaViewModel(ChatRepository(chats.messageDao(), chatDao),
+            val repository = if (holdCreatedChats) ChatRepository(chats.messageDao(), chatDao) else ChatRepository(chats)
+            viewModel = OllamaViewModel(repository,
                 ModelPreferenceRepository(app.modelPreferenceDao()), settings, null,
                 serverUrl, shouldAutoLoadModels = false,
                 availableModelsFetcher = { _, _ -> emptyList() })
@@ -2758,6 +2792,18 @@ class HomeRemoteControlInstrumentedTest {
         fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
         fun appendCompletedTurn(prompt: String, reply: String, card: SesameResultCardMetadata? = null) = runBlocking {
             viewModel.insertCompletedTurn(chatId, prompt, reply, replySourceSummary = card?.encode())
+        }
+        fun createExpiredPlaceholder(): Int = runBlocking(Dispatchers.IO) {
+            val repository = ChatRepository(chats)
+            val id = repository.newChat(Chat(title = "New chat", titleSource = TitleSource.TEMP))
+            check(repository.deleteChatIfStillEmptyTempPlaceholder(id))
+            id
+        }
+        fun cleanupEmptyChats(): Int = runBlocking(Dispatchers.IO) { ChatRepository(chats).cleanupEmptyTempPlaceholderChats() }
+        fun deleteFixtureChat(chat: Chat) = runBlocking(Dispatchers.IO) { ChatRepository(chats).deleteChat(chat) }
+        fun selectChat(id: Int) { chatId = id }
+        fun foreignKeyViolations(): Int = runBlocking(Dispatchers.IO) {
+            chats.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { it.count }
         }
         fun cards() = messages().filter { it.isRemoteControlCard() }
         fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }
