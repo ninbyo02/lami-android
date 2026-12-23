@@ -56,9 +56,17 @@ internal suspend fun playWakeAcknowledgement(
     headset: Boolean,
     prepared: FloatArray?,
     expectedBluetoothInputType: Int? = null,
+    mediaVolume: WakeReplyMediaVolume? = null,
 ): Boolean {
     val audio = context.getSystemService(AudioManager::class.java)
     if (audio == null) {
+        prepared?.fill(0f)
+        return false
+    }
+    val replyMediaVolume = mediaVolume ?: readWakeReplyMediaVolume(audio)
+    // A silent TTS volume also silences the spoken confirmation. The haptic
+    // confirmation has already been delivered by the wake detector.
+    if (replyMediaVolume?.muted == true || replyMediaVolume?.level == 0) {
         prepared?.fill(0f)
         return false
     }
@@ -75,7 +83,7 @@ internal suspend fun playWakeAcknowledgement(
             repeat(2) { attempt ->
                 val outputType = try {
                     withTimeoutOrNull(REPLY_PLAYBACK_TIMEOUT_MS) {
-                        playWakeReplyPcm(audio, samples, headset, expectedBluetoothInputType)
+                        playWakeReplyPcm(audio, samples, headset, expectedBluetoothInputType, replyMediaVolume)
                     } ?: error("Wake reply playback timed out")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -110,6 +118,7 @@ private suspend fun playWakeReplyPcm(
     samples: FloatArray,
     headset: Boolean,
     expectedBluetoothInputType: Int?,
+    mediaVolume: WakeReplyMediaVolume?,
 ): Int = coroutineScope {
     val output = if (headset) awaitHeadsetOutput(audio, expectedBluetoothInputType) else null
     val silence = FloatArray(LamiPcmContract.SAMPLE_RATE / 20)
@@ -159,7 +168,7 @@ private suspend fun playWakeReplyPcm(
         } ?: error("Wake reply output route did not stabilize")
         confirmedOutput.set(verified)
         checkRoute(track)
-        replyVolume = acquireWakeReplyScoVolume(audio, verified)
+        replyVolume = acquireWakeReplyScoVolume(audio, verified, mediaVolume)
         if (replyVolume != null) {
             // Allow the headset to apply the HFP gain change before speech.
             chunks.send(FloatArray(LamiPcmContract.SAMPLE_RATE / 5))

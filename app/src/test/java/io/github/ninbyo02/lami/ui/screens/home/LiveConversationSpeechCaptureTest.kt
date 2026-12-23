@@ -9,7 +9,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveConversationSpeechCaptureTest {
-    private class Fixture(enableFollowUp: Boolean = false, val enableRetry: Boolean = false) : AutoCloseable {
+    private class Fixture(
+        enableFollowUp: Boolean = false,
+        val enableRetry: Boolean = false,
+        screenSharing: Boolean = false,
+        speakerDuplexEnabled: Boolean = true,
+        headsetConnected: Boolean = false,
+    ) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val final = CompletableDeferred<ChatLiveSpeechResult>()
         lateinit var callbacks: ChatLiveSpeechCallbacks
@@ -60,7 +66,7 @@ class LiveConversationSpeechCaptureTest {
             current = { reply },
             interrupt = { stops++; reply = reply.copy(busy = false, speaking = false, readingReply = false); true },
             framesAt = { _, _ -> frames }, backchannels = backchannels, backchannelEnabled = false,
-            headset = { false }, requireAddress = { requireAddress }, clock = { now },
+            headset = { headsetConnected }, requireAddress = { requireAddress }, clock = { now },
             status = { phases += it }, echoReady = { echoReady = it },
             continuation = { continuation },
             appControl = { cameraControls && (!requireAddress || liveSpeechHasAddress(it)) &&
@@ -68,6 +74,8 @@ class LiveConversationSpeechCaptureTest {
             followUp = followUp,
             speakerVerification = verification.takeIf { enableFollowUp },
             recognizeSeparated = if (enableRetry) { waveform -> retryCalls++; decode(waveform) } else null,
+            includeFollowUpFrames = screenSharing,
+            speakerDuplexEnabled = speakerDuplexEnabled,
         )
         suspend fun begin(safe: Boolean = true) {
             callbacks.audioFeedback.onEchoCancellationReady(safe)
@@ -124,6 +132,19 @@ class LiveConversationSpeechCaptureTest {
             assertEquals(LiveFollowUpRecognitionEvent(LiveFollowUpRecognitionOutcome.RECOVERED, retried = true),
                 result.followUpRecognition)
             assertEquals(LiveSpeechCapturePhase.RECOGNIZING_AGAIN, f.phases.last())
+        }
+    }
+
+    @Test fun screenSharingKeepsTheSpeechBoundaryFramesForFollowUpRequests() = runBlocking {
+        Fixture(enableFollowUp = true, screenSharing = true).use { f ->
+            f.allowFollowUp()
+            val task = async(start = CoroutineStart.UNDISPATCHED) { f.capture.recognize() }
+            f.begin()
+            f.captureVoice()
+            f.finish("もう少し短く")
+            val result = task.await()
+            assertEquals(LiveSpeechAddress.FOLLOW_UP, result.decision?.address)
+            assertEquals(f.frames, result.frames)
         }
     }
 
@@ -357,6 +378,29 @@ class LiveConversationSpeechCaptureTest {
             assertEquals(0, f.stops); assertEquals(LiveSpeechIntent.REQUEST, result.decision!!.intent)
             assertEquals("カメラを切って", result.decision.text); assertTrue(result.frames.isEmpty())
         } finally { f.close() }
+    }
+
+    @Test fun speakerEchoCannotCreateAQuestionWhenTheRecognizerCannotReliablyCancelIt() = runBlocking {
+        Fixture(screenSharing = true, speakerDuplexEnabled = false).use { f ->
+            val task = async(start = CoroutineStart.UNDISPATCHED) { f.capture.recognize() }
+            f.begin(safe = true)
+            f.finish("この画面の表示設定について説明して")
+            val result = task.await()
+            assertFalse(f.echoReady)
+            assertEquals(LiveSpeechIntent.IGNORE, result.decision?.intent)
+            assertEquals(0, f.stops)
+        }
+    }
+
+    @Test fun aHeadsetStillAllowsInterruptionDuringTheReply() = runBlocking {
+        Fixture(screenSharing = true, speakerDuplexEnabled = false, headsetConnected = true).use { f ->
+            val task = async(start = CoroutineStart.UNDISPATCHED) { f.capture.recognize() }
+            f.begin(safe = false)
+            f.finish("この画面の表示設定について説明して")
+            val result = task.await()
+            assertEquals(LiveSpeechIntent.REQUEST, result.decision?.intent)
+            assertEquals(1, f.stops)
+        }
     }
 
     @Test fun aFollowUpRemembersTheDeadlineAtSpeechOnsetAndCarriesNoImages() = runBlocking {

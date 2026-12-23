@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.viewmodels.RemoteResponseException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -94,6 +95,67 @@ class LiveAnswerGenerationTest {
         }.exceptionOrNull() as LiveAnswerTimeoutException
         assertEquals(LiveAnswerWait.COMPLETION, failure.wait)
         assertEquals(200L, currentTime)
+    }
+
+    @Test fun aColdRemoteVisionModelCanStartAfterTheOrdinaryLiveDeadline() = runTest {
+        var requests = 0
+        val answer = generateLiveAnswer(
+            isCurrent = { true }, timeouts = LiveAnswerTimeouts.forRemote(hasMedia = true),
+        ) { attempt ->
+            requests++
+            delay(140_000)
+            assertTrue(attempt.publishText())
+            "音量設定です。"
+        }
+        assertEquals("音量設定です。", answer)
+        assertEquals(1, requests)
+        assertEquals(140_000L, currentTime)
+    }
+
+    @Test fun anExplicitBusyResponseDoesNotSubmitAnotherRequest() = runTest {
+        val busy = RemoteResponseException(RemoteResponseException.Reason.GPU_BUSY, 409)
+        var requests = 0
+        val failure = runCatching {
+            generateLiveAnswer<String>(
+                isCurrent = { true },
+                shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
+            ) {
+                requests++
+                throw busy
+            }
+        }.exceptionOrNull() as RemoteResponseException
+        assertEquals(RemoteResponseException.Reason.GPU_BUSY, failure.reason)
+        assertEquals(409, failure.httpStatus)
+        assertEquals(1, requests)
+    }
+
+    @Test fun reasoningProgressCanContinueBeyondTheFirstTextDeadline() = runTest {
+        val result = generateLiveAnswer(isCurrent = { true }, timeouts = timeouts) { attempt ->
+            repeat(5) {
+                delay(30)
+                assertTrue(attempt.reportProgress())
+            }
+            delay(20)
+            assertTrue(attempt.publishText())
+            "画面に明るさの設定があります。"
+        }
+        assertEquals("画面に明るさの設定があります。", result)
+        assertEquals(170L, currentTime)
+    }
+
+    @Test fun aStalledReasoningStreamCanRetryBeforeAnyVisibleText() = runTest {
+        var attempts = 0
+        val result = generateLiveAnswer(isCurrent = { true }, timeouts = timeouts) { attempt ->
+            if (++attempts == 1) {
+                delay(30)
+                assertTrue(attempt.reportProgress())
+                awaitCancellation()
+            }
+            "再試行の回答"
+        }
+        assertEquals("再試行の回答", result)
+        assertEquals(2, attempts)
+        assertEquals(70L, currentTime)
     }
 
     @Test fun cancellationAndSupersededTurnsDoNotRetry() = runTest {

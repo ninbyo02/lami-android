@@ -1,9 +1,15 @@
 package io.github.ninbyo02.lami
 
 import android.app.ActivityManager
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.util.Rational
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import io.github.ninbyo02.lami.assistant.AssistantLauncher
+import io.github.ninbyo02.lami.assistant.AssistantScreenHandoff
 import io.github.ninbyo02.lami.assistant.IntegratedAssistantRequests
 
 import android.content.pm.ActivityInfo
@@ -59,6 +65,8 @@ import androidx.navigation.navArgument
 import io.github.ninbyo02.lami.navigation.Routes
 import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.ui.screens.home.Home
+import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationService
+import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationShare
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
@@ -99,6 +107,7 @@ class MainActivity : ComponentActivity() {
     private val readyTaskRuntime get() = (startupState as? StartupState.Ready)?.startup?.taskRuntime
     private lateinit var navigationRequests: MainActivityNavigation
     private val taskVisibilityOwner = Any()
+    private var screenConversationId: Long? = null
     internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
     private val heldEngineLifecycleBridge by lazy {
         HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
@@ -358,8 +367,9 @@ class MainActivity : ComponentActivity() {
     private fun acceptAssistantIntent(request: Intent) {
         val launch = AssistantLauncher.consumeLaunch(this, request) ?: return
         val wake = launch.wakeDetection
-        if (wake != null) IntegratedAssistantRequests.requestFromWakeWord(wake)
-        else IntegratedAssistantRequests.request(launch.autoSubmit)
+        val screen = launch.screenTicket?.let(AssistantScreenHandoff::consume)
+        if (wake != null) IntegratedAssistantRequests.requestFromWakeWord(wake, screen)
+        else IntegratedAssistantRequests.request(launch.autoSubmit, screen)
     }
 
     private fun prepareStartupVoice(preferences: SettingsPreferences) {
@@ -403,7 +413,43 @@ class MainActivity : ComponentActivity() {
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
     }
 
+    internal fun startScreenConversation(consent: Intent): Long? =
+        ScreenConversationShare.start(applicationContext, consent)?.also { screenConversationId = it }
+
+    internal fun enterScreenConversationPip(sessionId: Long): Boolean {
+        if (screenConversationId != sessionId || !ScreenConversationShare.beginPip(sessionId)) return false
+        val entered = runCatching {
+            val stop = RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                "共有を終了", "画面共有と会話を終了",
+                ScreenConversationService.stopAction(this, sessionId),
+            )
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .setSeamlessResizeEnabled(false)
+                    .setActions(listOf(stop))
+                    .build(),
+            )
+        }.getOrElse { failure ->
+            Log.w("LamiScreenConversation", "Could not enter picture-in-picture", failure)
+            false
+        }
+        if (!entered) ScreenConversationShare.pipChanged(sessionId, false)
+        return entered
+    }
+
+    internal fun closeScreenConversationPip(sessionId: Long) {
+        if (screenConversationId == sessionId && isInPictureInPictureMode) finish()
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        screenConversationId?.let { ScreenConversationShare.pipChanged(it, inPip) }
+    }
+
     override fun onStop() {
+        screenConversationId?.let { ScreenConversationShare.stop(applicationContext, it) }
         readyTaskRuntime?.onHidden(taskVisibilityOwner)
         if (!isChangingConfigurations) {
             IntegratedAssistantRequests.cancelLatest()
@@ -413,6 +459,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        screenConversationId?.let { ScreenConversationShare.stop(applicationContext, it) }
         readyTaskRuntime?.onHidden(taskVisibilityOwner)
         super.onDestroy()
     }

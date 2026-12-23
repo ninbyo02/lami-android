@@ -116,6 +116,10 @@ git lami-device status --serial HOST:PORT
 意図的な資産削除には `--allow-removed assets/example.gguf` を対象ごとに指定し、
 `--removal-reason '削除理由'` を添える。
 
+実機でLAMIの音声アシスタントが既に選択されている場合はAPK照合後にAndroidとの
+サービス接続も確認する。更新直後に接続が戻らない場合は、選択済みコンポーネントの
+再接続を試みる。接続できない場合はその状態を表示する。
+
 外部でビルドしたAPKを使う場合は、そのビルド元のcleanなcheckoutで
 `install-apk` を実行する。ビルド記録にあるSHA-256を渡す。ソースが管理ブランチ、
 待機中のコミットおよび最新のfutureを含む場合に限って、同じ検証でインストールする。

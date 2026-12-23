@@ -100,6 +100,7 @@ internal fun rememberLiveConversationVision(
     route: GenieXRoute?,
     sessionId: Long?,
     prepareModel: Boolean,
+    screenSessionId: Long? = null,
 ): GenieXClient.ResidentVision? {
     val debugReuse = BuildConfig.DEBUG && Log.isLoggable("LamiLiveGenieXReuse", Log.DEBUG)
     if (sessionId == null || route?.compute != ComputeTarget.NPU || !route.model.imageInputSupported ||
@@ -110,7 +111,7 @@ internal fun rememberLiveConversationVision(
     var vision by remember(client, lifecycle, route, sessionId, prepareModel) {
         mutableStateOf<GenieXClient.ResidentVision?>(null)
     }
-    DisposableEffect(client, lifecycle, route, sessionId, prepareModel) {
+    DisposableEffect(client, lifecycle, route, sessionId, prepareModel, screenSessionId) {
         fun acquire() {
             if (vision == null) vision = client.bindResidentVision(prewarmRoute = route.takeIf { prepareModel })
         }
@@ -121,7 +122,8 @@ internal fun rememberLiveConversationVision(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> acquire()
-                Lifecycle.Event.ON_PAUSE -> release()
+                Lifecycle.Event.ON_PAUSE -> if (!ScreenConversationShare.isContinuingInPip(screenSessionId)) release()
+                Lifecycle.Event.ON_STOP -> release()
                 else -> Unit
             }
         }

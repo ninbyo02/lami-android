@@ -42,17 +42,21 @@ class WakeFeedbackTest {
     }
 
     @Test
-    fun scoGainCorrectionIsBoundedByExistingMediaVolume() {
-        assertEquals(4, wakeReplyScoVolumeTarget(1, 1, 10, 10, 15))
+    fun scoGainCorrectionMatchesTheMediaVolumeRange() {
+        assertEquals(7, wakeReplyScoVolumeTarget(1, 1, 10, 10, 15))
         assertEquals(2, wakeReplyScoVolumeTarget(1, 1, 10, 3, 15))
-        assertEquals(4, wakeReplyScoVolumeTarget(1, 1, 10, 15, 15))
+        assertEquals(10, wakeReplyScoVolumeTarget(1, 1, 10, 15, 15))
+        assertEquals(7, wakeReplyScoVolumeTarget(2, 1, 10, 10, 15))
+        assertEquals(2, wakeReplyScoVolumeTarget(8, 1, 10, 3, 15))
     }
 
     @Test
-    fun scoGainCorrectionPreservesNormalAndQuietVolumeChoices() {
-        assertNull(wakeReplyScoVolumeTarget(2, 1, 10, 10, 15))
+    fun scoGainCorrectionRespectsQuietAndUnchangedVolumeChoices() {
+        assertNull(wakeReplyScoVolumeTarget(7, 1, 10, 10, 15))
         assertNull(wakeReplyScoVolumeTarget(1, 1, 10, 0, 15))
         assertNull(wakeReplyScoVolumeTarget(1, 1, 10, 1, 15))
+        assertEquals(1, wakeReplyScoVolumeTarget(5, 1, 10, 1, 15))
         assertNull(wakeReplyScoVolumeTarget(1, 1, 10, 10, 0))
+        assertNull(wakeReplyScoVolumeTarget(1, 1, 10, 16, 15))
     }
 }
