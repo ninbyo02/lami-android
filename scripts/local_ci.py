@@ -333,6 +333,7 @@ class Runner:
                   "scripts.tests.test_cp_capture_guards", "scripts.tests.test_standard_gpu_opencl",
                   "scripts.tests.test_build_tts_integrated", "scripts.tests.test_gpu_token_stage_identity",
                   "scripts.tests.test_verify_litertlm_variant",
+                  "scripts.tests.test_verify_dependency_audit",
                   "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
                   "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
                   "scripts.tests.test_local_ci", "scripts.tests.test_android_release")
@@ -425,7 +426,11 @@ class Runner:
             return
 
         self.host_checks()
+        self.step("dependency-audit", *self.gradle,
+                  f"-Plami.dependencyAuditReport={self.log_dir / 'dependency-graph.json'}",
+                  ":verifyDependencyAudit")
         self.step("litertlm-variant-dependencies", *self.gradle, ":app:verifyLiteRtLmVariantDependencies")
+        self.step("infrared-tests", *self.gradle, ":infrared:testDebugUnitTest")
         if matches(paths, SIWC_PATHS):
             self.siwc()
         if self.reused_debug:
@@ -442,6 +447,7 @@ class Runner:
             self.step("debug-package", *self.gradle, ":app:assembleStandardDebug",
                       ":geniex-engine:assembleDebug")
             self.artifacts()
+        self.step("dependency-duplicate-classes", *self.gradle, ":verifyDependencyClasses")
         if self.mode == "promote":
             self.step("release-checks", *self.gradle, ":app:testStandardReleaseUnitTest",
                       ":app:lintStandardRelease")

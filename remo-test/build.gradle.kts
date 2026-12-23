@@ -30,12 +30,11 @@ kotlin {
 
 dependencies {
     implementation(project(":infrared"))
-    testImplementation(libs.junit)
-    // Android supplies org.json at runtime; use its JVM implementation in tests.
-    testImplementation("org.json:json:20180813")
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.monitor)
     // This test APK also hosts a LAMI-targeted maintenance Instrumentation.
-    // Its classpath precedes LAMI, so Lifecycle common must match the target app.
+    // Its classpath precedes LAMI, so Lifecycle and coroutine classes must match the target app.
     androidTestImplementation(libs.androidx.lifecycle.common)
+    androidTestImplementation(libs.kotlinx.coroutines.core)
     androidTestImplementation(libs.androidx.junit)
 }
