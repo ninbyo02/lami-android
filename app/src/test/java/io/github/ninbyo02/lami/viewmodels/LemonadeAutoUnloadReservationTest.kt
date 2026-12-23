@@ -418,6 +418,67 @@ class LemonadeAutoUnloadReservationTest {
         }
     }
 
+    @Test
+    fun restoresAndReschedulesForEquivalentSavedUrl() = runBlocking(main) {
+        withLemonadeSettings { settings ->
+            val loaded = AtomicBoolean(true)
+            val unloaded = CountDownLatch(1)
+            val posts = CopyOnWriteArrayList<String>()
+            LocalStreamingChatServer(management = { line, _, body ->
+                when {
+                    line.startsWith("GET /v1/health ") ->
+                        200 to if (loaded.get()) health("other-model", "fixture-model") else health("other-model")
+                    line.startsWith("POST /v1/unload ") -> {
+                        posts += JSONObject(body).getString("model_name")
+                        loaded.set(false)
+                        unloaded.countDown()
+                        200 to JSONObject()
+                    }
+                    else -> 200 to JSONObject()
+                }
+            }) { _, out ->
+                loaded.set(true)
+                writeReply(out)
+            }.use { server ->
+                val canonical = "${server.url}/v1"
+                // Legacy settings accepted this spelling and the profile migration
+                // retains the stored URL. Retrofit uses its canonical spelling.
+                val endpoint = BaseUrl(
+                    url = canonical.replaceFirst("http://", "HTTP://"),
+                    provider = RemoteProvider.LEMONADE.storageValue,
+                    unloadMode = LemonadeAutoUnloadMode.AFTER_5_MIN.storageValue,
+                )
+                val database = AppDatabase.getDatabase(RuntimeEnvironment.getApplication())
+                val dao = database.baseUrlDao()
+                val previous = dao.getActive()
+                val repository = BaseUrlRepository(dao)
+                val profiles = ServerProfiles(database)
+                val saved = endpoint.copy(id = dao.insert(endpoint).toInt())
+                try {
+                    profiles.selectEndpoint(saved)
+                    assertEquals(canonical, repository.activeBaseUrl.value)
+                    settings.savePendingLemonadeAutoUnload(expiredReservation(canonical))
+                    withModel(settings, repository.activeBaseUrl) { vm ->
+                        await(unloaded)
+                        awaitReservation(settings) { it == null }
+                        assertEquals(listOf("fixture-model"), posts.toList())
+
+                        vm.sendPrompt("new question", "fixture-model", includeHistory = false)
+                        assertTrue(vm.uiState.value is UiState.Success)
+                        val replacement = requireNotNull(awaitReservation(settings) { it?.targetModel == "fixture-model" })
+                        assertEquals(canonical, replacement.baseUrl.trimEnd('/'))
+                        assertNotNull(replacement.reservationId)
+                        assertEquals(listOf("fixture-model"), posts.toList())
+                    }
+                } finally {
+                    dao.deleteById(saved.id)
+                    if (previous != null) profiles.selectEndpoint(previous)
+                    else repository.refreshActiveBaseUrl()
+                }
+            }
+        }
+    }
+
     private suspend fun withLemonadeSettings(check: suspend (SettingsPreferences) -> Unit) {
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previous = settings.legacyServerSettings()

@@ -46,6 +46,7 @@ import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.util.RemoteChatAttachments
 import io.github.ninbyo02.lami.util.validateUrlFormat
+import io.github.ninbyo02.lami.util.normalizeServerBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -248,7 +249,7 @@ class OllamaViewModel(
     private var remoteProvider: RemoteProvider = RemoteProvider.OLLAMA
     private data class LemonadeUnloadTarget(val baseUrl: String, val mode: LemonadeAutoUnloadMode) {
         fun matches(pending: PendingLemonadeAutoUnload): Boolean =
-            baseUrl == pending.baseUrl.trimEnd('/') && mode == pending.mode
+            baseUrl == normalizeServerBaseUrl(pending.baseUrl) && mode == pending.mode
     }
     private data class ScheduledLemonadeUnload(
         val job: Job,
@@ -1357,15 +1358,16 @@ class OllamaViewModel(
         if (provider != RemoteProvider.LEMONADE || unloadMode.delayMs == null) return null
         // A registered endpoint includes its URL in the same profile as its provider
         // and mode. The legacy profile uses the already selected URL.
-        val url = connection.baseUrl.ifBlank { selectedUrl }.trimEnd('/')
-        if (url.isBlank()) return null
+        val url = normalizeServerBaseUrl(
+            connection.baseUrl.ifBlank { selectedUrl }, authenticated = connection.apiKey.isNotBlank(),
+        ) ?: return null
         return LemonadeUnloadTarget(url, unloadMode)
     }
 
     private fun isLemonadeUnloadCurrent(scheduled: ScheduledLemonadeUnload): Boolean =
         scheduledLemonadeUnload.get() === scheduled && scheduled.job.isActive &&
             isRemoteRequestGenerationActive(scheduled.requestGeneration) && !hasActiveRemoteRequest() &&
-            baseUrl.value.trimEnd('/') == scheduled.target.baseUrl
+            normalizeServerBaseUrl(baseUrl.value) == scheduled.target.baseUrl
 
     private suspend fun currentLemonadeUnloadProfile(
         scheduled: ScheduledLemonadeUnload,
@@ -1416,7 +1418,8 @@ class OllamaViewModel(
     ) {
         val delayMs = mode.delayMs ?: return
         val targetModel = modelName?.takeIf { it.isNotBlank() } ?: return
-        val target = LemonadeUnloadTarget(baseUrl.trimEnd('/'), mode)
+        val targetUrl = normalizeServerBaseUrl(baseUrl, authenticated = connection.apiKey.isNotBlank()) ?: return
+        val target = LemonadeUnloadTarget(targetUrl, mode)
         launchScheduledLemonadeUnload(target, requestGeneration) { scheduled ->
             val profile = currentLemonadeUnloadProfile(scheduled) ?: return@launchScheduledLemonadeUnload
             if (profile.connection != connection) return@launchScheduledLemonadeUnload
