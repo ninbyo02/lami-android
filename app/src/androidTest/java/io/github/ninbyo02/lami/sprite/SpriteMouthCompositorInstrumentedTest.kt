@@ -100,7 +100,7 @@ class SpriteMouthCompositorInstrumentedTest {
     }
 
     @Test
-    fun repeatedLargeFrameLoadsRespectTheActualDeviceBudget() = runBlocking {
+    fun repeatedLargeFrameLoadsRespectTheActualDeviceBudget() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val budget = SpriteImageLimits.forDevice(context).mouthCacheBytes
         val sheet = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
