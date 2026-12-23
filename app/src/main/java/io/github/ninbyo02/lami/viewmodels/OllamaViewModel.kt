@@ -696,8 +696,12 @@ class OllamaViewModel(
                 validateUrlFormat(activeBaseUrl, authenticated = apiKey.isNotBlank())
             }
             require(transport.isValid) { transport.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE }
-            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null
-                else RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            val nativeApi = when {
+                useCodex || activeRemoteProvider.usesOpenAiCompatibleApi() -> null
+                isLiveConversation -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
+                    LiveAnswerTimeouts.forRemote(attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null).firstTextMs)
+                else -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            }
             val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
             val modelKey = ModelDetailsKey(modelSource, model.trim())
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
@@ -838,6 +842,7 @@ class OllamaViewModel(
                         timeouts = LiveAnswerTimeouts.forRemote(
                             hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
                         ),
+                        shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
@@ -996,8 +1001,8 @@ class OllamaViewModel(
             val response = call.execute()
             ensureRemoteRequestGenerationActive(requestGeneration)
             if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code())
+                val error = response.errorBody()?.use { it.string() }
+                throw remoteHttpResponseException(response.code(), error)
             }
 
             val body = response.body() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
@@ -1311,7 +1316,7 @@ class OllamaViewModel(
     ): T {
         ensureRemoteRequestGenerationActive(requestGeneration)
         val client = when {
-            liveAttempt?.timeouts == LiveAnswerTimeouts.REMOTE_MEDIA -> inferenceHttpClient
+            liveAttempt?.timeouts == LiveAnswerTimeouts.REMOTE_MEDIA -> longInferenceHttpClient
             liveAttempt != null -> liveInferenceHttpClient
             provider.usesConnectionApiKey() -> longInferenceHttpClient
             else -> inferenceHttpClient
@@ -1337,7 +1342,7 @@ class OllamaViewModel(
                 ) {
                     throw RemoteResponseException(RemoteResponseException.Reason.VIDEO_UNSUPPORTED, response.code)
                 }
-                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
+                throw remoteHttpResponseException(response.code, error)
             }
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()

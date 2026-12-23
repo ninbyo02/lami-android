@@ -13,6 +13,7 @@ internal class RemoteResponseException(
 ) : IOException(reason.userMessage + httpStatus?.let { "（HTTP $it）" }.orEmpty()) {
     enum class Reason(val userMessage: String) {
         HTTP_ERROR("サーバーがリクエストを処理できませんでした"),
+        GPU_BUSY("サーバーのGPUは別の処理で使用中です。完了後にもう一度話してください。"),
         SERVER_ERROR("サーバーが応答の生成中にエラーを返しました"),
         INVALID_JSON("サーバーの応答形式を読み取れませんでした"),
         INCOMPLETE_STREAM("サーバーの応答が途中で終了しました"),
@@ -23,6 +24,18 @@ internal class RemoteResponseException(
         TIMEOUT("サーバーの応答がタイムアウトしました"),
         TRANSPORT("サーバーから応答を取得できませんでした"),
     }
+}
+
+internal fun remoteHttpResponseException(status: Int, body: String?): RemoteResponseException {
+    val json = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val error = json?.optJSONObject("error")
+    val code = error?.optString("code")?.takeIf(String::isNotBlank)
+        ?: error?.optString("type")?.takeIf(String::isNotBlank)
+        ?: json?.optString("code")
+    val reason = if (status in setOf(409, 429, 503) && code in setOf("gpu_busy", "gpu_queue_full", "gpu_memory_busy")) {
+        RemoteResponseException.Reason.GPU_BUSY
+    } else RemoteResponseException.Reason.HTTP_ERROR
+    return RemoteResponseException(reason, status)
 }
 
 internal fun IOException.toRemoteResponseException(): RemoteResponseException = when (this) {

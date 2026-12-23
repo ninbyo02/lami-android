@@ -320,7 +320,7 @@ class PhysicalRealtimeScreenConversationAudit {
                             .any { it >= speakingAt }) { "The question did not complete through HAAS" }
                         stage(instrumentation, "turn_${number}_haas_confirmed")
                     }
-                    val answer = withTimeout(240_000) {
+                    val answer = withTimeout(360_000) {
                         db.messageDao().getAllMessages(chat.chatId).first { messages ->
                             val latest = messages.firstOrNull { !it.isSendbyMe && it.messageID > asked.messageID }
                             if (latest != null && latest.status in setOf(MessageStatus.FAILED, MessageStatus.CANCELLED)) {

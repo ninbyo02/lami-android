@@ -102,13 +102,26 @@ class LiveAnswerGenerationTest {
             isCurrent = { true }, timeouts = LiveAnswerTimeouts.forRemote(hasMedia = true),
         ) { attempt ->
             requests++
-            delay(55_000)
+            delay(140_000)
             assertTrue(attempt.publishText())
             "音量設定です。"
         }
         assertEquals("音量設定です。", answer)
         assertEquals(1, requests)
-        assertEquals(55_000L, currentTime)
+        assertEquals(140_000L, currentTime)
+    }
+
+    @Test fun anExplicitBusyResponseDoesNotSubmitAnotherRequest() = runTest {
+        val busy = IOException("GPU busy")
+        var requests = 0
+        val failure = runCatching {
+            generateLiveAnswer<String>(isCurrent = { true }, shouldRetry = { it !== busy }) {
+                requests++
+                throw busy
+            }
+        }.exceptionOrNull()
+        assertEquals(busy, failure)
+        assertEquals(1, requests)
     }
 
     @Test fun reasoningProgressCanContinueBeyondTheFirstTextDeadline() = runTest {

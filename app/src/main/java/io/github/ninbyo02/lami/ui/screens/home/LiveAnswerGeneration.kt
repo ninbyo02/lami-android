@@ -21,9 +21,9 @@ internal data class LiveAnswerTimeouts(
     val totalMs: Long = 45_000L,
 ) {
     companion object {
-        // A remote model can spend its first request loading weights and encoding visual input.
-        val REMOTE_TEXT = LiveAnswerTimeouts(firstTextMs = 60_000L, nextTextMs = 20_000L, totalMs = 120_000L)
-        val REMOTE_MEDIA = LiveAnswerTimeouts(firstTextMs = 120_000L, nextTextMs = 30_000L, totalMs = 180_000L)
+        // A GPU gateway may queue for two minutes before loading the selected model.
+        val REMOTE_TEXT = LiveAnswerTimeouts(firstTextMs = 180_000L, nextTextMs = 20_000L, totalMs = 240_000L)
+        val REMOTE_MEDIA = LiveAnswerTimeouts(firstTextMs = 240_000L, nextTextMs = 30_000L, totalMs = 300_000L)
 
         fun forRemote(hasMedia: Boolean): LiveAnswerTimeouts = if (hasMedia) REMOTE_MEDIA else REMOTE_TEXT
     }
@@ -64,13 +64,15 @@ internal suspend fun <T : Any> generateLiveAnswer(
     onRetry: (Exception) -> Unit = {},
     cancelGeneration: suspend () -> Unit = {},
     timeouts: LiveAnswerTimeouts = LiveAnswerTimeouts(),
+    shouldRetry: (Exception) -> Boolean = { true },
     generate: suspend (LiveAnswerAttempt) -> T,
 ): T {
     val published = AtomicBoolean(false)
     val retried = AtomicBoolean(false)
 
     fun claimRetry(failure: Exception): Boolean {
-        if (failure is CancellationException || !isCurrent() || published.get() || !retried.compareAndSet(false, true)) {
+        if (failure is CancellationException || !isCurrent() || published.get() || !shouldRetry(failure) ||
+            !retried.compareAndSet(false, true)) {
             return false
         }
         onRetry(failure)
