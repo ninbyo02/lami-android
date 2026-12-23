@@ -115,7 +115,25 @@ class CalendarReadingConversationTest {
         assertEquals(1, results.size)
         assertEquals(7, results.single().first)
         assertTrue(results.single().second.contains("09:30〜10:30"))
-        assertTrue(results.single().third.contains("9時30分から10時30分まで、診察"))
+        assertTrue(results.single().third.contains("9時30分から10時30分まで、予定"))
+        assertFalse(results.single().third.contains("診察"))
+    }
+
+    @Test fun explicitDetailIntentIsDeliveredWithTheSameCalendarResultForConsent() = runTest {
+        val received = mutableListOf<Pair<CalendarSpeechContent, Boolean>>()
+        val reader = GoogleCalendarReader { query -> CalendarAgenda(query, 1, listOf(CalendarAgendaEntry(1, calendar, "診察（医院名）",
+            Instant.parse("2026-12-19T00:30:00Z").toEpochMilli(), Instant.parse("2026-12-19T01:30:00Z").toEpochMilli(),
+            location = "医院名", description = "担当医師: 医師名"))) }
+        val controller = CalendarReadingConversation(this, reader, CalendarMessagePorts(
+            user = { _, _, _ -> }, assistant = { _, _ -> error("Unexpected reply") },
+            assistantWithCalendarSpeech = { _, _, speech, requested -> received += speech to requested }), { true })
+        controller.submit(7, "19日の予定の場所とメモまで読み上げて", intent)
+        advanceUntilIdle()
+        val (speech, requested) = received.single()
+        assertTrue(requested)
+        assertFalse(speech.basic.contains("医院名"))
+        assertFalse(speech.basic.contains("医師名"))
+        assertTrue(speech.details.contains("医師名"))
     }
 
     @Test fun closingAReadBeforeItsResultPreventsLateSpeech() = runTest {

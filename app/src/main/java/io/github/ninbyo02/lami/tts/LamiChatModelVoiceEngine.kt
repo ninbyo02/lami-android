@@ -72,6 +72,7 @@ internal class LamiChatModelVoiceEngine(
     private var residentModel: VoiceAuditionModel? = null
     private var session: LamiResidentPcmSession? = null
     private var fallbackEngine: LamiVoiceEngine? = null
+    private var routedAuthorization: SpeechOutputAuthorization? = null
     private var prewarmJob: Job? = null
     private var shortClipPreparation: Job? = null
     private var openingPreparation: LiveOpeningPcmPreparation? = null
@@ -90,6 +91,23 @@ internal class LamiChatModelVoiceEngine(
     }
 
     override fun speak(text: String) = enqueue(text, replace = true)
+
+    fun speakOnOutput(text: String, authorization: SpeechOutputAuthorization, trace: LiveConversationTtsTrace? = null) = onMain {
+        if (closed || !authorization.isCurrent()) {
+            authorization.fail()
+            trace?.finish("speech_output_unavailable")
+            return@onMain
+        }
+        interruptPlayback()
+        routedAuthorization = authorization
+        startPlayback(trace = trace, authorization = authorization, onCompletion = {
+            authorization.revoke()
+            onMain { if (routedAuthorization === authorization) routedAuthorization = null }
+        }) {
+            val speech = speechText(text)
+            if (speech.isNotBlank()) playRequest(text, speech)
+        }
+    }
 
     override fun speakQueued(text: String) = enqueue(text, replace = false)
 
@@ -305,7 +323,7 @@ internal class LamiChatModelVoiceEngine(
 
     private fun enqueue(text: String, replace: Boolean) = onMain {
         if (!closed) {
-            if (replace) {
+            if (replace || routedAuthorization != null) {
                 interruptPlayback()
                 if (keepResident) prewarmJob?.cancel()
             }
@@ -325,6 +343,7 @@ internal class LamiChatModelVoiceEngine(
         genieXNpu: LiveConversationGenieXNpu? = null,
         sentenceProgress: LivePcmSentencePauses? = null,
         preparedOpening: CommittedLiveOpeningPcm? = null,
+        authorization: SpeechOutputAuthorization? = null,
         onFinished: () -> Unit = {},
         onCompletion: () -> Unit = {},
         play: suspend () -> Unit,
@@ -337,7 +356,8 @@ internal class LamiChatModelVoiceEngine(
         val sentencePauses = if (animateSentencePauses && modelId.usesShortChatPhrases())
             sentenceProgress ?: LivePcmSentencePauses() else null
         val context = (trace ?: EmptyCoroutineContext) + (genieXNpu ?: EmptyCoroutineContext) +
-            (sentencePauses ?: EmptyCoroutineContext) + (preparedOpening ?: EmptyCoroutineContext)
+            (sentencePauses ?: EmptyCoroutineContext) + (preparedOpening ?: EmptyCoroutineContext) +
+            (authorization ?: EmptyCoroutineContext)
         val request = scope.launch(context, start = CoroutineStart.LAZY) {
             try {
                 playbackLock.withLock {
@@ -396,7 +416,7 @@ internal class LamiChatModelVoiceEngine(
         onAudioStarted: () -> Unit = {},
     ): Boolean {
         val priority = SpeechQualityRuntime.prioritize()
-        val capture = captureFactory(appContext, modelId)
+        val capture = if (currentCoroutineContext()[SpeechOutputAuthorization] == null) captureFactory(appContext, modelId) else null
         return try {
             withContext(capture ?: EmptyCoroutineContext) {
                 playRequestCore(text, speech, following, bufferCompleteReply, trackStreamingPresentation, onAudioStarted)
@@ -509,9 +529,15 @@ internal class LamiChatModelVoiceEngine(
             trace?.finish("local_complete")
             return audioStarted.isCompleted && !audioStarted.isCancelled
         }
-        onLocalVoiceAvailable(false)
         closeSession()
         currentCoroutineContext().ensureActive()
+        val authorization = currentCoroutineContext()[SpeechOutputAuthorization]
+        if (authorization != null && !authorization.isCurrent()) {
+            authorization.fail()
+            trace?.finish("speech_output_unavailable")
+            return false
+        }
+        onLocalVoiceAvailable(false)
         // Once the local voice has begun, replaying the request would repeat spoken content.
         if (audioStarted.isCompleted || resumeAfterSentence != null) {
             Log.w(TAG, "selected_model=$modelId route=local result=interrupted reason=$failure")
@@ -523,7 +549,14 @@ internal class LamiChatModelVoiceEngine(
             val engine = fallbackEngine ?: fallback().also { fallbackEngine = it }
             try {
                 suspend fun playFallback(part: String) {
-                    if (engine is LiveConversationTtsPlayer) engine.speakSharedTrace(part, trace) else engine.speak(part)
+                    if (authorization != null) {
+                        authorization.ensureCurrent()
+                        when (engine) {
+                            is AndroidTtsController -> engine.speakOnOutput(part, authorization, trace)
+                            is LiveConversationTtsPlayer -> engine.speakOnOutput(part, authorization, trace)
+                            else -> { authorization.fail(); return }
+                        }
+                    } else if (engine is LiveConversationTtsPlayer) engine.speakSharedTrace(part, trace) else engine.speak(part)
                     engine.isSpeaking.first { !it }
                 }
                 playFallback(text)
@@ -763,6 +796,8 @@ internal class LamiChatModelVoiceEngine(
     }
 
     private fun interruptPlayback() {
+        routedAuthorization?.revoke()
+        routedAuthorization = null
         queue.stop()
         val pending = playbackJobs.toList()
         pending.forEach { it.cancel() }
