@@ -15,22 +15,28 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
     private var speaking = false
     private var noiseRms = 0.0
     private var weakFrames = 0
+    private var speechPeakRms = 0.0
+    private var framesSeen = 0
 
     override fun accept(frame: Pcm16Frame): VadEvent {
         val signal = speechSignal(frame)
         val event = neuralVad.accept(frame)
         val detected = event == VadEvent.SpeechStarted || event == VadEvent.Speech
-        if (!speaking && (!detected || !signal.speechShape)) {
+        framesSeen++
+        if (!speaking && !detected && signal.speechShape) {
             // Learn stationary microphone noise while avoiding a rapid rise during the
-            // first voiced frames of a real question.
-            val adaptation = when {
-                signal.rms < noiseRms -> 0.2
-                signal.speechShape -> 0.025
-                else -> 0.1
-            }
+            // first voiced frames. Broadband noise already fails the shape check.
+            val adaptation = if (signal.rms < noiseRms) 0.2 else 0.025
             noiseRms += (signal.rms - noiseRms) * adaptation
         }
-        val minimumRms = if (speaking) maxOf(60.0, noiseRms * 1.25) else maxOf(80.0, noiseRms * 1.5)
+        if (speaking) {
+            speechPeakRms *= 0.995
+            if (signal.speechShape) speechPeakRms = maxOf(speechPeakRms, signal.rms)
+        }
+        // A quiet tail must not keep a loud spoken utterance open for another 10-second
+        // HAAS window. The slowly decaying peak also permits quieter following words.
+        val minimumRms = if (speaking) maxOf(70.0, noiseRms * 1.4, speechPeakRms * 0.18)
+            else maxOf(100.0, noiseRms * 2.0)
         if (recent[next]) evidenceCount--
         recent[next] = signal.speechShape && signal.rms >= minimumRms
         if (recent[next]) evidenceCount++
@@ -38,8 +44,9 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
 
         weakFrames = if (speaking && evidenceCount == 0) weakFrames + 1 else 0
         return when {
-            detected && !speaking && evidenceCount >= 3 -> {
+            detected && !speaking && framesSeen >= 8 && evidenceCount >= 4 -> {
                 speaking = true
+                speechPeakRms = signal.rms
                 VadEvent.SpeechStarted
             }
             detected && speaking && weakFrames >= 10 -> {
@@ -63,11 +70,13 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
         neuralVad.reset()
         clearEvidence()
         noiseRms = 0.0
+        framesSeen = 0
     }
 
     override fun close() {
         clearEvidence()
         noiseRms = 0.0
+        framesSeen = 0
         neuralVad.close()
     }
 
@@ -77,6 +86,7 @@ internal class HaasLiveVad(private val neuralVad: VadEngine) : VadEngine {
         evidenceCount = 0
         speaking = false
         weakFrames = 0
+        speechPeakRms = 0.0
     }
 
     private data class SpeechSignal(val rms: Double, val speechShape: Boolean)

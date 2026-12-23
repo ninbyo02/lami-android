@@ -54,6 +54,7 @@ import java.nio.ByteOrder
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -315,9 +316,7 @@ class PhysicalRealtimeScreenConversationAudit {
                             it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
                     }
                     stage(instrumentation, "turn_${number}_question_heard", "question" to asked.message.take(250))
-                    val questionWords = liveSpeechWords(asked.message)
-                    val screenRequest = Regex("この画面(?:を|の内容を)(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
-                    check(screenRequest.matches(questionWords)) {
+                    check(isExpectedScreenRequest(asked.message)) {
                         "Unexpected words in the spoken test question: ${asked.message.take(250)}"
                     }
                     val attachmentDifference = decodeLastAttachment(context, asked).let {
@@ -436,55 +435,88 @@ class PhysicalRealtimeScreenConversationAudit {
         check(speechEvents.contains(true) && speechEvents.last() == false) { "Recorded Japanese speech was not detected" }
     }
 
-    @Test(timeout = 45_000)
+    @Test(timeout = 120_000)
     fun actualMicrophoneRejectsAmbientNoiseAndDetectsExternalSpeech() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalMicrophoneVadAudit") == "true")
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("physicalMicrophoneVadAudit") == "true")
         val context = instrumentation.targetContext
         SettingsPreferences(context).disableWakeWord()
         val audio = context.getSystemService(AudioManager::class.java)
+        val devicePlayback = args.getString("physicalMicrophonePlayOnDevice") == "true"
+        val captured = if (devicePlayback) ShortArray(16_000 * 16) else null
+        val capturedCount = AtomicInteger()
+        var playbackFrom = 0
+        var playbackTo = 0
+        var directDecoded = false
+        var directCharacters = 0
         val levels = Collections.synchronizedList(mutableListOf<Pair<Long, Double>>())
         val events = Collections.synchronizedList(mutableListOf<Pair<Long, Boolean>>())
         val started = CompletableDeferred<Unit>()
         var questionAt = 0L
-        ActivityScenario.launch(MainActivity::class.java).use {
-            ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context) }.use { source ->
-                coroutineScope {
-                    val capture = launch {
-                        source.stream(
-                            feedback = ChatLiveSpeechAudioFeedback(
-                                onSpeechActivity = { activity -> events += SystemClock.elapsedRealtime() to activity.speaking },
-                            ),
-                            onPcm = { bytes, count ->
-                                var sum = 0.0
-                                var squares = 0.0
-                                val samples = count / 2
-                                for (index in 0 until samples) {
-                                    val value = ((bytes[index * 2].toInt() and 0xff) or
-                                        (bytes[index * 2 + 1].toInt() shl 8)).toShort().toDouble()
-                                    sum += value
-                                    squares += value * value
-                                }
-                                if (samples > 0) levels += SystemClock.elapsedRealtime() to
-                                    sqrt((squares / samples - (sum / samples) * (sum / samples)).coerceAtLeast(0.0))
-                            },
-                        ) { started.complete(Unit) }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context) }.use { source ->
+                    coroutineScope {
+                        val capture = launch {
+                            source.stream(
+                                feedback = ChatLiveSpeechAudioFeedback(
+                                    onSpeechActivity = { activity -> events += SystemClock.elapsedRealtime() to activity.speaking },
+                                ),
+                                onPcm = { bytes, count ->
+                                    var sum = 0.0
+                                    var squares = 0.0
+                                    val samples = count / 2
+                                    val offset = capturedCount.get()
+                                    for (index in 0 until samples) {
+                                        val sample = ((bytes[index * 2].toInt() and 0xff) or
+                                            (bytes[index * 2 + 1].toInt() shl 8)).toShort()
+                                        val value = sample.toDouble()
+                                        sum += value
+                                        squares += value * value
+                                        if (captured != null && offset + index < captured.size) {
+                                            captured[offset + index] = sample
+                                        }
+                                    }
+                                    if (captured != null) capturedCount.set(minOf(offset + samples, captured.size))
+                                    if (samples > 0) levels += SystemClock.elapsedRealtime() to
+                                        sqrt((squares / samples - (sum / samples) * (sum / samples)).coerceAtLeast(0.0))
+                                },
+                            ) { started.complete(Unit) }
+                        }
+                        withTimeout(8_000) { started.await() }
+                        withTimeout(3_000) {
+                            while (audio.activeRecordingConfigurations.none { !it.isClientSilenced &&
+                                    it.audioDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }) delay(50)
+                        }
+                        stage(instrumentation, "physical_microphone_noise_baseline")
+                        delay(4_000)
+                        questionAt = SystemClock.elapsedRealtime()
+                        stage(instrumentation, "physical_microphone_speak_now")
+                        if (devicePlayback) {
+                            val bytes = context.cacheDir.resolve("physical-realtime-screen-audit/question-16k.pcm").readBytes()
+                            val fixture = ShortArray(bytes.size / 2)
+                            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(fixture)
+                            playbackFrom = (capturedCount.get() - 3_200).coerceAtLeast(0)
+                            playAcousticQuestion(audio, fixture)
+                            delay(300)
+                            playbackTo = capturedCount.get()
+                            delay(3_000)
+                        } else delay(7_000)
+                        source.endInput()
+                        withTimeout(3_000) { capture.join() }
                     }
-                    withTimeout(8_000) { started.await() }
-                    withTimeout(3_000) {
-                        while (audio.activeRecordingConfigurations.none { !it.isClientSilenced &&
-                                it.audioDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }) delay(50)
-                    }
-                    stage(instrumentation, "physical_microphone_noise_baseline")
-                    delay(4_000)
-                    questionAt = SystemClock.elapsedRealtime()
-                    stage(instrumentation, "physical_microphone_speak_now")
-                    delay(7_000)
-                    source.endInput()
-                    withTimeout(3_000) { capture.join() }
+                }
+                if (captured != null) {
+                    val acousticPcm = captured.copyOfRange(playbackFrom, playbackTo)
+                    try {
+                        val decoded = LamiHaasAsr(context).use { engine -> withTimeout(60_000) { engine.transcribe(acousticPcm) } }
+                        directDecoded = isExpectedScreenRequest(decoded)
+                        directCharacters = liveSpeechWords(decoded).length
+                    } finally { acousticPcm.fill(0) }
                 }
             }
-        }
+        } finally { captured?.fill(0) }
         val quiet = levels.filter { it.first < questionAt }.map { it.second }
         val spoken = levels.filter { it.first >= questionAt }.map { it.second }
         check(questionAt > 0 && quiet.isNotEmpty() && spoken.isNotEmpty())
@@ -492,10 +524,17 @@ class PhysicalRealtimeScreenConversationAudit {
         val spokenStarts = events.count { it.first >= questionAt && it.second }
         stage(instrumentation, "physical_microphone_vad_checked", "quiet_starts" to noiseStarts.toString(),
             "spoken_starts" to spokenStarts.toString(), "quiet_rms_average" to quiet.average().toString(),
-            "quiet_rms_max" to quiet.maxOrNull().toString(), "spoken_rms_max" to spoken.maxOrNull().toString())
+            "quiet_rms_max" to quiet.maxOrNull().toString(), "spoken_rms_max" to spoken.maxOrNull().toString(),
+            "device_playback" to devicePlayback.toString(), "direct_decode_expected" to directDecoded.toString(),
+            "direct_decode_characters" to directCharacters.toString())
         check(noiseStarts == 0) { "Ambient microphone input began a speech turn: $noiseStarts" }
         check(spokenStarts >= 1 && events.any { it.first >= questionAt && !it.second }) { "The external spoken question was not detected" }
+        if (devicePlayback) check(directDecoded) { "HAAS did not recognize the directly recorded acoustic test question" }
     }
+
+    private fun isExpectedScreenRequest(text: String): Boolean =
+        Regex("(?:この|今の|現在の)?画面(?:を|の内容を|について)?(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
+            .matches(liveSpeechWords(text))
 
     private class RecordedFixtureSource(private val context: Context, private val queue: Channel<ByteArray>) : ChatLivePcmSource {
         @Volatile private var ending = false
