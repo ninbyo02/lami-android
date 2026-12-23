@@ -660,19 +660,19 @@ fun SpriteEditorScreen(navController: NavController) {
             return null
         }
         isDecodingImage = true
-        try {
-            val result = withContext(Dispatchers.IO) {
+        val result = try {
+            withContext(Dispatchers.IO) {
                 runCatching { decodeSpritePng(source, imageLimits) }
-            }
-            return result.getOrElse { failure ->
-                showSnackbarMessage(
-                    if (failure is SpriteImageSizeException) failure.message.orEmpty() else failureMessage,
-                    SnackbarDuration.Long,
-                )
-                null
             }
         } finally {
             isDecodingImage = false
+        }
+        return result.getOrElse { failure ->
+            showSnackbarMessage(
+                if (failure is SpriteImageSizeException) failure.message.orEmpty() else failureMessage,
+                SnackbarDuration.Long,
+            )
+            null
         }
     }
 
