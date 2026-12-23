@@ -6,10 +6,12 @@ check(JavaVersion.current().isCompatibleWith(minimumBuildJava)) {
 }
 
 plugins {
-    id("com.google.devtools.ksp") version "2.3.0" apply false
-    id("androidx.room") version "2.7.1" apply false
+    alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.androidx.room) apply false
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
 }
+
+apply(from = "gradle/dependency-audit.gradle.kts")
