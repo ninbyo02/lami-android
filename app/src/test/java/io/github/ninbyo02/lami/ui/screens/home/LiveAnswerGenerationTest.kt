@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.viewmodels.RemoteResponseException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,15 +113,19 @@ class LiveAnswerGenerationTest {
     }
 
     @Test fun anExplicitBusyResponseDoesNotSubmitAnotherRequest() = runTest {
-        val busy = IOException("GPU busy")
+        val busy = RemoteResponseException(RemoteResponseException.Reason.GPU_BUSY, 409)
         var requests = 0
         val failure = runCatching {
-            generateLiveAnswer<String>(isCurrent = { true }, shouldRetry = { it !== busy }) {
+            generateLiveAnswer<String>(
+                isCurrent = { true },
+                shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
+            ) {
                 requests++
                 throw busy
             }
-        }.exceptionOrNull()
-        assertEquals(busy, failure)
+        }.exceptionOrNull() as RemoteResponseException
+        assertEquals(RemoteResponseException.Reason.GPU_BUSY, failure.reason)
+        assertEquals(409, failure.httpStatus)
         assertEquals(1, requests)
     }
 
