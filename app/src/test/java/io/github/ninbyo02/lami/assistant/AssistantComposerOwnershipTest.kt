@@ -39,6 +39,21 @@ class AssistantComposerOwnershipTest {
     }
 
     @Test
+    fun screenSubmissionRequiresItsExactImageAndUnchangedDestination() {
+        val screen = "content://lami.chat-camera/chat_camera/capture_screen_123.jpg"
+        val screenSubmission = submission.copy(screenImageUri = screen)
+        val current = recognized.copy(imageUris = listOf(screen))
+        assertTrue(screenSubmission.canSubmit(current, busy = false, latest = true))
+        assertTrue(screenSubmission.ownsScreenAttachment(listOf(screen), hasOtherMedia = false))
+        assertFalse(screenSubmission.canSubmit(recognized, busy = false, latest = true))
+        assertFalse(screenSubmission.canSubmit(current.copy(chatId = 8), busy = false, latest = true))
+        assertFalse(screenSubmission.canSubmit(current.copy(imageUris = listOf("another")), busy = false, latest = true))
+        assertFalse(screenSubmission.canSubmit(current.copy(hasOtherMedia = true), busy = false, latest = true))
+        assertFalse(screenSubmission.ownsScreenAttachment(listOf(screen, "another"), hasOtherMedia = false))
+        assertFalse(owner.acceptsTranscript(owner.copy(imageUris = listOf(screen))))
+    }
+
+    @Test
     fun newerOrCancelledInvocationCannotSendTheOldRecognition() {
         assertFalse(submission.canSubmit(recognized, busy = false, latest = false))
     }

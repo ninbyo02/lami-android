@@ -17,6 +17,17 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [34])
 class OpenAiCompatibleProtocolTest {
     @Test
+    fun `GPU gateway contention is recognized from its structured response`() {
+        val lemonade = remoteHttpResponseException(409, """{"error":{"type":"gpu_busy","code":"gpu_busy"}}""")
+        val ollama = remoteHttpResponseException(503, """{"error":"GPU is busy","code":"gpu_memory_busy"}""")
+        val ordinary = remoteHttpResponseException(409, """{"error":{"type":"conflict"}}""")
+        assertEquals(RemoteResponseException.Reason.GPU_BUSY, lemonade.reason)
+        assertEquals(RemoteResponseException.Reason.GPU_BUSY, ollama.reason)
+        assertEquals(RemoteResponseException.Reason.HTTP_ERROR, ordinary.reason)
+        assertEquals(RemoteResponseException.Reason.HTTP_ERROR, remoteHttpResponseException(503, "unavailable").reason)
+    }
+
+    @Test
     fun `streaming preserves whitespace-only deltas and JavaScript escapes`() {
         val fragments = listOf("```html", "\n", "<!doctype html>", "\n", "<style>nav{grid-template-columns:1fr", " ", "90px", " ", "1fr}</style>", "\n", "<script>const rows = text.split('\\n');</script>", "\n", "</html>", "\n", "```")
         val actual = fragments.joinToString("") { fragment ->

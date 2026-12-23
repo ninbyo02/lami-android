@@ -34,6 +34,7 @@ import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerAttempt
+import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerTimeouts
 import io.github.ninbyo02.lami.ui.screens.home.generateLiveAnswer
 import io.github.ninbyo02.lami.ui.screens.home.NpuImageInputPolicy
 import io.github.ninbyo02.lami.ui.screens.settings.ErrorCause
@@ -121,6 +122,9 @@ private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
 private val modelHttpClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000)
 private val inferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 120_000)
 private val longInferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 300_000)
+private val liveInferenceHttpClient = serverHttpClient(
+    connectTimeoutMs = 10_000, readTimeoutMs = LiveAnswerTimeouts.REMOTE_TEXT.firstTextMs,
+)
 private val unloadEventClient = serverHttpClient(connectTimeoutMs = 2_000, readTimeoutMs = 3_000)
 private val jsonMediaType = "application/json".toMediaType()
 
@@ -692,8 +696,12 @@ class OllamaViewModel(
                 validateUrlFormat(activeBaseUrl, authenticated = apiKey.isNotBlank())
             }
             require(transport.isValid) { transport.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE }
-            val nativeApi = if (useCodex || activeRemoteProvider.usesOpenAiCompatibleApi()) null
-                else RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            val nativeApi = when {
+                useCodex || activeRemoteProvider.usesOpenAiCompatibleApi() -> null
+                isLiveConversation -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
+                    LiveAnswerTimeouts.forRemote(attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null).firstTextMs)
+                else -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+            }
             val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
             val modelKey = ModelDetailsKey(modelSource, model.trim())
             if (attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null) {
@@ -831,6 +839,10 @@ class OllamaViewModel(
                     ensureRemoteRequestGenerationActive(requestGeneration)
                     if (isLiveConversation && !useCodex) generateLiveAnswer(
                         isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
+                        timeouts = LiveAnswerTimeouts.forRemote(
+                            hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
+                        ),
+                        shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
@@ -989,8 +1001,8 @@ class OllamaViewModel(
             val response = call.execute()
             ensureRemoteRequestGenerationActive(requestGeneration)
             if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code())
+                val error = response.errorBody()?.use { it.string() }
+                throw remoteHttpResponseException(response.code(), error)
             }
 
             val body = response.body() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
@@ -1020,6 +1032,9 @@ class OllamaViewModel(
                         continue
                     }
                     val chunk = parseStreamingChunk(line)
+                    if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                        if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+                    }
                     chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
                     if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
                         // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
@@ -1163,7 +1178,7 @@ class OllamaViewModel(
 
         while (true) {
             finishReason = withOpenAiCompatibleChatResponse(
-                transportProvider, config, request, base64Mp4 != null, requestGeneration,
+                transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
             ) { responseStream ->
                 var streamFinishReason: String? = null
                 responseStream.bufferedReader().use { reader ->
@@ -1172,6 +1187,9 @@ class OllamaViewModel(
                         val rawLine = reader.readLine() ?: break
                         ensureRemoteRequestGenerationActive(requestGeneration)
                         val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
+                        if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                            if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+                        }
                         chunk.usage?.let { usage ->
                             usage.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
                         }
@@ -1293,10 +1311,16 @@ class OllamaViewModel(
         request: JSONObject,
         hasVideo: Boolean,
         requestGeneration: Long,
+        liveAttempt: LiveAnswerAttempt? = null,
         readResponse: (java.io.InputStream) -> T,
     ): T {
         ensureRemoteRequestGenerationActive(requestGeneration)
-        val client = if (provider.usesConnectionApiKey()) longInferenceHttpClient else inferenceHttpClient
+        val client = when {
+            liveAttempt?.timeouts == LiveAnswerTimeouts.REMOTE_MEDIA -> longInferenceHttpClient
+            liveAttempt != null -> liveInferenceHttpClient
+            provider.usesConnectionApiKey() -> longInferenceHttpClient
+            else -> inferenceHttpClient
+        }
         val call = client.newCall(
             Request.Builder().url("${config.baseUrl}chat/completions").bearerToken(config.defaultApiKey)
                 .post(request.toString().encodeToByteArray().toRequestBody(jsonMediaType)).build(),
@@ -1304,6 +1328,7 @@ class OllamaViewModel(
         activeOpenAiCompatibleCall = call
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
+            if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
             return call.execute().use { response ->
                 ensureRemoteRequestGenerationActive(requestGeneration)
                 if (response.isSuccessful) {
@@ -1317,7 +1342,7 @@ class OllamaViewModel(
                 ) {
                     throw RemoteResponseException(RemoteResponseException.Reason.VIDEO_UNSUPPORTED, response.code)
                 }
-                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
+                throw remoteHttpResponseException(response.code, error)
             }
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()
@@ -1948,6 +1973,7 @@ class OllamaViewModel(
             ?.takeIf { it.isNotEmpty() }
         return StreamChunk(
             text = responseText ?: messageText,
+            reasoningText = parseOllamaChatThinkingContent(json),
             done = json.optBoolean("done", false),
             model = json.optNullableString("model"),
             evalCount = json.optNullableInt("eval_count"),
@@ -1983,6 +2009,7 @@ class OllamaViewModel(
 
     private data class StreamChunk(
         val text: String?,
+        val reasoningText: String? = null,
         val done: Boolean,
         val model: String? = null,
         val evalCount: Int? = null,

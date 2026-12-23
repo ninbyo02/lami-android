@@ -14,11 +14,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** The native GPU context, encoder and TDT decoder share a single worker thread. */
-internal class LamiHaasAsr(context: Context, runInCurrentProcess: Boolean = false) : AutoCloseable {
+/** The native encoder and TDT decoder share a single worker thread. */
+internal class LamiHaasAsr(
+    context: Context,
+    runInCurrentProcess: Boolean = false,
+    private val useCpuEncoder: Boolean = false,
+) : AutoCloseable {
     private val root = directory(context.applicationContext)
     // The phone's large encoder must have its own GPU runtime and memory lifetime.
-    private val remote = if (!runInCurrentProcess && arm64()) HaasRecognitionSession(context.applicationContext) else null
+    private val remote = if (!runInCurrentProcess && arm64()) HaasRecognitionSession(context.applicationContext, useCpuEncoder) else null
     private val executor = if (remote == null) {
         Executors.newSingleThreadExecutor { task -> Thread(task, "lami-haas-asr") }
     } else null
@@ -65,8 +69,8 @@ internal class LamiHaasAsr(context: Context, runInCurrentProcess: Boolean = fals
         }
         val tokenizer = HaasVocabulary(JSONObject(root.resolve("tokenizer.json").readText()))
         System.loadLibrary("lami_haas_asr_jni")
-        handle = openNative(root.path)
-        check(handle != 0L) { "Haas GPU initialization failed" }
+        handle = openNative(root.path, useCpuEncoder)
+        check(handle != 0L) { "Haas initialization failed" }
         vocabulary = tokenizer
     }
 
@@ -87,7 +91,7 @@ internal class LamiHaasAsr(context: Context, runInCurrentProcess: Boolean = fals
         checkNotNull(worker).close()
     }
 
-    private external fun openNative(root: String): Long
+    private external fun openNative(root: String, cpuEncoder: Boolean): Long
     private external fun recognizeNative(handle: Long, pcm: ShortArray): IntArray
     private external fun closeNative(handle: Long)
 

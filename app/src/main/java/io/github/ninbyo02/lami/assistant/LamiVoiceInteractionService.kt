@@ -322,7 +322,9 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                     }
                     pauseForInvocation()
                     try {
-                        showSession(Bundle().apply { putString(EXTRA_ASSISTANT_WAKE_INVOCATION, ticket) }, 0)
+                        val showFlags = if (assistantScreenCaptureAllowed(this) && shouldRequestAssistantScreen(detection.command))
+                            ASSISTANT_SCREEN_SHOW_FLAGS else 0
+                        showSession(Bundle().apply { putString(EXTRA_ASSISTANT_WAKE_INVOCATION, ticket) }, showFlags)
                     } catch (failure: RuntimeException) {
                         WakeWordStandby.discard(ticket)
                         releaseHandoff()

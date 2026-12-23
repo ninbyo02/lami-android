@@ -19,7 +19,15 @@ internal data class LiveAnswerTimeouts(
     val firstTextMs: Long = 25_000L,
     val nextTextMs: Long = 8_000L,
     val totalMs: Long = 45_000L,
-)
+) {
+    companion object {
+        // A GPU gateway may queue for two minutes before loading the selected model.
+        val REMOTE_TEXT = LiveAnswerTimeouts(firstTextMs = 180_000L, nextTextMs = 20_000L, totalMs = 240_000L)
+        val REMOTE_MEDIA = LiveAnswerTimeouts(firstTextMs = 240_000L, nextTextMs = 30_000L, totalMs = 300_000L)
+
+        fun forRemote(hasMedia: Boolean): LiveAnswerTimeouts = if (hasMedia) REMOTE_MEDIA else REMOTE_TEXT
+    }
+}
 
 internal enum class LiveAnswerWait { FIRST_TEXT, NEXT_TEXT, COMPLETION }
 
@@ -29,13 +37,21 @@ internal class LiveAnswerTimeoutException(val wait: LiveAnswerWait) : IOExceptio
 
 internal class LiveAnswerAttempt(
     val isCurrent: () -> Boolean,
-    private val onText: () -> Unit,
+    val timeouts: LiveAnswerTimeouts,
+    private val onProgress: (visibleText: Boolean) -> Unit,
     private val claimRetry: (Exception) -> Boolean,
 ) {
     /** Counts text only when it is about to be shown or spoken. */
     fun publishText(): Boolean {
         if (!isCurrent()) return false
-        onText()
+        onProgress(true)
+        return true
+    }
+
+    /** Reasoning or yet-unpublished tokens keep the stream alive without committing a reply. */
+    fun reportProgress(): Boolean {
+        if (!isCurrent()) return false
+        onProgress(false)
         return true
     }
 
@@ -48,13 +64,15 @@ internal suspend fun <T : Any> generateLiveAnswer(
     onRetry: (Exception) -> Unit = {},
     cancelGeneration: suspend () -> Unit = {},
     timeouts: LiveAnswerTimeouts = LiveAnswerTimeouts(),
+    shouldRetry: (Exception) -> Boolean = { true },
     generate: suspend (LiveAnswerAttempt) -> T,
 ): T {
     val published = AtomicBoolean(false)
     val retried = AtomicBoolean(false)
 
     fun claimRetry(failure: Exception): Boolean {
-        if (failure is CancellationException || !isCurrent() || published.get() || !retried.compareAndSet(false, true)) {
+        if (failure is CancellationException || !isCurrent() || published.get() || !shouldRetry(failure) ||
+            !retried.compareAndSet(false, true)) {
             return false
         }
         onRetry(failure)
@@ -62,27 +80,28 @@ internal suspend fun <T : Any> generateLiveAnswer(
     }
 
     suspend fun run() = supervisorScope {
-        val textUpdates = Channel<Unit>(Channel.CONFLATED)
+        val progressUpdates = Channel<Unit>(Channel.CONFLATED)
         val reply = async {
             if (!isCurrent()) throw CancellationException("Live answer no longer owns the turn")
             val job = currentCoroutineContext().job
             generate(LiveAnswerAttempt(
                 isCurrent = { job.isActive && isCurrent() },
-                onText = {
-                    published.set(true)
-                    textUpdates.trySend(Unit)
+                timeouts = timeouts,
+                onProgress = { visibleText ->
+                    if (visibleText) published.set(true)
+                    progressUpdates.trySend(Unit)
                 },
                 claimRetry = ::claimRetry,
             ))
         }
         try {
-            awaitLiveAnswer(reply, textUpdates, timeouts)
+            awaitLiveAnswer(reply, progressUpdates, timeouts)
         } finally {
             if (!reply.isCompleted) {
                 reply.cancel()
                 cancelGeneration()
             }
-            textUpdates.cancel()
+            progressUpdates.cancel()
         }
     }
 
@@ -97,20 +116,20 @@ internal suspend fun <T : Any> generateLiveAnswer(
 
 private suspend fun <T : Any> awaitLiveAnswer(
     reply: Deferred<T>,
-    textUpdates: Channel<Unit>,
+    progressUpdates: Channel<Unit>,
     timeouts: LiveAnswerTimeouts,
 ): T = withTimeoutOrNull(timeouts.totalMs) {
-    var receivedText = false
+    var receivedProgress = false
     while (true) {
-        val waitMs = if (receivedText) timeouts.nextTextMs else timeouts.firstTextMs
-        val moreText = withTimeoutOrNull(waitMs) {
+        val waitMs = if (receivedProgress) timeouts.nextTextMs else timeouts.firstTextMs
+        val moreProgress = withTimeoutOrNull(waitMs) {
             select<Boolean> {
                 reply.onJoin { false }
-                textUpdates.onReceive { true }
+                progressUpdates.onReceive { true }
             }
-        } ?: throw LiveAnswerTimeoutException(if (receivedText) LiveAnswerWait.NEXT_TEXT else LiveAnswerWait.FIRST_TEXT)
-        if (!moreText) break
-        receivedText = true
+        } ?: throw LiveAnswerTimeoutException(if (receivedProgress) LiveAnswerWait.NEXT_TEXT else LiveAnswerWait.FIRST_TEXT)
+        if (!moreProgress) break
+        receivedProgress = true
     }
     reply.await()
 } ?: throw LiveAnswerTimeoutException(LiveAnswerWait.COMPLETION)

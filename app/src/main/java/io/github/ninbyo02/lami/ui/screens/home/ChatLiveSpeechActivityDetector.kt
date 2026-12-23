@@ -2,14 +2,17 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import io.github.ninbyo02.lami.asr.foundation.vad.EnergyVadEngine
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEvent
 import kotlin.math.abs
 
 internal data class LiveSpeechActivity(val speaking: Boolean, val heldVowel: Boolean = false)
 
 /** Assemble 20 ms PCM16 frames even when AudioRecord splits a sample or a frame across reads. */
-internal class ChatLiveSpeechActivityDetector(private val speakerAudio: LiveSpeakerAudio? = null) : AutoCloseable {
-    private val vad = EnergyVadEngine(startConfirmationFrames = 2, endConfirmationFrames = 5)
+internal class ChatLiveSpeechActivityDetector(
+    private val speakerAudio: LiveSpeakerAudio? = null,
+    private val vad: VadEngine = EnergyVadEngine(startConfirmationFrames = 2, endConfirmationFrames = 5),
+) : AutoCloseable {
     private val tail = LiveHeldVowelDetector()
     private val samples = ShortArray(320)
     private var sampleCount = 0
@@ -26,7 +29,8 @@ internal class ChatLiveSpeechActivityDetector(private val speakerAudio: LiveSpea
                 samples[sampleCount++] = (low or (bytes[index].toInt() shl 8)).toShort()
                 lowByte = null
                 if (sampleCount == samples.size) {
-                    val event = vad.accept(Pcm16Frame(16_000, samples))
+                    val frame = Pcm16Frame(16_000, samples)
+                    val event = try { vad.accept(frame) } finally { frame.zeroizeUndelivered() }
                     speakerAudio?.accept(samples, event)
                     activity = when (event) {
                         VadEvent.SpeechStarted -> {
