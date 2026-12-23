@@ -189,6 +189,7 @@ class CalendarSchedulingConversationTest {
         controller.save(draft, calendar.id)
         advanceUntilIdle()
         assertEquals(1, spoken.size)
-        assertTrue(spoken.single().contains("9時30分から10時30分まで、診察"))
+        assertTrue(spoken.single().contains("9時30分から10時30分まで、予定"))
+        assertFalse(spoken.single().contains("診察"))
     }
 }

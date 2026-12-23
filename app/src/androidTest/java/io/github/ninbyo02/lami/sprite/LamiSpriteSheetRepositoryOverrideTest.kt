@@ -14,6 +14,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -122,6 +123,56 @@ class LamiSpriteSheetRepositoryOverrideTest {
             assertTrue(image.sameAs(recovered.bitmap))
             assertTrue(target.isFile)
         } finally {
+            target.delete()
+            settings.clearAllPreferencesForTest()
+            LamiSpriteSheetRepository.reload(context)
+        }
+    }
+
+    @Test
+    fun oversizedOverridesAndPendingFilesFallBackWithoutReplacingSavedData() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val settings = SettingsPreferences(context)
+        val target = currentSpriteSheetOverrideFile(context)
+        target.parentFile?.mkdirs()
+        settings.clearAllPreferencesForTest()
+        settings.saveSpriteCurrentSheetOverrideEnabled(true)
+        val selection = settings.spriteSheetSelection.first()
+        val pending = File(target.parentFile, "${target.nameWithoutExtension}.pending-${requireNotNull(selection.updatedAt)}.png")
+        try {
+            val oversized = solidSpritePng(4096, 1025)
+            val normal = solidSpritePng(288, 288)
+            for (content in listOf(oversized, byteArrayOf(1, 2, 3))) {
+                target.writeBytes(content)
+                var data = (LamiSpriteSheetRepository.reload(context) as SpriteSheetLoadResult.Success).data
+                assertFalse(data.isOverride)
+                assertTrue(data.requestedOverrideMissing)
+                assertEquals(288, data.bitmap.width)
+                assertTrue(content.contentEquals(target.readBytes()))
+
+                target.writeBytes(normal)
+                pending.writeBytes(content)
+                data = (LamiSpriteSheetRepository.reload(context) as SpriteSheetLoadResult.Success).data
+                assertTrue(data.requestedOverrideMissing)
+                assertTrue(normal.contentEquals(target.readBytes()))
+                assertTrue(content.contentEquals(pending.readBytes()))
+                assertEquals(selection, settings.spriteSheetSelection.first())
+                pending.delete()
+            }
+            val restored = (LamiSpriteSheetRepository.reload(context) as SpriteSheetLoadResult.Success).data
+            assertTrue(restored.isOverride)
+            val tooWide = Bitmap.createBitmap(4097, 9, Bitmap.Config.ARGB_8888)
+            try {
+                val config = requireNotNull(SpriteSheetConfig.default3x3().centeredGrid(tooWide.width, tooWide.height))
+                val result = LamiSpriteSheetRepository.applyOverride(context, tooWide, config, selection)
+                assertTrue(result.exceptionOrNull() is SpriteImageSizeException)
+                assertTrue(normal.contentEquals(target.readBytes()))
+                assertEquals(selection, settings.spriteSheetSelection.first())
+            } finally {
+                tooWide.recycle()
+            }
+        } finally {
+            pending.delete()
             target.delete()
             settings.clearAllPreferencesForTest()
             LamiSpriteSheetRepository.reload(context)

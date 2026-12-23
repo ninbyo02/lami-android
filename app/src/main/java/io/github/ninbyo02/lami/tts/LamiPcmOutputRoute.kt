@@ -12,6 +12,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.io.Closeable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,7 +20,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 /** Applies the same private-output policy to every local PCM player. */
-internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrack) {
+internal class LamiPcmOutputRoute(
+    context: Context,
+    private val track: AudioTrack,
+    private val authorization: SpeechOutputAuthorization? = null,
+) {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -27,6 +32,8 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
     private val failed = Channel<Unit>(Channel.CONFLATED)
     val failures: ReceiveChannel<Unit> get() = failed
     private val usbDevice = preferredChatSpeechUsbOutput(audio, androidVoice = false)
+    private val requiredDevice = authorization?.output?.device ?: usbDevice
+    private var revocation: Closeable? = null
     private var failure: String? = null
     private var closed = false
     private var routeVerified = false
@@ -40,26 +47,26 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
             if (closed) return@synchronized
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 failLocked("Speech output became noisy")
-            } else if (usbDevice == null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            } else if ((usbDevice == null || authorization != null) && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
                 failLocked("Speech output is blocked in silent/vibrate mode")
             }
         }
     }
     private val routingListener = AudioRouting.OnRoutingChangedListener { routing ->
         synchronized(lock) {
-            if (!closed && usbDevice != null) {
-                val actualId = routing.routedDevice?.id
-                if (actualId != null && actualId != usbDevice.id ||
-                    actualId == null && routeVerified && !draining) {
-                    failLocked("USB speech route changed")
+            if (!closed && requiredDevice != null) {
+                val actual = actualDevices(routing)
+                if (actual.isNotEmpty() && !matchesRequired(actual) ||
+                    actual.isEmpty() && routeVerified && !draining) {
+                    failLocked("Speech output route changed")
                 }
             }
         }
     }
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = synchronized(lock) {
-            if (!closed && usbDevice != null && removedDevices.any { it.id == usbDevice.id }) {
-                failLocked("USB speech output disconnected")
+            if (!closed && requiredDevice != null && removedDevices.any { it.id == requiredDevice.id }) {
+                failLocked("Speech output disconnected")
             }
         }
     }
@@ -73,10 +80,11 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
             receiverRegistered = true
             track.addOnRoutingChangedListener(routingListener, handler)
             routingListenerRegistered = true
-            if (usbDevice != null) {
+            if (requiredDevice != null) {
                 audio.registerAudioDeviceCallback(deviceCallback, handler)
                 deviceCallbackRegistered = true
             }
+            revocation = authorization?.onRevoked { synchronized(lock) { failLocked("Speech output permission ended") } }
         } catch (error: Exception) {
             synchronized(lock) { unregisterLocked(); closed = true; failed.close() }
             throw error
@@ -86,9 +94,9 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
     /** Returns only the silent preflight frames; the player accounts for this head offset. */
     suspend fun prepare(): Int {
         ensureAllowed()
-        val usb = usbDevice ?: return 0
+        val device = requiredDevice ?: return 0
         mutate {
-            if (!track.setPreferredDevice(usb)) failLocked("USB speech output rejected")
+            if (!track.setPreferredDevice(device)) failLocked("Speech output rejected")
             checkHealthyLocked()
             track.setStartThresholdInFrames(1)
         }
@@ -98,11 +106,11 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
         var playing = false
         while (written < silence.size) {
             currentCoroutineContext().ensureActive()
-            if (SystemClock.elapsedRealtime() >= deadline) abort("USB output preflight write timed out")
+            if (SystemClock.elapsedRealtime() >= deadline) abort("Speech output preflight write timed out")
             val count = mutate {
                 track.write(silence, written, silence.size - written, AudioTrack.WRITE_NON_BLOCKING)
             }
-            if (count < 0 || count > silence.size - written) abort("USB output preflight write failed: $count")
+            if (count < 0 || count > silence.size - written) abort("Speech output preflight write failed: $count")
             if (count == 0) {
                 delay(5)
             } else {
@@ -118,16 +126,16 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
         while (true) {
             currentCoroutineContext().ensureActive()
             val verified = mutate {
-                val actual = track.routedDevice
-                if (actual != null) {
-                    if (actual.id != usb.id) failLocked("USB speech route changed")
+                val actual = actualDevices(track)
+                if (actual.isNotEmpty()) {
+                    if (!matchesRequired(actual)) failLocked("Speech output route changed")
                     checkHealthyLocked()
                     routeVerified = true
                     true
                 } else false
             }
             if (verified) return written
-            if (SystemClock.elapsedRealtime() >= deadline) abort("USB speech output route unavailable")
+            if (SystemClock.elapsedRealtime() >= deadline) abort("Speech output route unavailable")
             delay(5)
         }
     }
@@ -157,18 +165,28 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
 
     private fun ensureAllowedLocked() {
         checkHealthyLocked()
-        if (usbDevice == null) {
+        if (authorization != null && !authorization.isCurrent()) {
+            failLocked("Speech output permission ended")
+        }
+        if (usbDevice == null || authorization != null) {
             if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
                 failLocked("Speech output is blocked in silent/vibrate mode")
             }
-        } else if (audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.id == usbDevice.id }) {
-            failLocked("USB speech output disconnected")
-        } else if (routeVerified) {
-            val actualId = track.routedDevice?.id
-            if (actualId != usbDevice.id && !(draining && actualId == null)) failLocked("USB speech route changed")
+        }
+        if (requiredDevice != null && audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.id == requiredDevice.id }) {
+            failLocked("Speech output disconnected")
+        } else if (requiredDevice != null && routeVerified) {
+            val actual = actualDevices(track)
+            if (!matchesRequired(actual) && !(draining && actual.isEmpty())) failLocked("Speech output route changed")
         }
         checkHealthyLocked()
     }
+
+    private fun actualDevices(routing: AudioRouting): List<AudioDeviceInfo> =
+        authorization?.actualDevices(routing) ?: listOfNotNull(routing.routedDevice)
+
+    private fun matchesRequired(actual: List<AudioDeviceInfo>): Boolean =
+        authorization?.matchesActual(actual) ?: (actual.singleOrNull()?.id == requiredDevice?.id)
 
     private fun checkHealthyLocked() {
         check(!closed) { "Speech output is closed" }
@@ -188,10 +206,13 @@ internal class LamiPcmOutputRoute(context: Context, private val track: AudioTrac
         runCatching { track.setVolume(0f) }
         runCatching { track.pause() }
         runCatching { track.flush() }
+        authorization?.fail()
         failed.trySend(Unit)
     }
 
     private fun unregisterLocked() {
+        revocation?.close()
+        revocation = null
         if (receiverRegistered) runCatching { app.unregisterReceiver(receiver) }
         if (deviceCallbackRegistered) runCatching { audio.unregisterAudioDeviceCallback(deviceCallback) }
         if (routingListenerRegistered) runCatching { track.removeOnRoutingChangedListener(routingListener) }

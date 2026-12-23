@@ -19,7 +19,8 @@ kotlin {
 
 dependencies {
     // Match LAMI's existing HTTP dependency; no additional version of the client is introduced.
-    implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    implementation(libs.okhttp)
+    implementation(libs.okio)
     testImplementation(libs.junit)
-    testImplementation("org.json:json:20180813")
+    testImplementation(libs.test.json)
 }

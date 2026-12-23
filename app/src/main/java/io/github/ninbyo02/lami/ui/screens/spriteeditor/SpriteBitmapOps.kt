@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import io.github.ninbyo02.lami.sprite.SpriteImageLimits
 import java.util.Collections
 import java.util.LinkedHashMap
 import kotlin.math.ceil
@@ -21,7 +22,7 @@ private const val CLEAR_BG_COLOR_DISTANCE_THRESHOLD = 40
 private const val CLEAR_BG_MIN_ALPHA = 8
 private const val CLEAR_REGION_COLOR_DISTANCE_THRESHOLD = 30
 private const val FILL_REGION_ABSOLUTE_MAX_PIXELS = 2_000_000
-const val SPRITE_BITMAP_OPS_MAX_PIXELS = 4_194_304
+const val SPRITE_BITMAP_OPS_MAX_PIXELS = SpriteImageLimits.MAX_PIXELS
 // Fill Connectedで透明とみなすalphaの上限値（alpha=0以外のほぼ透明背景も対象にする）
 const val FILL_REGION_TRANSPARENT_ALPHA_THRESHOLD = 8
 const val FILL_CONNECTED_RGB_TOLERANCE = 24

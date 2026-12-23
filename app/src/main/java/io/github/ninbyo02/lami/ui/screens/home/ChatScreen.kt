@@ -15,6 +15,7 @@ import io.github.ninbyo02.lami.skills.web.WebSearchSkill
 import io.github.ninbyo02.lami.skills.web.localResearchCommand
 import io.github.ninbyo02.lami.skills.calendar.AndroidGoogleCalendarStore
 import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
+import io.github.ninbyo02.lami.skills.calendar.requestsCalendarSpeechDetails
 import io.github.ninbyo02.lami.skills.calendar.isCalendarScheduleRequest
 import io.github.ninbyo02.lami.skills.calendar.isCalendarSkillRequest
 import io.github.ninbyo02.lami.skills.calendar.isCalendarReadRequest
@@ -1500,6 +1501,11 @@ internal fun Home(
     val ttsEnabled by settingsPreferences.ttsEnabledFlow.collectAsState(
         initial = true,
     )
+    val calendarSpeechTitles by settingsPreferences.calendarSpeechTitlesFlow.collectAsState(initial = false)
+    val calendarSpeechHeadset by settingsPreferences.calendarSpeechHeadsetFlow.collectAsState(initial = null)
+    val calendarSpeech = remember(effectiveChatId) { CalendarSpeechInteraction() }
+    DisposableEffect(calendarSpeech) { onDispose { calendarSpeech.clear() } }
+    LaunchedEffect(calendarSpeech, liveConversation.sessionId) { calendarSpeech.clear() }
     val showMuteMask by settingsPreferences.showMuteMaskFlow.collectAsState(initial = false)
     val chatTtsVoiceModelId by settingsPreferences.ttsVoiceModelIdFlow.collectAsState(initial = null)
     val streamingChatVoice = chatTtsVoiceModelId.supportsNpuStreamingSpeech()
@@ -1512,6 +1518,9 @@ internal fun Home(
         }
     }
     val latestConversationAudio by rememberUpdatedState(conversationAudio)
+    LaunchedEffect(calendarSpeech, calendarSpeechTitles, calendarSpeechHeadset, ttsEnabled, conversationAudio.readAloudEnabled) {
+        calendarSpeech.cancel()
+    }
     val liveCalendarReading = remember(liveConversation, calendarStore, coroutineScope, effectiveChatId, viewModel) {
         CalendarReadingConversation(
             coroutineScope, calendarStore,
@@ -3780,6 +3789,7 @@ internal fun Home(
         armTapGuards: Boolean,
         keepIdleVoice: Boolean = false,
     ) {
+        if (armTapGuards) calendarSpeech.cancel()
         suppressedTtsAssistantMessageId = suppressedMessageId
 
         if (keepIdleVoice) ttsController.stopForNewReply() else ttsController.stop()
@@ -4704,6 +4714,7 @@ internal fun Home(
     fun cancelLiveCalendarRead(requestId: String? = null) {
         if (requestId == null) liveCalendarReading.dismiss()
         else if (!liveCalendarReading.cancel(requestId)) return
+        calendarSpeech.clear()
         liveConversation.calendarTiming?.cancel()
         liveConversation.calendarTiming = null
     }
@@ -5973,9 +5984,70 @@ internal fun Home(
             }
         }
     })
+    fun currentCalendarOutput(sessionId: Long?) = calendarSpeechOutput(context,
+        latestConversationAudio.microphone.takeIf { sessionId != null })
+
+    val playCalendarSpeech by rememberUpdatedState<(CalendarSpeechPlayback, LiveConversationTtsTrace?) -> Unit>({ playback, timing ->
+        val result = playback.result
+        val authorization = playback.authorization
+        if (result.chatId != currentRemoteChatId || result.liveSessionId != liveConversation.sessionId ||
+            !remoteForeground.get() || !remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            authorization?.revoke()
+            timing?.noAudio()
+        } else if (result.liveSessionId != null) {
+            val voice = latestConversationAudio.tts
+            if (voice == null) { authorization?.revoke(); timing?.noAudio() }
+            else {
+                voice.stop()
+                timing?.mark("final_reply_queued")
+                if (authorization == null) voice.speak(playback.text, timing)
+                else voice.speakOnOutput(playback.text, authorization, timing)
+            }
+        } else if (ttsEnabled && !isInferenceRunningUi && liveConversation.turn == null &&
+            !liveConversation.remoteControl.active && !isTtsSuppressedForAssistant(result.messageId)
+        ) {
+            if (authorization == null) speakRemoteResult(result.chatId, result.messageId, playback.text)
+            else if (remoteHomeBindings != null) {
+                authorization.revoke()
+                speakRemoteResult(result.chatId, result.messageId, result.content.basic)
+            } else {
+                streamingSpeechState.isStreamingSentencePlaybackActive = false
+                currentSpeakingAssistantMessageId = result.messageId
+                streamingSpeechState.stopButtonOwnerAssistantMessageId = result.messageId
+                streamingSpeechState.stopButtonOwnerSetAtMs = SystemClock.elapsedRealtime()
+                ttsController.speakOnOutput(playback.text, authorization)
+            }
+        } else authorization?.revoke()
+    })
+    val presentCalendarSpeech by rememberUpdatedState<(CalendarSpeechResult, Boolean, LiveConversationTtsTrace?) -> Unit>({ result, requested, timing ->
+        if (result.chatId == currentRemoteChatId && result.liveSessionId == liveConversation.sessionId && remoteForeground.get()) {
+            val enabled = if (result.liveSessionId == null) ttsEnabled else latestConversationAudio.tts != null
+            if (enabled) {
+                val output = currentCalendarOutput(result.liveSessionId)
+                val speech = if (requested) calendarSpeech.requestDetails(result, output, calendarSpeechHeadset)
+                    else calendarSpeech.automatic(result, output, calendarSpeechTitles, calendarSpeechHeadset)
+                playCalendarSpeech(speech, timing)
+            } else {
+                calendarSpeech.rememberResult(result)
+                timing?.noAudio()
+            }
+        } else timing?.noAudio()
+    })
+    fun requestCalendarDetails(result: CalendarSpeechResult) {
+        if (result.liveSessionId == null) stopTtsWithCleanup(suppressedMessageId = null, armTapGuards = false)
+        else latestConversationAudio.tts?.stop()
+        presentCalendarSpeech(result, true, null)
+    }
+    LaunchedEffect(calendarSpeech.notice) {
+        val notice = calendarSpeech.notice ?: return@LaunchedEffect
+        if (liveConversation.sessionId != null) liveConversation.turnError = notice
+        else snackbarHostState.showSnackbar(notice)
+        calendarSpeech.clearNotice()
+    }
     val calendarMessages = remember(viewModel) {
-        val insertAssistant: suspend (Int, String) -> Message = { id, text ->
-            val row = Message(chatId = id, message = text, isSendbyMe = false)
+        val insertAssistant: suspend (Int, String, String?) -> Message = { id, text, metadata ->
+            val row = Message(chatId = id, message = text, isSendbyMe = false, localSourceSummary = metadata)
             val messageId = viewModel.insertAssistantMessageAndReturnId(row).toInt()
             row.copy(messageID = messageId)
         }
@@ -5985,11 +6057,16 @@ internal fun Home(
                     attachmentUriString = images.singleOrNull(),
                     attachmentUriStringsJson = images.takeIf { it.isNotEmpty() }?.toAttachmentUriStringsJson()))
             },
-            assistant = { id, text -> insertAssistant(id, text); Unit },
+            assistant = { id, text -> insertAssistant(id, text, null); Unit },
             assistantWithSpeech = { id, text, speech ->
-                val row = insertAssistant(id, text)
+                val row = insertAssistant(id, text, null)
                 // Voice failure must not turn a saved calendar result into a history failure.
                 runCatching { speakRemoteResult(row.chatId, row.messageID, speech) }
+                Unit
+            },
+            assistantWithCalendarSpeech = { id, text, speech, requested ->
+                val row = insertAssistant(id, text, speech.toCalendarSpeechMetadata())
+                runCatching { presentCalendarSpeech(CalendarSpeechResult(id, row.messageID, null, speech), requested, null) }
                 Unit
             },
         )
@@ -6405,7 +6482,10 @@ internal fun Home(
         liveConversation.lastTiming = timing
         timing?.answerReady()
         val voice = latestConversationAudio.tts
-        if (voice == null) timing?.noAudio() else {
+        val speech = reply.calendarSpeech
+        if (speech != null) {
+            presentCalendarSpeech(CalendarSpeechResult(request.chatId, null, sessionId, speech), requestsCalendarSpeechDetails(request.prompt), timing)
+        } else if (voice == null) timing?.noAudio() else {
             timing?.mark("final_reply_queued")
             runCatching { voice.speak(reply.speech, timing) }.onFailure { timing?.noAudio() }
         }
@@ -6464,6 +6544,7 @@ internal fun Home(
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
                     releaseWeatherRuntime()
                     remoteForeground.set(false)
+                    calendarSpeech.clear()
                     liveConversation.remoteControl.cancel()
                     layaTrial.cancelObservation()
                     remoteConversation.onBackground()
@@ -6475,6 +6556,7 @@ internal fun Home(
         onDispose {
             releaseWeatherRuntime()
             remoteForeground.set(false)
+            calendarSpeech.clear()
             liveConversation.remoteControl.cancel()
             layaTrial.cancelObservation()
             remoteConversation.close()
@@ -6782,6 +6864,7 @@ internal fun Home(
             val calendarRequest = liveCalendarReading.pending
             val sesameResult = sesameChat.liveResult?.takeIf { it.reply == liveConversation.answer }
             val chatId = effectiveChatId
+            val calendarResult = calendarSpeech.latest?.takeIf { it.chatId == chatId && it.liveSessionId == sessionId }
             val sesameResultContent: (@Composable () -> Unit)? = if (sesameResult != null && chatId != null) {
                 {
                     SesameConversationResultCard(
@@ -6842,6 +6925,23 @@ internal fun Home(
                         calendarRequest,
                         onDeliver = { requestId -> deliverLiveCalendarReply(requestId, sessionId) },
                         onCancel = { requestId -> cancelLiveCalendarRead(requestId) },
+                    ),
+                    calendarSpeech = if (calendarResult == null || liveConversation.specificationDiscussion) null else LiveCalendarSpeechControls(
+                        result = calendarResult,
+                        confirmation = calendarSpeech.confirmation,
+                        accepts = { text -> calendarSpeech.acceptsCommand(text, sessionId) },
+                        onCommand = command@{ text ->
+                            if (sessionId != liveConversation.sessionId || liveConversation.turn != null ||
+                                latestConversationAudio.tts == null) return@command false
+                            val speech = calendarSpeech.handleCommand(text, sessionId, currentCalendarOutput(sessionId), calendarSpeechHeadset)
+                                ?: return@command false
+                            liveConversation.turnError = null
+                            playCalendarSpeech(speech, null)
+                            true
+                        },
+                        onReadDetails = if (calendarResult.content.hasDetails && liveTurn == null &&
+                            calendarRequest == null && conversationAudio.tts != null && !conversationAudio.speaking
+                        ) ({ requestCalendarDetails(calendarResult) }) else null,
                     ),
                     prepareReply = if (selectedInferenceTarget != InferenceTarget.LOCAL || genieXRoute?.compute != ComputeTarget.NPU) null
                     else prepare@{ question ->
@@ -6950,6 +7050,7 @@ internal fun Home(
                         ) {
                             false
                         } else {
+                            calendarSpeech.clear()
                             val voice = latestConversationAudio.tts
                             val background = liveConversation.backgroundSearch
                             if (background == null) webSearches.live.clear()
@@ -7619,6 +7720,24 @@ internal fun Home(
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
                                             val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia
+                                            if (plainChat && calendarSpeech.acceptsCommand(userPrompt, null)) {
+                                                stopTtsWithCleanup(suppressedMessageId = null, armTapGuards = false)
+                                                val speech = calendarSpeech.handleCommand(userPrompt, null, currentCalendarOutput(null), calendarSpeechHeadset)
+                                                if (speech != null) {
+                                                    remoteFocusManager.clearFocus()
+                                                    remoteKeyboard?.hide()
+                                                    prompt = ""
+                                                    userPrompt = ""
+                                                    placeholder = "Enter your prompt..."
+                                                    toggle = false
+                                                    if (ttsEnabled) playCalendarSpeech(speech, null) else {
+                                                        calendarSpeech.cancel()
+                                                        coroutineScope.launch { snackbarHostState.showSnackbar("音声読み上げがOFFです。") }
+                                                    }
+                                                    return@send
+                                                }
+                                            }
+                                            calendarSpeech.clear()
                                             val mcpDraft = if (plainChat) mcpChatDraft(userPrompt) else null
                                             if (mcpDraft != null) {
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
@@ -12277,6 +12396,7 @@ internal fun Home(
                                         val available = displayedChatReady && remoteCatalogLoaded && (
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && calendarSpeech.acceptsCommand(userPrompt, null)) ||
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
@@ -12400,6 +12520,7 @@ internal fun Home(
                                             (isComposerStopActive || (!isRemoteControlNormalDraining && (remoteHomeBindings != null ||
                                                 canReviewThreePhaseY ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
+                                                (!webSearchMode && !hasComposerMedia && calendarSpeech.acceptsCommand(userPrompt, null)) ||
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
@@ -13281,8 +13402,15 @@ internal fun Home(
                                                 createdAtEpochMs = message.createdAtEpochMs,
                                             )
                                         } else if (message.isCalendarReadHistory()) {
+                                            val speech = remember(message) { message.calendarSpeechContent() }
+                                            val canRead = ttsEnabled && !inlineRemoteState.busy && !isRemoteControlModelBusy && !isInferenceRunningUi
                                             CalendarReadHistoryCard(message,
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                onReadDetails = if (canRead && speech != null) ({ requestCalendarDetails(CalendarSpeechResult(message.chatId, message.messageID, null, speech)) }) else null,
+                                                onStopReading = if (streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID) ({
+                                                    stopTtsWithCleanup(suppressedMessageId = message.messageID, armTapGuards = true)
+                                                }) else null,
+                                            )
                                         } else if (message.isRemoteControlCard()) {
                                             InlineRemoteControlCard(message = message, state = inlineRemoteState,
                                                 onCancel = remoteConversation::cancel,
@@ -13290,6 +13418,7 @@ internal fun Home(
                                                 chatTimers = chatTimers,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                                         } else {
+                                            val calendarReplay = remember(message) { message.calendarSpeechContent() }
                                             if (BuildConfig.DEBUG && message.message.isNotBlank() &&
                                                 message.messageID == streamingSpeechState.replyPresentation.trackedMessageId
                                             ) {
@@ -13304,7 +13433,7 @@ internal fun Home(
                                             val sesameCard = remember(message.localSourceSummary) {
                                                 message.sesameResultCardMetadata()
                                             }
-                                            val persistedMessageInferenceStats = message.toInferenceStats()
+                                            val persistedMessageInferenceStats = if (calendarReplay == null) message.toInferenceStats() else null
                                             val messageInferenceStats =
                                                 persistedMessageInferenceStats
                                                     ?: immediateInferenceStatsByMessageId[message.messageID]
@@ -13355,6 +13484,7 @@ internal fun Home(
                                                     viewModel.getMessageById(message.messageID)?.let { it.originalResponse ?: it.message }
                                                 },
                                                 showMessageActions = true,
+                                                calendarDetailReplay = calendarReplay?.hasDetails == true,
                                                 isReplaying =
                                                     canShowTtsActions &&
                                                         (streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID ||
@@ -13385,6 +13515,10 @@ internal fun Home(
 
                                                     if (suppressedTtsAssistantMessageId == message.messageID) {
                                                         suppressedTtsAssistantMessageId = null
+                                                    }
+                                                    if (calendarReplay != null) {
+                                                        requestCalendarDetails(CalendarSpeechResult(message.chatId, message.messageID, null, calendarReplay))
+                                                        return@PlainAssistantMessage
                                                     }
                                                     val speechText = sanitizeTextForTts(message.message)
                                                     if (speechText.isEmpty()) {
@@ -15206,6 +15340,20 @@ internal fun Home(
     }
 
     liveConversationDialog()
+    calendarSpeech.confirmation?.let { request ->
+        CalendarSpeechConfirmationDialog(request,
+            onApprove = {
+                calendarSpeech.approve(request, currentCalendarOutput(request.result.liveSessionId))?.let { playCalendarSpeech(it, null) }
+            },
+            onCancel = {
+                if (calendarSpeech.confirmation === request) {
+                    calendarSpeech.cancel()
+                    if (request.result.liveSessionId == null) stopTtsWithCleanup(suppressedMessageId = null, armTapGuards = false)
+                    else latestConversationAudio.tts?.stop()
+                }
+            },
+        )
+    }
     // Emit after the live dialog so confirmation/authentication is the foreground modal.
     SesameConversationDialogs(sesameChat)
 

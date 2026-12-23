@@ -37,7 +37,6 @@ kotlin {
     }
 }
 
-val genieXSdk = "com.qualcomm.qti:geniex-android:0.10.0"
 val genieXSdkArchive by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
@@ -45,9 +44,10 @@ val genieXSdkArchive by configurations.creating {
 
 dependencies {
     implementation(project(":geniex-bridge"))
-    implementation(genieXSdk)
-    add(genieXSdkArchive.name, "$genieXSdk@aar")
-    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation(libs.geniex.android)
+    add(genieXSdkArchive.name, variantOf(libs.geniex.android) { artifactType("aar") })
+    implementation(libs.androidx.activity.probe)
+    implementation(libs.kotlinx.coroutines.android)
 }
 
 tasks.register<Copy>("stageGenieXSdkAar") {

@@ -53,7 +53,9 @@ internal class LocalStreamingChatServer(
                     val body = ByteArray(length)
                     DataInputStream(input).readFully(body)
                     socket.getOutputStream().bufferedWriter(Charsets.UTF_8).use { out ->
-                        if (headers.startsWith("POST /v1/chat/completions ")) {
+                        if (headers.startsWith("POST /v1/chat/completions ") ||
+                            headers.startsWith("POST /api/v1/chat/completions ")
+                        ) {
                             out.write("HTTP/1.1 $chatStatus Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
                             chat(JSONObject(body.toString(Charsets.UTF_8)), out)
                         } else if (headers.startsWith("POST /api/chat ") && nativeChat != null) {

@@ -43,6 +43,7 @@ import io.github.ninbyo02.lami.data.SpriteMouthMode
 import io.github.ninbyo02.lami.data.SpriteMuteMaskColor
 import io.github.ninbyo02.lami.data.muteMaskRegions
 import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.sprite.SpriteImageLimits
 import io.github.ninbyo02.lami.sprite.SpriteMouthCompositionCache
 import io.github.ninbyo02.lami.sprite.SpriteMouthCompositor
 import io.github.ninbyo02.lami.sprite.SpriteMouthFrameKey
@@ -196,9 +197,11 @@ fun LamiSprite3x3(
     } else null
     val useMouthComposition = mouthFrameIndexProvider != null &&
         normalizedConfig.effectiveMouthMode(sheet.isOverride) == SpriteMouthMode.REGION
-    val mouthCache = remember(sheet.bitmap, normalizedConfig.boxes, normalizedConfig.mouthCrop, useMouthComposition) {
+    val context = LocalContext.current
+    val mouthCacheBytes = remember(context) { SpriteImageLimits.forDevice(context).mouthCacheBytes }
+    val mouthCache = remember(sheet.bitmap, normalizedConfig.boxes, normalizedConfig.mouthCrop, useMouthComposition, mouthCacheBytes) {
         if (useMouthComposition) {
-            SpriteMouthCompositor.create(sheet.bitmap, normalizedConfig)?.let { SpriteMouthCompositionCache(it) }
+            SpriteMouthCompositor.create(sheet.bitmap, normalizedConfig)?.let { SpriteMouthCompositionCache(it, mouthCacheBytes) }
         } else null
     }
     val composedImages = mouthCache?.images?.collectAsState()

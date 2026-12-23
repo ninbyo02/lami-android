@@ -79,7 +79,7 @@ data class SpriteEditorState(
 }
 
 fun createInitialEditorState(bitmap: Bitmap, config: SpriteSheetConfig? = null): SpriteEditorState {
-    val safeBitmap = ensureArgb8888(bitmap)
+    val safeBitmap = immutableArgb8888(bitmap)
     val startSize = min(32, min(safeBitmap.width.coerceAtLeast(1), safeBitmap.height.coerceAtLeast(1)))
     val selection = rectNormalizeClamp(
         rect = RectPx.of(0, 0, startSize, startSize),
@@ -101,3 +101,74 @@ fun createInitialEditorState(bitmap: Bitmap, config: SpriteSheetConfig? = null):
         initialSheetConfig = sheetConfig,
     )
 }
+
+/** Keep both undo and redo within one retained-bitmap budget. */
+internal class SpriteEditorHistory(private val budgetBytes: Long) {
+    private class Snapshot(state: SpriteEditorState) {
+        val bitmap = immutableArgb8888(state.bitmap)
+        val selection = state.selection
+        val sheetConfig = state.sheetConfig
+        val imageSource = state.imageSource
+    }
+
+    private val undo = ArrayDeque<Snapshot>()
+    private val redo = ArrayDeque<Snapshot>()
+
+    fun record(current: SpriteEditorState) {
+        redo.clear()
+        addSnapshot(undo, redo, current)
+    }
+
+    fun undo(current: SpriteEditorState): SpriteEditorState? {
+        val snapshot = undo.removeLastOrNull() ?: return null
+        addSnapshot(redo, undo, current)
+        return current.restore(snapshot)
+    }
+
+    fun redo(current: SpriteEditorState): SpriteEditorState? {
+        val snapshot = redo.removeLastOrNull() ?: return null
+        addSnapshot(undo, redo, current)
+        return current.restore(snapshot)
+    }
+
+    private fun addSnapshot(target: ArrayDeque<Snapshot>, other: ArrayDeque<Snapshot>, current: SpriteEditorState) {
+        val incomingBytes = maxOf(
+            current.bitmap.allocationByteCount.toLong(),
+            current.bitmap.width.toLong() * current.bitmap.height * 4L,
+        )
+        if (incomingBytes > budgetBytes) {
+            undo.clear()
+            redo.clear()
+            return
+        }
+        // Release old history references before making any new immutable copy. A snapshot can
+        // still be referenced by the editor or renderer, so leave reclamation to the runtime.
+        while (undo.size + redo.size >= MAX_HISTORY || retainedBytes() > budgetBytes - incomingBytes) {
+            if (target.isNotEmpty()) target.removeFirst() else other.removeFirst()
+        }
+        target.addLast(Snapshot(current))
+    }
+
+    private fun retainedBytes(): Long =
+        undo.sumOf { it.bitmap.allocationByteCount.toLong() } + redo.sumOf { it.bitmap.allocationByteCount.toLong() }
+
+    private fun SpriteEditorState.restore(snapshot: Snapshot): SpriteEditorState {
+        val normalized = rectNormalizeClamp(snapshot.selection, snapshot.bitmap.width, snapshot.bitmap.height)
+        return copy(
+            bitmap = snapshot.bitmap,
+            imageBitmap = snapshot.bitmap.asImageBitmap(),
+            selection = normalized,
+            widthInput = normalized.w.toString(),
+            heightInput = normalized.h.toString(),
+            sheetConfig = snapshot.sheetConfig,
+            imageSource = snapshot.imageSource,
+        )
+    }
+
+    private companion object {
+        const val MAX_HISTORY = 10
+    }
+}
+
+private fun immutableArgb8888(bitmap: Bitmap): Bitmap =
+    if (bitmap.config == Bitmap.Config.ARGB_8888 && !bitmap.isMutable) bitmap else ensureArgb8888(bitmap)

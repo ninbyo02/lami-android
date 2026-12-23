@@ -28,5 +28,6 @@ kotlin {
 
 dependencies {
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.monitor)
     androidTestImplementation(libs.androidx.junit)
 }
