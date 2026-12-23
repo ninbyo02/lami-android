@@ -35,6 +35,7 @@
     <string name="space_placement_failed">スペースの配置を保存できませんでした。</string>
     <string name="space_calendar_heading">Google カレンダー</string>
     <string name="space_calendar_connect">カレンダー連携</string>
+    <string name="space_connection_settings">連携設定</string>
     <string name="space_calendar_choose">このスペースに今日から7日間の予定を表示するカレンダーを選びます。</string>
     <string name="space_calendar_permission">予定を表示するには、Androidのアプリ設定でカレンダーの読み取りを許可してください。</string>
     <string name="space_calendar_grant">カレンダーの読み取りを許可</string>

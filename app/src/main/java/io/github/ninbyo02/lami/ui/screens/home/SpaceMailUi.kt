@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -61,6 +62,8 @@ import io.github.ninbyo02.lami.spaces.SpaceDriveRepository
 import io.github.ninbyo02.lami.spaces.SpaceMailMessage
 import io.github.ninbyo02.lami.spaces.SpaceMailProvider
 import io.github.ninbyo02.lami.spaces.SpaceMailRepository
+import io.github.ninbyo02.lami.spaces.SpaceNativePanel
+import io.github.ninbyo02.lami.spaces.SpaceStore
 import io.github.ninbyo02.lami.spaces.SpaceTasksRepository
 import java.text.DateFormat
 import java.util.Date
@@ -104,6 +107,7 @@ internal fun SpaceConnectionPanels(
     driveOverride: SpaceDriveRepository? = null,
     tasksOverride: SpaceTasksRepository? = null,
     weatherAction: (@Composable () -> Unit)? = null,
+    requested: Set<SpaceNativePanel> = emptySet(),
 ) {
     val gmailProvider = SpaceMailProvider.GMAIL
     val hotmailProvider = SpaceMailProvider.HOTMAIL
@@ -129,32 +133,77 @@ internal fun SpaceConnectionPanels(
         gmailProvider.tag.takeIf { gmailState.account != null },
         hotmailProvider.tag.takeIf { hotmailState.account != null },
     )
+    val visible = requested.mapTo(mutableSetOf(), SpaceNativePanel::tag).apply { addAll(linked) }
     val expanded = if (collapsed) null else selected?.takeIf { it in linked } ?: linked.firstOrNull()
     fun toggle(provider: String) {
         collapsed = expanded == provider
         selected = provider
     }
 
+    if (visible.isEmpty() && weatherAction == null) return
     if (linked.isEmpty()) {
         FlowRow {
-            MailConnectionButton(gmailProvider, enabled, onManage = { onManageMail(gmailProvider) })
-            MailConnectionButton(hotmailProvider, enabled, onManage = { onManageMail(hotmailProvider) })
-            SpaceDriveConnectButton(enabled, onManageDrive)
-            SpaceTasksConnectButton(enabled, onManageTasks)
+            if (gmailProvider.tag in visible) MailConnectionButton(gmailProvider, enabled, onManage = { onManageMail(gmailProvider) })
+            if (hotmailProvider.tag in visible) MailConnectionButton(hotmailProvider, enabled, onManage = { onManageMail(hotmailProvider) })
+            if ("drive" in visible) SpaceDriveConnectButton(enabled, onManageDrive)
+            if ("tasks" in visible) SpaceTasksConnectButton(enabled, onManageTasks)
             weatherAction?.invoke()
         }
     } else {
         Column {
-            SpaceMailPanel(gmailProvider, gmail, gmailState, enabled, expanded == gmailProvider.tag,
-                onManage = { onManageMail(gmailProvider) }, onToggle = { toggle(gmailProvider.tag) })
-            SpaceMailPanel(hotmailProvider, hotmail, hotmailState, enabled, expanded == hotmailProvider.tag,
-                onManage = { onManageMail(hotmailProvider) }, onToggle = { toggle(hotmailProvider.tag) })
-            SpaceDrivePanel(driveState, enabled, expanded == "drive", onManageDrive,
-                onRefresh = { scope.launch { drive.refresh(spaceId, force = true) } }, onToggle = { toggle("drive") })
-            SpaceTasksPanel(tasksState, enabled, expanded == "tasks", onManageTasks,
-                onRefresh = { scope.launch { tasks.refresh(spaceId, force = true) } }, onToggle = { toggle("tasks") })
+            if (gmailProvider.tag in visible) {
+                SpaceMailPanel(gmailProvider, gmail, gmailState, enabled, expanded == gmailProvider.tag,
+                    onManage = { onManageMail(gmailProvider) }, onToggle = { toggle(gmailProvider.tag) })
+            }
+            if (hotmailProvider.tag in visible) {
+                SpaceMailPanel(hotmailProvider, hotmail, hotmailState, enabled, expanded == hotmailProvider.tag,
+                    onManage = { onManageMail(hotmailProvider) }, onToggle = { toggle(hotmailProvider.tag) })
+            }
+            if ("drive" in visible) {
+                SpaceDrivePanel(driveState, enabled, expanded == "drive", onManageDrive,
+                    onRefresh = { scope.launch { drive.refresh(spaceId, force = true) } }, onToggle = { toggle("drive") })
+            }
+            if ("tasks" in visible) {
+                SpaceTasksPanel(tasksState, enabled, expanded == "tasks", onManageTasks,
+                    onRefresh = { scope.launch { tasks.refresh(spaceId, force = true) } }, onToggle = { toggle("tasks") })
+            }
             if (weatherAction != null) FlowRow { weatherAction() }
         }
+    }
+}
+
+@Composable
+internal fun SpaceConnectionSettingsDialog(
+    store: SpaceStore,
+    spaceId: String,
+    enabled: Boolean,
+    onManageMail: (SpaceMailProvider) -> Unit,
+    onManageDrive: () -> Unit,
+    onManageTasks: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var calendarOpen by rememberSaveable(spaceId) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.space_connection_settings)) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                TextButton(onClick = { calendarOpen = true }, enabled = enabled,
+                    modifier = Modifier.testTag("space-settings-calendar")) {
+                    Icon(Icons.Outlined.CalendarToday, contentDescription = null)
+                    Text(stringResource(R.string.space_calendar_connect), Modifier.padding(start = 8.dp))
+                }
+                MailConnectionButton(SpaceMailProvider.GMAIL, enabled) { onManageMail(SpaceMailProvider.GMAIL) }
+                MailConnectionButton(SpaceMailProvider.HOTMAIL, enabled) { onManageMail(SpaceMailProvider.HOTMAIL) }
+                SpaceDriveConnectButton(enabled, onManageDrive)
+                SpaceTasksConnectButton(enabled, onManageTasks)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.space_close)) } },
+    )
+    if (calendarOpen) {
+        val calendar = rememberSpaceCalendar(store, spaceId)
+        SpaceCalendarLinkDialog(store, spaceId, calendar) { calendarOpen = false }
     }
 }
 

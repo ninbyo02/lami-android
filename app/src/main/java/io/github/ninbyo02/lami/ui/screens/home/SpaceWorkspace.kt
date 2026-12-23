@@ -2,8 +2,10 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import android.content.Context
 import android.net.Uri
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -44,18 +48,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.spaces.SavedSpace
 import io.github.ninbyo02.lami.spaces.SPACE_IMAGE_LIMIT
+import io.github.ninbyo02.lami.spaces.SpaceContentOptions
 import io.github.ninbyo02.lami.spaces.SpaceDocument
 import io.github.ninbyo02.lami.spaces.SpaceDraftSelection
 import io.github.ninbyo02.lami.spaces.SpaceException
@@ -70,7 +76,6 @@ import io.github.ninbyo02.lami.spaces.SpaceVersionChangedException
 import io.github.ninbyo02.lami.spaces.compileSpaceTypeScript
 import io.github.ninbyo02.lami.spaces.createSpacePlayer
 import io.github.ninbyo02.lami.spaces.finishSpaceDeletion
-import io.github.ninbyo02.lami.spaces.usesSpaceWeather
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import java.io.IOException
 import java.text.DateFormat
@@ -551,8 +556,9 @@ internal fun SpaceDialogs(
     val mailConnectionId = navigation.mailConnectionId
     val driveConnectionId = navigation.driveConnectionId
     val tasksConnectionId = navigation.tasksConnectionId
+    var connectionSettings by remember(workspace) { mutableStateOf<SpaceVersion?>(null) }
     if (!workspace.libraryOpen && opened == null && placement == null && mailConnectionId == null &&
-        driveConnectionId == null && tasksConnectionId == null
+        driveConnectionId == null && tasksConnectionId == null && connectionSettings == null
     ) return
     val scope = rememberCoroutineScope()
     var deletion by remember(workspace) { mutableStateOf<SpaceVersion?>(null) }
@@ -587,6 +593,12 @@ internal fun SpaceDialogs(
                                         )
                                     }
                                     SpacePlacementButton(version, navigation)
+                                    IconButton(
+                                        onClick = { connectionSettings = version },
+                                        modifier = Modifier.testTag("space-connections-${version.id}"),
+                                    ) {
+                                        Icon(Icons.Outlined.Settings, stringResource(R.string.space_connection_settings))
+                                    }
                                     IconButton(
                                         onClick = { deletion = version },
                                         enabled = workspace.draftReady && workspace.status != SpaceStatus.Checking,
@@ -637,6 +649,17 @@ internal fun SpaceDialogs(
         )
     }
     if (placement != null) SpacePlacementDialog(navigation, workspace.store, placement)
+    connectionSettings?.let { target ->
+        SpaceConnectionSettingsDialog(
+            store = workspace.store,
+            spaceId = target.id,
+            enabled = workspace.draftReady,
+            onManageMail = { navigation.manageMail(target.id, it) },
+            onManageDrive = { navigation.driveConnectionId = target.id },
+            onManageTasks = { navigation.tasksConnectionId = target.id },
+            onDismiss = { connectionSettings = null },
+        )
+    }
     if (mailConnectionId != null) {
         SpaceMailDialog(mailConnectionId, navigation.mailConnectionProvider, onClose = navigation::closeMailConnection)
     }
@@ -736,7 +759,7 @@ private fun SpaceViewer(
     val scope = rememberCoroutineScope()
     val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var record by remember(opened) { mutableStateOf<SavedSpace?>(null) }
-    var hasWeather by remember(opened) { mutableStateOf(false) }
+    var contentOptions by remember(opened) { mutableStateOf(SpaceContentOptions()) }
     var versions by remember(opened.id) { mutableStateOf<List<SpaceVersion>>(emptyList()) }
     var loading by remember(opened) { mutableStateOf(true) }
     var viewerError by remember(opened) { mutableStateOf(false) }
@@ -744,10 +767,12 @@ private fun SpaceViewer(
     var versionsOpen by remember(opened.id) { mutableStateOf(false) }
     var restoring by remember(opened) { mutableStateOf(false) }
     var restoreError by remember(opened) { mutableStateOf<Int?>(null) }
-    val calendar = rememberSpaceCalendar(workspace.store, opened.id)
+    val calendar = if (contentOptions.calendar) rememberSpaceCalendar(workspace.store, opened.id) else null
     LaunchedEffect(workspace, opened) {
         val saved = workspace.store.read(opened.id, opened.number)
-        hasWeather = withContext(Dispatchers.Default) { saved?.usesSpaceWeather() == true }
+        contentOptions = withContext(Dispatchers.Default) {
+            saved?.let { SpaceContentOptions.fromPage(it.page) } ?: SpaceContentOptions()
+        }
         record = saved
         loading = false
     }
@@ -759,7 +784,7 @@ private fun SpaceViewer(
     val versionActionsEnabled = !restoring && workspace.draftReady
     val content: @Composable () -> Unit = {
         Surface(Modifier.fillMaxSize().testTag("space-viewer")) {
-            Column {
+            Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -836,7 +861,9 @@ private fun SpaceViewer(
                         )
                     }
                     SpacePlacementButton(opened, navigation, enabled = versionActionsEnabled)
-                    SpaceCalendarButton(workspace.store, opened.id, calendar, enabled = record != null && !restoring)
+                    if (calendar != null) {
+                        SpaceCalendarButton(workspace.store, opened.id, calendar, enabled = record != null && !restoring)
+                    }
                 }
                 if (isHistorical && record != null) {
                     Row(
@@ -911,7 +938,7 @@ private fun SpaceViewer(
                 }
                 val space = record
                 if (space != null && !viewerError) {
-                    val weather = if (hasWeather) rememberSpaceWeather(workspace.store, opened.id) else null
+                    val weather = if (contentOptions.weather) rememberSpaceWeather(workspace.store, opened.id) else null
                     SpaceConnectionPanels(
                         spaceId = opened.id,
                         enabled = versionActionsEnabled,
@@ -921,25 +948,28 @@ private fun SpaceViewer(
                         weatherAction = if (weather == null) null else {
                             { SpaceWeatherSettings(workspace.store, opened.id, weather, versionActionsEnabled) }
                         },
+                        requested = contentOptions.nativePanels,
                     )
-                    key(opened.id, opened.number, calendar.link) {
-                        AndroidView(
-                            factory = {
-                                createSpacePlayer(
-                                    it,
-                                    space,
-                                    onFailure = { viewerError = true },
-                                    onRuntimeError = { runtimeError = it },
-                                    calendarConnected = calendar.link != null,
-                                )
-                            },
-                            update = {
-                                it.showCalendar(calendar.message)
-                                it.showWeather(weather?.message)
-                            },
-                            modifier = Modifier.fillMaxWidth().weight(1f).testTag("space-web-view"),
-                            onRelease = { it.destroy() },
-                        )
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        key(opened.id, opened.number, calendar?.link) {
+                            AndroidView(
+                                factory = {
+                                    createSpacePlayer(
+                                        it,
+                                        space,
+                                        onFailure = { viewerError = true },
+                                        onRuntimeError = { runtimeError = it },
+                                        calendarConnected = calendar?.link != null,
+                                    )
+                                },
+                                update = {
+                                    it.showCalendar(calendar?.message)
+                                    it.showWeather(weather?.message)
+                                },
+                                modifier = Modifier.fillMaxSize().testTag("space-web-view"),
+                                onRelease = { it.destroy() },
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -953,11 +983,17 @@ private fun SpaceViewer(
     if (onClose == null) {
         content()
     } else {
-        Dialog(
-            onDismissRequest = { if (versionActionsEnabled) onClose() },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            content = content,
-        )
+        Dialog(onDismissRequest = { if (versionActionsEnabled) onClose() }) {
+            // Keep the platform's window constraints. Compose 1.7 measures non-default-width
+            // dialogs using the screen dimensions, which can extend below the navigation bar.
+            val window = (LocalView.current.parent as DialogWindowProvider).window
+            SideEffect {
+                if (window.attributes.width != MATCH_PARENT || window.attributes.height != MATCH_PARENT) {
+                    window.setLayout(MATCH_PARENT, MATCH_PARENT)
+                }
+            }
+            content()
+        }
     }
 }
 
