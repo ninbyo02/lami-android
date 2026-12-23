@@ -1,11 +1,13 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -180,6 +182,62 @@ class DeviceWorkflowTest(unittest.TestCase):
             self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
             self.manager.prepare(state, [])
             self.assertTrue(deploy.ancestor(self.root, source, state["head"]))
+
+    def test_submission_survives_interruption_while_waiting_for_device_lock(self):
+        root, source = self.work("interrupted-submitter", "pending.txt")
+        ref = f"refs/lami-device/{self.device.identity}/{PACKAGE}/{source}"
+        manager = deploy.Deployment(self.device_root, self.device, PACKAGE)
+
+        @contextmanager
+        def interrupt_wait(_manager):
+            # The CLI has submitted the commit, but has not acquired the device
+            # lock or changed the shared deployment registry.
+            self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
+            self.assertNotIn(source, self.manager.load()["queued"])
+            raise KeyboardInterrupt
+            yield
+
+        with self.manager.locked():
+            state = self.manager.load()
+            self.manager.prepare(state, [])
+            apk, receipt = self.candidate(self.manager, state, "built-before-submission")
+            with patch.object(deploy, "Device", return_value=self.device), \
+                    patch.object(deploy.Deployment, "locked", interrupt_wait), \
+                    patch.object(Path, "cwd", return_value=root), \
+                    patch.object(sys, "argv", ["device_update.py", "deploy", "--serial", self.device.serial,
+                                               "--include", "interrupted-submitter"]):
+                with self.assertRaises(KeyboardInterrupt):
+                    deploy.main()
+            self.command(self.root, "worktree", "remove", str(root))
+            self.command(self.root, "branch", "-D", "interrupted-submitter")
+            self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
+            self.assertFalse(self.manager.install(state, apk, receipt, options()))
+            self.assertEqual(self.device.installs, [])
+            self.assertIn(source, self.manager.load()["queued"])
+            with self.assertRaisesRegex(deploy.DeploymentError, "awaiting integration"):
+                manager.status(manager.load())
+            with self.assertRaisesRegex(deploy.DeploymentError, "stale"):
+                manager.install_apk(manager.load(), options(
+                    source=state["head"], apk=apk, sha256=deploy.sha256_file(apk)))
+            self.manager.prepare(state, [])
+            self.assertTrue(deploy.ancestor(self.root, source, state["head"]))
+            self.assertEqual(state["queued"], [])
+            self.install_candidate(self.manager, state, "after-recovering-submission")
+
+    def test_install_apk_checks_submissions_not_yet_in_the_registry(self):
+        _, source = self.work("new-submission", "new-submission.txt")
+        manager = deploy.Deployment(self.device_root, self.device, PACKAGE)
+        with manager.locked():
+            state = manager.load()
+            manager.prepare(state, [])
+            apk, _ = self.candidate(manager, state, "prebuilt")
+            manager.submit([source])
+            self.assertNotIn(source, manager.load()["queued"])
+            with self.assertRaisesRegex(deploy.DeploymentError, "stale"):
+                manager.install_apk(state, options(source=state["head"], apk=apk,
+                                                   sha256=deploy.sha256_file(apk)))
+            self.assertIn(source, manager.load()["queued"])
+            self.assertEqual(self.device.installs, [])
 
     def test_drift_observation_is_retained_if_another_apk_is_installed_later(self):
         with self.manager.locked():
