@@ -544,6 +544,8 @@ class SettingsPreferences(private val context: Context) {
     private val genieXComputeKey = stringPreferencesKey("geniex_compute")
     private val ttsEngineKey = stringPreferencesKey("tts_engine")
     private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
+    private val calendarSpeechTitlesKey = booleanPreferencesKey("calendar_speech_titles")
+    private val calendarSpeechHeadsetKey = stringPreferencesKey("calendar_speech_headset")
     private val showMuteMaskKey = booleanPreferencesKey("sprite_show_mute_mask")
     private val ttsVoiceModelIdKey = stringPreferencesKey("tts_voice_model_id")
     private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
@@ -583,6 +585,7 @@ class SettingsPreferences(private val context: Context) {
     private val pendingLemonadeAutoUnloadModeKey = stringPreferencesKey("pending_lemonade_auto_unload_mode")
     private val pendingLemonadeAutoUnloadDeadlineEpochMsKey = longPreferencesKey("pending_lemonade_auto_unload_deadline_epoch_ms")
     private val pendingLemonadeAutoUnloadLastUseKey = longPreferencesKey("pending_lemonade_auto_unload_last_use")
+    private val pendingLemonadeAutoUnloadIdKey = stringPreferencesKey("pending_lemonade_auto_unload_id")
     private val screenOrientationModeKey = stringPreferencesKey("screen_orientation_mode")
     private val developerAccessEnabledKey = booleanPreferencesKey("developer_access_enabled")
     private val devEnableNpuChatScreenRouteKey = booleanPreferencesKey("dev_enable_npu_chatscreen_route")
@@ -822,6 +825,19 @@ class SettingsPreferences(private val context: Context) {
         preferences[ttsEnabledKey] ?: true
     }
 
+    internal val calendarSpeechTitlesFlow: Flow<Boolean> = context.dataStore.data.map { it[calendarSpeechTitlesKey] ?: false }.distinctUntilChanged()
+    internal val calendarSpeechHeadsetFlow: Flow<String?> = context.dataStore.data.map { it[calendarSpeechHeadsetKey] }.distinctUntilChanged()
+
+    internal suspend fun setCalendarSpeechTitles(value: Boolean) {
+        context.dataStore.edit { it[calendarSpeechTitlesKey] = value }
+    }
+
+    internal suspend fun setCalendarSpeechHeadset(value: String?) {
+        context.dataStore.edit { preferences ->
+            if (value == null) preferences.remove(calendarSpeechHeadsetKey) else preferences[calendarSpeechHeadsetKey] = value
+        }
+    }
+
     val showMuteMaskFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[showMuteMaskKey] ?: false
     }.distinctUntilChanged()
@@ -948,18 +964,19 @@ class SettingsPreferences(private val context: Context) {
         )
     }
 
-    private val legacyServerSettingsFlow = context.dataStore.data.map { preferences ->
+    private fun Preferences.legacyServerSettingsSnapshot(): LegacyServerSettings =
         LegacyServerSettings(
-            provider = RemoteProvider.fromStorage(preferences[remoteProviderKey]),
-            strata = StrataConnectionSettings(preferences[strataBaseUrlKey].orEmpty(), preferences[strataApiKey].orEmpty()),
-            openAi = StrataConnectionSettings(preferences[openAiBaseUrlKey].orEmpty(), preferences[openAiApiKey].orEmpty()),
+            provider = RemoteProvider.fromStorage(this[remoteProviderKey]),
+            strata = StrataConnectionSettings(this[strataBaseUrlKey].orEmpty(), this[strataApiKey].orEmpty()),
+            openAi = StrataConnectionSettings(this[openAiBaseUrlKey].orEmpty(), this[openAiApiKey].orEmpty()),
             codex = CodexExecutionSettings(
-                enabled = preferences[codexEnabledKey] ?: false,
-                connection = StrataConnectionSettings(preferences[codexBaseUrlKey].orEmpty(), preferences[codexApiKey].orEmpty()),
+                enabled = this[codexEnabledKey] ?: false,
+                connection = StrataConnectionSettings(this[codexBaseUrlKey].orEmpty(), this[codexApiKey].orEmpty()),
             ),
-            unloadMode = LemonadeAutoUnloadMode.fromStorage(preferences[lemonadeAutoUnloadModeKey]),
+            unloadMode = LemonadeAutoUnloadMode.fromStorage(this[lemonadeAutoUnloadModeKey]),
         )
-    }
+
+    private val legacyServerSettingsFlow = context.dataStore.data.map { it.legacyServerSettingsSnapshot() }
 
     private val serverProfilesDao by lazy {
         AppDatabase.getDatabase(context).serverProfileDao()
@@ -968,6 +985,11 @@ class SettingsPreferences(private val context: Context) {
         get() = combine(legacyServerSettingsFlow, serverProfilesDao.observeActive()) { legacy, saved ->
             legacy.resolve(saved)
         }.distinctUntilChanged()
+
+    // Resolve against the transaction's actual legacy settings and the selected
+    // Room endpoint, without reading DataStore again during an edit.
+    private suspend fun Preferences.activeRemoteProfile(): RemoteConnectionProfile =
+        legacyServerSettingsSnapshot().resolve(serverProfilesDao.observeActive().first())
 
     internal suspend fun legacyServerSettings(): LegacyServerSettings = legacyServerSettingsFlow.first()
 
@@ -1530,8 +1552,16 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
-    suspend fun savePendingLemonadeAutoUnload(pending: PendingLemonadeAutoUnload) {
+    internal suspend fun savePendingLemonadeAutoUnload(
+        pending: PendingLemonadeAutoUnload,
+        isCurrent: ((PendingLemonadeAutoUnload?, RemoteConnectionProfile) -> Boolean)? = null,
+    ): Boolean {
+        var saved = false
         context.dataStore.edit { preferences ->
+            // Evaluate ownership inside the transaction, after earlier edits have finished.
+            if (isCurrent != null &&
+                !isCurrent(preferences.pendingLemonadeAutoUnload(), preferences.activeRemoteProfile())
+            ) return@edit
             preferences[pendingLemonadeAutoUnloadBaseUrlKey] = pending.baseUrl
             preferences[pendingLemonadeAutoUnloadModelKey] = pending.targetModel
             preferences[pendingLemonadeAutoUnloadModeKey] = pending.mode.storageValue
@@ -1539,33 +1569,56 @@ class SettingsPreferences(private val context: Context) {
             val lastUse = pending.expectedLastUse
             if (lastUse != null) preferences[pendingLemonadeAutoUnloadLastUseKey] = lastUse
             else preferences.remove(pendingLemonadeAutoUnloadLastUseKey)
+            val reservationId = pending.reservationId
+            if (reservationId != null) preferences[pendingLemonadeAutoUnloadIdKey] = reservationId
+            else preferences.remove(pendingLemonadeAutoUnloadIdKey)
+            saved = true
         }
+        return saved
     }
 
-    suspend fun getPendingLemonadeAutoUnloadOrNull(): PendingLemonadeAutoUnload? {
-        val preferences = context.dataStore.data.first()
+    suspend fun getPendingLemonadeAutoUnloadOrNull(): PendingLemonadeAutoUnload? =
+        context.dataStore.data.first().pendingLemonadeAutoUnload()
+
+    private fun Preferences.pendingLemonadeAutoUnload(): PendingLemonadeAutoUnload? {
         val pending = PendingLemonadeAutoUnload(
-            baseUrl = preferences[pendingLemonadeAutoUnloadBaseUrlKey].orEmpty(),
-            targetModel = preferences[pendingLemonadeAutoUnloadModelKey].orEmpty(),
-            mode = LemonadeAutoUnloadMode.fromStorage(preferences[pendingLemonadeAutoUnloadModeKey]),
-            deadlineEpochMs = preferences[pendingLemonadeAutoUnloadDeadlineEpochMsKey] ?: 0L,
-            expectedLastUse = preferences[pendingLemonadeAutoUnloadLastUseKey],
+            baseUrl = this[pendingLemonadeAutoUnloadBaseUrlKey].orEmpty(),
+            targetModel = this[pendingLemonadeAutoUnloadModelKey].orEmpty(),
+            mode = LemonadeAutoUnloadMode.fromStorage(this[pendingLemonadeAutoUnloadModeKey]),
+            deadlineEpochMs = this[pendingLemonadeAutoUnloadDeadlineEpochMsKey] ?: 0L,
+            expectedLastUse = this[pendingLemonadeAutoUnloadLastUseKey],
+            reservationId = this[pendingLemonadeAutoUnloadIdKey],
         )
         return pending.takeIf { it.isValid() }
     }
 
-    suspend fun clearPendingLemonadeAutoUnload(expected: PendingLemonadeAutoUnload? = null) {
+    suspend fun clearPendingLemonadeAutoUnload(expected: PendingLemonadeAutoUnload) {
+        clearPendingLemonadeAutoUnloadIf { it == expected }
+    }
+
+    internal suspend fun clearPendingLemonadeAutoUnloadIf(shouldClear: (PendingLemonadeAutoUnload?) -> Boolean): Boolean =
+        clearPendingLemonadeAutoUnloadWhen { shouldClear(it.pendingLemonadeAutoUnload()) }
+
+    internal suspend fun consumePendingLemonadeAutoUnload(
+        expected: PendingLemonadeAutoUnload,
+        admit: (RemoteConnectionProfile) -> Boolean,
+    ): Boolean = clearPendingLemonadeAutoUnloadWhen {
+        it.pendingLemonadeAutoUnload() == expected && admit(it.activeRemoteProfile())
+    }
+
+    private suspend fun clearPendingLemonadeAutoUnloadWhen(shouldClear: suspend (Preferences) -> Boolean): Boolean {
+        var cleared = false
         context.dataStore.edit { preferences ->
-            if (expected != null && (preferences[pendingLemonadeAutoUnloadBaseUrlKey] != expected.baseUrl ||
-                    preferences[pendingLemonadeAutoUnloadModelKey] != expected.targetModel ||
-                    preferences[pendingLemonadeAutoUnloadDeadlineEpochMsKey] != expected.deadlineEpochMs ||
-                    preferences[pendingLemonadeAutoUnloadLastUseKey] != expected.expectedLastUse)) return@edit
+            if (!shouldClear(preferences)) return@edit
             preferences.remove(pendingLemonadeAutoUnloadBaseUrlKey)
             preferences.remove(pendingLemonadeAutoUnloadModelKey)
             preferences.remove(pendingLemonadeAutoUnloadModeKey)
             preferences.remove(pendingLemonadeAutoUnloadDeadlineEpochMsKey)
             preferences.remove(pendingLemonadeAutoUnloadLastUseKey)
+            preferences.remove(pendingLemonadeAutoUnloadIdKey)
+            cleared = true
         }
+        return cleared
     }
 
     suspend fun saveDeveloperAccessEnabled(enabled: Boolean) {

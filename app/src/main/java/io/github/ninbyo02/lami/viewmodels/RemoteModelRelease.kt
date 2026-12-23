@@ -203,7 +203,7 @@ internal class RemoteModelRelease(
     suspend fun release(
         model: String,
         expectedLastUse: Long? = null,
-        allowRelease: () -> Boolean = { true },
+        allowRelease: suspend () -> Boolean = { true },
         onWaiting: () -> Unit = {},
     ): Boolean {
         require(model.isNotBlank())

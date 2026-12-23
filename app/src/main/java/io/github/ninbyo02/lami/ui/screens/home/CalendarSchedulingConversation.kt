@@ -8,9 +8,10 @@ import io.github.ninbyo02.lami.skills.calendar.CalendarAgenda
 import io.github.ninbyo02.lami.skills.calendar.CalendarAppointmentDraft
 import io.github.ninbyo02.lami.skills.calendar.CalendarPreparedInput
 import io.github.ninbyo02.lami.skills.calendar.CalendarSaveReceipt
+import io.github.ninbyo02.lami.skills.calendar.CalendarSpeechContent
 import io.github.ninbyo02.lami.skills.calendar.GoogleCalendar
 import io.github.ninbyo02.lami.skills.calendar.GoogleCalendarStore
-import io.github.ninbyo02.lami.skills.calendar.calendarSavedSpeech
+import io.github.ninbyo02.lami.skills.calendar.calendarSavedSpeechContent
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -28,6 +29,8 @@ internal data class CalendarMessagePorts(
     val assistant: suspend (chatId: Int, text: String) -> Unit,
     val assistantWithSpeech: suspend (chatId: Int, text: String, speech: String) -> Unit = { id, text, _ -> assistant(id, text) },
     val recordReadHistory: (suspend (chatId: Int, prompt: String, agenda: CalendarAgenda) -> Unit)? = null,
+    val assistantWithCalendarSpeech: suspend (chatId: Int, text: String, speech: CalendarSpeechContent, requestedDetails: Boolean) -> Unit =
+        { id, text, speech, _ -> assistantWithSpeech(id, text, speech.basic) },
 )
 
 /** Preparing, permission requests, and calendar discovery cannot commit an event. */
@@ -121,7 +124,7 @@ internal class CalendarSchedulingConversation(
                 // original chat even if navigation disposes this controller's UI/scope.
                 val result = withContext(NonCancellable) {
                     val saved = store.save(calendar.id, event)
-                    try { messages.assistantWithSpeech(session.chatId, calendarSavedMessage(saved), calendarSavedSpeech(saved)) }
+                    try { messages.assistantWithCalendarSpeech(session.chatId, calendarSavedMessage(saved), calendarSavedSpeechContent(saved), false) }
                     catch (_: Exception) {
                         if (!closed) failure = "予定は保存しましたが、チャット履歴へ結果を記録できませんでした。"
                     }

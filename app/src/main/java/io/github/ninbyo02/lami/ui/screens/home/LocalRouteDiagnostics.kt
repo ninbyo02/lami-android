@@ -1104,6 +1104,19 @@ private val localRouteConversationTextFields = setOf(
     "probe_result_text_head",
 )
 
+internal fun mergeLocalDiagnosticLines(lines: List<String>): List<String> {
+    val fields = linkedMapOf<String, String>()
+    for (line in lines) {
+        val key = line.substringBefore('=')
+        // Probe sections can supply a more specific measurement for a previously reported field.
+        // Their missing-value placeholder must not erase a value already reported by the route.
+        if (key !in fields || line != "$key=unavailable") {
+            fields[key] = line
+        }
+    }
+    return fields.values.toList()
+}
+
 internal fun buildLocalRouteDiagnosticTrace(
     stage: String,
     context: LocalRouteDiagnosticContext,
@@ -1401,7 +1414,8 @@ internal fun buildLocalRouteDiagnosticTrace(
             buildCpuRouteDiagnosticLines(flags.cpuRouteDiagnostics) +
             buildNpuStandardRoutePhase1DiagnosticLines(npuStandardRouteDevGateDiagnostics) +
             buildGpuPrefillProbeDiagnosticLines(flags.gpuPrefillProbeDiagnostics)
-        ).filterNot { it.substringBefore('=') in localRouteConversationTextFields }
+        ).let(::mergeLocalDiagnosticLines)
+        .filterNot { it.substringBefore('=') in localRouteConversationTextFields }
         .let { lines -> if (includeDeveloperDetails) lines else releaseSafeInferenceDiagnosticLines(lines) }
         .joinToString(" ")
 }
@@ -1493,7 +1507,7 @@ private fun buildGpuExecutionDiagnosticLines(
     "gpu_callback_exception_chain=${flags.gpuCallbackExceptionChain.toDiagnosticValue()}",
     "gpu_callback_exception_stage=${flags.gpuCallbackExceptionStage.toDiagnosticValue()}",
     "gpu_generate_stall_interpretation=${flags.gpuGenerateStallInterpretation ?: resolveGpuGenerateStallInterpretation(flags)}",
-    "cpu_callback_invoked_count=${resolveCpuCallbackValue(context, flags.gpuCallbackInvokedCount?.toString())}",
+    "cpu_callback_invoked_count=${flags.cpuCompareCallbackInvokedCount?.toString() ?: resolveCpuCallbackValue(context, flags.gpuCallbackInvokedCount?.toString())}",
     "cpu_done_true_seen=${resolveCpuCallbackValue(context, flags.gpuCallbackDoneTrueSeen?.toString())}",
     "cpu_first_non_empty_text_elapsed_ms=${resolveCpuCallbackValue(context, flags.gpuFirstNonEmptyTextElapsedMs?.toString())}",
     "gpu_done_true_seen_compare=${resolveGpuCallbackValue(context, flags.gpuCallbackDoneTrueSeen?.toString())}",
@@ -1538,7 +1552,6 @@ private fun buildGpuExecutionDiagnosticLines(
     "cpu_compare_exception_class=${flags.cpuCompareExceptionClass.toDiagnosticValue()}",
     "cpu_compare_exception_message=${flags.cpuCompareExceptionMessage.toDiagnosticValue()}",
     "cpu_gpu_generate_diff=${flags.cpuGpuGenerateDiff.toDiagnosticValue()}",
-    "cpu_callback_invoked_count=${flags.cpuCompareCallbackInvokedCount?.toString() ?: "unavailable"}",
     "cpu_callback_empty_text_count=${gpuOutputQuality.cpuEmptyTextCount}",
     "cpu_callback_non_empty_text_count=${gpuOutputQuality.cpuNonEmptyTextCount}",
     "cpu_avg_chunk_length=${gpuOutputQuality.cpuAverageChunkLength}",

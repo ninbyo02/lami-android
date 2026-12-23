@@ -146,16 +146,17 @@ class NormalChatGpuDiagnosticsTest {
             includeDeveloperDetails = true,
         )
 
-        assertTrue(compact.contains("gpu_selected_model_slot=generic_fallback"))
-        assertTrue(compact.contains("gpu_normal_chat_engine_config_style=edge_gallery_like_text_only"))
-        assertTrue(compact.contains("gpu_recommended_next_config_variant=$GPU_RECOMMENDED_NEXT_CONFIG_NONE_ALREADY_TEXT_ONLY"))
-        assertTrue(compact.contains("normal_chat_engine_create_stage=engine-create"))
-        assertTrue(compact.contains("normal_chat_held_engine_reused=false"))
-        assertTrue(compact.contains("normal_chat_selected_model_slot=generic_fallback"))
-        assertTrue(compact.contains("normal_chat_model_path=/models/gemma.litertlm"))
-        assertTrue(compact.contains("normal_chat_requested_preferred_backend=GPU"))
-        assertTrue(compact.contains("normal_chat_applied_preferred_backend=GPU"))
-        assertTrue(compact.contains("normal_chat_exception_class=java.lang.IllegalStateException"))
-        assertTrue(compact.contains("normal_chat_exception_cause_chain=java.lang.IllegalStateException:create failed"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_selected_model_slot", "generic_fallback")
+        compactFields.assertValue("gpu_normal_chat_engine_config_style", "edge_gallery_like_text_only")
+        compactFields.assertValue("gpu_recommended_next_config_variant", GPU_RECOMMENDED_NEXT_CONFIG_NONE_ALREADY_TEXT_ONLY)
+        compactFields.assertValue("normal_chat_engine_create_stage", "engine-create")
+        compactFields.assertValue("normal_chat_held_engine_reused", "false")
+        compactFields.assertValue("normal_chat_selected_model_slot", "generic_fallback")
+        compactFields.assertValue("normal_chat_model_path", "/models/gemma.litertlm")
+        compactFields.assertValue("normal_chat_requested_preferred_backend", "GPU")
+        compactFields.assertValue("normal_chat_applied_preferred_backend", "GPU")
+        compactFields.assertValue("normal_chat_exception_class", "java.lang.IllegalStateException")
+        compactFields.assertValue("normal_chat_exception_cause_chain", "java.lang.IllegalStateException:create failed")
     }
 }

@@ -1051,6 +1051,7 @@ fun Settings(
                             scope.launch { settingsPreferences.setTtsEnabled(enabled) }
                         }
                     )
+                    CalendarSpeechSettingsRows(settingsPreferences)
                     SettingsToggleRowItem(
                         headline = "音声出力OFF時にマスクを表示",
                         supporting = "チャット・ライブ会話で読み上げOFF、ミュート、音量ゼロ時に表示",

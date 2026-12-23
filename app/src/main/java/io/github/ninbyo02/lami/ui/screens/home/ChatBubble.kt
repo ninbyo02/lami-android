@@ -738,6 +738,7 @@ internal fun PlainAssistantMessage(
     codexHtmlClient: CodexHtmlClient? = null,
     liveInferenceSummary: (@Composable () -> Unit)? = null,
     messageContent: (@Composable () -> Unit)? = null,
+    calendarDetailReplay: Boolean = false,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -896,6 +897,8 @@ internal fun PlainAssistantMessage(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                } else if (onReplayClick != null && calendarDetailReplay) {
+                    TextButton(onClick = onReplayClick, modifier = Modifier.testTag("calendar-details-read")) { Text("詳細を読み上げる") }
                 } else if (onReplayClick != null) {
                     IconButton(
                         onClick = { onReplayClick() },

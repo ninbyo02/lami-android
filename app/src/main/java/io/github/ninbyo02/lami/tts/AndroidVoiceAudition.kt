@@ -45,7 +45,15 @@ internal fun TextToSpeech.offlineJapaneseVoice(): Voice? {
         .maxWithOrNull(compareBy({ it == current }, { it.quality }, { -it.latency }, { it.name }))
 }
 
-private class AndroidVoiceAuditionSession @MainThread constructor(private val context: Context) : LamiResidentPcmSession {
+internal fun openRoutedAndroidSpeechSession(context: Context, requireOfflineJapanese: Boolean, rate: Float, pitch: Float): LamiResidentPcmSession =
+    AndroidVoiceAuditionSession(context.applicationContext, requireOfflineJapanese, rate, pitch)
+
+private class AndroidVoiceAuditionSession @MainThread constructor(
+    private val context: Context,
+    private val requireOfflineJapanese: Boolean = true,
+    private val rate: Float = AndroidTtsController.DEFAULT_SPEECH_RATE,
+    private val pitch: Float = AndroidTtsController.DEFAULT_PITCH,
+) : LamiResidentPcmSession {
     private val initialization = CompletableDeferred<Int>()
     private val engine = TextToSpeech(context) { initialization.complete(it) }
     private var voicePrepared = false
@@ -99,12 +107,15 @@ private class AndroidVoiceAuditionSession @MainThread constructor(private val co
         check(withTimeoutOrNull(10_000) { initialization.await() } == TextToSpeech.SUCCESS) {
             "Android TTS を初期化できませんでした"
         }
-        val voice = engine.offlineJapaneseVoice()
-        check(voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS) {
-            "Android TTS のオフライン日本語音声が見つかりません。端末の読み上げ設定で日本語音声を追加してください"
+        if (requireOfflineJapanese) {
+            val voice = engine.offlineJapaneseVoice()
+            check(voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS) {
+                "Android TTS のオフライン日本語音声が見つかりません。端末の読み上げ設定で日本語音声を追加してください"
+            }
+        } else {
+            check(engine.setLanguage(Locale.JAPANESE) >= TextToSpeech.LANG_AVAILABLE) { "Android TTS の日本語音声が見つかりません" }
         }
-        check(engine.setSpeechRate(AndroidTtsController.DEFAULT_SPEECH_RATE) == TextToSpeech.SUCCESS &&
-            engine.setPitch(AndroidTtsController.DEFAULT_PITCH) == TextToSpeech.SUCCESS) {
+        check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS && engine.setPitch(pitch) == TextToSpeech.SUCCESS) {
             "Android TTS の読み上げ設定を適用できませんでした"
         }
         voicePrepared = true
