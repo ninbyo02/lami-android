@@ -17,6 +17,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** Increase quiet microphone utterances before decoding, without saturating speech peaks. */
+internal fun normalizeHaasSpeechLevel(samples: ShortArray): Double {
+    if (samples.isEmpty()) return 1.0
+    var energy = 0.0
+    var peak = 0
+    for (sample in samples) {
+        val value = sample.toInt()
+        energy += value.toDouble() * value
+        peak = maxOf(peak, abs(value))
+    }
+    val rms = sqrt(energy / samples.size)
+    if (rms < 40.0) return 1.0
+    val gain = minOf(12.0, 4_000.0 / rms, 30_000.0 / peak).coerceAtLeast(1.0)
+    if (gain > 1.0) {
+        for (index in samples.indices) samples[index] = (samples[index] * gain).roundToInt().toShort()
+    }
+    return gain
+}
 
 /** Pause-based hypotheses and final ASR share the live microphone and echo-cancellation path. */
 internal class HaasLiveSpeechRecognition(
@@ -178,12 +200,14 @@ internal class HaasLiveSpeechRecognition(
             }
             val end = minOf((lastSpeechSample ?: size) + POST_ROLL_SAMPLES, size)
             val utterance = samples.copyOfRange(start, end)
+            val gain = normalizeHaasSpeechLevel(utterance)
             val text = try {
                 preparation.await()
                 engineCall { transcribe(utterance) }
             } finally { utterance.fill(0) }
             if (text.isNotBlank()) {
-                Log.d(TAG, "recognition_completed realtime_ms=${clock()} speech_ms=${detectedSpeechSamples / 16} characters=${text.length}")
+                Log.d(TAG, "recognition_completed realtime_ms=${clock()} speech_ms=${detectedSpeechSamples / 16} " +
+                    "characters=${text.length} pcm_gain=$gain")
             }
             if (text.isBlank()) ChatLiveSpeechResult.NoSpeech else ChatLiveSpeechResult.Recognized(text, microphonePauseAt)
         } finally {
@@ -195,6 +219,7 @@ internal class HaasLiveSpeechRecognition(
     }
 
     private suspend fun probeEndpoint(utterance: ShortArray): String? = try {
+        normalizeHaasSpeechLevel(utterance)
         engineCall { transcribe(utterance) }
     } catch (cancelled: CancellationException) {
         throw cancelled

@@ -32,6 +32,26 @@ class HaasLiveSpeechRecognitionTest {
     @Before fun setMainDispatcher() = Dispatchers.setMain(StandardTestDispatcher())
     @After fun resetMainDispatcher() = Dispatchers.resetMain()
 
+    @Test fun quietHaasInputReceivesTheSameBoundedGainAcrossItsSamples() {
+        val quiet = shortArrayOf(400, -400, 200, -200)
+        val gain = normalizeHaasSpeechLevel(quiet)
+        assertEquals(12.0, gain, 0.0)
+        assertTrue(quiet.contentEquals(shortArrayOf(4800, -4800, 2400, -2400)))
+    }
+
+    @Test fun HaasInputGainPreservesSilenceAndDoesNotClipAnIsolatedPeak() {
+        val silent = ShortArray(320) { 12 }
+        assertEquals(1.0, normalizeHaasSpeechLevel(silent), 0.0)
+        assertTrue(silent.all { it.toInt() == 12 })
+        val input = ShortArray(320) { 100 }.also { it[0] = -20_000 }
+        assertEquals(1.5, normalizeHaasSpeechLevel(input), 0.0)
+        assertEquals(-30_000, input[0].toInt())
+        assertEquals(150, input[1].toInt())
+        val loud = shortArrayOf(8_000, -8_000)
+        assertEquals(1.0, normalizeHaasSpeechLevel(loud), 0.0)
+        assertTrue(loud.contentEquals(shortArrayOf(8_000, -8_000)))
+    }
+
     @Test fun publishesAPauseHypothesisAndOnlyReturnsTheFinalTranscript() = runTest {
         val events = mutableListOf<String>()
         val source = Source { feedback, pcm ->

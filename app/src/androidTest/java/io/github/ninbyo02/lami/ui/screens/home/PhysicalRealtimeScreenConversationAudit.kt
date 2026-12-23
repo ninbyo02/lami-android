@@ -69,7 +69,6 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
@@ -466,6 +465,8 @@ class PhysicalRealtimeScreenConversationAudit {
         var playbackFrom = 0
         var playbackTo = 0
         var directDecoded = false
+        var directRawDecoded = false
+        var directGain = 1.0
         var directCharacters = 0
         var directScreenWord = false
         var directRequestWord = false
@@ -542,7 +543,11 @@ class PhysicalRealtimeScreenConversationAudit {
                 if (captured != null) {
                     val acousticPcm = captured.copyOfRange(playbackFrom, playbackTo)
                     try {
-                        val decoded = withTimeout(60_000) { checkNotNull(engine).transcribe(acousticPcm) }
+                        val raw = withTimeout(60_000) { checkNotNull(engine).transcribe(acousticPcm) }
+                        directRawDecoded = isExpectedScreenRequest(raw)
+                        directGain = normalizeHaasSpeechLevel(acousticPcm)
+                        val decoded = if (directRawDecoded || directGain == 1.0) raw
+                            else withTimeout(60_000) { checkNotNull(engine).transcribe(acousticPcm) }
                         directDecoded = isExpectedScreenRequest(decoded)
                         directCharacters = liveSpeechWords(decoded).length
                         directScreenWord = decoded.contains("画面")
@@ -579,6 +584,7 @@ class PhysicalRealtimeScreenConversationAudit {
             "spoken_starts" to spokenStarts.toString(), "quiet_rms_average" to quiet.average().toString(),
             "quiet_rms_max" to quiet.maxOrNull().toString(), "spoken_rms_max" to spoken.maxOrNull().toString(),
             "device_playback" to devicePlayback.toString(), "direct_decode_expected" to directDecoded.toString(),
+            "direct_raw_expected" to directRawDecoded.toString(), "direct_gain" to directGain.toString(),
             "direct_decode_characters" to directCharacters.toString(), "pip" to pipAudit.toString(),
             "direct_screen_word" to directScreenWord.toString(), "direct_request_word" to directRequestWord.toString(),
             "capture_samples" to capturedCount.get().toString(), "capture_duration_ms" to (captureFinishedAt - captureStartedAt).toString(),
@@ -705,10 +711,8 @@ class PhysicalRealtimeScreenConversationAudit {
                             val decoded = isExpectedScreenRequest(engine.transcribe(acoustic))
                             val rms = sqrt(acoustic.map { it.toDouble() * it }.average())
                             val noiseRms = sqrt(noise.map { it.toDouble() * it }.average())
-                            val gain = (4_000.0 / rms.coerceAtLeast(1.0)).coerceIn(1.0, 12.0)
-                            val normalized = ShortArray(acoustic.size) { index ->
-                                (acoustic[index] * gain).roundToInt().coerceIn(-32768, 32767).toShort()
-                            }
+                            val normalized = acoustic.copyOf()
+                            normalizeHaasSpeechLevel(normalized)
                             val amplified = try {
                                 decoded || isExpectedScreenRequest(engine.transcribe(normalized))
                             } finally { normalized.fill(0) }
@@ -827,7 +831,7 @@ class PhysicalRealtimeScreenConversationAudit {
         val speaker = checkNotNull(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .firstOrNull { it.type == outputType })
         val previousVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val moderateVolume = maxOf(previousVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 2 / 3)
+        val moderateVolume = maxOf(previousVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 4 / 5)
         // Give an acoustic Bluetooth route time to become audible before the question begins.
         val playback = ShortArray(samples.size + 16_000)
         samples.copyInto(playback, 12_800)
