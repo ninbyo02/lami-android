@@ -277,6 +277,13 @@ class Deployment:
         self.directory = self.shared / package
         self.state_file = self.directory / "state.json"
         self.branch = f"{BRANCH_PREFIX}{device.identity}/{package}"
+        self.source_ref_prefix = f"refs/lami-device/{device.identity}/{package}"
+
+    def require_owner(self):
+        if self.owner_file.exists():
+            owner = json.loads(self.owner_file.read_text())
+            require(owner["git_common_dir"] == str(self.common),
+                    f"This device/package is managed by {owner['git_common_dir']}. Use that repository.")
 
     @contextmanager
     def locked(self):
@@ -285,11 +292,32 @@ class Deployment:
             fcntl.flock(lock, fcntl.LOCK_EX)
             require(self.device.read_identity() == self.device.identity,
                     "ADB device changed while waiting for the deployment lock.")
-            if self.owner_file.exists():
-                owner = json.loads(self.owner_file.read_text())
-                require(owner["git_common_dir"] == str(self.common),
-                        f"This device/package is managed by {owner['git_common_dir']}. Use that repository.")
+            self.require_owner()
             yield
+
+    def pin_sources(self, sources):
+        commands = []
+        for source in sorted(set(sources)):
+            require(re.fullmatch(r"[0-9a-f]{40}", source), "Invalid recorded source commit.")
+            commands.append(f"update {self.source_ref_prefix}/{source} {source}\n")
+        if commands:
+            subprocess.run(["git", "update-ref", "--stdin"], cwd=self.root,
+                           input="".join(commands), text=True, check=True)
+
+    def submit(self, includes):
+        # Publish immutable commit refs before waiting for the device lock. If
+        # the submitter is interrupted, the next holder can recover the refs.
+        self.require_owner()
+        sources = [commit(self.root, ref) for ref in includes]
+        self.pin_sources(sources)
+        return sources
+
+    def queued_sources(self, state, sources=()):
+        queued = [target for target in dict.fromkeys([*state["queued"], *sources])
+                  if not ancestor(self.root, target, state["head"])]
+        pinned = git(self.root, "for-each-ref", "--format=%(objectname)",
+                     f"--no-merged={state['head']}", self.source_ref_prefix + "/").splitlines()
+        return list(dict.fromkeys([*queued, *pinned]))
 
     def save(self, state):
         # The registry must survive deletion of a submitting work branch or
@@ -299,13 +327,7 @@ class Deployment:
             sources.add(state["installed"]["commit"])
         if state["pending"]:
             sources.add(state["pending"]["receipt"]["commit"])
-        prefix = f"refs/lami-device/{self.device.identity}/{self.package}"
-        commands = []
-        for source in sorted(sources):
-            require(re.fullmatch(r"[0-9a-f]{40}", source), "Invalid recorded source commit.")
-            commands.append(f"update {prefix}/{source} {source}\n")
-        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.root,
-                       input="".join(commands), text=True, check=True)
+        self.pin_sources(sources)
         write_json(self.state_file, state)
 
     def load(self):
@@ -495,19 +517,18 @@ class Deployment:
                   "Deployment is blocked until reconciled.", file=sys.stderr)
 
     def enqueue(self, state, includes):
-        # Keep requested commits even when a merge conflicts or an APK drifts.
-        # A later deployment must integrate them before it can replace the app.
-        sources = [commit(self.root, ref) for ref in includes]
-        state["queued"] = [target for target in dict.fromkeys([*state["queued"], *sources])
-                           if not ancestor(self.root, target, state["head"])]
+        # Recover submissions from refs even when their workers stopped before
+        # they could acquire the lock and write the registry.
+        sources = self.submit(includes)
+        state["queued"] = self.queued_sources(state, sources)
         self.save(state)
 
     def prepare(self, state, includes):
         self.enqueue(state, includes)
         root = self.worktree(state)
         future = self.fetch_future()
-        targets = list(dict.fromkeys([future, *state["queued"]]))
         self.enqueue(state, [future])
+        targets = list(dict.fromkeys([future, *state["queued"]]))
         for target in targets:
             if not ancestor(root, target, commit(root, "HEAD")):
                 # Leave conflicted merges in the dedicated checkout for review.
@@ -518,8 +539,7 @@ class Deployment:
             require(ancestor(root, target, head), f"Device integration lost {target}.")
         clean_checkout(root)
         state["head"] = head
-        state["queued"] = []
-        self.save(state)
+        self.enqueue(state, [])
         print(f"Prepared {self.branch}: {head}\nWorktree: {root}", flush=True)
         return root
 
@@ -554,7 +574,9 @@ class Deployment:
             self.prepare(state, [])
 
     def install(self, state, apk, receipt, args):
-        require(not state["queued"], "Requested source commits are still awaiting integration.")
+        self.enqueue(state, [])
+        if state["queued"]:
+            return False
         removed = sorted(set(state["protected_entries"]) - set(receipt["inventory"]))
         permitted = sorted(set(args.allow_removed))
         require(removed == permitted and (not removed or args.removal_reason),
@@ -570,7 +592,8 @@ class Deployment:
         require(commit(root, "HEAD") == receipt["commit"] == state["head"],
                 "The managed branch changed after the APK was built.")
         future = self.fetch_future()
-        if not ancestor(root, future, receipt["commit"]):
+        self.enqueue(state, [])
+        if state["queued"] or not ancestor(root, future, receipt["commit"]):
             return False
         require(self.device.installed_sha(self.package) == actual,
                 "The installed APK changed before installation.")
@@ -595,6 +618,9 @@ class Deployment:
         self.require_current(state)
         for _ in range(3):
             root = self.prepare(state, [])
+            if state["queued"]:
+                print("A newer source was submitted during integration. Integrating again.", flush=True)
+                continue
             source = state["head"]
             gradle_args = state["gradle_args"] + args.gradle_arg
             require(all(arg.startswith("-") for arg in gradle_args),
@@ -621,16 +647,19 @@ class Deployment:
             receipt = inspect_apk(root, apk, source, self.package)
             receipt["gradle_args"] = gradle_args
             if self.install(state, apk, receipt, args):
-                if ancestor(root, self.fetch_future(), source):
+                future = self.fetch_future()
+                self.enqueue(state, [])
+                if not state["queued"] and ancestor(root, future, source):
                     return
-                # A new PR merged during installation. The installed source still
-                # contains the preceding device head; bring in the new PR as well.
+                # A new source arrived during installation. The installed source
+                # still includes the preceding device head.
                 args.clean_install = False
                 args.allow_removed = []
-            print("origin/future advanced during deployment. Integrating and rebuilding.", flush=True)
-        raise DeploymentError("origin/future changed repeatedly; rerun the managed deployment.")
+            print("A newer source was submitted or origin/future advanced. Integrating and rebuilding.", flush=True)
+        raise DeploymentError("Sources changed repeatedly; rerun the managed deployment.")
 
     def install_apk(self, state, args):
+        self.enqueue(state, [])
         self.require_current(state)
         source = commit(self.root, args.source)
         require(commit(self.root, "HEAD") == source,
@@ -645,10 +674,13 @@ class Deployment:
         require(receipt["sha256"] == args.sha256, "APK differs from its expected SHA-256.")
         git_run(root, "merge", "--ff-only", source)
         state["head"] = source
-        state["queued"] = []
-        self.save(state)
+        self.enqueue(state, [])
         require(self.install(state, args.apk, receipt, args),
-                "origin/future advanced after this APK was built. Deploy the merged source.")
+                "A newer source was submitted or origin/future advanced. Deploy the merged source.")
+        future = self.fetch_future()
+        self.enqueue(state, [])
+        require(not state["queued"] and ancestor(root, future, source),
+                "A newer source arrived during installation. Deploy the merged source.")
 
     def probe_install(self, apk):
         digest = sha256_file(apk)
@@ -680,6 +712,7 @@ class Deployment:
 
     def status(self, state):
         actual = self.resolve_pending(state)
+        self.enqueue(state, [])
         root = Path(state["worktree"])
         head = commit(root, "HEAD")
         known_future = commit(self.root, "origin/future")
@@ -785,6 +818,8 @@ def main():
         if hasattr(args, "apk") and args.apk:
             args.apk = args.apk.resolve()
         manager = Deployment(root, Device(args.serial), args.package)
+        if args.command in ("queue", "prepare", "deploy") and args.include:
+            args.include = manager.submit(args.include)
         with manager.locked():
             if args.command == "register":
                 manager.register(args)
