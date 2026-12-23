@@ -10,8 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +47,14 @@ internal fun AssistantSettingsRow() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var selected by remember { mutableStateOf(AssistantSystemSettings.isSelected(context)) }
+    val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        selected = AssistantSystemSettings.isSelected(context)
+    }
+    fun openAndroidSettings() {
+        if (!AssistantSystemSettings.openSettings { settingsLauncher.launch(it) }) {
+            Toast.makeText(context, "端末の設定からデジタルアシスタントアプリを開いてください", Toast.LENGTH_LONG).show()
+        }
+    }
     DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) selected = AssistantSystemSettings.isSelected(context)
@@ -50,17 +62,42 @@ internal fun AssistantSettingsRow() {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    SettingsNavRowItem(
-        headline = "標準アシスタントに設定",
-        supporting = if (selected) "LAMIが選択されています" else "Androidの設定でLAMIを選択します",
-        leadingIcon = Icons.Filled.Mic,
-        testTag = "assistant-settings",
-        onClick = {
-            if (!AssistantSystemSettings.open(context)) {
-                Toast.makeText(context, "端末の設定から標準のアシスタントを選択してください", Toast.LENGTH_LONG).show()
-            }
-        },
-    )
+    Column {
+        if (selected) {
+            SettingsActionRowItem(
+                headline = "標準アシスタント設定済み",
+                supporting = "LAMIが選択されています",
+                leadingIcon = Icons.Filled.Mic,
+                modifier = Modifier.testTag("assistant-settings"),
+                action = {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                onRowClick = null,
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+            SettingsNavRowItem(
+                headline = "画面アクセスの設定",
+                supporting = "Androidで画面のテキスト・スクリーンショットを許可",
+                leadingIcon = Icons.Filled.Visibility,
+                testTag = "assistant-screen-access-settings",
+                onClick = ::openAndroidSettings,
+            )
+        } else {
+            SettingsNavRowItem(
+                headline = "標準アシスタントに設定",
+                supporting = "Androidの設定でLAMIを選択します",
+                leadingIcon = Icons.Filled.Mic,
+                testTag = "assistant-settings",
+                onClick = ::openAndroidSettings,
+            )
+        }
+        Text(
+            text = "設定後は端末の戻るボタン／ジェスチャーでLAMIに戻れます。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 50.dp, end = 12.dp, bottom = 10.dp),
+        )
+    }
 }
 
 @Composable
