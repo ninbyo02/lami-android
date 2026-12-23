@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
@@ -263,9 +264,17 @@ class HomeRemoteControlInstrumentedTest {
         val refresh = hasTestTag("sesame-conversation-refresh")
         val settings = hasTestTag("sesame-conversation-settings")
         val close = hasTestTag("sesame-conversation-close")
+        fun scrollToReply(reply: SemanticsMatcher) {
+            compose.waitUntil(5_000) {
+                runCatching {
+                    compose.onNodeWithTag(LIST).performScrollToNode(reply)
+                    compose.onNode(reply).assertIsDisplayed()
+                }.isSuccess
+            }
+        }
         fun assertSummaryInThread(reply: String) {
             val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
-            compose.onNodeWithTag(LIST).performScrollToNode(summary)
+            scrollToReply(summary)
             compose.onNode(summary).assertIsDisplayed()
             compose.onNode(expand and hasAnyAncestor(summary)).assertIsDisplayed()
             compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
@@ -298,6 +307,11 @@ class HomeRemoteControlInstrumentedTest {
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
         assertEquals(laterReply, fixture.messages().last().message)
+        // Let the appended turn finish positioning the lazy list before revisiting history.
+        val laterAnswer = hasText(laterReply) and messageList
+        scrollToReply(laterAnswer)
+        compose.onNode(laterAnswer).assertIsDisplayed()
+        compose.waitForIdle()
         // Moving on to the next turn closes the old controls without erasing the warning.
         assertSummaryInThread(unconfirmed)
         compose.runOnUiThread { visible.value = false }

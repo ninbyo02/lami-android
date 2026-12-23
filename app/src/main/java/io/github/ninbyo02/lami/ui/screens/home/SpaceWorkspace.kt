@@ -745,6 +745,11 @@ internal fun SpaceTabViewer(
     )
 }
 
+private data class LoadedSpaceContent(
+    val record: SavedSpace?,
+    val options: SpaceContentOptions,
+)
+
 @Composable
 private fun SpaceViewer(
     workspace: SpaceWorkspace,
@@ -758,23 +763,31 @@ private fun SpaceViewer(
 ) {
     val scope = rememberCoroutineScope()
     val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    var record by remember(opened) { mutableStateOf<SavedSpace?>(null) }
-    var contentOptions by remember(opened) { mutableStateOf(SpaceContentOptions()) }
+    var loaded by remember(workspace.store, opened.id, opened.number) { mutableStateOf<LoadedSpaceContent?>(null) }
+    val record = loaded?.record
+    val contentOptions = loaded?.options ?: SpaceContentOptions()
     var versions by remember(opened.id) { mutableStateOf<List<SpaceVersion>>(emptyList()) }
-    var loading by remember(opened) { mutableStateOf(true) }
+    val loading = loaded == null
     var viewerError by remember(opened) { mutableStateOf(false) }
     var runtimeError by remember(opened) { mutableStateOf<SpaceRuntimeError?>(null) }
     var versionsOpen by remember(opened.id) { mutableStateOf(false) }
     var restoring by remember(opened) { mutableStateOf(false) }
     var restoreError by remember(opened) { mutableStateOf<Int?>(null) }
     val calendar = if (contentOptions.calendar) rememberSpaceCalendar(workspace.store, opened.id) else null
-    LaunchedEffect(workspace, opened) {
-        val saved = workspace.store.read(opened.id, opened.number)
-        contentOptions = withContext(Dispatchers.Default) {
-            saved?.let { SpaceContentOptions.fromPage(it.page) } ?: SpaceContentOptions()
+    LaunchedEffect(workspace.store, opened.id, opened.number) {
+        // Read the record and its requested connections together. Publishing a single
+        // result keeps the viewer and its loading state in sync across recompositions.
+        loaded = try {
+            withContext(Dispatchers.IO) {
+                val saved = workspace.store.read(opened.id, opened.number)
+                LoadedSpaceContent(saved, saved?.let { SpaceContentOptions.fromPage(it.page) } ?: SpaceContentOptions())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.w("LamiSpace", "Could not load a saved Space (${failure.javaClass.simpleName})")
+            LoadedSpaceContent(null, SpaceContentOptions())
         }
-        record = saved
-        loading = false
     }
     LaunchedEffect(workspace, opened.id, latestSaved?.number) {
         versions = workspace.store.versions(opened.id)
