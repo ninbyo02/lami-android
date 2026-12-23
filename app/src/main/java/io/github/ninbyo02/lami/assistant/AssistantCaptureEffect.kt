@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.assistant
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -187,6 +188,9 @@ private suspend fun captureOnce(
                 IntegratedAssistantRequests.cancel(requestId)
                 return@withTimeoutOrNull null
             }
+            val mediaVolume = if (fromWakeWord) {
+                context.getSystemService(AudioManager::class.java)?.let(::readWakeReplyMediaVolume)
+            } else null
             val route = ChatLiveConversationAudioRoute.open(context, microphone)
             try {
                 IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
@@ -209,6 +213,7 @@ private suspend fun captureOnce(
                             context, routeStatus.headset, onListening, onSpeechStart, onSpeechEnd,
                             prepareReply = prepareWakeReply,
                             expectedBluetoothInputType = routeStatus.bluetoothInputType,
+                            mediaVolume = mediaVolume,
                             canStartRecording = authorized,
                         )
                     }

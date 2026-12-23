@@ -5,7 +5,7 @@ import android.media.AudioManager
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -24,7 +24,7 @@ import org.junit.Test
 /** Opt-in physical test of the confirmed wake's feedback with a connected classic Bluetooth headset. */
 class WakeFeedbackInstrumentedTest {
     @Test(timeout = 45_000)
-    fun wakeReplyAtMinimumScoVolumeUsesAudibleGainAndRestoresIt() = runBlocking {
+    fun wakeReplyMatchesMediaVolumeAndRestoresCallVolume() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("wakeFeedbackAudit") == "true")
         val context = instrumentation.targetContext
@@ -33,6 +33,8 @@ class WakeFeedbackInstrumentedTest {
 
         WakeWordStandby.acquireInteractiveCommunicationRoute().use {
             WakeWordStandby.acquireInteractiveMicrophone().use {
+                val media = checkNotNull(readWakeReplyMediaVolume(audio))
+                assumeTrue("An unmuted media volume is needed for this audit", media.level > 0 && !media.muted)
                 val route = withContext(Dispatchers.Main.immediate) {
                     ChatLiveConversationAudioRoute.open(context, LiveConversationMicPreference.HEADSET)
                 }
@@ -43,37 +45,37 @@ class WakeFeedbackInstrumentedTest {
                     val stream = AudioManager.STREAM_VOICE_CALL
                     val original = audio.getStreamVolume(stream)
                     val minimum = audio.getStreamMinVolume(stream)
-                    val media = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    val expected = wakeReplyScoVolumeTarget(minimum, minimum, audio.getStreamMaxVolume(stream),
-                        media, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
-                    assumeTrue("An audible media volume is needed for this audit", expected != null)
+                    val maximum = audio.getStreamMaxVolume(stream)
+                    val routeMedia = readWakeReplyMediaVolume(audio)
                     try {
-                        audio.setStreamVolume(stream, minimum, 0)
-                        delay(500)
-                        assertEquals(minimum, audio.getStreamVolume(stream))
                         assertTrue(requestWakeHaptic(context))
-
-                        val peakVolume = AtomicInteger(minimum)
-                        val observer = launch(Dispatchers.IO) {
-                            while (isActive) {
-                                peakVolume.accumulateAndGet(audio.getStreamVolume(stream)) { previous, current -> maxOf(previous, current) }
-                                delay(25L)
+                        for (previous in listOf(minimum, maximum)) {
+                            audio.setStreamVolume(stream, previous, 0)
+                            delay(500)
+                            assertEquals(previous, audio.getStreamVolume(stream))
+                            val expected = wakeReplyScoVolumeTarget(previous, minimum, maximum, media.level, media.maximum)
+                                ?: previous
+                            val matchedVolume = AtomicBoolean(false)
+                            val observer = launch(Dispatchers.IO) {
+                                while (isActive) {
+                                    if (audio.getStreamVolume(stream) == expected) matchedVolume.set(true)
+                                    delay(25L)
+                                }
                             }
+                            try {
+                                assertTrue(withContext(Dispatchers.IO) {
+                                    playWakeAcknowledgement(context, headset = true, prepared = null,
+                                        expectedBluetoothInputType = status.bluetoothInputType, mediaVolume = media)
+                                })
+                            } finally {
+                                observer.cancelAndJoin()
+                            }
+                            assertTrue("SCO wake reply did not use media-equivalent volume $expected", matchedVolume.get())
+                            assertEquals(previous, audio.getStreamVolume(stream))
+                            assertEquals(routeMedia, readWakeReplyMediaVolume(audio))
                         }
-                        try {
-                            assertTrue(withContext(Dispatchers.IO) {
-                                playWakeAcknowledgement(context, headset = true, prepared = null,
-                                    expectedBluetoothInputType = status.bluetoothInputType)
-                            })
-                        } finally {
-                            observer.cancelAndJoin()
-                        }
-                        assertTrue("SCO wake reply gain was not raised", peakVolume.get() >= checkNotNull(expected))
-                        assertEquals(minimum, audio.getStreamVolume(stream))
-                        assertEquals(media, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
                     } finally {
-                        if (audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO &&
-                            audio.getStreamVolume(stream) == minimum) {
+                        if (audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
                             audio.setStreamVolume(stream, original, 0)
                         }
                     }
