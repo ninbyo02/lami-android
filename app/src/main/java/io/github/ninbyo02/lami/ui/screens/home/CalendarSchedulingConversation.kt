@@ -19,6 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,16 +64,36 @@ internal class CalendarSchedulingConversation(
         val id = ++serial
         preparing = true
         preparation = scope.launch {
+            var unclaimedInput: CalendarPreparedInput? = null
             try {
                 val input = prepare(prompt, images)
+                unclaimedInput = input
+                currentCoroutineContext().ensureActive()
                 if (closed || serial != id) return@launch
-                messages.user(chatId, prompt, input.imageUris)
+                input.prepareHistoryAttachments()
+                currentCoroutineContext().ensureActive()
+                if (closed || serial != id) return@launch
+                // A committed history row must keep its attachments if the UI is cancelled
+                // while Room is delivering the insert result.
+                withContext(NonCancellable) {
+                    messages.user(chatId, prompt, input.imageUris)
+                    input.markHistoryCommitted()
+                }
+                currentCoroutineContext().ensureActive()
+                if (closed || serial != id) return@launch
                 messages.assistant(chatId, "カレンダーへの登録内容を確認してください。確認画面で「登録」を押すと保存します。")
-                if (!closed && serial == id) pending = CalendarScheduleSession(id, chatId, input)
+                currentCoroutineContext().ensureActive()
+                if (!closed && serial == id) {
+                    pending = CalendarScheduleSession(id, chatId, input)
+                    unclaimedInput = null
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (!closed && serial == id) failure = "予約内容を開けませんでした。文章または画像を添えてもう一度送信してください。"
-            } finally { if (serial == id) preparing = false }
+            } finally {
+                unclaimedInput?.releaseImages()
+                if (serial == id) preparing = false
+            }
         }
         return true
     }
@@ -127,7 +149,10 @@ internal class CalendarSchedulingConversation(
                     }
                     saved
                 }
-                if (!closed) { receipt = result; pending = null }
+                if (!closed) {
+                    receipt = result
+                    clearPending()
+                }
             } catch (_: Exception) {
                 if (!closed) failure = "登録処理の結果を確認できませんでした。権限とカレンダーを確認してください。再試行時は同じ予定の重複を確認します。"
             } finally { saving = false }
@@ -136,12 +161,21 @@ internal class CalendarSchedulingConversation(
 
     fun dismiss() {
         if (saving) return
+        resetReview()
+    }
+
+    private fun clearPending() {
+        pending?.input?.releaseImages()
+        pending = null
+    }
+
+    private fun resetReview() {
         serial++
         preparation?.cancel()
         listing?.cancel()
         preparing = false
         loadingCalendars = false
-        pending = null
+        clearPending()
         receipt = null
         failure = null
         calendars = emptyList()
@@ -149,7 +183,8 @@ internal class CalendarSchedulingConversation(
 
     fun close() {
         closed = true
-        dismiss()
+        // Navigation can close the UI while a verified calendar write is still finishing.
+        resetReview()
     }
 }
 
