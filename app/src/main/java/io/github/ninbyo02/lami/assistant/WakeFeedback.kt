@@ -8,6 +8,7 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
 import java.io.Closeable
+import kotlin.math.roundToInt
 
 private const val TAG = "LamiWakeWord"
 
@@ -26,7 +27,18 @@ internal fun requestWakeHaptic(context: Context): Boolean = try {
     false
 }
 
-/** Some classic headsets report their minimum call gain when the SCO link opens. */
+internal data class WakeReplyMediaVolume(val level: Int, val maximum: Int, val muted: Boolean)
+
+/** Read the TTS volume before selecting the command microphone's communication route. */
+internal fun readWakeReplyMediaVolume(audio: AudioManager): WakeReplyMediaVolume? = try {
+    val stream = AudioManager.STREAM_MUSIC
+    WakeReplyMediaVolume(audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), audio.isStreamMute(stream))
+} catch (failure: RuntimeException) {
+    Log.w(TAG, "wake_reply_media_volume_unavailable type=${failure.javaClass.simpleName}")
+    null
+}
+
+/** Classic Bluetooth uses separate hardware volume ranges for media and voice communication. */
 internal fun wakeReplyScoVolumeTarget(
     callVolume: Int,
     minimum: Int,
@@ -34,18 +46,22 @@ internal fun wakeReplyScoVolumeTarget(
     mediaVolume: Int,
     mediaMaximum: Int,
 ): Int? {
-    if (callVolume != minimum || maximum <= minimum || mediaVolume <= 0 || mediaMaximum <= 0) return null
+    if (maximum <= minimum || callVolume !in minimum..maximum ||
+        mediaMaximum <= 0 || mediaVolume !in 1..mediaMaximum) return null
 
-    // Use the existing media volume as an upper bound and limit the temporary
-    // correction to 40% of the call volume range.
-    val mediaEquivalent = maximum * mediaVolume / mediaMaximum
-    val ceiling = maximum * 4 / 10
-    return minOf(mediaEquivalent, ceiling).takeIf { it > minimum }
+    val mediaEquivalent = (maximum * mediaVolume.toDouble() / mediaMaximum)
+        .roundToInt().coerceIn(minimum, maximum)
+    return mediaEquivalent.takeIf { it != callVolume }
 }
 
-/** Hold a bounded call-volume correction for the short reply on its verified SCO route. */
-internal fun acquireWakeReplyScoVolume(audio: AudioManager, output: AudioDeviceInfo): Closeable? {
+/** Match the media volume for the reply, then restore the user's call volume. */
+internal fun acquireWakeReplyScoVolume(
+    audio: AudioManager,
+    output: AudioDeviceInfo,
+    mediaVolume: WakeReplyMediaVolume?,
+): Closeable? {
     if (output.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return null
+    if (mediaVolume == null || mediaVolume.muted) return null
 
     fun ownsRoute(): Boolean =
         audio.communicationDevice?.id == output.id &&
@@ -53,12 +69,11 @@ internal fun acquireWakeReplyScoVolume(audio: AudioManager, output: AudioDeviceI
 
     val stream = AudioManager.STREAM_VOICE_CALL
     return try {
-        if (!ownsRoute() || audio.isStreamMute(stream) || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return null
+        if (!ownsRoute() || audio.isStreamMute(stream)) return null
 
         val previous = audio.getStreamVolume(stream)
         val target = wakeReplyScoVolumeTarget(previous, audio.getStreamMinVolume(stream),
-            audio.getStreamMaxVolume(stream), audio.getStreamVolume(AudioManager.STREAM_MUSIC),
-            audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) ?: return null
+            audio.getStreamMaxVolume(stream), mediaVolume.level, mediaVolume.maximum) ?: return null
         val restore = Closeable {
             // Leave a volume adjustment made by the user or a route change alone.
             runCatching {
@@ -72,7 +87,7 @@ internal fun acquireWakeReplyScoVolume(audio: AudioManager, output: AudioDeviceI
         }
         try {
             audio.setStreamVolume(stream, target, 0)
-            Log.i(TAG, "wake_reply_sco_volume previous=$previous target=$target actual=${audio.getStreamVolume(stream)}")
+            Log.i(TAG, "wake_reply_sco_volume media=${mediaVolume.level}/${mediaVolume.maximum} previous=$previous target=$target actual=${audio.getStreamVolume(stream)}")
             restore
         } catch (failure: RuntimeException) {
             restore.close()

@@ -15,10 +15,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 
 PACKAGE = "io.github.ninbyo02.lami"
+VOICE_SERVICE = PACKAGE + ".assistant.LamiVoiceInteractionService"
 BRANCH_PREFIX = "local/device/"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 GIT_SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -100,6 +102,85 @@ def write_json(path, value):
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def component_name(value):
+    package, separator, name = value.partition("/")
+    if not separator:
+        return None
+    return package, package + name if name.startswith(".") else name
+
+
+def assistant_bound(dump, component):
+    active = re.search(r"^\s*mComponent=(\S+)", dump, re.MULTILINE)
+    binding = re.search(r"^\s*mBound=true\s+mService=(\S+)", dump, re.MULTILINE)
+    return (active is not None and component_name(active[1]) == component_name(component) and
+            binding is not None and binding[1] != "null")
+
+
+def ensure_selected_assistant_binding(device, package):
+    """Restore the selected LAMI assistant after a package replacement if its binder is stale."""
+    setting = ("settings", "--user", "0", "get", "secure", "voice_interaction_service")
+    try:
+        component = device.shell(*setting)
+        if component_name(component) != (package, VOICE_SERVICE):
+            return
+        if device.shell("am", "get-current-user") != "0":
+            return
+
+        def wait_for_binding():
+            for attempt in range(6):
+                if device.shell(*setting) != component:
+                    return None  # The user's assistant choice changed.
+                if assistant_bound(device.shell("dumpsys", "-t", "2", "voiceinteraction"), component):
+                    return True
+                if attempt < 5:
+                    time.sleep(1)
+            return False
+
+        connected = wait_for_binding()
+        if connected is False:
+            # Keep the temporary setting change inside one device shell, with
+            # restoration on interruption. Do not overwrite a newly chosen assistant.
+            require(device.read_identity() == device.identity, "ADB target changed during assistant recovery.")
+            device.shell("sh", "-c", """
+get_service() { settings --user 0 get secure voice_interaction_service; }
+get_assistant() { settings --user 0 get secure assistant; }
+selected="$1"
+current="$(get_service)" || exit 1
+[ "$current" = "$selected" ] || exit 0
+original_assistant="$(get_assistant)" || exit 1
+restore() {
+    current="$(get_service)" || return 1
+    if [ -z "$current" ] || [ "$current" = null ]; then
+        settings --user 0 put secure voice_interaction_service "$selected" || return 1
+    fi
+    if [ "$(get_service)" = "$selected" ] && [ -n "$original_assistant" ] && [ "$original_assistant" != null ]; then
+        current_assistant="$(get_assistant)" || return 1
+        if [ -z "$current_assistant" ] || [ "$current_assistant" = null ]; then
+            settings --user 0 put secure assistant "$original_assistant"
+        fi
+    fi
+}
+trap restore EXIT
+trap 'exit 1' HUP INT TERM
+settings --user 0 put secure voice_interaction_service '' || exit 1
+for attempt in 1 2 3 4 5; do
+    if ! dumpsys -t 2 voiceinteraction | grep -q 'mComponent=.*LamiVoiceInteractionService$'; then
+        break
+    fi
+    sleep 0.2
+done
+restore || exit 1
+trap - EXIT
+""", "lami-assistant-rebind", component)
+            connected = wait_for_binding()
+        if connected is True:
+            print("Selected LAMI voice assistant is connected.", flush=True)
+        elif connected is False:
+            print("APK verified, but the selected LAMI voice assistant has not connected.", file=sys.stderr)
+    except (OSError, DeploymentError, subprocess.CalledProcessError) as error:
+        print(f"APK verified, but assistant connection recovery failed: {error}", file=sys.stderr)
 
 
 def sdk_tool(root, name):
@@ -611,6 +692,7 @@ class Deployment:
                 f"Installed APK verification failed: {final_sha} != {receipt['sha256']}. "
                 "The pending receipt has been retained.")
         self.finish(state, receipt)
+        ensure_selected_assistant_binding(self.device, self.package)
         return True
 
     def deploy(self, state, args):

@@ -46,6 +46,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -111,23 +112,56 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
 
     override fun onReady() {
         super.onReady()
-        if (!scope.isActive || ready || !isSelected(this)) return
+        if (!scope.isActive || !isSelected(this) || (ready && preferencesJob?.isActive == true)) return
+        if (!ready) {
+            refreshAudioState()
+            try {
+                audio.addOnModeChangedListener(mainExecutor, modeListener)
+                modeListenerRegistered = true
+            } catch (failure: RuntimeException) {
+                Log.w(TAG, "audio_mode_listener_unavailable", failure)
+            }
+            try {
+                audio.registerAudioDeviceCallback(headsetDeviceCallback, Handler(mainLooper))
+                headsetDeviceCallbackRegistered = true
+            } catch (failure: RuntimeException) {
+                Log.w(TAG, "wake_headset_listener_unavailable", failure)
+            }
+        }
         ready = true
         val previous = preferencesJob
-        audioModeNormal.value = audio.mode == AudioManager.MODE_NORMAL
-        try {
-            audio.addOnModeChangedListener(mainExecutor, modeListener)
-            modeListenerRegistered = true
-        } catch (failure: RuntimeException) {
-            Log.w(TAG, "audio_mode_listener_unavailable", failure)
+        preferencesJob = scope.launch {
+            previous?.cancelAndJoin()
+            while (ready && isActive && isSelected(this@LamiVoiceInteractionService)) {
+                try {
+                    coroutineScope {
+                        // Some devices miss audio-mode or headset callbacks during a
+                        // Bluetooth reconnect. Refresh the state while wake is enabled.
+                        launch {
+                            preferences.wakeWordConfigurationFlow.map { it.enabled }.distinctUntilChanged()
+                                .collectLatest { enabled ->
+                                    if (enabled) {
+                                        while (isActive) {
+                                            refreshAudioState()
+                                            delay(AUDIO_STATE_REFRESH_MS)
+                                        }
+                                    }
+                                }
+                        }
+                        observeStandby()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.w(TAG, "wake_standby_observer_failed", failure)
+                    WakeWordStandby.update(WakeWordStandbyStatus.MICROPHONE_UNAVAILABLE)
+                }
+                delay(RETRY_DELAY_MS)
+            }
         }
-        refreshHeadsetSelection()
-        try {
-            audio.registerAudioDeviceCallback(headsetDeviceCallback, Handler(mainLooper))
-            headsetDeviceCallbackRegistered = true
-        } catch (failure: RuntimeException) {
-            Log.w(TAG, "wake_headset_listener_unavailable", failure)
-        }
+    }
+
+    private suspend fun observeStandby() {
         // Use the same busy state as the hardware-button entry points, rather than
         // treating an idle, visible LAMI screen as a microphone owner.
         val assistantBusy = combine(
@@ -136,51 +170,47 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
         ) { working, requested -> working || requested }
         val microphoneBusy = WakeWordStandby.interactiveMicrophoneUsers.map { it != 0 }.distinctUntilChanged()
         val playbackBusy = WakeWordStandby.playbackUsers.map { it != 0 }.distinctUntilChanged()
-        preferencesJob = scope.launch {
-            previous?.cancelAndJoin()
-            if (!ready) return@launch
-            val paused = combine(assistantBusy, microphoneBusy, playbackBusy, handoffInProgress, audioModeNormal) {
-                    working, capturing, playing, handingOff, normal ->
-                working || capturing || playing || handingOff || !normal
-            }.distinctUntilChanged()
-            val recovery = SvaStandbyRecovery()
-            var recoveryConfiguration: Pair<WakeWordConfiguration, Long>? = null
-            val microphoneSelection = combine(
-                preferences.liveConversationMicPreferenceFlow.distinctUntilChanged(),
-                availableHeadsetId,
-                BluetoothAssistStandbyService.standbyRunningFlow,
-            ) { preference, headsetId, bluetoothButtonStandby ->
-                selectWakeWordMicrophone(preference, headsetId, bluetoothButtonStandby)
-            }.distinctUntilChanged()
-            combine(preferences.wakeWordConfigurationFlow.distinctUntilChanged(), paused, SvaWakeWordStore.revision,
-                microphoneSelection) { configuration, shouldPause, revision, microphone ->
-                StandbyConfiguration(configuration, shouldPause, revision, microphone)
-            }
-                .collectLatest { (configuration, shouldPause, revision, microphone) ->
-                    val recoveryKey = configuration to revision
-                    if (recoveryConfiguration != recoveryKey) {
-                        recovery.reset()
-                        recoveryConfiguration = recoveryKey
+        val paused = combine(assistantBusy, microphoneBusy, playbackBusy, handoffInProgress, audioModeNormal) {
+                working, capturing, playing, handingOff, normal ->
+            working || capturing || playing || handingOff || !normal
+        }.distinctUntilChanged()
+        val recovery = SvaStandbyRecovery()
+        var recoveryConfiguration: Pair<WakeWordConfiguration, Long>? = null
+        val microphoneSelection = combine(
+            preferences.liveConversationMicPreferenceFlow.distinctUntilChanged(),
+            availableHeadsetId,
+            BluetoothAssistStandbyService.standbyRunningFlow,
+        ) { preference, headsetId, bluetoothButtonStandby ->
+            selectWakeWordMicrophone(preference, headsetId, bluetoothButtonStandby)
+        }.distinctUntilChanged()
+        combine(preferences.wakeWordConfigurationFlow.distinctUntilChanged(), paused, SvaWakeWordStore.revision,
+            microphoneSelection) { configuration, shouldPause, revision, microphone ->
+            StandbyConfiguration(configuration, shouldPause, revision, microphone)
+        }
+            .collectLatest { (configuration, shouldPause, revision, microphone) ->
+                val recoveryKey = configuration to revision
+                if (recoveryConfiguration != recoveryKey) {
+                    recovery.reset()
+                    recoveryConfiguration = recoveryKey
+                }
+                when {
+                    !configuration.enabled -> {
+                        WakeWordStandby.discard()
+                        WakeWordStandby.update(WakeWordStandbyStatus.OFF)
                     }
-                    when {
-                        !configuration.enabled -> {
-                            WakeWordStandby.discard()
-                            WakeWordStandby.update(WakeWordStandbyStatus.OFF)
+                    shouldPause -> WakeWordStandby.update(WakeWordStandbyStatus.PAUSED)
+                    microphone.awaitingHeadset -> WakeWordStandby.update(WakeWordStandbyStatus.HEADSET_UNAVAILABLE)
+                    else -> {
+                        val phrase = try {
+                            withContext(Dispatchers.Default) { JapaneseWakeWord.compile(configuration.phrase, configuration.reading) }
+                        } catch (invalid: IllegalArgumentException) {
+                            WakeWordStandby.update(WakeWordStandbyStatus.ERROR)
+                            return@collectLatest
                         }
-                        shouldPause -> WakeWordStandby.update(WakeWordStandbyStatus.PAUSED)
-                        microphone.awaitingHeadset -> WakeWordStandby.update(WakeWordStandbyStatus.HEADSET_UNAVAILABLE)
-                        else -> {
-                            val phrase = try {
-                                withContext(Dispatchers.Default) { JapaneseWakeWord.compile(configuration.phrase, configuration.reading) }
-                            } catch (invalid: IllegalArgumentException) {
-                                WakeWordStandby.update(WakeWordStandbyStatus.ERROR)
-                                return@collectLatest
-                            }
-                            listen(phrase, recovery, microphone)
-                        }
+                        listen(phrase, recovery, microphone)
                     }
                 }
-        }
+            }
     }
 
     @SuppressLint("WakelockTimeout") // Explicitly enabled standby; released whenever recording stops.
@@ -290,17 +320,19 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                         delay(15_000L)
                         WakeWordStandby.discard(ticket)
                     }
+                    pauseForInvocation()
                     try {
                         val showFlags = if (assistantScreenCaptureAllowed(this) && shouldRequestAssistantScreen(detection.command))
                             ASSISTANT_SCREEN_SHOW_FLAGS else 0
                         showSession(Bundle().apply { putString(EXTRA_ASSISTANT_WAKE_INVOCATION, ticket) }, showFlags)
                     } catch (failure: RuntimeException) {
                         WakeWordStandby.discard(ticket)
+                        releaseHandoff()
                         throw failure
                     }
                     Log.i(TAG, "wake_detected")
-                    pauseForInvocation()
-                    return
+                    // A quick or failed invocation can finish before the combined
+                    // busy-state flow observes the pause. Keep the listener loop alive.
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -318,6 +350,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                     if (wakeLock.isHeld) wakeLock.release()
                     endForeground()
                 }
+                handoffInProgress.first { !it }
                 delay(RETRY_DELAY_MS)
             }
         } finally {
@@ -354,17 +387,28 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
         }
 
     private fun refreshHeadsetSelection() {
-        availableHeadsetId.value = runCatching {
+        runCatching {
             selectLiveConversationOutput(audio.availableCommunicationDevices, audio.communicationDevice,
                 LiveConversationMicPreference.HEADSET)?.id
-        }.getOrNull()
+        }.onSuccess { availableHeadsetId.value = it }
+            .onFailure { Log.w(TAG, "wake_headset_query_failed", it) }
+    }
+
+    private fun refreshAudioState() {
+        runCatching { audio.mode == AudioManager.MODE_NORMAL }
+            .onSuccess { audioModeNormal.value = it }
+            .onFailure { Log.w(TAG, "wake_audio_mode_query_failed", it) }
+        refreshHeadsetSelection()
     }
 
     /** Both system gestures and detected words use the same existing assistant entry. */
     override fun onPrepareToShowSession(args: Bundle, flags: Int) {
         super.onPrepareToShowSession(args, flags)
-        if (!args.containsKey(EXTRA_ASSISTANT_WAKE_INVOCATION)) WakeWordStandby.discard()
-        pauseForInvocation()
+        // A wake invocation has already paused standby before showSession.
+        if (!args.containsKey(EXTRA_ASSISTANT_WAKE_INVOCATION)) {
+            WakeWordStandby.discard()
+            pauseForInvocation()
+        }
     }
 
     override fun onShowSessionFailed(args: Bundle) {
@@ -381,6 +425,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
     }
 
     private fun pauseForInvocation() {
+        if (handoffInProgress.value && handoffJob?.isActive == true) return
         handoffInProgress.value = true
         handoffJob?.cancel()
         val previousId = IntegratedAssistantRequests.state.value.latestId
@@ -401,6 +446,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
         super.dump(fd, writer, args)
+        writer.println("WakeWord serviceReady=$ready observerActive=${preferencesJob?.isActive == true}")
         writer.println("WakeWord status=${WakeWordStandby.status.value}")
         writer.println("WakeWord backend=${WakeWordStandby.backend.value}")
         writer.println(WakeWordStandby.svaDiagnostics)
@@ -492,6 +538,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
         private const val NOTIFICATION_ID = 5301
         private const val ACTION_STOP_LISTENING = "io.github.ninbyo02.lami.assistant.STOP_WAKE_WORD"
         private const val RETRY_DELAY_MS = 1_000L
+        private const val AUDIO_STATE_REFRESH_MS = 2_000L
         private const val HEADSET_ROUTE_TIMEOUT_MS = 6_000L
 
         fun isSelected(context: Context): Boolean = VoiceInteractionService.isActiveService(context,

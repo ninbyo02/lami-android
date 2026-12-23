@@ -140,8 +140,9 @@ class WakeWordInstrumentedTest {
                 assertEquals(expectedReading, request.recognizedCommand?.let { JapaneseWakeWord.suggestReading(it) })
             }
             withTimeout(10_000) { while (!power.isInteractive) delay(100) }
+            withTimeout(30_000) { WakeWordStandby.status.first { it == WakeWordStandbyStatus.LISTENING } }
             instrumentation.sendStatus(0, Bundle().apply {
-                putString("wake_word_screen_off", "real microphone and existing Activity handoff passed")
+                putString("wake_word_screen_off", "real microphone, Activity handoff and standby rearm passed")
             })
         } finally {
             withContext(NonCancellable) {
