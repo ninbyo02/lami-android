@@ -1,0 +1,558 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import android.Manifest
+import android.app.Instrumentation
+import android.app.UiAutomation
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import io.github.ninbyo02.lami.MainActivity
+import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
+import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
+import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import io.github.ninbyo02.lami.db.AppDatabase
+import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.entity.Chat
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.tts.resolveVoiceAuditionModel
+import io.github.ninbyo02.lami.ui.common.LocalAppSnackbarHostState
+import io.github.ninbyo02.lami.ui.components.InferenceTarget
+import io.github.ninbyo02.lami.ui.theme.OllamaTheme
+import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
+import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import io.github.ninbyo02.lami.ui.screens.settings.LiveHaasAsrPreference
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelEngine
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.ui.screens.settings.resolvedSettingsDataStoreNameForTesting
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Hardware audit of the actual model, microphone, MediaProjection, and read-aloud path. */
+@RunWith(AndroidJUnit4::class)
+class PhysicalRealtimeScreenConversationAudit {
+    @get:Rule val microphone: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
+
+    @Test(timeout = 900_000)
+    fun twoForegroundScreenConversationTurnsOnPhysicalDevice() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("physicalRealtimeScreenAudit") == "true")
+        val context = instrumentation.targetContext
+        check(resolvedSettingsDataStoreNameForTesting().startsWith("ollama_settings_android_test_run_"))
+        check(LamiHaasAsr.installed(context)) { "The installed HAAS Japanese ASR bundle is required" }
+        val voiceId = args.getString("physicalRealtimeVoice") ?: "irodori-tts:pdd2-hybrid"
+        check(resolveVoiceAuditionModel(context, voiceId)?.let { it.unavailableReason == null } == true) { "Selected offline TTS is unavailable" }
+        val captureOnly = args.getString("physicalRealtimeCaptureOnly") == "true"
+        val localModel = if (args.getString("physicalRealtimeLocalModel") == "true") {
+            GenieXModel.fromJson(JSONObject(context.cacheDir.resolve("physical-realtime-screen-audit/model-selection.json").readText())).also {
+                check(it.modelFile.canRead() && it.imageInputSupported) { "The selected local vision model is unavailable" }
+            }
+        } else null
+        val modelName = localModel?.displayName ?: run {
+            val active = checkNotNull(AppDatabase.getDatabase(context).baseUrlDao().getActive())
+            checkNotNull(AppDatabase.getDatabase(context).modelPreferenceDao().getByBaseUrl(active.url)).modelName
+        }
+        val micPreference = if (args.getString("physicalRealtimePhoneMic") == "true")
+            LiveConversationMicPreference.PHONE else LiveConversationMicPreference.AUTO
+        stage(instrumentation, "configured", "model" to modelName, "voice" to voiceId, "microphone" to micPreference.name,
+            "inference" to if (localModel != null) "local" else "server")
+        SettingsPreferences(context).apply {
+            if (localModel == null) {
+                saveInferenceTarget(InferenceTarget.SERVER)
+                saveCodexEnabled(true)
+            } else {
+                saveSharedGenieXModel(localModel.path, localModel)
+                saveLocalModelEngine(LocalModelEngine.GENIEX)
+                saveGenieXCompute("gpu")
+                saveInferenceTarget(InferenceTarget.LOCAL)
+                saveCodexEnabled(false)
+            }
+            setTtsVoiceModelId(voiceId)
+            setTtsEnabled(true)
+            setLiveConversationReadAloud(true)
+            setLiveConversationEarlyPlayback(true)
+            setLiveConversationLatency(true)
+            setLiveConversationRequireAddress(false)
+            setLiveConversationFollowUp(true)
+            setLiveConversationMicPreference(micPreference)
+            disableWakeWord()
+        }
+        LiveHaasAsrPreference(context).setEnabled(true)
+        val recordedPcm = args.getString("physicalRealtimeInjectPcm") == "true"
+        val recognizedQuestion = args.getString("physicalRealtimeRecognizedQuestion") ?: "この画面を説明して".takeIf { captureOnly }
+        check(!recordedPcm || recognizedQuestion == null)
+        val acousticFixture = if (args.getString("physicalRealtimePlayOnDevice") == "true" || recordedPcm) {
+            val bytes = context.cacheDir.resolve("physical-realtime-screen-audit/question-16k.pcm").readBytes()
+            val samples = ShortArray(bytes.size / 2)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+            if (!recordedPcm && args.getString("physicalRealtimeSkipFixturePreflight") != "true") {
+                val decoded = LamiHaasAsr(context).use { engine ->
+                    withTimeout(60_000) { engine.transcribe(samples) }
+                }
+                stage(instrumentation, "fixture_recognition", "fixture_text" to decoded)
+                check(decoded.contains("画面")) { "The spoken test fixture itself was not recognized: $decoded" }
+            }
+            samples
+        } else null
+        val db = ChatDatabase.getDatabase(context)
+        val chat = Chat(title = "画面共有実機検証 ${UUID.randomUUID()}").let {
+            it.copy(chatId = db.chatDao().insertChat(it).toInt())
+        }
+        val automation = instrumentation.uiAutomation
+        val pcmQueue = if (recordedPcm) Channel<ByteArray>(Channel.UNLIMITED) else null
+        val recordedRecognizer = pcmQueue?.let { queue -> HaasLiveSpeechRecognition(context) { RecordedFixtureSource(context, queue) } }
+        val recognizedQueue = recognizedQuestion?.let { Channel<String>(Channel.UNLIMITED) }
+        val recognitionOverride = recordedRecognizer ?: recognizedQueue?.let { queue ->
+            ChatLiveSpeechRecognition { callbacks ->
+                callbacks.onListening()
+                val question = queue.receive()
+                callbacks.audioFeedback.onEchoCancellationReady(true)
+                callbacks.onSpeechStart()
+                delay(300)
+                callbacks.onSpeechEnd()
+                ChatLiveSpeechResult.Recognized(question, SystemClock.elapsedRealtime())
+            }
+        }
+        var scenario: ActivityScenario<MainActivity>? = null
+        try {
+            stage(instrumentation, "test_chat_created", "chat_id" to chat.chatId.toString())
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            if (recognitionOverride != null) {
+                awaitNode(automation) { it.packageName?.toString() == context.packageName && it.contentDescription?.toString() == "Tools" }
+                if (recordedRecognizer != null) {
+                    withTimeout(60_000) { recordedRecognizer.prepare() }
+                    stage(instrumentation, "recorded_recognizer_prepared")
+                }
+                scenario.onActivity { activity ->
+                    val model = ViewModelProvider(activity)[OllamaViewModel::class.java]
+                    activity.setContent {
+                        OllamaTheme(dynamicColor = false, darkTheme = false) {
+                            val nav = rememberNavController()
+                            CompositionLocalProvider(
+                                LocalAppSnackbarHostState provides remember { SnackbarHostState() },
+                                LocalLiveSpeechRecognition provides recognitionOverride,
+                            ) {
+                                NavHost(nav, startDestination = "physical-screen-audit") {
+                                    composable("physical-screen-audit") { Home(nav, model, chat.chatId) }
+                                }
+                            }
+                        }
+                    }
+                }
+                delay(800)
+            } else {
+                click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.contentDescription?.toString() == "チャット一覧" })
+                click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.text?.toString() == chat.title })
+            }
+            click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.contentDescription?.toString() == "Tools" })
+            click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.text?.toString() == "画面を見ながらライブ会話" })
+            val consent = awaitNode(automation) { node ->
+                node.packageName?.toString() == "com.android.systemui" &&
+                    node.text?.toString()?.trim()?.lowercase(Locale.ROOT) in
+                        setOf("start", "start now", "share", "start sharing", "共有", "共有を開始", "画面を共有", "画面共有を開始", "今すぐ開始", "開始", "開始する")
+            }
+            click(consent)
+            val share = withTimeout(35_000) {
+                ScreenConversationShare.state.first {
+                    check(it.error == null) { "Screen sharing failed: ${it.error}" }
+                    it.inPip && it.frameReady
+                }
+            }
+            val id = checkNotNull(share.sessionId)
+            stage(instrumentation, "projection_active")
+            val audio = context.getSystemService(AudioManager::class.java)
+
+            suspend fun verifyTurn(number: Int, action: String, screenTerms: List<String>): Bitmap {
+                val previousMessageId = db.messageDao().getAllMessages(chat.chatId).first().maxOfOrNull { it.messageID } ?: 0
+                val switchedAt = SystemClock.elapsedRealtime()
+                shell(automation, "am start -W -a $action")
+                stage(instrumentation, "turn_${number}_screen_launched")
+                val node = withTimeoutOrNull(10_000) {
+                    awaitNode(automation) {
+                        it.packageName?.toString() == "com.android.settings" &&
+                            screenTerms.any { term -> it.text?.toString()?.contains(term, ignoreCase = true) == true }
+                    }
+                }
+                val foreground = String(shell(automation, "dumpsys activity activities"), Charsets.UTF_8)
+                    .lineSequence().any { "topResumedActivity=" in it && "com.android.settings/" in it }
+                check(foreground) { "Settings did not become the foreground Activity" }
+                stage(instrumentation, "turn_${number}_screen_ui_matched", "accessibility_match" to (node != null).toString())
+                delay(1_200)
+                val reference = checkNotNull(automation.takeScreenshot())
+                val evidence = context.cacheDir.resolve("physical-realtime-screen-audit").apply { mkdirs() }
+                referenceFile(evidence, number, reference)
+                try {
+                    var lastTime = -1L
+                    var difference = Double.NaN
+                    var latestFrame: ChatLiveCameraFrame? = null
+                    val observed = withTimeoutOrNull(30_000) {
+                        while (true) {
+                            check(ScreenConversationShare.state.value.sessionId == id && ScreenConversationShare.state.value.inPip) {
+                                "The screen session stopped while another app was in front"
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            val frame = ScreenConversationShare.framesAt(id, now, now, 1).lastOrNull()
+                            if (frame != null) {
+                                latestFrame = frame
+                                lastTime = frame.elapsedRealtimeMs
+                                val decoded = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size)
+                                if (decoded != null) {
+                                    difference = screenDifference(reference, decoded)
+                                    decoded.recycle()
+                                    if (lastTime >= switchedAt && difference < 25.0) return@withTimeoutOrNull true
+                                }
+                            }
+                            delay(150)
+                        }
+                        false
+                    }
+                    latestFrame?.let { evidence.resolve("turn-${number}-projection.jpg").writeBytes(it.jpeg) }
+                    stage(instrumentation, "turn_${number}_frame_checked", "changed_after_switch" to (lastTime >= switchedAt).toString(),
+                        "difference" to difference.toString(), "observed" to (observed == true).toString())
+                    check(observed == true) { "The actual screen was not reflected in the latest frame: delta=${lastTime - switchedAt} difference=$difference" }
+                    if (recognitionOverride != null) {
+                        if (number == 1) {
+                            verifyPhysicalMicrophone(audio)
+                            stage(instrumentation, "physical_microphone_pcm_received")
+                        }
+                        stage(instrumentation, if (recordedPcm) "turn_${number}_recorded_pcm_ready"
+                            else "turn_${number}_recognized_question_ready")
+                    } else {
+                        val microphoneReady = withTimeoutOrNull(40_000) {
+                            while (true) {
+                                if (WakeWordStandby.interactiveMicrophoneUsers.value > 0 &&
+                                    audio.activeRecordingConfigurations.any {
+                                        !it.isClientSilenced && (micPreference != LiveConversationMicPreference.PHONE ||
+                                            it.audioDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+                                    }
+                                ) return@withTimeoutOrNull true
+                                delay(100)
+                            }
+                            false
+                        }
+                        stage(instrumentation, "turn_${number}_microphone_checked",
+                            "interactive_users" to WakeWordStandby.interactiveMicrophoneUsers.value.toString(),
+                            "recording_configs" to audio.activeRecordingConfigurations.size.toString(),
+                            "recording_devices" to audio.activeRecordingConfigurations.joinToString { it.audioDevice?.type.toString() },
+                            "communication_device" to audio.communicationDevice?.type.toString(),
+                            "microphone_ready" to (microphoneReady == true).toString())
+                        check(microphoneReady == true) { "The live recognition loop did not acquire an unsilenced microphone" }
+                    }
+                    if (captureOnly) {
+                        val frame = checkNotNull(latestFrame)
+                        return checkNotNull(BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size))
+                    }
+                    val speakingAt = SystemClock.elapsedRealtime()
+                    stage(instrumentation, "turn_${number}_speak_now")
+                    if (recognizedQueue != null) {
+                        recognizedQueue.send(checkNotNull(recognizedQuestion))
+                    } else if (pcmQueue != null) {
+                        val samples = checkNotNull(acousticFixture)
+                        val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                        bytes.asShortBuffer().put(samples)
+                        pcmQueue.send(bytes.array())
+                    } else if (acousticFixture != null) {
+                        playAcousticQuestion(audio, acousticFixture)
+                        stage(instrumentation, "turn_${number}_speaker_playback_finished")
+                    }
+                    val asked = withTimeout(100_000) {
+                        db.messageDao().getAllMessages(chat.chatId).first { messages ->
+                            messages.any { it.messageID > previousMessageId && it.isSendbyMe &&
+                                it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
+                        }.first { it.messageID > previousMessageId && it.isSendbyMe &&
+                            it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
+                    }
+                    stage(instrumentation, "turn_${number}_question_heard", "question" to asked.message.take(250))
+                    val attachmentDifference = decodeLastAttachment(context, asked).let {
+                        try { screenDifference(reference, it) } finally { it.recycle() }
+                    }
+                    stage(instrumentation, "turn_${number}_attachment_checked", "difference" to attachmentDifference.toString())
+                    assertTrue("Latest attached image must match the actual foreground screen", attachmentDifference < 25.0)
+                    val trace = questionTrace(automation, speakingAt)
+                    if (recognizedQuestion == null) {
+                        val logs = String(shell(automation, "logcat -d -v brief -s LamiHaas:D"), Charsets.UTF_8)
+                        val recognitionTime = Regex("recognition_completed realtime_ms=(\\d+)")
+                        check(logs.lineSequence().mapNotNull { recognitionTime.find(it)?.groupValues?.get(1)?.toLongOrNull() }
+                            .any { it >= speakingAt }) { "The question did not complete through HAAS" }
+                        stage(instrumentation, "turn_${number}_haas_confirmed")
+                    }
+                    val answer = withTimeout(240_000) {
+                        db.messageDao().getAllMessages(chat.chatId).first { messages ->
+                            val latest = messages.firstOrNull { !it.isSendbyMe && it.messageID > asked.messageID }
+                            if (latest != null && latest.status in setOf(MessageStatus.FAILED, MessageStatus.CANCELLED)) {
+                                error("Turn $number failed: ${latest.errorCode} ${latest.message.take(200)}")
+                            }
+                            latest?.status == MessageStatus.COMPLETED
+                        }.first { !it.isSendbyMe && it.messageID > asked.messageID }
+                    }
+                    stage(instrumentation, "turn_${number}_answered", "question" to asked.message.take(250),
+                        "answer" to answer.message.take(600))
+                    val actual = decodeLastAttachment(context, asked)
+                    assertTrue("The response must describe this screen: ${answer.message.take(300)}",
+                        screenTerms.any { answer.message.contains(it, ignoreCase = true) })
+                    withTimeout(90_000) {
+                        while (!hasCompletedPlayback(automation, trace ?: questionTrace(automation, speakingAt))) delay(200)
+                    }
+                    stage(instrumentation, "turn_${number}_speech_played")
+                    assertTrue(ScreenConversationShare.state.value.inPip)
+                    return actual
+                } finally {
+                    reference.recycle()
+                }
+            }
+
+            val first = verifyTurn(1, Settings.ACTION_DISPLAY_SETTINGS,
+                listOf("ディスプレイ", "明るさ", "画面表示", "Display", "Brightness"))
+            try {
+                val second = verifyTurn(2, Settings.ACTION_SOUND_SETTINGS,
+                    listOf("音量", "サウンド", "音とバイブ", "着信音", "Sound", "Volume"))
+                try {
+                    val changed = screenDifference(first, second)
+                    stage(instrumentation, "successive_screens_checked", "difference" to changed.toString())
+                    assertTrue("Successive screen images must change with the foreground screen", changed > 1.5)
+                } finally {
+                    second.recycle()
+                }
+            } finally {
+                first.recycle()
+            }
+            ScreenConversationService.stopAction(context, id).send()
+            withTimeout(15_000) {
+                ScreenConversationShare.state.first { it.sessionId == null }
+                WakeWordStandby.interactiveMicrophoneUsers.first { it == 0 }
+            }
+            stage(instrumentation, "completed")
+        } finally {
+            ScreenConversationShare.state.value.sessionId?.let { ScreenConversationShare.stop(context, it) }
+            runCatching { scenario?.close() }
+            recordedRecognizer?.close()
+            pcmQueue?.close()
+            recognizedQueue?.close()
+            if (args.getString("keepPhysicalAuditChat") != "true") db.chatDao().deleteChat(chat)
+        }
+    }
+
+    private suspend fun verifyPhysicalMicrophone(audio: AudioManager) {
+        var received = false
+        ChatLiveSpeechAudioSource.openLocal().use { source ->
+            withTimeout(8_000) {
+                source.stream(onPcm = { _, count ->
+                    if (count > 0 && audio.activeRecordingConfigurations.any { !it.isClientSilenced }) {
+                        received = true
+                        source.endInput()
+                    }
+                }, onStarted = {})
+            }
+        }
+        check(received) { "The physical microphone did not return PCM while Settings was foreground" }
+    }
+
+    @Test(timeout = 30_000)
+    fun sileroDistinguishesTheSpokenQuestionFromLoudNoise() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalRealtimeVadAudit") == "true")
+        val context = instrumentation.targetContext
+        val speech = context.cacheDir.resolve("physical-realtime-screen-audit/question-16k.pcm").readBytes()
+        val random = Random(52)
+        val noise = ByteBuffer.allocate(16_000 * 2 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            repeat(16_000 * 2) { putShort(random.nextInt(-3_000, 3_001).toShort()) }
+        }.array()
+        fun events(pcm: ByteArray): List<Boolean> {
+            val input = ByteArray(640 * 10) + pcm + ByteArray(640 * 30)
+            return ChatLiveSpeechActivityDetector(vad = SileroCommandVad(context)).use { detector ->
+                buildList {
+                    for (offset in input.indices step 640) {
+                        val frame = input.copyOfRange(offset, minOf(offset + 640, input.size))
+                        detector.accept(frame, frame.size)?.let { add(it.speaking) }
+                    }
+                }
+            }
+        }
+        val noiseEvents = events(noise)
+        val speechEvents = events(speech)
+        stage(instrumentation, "silero_fixture_checked", "noise_events" to noiseEvents.toString(),
+            "speech_events" to speechEvents.toString())
+        check(noiseEvents.isEmpty()) { "Non-speech noise triggered speech detection" }
+        check(speechEvents.contains(true) && speechEvents.last() == false) { "Recorded Japanese speech was not detected" }
+    }
+
+    private class RecordedFixtureSource(private val context: Context, private val queue: Channel<ByteArray>) : ChatLivePcmSource {
+        @Volatile private var ending = false
+        override suspend fun stream(
+            feedback: ChatLiveSpeechAudioFeedback?,
+            onPcm: ((ByteArray, Int) -> Unit)?,
+            onStarted: suspend () -> Unit,
+        ) = withContext(Dispatchers.IO) {
+            val bytes = ByteArray(640 * 10) + queue.receive()
+            onStarted()
+            feedback?.onEchoCancellationReady?.invoke(true)
+            val activity = ChatLiveSpeechActivityDetector(feedback?.speakerAudio, SileroCommandVad(context))
+            try {
+                var offset = 0
+                var deadline = SystemClock.elapsedRealtimeNanos()
+                val buffer = ByteArray(640)
+                val endAt = SystemClock.elapsedRealtime() + 20_000L
+                while (!ending && SystemClock.elapsedRealtime() < endAt) {
+                    deadline += 20_000_000L
+                    val wait = deadline - SystemClock.elapsedRealtimeNanos()
+                    if (wait > 0) delay((wait + 999_999L) / 1_000_000L)
+                    val count = minOf(bytes.size - offset, buffer.size)
+                    bytes.copyInto(buffer, 0, offset, offset + count)
+                    buffer.fill(0, count)
+                    offset += count
+                    onPcm?.invoke(buffer, buffer.size)
+                    activity.accept(buffer, buffer.size)?.let { feedback?.onSpeechActivity?.invoke(it) }
+                }
+            } finally {
+                activity.close()
+            }
+        }
+        override fun endInput() { ending = true }
+        override fun close() = endInput()
+    }
+
+    private fun referenceFile(directory: java.io.File, number: Int, bitmap: Bitmap) {
+        directory.resolve("turn-${number}-reference.png").outputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
+    }
+
+    private fun decodeLastAttachment(context: Context, asked: Message): Bitmap {
+        val images = asked.attachmentUriStringsJson?.let { json ->
+            val array = JSONArray(json)
+            (0 until array.length()).map(array::getString)
+        } ?: listOfNotNull(asked.attachmentUriString)
+        val uri = Uri.parse(images.last())
+        return checkNotNull(context.contentResolver.openInputStream(uri)?.use(BitmapFactory::decodeStream))
+    }
+
+    private val timingEvent = Regex("""trace_id=(\d+) stage=(\S+) elapsed_ms=-?\d+ realtime_ms=(\d+)""")
+
+    private fun questionTrace(automation: UiAutomation, began: Long): String? {
+        val logs = String(shell(automation, "logcat -d -v brief -s LamiLiveTiming:D"), Charsets.UTF_8)
+        return logs.lineSequence().mapNotNull { timingEvent.find(it) }.lastOrNull {
+            it.groupValues[2] == "question_accepted" && it.groupValues[3].toLong() >= began
+        }?.groupValues?.get(1)
+    }
+
+    private fun hasCompletedPlayback(automation: UiAutomation, trace: String?): Boolean {
+        if (trace == null) return false
+        val logs = String(shell(automation, "logcat -d -v brief -s LamiLiveTiming:D"), Charsets.UTF_8)
+        return "trace_id=$trace stage=audio_presented " in logs &&
+            logs.lineSequence().any { "trace_id=$trace stage=tts_finished " in it && "status=local_complete" in it }
+    }
+
+    private suspend fun playAcousticQuestion(audio: AudioManager, samples: ShortArray) = withContext(Dispatchers.IO) {
+        val speaker = checkNotNull(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER })
+        val previousVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val moderateVolume = maxOf(previousVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 2 / 3)
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(samples.size * Short.SIZE_BYTES).build()
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, moderateVolume, 0)
+            check(track.setPreferredDevice(speaker))
+            check(track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING) == samples.size)
+            track.play()
+            withTimeout(samples.size * 1_000L / 16_000 + 3_000L) {
+                while (track.playbackHeadPosition < samples.size) delay(25)
+            }
+        } finally {
+            track.release()
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, previousVolume, 0)
+        }
+    }
+
+    private suspend fun awaitNode(automation: UiAutomation, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo =
+        withTimeout(30_000) {
+            while (true) {
+                find(automation.rootInActiveWindow, match)?.let { return@withTimeout it }
+                delay(100)
+            }
+            error("unreachable")
+        }
+
+    private fun find(node: AccessibilityNodeInfo?, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (node == null || match(node)) return node
+        for (index in 0 until node.childCount) find(node.getChild(index), match)?.let { return it }
+        return null
+    }
+
+    private fun click(node: AccessibilityNodeInfo) {
+        var target = node
+        while (!target.isClickable) target = checkNotNull(target.parent)
+        check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun screenDifference(first: Bitmap, second: Bitmap): Double {
+        var sum = 0.0
+        var count = 0
+        for (y in 8..60) for (x in 5..95) {
+            val a = first.getPixel(first.width * x / 100, first.height * y / 100)
+            val b = second.getPixel(second.width * x / 100, second.height * y / 100)
+            sum += (abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) +
+                abs(Color.blue(a) - Color.blue(b))) / 3.0
+            count++
+        }
+        return sum / count
+    }
+
+    private fun shell(automation: UiAutomation, command: String): ByteArray =
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+
+    private fun stage(instrumentation: Instrumentation, value: String, vararg details: Pair<String, String>) {
+        instrumentation.sendStatus(0, Bundle().apply {
+            putString("realtime_screen_physical", value)
+            details.forEach { (key, item) -> putString(key, item) }
+        })
+    }
+}

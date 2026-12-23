@@ -55,6 +55,16 @@ class ScreenConversationFramesTest {
         assertTrue(missing.endsWith("これは何ですか？"))
     }
 
+    @Test
+    fun remoteScreenQuestionsSendTheCurrentViewAndComparisonsKeepAnEarlierView() {
+        val frames = (1..5).map { frame(it * 500L, it.toByte()) }
+        assertEquals(listOf(2_500L), times(screenConversationRequestFrames(frames, "今の画面を説明して")))
+        assertEquals(listOf(500L, 2_500L), times(screenConversationRequestFrames(frames, "何が変わった？")))
+        assertEquals(listOf(500L, 2_500L), times(screenConversationRequestFrames(frames, "Compare the current screen to before.")))
+        assertEquals(frames.takeLast(1), screenConversationRequestFrames(frames.takeLast(1), "画面の違いは？"))
+        assertTrue(screenConversationRequestFrames(emptyList(), "今は何？").isEmpty())
+    }
+
     private fun frame(time: Long, content: Byte) = ChatLiveCameraFrame(byteArrayOf(content), time)
     private fun times(frames: List<ChatLiveCameraFrame>) = frames.map(ChatLiveCameraFrame::elapsedRealtimeMs)
 }

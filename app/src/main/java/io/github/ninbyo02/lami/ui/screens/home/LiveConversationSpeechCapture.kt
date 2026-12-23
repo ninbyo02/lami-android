@@ -17,6 +17,7 @@ internal sealed interface ChatLiveSpeechResult {
         val message: String,
         val retryable: Boolean = false,
         val minimumRetryDelayMs: Long = 0L,
+        val backendUnavailable: Boolean = false,
     ) : ChatLiveSpeechResult
 }
 

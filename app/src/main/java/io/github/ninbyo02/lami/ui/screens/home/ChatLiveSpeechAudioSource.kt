@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ internal interface ChatLivePcmSource : AutoCloseable {
 internal class ChatLiveSpeechAudioSource private constructor(
     private val reader: ParcelFileDescriptor?,
     private val writer: ParcelFileDescriptor?,
+    private val openVad: (() -> VadEngine)? = null,
 ) : ChatLivePcmSource {
     val descriptor: ParcelFileDescriptor get() = checkNotNull(reader)
     private val ending = AtomicBoolean(false)
@@ -62,13 +64,17 @@ internal class ChatLiveSpeechAudioSource private constructor(
             .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(minimum, 4_096)).build()
-        val activity = feedback?.let { ChatLiveSpeechActivityDetector(it.speakerAudio) }
+        var activity: ChatLiveSpeechActivityDetector? = null
         var echoCanceler: AcousticEchoCanceler? = null
         var noiseSuppressor: NoiseSuppressor? = null
         try {
             currentCoroutineContext().ensureActive()
             if (closed.get() || ending.get()) return@withContext false
             if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Microphone not initialized")
+            activity = feedback?.let {
+                openVad?.invoke()?.let { vad -> ChatLiveSpeechActivityDetector(it.speakerAudio, vad) }
+                    ?: ChatLiveSpeechActivityDetector(it.speakerAudio)
+            }
             if (feedback?.requestEchoCancellation == true) {
                 runCatching {
                     if (AcousticEchoCanceler.isAvailable()) {
@@ -139,7 +145,7 @@ internal class ChatLiveSpeechAudioSource private constructor(
         const val SAMPLE_RATE = 16_000
         private const val MAX_CAPTURE_MS = 20_000L
 
-        fun openLocal() = ChatLiveSpeechAudioSource(null, null)
+        fun openLocal(openVad: (() -> VadEngine)? = null) = ChatLiveSpeechAudioSource(null, null, openVad)
 
         fun open(): ChatLiveSpeechAudioSource {
             val pipe = ParcelFileDescriptor.createPipe()

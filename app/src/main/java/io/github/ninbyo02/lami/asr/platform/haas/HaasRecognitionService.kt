@@ -12,8 +12,7 @@ class HaasRecognitionService : Service() {
     private var engine: LamiHaasAsr? = null
 
     override fun onBind(intent: Intent): IBinder {
-        val recognizer = LamiHaasAsr(applicationContext, runInCurrentProcess = true)
-        engine = recognizer
+        val recognizer = engine ?: LamiHaasAsr(applicationContext, runInCurrentProcess = true).also { engine = it }
         return object : IHaasRecognitionService.Stub() {
             override fun prepare() = runBlocking { recognizer.prepare() }
 
@@ -30,11 +29,6 @@ class HaasRecognitionService : Service() {
                 }
             }
         }
-    }
-
-    override fun onUnbind(intent: Intent): Boolean {
-        release()
-        return false
     }
 
     override fun onDestroy() {

@@ -39,6 +39,21 @@ internal class ScreenConversationFrames {
     }
 }
 
+private val SCREEN_COMPARISON_QUESTION = Regex(
+    "変化|変わ|違い|違う|比較|切り替|切替|前の画面|さっきの画面|以前|\\b(?:change[ds]?|different|difference|compare|before|previous)\\b",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Send the view at the utterance, with one earlier view when the question asks about a change. */
+internal fun screenConversationRequestFrames(
+    frames: List<ChatLiveCameraFrame>,
+    question: String,
+): List<ChatLiveCameraFrame> {
+    if (frames.size <= 1) return frames
+    return if (SCREEN_COMPARISON_QUESTION.containsMatchIn(question)) listOf(frames.first(), frames.last())
+    else frames.takeLast(1)
+}
+
 internal fun screenConversationPrompt(question: String, hasScreen: Boolean): String {
     val context = if (hasScreen) {
         "添付画像は発話時の端末画面です。複数の画像がある場合は後ろほど新しい画面です。" +
@@ -48,5 +63,5 @@ internal fun screenConversationPrompt(question: String, hasScreen: Boolean): Str
     } else {
         "この発話では端末画面の画像を取得できていません。現在の画面については推測せず、その旨を伝えてください。"
     }
-    return "$context\n$question"
+    return "$context\n音声で聞きやすいように、質問に簡潔に答えてください。\n$question"
 }

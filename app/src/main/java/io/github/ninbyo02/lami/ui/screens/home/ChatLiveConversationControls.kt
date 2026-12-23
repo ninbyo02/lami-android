@@ -184,14 +184,19 @@ internal fun ChatLiveConversationControls(
     val latestRequireAddress by rememberUpdatedState(requireAddress)
     val scope = rememberCoroutineScope()
     val recognitionOverride = recognition ?: LocalLiveSpeechRecognition.current
-    val haasEnabled by remember(context) { LiveHaasAsrPreference(context) }.enabled.collectAsState(initial = false)
-    val useHaas = haasEnabled && resumed && config.enabled && recognitionOverride == null
+    val haasPreference by remember(context) { LiveHaasAsrPreference(context) }.enabled.collectAsState(initial = null)
+    val haasEnabled = haasPreference == true
+    val haasInstalled = remember(context, resumed, haasEnabled) { haasEnabled && LamiHaasAsr.installed(context) }
+    // Keep a bounded fallback for this session after reconnecting the HAAS process has failed.
+    var haasFailed by remember(context, config.enabled, haasEnabled) { mutableStateOf(false) }
+    var repeatAfterSpeechFailure by remember(context, config.enabled) { mutableStateOf(false) }
+    val useHaas = haasInstalled && !haasFailed && resumed && config.enabled && recognitionOverride == null
     val haasRecognition = remember(context, useHaas) {
-        if (useHaas && LamiHaasAsr.installed(context)) HaasLiveSpeechRecognition(context.applicationContext) else null
+        if (useHaas) HaasLiveSpeechRecognition(context.applicationContext) else null
     }
     DisposableEffect(haasRecognition) { onDispose { haasRecognition?.close() } }
     val runSmartTurn = (turnComparisonEnabled || smartTurnWaiting || smartTurnEarlyEnd) &&
-        resumed && config.enabled && recognitionOverride == null && haasRecognition == null
+        resumed && config.enabled && haasPreference != null && recognitionOverride == null && haasRecognition == null
     val comparison = remember(context, scope, runSmartTurn) {
         if (runSmartTurn) LiveTurnComparison(context.assets, scope) else null
     }
@@ -288,7 +293,8 @@ internal fun ChatLiveConversationControls(
     var lastQuestion by remember { mutableStateOf<String?>(null) }
     var recognitionRestart by remember { mutableStateOf(0) }
     var awaitingTurn by remember { mutableStateOf(false) }
-    val mayListen = audioActive && !config.captureSuspended && routeStatus?.canListen == true &&
+    val mayListen = audioActive && !config.captureSuspended && (recognitionOverride != null || haasPreference != null) &&
+        routeStatus?.canListen == true &&
         recognitionError == null
     val followUpMode = requireAddress && followUpEnabled
     val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
@@ -381,6 +387,7 @@ internal fun ChatLiveConversationControls(
                         // onset, not at recognizer creation.
                         if (phase == LiveSpeechCapturePhase.HEARING && !utteranceStarted) {
                             utteranceStarted = true
+                            repeatAfterSpeechFailure = false
                             captureCamera = latestConfig.camera
                             cameraEpoch = captureCamera?.epoch
                             searchAtSpeechStart = latestConfig.backgroundSearchTurn
@@ -564,6 +571,11 @@ internal fun ChatLiveConversationControls(
                     }
                     is ChatLiveSpeechResult.Failed -> {
                         echoCancellationReady = false
+                        if (utteranceStarted) repeatAfterSpeechFailure = true
+                        if (haasRecognition != null && result.backendUnavailable) {
+                            haasFailed = true
+                            return@LaunchedEffect
+                        }
                         val retryDelay = recovery.nextDelay(result)
                         if (retryDelay != null) {
                             capturePhase = LiveSpeechCapturePhase.WAITING
@@ -630,7 +642,9 @@ internal fun ChatLiveConversationControls(
         config.screenSessionId == null && config.camera?.enabled != false && !cameraReady ->
             config.camera?.error ?: "カメラを準備中…（声でオフにできます）"
         routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
-        else -> captureNotice ?: capturePhase.label
+        else -> captureNotice ?: if (repeatAfterSpeechFailure && capturePhase == LiveSpeechCapturePhase.WAITING) {
+            "先ほどの発話をもう一度お願いします。"
+        } else capturePhase.label
     }
     val avatarPhase = liveConversationAvatarPhase(
         enabled = config.enabled,
@@ -669,6 +683,7 @@ internal fun ChatLiveConversationControls(
                 Text(status ?: "会話中", style = MaterialTheme.typography.bodySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("chat-live-conversation-status"))
+                if (haasFailed) Text("端末標準音声認識に切替", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 if (config.readAloudUnavailable) {
                     Text("読み上げ音声なし", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 } else if (requireAddress && !config.busy && !speakingNow) {
@@ -693,6 +708,16 @@ internal fun ChatLiveConversationControls(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("chat-live-conversation-microphone"),
             )
+        }
+        if (config.enabled && recognitionOverride == null && haasPreference != null) {
+            val recognizerLabel = when {
+                haasFailed -> "音声認識　端末標準（Haasから切替）"
+                haasEnabled && !haasInstalled -> "音声認識　端末標準（Haasモデル未配置）"
+                useHaas -> "音声認識　Haas-ja-v1.0"
+                else -> "音声認識　端末標準"
+            }
+            Text(recognizerLabel, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("live-conversation-recognizer"))
         }
         status?.let {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

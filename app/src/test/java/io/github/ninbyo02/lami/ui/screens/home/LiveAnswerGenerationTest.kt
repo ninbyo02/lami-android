@@ -96,6 +96,50 @@ class LiveAnswerGenerationTest {
         assertEquals(200L, currentTime)
     }
 
+    @Test fun aColdRemoteVisionModelCanStartAfterTheOrdinaryLiveDeadline() = runTest {
+        var requests = 0
+        val answer = generateLiveAnswer(
+            isCurrent = { true }, timeouts = LiveAnswerTimeouts.forRemote(hasMedia = true),
+        ) { attempt ->
+            requests++
+            delay(55_000)
+            assertTrue(attempt.publishText())
+            "音量設定です。"
+        }
+        assertEquals("音量設定です。", answer)
+        assertEquals(1, requests)
+        assertEquals(55_000L, currentTime)
+    }
+
+    @Test fun reasoningProgressCanContinueBeyondTheFirstTextDeadline() = runTest {
+        val result = generateLiveAnswer(isCurrent = { true }, timeouts = timeouts) { attempt ->
+            repeat(5) {
+                delay(30)
+                assertTrue(attempt.reportProgress())
+            }
+            delay(20)
+            assertTrue(attempt.publishText())
+            "画面に明るさの設定があります。"
+        }
+        assertEquals("画面に明るさの設定があります。", result)
+        assertEquals(170L, currentTime)
+    }
+
+    @Test fun aStalledReasoningStreamCanRetryBeforeAnyVisibleText() = runTest {
+        var attempts = 0
+        val result = generateLiveAnswer(isCurrent = { true }, timeouts = timeouts) { attempt ->
+            if (++attempts == 1) {
+                delay(30)
+                assertTrue(attempt.reportProgress())
+                awaitCancellation()
+            }
+            "再試行の回答"
+        }
+        assertEquals("再試行の回答", result)
+        assertEquals(2, attempts)
+        assertEquals(70L, currentTime)
+    }
+
     @Test fun cancellationAndSupersededTurnsDoNotRetry() = runTest {
         var retries = 0
         val cancelled = runCatching {

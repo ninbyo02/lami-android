@@ -7167,7 +7167,11 @@ internal fun Home(
                             val request = if (liveConversation.specificationDiscussion) transcript else
                                 resolveLiveConversationCorrection(transcript, correctionContext, remoteCatalog)
                             val allowImages = liveConversation.visualEnabled
-                            val currentFrames = if (allowImages && !greeting && textSearch == null) frames else emptyList()
+                            val currentFrames = if (allowImages && !greeting && textSearch == null) {
+                                if (liveConversation.screenSharing && selectedInferenceTarget == InferenceTarget.SERVER) {
+                                    screenConversationRequestFrames(frames, request)
+                                } else frames
+                            } else emptyList()
                             val memory = liveConversation.memory.prepare(LiveMemoryScope(currentChatId, sessionId, liveConversationModelKey), request,
                                 currentFrames, allowImages = allowImages, textSearchSubject = textSearch)
                             val questionFrames = if (liveConversation.screenSharing && memory.search?.usesImage != false) currentFrames else memory.frames
