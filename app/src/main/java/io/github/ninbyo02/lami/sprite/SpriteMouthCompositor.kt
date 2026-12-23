@@ -23,6 +23,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+private const val DEFAULT_CACHE_BYTES = 8L * 1024 * 1024
+
 internal data class SpriteMouthFrameKey(val baseIndex: Int, val mouthIndex: Int)
 
 internal class SpriteMouthCompositor private constructor(
@@ -39,7 +41,8 @@ internal class SpriteMouthCompositor private constructor(
         normalBoxes.getOrNull(index)?.let { it.width.toLong() * it.height * 4L } ?: 0L
 
     /** Compose at the original pixel resolution, including replacement of transparent pixels. */
-    fun compose(key: SpriteMouthFrameKey): Bitmap? {
+    fun compose(key: SpriteMouthFrameKey, maxBytes: Long = DEFAULT_CACHE_BYTES): Bitmap? {
+        if (byteCount(key.baseIndex) !in 1..maxBytes) return null
         val normal = normalBoxes.getOrNull(key.baseIndex) ?: return null
         val targetMouth = mouthBoxes.getOrNull(key.baseIndex) ?: return null
         val sourceMouth = mouthBoxes.getOrNull(key.mouthIndex) ?: return null
@@ -50,19 +53,24 @@ internal class SpriteMouthCompositor private constructor(
             true,
             sheet.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB),
         )
-        val canvas = Canvas(result)
-        val paint = Paint().apply {
-            isFilterBitmap = false
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+        try {
+            val canvas = Canvas(result)
+            val paint = Paint().apply {
+                isFilterBitmap = false
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+            }
+            canvas.drawBitmap(sheet, normal.toRect(), Rect(0, 0, normal.width, normal.height), paint)
+            canvas.drawBitmap(
+                sheet,
+                sourceMouth.toRect(),
+                targetMouth.toRect().apply { offset(-normal.x, -normal.y) },
+                paint,
+            )
+            return result
+        } catch (failure: Throwable) {
+            result.recycle()
+            throw failure
         }
-        canvas.drawBitmap(sheet, normal.toRect(), Rect(0, 0, normal.width, normal.height), paint)
-        canvas.drawBitmap(
-            sheet,
-            sourceMouth.toRect(),
-            targetMouth.toRect().apply { offset(-normal.x, -normal.y) },
-            paint,
-        )
-        return result
     }
 
     companion object {
@@ -80,10 +88,12 @@ private fun BoxPosition.toRect() = Rect(x, y, x + width, y + height)
 /** Prewarm the requested base and vowel combinations when they fit the cache budget. */
 internal class SpriteMouthCompositionCache(
     private val compositor: SpriteMouthCompositor,
-    private val budgetBytes: Long = 8L * 1024 * 1024,
+    private val budgetBytes: Long = DEFAULT_CACHE_BYTES,
 ) {
+    private data class CachedFrame(val image: ImageBitmap, val bytes: Long)
+
     private val mutex = Mutex()
-    private val entries = LinkedHashMap<SpriteMouthFrameKey, ImageBitmap>(16, 0.75f, true)
+    private val entries = LinkedHashMap<SpriteMouthFrameKey, CachedFrame>(16, 0.75f, true)
     private val failed = mutableSetOf<SpriteMouthFrameKey>()
     private var bytes = 0L
     private val mutableImages = MutableStateFlow<Map<SpriteMouthFrameKey, ImageBitmap>>(emptyMap())
@@ -105,34 +115,55 @@ internal class SpriteMouthCompositionCache(
                     }
                 }
             } finally {
-                mutableImages.value = entries.toMap()
+                publishImages()
             }
         }
     }
 
     suspend fun load(key: SpriteMouthFrameKey) = withContext(Dispatchers.Default) {
         mutex.withLock {
-            if (loadLocked(key)) mutableImages.value = entries.toMap()
+            if (loadLocked(key)) publishImages()
         }
+    }
+
+    private fun publishImages() {
+        mutableImages.value = entries.mapValues { it.value.image }
     }
 
     private fun loadLocked(key: SpriteMouthFrameKey): Boolean {
         if (entries[key] != null || key in failed) return false
-        val bitmap = runCatching { compositor.compose(key) }.onFailure {
+        val estimatedBytes = compositor.byteCount(key.baseIndex)
+        if (estimatedBytes !in 1..budgetBytes || key.mouthIndex !in 0 until compositor.frameCount) {
+            failed += key
+            return false
+        }
+
+        // Reserve space and drop the published references before allocating another bitmap.
+        // The renderer may still be drawing a previous snapshot, so evicted bitmaps must not be recycled.
+        var evicted = false
+        while (entries.isNotEmpty() && bytes > budgetBytes - estimatedBytes) {
+            val oldest = entries.entries.iterator().next()
+            bytes -= oldest.value.bytes
+            entries.remove(oldest.key)
+            evicted = true
+        }
+        if (evicted) publishImages()
+
+        val bitmap = runCatching { compositor.compose(key, budgetBytes - bytes) }.onFailure {
             Log.w("SpriteMouthCompositor", "Unable to compose frame $key", it)
         }.getOrNull()
         if (bitmap == null) {
             failed += key
             return false
         }
-        val byteCount = compositor.byteCount(key.baseIndex)
-        while (entries.isNotEmpty() && bytes + byteCount > budgetBytes) {
-            val oldest = entries.entries.iterator().next()
-            bytes -= compositor.byteCount(oldest.key.baseIndex)
-            entries.remove(oldest.key)
+        val allocatedBytes = bitmap.allocationByteCount.toLong()
+        if (allocatedBytes > budgetBytes - bytes) {
+            bitmap.recycle()
+            failed += key
+            return false
         }
-        entries[key] = bitmap.asImageBitmap()
-        bytes += byteCount
+        entries[key] = CachedFrame(bitmap.asImageBitmap(), allocatedBytes)
+        bytes += allocatedBytes
         return true
     }
 }

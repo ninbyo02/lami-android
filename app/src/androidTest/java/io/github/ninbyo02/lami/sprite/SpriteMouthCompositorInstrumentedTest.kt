@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.sprite
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.BoxPosition
@@ -12,6 +13,7 @@ import io.github.ninbyo02.lami.data.SpriteMouthMode
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -93,5 +95,27 @@ class SpriteMouthCompositorInstrumentedTest {
         assertEquals(setOf(first), cache.images.value.keys)
         cache.load(second)
         assertEquals(setOf(second), cache.images.value.keys)
+        assertEquals(64L, cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() })
+    }
+
+    @Test
+    fun frameLargerThanBudgetIsRejectedBeforeCompositionAndDoesNotEvictSmallerFrames() = runBlocking {
+        val sheet = Bitmap.createBitmap(12, 4, Bitmap.Config.ARGB_8888)
+        val config = SpriteSheetConfig(
+            1, 2, 4, 4,
+            listOf(BoxPosition(0, 0, 0, 4, 4), BoxPosition(1, 4, 0, 8, 4)),
+            mouthCrop = SpriteMouthCrop(2, 2, List(2) { SpriteFaceOffset(1, 1) }),
+        )
+        val compositor = requireNotNull(SpriteMouthCompositor.create(sheet, config))
+        val cache = SpriteMouthCompositionCache(compositor, budgetBytes = 64)
+        val small = SpriteMouthFrameKey(0, 1)
+        val oversized = SpriteMouthFrameKey(1, 0)
+        assertNull(compositor.compose(oversized, maxBytes = 64))
+        cache.load(small)
+        repeat(3) { cache.load(oversized) }
+        cache.prepare(listOf(0, 1))
+        assertEquals(setOf(small), cache.images.value.keys)
+        assertEquals(64L, cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() })
+        sheet.recycle()
     }
 }
