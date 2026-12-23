@@ -324,13 +324,15 @@ class PhysicalRealtimeScreenConversationAudit {
                     val asked = withTimeout(100_000) {
                         db.messageDao().getAllMessages(chat.chatId).first { messages ->
                             messages.any { it.messageID > previousMessageId && it.isSendbyMe &&
-                                it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
+                                (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
                         }.first { it.messageID > previousMessageId && it.isSendbyMe &&
-                            it.message.contains("画面") && (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
+                            (it.attachmentUriString != null || it.attachmentUriStringsJson != null) }
                     }
-                    stage(instrumentation, "turn_${number}_question_heard", "question" to asked.message.take(250))
+                    stage(instrumentation, "turn_${number}_question_heard",
+                        "question" to if (asked.message.contains("画面")) asked.message.take(250) else "",
+                        "recognized_characters" to liveSpeechWords(asked.message).length.toString())
                     check(isExpectedScreenRequest(asked.message)) {
-                        "Unexpected words in the spoken test question: ${asked.message.take(250)}"
+                        "Unexpected words in the spoken test question (${liveSpeechWords(asked.message).length} characters)"
                     }
                     val attachmentDifference = decodeLastAttachment(context, asked).let {
                         try { screenDifference(reference, it) } finally { it.recycle() }
