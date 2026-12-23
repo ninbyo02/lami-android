@@ -44,7 +44,7 @@ public final class SvaShellService extends ISvaShellService.Stub {
     private final AtomicBoolean disconnected = new AtomicBoolean(false);
     private final IBinder.DeathRecipient ownerDeath = this::ownerDied;
     private IBinder owner;
-    private SvaSoundTrigger recognition;
+    private SvaRecognitionSession recognition;
     private volatile java.lang.Process trainingProcess;
 
     public SvaShellService(Context context) {
@@ -77,6 +77,7 @@ public final class SvaShellService extends ISvaShellService.Stub {
     @Override
     public boolean isSupported() {
         enforceApp();
+        if (SvaDspSimulation.enabled()) return true;
         long identity = Binder.clearCallingIdentity();
         try {
             return vendorApk().isFile() && new File("/system_ext/lib64/liblistenjni.qti.so").canRead()
@@ -141,7 +142,7 @@ public final class SvaShellService extends ISvaShellService.Stub {
                 requireOwner();
                 if (recognition != null) throw new IllegalStateException("SVA recognition already started");
                 if (callback == null || model == null || trainingProcess != null) throw new IllegalStateException("SVA service is busy");
-                SvaSoundTrigger candidate = new SvaSoundTrigger(shellContext, new SvaSoundTrigger.Listener() {
+                SvaSoundTrigger.Listener listener = new SvaSoundTrigger.Listener() {
                     @Override public void onCapture(ParcelFileDescriptor pcm, long elapsed, int delay, int preamble,
                             int keywordEndSamples, int confidence) throws Exception {
                         callback.onCapture(pcm, elapsed, delay, preamble, keywordEndSamples, confidence);
@@ -149,7 +150,9 @@ public final class SvaShellService extends ISvaShellService.Stub {
                     @Override public void onFailure(int reason) {
                         try { callback.onFailure(reason); } catch (Exception ignored) { }
                     }
-                });
+                };
+                SvaRecognitionSession candidate = SvaDspSimulation.enabled()
+                        ? SvaDspSimulation.create(listener) : new SvaSoundTrigger(shellContext, listener);
                 try {
                     candidate.start(model, threshold);
                     recognition = candidate;
@@ -231,7 +234,7 @@ public final class SvaShellService extends ISvaShellService.Stub {
     }
 
     private void stopLocked() {
-        SvaSoundTrigger active = recognition;
+        SvaRecognitionSession active = recognition;
         recognition = null;
         if (active != null) active.close();
     }

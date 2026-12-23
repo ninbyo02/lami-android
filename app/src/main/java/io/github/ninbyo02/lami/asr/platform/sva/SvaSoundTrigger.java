@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Owns one Qualcomm Sound Trigger session, running in the authorized ADB shell process.
  * The AOSP middleware references are resolved there because they are not public Android SDK APIs.
  */
-final class SvaSoundTrigger implements AutoCloseable {
+final class SvaSoundTrigger implements SvaRecognitionSession {
     private static final String ST = "android.media.soundtrigger.";
     private static final String MW = "android.media.soundtrigger_middleware.";
     private static final String CALLBACK = MW + "ISoundTriggerCallback";
@@ -129,7 +129,8 @@ final class SvaSoundTrigger implements AutoCloseable {
         }
     }
 
-    void start(byte[] model, int threshold) throws Exception {
+    @Override
+    public void start(byte[] model, int threshold) throws Exception {
         if (threshold < 1 || threshold > 100) throw new IllegalArgumentException("Invalid SVA threshold");
         loadModel(model);
         try {
@@ -151,7 +152,8 @@ final class SvaSoundTrigger implements AutoCloseable {
     }
 
     /** Keep the HAL model and audio session loaded; the previous LAB capture must be fully released. */
-    boolean rearm() throws Exception {
+    @Override
+    public boolean rearm() throws Exception {
         synchronized (captureLock) {
             // Old middleware may not expose recognition tokens. Keep the usual
             // one-shot model lifecycle on those devices to avoid stale callbacks.
