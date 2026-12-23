@@ -77,7 +77,7 @@ internal fun AssistantSettingsRow() {
             HorizontalDivider(Modifier.padding(horizontal = 12.dp))
             SettingsNavRowItem(
                 headline = "アシスタント設定を変更",
-                supporting = "標準アシスタント・画面アクセスの設定",
+                supporting = "標準アシスタント・画面アクセス",
                 leadingIcon = Icons.Filled.Settings,
                 testTag = "assistant-screen-access-settings",
                 onClick = ::openAndroidSettings,
