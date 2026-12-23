@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.tts
 
 import android.media.AudioTrack
+import android.os.SystemClock
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -17,6 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [LamiPcmStreamPlayerTest.PartialWriteAudioTrack::class])
@@ -223,18 +226,23 @@ class LamiPcmStreamPlayerTest {
         chunks.send(last)
         chunks.close()
         var starts = 0
+        var playbackStartedAtNs = 0L
+        val progress = mutableListOf<TtsStreamingProgress>()
 
-        val stats = LamiPcmStreamPlayer.play(org.robolectric.RuntimeEnvironment.getApplication(), chunks) {
+        val stats = LamiPcmStreamPlayer.play(org.robolectric.RuntimeEnvironment.getApplication(), chunks, onStarted = {
             starts++
+            playbackStartedAtNs = SystemClock.elapsedRealtimeNanos()
+            ShadowSystemClock.advanceBy(25, TimeUnit.MILLISECONDS)
             val track = PartialWriteAudioTrack.latest
             // Only the initial prebuffer threshold may have been configured here.
             assertEquals(1, track.startThresholds.size)
             assertEquals(first.toList(), track.accepted)
             assertEquals(0, track.drainHeadReads)
             assertFalse(track.released)
-        }
+        }, onProgress = progress::add)
         val track = PartialWriteAudioTrack.latest
         assertEquals(1, starts)
+        assertEquals(playbackStartedAtNs, progress.single { it.event == TtsStreamEvent.PLAYBACK_STARTED }.timestampNs)
         assertEquals(2, track.startThresholds.size)
         assertEquals(1, track.startThresholds.last())
         assertEquals((first + last).toList(), track.accepted)

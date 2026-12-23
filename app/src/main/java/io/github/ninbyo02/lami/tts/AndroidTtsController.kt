@@ -57,6 +57,7 @@ class AndroidTtsController internal constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
     private var tts: TextToSpeech? = null
+    private var routedSpeech: RoutedAndroidSpeech? = null
     private val initialized = CompletableDeferred<Boolean>()
     @Volatile private var cueSynthesis: AndroidPcmSynthesis? = null
     private var isReady = false
@@ -196,7 +197,7 @@ class AndroidTtsController internal constructor(
 
     /** Generate a wake cue with the same configured offline speaker, rate and pitch as chat. */
     internal suspend fun prepareWakeReply(text: String, maxDurationMs: Int): FloatArray? = withContext(Dispatchers.Main.immediate) {
-        if (!initialized.await() || isShutdown || playbackQueue.isBusy || cueSynthesis != null) return@withContext null
+        if (!initialized.await() || isShutdown || playbackQueue.isBusy || _isSpeaking.value || cueSynthesis != null) return@withContext null
         val engine = tts ?: return@withContext null
         val selected = engine.voice ?: return@withContext null
         if (selected.locale.language != Locale.JAPANESE.language || selected.isNetworkConnectionRequired ||
@@ -230,6 +231,14 @@ class AndroidTtsController internal constructor(
 
     override fun speak(text: String) {
         speakWithQueueMode(text, TextToSpeech.QUEUE_FLUSH)
+    }
+
+    internal fun speakOnOutput(text: String, authorization: SpeechOutputAuthorization, trace: LiveConversationTtsTrace? = null) = onMain {
+        if (isShutdown) { authorization.revoke(); trace?.finish("closed"); return@onMain }
+        stopInternal()
+        val speech = routedSpeech ?: RoutedAndroidSpeech(appContext, playback, ::notifyPlaybackState, requireOfflineJapanese)
+            .also { routedSpeech = it }
+        speech.speak(text, authorization, trace, currentSpeechRate, currentPitch)
     }
 
     override fun speakQueued(text: String) {
@@ -269,6 +278,7 @@ class AndroidTtsController internal constructor(
 
     private fun speakWithQueueMode(text: String, queueMode: Int) = onMain {
         if (isShutdown) return@onMain
+        routedSpeech?.stop()
         if (initializationFailed) {
             Log.w(LOG_TAG, "request_rejected reason=initialization_failed")
             return@onMain
@@ -401,6 +411,7 @@ class AndroidTtsController internal constructor(
     }
 
     private fun stopInternal() {
+        routedSpeech?.stop()
         cueSynthesis?.result?.cancel()
         closeMouth()
         playbackQueue.stop()
@@ -424,6 +435,8 @@ class AndroidTtsController internal constructor(
         isShutdown = true
         initialized.complete(false)
         stopInternal()
+        routedSpeech?.shutdown()
+        routedSpeech = null
         playbackQueue.setReady(false)
         runCatching { tts?.shutdown() }
         tts = null

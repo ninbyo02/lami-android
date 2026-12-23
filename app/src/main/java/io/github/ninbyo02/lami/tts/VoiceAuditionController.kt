@@ -443,6 +443,25 @@ internal suspend fun playVoicePcm(
 ) {
     val playbackContext = currentCoroutineContext()
     val trace = playbackContext[LiveConversationTtsTrace]
+    val authorization = playbackContext[SpeechOutputAuthorization]
+    if (authorization != null) {
+        authorization.ensureCurrent()
+        WakeWordStandby.pauseForPlayback().use {
+            val mouth = playbackContext[LiveVoicePlayback]
+            try {
+                val stats = LamiPcmStreamPlayer.play(authorization.output.context, chunks, onStarted = {
+                    val startedAt = SystemClock.elapsedRealtime()
+                    audioStarted.complete(startedAt)
+                    trace?.audioTrackStarted(startedAt)
+                    mouth?.present(LiveVoiceMouth.SMALL)
+                }, onProgress = {}, authorization = authorization)
+                trace?.audioTrackDrained(stats.underruns)
+            } finally {
+                mouth?.present(LiveVoiceMouth.CLOSED)
+            }
+        }
+        return
+    }
     val presentation = playbackContext[ChatReplyAudioPresentation]
     val liveMouth = playbackContext[LiveVoicePlayback]
     val queuedFirst = if (prepareTrackBeforePcm) {

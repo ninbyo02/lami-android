@@ -3,6 +3,8 @@ package io.github.ninbyo02.lami.sprite
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.util.Log
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.BoxPosition
@@ -12,6 +14,7 @@ import io.github.ninbyo02.lami.data.SpriteMouthMode
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -93,5 +96,57 @@ class SpriteMouthCompositorInstrumentedTest {
         assertEquals(setOf(first), cache.images.value.keys)
         cache.load(second)
         assertEquals(setOf(second), cache.images.value.keys)
+        assertEquals(64L, cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() })
+    }
+
+    @Test
+    fun repeatedLargeFrameLoadsRespectTheActualDeviceBudget() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val budget = SpriteImageLimits.forDevice(context).mouthCacheBytes
+        val sheet = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val config = SpriteSheetConfig(
+            2, 1, 1024, 512,
+            listOf(BoxPosition(0, 0, 0, 1024, 512), BoxPosition(1, 0, 512, 1024, 512)),
+            mouthCrop = SpriteMouthCrop(2, 2, List(2) { SpriteFaceOffset(1, 1) }),
+        )
+        try {
+            val cache = SpriteMouthCompositionCache(requireNotNull(SpriteMouthCompositor.create(sheet, config)), budget)
+            var peakBytes = 0L
+            cache.prepare(listOf(0, 1))
+            val keys = (0..1).flatMap { base -> (0..1).map { mouth -> SpriteMouthFrameKey(base, mouth) } }
+            repeat(4) {
+                for (key in keys) {
+                    cache.load(key)
+                    assertTrue(cache.images.value.containsKey(key))
+                    val bytes = cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() }
+                    assertTrue("Retained cache exceeded $budget bytes: $bytes", bytes <= budget)
+                    peakBytes = maxOf(peakBytes, bytes)
+                }
+            }
+            Log.i("SpriteMemoryTest", "peak retained mouth cache=$peakBytes bytes, budget=$budget bytes")
+        } finally {
+            sheet.recycle()
+        }
+    }
+
+    @Test
+    fun frameLargerThanBudgetIsRejectedBeforeCompositionAndDoesNotEvictSmallerFrames() = runBlocking {
+        val sheet = Bitmap.createBitmap(12, 4, Bitmap.Config.ARGB_8888)
+        val config = SpriteSheetConfig(
+            1, 2, 4, 4,
+            listOf(BoxPosition(0, 0, 0, 4, 4), BoxPosition(1, 4, 0, 8, 4)),
+            mouthCrop = SpriteMouthCrop(2, 2, List(2) { SpriteFaceOffset(1, 1) }),
+        )
+        val compositor = requireNotNull(SpriteMouthCompositor.create(sheet, config))
+        val cache = SpriteMouthCompositionCache(compositor, budgetBytes = 64)
+        val small = SpriteMouthFrameKey(0, 1)
+        val oversized = SpriteMouthFrameKey(1, 0)
+        assertNull(compositor.compose(oversized, maxBytes = 64))
+        cache.load(small)
+        repeat(3) { cache.load(oversized) }
+        cache.prepare(listOf(0, 1))
+        assertEquals(setOf(small), cache.images.value.keys)
+        assertEquals(64L, cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() })
+        sheet.recycle()
     }
 }

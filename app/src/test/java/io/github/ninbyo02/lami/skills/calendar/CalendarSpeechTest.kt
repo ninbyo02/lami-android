@@ -33,6 +33,21 @@ class CalendarSpeechTest {
         assertTrue(normalized, normalized.contains("くじさんじゅっぷん"))
     }
 
+    @Test fun defaultAndTitleOnlySpeechOmitUnapprovedAppointmentFields() {
+        val appointment = entry.copy(title = "診察（テスト医院）")
+        val agenda = CalendarAgenda(query, 1, listOf(appointment))
+        val content = calendarAgendaSpeechContent(agenda)
+        assertTrue(content.basic.contains("1件"))
+        assertTrue(content.basic.contains("9時30分から10時30分まで、予定"))
+        for (field in listOf("診察", "テスト医院", "テスト医師", "19階")) assertFalse(field, content.basic.contains(field))
+        assertTrue(content.titles.contains(appointment.title))
+        assertFalse(content.titles.contains("場所は"))
+        assertFalse(content.titles.contains("テスト医師"))
+        assertTrue(content.details.contains("場所は、テスト医院"))
+        assertTrue(content.details.contains("テスト医師"))
+        assertTrue(calendarAgendaMessage(agenda).contains("担当医師: テスト医師"))
+    }
+
     @Test fun weeklySpeechAnnouncesTheDateOnceBeforeEachDaysAppointments() {
         val appointments = listOf(
             appointment("診察", "2026-12-16T00:00:00Z", "2026-12-16T01:00:00Z"),
@@ -98,6 +113,14 @@ class CalendarSpeechTest {
         assertTrue(calendarSavedSpeech(receipt).startsWith("グーグルカレンダーに予定を保存したよ。"))
         assertTrue(calendarSavedSpeech(receipt).contains("9時30分から10時30分まで、診察。"))
         assertTrue(calendarSavedSpeech(receipt.copy(alreadyExists = true)).startsWith("同じ予定が既に登録されています。"))
+        for (saved in listOf(receipt, receipt.copy(alreadyExists = true))) {
+            val content = calendarSavedSpeechContent(saved)
+            assertTrue(content.basic.contains("9時30分から10時30分まで、予定"))
+            assertFalse(content.basic.contains("診察"))
+            assertFalse(content.basic.contains("テスト医院"))
+            assertFalse(content.titles.contains("テスト医師"))
+            assertTrue(content.details.contains("テスト医師"))
+        }
     }
 
     private val week = CalendarQuery(LocalDate.parse("2026-12-14"), LocalDate.parse("2026-12-21"), query.zone)

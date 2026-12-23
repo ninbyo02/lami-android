@@ -113,6 +113,15 @@ internal data class ChatLiveConversationConfig(
     val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val sesameResultContent: (@Composable () -> Unit)? = null,
     val showMuteMask: Boolean = false,
+    val calendarSpeech: LiveCalendarSpeechControls? = null,
+)
+
+internal data class LiveCalendarSpeechControls(
+    val result: CalendarSpeechResult,
+    val confirmation: CalendarSpeechConfirmation?,
+    val accepts: (String) -> Boolean,
+    val onCommand: (String) -> Boolean,
+    val onReadDetails: (() -> Unit)?,
 )
 
 private fun ChatLiveConversationConfig.isSearchStop(text: String, requireAddress: Boolean): Boolean =
@@ -317,6 +326,8 @@ internal fun ChatLiveConversationControls(
                 var cameraEpoch = captureCamera?.epoch
                 var searchAtSpeechStart = latestConfig.backgroundSearchTurn
                 var calendarAtSpeechStart = latestConfig.calendarRead?.request?.id
+                var calendarSpeechAtStart = latestConfig.calendarSpeech?.result
+                var calendarConfirmationAtSpeechStart: CalendarSpeechConfirmation? = null
                 var utteranceStarted = false
                 var interruptedReading = false
                 capturePhase = LiveSpeechCapturePhase.WAITING
@@ -366,6 +377,9 @@ internal fun ChatLiveConversationControls(
                             cameraEpoch = captureCamera?.epoch
                             searchAtSpeechStart = latestConfig.backgroundSearchTurn
                             calendarAtSpeechStart = latestConfig.calendarRead?.request?.id
+                            calendarSpeechAtStart = latestConfig.calendarSpeech?.result
+                            calendarConfirmationAtSpeechStart = latestConfig.calendarSpeech?.confirmation
+                                ?.takeUnless { latestConfig.speaking || latestConfig.backchannelVoice?.isSpeaking?.value == true }
                             latestConfig.visualSearch?.cancelProgress()
                         }
                         if (phase != LiveSpeechCapturePhase.WAITING) visualSearch?.speechInProgress = true
@@ -397,6 +411,24 @@ internal fun ChatLiveConversationControls(
                         val decision = checkNotNull(captured.decision)
                         if (decision.intent != LiveSpeechIntent.IGNORE && liveSpeechHasAddress(result.text)) followUpAddressHint = null
                         val configAtDelivery = latestConfig
+                        val calendarSpeech = configAtDelivery.calendarSpeech
+                        val calendarCommand = result.text.trim().replaceFirst(LIVE_SPEECH_ADDRESS, "")
+                        val confirmationAtStart = calendarConfirmationAtSpeechStart
+                            ?.takeIf { calendarSpeech?.confirmation === it }
+                        if (calendarSpeech != null && calendarSpeech.result === calendarSpeechAtStart && calendarSpeech.accepts(calendarCommand) &&
+                            !captured.continued && !captured.needsAddress && !configAtDelivery.captureSuspended &&
+                            (!latestRequireAddress || liveSpeechHasAddress(result.text) || decision.address == LiveSpeechAddress.FOLLOW_UP) &&
+                            (decision.intent == LiveSpeechIntent.REQUEST || confirmationAtStart != null &&
+                                (decision.intent == LiveSpeechIntent.BACKCHANNEL || decision.intent == LiveSpeechIntent.STOP)) &&
+                            (calendarSpeech.confirmation == null || confirmationAtStart != null ||
+                                io.github.ninbyo02.lami.skills.calendar.isCalendarSpeechFollowUp(calendarCommand)) &&
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && calendarSpeech.onCommand(calendarCommand)
+                        ) {
+                            replyPreparation?.close()
+                            followUp?.close()
+                            lastQuestion = calendarCommand
+                            continue
+                        }
                         // Only a completed recognition reaches this hook. Never route a partial,
                         // generated reply, corrected history, or camera description into a lock action.
                         if (shouldOfferSesameFinalSpeech(
@@ -759,6 +791,9 @@ internal fun ChatLiveConversationControls(
                     .verticalScroll(rememberScrollState())
                     .testTag("chat-live-conversation-answer"),
             )
+        }
+        config.calendarSpeech?.onReadDetails?.let { read ->
+            TextButton(onClick = read, modifier = Modifier.testTag("live-calendar-details-read")) { Text("詳細を読み上げる") }
         }
         if (appliance != null && config.onLeaveForRemote != null) {
             RemoteControlOpenButton(appliance, beforeOpen = config.onLeaveForRemote)

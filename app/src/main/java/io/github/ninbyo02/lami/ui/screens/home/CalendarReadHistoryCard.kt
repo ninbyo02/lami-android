@@ -37,7 +37,13 @@ private val clockTime = DateTimeFormatter.ofPattern("HH:mm", Locale.JAPAN)
 private val queryTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.JAPAN)
 
 internal fun List<Message>?.modelChatHistory(): List<Message> =
-    orEmpty().filterNot(Message::isCalendarReadHistory)
+    orEmpty().filterNot(Message::isCalendarReadHistory).map { message ->
+        // Calendar details use the calendar speech permission even in later turns.
+        // A model-generated reply using the full history could otherwise repeat them through ordinary TTS.
+        message.calendarSpeechContent()?.let { speech ->
+            message.copy(message = speech.basic, localSourceSummary = null, originalResponse = null)
+        } ?: message
+    }
 
 /** The model-facing message is generic. Only the local card reads this snapshot. */
 internal fun calendarReadHistoryMessage(chatId: Int, prompt: String, agenda: CalendarAgenda): Message {
@@ -69,7 +75,12 @@ internal fun calendarReadHistoryMessage(chatId: Int, prompt: String, agenda: Cal
 }
 
 @Composable
-internal fun CalendarReadHistoryCard(message: Message, modifier: Modifier = Modifier) {
+internal fun CalendarReadHistoryCard(
+    message: Message,
+    modifier: Modifier = Modifier,
+    onReadDetails: (() -> Unit)? = null,
+    onStopReading: (() -> Unit)? = null,
+) {
     val snapshot = remember(message.localSourceSummary) {
         runCatching { JSONObject(message.localSourceSummary.orEmpty().removePrefix(CALENDAR_HISTORY_SOURCE_PREFIX)) }.getOrNull()
     }
@@ -85,6 +96,10 @@ internal fun CalendarReadHistoryCard(message: Message, modifier: Modifier = Modi
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Googleカレンダー", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (onStopReading != null) TextButton(onClick = onStopReading) { Text("再生を停止") }
+                else if (onReadDetails != null) TextButton(onClick = onReadDetails, modifier = Modifier.testTag("calendar-details-read")) {
+                    Text("詳細を読み上げる")
+                }
                 if (taskResult != null) {
                     Text("タスクで確認した予定", style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { expanded = !expanded },

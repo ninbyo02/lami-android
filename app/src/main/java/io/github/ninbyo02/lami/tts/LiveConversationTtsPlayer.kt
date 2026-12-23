@@ -66,6 +66,10 @@ internal interface LiveConversationSpeech {
     fun releaseResidentModel() = Unit
     fun speak(text: String)
     fun speak(text: String, trace: LiveConversationTtsTrace?) = speak(text)
+    fun speakOnOutput(text: String, authorization: SpeechOutputAuthorization, trace: LiveConversationTtsTrace? = null) {
+        authorization.revoke()
+        trace?.finish("speech_output_unavailable")
+    }
     fun speakCompletedReply(answer: String, text: String, trace: LiveConversationTtsTrace?) = speak(text, trace)
     fun interruptReading() = stop()
     fun resumeReading(): String? = null
@@ -132,7 +136,7 @@ internal class LiveConversationModelTts(
             currentCoroutineContext().ensureActive()
             playback.begin(LiveVoiceOutput.PCM_REPLY).use { mouth ->
                 withContext(mouth ?: EmptyCoroutineContext) {
-                    if (playPcm == null) {
+                    if (playPcm == null || currentCoroutineContext()[SpeechOutputAuthorization] != null) {
                         playVoicePcm(chunks, started, output, onTrackReady = {}, onTrackDrained = {},
                             prepareTrackBeforePcm = true, communicationUsage = true, beforePlay = { track ->
                                 // The output can change while the first PCM is being synthesized.
@@ -177,6 +181,11 @@ internal class LiveConversationModelTts(
         if (trace == null) return speak(text)
         discardReading()
         engine.speakLive(text, trace)
+    }
+
+    override fun speakOnOutput(text: String, authorization: SpeechOutputAuthorization, trace: LiveConversationTtsTrace?) {
+        discardReading()
+        engine.speakOnOutput(text, authorization, trace)
     }
 
     override fun speakCompletedReply(answer: String, text: String, trace: LiveConversationTtsTrace?) {
@@ -365,6 +374,7 @@ internal class LiveConversationTtsPlayer(
         mainHandler.post { onInitialized(status) }
     }
     private var pendingText: String? = null
+    private var routedSpeech: RoutedAndroidSpeech? = null
     private var waitingForPlaceReadings = false
     private var pendingTrace: LiveConversationTtsTrace? = null
     private var pendingOwnsTrace = true
@@ -446,6 +456,13 @@ internal class LiveConversationTtsPlayer(
     override fun speak(text: String, trace: LiveConversationTtsTrace?) = speakInternal(text, trace, ownsTrace = true)
 
     internal fun speakSharedTrace(text: String, trace: LiveConversationTtsTrace?) = speakInternal(text, trace, ownsTrace = false)
+
+    override fun speakOnOutput(text: String, authorization: SpeechOutputAuthorization, trace: LiveConversationTtsTrace?) {
+        if (engine == null) { authorization.revoke(); trace?.finish("closed"); return }
+        cancelSpeech()
+        val speech = routedSpeech ?: RoutedAndroidSpeech(appContext, playback, ::publishSpeaking).also { routedSpeech = it }
+        speech.speak(text, authorization, trace)
+    }
 
     private fun speakInternal(text: String, trace: LiveConversationTtsTrace?, ownsTrace: Boolean) {
         if (engine == null || mutableOfflineVoiceAvailable.value == false) { trace?.finish("voice_unavailable"); return }
@@ -610,12 +627,15 @@ internal class LiveConversationTtsPlayer(
 
     override fun shutdown() {
         stop()
+        routedSpeech?.shutdown()
+        routedSpeech = null
         val tts = engine
         engine = null
         runCatching { tts?.shutdown() }
     }
 
     private fun cancelSpeech() {
+        routedSpeech?.stop()
         (utterance?.trace ?: pendingTrace)?.finish("cancelled")
         pendingText = null
         pendingTrace = null

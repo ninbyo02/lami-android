@@ -544,6 +544,8 @@ class SettingsPreferences(private val context: Context) {
     private val genieXComputeKey = stringPreferencesKey("geniex_compute")
     private val ttsEngineKey = stringPreferencesKey("tts_engine")
     private val ttsEnabledKey = booleanPreferencesKey("tts_enabled")
+    private val calendarSpeechTitlesKey = booleanPreferencesKey("calendar_speech_titles")
+    private val calendarSpeechHeadsetKey = stringPreferencesKey("calendar_speech_headset")
     private val showMuteMaskKey = booleanPreferencesKey("sprite_show_mute_mask")
     private val ttsVoiceModelIdKey = stringPreferencesKey("tts_voice_model_id")
     private val liveConversationMicPreferenceKey = stringPreferencesKey("live_conversation_microphone")
@@ -821,6 +823,19 @@ class SettingsPreferences(private val context: Context) {
 
     val ttsEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[ttsEnabledKey] ?: true
+    }
+
+    internal val calendarSpeechTitlesFlow: Flow<Boolean> = context.dataStore.data.map { it[calendarSpeechTitlesKey] ?: false }.distinctUntilChanged()
+    internal val calendarSpeechHeadsetFlow: Flow<String?> = context.dataStore.data.map { it[calendarSpeechHeadsetKey] }.distinctUntilChanged()
+
+    internal suspend fun setCalendarSpeechTitles(value: Boolean) {
+        context.dataStore.edit { it[calendarSpeechTitlesKey] = value }
+    }
+
+    internal suspend fun setCalendarSpeechHeadset(value: String?) {
+        context.dataStore.edit { preferences ->
+            if (value == null) preferences.remove(calendarSpeechHeadsetKey) else preferences[calendarSpeechHeadsetKey] = value
+        }
     }
 
     val showMuteMaskFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->

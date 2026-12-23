@@ -11,6 +11,7 @@ import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -131,6 +132,55 @@ class LamiPcmOutputRouteTest {
         assertTrue(output.samples.all { it == 0f })
         assertTrue(current.failures.tryReceive().isSuccess)
         assertEquals(listOf("volume:0.0", "pause", "flush"), output.operations.takeLast(3))
+    }
+
+    @Test fun calendarSpeechChecksTheActualOutputBeforeAnyAudibleSamples() = runTest {
+        val headset = device(7, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "Personal headphones")
+        val permit = authorize(headset)
+        output.routeOnPlay = device(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker")
+        val current = LamiPcmOutputRoute(context, track, permit).also { route = it }
+
+        val error = runCatching { current.prepare() }.exceptionOrNull()
+
+        assertNotNull(error)
+        assertEquals(120, output.samples.size)
+        assertTrue(output.samples.all { it == 0f })
+        assertFalse(permit.isCurrent())
+        assertEquals(listOf("volume:0.0", "pause", "flush"), output.operations.takeLast(3))
+    }
+
+    @Test fun calendarHeadsetRouteChangeMutesAndRevokesTheWholeRequest() = runTest {
+        val headset = device(7, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "Personal headphones")
+        val permit = authorize(headset)
+        output.routeOnPlay = headset
+        val current = LamiPcmOutputRoute(context, track, permit).also { route = it }
+        assertEquals(120, current.prepare())
+        current.mutate { track.write(floatArrayOf(0.2f, 0.3f), 0, 2, AudioTrack.WRITE_NON_BLOCKING) }
+
+        output.route = device(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker")
+        output.listener!!.onRoutingChanged(track)
+
+        assertFalse(permit.isCurrent())
+        assertEquals(listOf("volume:0.0", "pause", "flush"), output.operations.takeLast(3))
+        val accepted = output.samples.toList()
+        assertThrows(IllegalStateException::class.java) {
+            current.mutate { track.write(floatArrayOf(0.9f), 0, 1, AudioTrack.WRITE_NON_BLOCKING) }
+        }
+        assertEquals(accepted, output.samples)
+        assertFalse(permit.matchesActual(listOf(headset, output.route!!)))
+    }
+
+    @Test fun oneTimeCalendarPermissionCanBeRevokedWhileAudioIsQueued() = runTest {
+        val speaker = device(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker")
+        val permit = authorize(speaker)
+        output.routeOnPlay = speaker
+        val current = LamiPcmOutputRoute(context, track, permit).also { route = it }
+        assertEquals(120, current.prepare())
+        current.mutate { track.write(floatArrayOf(0.2f), 0, 1, AudioTrack.WRITE_NON_BLOCKING) }
+        permit.revoke()
+        assertTrue(current.failures.tryReceive().isSuccess)
+        assertEquals(listOf("volume:0.0", "pause", "flush"), output.operations.takeLast(3))
+        assertThrows(IllegalStateException::class.java) { current.ensureAllowed() }
     }
 
     @Test fun usbPreflightStartsAfterItsFirstPartialWriteBeforeWaitingForRemainingSilence() = runTest {
@@ -268,6 +318,12 @@ class LamiPcmOutputRouteTest {
 
     private fun createRoute() = LamiPcmOutputRoute(context, track).also { route = it }
 
+    private fun authorize(device: AudioDeviceInfo): SpeechOutputAuthorization {
+        shadowOf(audio).setOutputDevices(listOf(device))
+        shadowOf(audio).setAudioDevicesForAttributes(RoutedSpeechOutput.attributes(AudioAttributes.USAGE_MEDIA), ImmutableList.of(device))
+        return SpeechOutputAuthorization(checkNotNull(RoutedSpeechOutput.current(context, AudioAttributes.USAGE_MEDIA)))
+    }
+
     private fun installUsb(): AudioDeviceInfo = device(11, AudioDeviceInfo.TYPE_USB_HEADSET, "Jabra Evolve2 40 SE")
         .also { shadowOf(audio).setOutputDevices(listOf(it)) }
 
@@ -281,9 +337,11 @@ class LamiPcmOutputRouteTest {
         var deviceId = 0
         var deviceType = AudioDeviceInfo.TYPE_UNKNOWN
         var label: CharSequence = ""
+        var deviceAddress = ""
         @Implementation fun getId() = deviceId
         @Implementation fun getType() = deviceType
         @Implementation fun getProductName() = label
+        @Implementation fun getAddress() = deviceAddress
         @Implementation fun isSink() = true
     }
 

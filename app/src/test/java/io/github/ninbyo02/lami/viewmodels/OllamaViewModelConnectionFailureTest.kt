@@ -60,6 +60,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
+import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -294,6 +295,217 @@ class OllamaViewModelConnectionFailureTest {
             LocalStreamingChatServer(chatStatus = 503) { _, out -> out.write(error.toString()) },
             RemoteProvider.OPENAI_COMPATIBLE, marker, "reason=HTTP_ERROR httpStatus=503",
         )
+    }
+
+    @Test
+    fun `Ollama retries failed model details and reuses the next successful context window`() = runTest(dispatcher) {
+        val showRequests = AtomicInteger()
+        val outputBudgets = CopyOnWriteArrayList<Int>()
+        val prompt = "question"
+        val window = 2048
+        LocalStreamingChatServer(nativeChat = { request, out ->
+            outputBudgets += request.getJSONObject("options").getInt("num_predict")
+            out.appendLine("""{"response":"回答","done":true,"prompt_eval_count":32,"eval_count":8}""")
+        }, management = { line, _, body ->
+            check(line.startsWith("POST /api/show "))
+            check(JSONObject(body).getString("model") == "fixture-model")
+            when (showRequests.incrementAndGet()) {
+                1 -> 503 to JSONObject()
+                2 -> 200 to JSONObject().put("error", "temporarily unavailable")
+                else -> 200 to JSONObject().put("context_window", window)
+            }
+        }).use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OLLAMA,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                repeat(2) { attempt ->
+                    vm.sendPrompt(prompt, "fixture-model", includeHistory = false)
+                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals(attempt + 1, showRequests.get())
+                    val stats = requireNotNull(vm.latestInferenceStats.value)
+                    assertEquals(ContextWindowFetchState.UNAVAILABLE, stats.contextWindowFetchState)
+                    assertNull(stats.contextWindow)
+                }
+                repeat(2) {
+                    vm.sendPrompt(prompt, "fixture-model", includeHistory = false)
+                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals(3, showRequests.get())
+                    val stats = requireNotNull(vm.latestInferenceStats.value)
+                    assertEquals(ContextWindowFetchState.AVAILABLE, stats.contextWindowFetchState)
+                    assertEquals(window, stats.contextWindow)
+                    assertEquals(40.0 / window, requireNotNull(stats.contextUsageRatio), 0.0)
+                }
+                val fallbackBudget = resolveRemoteChatTokenBudget(null, prompt).effectiveOutputTokens
+                val resolvedBudget = resolveRemoteChatTokenBudget(window, prompt).effectiveOutputTokens
+                assertEquals(listOf(fallbackBudget, fallbackBudget, resolvedBudget, resolvedBudget), outputBudgets.toList())
+            }
+        }
+    }
+
+    @Test
+    fun `successful Ollama model details without a context window keep the model capabilities cached`() = runTest(dispatcher) {
+        val showRequests = AtomicInteger()
+        LocalStreamingChatServer(nativeChat = { _, out ->
+            out.appendLine("""{"response":"回答","done":true}""")
+        }, management = { line, _, _ ->
+            if (line.startsWith("GET /api/tags ")) {
+                200 to JSONObject("""{"models":[{"name":"fixture-model"}]}""")
+            } else {
+                check(line.startsWith("POST /api/show "))
+                showRequests.incrementAndGet()
+                200 to JSONObject("""{"capabilities":["completion","vision"]}""")
+            }
+        }).use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OLLAMA,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                vm.loadAvailableModels()
+                withContext(Dispatchers.IO) {
+                    withTimeout(5_000) { vm.availableModels.first { it.singleOrNull()?.capabilities?.image == true } }
+                }
+                repeat(2) {
+                    vm.sendPrompt("question", "fixture-model", includeHistory = false)
+                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals(1, showRequests.get())
+                    val stats = requireNotNull(vm.latestInferenceStats.value)
+                    assertEquals(ContextWindowFetchState.UNAVAILABLE, stats.contextWindowFetchState)
+                    assertNull(stats.contextWindow)
+                    assertEquals(true, vm.availableModels.value.single().capabilities.image)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Ollama send waits for the same model details already being prefetched`() = runTest(dispatcher) {
+        val showRequests = AtomicInteger()
+        val firstShow = CountDownLatch(1)
+        val secondShow = CountDownLatch(1)
+        val finishShow = CountDownLatch(1)
+        val outputBudgets = CopyOnWriteArrayList<Int>()
+        LocalStreamingChatServer(nativeChat = { request, out ->
+            outputBudgets += request.getJSONObject("options").getInt("num_predict")
+            out.appendLine("""{"response":"回答","done":true}""")
+        }, management = { line, _, _ ->
+            check(line.startsWith("POST /api/show "))
+            if (showRequests.incrementAndGet() == 1) firstShow.countDown() else secondShow.countDown()
+            check(finishShow.await(10, TimeUnit.SECONDS))
+            200 to JSONObject().put("context_window", 2048)
+        }).use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OLLAMA,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                try {
+                    vm.updateSelectedModel("fixture-model")
+                    assertTrue(withContext(Dispatchers.IO) { firstShow.await(5, TimeUnit.SECONDS) })
+                    val inference = async { vm.sendPrompt("question", "fixture-model", includeHistory = false) }
+                    runCurrent()
+                    assertFalse(withContext(Dispatchers.IO) { secondShow.await(250, TimeUnit.MILLISECONDS) })
+                    assertEquals(UiState.Loading, vm.uiState.value)
+                    assertFalse(inference.isCompleted)
+                    assertTrue(outputBudgets.isEmpty())
+                    finishShow.countDown()
+                    inference.await()
+                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals(1, showRequests.get())
+                    assertEquals(2048, vm.latestInferenceStats.value?.contextWindow)
+                    assertEquals(ContextWindowFetchState.AVAILABLE, vm.latestInferenceStats.value?.contextWindowFetchState)
+                    assertEquals(listOf(resolveRemoteChatTokenBudget(2048, "question").effectiveOutputTokens), outputBudgets.toList())
+                } finally {
+                    finishShow.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling an Ollama send leaves its pending model details available to the next send`() = runTest(dispatcher) {
+        val showRequests = AtomicInteger()
+        val firstShow = CountDownLatch(1)
+        val secondShow = CountDownLatch(1)
+        val finishShow = CountDownLatch(1)
+        val chatRequests = AtomicInteger()
+        LocalStreamingChatServer(nativeChat = { _, out ->
+            chatRequests.incrementAndGet()
+            out.appendLine("""{"response":"回答","done":true}""")
+        }, management = { line, _, _ ->
+            check(line.startsWith("POST /api/show "))
+            if (showRequests.incrementAndGet() == 1) firstShow.countDown() else secondShow.countDown()
+            check(finishShow.await(10, TimeUnit.SECONDS))
+            200 to JSONObject().put("context_window", 2048)
+        }).use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OLLAMA,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                try {
+                    val cancelled = async { vm.sendPrompt("cancelled", "fixture-model", includeHistory = false) }
+                    assertTrue(withContext(Dispatchers.IO) { firstShow.await(5, TimeUnit.SECONDS) })
+                    vm.cancelRemoteRequest()
+                    withContext(Dispatchers.IO) { withTimeout(5_000) { cancelled.join() } }
+                    assertTrue(cancelled.isCancelled)
+                    assertEquals(0, chatRequests.get())
+                    assertNull(vm.latestInferenceStats.value)
+
+                    vm.updateSelectedModel("fixture-model")
+                    val next = async { vm.sendPrompt("next", "fixture-model", includeHistory = false) }
+                    runCurrent()
+                    assertFalse(withContext(Dispatchers.IO) { secondShow.await(250, TimeUnit.MILLISECONDS) })
+                    assertEquals(0, chatRequests.get())
+                    finishShow.countDown()
+                    next.await()
+                    assertTrue(vm.uiState.value is UiState.Success)
+                    assertEquals(1, showRequests.get())
+                    assertEquals(1, chatRequests.get())
+                    assertEquals(2048, vm.latestInferenceStats.value?.contextWindow)
+                    assertEquals(ContextWindowFetchState.AVAILABLE, vm.latestInferenceStats.value?.contextWindowFetchState)
+                } finally {
+                    finishShow.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `failed Lemonade background model details can be retried after the reply completes`() = runTest(dispatcher) {
+        val showRequests = AtomicInteger()
+        val finishFirstShow = CountDownLatch(1)
+        LocalStreamingChatServer(management = { line, _, _ ->
+            check(line.startsWith("POST /api/show "))
+            if (showRequests.incrementAndGet() == 1) {
+                check(finishFirstShow.await(10, TimeUnit.SECONDS))
+                503 to JSONObject()
+            } else {
+                200 to JSONObject().put("context_window", 2048)
+            }
+        }) { _, out ->
+            out.write("data: {\"choices\":[{\"delta\":{\"content\":\"回答\"}}]}\n\n")
+            out.write("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+            out.flush()
+        }.use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.LEMONADE,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                try {
+                    vm.sendPrompt("first", "fixture-model", includeHistory = false)
+                    assertEquals("回答", (vm.uiState.value as? UiState.Success)?.outputText)
+                    assertEquals(ContextWindowFetchState.LOADING, vm.latestInferenceStats.value?.contextWindowFetchState)
+                    finishFirstShow.countDown()
+                    withContext(Dispatchers.IO) {
+                        withTimeout(5_000) {
+                            vm.latestInferenceStats.first { it?.contextWindowFetchState == ContextWindowFetchState.UNAVAILABLE }
+                        }
+                    }
+                    assertEquals(1, showRequests.get())
+
+                    vm.sendPrompt("second", "fixture-model", includeHistory = false)
+                    assertEquals("回答", (vm.uiState.value as? UiState.Success)?.outputText)
+                    val stats = withContext(Dispatchers.IO) {
+                        withTimeout(5_000) {
+                            vm.latestInferenceStats.first { it?.contextWindowFetchState == ContextWindowFetchState.AVAILABLE }
+                        }
+                    }
+                    assertEquals(2048, stats?.contextWindow)
+                    assertEquals(2, showRequests.get())
+                } finally {
+                    finishFirstShow.countDown()
+                }
+            }
+        }
     }
 
     private suspend fun assertRemoteResponseError(

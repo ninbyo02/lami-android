@@ -48,9 +48,11 @@ import io.github.ninbyo02.lami.util.RemoteChatAttachments
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -66,14 +68,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Call as OkHttpCall
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody
 import org.json.JSONObject
 import org.json.JSONArray
@@ -261,8 +266,10 @@ class OllamaViewModel(
         val capabilities: ModelInputCapabilities?,
     )
 
-    private val modelDetailsCache = mutableMapOf<ModelDetailsKey, RemoteModelDetails?>()
-    private val effectiveContextWindowRequestState = mutableMapOf<ModelDetailsKey, ContextWindowResolutionState>()
+    // Access model details and their shared fetches on the main dispatcher.
+    private val modelDetailsCache = mutableMapOf<ModelDetailsKey, RemoteModelDetails>()
+    private val modelDetailsRequests = mutableMapOf<ModelDetailsKey, Deferred<Unit>>()
+    private var latestInferenceStatsModelKey: ModelDetailsKey? = null
     private var availableModelsSource: ModelSource? = null
     private var modelLoadGeneration = 0L
 
@@ -717,9 +724,7 @@ class OllamaViewModel(
                 prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
                 else -> effectivePrompt
             }
-            val effectiveContextWindow = if (activeRemoteProvider == RemoteProvider.OLLAMA) {
-                resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
-            } else modelDetailsCache[modelKey]?.contextWindow
+            val effectiveContextWindow = resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
             val priorMessages = if (includeHistory) {
                 chatId?.let {
                     chatRepository.getRecentModelMessages(
@@ -765,8 +770,11 @@ class OllamaViewModel(
             var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
             var requestProgress = RemoteInferenceProgress(chatId, progress)
             _remoteInferenceProgress.value = requestProgress
-            val contextWindowFetchState = resolveContextWindowFetchState(modelKey)
-            prefetchEffectiveContextWindow(modelKey, profile.connection)
+            if (activeRemoteProvider != RemoteProvider.OLLAMA) {
+                withContext(Dispatchers.Main.immediate) {
+                    getOrStartModelDetailsFetch(modelKey, profile.connection)
+                }
+            }
             suspend fun collectAnswer(attempt: LiveAnswerAttempt?): StreamingResult =
                 if (nativeApi == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
@@ -853,8 +861,7 @@ class OllamaViewModel(
                     ?.div(1_000_000_000.0)
                     ?: (generationTimeMs / 1000.0)
 
-                ensureRemoteRequestGenerationActive(requestGeneration)
-                _latestInferenceStats.value = InferenceStats(
+                val stats = InferenceStats(
                     modelName = finalChunk?.model ?: model,
                     inputTokens = inputTokens,
                     outputTokens = outputTokens,
@@ -874,19 +881,17 @@ class OllamaViewModel(
                     timeToFirstTokenMs = streamingResult.timeToFirstTokenMs,
                     imageInputCount = attachmentUris.size,
                     contextTokensUsed = totalTokens,
-                    contextWindow = effectiveContextWindow,
-                    contextWindowFetchState = contextWindowFetchState,
-                    contextUsageRatio = if (effectiveContextWindow != null && effectiveContextWindow > 0 && totalTokens != null) {
-                        totalTokens.toDouble() / effectiveContextWindow.toDouble()
-                    } else {
-                        null
-                    },
                     // 旧命名互換（段階的移行用）。
                     model = finalChunk?.model ?: model,
                     modelLabel = finalChunk?.model ?: model,
                     completionTokens = outputTokens,
                     assistantUpdateCount = streamingResult.assistantUpdateCount,
                 )
+                withContext(Dispatchers.Main.immediate) {
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    latestInferenceStatsModelKey = modelKey
+                    _latestInferenceStats.value = stats.withModelContextWindow(modelKey)
+                }
                 ensureRemoteRequestGenerationActive(requestGeneration)
                 _uiState.value = UiState.Success(
                     outputText = finalText,
@@ -2013,11 +2018,11 @@ class OllamaViewModel(
                 if (!isCurrentModelLoad(generation, source)) return@launch
                 _availableModels.value = models
                 for (model in models) {
-                    model.contextWindow?.let { window ->
-                        val key = ModelDetailsKey(source, model.name)
+                    model.contextWindow?.takeIf { it > 0 }?.let { window ->
+                        val key = ModelDetailsKey(source, model.name.trim())
                         val previous = modelDetailsCache[key]
                         modelDetailsCache[key] = RemoteModelDetails(window, previous?.capabilities)
-                        effectiveContextWindowRequestState[key] = ContextWindowResolutionState.RESOLVED_WITH_VALUE
+                        updateModelContextWindowStats(key)
                     }
                 }
                 refreshSelectedModel(models, source, generation)
@@ -2123,109 +2128,80 @@ class OllamaViewModel(
         }
     }
 
-    private fun resolveContextWindowFetchState(cacheKey: ModelDetailsKey): ContextWindowFetchState {
-        if (cacheKey.modelName.isBlank()) {
-            return ContextWindowFetchState.UNAVAILABLE
-        }
-        val cachedWindow = modelDetailsCache[cacheKey]?.contextWindow
-        if (cachedWindow != null && cachedWindow > 0) {
-            return ContextWindowFetchState.AVAILABLE
-        }
-        return when (effectiveContextWindowRequestState[cacheKey]) {
-            ContextWindowResolutionState.LOADING -> ContextWindowFetchState.LOADING
-            ContextWindowResolutionState.RESOLVED_WITH_VALUE -> ContextWindowFetchState.AVAILABLE
-            ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE -> ContextWindowFetchState.UNAVAILABLE
-            null -> ContextWindowFetchState.LOADING
-        }
-    }
-
     private suspend fun resolveEffectiveContextWindowForRequest(
         cacheKey: ModelDetailsKey,
         connectionSettings: StrataConnectionSettings,
-    ): Int? {
-        if (modelDetailsCache.containsKey(cacheKey)) return modelDetailsCache[cacheKey]?.contextWindow
-        effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
-        val details = withContext(Dispatchers.IO) {
+    ): Int? = withContext(Dispatchers.Main.immediate) {
+        if (cacheKey.source.provider == RemoteProvider.OLLAMA) {
+            getOrStartModelDetailsFetch(cacheKey, connectionSettings)?.await()
+        }
+        modelDetailsCache[cacheKey]?.contextWindow
+    }
+
+    private fun prefetchEffectiveContextWindow(modelName: String) {
+        getOrStartModelDetailsFetch(buildContextWindowCacheKey(modelName))
+    }
+
+    private fun getOrStartModelDetailsFetch(
+        cacheKey: ModelDetailsKey,
+        connectionSettings: StrataConnectionSettings? = null,
+    ): Deferred<Unit>? {
+        if (cacheKey.modelName.isBlank() || cacheKey.source.baseUrl.isBlank() ||
+            !cacheKey.source.provider.supportsOllamaModelDetails()
+        ) return null
+        modelDetailsCache[cacheKey]?.let { details ->
+            applyOllamaModelCapabilities(cacheKey, details.capabilities)
+            return null
+        }
+        modelDetailsRequests[cacheKey]?.takeUnless { it.isCompleted }?.let { return it }
+
+        // Selection and inference share a ViewModel-owned fetch. Cancelling a waiting
+        // inference must leave the lookup available to the next caller.
+        val fetch = viewModelScope.async<Unit>(start = CoroutineStart.LAZY) {
             try {
-                fetchRemoteModelDetails(cacheKey, connectionSettings)
+                val details = withContext(Dispatchers.IO) { fetchRemoteModelDetails(cacheKey, connectionSettings) }
+                val previous = modelDetailsCache[cacheKey]
+                val resolved = RemoteModelDetails(
+                    details.contextWindow ?: previous?.contextWindow,
+                    details.capabilities ?: previous?.capabilities,
+                )
+                modelDetailsCache[cacheKey] = resolved
+                applyOllamaModelCapabilities(cacheKey, resolved.capabilities)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.d("OllamaViewModel", "Failed to resolve model context before request: ${error.remoteFailureLogDetails()}")
-                null
+                Log.d("OllamaViewModel", "Failed to resolve model details: ${error.remoteFailureLogDetails()}")
+            } finally {
+                modelDetailsRequests.remove(cacheKey)
+                updateModelContextWindowStats(cacheKey)
             }
         }
-        modelDetailsCache[cacheKey] = details
-        applyOllamaModelCapabilities(cacheKey, details?.capabilities)
-        effectiveContextWindowRequestState[cacheKey] = if (details?.contextWindow != null) {
-            ContextWindowResolutionState.RESOLVED_WITH_VALUE
-        } else ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
-        return details?.contextWindow
+        modelDetailsRequests[cacheKey] = fetch
+        if (!fetch.start()) modelDetailsRequests.remove(cacheKey)
+        updateModelContextWindowStats(cacheKey)
+        return fetch
     }
 
-    private fun prefetchEffectiveContextWindow(modelName: String) =
-        prefetchEffectiveContextWindow(buildContextWindowCacheKey(modelName))
+    private fun updateModelContextWindowStats(cacheKey: ModelDetailsKey) {
+        if (latestInferenceStatsModelKey == cacheKey) {
+            _latestInferenceStats.update { it?.withModelContextWindow(cacheKey) }
+        }
+    }
 
-    private fun prefetchEffectiveContextWindow(
-        cacheKey: ModelDetailsKey,
-        connectionSettings: StrataConnectionSettings? = null,
-    ) {
-        if (cacheKey.modelName.isBlank() || cacheKey.source.baseUrl.isBlank()) return
-        if (modelDetailsCache.containsKey(cacheKey)) {
-            val details = modelDetailsCache[cacheKey]
-            applyOllamaModelCapabilities(cacheKey, details?.capabilities)
-            effectiveContextWindowRequestState[cacheKey] = if (details?.contextWindow != null) {
-                ContextWindowResolutionState.RESOLVED_WITH_VALUE
-            } else {
-                ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
-            }
-            return
+    private fun InferenceStats.withModelContextWindow(cacheKey: ModelDetailsKey): InferenceStats {
+        val window = modelDetailsCache[cacheKey]?.contextWindow
+        val state = when {
+            window != null && window > 0 -> ContextWindowFetchState.AVAILABLE
+            modelDetailsRequests[cacheKey]?.isCompleted == false -> ContextWindowFetchState.LOADING
+            else -> ContextWindowFetchState.UNAVAILABLE
         }
-        if (effectiveContextWindowRequestState[cacheKey] == ContextWindowResolutionState.LOADING) {
-            return
-        }
-        effectiveContextWindowRequestState[cacheKey] = ContextWindowResolutionState.LOADING
-        viewModelScope.launch {
-            val details = withContext(Dispatchers.IO) {
-                runCatching { fetchRemoteModelDetails(cacheKey, connectionSettings) }
-                    .onFailure { error ->
-                        Log.d("OllamaViewModel", "Failed to resolve effective context window: type=${error.javaClass.simpleName}")
-                    }
-                    .getOrNull()
-            }
-            modelDetailsCache[cacheKey] = details
-            applyOllamaModelCapabilities(cacheKey, details?.capabilities)
-            val resolved = details?.contextWindow
-            effectiveContextWindowRequestState[cacheKey] = if (resolved != null && resolved > 0) {
-                ContextWindowResolutionState.RESOLVED_WITH_VALUE
-            } else {
-                ContextWindowResolutionState.RESOLVED_WITHOUT_VALUE
-            }
-            _latestInferenceStats.update { current ->
-                if (current == null) {
-                    return@update null
-                }
-                val statsModel = current.modelName ?: current.model
-                val normalizedStatsModel = statsModel?.trim().orEmpty()
-                if (normalizedStatsModel.isBlank() || buildContextWindowCacheKey(normalizedStatsModel) != cacheKey) {
-                    return@update current
-                }
-                val totalTokens = current.totalTokens
-                current.copy(
-                    contextWindow = resolved,
-                    contextWindowFetchState = if (resolved != null && resolved > 0) {
-                        ContextWindowFetchState.AVAILABLE
-                    } else {
-                        ContextWindowFetchState.UNAVAILABLE
-                    },
-                    contextUsageRatio = if (resolved != null && resolved > 0 && totalTokens != null) {
-                        totalTokens.toDouble() / resolved.toDouble()
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
+        return copy(
+            contextWindow = window,
+            contextWindowFetchState = state,
+            contextUsageRatio = if (window != null && window > 0 && totalTokens != null) {
+                totalTokens.toDouble() / window.toDouble()
+            } else null,
+        )
     }
 
     private fun applyOllamaModelCapabilities(
@@ -2245,31 +2221,42 @@ class OllamaViewModel(
     private suspend fun fetchRemoteModelDetails(
         cacheKey: ModelDetailsKey,
         connectionSettings: StrataConnectionSettings?,
-    ): RemoteModelDetails? {
-        if (!cacheKey.source.provider.supportsOllamaModelDetails()) return null
+    ): RemoteModelDetails {
         val settings = connectionSettings
             ?: settingsPreferences.remoteProfileFor(cacheKey.source.baseUrl, cacheKey.source.provider).connection
         val apiKey = settings.apiKeyFor(cacheKey.source.baseUrl)
         val requestBody = JSONObject().put("model", cacheKey.modelName).toString().encodeToByteArray()
         val request = Request.Builder().url("${cacheKey.source.baseUrl}/api/show").bearerToken(apiKey)
             .post(requestBody.toRequestBody(jsonMediaType)).build()
-        return modelHttpClient.newCall(request).execute().use { response ->
-            val body = response.body?.string() ?: return@use null
-            if (!response.isSuccessful) {
-                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, response.code)
-            }
-            val window = extractEffectiveContextWindowFromShowResponse(body)
-            val capabilities = if (cacheKey.source.provider == RemoteProvider.OLLAMA) {
-                runCatching { parseOllamaModelCapabilities(body) }.getOrNull()
-            } else null
-            RemoteModelDetails(window, capabilities)
-        }
-    }
+        return suspendCancellableCoroutine { continuation ->
+            val call = modelHttpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: OkHttpCall, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
 
-    private enum class ContextWindowResolutionState {
-        LOADING,
-        RESOLVED_WITH_VALUE,
-        RESOLVED_WITHOUT_VALUE,
+                override fun onResponse(call: OkHttpCall, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                throw RemoteResponseException(RemoteResponseException.Reason.HTTP_ERROR, it.code)
+                            }
+                            val body = it.body?.string()
+                                ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
+                            if (!parseRemoteResponseJson(body).isNull("error")) {
+                                throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
+                            }
+                            val window = extractEffectiveContextWindowFromShowResponse(body)
+                            val capabilities = if (cacheKey.source.provider == RemoteProvider.OLLAMA) {
+                                parseOllamaModelCapabilities(body)
+                            } else null
+                            RemoteModelDetails(window, capabilities)
+                        }
+                    })
+                }
+            })
+        }
     }
 
     companion object {

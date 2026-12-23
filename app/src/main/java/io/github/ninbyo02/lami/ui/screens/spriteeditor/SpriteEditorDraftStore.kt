@@ -1,11 +1,13 @@
 package io.github.ninbyo02.lami.ui.screens.spriteeditor
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.util.AtomicFile
 import android.util.Log
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.normalize
+import io.github.ninbyo02.lami.sprite.SpriteImageLimits
+import io.github.ninbyo02.lami.sprite.decodeSpritePng
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,7 +26,7 @@ internal data class SpriteEditorDraft(
 )
 
 /** The image and its coordinates are committed together, including when a write is interrupted. */
-internal class SpriteEditorDraftStore(directory: File) {
+internal class SpriteEditorDraftStore(directory: File, private val limits: SpriteImageLimits) {
     private val archive = AtomicFile(File(directory, "sprite_editor_autosave.zip"))
     private val legacy = File(directory, "sprite_editor_autosave.png")
 
@@ -34,14 +36,14 @@ internal class SpriteEditorDraftStore(directory: File) {
 
     suspend fun load(): SpriteEditorDraft? = withContext(Dispatchers.IO) {
         mutex.withLock {
+            var bitmap: Bitmap? = null
             runCatching {
                 if (!hasArchive()) {
                     if (!legacy.exists()) return@runCatching null
-                    return@runCatching BitmapFactory.decodeFile(legacy.path)?.let {
-                        SpriteEditorDraft(ensureArgb8888(it), null, fromLegacyPng = true)
-                    }
+                    return@runCatching SpriteEditorDraft(
+                        decodeSpritePng(ImageDecoder.createSource(legacy), limits), null, fromLegacyPng = true,
+                    )
                 }
-                var bitmap: Bitmap? = null
                 var config: SpriteSheetConfig? = null
                 var applied = false
                 archive.openRead().use { input ->
@@ -49,10 +51,15 @@ internal class SpriteEditorDraftStore(directory: File) {
                         var entry = zip.nextEntry
                         while (entry != null) {
                             when (entry.name) {
-                                "image.png" -> bitmap = BitmapFactory.decodeStream(zip)
-                                "config.json" -> config = requireNotNull(
-                                    SpriteSheetConfig.fromJson(zip.readBytes().toString(Charsets.UTF_8)),
-                                )
+                                "image.png" -> {
+                                    require(bitmap == null) { "Duplicate draft image" }
+                                    bitmap = decodeArchiveImage(zip)
+                                }
+                                "config.json" -> {
+                                    val bytes = zip.readNBytes(MAX_CONFIG_BYTES + 1)
+                                    require(bytes.size <= MAX_CONFIG_BYTES) { "Draft configuration is too large" }
+                                    config = requireNotNull(SpriteSheetConfig.fromJson(bytes.toString(Charsets.UTF_8)))
+                                }
                                 "applied" -> applied = true
                             }
                             zip.closeEntry()
@@ -66,8 +73,35 @@ internal class SpriteEditorDraftStore(directory: File) {
                     it.normalize()
                 }
                 require(migrated?.fitsImage(decoded.width, decoded.height) != false)
-                SpriteEditorDraft(ensureArgb8888(decoded), migrated, applied = applied)
-            }.onFailure { Log.w("SpriteEditorDraftStore", "Unable to load sprite editor draft", it) }.getOrNull()
+                SpriteEditorDraft(decoded, migrated, applied = applied)
+            }.onFailure {
+                bitmap?.recycle()
+                Log.w("SpriteEditorDraftStore", "Unable to load sprite editor draft", it)
+            }.getOrNull()
+        }
+    }
+
+    // ImageDecoder needs a seekable source. Stage the ZIP entry with a fixed-size buffer and
+    // a byte limit, then validate its PNG header before any pixel allocation.
+    private fun decodeArchiveImage(zip: ZipInputStream): Bitmap {
+        val file = File.createTempFile("sprite-draft-", ".png", archive.baseFile.parentFile)
+        try {
+            // Allow 16-bit RGBA data plus PNG overhead. Drafts written by this app are ARGB_8888.
+            val maxEncodedBytes = limits.maxPixels * 8L + 1024 * 1024
+            file.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var written = 0L
+                while (true) {
+                    val count = zip.read(buffer)
+                    if (count < 0) break
+                    written += count
+                    require(written <= maxEncodedBytes) { "Draft PNG is too large" }
+                    output.write(buffer, 0, count)
+                }
+            }
+            return decodeSpritePng(ImageDecoder.createSource(file), limits)
+        } finally {
+            file.delete()
         }
     }
 
@@ -77,8 +111,12 @@ internal class SpriteEditorDraftStore(directory: File) {
         applied: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (config?.fitsImage(bitmap.width, bitmap.height) == false) return@withLock false
+            if (!limits.accepts(bitmap.width, bitmap.height) || config?.fitsImage(bitmap.width, bitmap.height) == false) {
+                return@withLock false
+            }
             runCatching {
+                val configBytes = config?.toJson()?.toByteArray(Charsets.UTF_8)
+                require(configBytes == null || configBytes.size <= MAX_CONFIG_BYTES) { "Draft configuration is too large" }
                 archive.baseFile.parentFile?.mkdirs()
                 val output = archive.startWrite()
                 try {
@@ -89,9 +127,9 @@ internal class SpriteEditorDraftStore(directory: File) {
                         zip.putNextEntry(ZipEntry("image.png"))
                         check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip))
                         zip.closeEntry()
-                        if (config != null) {
+                        if (configBytes != null) {
                             zip.putNextEntry(ZipEntry("config.json"))
-                            zip.write(config.toJson().toByteArray(Charsets.UTF_8))
+                            zip.write(configBytes)
                             zip.closeEntry()
                         }
                         if (applied) {
@@ -110,6 +148,7 @@ internal class SpriteEditorDraftStore(directory: File) {
     }
 
     private companion object {
+        const val MAX_CONFIG_BYTES = 1024 * 1024
         val mutex = Mutex()
     }
 }
