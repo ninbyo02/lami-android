@@ -58,9 +58,34 @@ internal object SvaLocalShell {
         if (binder() != null) return@withLock
         val app = context.applicationContext
         check(paired(app)) { "LAMI has not been paired with wireless debugging" }
-        val connectPort = port ?: withTimeoutOrNull(8_000L) {
-            LocalAdbDiscovery.ports(app, LocalAdbDiscovery.Service.CONNECTION).first { it > 0 }
-        } ?: throw SvaUnavailable("Wireless debugging connection port was not discovered")
+        if (port != null) {
+            startAtPort(app, port)
+            return@withLock
+        }
+        // Keep discovery running if a cached or concurrently advertised port
+        // cannot authenticate. The accepted Binder proves the usable endpoint.
+        val attempted = mutableSetOf<Int>()
+        var lastFailure: Exception? = null
+        val connected = withTimeoutOrNull(25_000L) {
+            LocalAdbDiscovery.ports(app, LocalAdbDiscovery.Service.CONNECTION).first { candidate ->
+                if (candidate <= 0 || !attempted.add(candidate)) return@first false
+                try {
+                    startAtPort(app, candidate)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastFailure = failure
+                    false
+                }
+            }
+        }
+        if (connected == null && binder() == null) {
+            throw SvaUnavailable("No usable local wireless debugging connection port was discovered", lastFailure)
+        }
+    }
+
+    private suspend fun startAtPort(app: Context, connectPort: Int) {
         val token = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val request = Pending(token)
         synchronized(lock) { pending = request }
