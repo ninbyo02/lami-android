@@ -169,6 +169,32 @@ class DeviceWorkflowTest(unittest.TestCase):
         self.assertEqual(deploy.commit(a_root, "HEAD"), a)
         self.assertEqual(deploy.commit(b_root, "HEAD"), b)
 
+    def test_queued_source_remains_reachable_after_worker_branch_is_deleted(self):
+        root, source = self.work("worker-disposable", "worker.txt")
+        with self.manager.locked():
+            state = self.manager.load()
+            self.manager.enqueue(state, [source])
+            self.command(self.root, "worktree", "remove", str(root))
+            self.command(self.root, "branch", "-D", "worker-disposable")
+            ref = f"refs/lami-device/{self.device.identity}/{PACKAGE}/{source}"
+            self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
+            self.manager.prepare(state, [])
+            self.assertTrue(deploy.ancestor(self.root, source, state["head"]))
+
+    def test_drift_observation_is_retained_if_another_apk_is_installed_later(self):
+        with self.manager.locked():
+            state = self.manager.load()
+            expected = state["expected_sha256"]
+            unknown = "d" * 64
+            self.device.current = unknown
+            with self.assertRaisesRegex(deploy.DeploymentError, "drift"):
+                self.manager.require_current(state)
+            self.device.current = expected
+            self.assertEqual(self.manager.require_current(state), expected)
+            record = json.loads((self.manager.directory / "drift" / (unknown + ".json")).read_text())
+            self.assertEqual(record["observed_sha256"], unknown)
+            self.assertEqual(self.manager.load()["last_drift"]["expected_sha256"], expected)
+
     def test_queued_commit_survives_merge_conflict_and_abort(self):
         a_root, _ = self.work("conflict-a", "a.txt")
         b_root, _ = self.work("conflict-b", "b.txt")
