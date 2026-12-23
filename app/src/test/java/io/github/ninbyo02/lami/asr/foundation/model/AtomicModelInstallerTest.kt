@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.asr.foundation.model
 
+import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
 import java.io.ByteArrayInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -8,7 +10,9 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -96,7 +100,7 @@ class AtomicModelInstallerTest {
     }
 
     @Test
-    fun `unexpected final tree entry fails closed`() {
+    fun `unexpected final tree entry is rejected and can be repaired`() {
         val fixture = Fixture()
         val root = Files.createTempDirectory("model-installer")
         fixture.installer(root).install(fixture.manifest)
@@ -104,11 +108,13 @@ class AtomicModelInstallerTest {
         Files.write(target.resolve("undeclared.bin"), "unexpected".toByteArray())
 
         val failure = assertThrows(ModelInstallationException::class.java) {
-            fixture.installer(root).install(fixture.manifest)
+            VerifiedModel.fromVerifiedInstallation(fixture.manifest, target)
         }
 
         assertEquals("model installation failed: reason=unexpected-tree", failure.message)
-        assertTrue(Files.exists(target.resolve("undeclared.bin")))
+        fixture.installer(root).install(fixture.manifest)
+        assertEquals(expectedTree(), relativeTree(target))
+        assertNoRepairResidue(root, target)
     }
 
     @Test
@@ -142,22 +148,217 @@ class AtomicModelInstallerTest {
     }
 
     @Test
-    fun `corrupt target requires explicit removal before reinstall`() {
+    fun `corrupt target is repaired on reimport with verified files`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val installer = fixture.installer(root)
+        val target = target(root, fixture.manifest)
+        installer.install(fixture.manifest)
+        Files.write(target.resolve("encoder.onnx"), "ENCODER".toByteArray())
+
+        val repaired = installer.install(fixture.manifest)
+
+        assertEquals(target.resolve("encoder.onnx"), repaired.fileFor(ModelFileRole.ENCODER))
+        assertEquals("encoder", repaired.fileFor(ModelFileRole.ENCODER).toFile().readText())
+        assertEquals(ModelFileRole.entries.size * 2, fixture.openCount)
+        assertEquals(expectedTree(), relativeTree(target))
+        assertNoRepairResidue(root, target)
+    }
+
+    @Test
+    fun `explicit corrupt removal preserves verified models`() {
         val fixture = Fixture()
         val root = Files.createTempDirectory("model-installer")
         val installer = fixture.installer(root)
         installer.install(fixture.manifest)
         Files.write(target(root, fixture.manifest).resolve("encoder.onnx"), "corrupt".toByteArray())
 
-        assertThrows(ModelInstallationException::class.java) {
-            installer.install(fixture.manifest)
-        }
         assertTrue(installer.removeCorruptInstallation(fixture.manifest))
         assertFalse(Files.exists(target(root, fixture.manifest)))
 
         val repaired = installer.install(fixture.manifest)
         assertEquals(fixture.manifest.contentFingerprint, repaired.contentFingerprint)
         assertFalse(installer.removeCorruptInstallation(fixture.manifest))
+    }
+
+    @Test
+    fun `invalid replacement preserves the corrupt tree and removes partial copy`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        target.resolve("extra").toFile().writeText("old tree")
+        val invalidSource = Fixture(overrides = mapOf("joiner.onnx" to "JOINER".toByteArray()))
+
+        val failure = assertThrows(ModelInstallationException::class.java) {
+            invalidSource.installer(root).install(fixture.manifest)
+        }
+
+        assertEquals("model installation failed: role=joiner reason=digest", failure.message)
+        assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+        assertEquals("old tree", target.resolve("extra").toFile().readText())
+        assertNoRepairResidue(root, target)
+    }
+
+    @Test
+    fun `cancellation after backing up the corrupt model restores its tree`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        val owner = Job()
+        val move = AtomicDirectoryMove { source, destination ->
+            AtomicDirectoryMove.NIO.move(source, destination)
+            if (source == target) owner.cancel()
+        }
+
+        assertThrows(CancellationException::class.java) {
+            fixture.installer(root, atomicMove = move).install(
+                fixture.manifest,
+                CopyCancellationCheck { owner.ensureActive() },
+            )
+        }
+
+        assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+        assertNoRepairResidue(root, target)
+        fixture.installer(root).install(fixture.manifest)
+        assertEquals("encoder", target.resolve("encoder.onnx").toFile().readText())
+    }
+
+    @Test
+    fun `failed replacement publish restores the original tree and allows retry`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        val move = AtomicDirectoryMove { source, destination ->
+            if (source.fileName.toString().startsWith(".tmp-")) throw IOException("publish failed")
+            AtomicDirectoryMove.NIO.move(source, destination)
+        }
+
+        val failure = assertThrows(ModelInstallationException::class.java) {
+            fixture.installer(root, atomicMove = move).install(fixture.manifest)
+        }
+
+        assertEquals("model installation failed: operation=atomic-move type=IOException", failure.message)
+        assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+        assertNoRepairResidue(root, target)
+        fixture.installer(root).install(fixture.manifest)
+        assertEquals("encoder", target.resolve("encoder.onnx").toFile().readText())
+    }
+
+    @Test
+    fun `failed verification of published repair rolls back to the previous tree`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        val move = AtomicDirectoryMove { source, destination ->
+            AtomicDirectoryMove.NIO.move(source, destination)
+            if (source.fileName.toString().startsWith(".tmp-")) {
+                destination.resolve("encoder.onnx").toFile().writeText("ENCODER")
+            }
+        }
+
+        val failure = assertThrows(ModelInstallationException::class.java) {
+            fixture.installer(root, atomicMove = move).install(fixture.manifest)
+        }
+
+        assertEquals("model installation failed: role=encoder reason=digest", failure.message)
+        assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+        assertNoRepairResidue(root, target)
+    }
+
+    @Test
+    fun `cancellation during verification of a published repair restores the old tree`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        val owner = Job()
+        var publishedChecks = 0
+        val installer = fixture.installer(root, verifier = ModelArtifactVerifier(bufferSize = 1))
+
+        assertThrows(CancellationException::class.java) {
+            installer.install(fixture.manifest, CopyCancellationCheck {
+                if (Files.exists(repairBackup(target)) && Files.isDirectory(target) && ++publishedChecks == 20) {
+                    owner.cancel()
+                }
+                owner.ensureActive()
+            })
+        }
+
+        assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+        assertNoRepairResidue(root, target)
+        assertEquals(fixture.manifest.contentFingerprint, installer.install(fixture.manifest).contentFingerprint)
+    }
+
+    @Test
+    fun `interrupted repair recovers its backup before a retry with any source`() {
+        for (incompletePublish in listOf(false, true)) {
+            val fixture = Fixture()
+            val root = Files.createTempDirectory("model-installer")
+            val target = target(root, fixture.manifest)
+            fixture.installer(root).install(fixture.manifest)
+            target.resolve("encoder.onnx").toFile().writeText("corrupt")
+            AtomicDirectoryMove.NIO.move(target, repairBackup(target))
+            Files.createDirectory(root.resolve(".tmp-abandoned")).resolve("partial").toFile().writeText("partial")
+            if (incompletePublish) Files.createDirectory(target)
+            val unavailable = AtomicModelInstaller(
+                root,
+                ModelArtifactSource { throw FileNotFoundException("replacement source is missing") },
+                approvalPolicy = PinnedModelApprovalPolicy(setOf(fixture.manifest.approvalFingerprint)),
+                directorySync = DirectorySync.NO_OP,
+            )
+
+            assertThrows(ModelInstallationException::class.java) { unavailable.install(fixture.manifest) }
+
+            assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+            assertNoRepairResidue(root, target)
+            fixture.installer(root).install(fixture.manifest)
+            assertEquals("encoder", target.resolve("encoder.onnx").toFile().readText())
+            assertNoRepairResidue(root, target)
+        }
+    }
+
+    @Test
+    fun `interrupted repair with verified published model reuses it and discards its backup`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        fixture.installer(root).install(fixture.manifest)
+        val backup = Files.createDirectory(repairBackup(target))
+        backup.resolve("encoder.onnx").toFile().writeText("corrupt")
+        fixture.openCount = 0
+
+        val verified = fixture.installer(root).install(fixture.manifest)
+
+        assertEquals(target.resolve("encoder.onnx"), verified.fileFor(ModelFileRole.ENCODER))
+        assertEquals(0, fixture.openCount)
+        assertNoRepairResidue(root, target)
+    }
+
+    @Test
+    fun `removal clears an interrupted repair even if the target is absent`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        val installer = fixture.installer(root)
+        installer.install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        AtomicDirectoryMove.NIO.move(target, repairBackup(target))
+        fixture.openCount = 0
+
+        installer.removeInstallation(fixture.manifest)
+
+        assertEquals(emptySet<String>(), relativeTree(root))
+        assertFalse(installer.isInstalledAndVerified(fixture.manifest, CopyCancellationCheck.NONE))
+        assertEquals(0, fixture.openCount)
     }
 
     @Test
@@ -316,10 +517,12 @@ class AtomicModelInstallerTest {
         Files.write(marker, ByteArray(1_024) { 7 })
 
         val failure = assertThrows(ModelInstallationException::class.java) {
-            installer.install(fixture.manifest)
+            VerifiedModel.fromVerifiedInstallation(fixture.manifest, marker.parent)
         }
 
         assertEquals("model installation failed: reason=marker", failure.message)
+        installer.install(fixture.manifest)
+        assertEquals(fixture.manifest.contentFingerprint, marker.toFile().readText())
     }
 
     @Test
@@ -409,6 +612,92 @@ class AtomicModelInstallerTest {
         assertTrue(Files.isDirectory(target(root, fixture.manifest)))
     }
 
+    @Test
+    fun `concurrent removal waits for repair and its source cleanup`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val target = target(root, fixture.manifest)
+        val remover = fixture.installer(root)
+        remover.install(fixture.manifest)
+        target.resolve("encoder.onnx").toFile().writeText("corrupt")
+        val approval = PinnedModelApprovalPolicy(setOf(fixture.manifest.approvalFingerprint))
+        val sourceOpened = CountDownLatch(1)
+        val releaseSource = CountDownLatch(1)
+        val cleanupStarted = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val removalStarted = CountDownLatch(1)
+        val source = ModelArtifactSource { name ->
+            sourceOpened.countDown()
+            check(releaseSource.await(5, TimeUnit.SECONDS))
+            fixture.open(name)
+        }
+        val installer = AtomicModelInstaller(root, source, approvalPolicy = approval, directorySync = DirectorySync.NO_OP)
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val installing = workers.submit<VerifiedModel> {
+                installer.install(fixture.manifest, CopyCancellationCheck.NONE) {
+                    cleanupStarted.countDown()
+                    check(releaseCleanup.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(sourceOpened.await(5, TimeUnit.SECONDS))
+            val removing = workers.submit {
+                removalStarted.countDown()
+                remover.removeInstallation(fixture.manifest)
+            }
+            assertTrue(removalStarted.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { removing.get(150, TimeUnit.MILLISECONDS) }
+            assertEquals("corrupt", target.resolve("encoder.onnx").toFile().readText())
+            releaseSource.countDown()
+            assertTrue(cleanupStarted.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { removing.get(150, TimeUnit.MILLISECONDS) }
+            assertEquals("encoder", target.resolve("encoder.onnx").toFile().readText())
+            releaseCleanup.countDown()
+            installing.get(5, TimeUnit.SECONDS)
+            removing.get(5, TimeUnit.SECONDS)
+            assertEquals(emptySet<String>(), relativeTree(root))
+        } finally {
+            releaseSource.countDown()
+            releaseCleanup.countDown()
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `installation following removal waits until removal cleanup completes`() {
+        val fixture = Fixture()
+        val root = Files.createTempDirectory("model-installer")
+        val remover = fixture.installer(root)
+        remover.install(fixture.manifest)
+        val cleanupStarted = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val installStarted = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val removing = workers.submit {
+                remover.removeInstallation(fixture.manifest) {
+                    cleanupStarted.countDown()
+                    check(releaseCleanup.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(cleanupStarted.await(5, TimeUnit.SECONDS))
+            val installing = workers.submit<VerifiedModel> {
+                installStarted.countDown()
+                fixture.installer(root).install(fixture.manifest)
+            }
+            assertTrue(installStarted.await(5, TimeUnit.SECONDS))
+            assertThrows(TimeoutException::class.java) { installing.get(150, TimeUnit.MILLISECONDS) }
+            assertEquals(emptySet<String>(), relativeTree(root))
+            releaseCleanup.countDown()
+            removing.get(5, TimeUnit.SECONDS)
+            val installed = installing.get(5, TimeUnit.SECONDS)
+            assertEquals("encoder", installed.fileFor(ModelFileRole.ENCODER).toFile().readText())
+        } finally {
+            releaseCleanup.countDown()
+            workers.shutdownNow()
+        }
+    }
+
     private inner class Fixture(
         private val overrides: Map<String, ByteArray> = emptyMap(),
     ) : ModelArtifactSource {
@@ -477,6 +766,15 @@ class AtomicModelInstallerTest {
 
     private fun target(root: Path, manifest: ModelArtifactManifest): Path =
         root.resolve(manifest.id).resolve(manifest.version).resolve(manifest.contentFingerprint)
+
+    private fun repairBackup(target: Path): Path = target.resolveSibling(".repair-backup-${target.fileName}")
+
+    private fun assertNoRepairResidue(root: Path, target: Path) {
+        assertFalse(Files.exists(repairBackup(target)))
+        assertFalse(Files.list(root).use { paths ->
+            paths.anyMatch { it.fileName.toString().startsWith(".tmp-") }
+        })
+    }
 
     private fun expectedTree() = setOf(
         ".install-complete",
