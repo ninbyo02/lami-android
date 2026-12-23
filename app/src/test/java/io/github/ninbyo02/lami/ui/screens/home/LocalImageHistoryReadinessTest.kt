@@ -36,25 +36,32 @@ class LocalImageHistoryReadinessTest {
 
     @Test fun chatCollectionRestartsWithEmptyLoadingStateForEachChat() {
         val chat = source("ChatScreen")
-        val collection = chat.substringAfter("val allChatsState = effectiveChatId?.let {").substringBefore("val allChatsOrNull")
+        val collection = chat.substringAfter("val messageHistory = effectiveChatId?.let {", "")
+            .substringBefore("val allChatsOrNull")
         assertTrue(collection.contains("key(it)"))
         assertTrue(collection.contains("remember(viewModel, it)"))
-        assertTrue(collection.contains("collectAsState(initial = null)"))
-        assertTrue(chat.contains("effectiveChatId == null || allChatsOrNull != null"))
+        assertTrue(collection.contains("collectAsStateWithLifecycle(initialValue = null)"))
+        assertTrue(chat.contains("val localChatHistoryReady = effectiveChatId == null || localHistoryForInference != null"))
         assertEquals(3, Regex("localChatHistoryReady = localChatHistoryReady").findAll(chat).count())
     }
 
     @Test fun firstSubmissionResolvesItsChatBeforeStartingTheDurableAssistantRow() {
         val chat = source("ChatScreen")
-        val chatCreation = chat.substringAfter("LaunchedEffect(chatId) {", "")
+        val chatCreation = chat.substringAfter("LaunchedEffect(chatId, effectiveChatId) {", "")
             .substringBefore("LaunchedEffect(sortedChats) {")
-            .substringAfter("effectiveChatId = withContext(Dispatchers.IO) {", "")
-            .substringBefore("}")
-        assertTrue(chatCreation.contains("viewModel.insertChatAndReturnId("))
+        val create = chatCreation.indexOf("viewModel.insertChatAndReturnId(")
+        val effective = chatCreation.indexOf("effectiveChatId = newChatId", create.coerceAtLeast(0))
+        val displayed = chatCreation.indexOf("displayedChatId = newChatId", effective.coerceAtLeast(0))
+        assertTrue(create >= 0 && effective > create && displayed > effective)
+        assertTrue(chatCreation.contains("listOfNotNull(chatId, effectiveChatId).distinct().firstOrNull"))
+        assertTrue(chatCreation.contains("viewModel.retainDisplayedChat(displayedChatOwner, candidateId)"))
+        assertTrue(chatCreation.contains("effectiveChatId = retainedChatId"))
+        assertTrue(chatCreation.contains("displayedChatId = retainedChatId"))
 
         val destination = chat.substringAfter("fun currentLocalSendDestination()", "")
             .substringBefore("fun isCurrentLocalSend(")
         assertTrue(destination.contains("val currentChatId = effectiveChatId ?: return null"))
+        assertTrue(destination.contains("displayedChatId != currentChatId || isCreatingChat"))
         assertTrue(destination.contains("return LocalSendDestination(currentChatId, currentLocalSendModel)"))
 
         val acceptance = chat.substringAfter("val destination = currentLocalSendDestination()", "")

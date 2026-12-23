@@ -1189,9 +1189,9 @@ internal fun Home(
 
     val uiState by viewModel.uiState.collectAsState()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
-    var effectiveChatId by rememberSaveable(chatId) { mutableStateOf<Int?>(chatId) }
+    var effectiveChatId by rememberSaveable { mutableStateOf<Int?>(chatId) }
     val displayedChatOwner = remember(viewModel) { Any() }
-    var displayedChatId by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var displayedChatId by remember(viewModel, chatId) { mutableStateOf<Int?>(null) }
     DisposableEffect(viewModel, displayedChatOwner) {
         onDispose { viewModel.releaseDisplayedChat(displayedChatOwner) }
     }
@@ -1856,7 +1856,7 @@ internal fun Home(
     val currentLocalSendModel by rememberUpdatedState(localSendModel)
     fun currentLocalSendDestination(): LocalSendDestination? {
         val currentChatId = effectiveChatId ?: return null
-        if (displayedChatId != currentChatId || selectedInferenceTarget != InferenceTarget.LOCAL ||
+        if (displayedChatId != currentChatId || isCreatingChat || selectedInferenceTarget != InferenceTarget.LOCAL ||
             pendingNavigateChatId?.let { it != currentChatId } == true
         ) return null
         return LocalSendDestination(currentChatId, currentLocalSendModel)
@@ -1865,7 +1865,7 @@ internal fun Home(
         localSendOwner.isCurrent(request, currentLocalSendDestination())
     fun requireCurrentLocalSend(request: LocalSendRequest) =
         localSendOwner.requireCurrent(request, currentLocalSendDestination())
-    LaunchedEffect(effectiveChatId, pendingNavigateChatId, selectedInferenceTarget, localSendModel) {
+    LaunchedEffect(effectiveChatId, displayedChatId, isCreatingChat, pendingNavigateChatId, selectedInferenceTarget, localSendModel) {
         RemoteControlChatModelLease.trackNormal(localSendOwner.cancelUnless(currentLocalSendDestination()))
     }
     var localGpuWatchdogJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
@@ -5611,15 +5611,22 @@ internal fun Home(
     // Room may publish the inserted chat before insertChatAndReturnId resumes.
     // Catalog/title updates must not cancel creation or discard this screen's ID.
     LaunchedEffect(chatId, effectiveChatId) {
-        val resolvedChatId = effectiveChatId
-        try {
-            if (resolvedChatId != null && viewModel.retainDisplayedChat(displayedChatOwner, resolvedChatId)) {
-                displayedChatId = resolvedChatId
+        val requestedChatId = chatId ?: effectiveChatId
+        val resolvedChatId = try {
+            if (requestedChatId != effectiveChatId) displayedChatId = null
+            // Prefer an explicit navigation destination over a saved replacement chat.
+            val retainedChatId = listOfNotNull(chatId, effectiveChatId).distinct().firstOrNull { candidateId ->
+                viewModel.retainDisplayedChat(displayedChatOwner, candidateId)
+            }
+            if (retainedChatId != null) {
+                effectiveChatId = retainedChatId
+                displayedChatId = retainedChatId
                 suppressAutoNewChat = false
+                retainedChatId
             } else {
                 // Older builds could remove the parent of a restored, empty conversation.
                 displayedChatId = null
-                if (resolvedChatId != null) suppressAutoNewChat = false
+                if (requestedChatId != null) suppressAutoNewChat = false
                 if (shouldAutoCreateNewChat(suppressAutoNewChat, null, isCreatingChat)) {
                     isCreatingChat = true
                     val newChatId = viewModel.insertChatAndReturnId(
@@ -5644,7 +5651,7 @@ internal fun Home(
 
         // An explicit deletion or an invalidated saved destination can bypass screen navigation.
         // Reopen a valid empty chat while retaining any unsent composer text.
-        viewModel.awaitChatDeletion(requireNotNull(resolvedChatId))
+        viewModel.awaitChatDeletion(resolvedChatId)
         if (effectiveChatId == resolvedChatId) {
             displayedChatId = null
             toggle = false
