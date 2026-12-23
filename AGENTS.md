@@ -10,7 +10,7 @@
 
 ## 実端末のブランチ管理とAPK検証
 
-- 同じ物理端末・アプリIDには1つの共有ローカル管理ブランチ `local/device/<端末ID>/<アプリID>` と専用worktreeを使用する。端末IDはハードウェアシリアルのハッシュであり、ADBのIP・ポートの変更で管理対象を増やさない。管理ブランチと端末専用資産はローカルに保持する。
+- 同じ物理端末・アプリIDには1つの共有ローカル管理ブランチ `local/device/<端末ID>/<アプリID>` と専用worktreeを使用する。端末IDはハードウェアシリアルのハッシュであり、ADBのIP・ポートの変更で管理対象を増やさない。管理ブランチと端末専用資産はローカルに保持する。 複数のPC・アカウントからADB接続できる場合も、管理worktreeを持つ1つの更新環境に実機更新を集約し、他の環境からはコミットを渡す。
 - 最新のfutureのcheckoutで `./update.sh device enable` を1回実行すると、全worktreeから `git lami-device` と `git lami-update` を使用できる。古いcheckoutからは共有コマンドを使う。実機更新は `git lami-device deploy --serial HOST:PORT --include <コミット>` または `./update.sh here-install` を使う。既存の実機版は確かなAPK・ソース・SHA-256を使って `register` する。
 - 各並行作業の変更は個別ブランチにコミットしてから管理コマンドに渡す。管理コマンドは端末単位の排他ロック内で、現在の管理ブランチ、待機中のコミット、最新の `origin/future` をマージし、統合済みソースからビルドする。競合や中断で統合できなくても対象コミットを共有Git refに固定して記録し、作業ブランチの削除後も次の実行で取り込む。
 - 管理ブランチは履歴を保持する。reset、rebase、force-push、別worktreeへの切り替えを行わない。競合が生じた場合は専用worktreeで双方の修正を確認して解消し、テストを実行する。管理ブランチを公開PRのheadに使用しない。

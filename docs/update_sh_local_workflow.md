@@ -42,7 +42,9 @@ failure, or stash pop conflicts.
 `lami-device/<端末ID>/<アプリID>/state.json` にソース、未統合コミット、
 APKの検証記録を保存する。ユーザー共通の
 `~/.local/state/lami-android/devices/<端末ID>/device.lock` でインストールを直列化し、
-別のGit cloneから同じアプリを二重管理する操作も停止する。
+別のGit cloneから同じアプリを二重管理する操作も停止する。 複数のPC・アカウントで作業する場合は、
+管理ブランチのある1つの更新環境へ実機インストールを集約する。別環境からの直接ADB
+置換は共有ロックの対象外なので、管理コマンドの現物照合で検出する。
 
 ### 初回の登録
 
