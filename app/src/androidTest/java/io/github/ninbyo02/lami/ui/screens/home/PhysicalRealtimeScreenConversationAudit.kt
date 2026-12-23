@@ -211,7 +211,8 @@ class PhysicalRealtimeScreenConversationAudit {
                 val switchedAt = SystemClock.elapsedRealtime()
                 val component = String(shell(automation, "cmd package resolve-activity --brief -a $action"), Charsets.UTF_8)
                     .lineSequence().map(String::trim).last { it.startsWith("com.android.settings/") }
-                shell(automation, "am start -W --activity-new-task --activity-clear-task -a $action -n '$component'")
+                val launch = String(shell(automation, "am start -W -f 0x10008000 -a $action"), Charsets.UTF_8)
+                check("Status: ok" in launch) { "Unable to start the requested Settings page: $launch" }
                 stage(instrumentation, "turn_${number}_screen_launched")
                 val node = withTimeoutOrNull(10_000) {
                     awaitNode(automation) {
