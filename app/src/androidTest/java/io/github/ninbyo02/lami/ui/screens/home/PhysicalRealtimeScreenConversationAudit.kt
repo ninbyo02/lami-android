@@ -11,7 +11,10 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -30,6 +33,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEvent
 import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
@@ -55,7 +60,9 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
@@ -305,8 +312,8 @@ class PhysicalRealtimeScreenConversationAudit {
                         bytes.asShortBuffer().put(samples)
                         pcmQueue.send(bytes.array())
                     } else if (acousticFixture != null) {
-                        playAcousticQuestion(audio, acousticFixture)
-                        stage(instrumentation, "turn_${number}_speaker_playback_finished")
+                        val output = playAcousticQuestion(audio, acousticFixture, playbackDeviceType(args))
+                        stage(instrumentation, "turn_${number}_speaker_playback_finished", "playback_device" to output.toString())
                     }
                     val asked = withTimeout(100_000) {
                         db.messageDao().getAllMessages(chat.chatId).first { messages ->
@@ -498,7 +505,8 @@ class PhysicalRealtimeScreenConversationAudit {
                             val fixture = ShortArray(bytes.size / 2)
                             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(fixture)
                             playbackFrom = (capturedCount.get() - 3_200).coerceAtLeast(0)
-                            playAcousticQuestion(audio, fixture)
+                            val output = playAcousticQuestion(audio, fixture, playbackDeviceType(args))
+                            stage(instrumentation, "physical_microphone_playback_routed", "playback_device" to output.toString())
                             delay(300)
                             playbackTo = capturedCount.get()
                             delay(3_000)
@@ -530,6 +538,123 @@ class PhysicalRealtimeScreenConversationAudit {
         check(noiseStarts == 0) { "Ambient microphone input began a speech turn: $noiseStarts" }
         check(spokenStarts >= 1 && events.any { it.first >= questionAt && !it.second }) { "The external spoken question was not detected" }
         if (devicePlayback) check(directDecoded) { "HAAS did not recognize the directly recorded acoustic test question" }
+    }
+
+    @Test(timeout = 240_000)
+    fun comparePhysicalMicrophoneCaptureSources() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("physicalMicrophoneSourceAudit") == "true")
+        val context = instrumentation.targetContext
+        SettingsPreferences(context).disableWakeWord()
+        val audio = context.getSystemService(AudioManager::class.java)
+        val bytes = context.cacheDir.resolve("physical-realtime-screen-audit/question-16k.pcm").readBytes()
+        val fixture = ShortArray(bytes.size / 2)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(fixture)
+        val sources = mutableListOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to true,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to false,
+            MediaRecorder.AudioSource.MIC to false,
+            MediaRecorder.AudioSource.MIC to true,
+        )
+        if (audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true") {
+            sources += MediaRecorder.AudioSource.UNPROCESSED to false
+        }
+        var recognized = 0
+        ActivityScenario.launch(MainActivity::class.java).use {
+            LamiHaasAsr(context).use { engine ->
+                withTimeout(60_000) { engine.prepare() }
+                check(isExpectedScreenRequest(engine.transcribe(fixture)))
+                for ((source, suppressNoise) in sources) {
+                    val captured = ShortArray(16_000 * 12)
+                    val count = AtomicInteger()
+                    val stop = AtomicBoolean()
+                    val ready = CompletableDeferred<Unit>()
+                    var playbackStart = 0
+                    var playbackEnd = 0
+                    var output = -1
+                    try {
+                        coroutineScope {
+                            val capture = launch(Dispatchers.IO) {
+                                val recorder = AudioRecord.Builder().setAudioSource(source)
+                                    .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
+                                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                                    .setBufferSizeInBytes(maxOf(6_400, AudioRecord.getMinBufferSize(16_000,
+                                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))).build()
+                                val suppressor = if (suppressNoise && NoiseSuppressor.isAvailable()) {
+                                    NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+                                } else null
+                                try {
+                                    check(recorder.state == AudioRecord.STATE_INITIALIZED)
+                                    recorder.startRecording()
+                                    while (!stop.get() && count.get() + 320 <= captured.size) {
+                                        val offset = count.get()
+                                        val read = recorder.read(captured, offset, 320, AudioRecord.READ_NON_BLOCKING)
+                                        check(read >= 0)
+                                        if (read == 0) { delay(10); continue }
+                                        count.set(offset + read)
+                                        if (recorder.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC) ready.complete(Unit)
+                                    }
+                                } finally {
+                                    suppressor?.release()
+                                    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                                    recorder.release()
+                                }
+                            }
+                            try {
+                                withTimeout(5_000) { ready.await() }
+                                delay(2_000)
+                                playbackStart = count.get()
+                                stage(instrumentation, "physical_capture_source_playing", "source" to source.toString(),
+                                    "noise_suppression" to suppressNoise.toString())
+                                output = playAcousticQuestion(audio, fixture, playbackDeviceType(args))
+                                delay(600)
+                                playbackEnd = count.get()
+                            } finally {
+                                stop.set(true)
+                                capture.join()
+                            }
+                        }
+                        val acoustic = captured.copyOfRange((playbackStart - 1_600).coerceAtLeast(0), playbackEnd)
+                        val noise = captured.copyOfRange(0, playbackStart)
+                        try {
+                            val decoded = isExpectedScreenRequest(engine.transcribe(acoustic))
+                            val rms = sqrt(acoustic.map { it.toDouble() * it }.average())
+                            val noiseRms = sqrt(noise.map { it.toDouble() * it }.average())
+                            val gain = (4_000.0 / rms.coerceAtLeast(1.0)).coerceIn(1.0, 12.0)
+                            val normalized = ShortArray(acoustic.size) { index ->
+                                (acoustic[index] * gain).roundToInt().coerceIn(-32768, 32767).toShort()
+                            }
+                            val amplified = try {
+                                decoded || isExpectedScreenRequest(engine.transcribe(normalized))
+                            } finally { normalized.fill(0) }
+                            var baselineStarts = 0
+                            var playbackStarts = 0
+                            HaasLiveVad.open(context).use { vad ->
+                                for (offset in 0..playbackEnd - 320 step 320) {
+                                    val frame = Pcm16Frame(16_000, captured.copyOfRange(offset, offset + 320))
+                                    val event = try { vad.accept(frame) } finally { frame.zeroizeUndelivered() }
+                                    if (event == VadEvent.SpeechStarted) {
+                                        if (offset < playbackStart) baselineStarts++ else playbackStarts++
+                                    }
+                                }
+                            }
+                            if (decoded || amplified) recognized++
+                            stage(instrumentation, "physical_capture_source_result", "source" to source.toString(),
+                                "noise_suppression" to suppressNoise.toString(), "playback_device" to output.toString(),
+                                "baseline_rms" to noiseRms.toString(), "playback_rms" to rms.toString(),
+                                "baseline_starts" to baselineStarts.toString(), "playback_starts" to playbackStarts.toString(),
+                                "direct_expected" to decoded.toString(), "normalized_expected" to amplified.toString())
+                        } finally { acoustic.fill(0); noise.fill(0) }
+                    } finally { captured.fill(0) }
+                    delay(500)
+                }
+            }
+        }
+        fixture.fill(0)
+        stage(instrumentation, "physical_capture_sources_checked", "recognized_sources" to recognized.toString())
+        check(recognized > 0) { "No microphone recording could reproduce the known acoustic question" }
     }
 
     private fun isExpectedScreenRequest(text: String): Boolean =
@@ -602,27 +727,38 @@ class PhysicalRealtimeScreenConversationAudit {
             logs.lineSequence().any { "trace_id=$trace stage=tts_finished " in it && "status=local_complete" in it }
     }
 
-    private suspend fun playAcousticQuestion(audio: AudioManager, samples: ShortArray) = withContext(Dispatchers.IO) {
+    private fun playbackDeviceType(args: Bundle): Int = if (args.getString("physicalRealtimeBluetoothSpeaker") == "true")
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+
+    private suspend fun playAcousticQuestion(audio: AudioManager, samples: ShortArray, outputType: Int): Int = withContext(Dispatchers.IO) {
         val speaker = checkNotNull(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER })
+            .firstOrNull { it.type == outputType })
         val previousVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         val moderateVolume = maxOf(previousVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 2 / 3)
+        // Give an acoustic Bluetooth route time to become audible before the question begins.
+        val playback = ShortArray(samples.size + 16_000)
+        samples.copyInto(playback, 12_800)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(samples.size * Short.SIZE_BYTES).build()
+            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(playback.size * Short.SIZE_BYTES).build()
         try {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, moderateVolume, 0)
             check(track.setPreferredDevice(speaker))
-            check(track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING) == samples.size)
+            check(track.write(playback, 0, playback.size, AudioTrack.WRITE_BLOCKING) == playback.size)
             track.play()
-            withTimeout(samples.size * 1_000L / 16_000 + 3_000L) {
-                while (track.playbackHeadPosition < samples.size) delay(25)
+            withTimeout(1_500) {
+                while (track.routedDevice?.id != speaker.id) delay(25)
             }
+            withTimeout(playback.size * 1_000L / 16_000 + 3_000L) {
+                while (track.playbackHeadPosition < playback.size) delay(25)
+            }
+            outputType
         } finally {
             track.release()
+            playback.fill(0)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, previousVolume, 0)
         }
     }
