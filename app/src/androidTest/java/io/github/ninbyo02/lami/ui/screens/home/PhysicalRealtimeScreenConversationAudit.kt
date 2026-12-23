@@ -32,7 +32,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.github.ninbyo02.lami.MainActivity
 import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
-import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import io.github.ninbyo02.lami.db.AppDatabase
 import io.github.ninbyo02.lami.db.ChatDatabase
@@ -404,7 +403,7 @@ class PhysicalRealtimeScreenConversationAudit {
         }.array()
         fun events(pcm: ByteArray): List<Boolean> {
             val input = ByteArray(640 * 10) + pcm + ByteArray(640 * 30)
-            return ChatLiveSpeechActivityDetector(vad = SileroCommandVad(context)).use { detector ->
+            return ChatLiveSpeechActivityDetector(vad = HaasLiveVad.open(context)).use { detector ->
                 buildList {
                     for (offset in input.indices step 640) {
                         val frame = input.copyOfRange(offset, minOf(offset + 640, input.size))
@@ -431,7 +430,7 @@ class PhysicalRealtimeScreenConversationAudit {
             val bytes = ByteArray(640 * 10) + queue.receive()
             onStarted()
             feedback?.onEchoCancellationReady?.invoke(true)
-            val activity = ChatLiveSpeechActivityDetector(feedback?.speakerAudio, SileroCommandVad(context))
+            val activity = ChatLiveSpeechActivityDetector(feedback?.speakerAudio, HaasLiveVad.open(context))
             try {
                 var offset = 0
                 var deadline = SystemClock.elapsedRealtimeNanos()

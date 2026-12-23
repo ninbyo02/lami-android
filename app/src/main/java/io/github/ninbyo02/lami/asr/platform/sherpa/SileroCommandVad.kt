@@ -9,14 +9,18 @@ import io.github.ninbyo02.lami.asr.foundation.vad.VadEngine
 import io.github.ninbyo02.lami.asr.foundation.vad.VadEvent
 
 /** Local speech detection for the built-in microphone during a wake-initiated command. */
-internal class SileroCommandVad(context: Context) : VadEngine {
+internal class SileroCommandVad(
+    context: Context,
+    threshold: Float = 0.35f,
+    minSpeechDuration: Float = 0.08f,
+) : VadEngine {
     private val vad = Vad(
         assetManager = context.assets,
         config = VadModelConfig(
             sileroVadModelConfig = SileroVadModelConfig(
                 model = "wake_word/silero_vad.onnx",
-                threshold = 0.35f,
-                minSpeechDuration = 0.08f,
+                threshold = threshold,
+                minSpeechDuration = minSpeechDuration,
                 minSilenceDuration = 0.15f,
                 windowSize = 512,
                 maxSpeechDuration = 30f,

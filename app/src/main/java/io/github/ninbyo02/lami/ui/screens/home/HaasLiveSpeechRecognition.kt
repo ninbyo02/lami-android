@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.speech.SpeechRecognizer
 import android.util.Log
 import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
-import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +28,7 @@ internal class HaasLiveSpeechRecognition(
     )
 
     constructor(context: Context, openAudioSource: () -> ChatLivePcmSource = {
-        ChatLiveSpeechAudioSource.openLocal { SileroCommandVad(context.applicationContext) }
+        ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context.applicationContext) }
     }) :
         this(LamiHaasAsr(context), openAudioSource)
 
