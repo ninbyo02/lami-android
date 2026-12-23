@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.sprite
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.os.Process
 import android.util.AtomicFile
 import android.util.Log
@@ -10,7 +11,6 @@ import androidx.annotation.VisibleForTesting
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.ui.screens.settings.isAndroidInstrumentationActive
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -194,6 +194,7 @@ object LamiSpriteSheetRepository {
     ): Result<SpriteSheetData> = loadMutex.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
             runCatching {
+                SpriteImageLimits.forDevice(context).requireSize(bitmap.width, bitmap.height)
                 require(config.fitsImage(bitmap.width, bitmap.height)) { "切り出し範囲が画像内に収まっていません" }
                 val settings = SettingsPreferences(context.applicationContext)
                 val previous = settings.spriteSheetSelection.first()
@@ -282,23 +283,28 @@ object LamiSpriteSheetRepository {
 
     suspend fun legacyOverrides(context: Context): List<File> = withContext(Dispatchers.IO) {
         if (isAndroidInstrumentationActive()) return@withContext emptyList()
+        val limits = SpriteImageLimits.forDevice(context)
         resolveCurrentSpriteSheetOverrideFile(context).parentFile?.listFiles().orEmpty()
             .filter { file ->
                 file.isFile && legacyOverrideName.matches(file.name) &&
                     BitmapFactory.Options().apply {
                         inJustDecodeBounds = true
                         BitmapFactory.decodeFile(file.path, this)
-                    }.let { it.outWidth >= 3 && it.outHeight >= 3 && it.outMimeType == "image/png" }
+                    }.let {
+                        it.outWidth >= 3 && it.outHeight >= 3 && it.outMimeType == "image/png" &&
+                            limits.accepts(it.outWidth, it.outHeight)
+                    }
             }
             .sortedByDescending { it.lastModified() }
     }
 
     private suspend fun loadOverride(context: Context, selection: SpriteSheetSelection): Bitmap? = withContext(Dispatchers.IO) {
+        val limits = SpriteImageLimits.forDevice(context)
         val target = resolveCurrentSpriteSheetOverrideFile(context)
         val pending = selection.updatedAt?.let { pendingOverrideFile(target, it) }
         if (pending?.isFile == true) {
-            val bitmap = decodeOverrideFile(pending)
-            if (bitmap != null && isBitmapSizeValid(bitmap, selection.config)) {
+            val bitmap = decodeOverrideFile(pending, selection.config, limits)
+            if (bitmap != null) {
                 promotePending(pending, target)
                 return@withContext bitmap
             }
@@ -308,8 +314,8 @@ object LamiSpriteSheetRepository {
         if (!target.isFile) {
             val source = findLegacySpriteOverride(legacyOverrides(context), selection.updatedAt)
             if (source != null) {
-                val bitmap = decodeOverrideFile(source)
-                if (bitmap != null && isBitmapSizeValid(bitmap, selection.config)) {
+                val bitmap = decodeOverrideFile(source, selection.config, limits)
+                if (bitmap != null) {
                     runCatching { writeAtomic(target) { output -> source.inputStream().use { it.copyTo(output) } } }
                         .onSuccess { Log.i(TAG, "Recovered legacy sprite sheet ${source.name}") }
                         .onFailure { Log.w(TAG, "Failed to persist recovered sprite sheet", it) }
@@ -319,14 +325,20 @@ object LamiSpriteSheetRepository {
             Log.w(TAG, "Override enabled but file is missing. Fallback to drawable.")
             return@withContext null
         }
-        decodeOverrideFile(target)?.takeIf { isBitmapSizeValid(it, selection.config) }?.also {
+        decodeOverrideFile(target, selection.config, limits)?.also {
             Log.d(TAG, "Loaded override sprite sheet (${it.width}x${it.height})")
         }
     }
 
-    private fun decodeOverrideFile(file: File): Bitmap? = runCatching {
-        FileInputStream(file).use { input -> BitmapFactory.decodeStream(input) }
-    }.getOrNull()
+    private fun decodeOverrideFile(file: File, config: SpriteSheetConfig, limits: SpriteImageLimits): Bitmap? = runCatching {
+        val bitmap = decodeSpritePng(ImageDecoder.createSource(file), limits)
+        if (isBitmapSizeValid(bitmap, config)) {
+            bitmap
+        } else {
+            bitmap.recycle()
+            null
+        }
+    }.onFailure { Log.w(TAG, "Unable to decode sprite sheet ${file.name}", it) }.getOrNull()
 
     private fun isBitmapSizeValid(bitmap: Bitmap, config: SpriteSheetConfig): Boolean {
         val cellWidth = (bitmap.width / config.cols).coerceAtLeast(0)
