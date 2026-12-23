@@ -2059,7 +2059,7 @@ class OllamaViewModel(
 
         // Selection and inference share a ViewModel-owned fetch. Cancelling a waiting
         // inference must leave the lookup available to the next caller.
-        val fetch = viewModelScope.async(start = CoroutineStart.LAZY) {
+        val fetch = viewModelScope.async<Unit>(start = CoroutineStart.LAZY) {
             try {
                 val details = withContext(Dispatchers.IO) { fetchRemoteModelDetails(cacheKey, connectionSettings) }
                 val previous = modelDetailsCache[cacheKey]
