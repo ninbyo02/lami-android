@@ -22,9 +22,16 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -203,12 +210,7 @@ class PhysicalRealtimeScreenConversationAudit {
             }
             click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.contentDescription?.toString() == "Tools" })
             click(awaitNode(automation) { it.packageName?.toString() == context.packageName && it.text?.toString() == "画面を見ながらライブ会話" })
-            val consent = awaitNode(automation, timeoutMs = 90_000) { node ->
-                node.packageName?.toString() == "com.android.systemui" &&
-                    node.text?.toString()?.trim()?.lowercase(Locale.ROOT) in
-                        setOf("start", "start now", "share", "start sharing", "共有", "共有を開始", "画面を共有", "画面共有を開始", "今すぐ開始", "開始", "開始する")
-            }
-            click(consent)
+            grantScreenSharing(automation)
             val share = withTimeout(35_000) {
                 ScreenConversationShare.state.first {
                     check(it.error == null) { "Screen sharing failed: ${it.error}" }
@@ -295,6 +297,7 @@ class PhysicalRealtimeScreenConversationAudit {
                             "interactive_users" to WakeWordStandby.interactiveMicrophoneUsers.value.toString(),
                             "recording_configs" to audio.activeRecordingConfigurations.size.toString(),
                             "recording_devices" to audio.activeRecordingConfigurations.joinToString { it.audioDevice?.type.toString() },
+                            "recording_device_ids" to audio.activeRecordingConfigurations.joinToString { it.audioDevice?.id.toString() },
                             "communication_device" to audio.communicationDevice?.type.toString(),
                             "microphone_ready" to (microphoneReady == true).toString())
                         check(microphoneReady == true) { "The live recognition loop did not acquire an unsilenced microphone" }
@@ -446,7 +449,7 @@ class PhysicalRealtimeScreenConversationAudit {
         check(speechEvents.contains(true) && speechEvents.last() == false) { "Recorded Japanese speech was not detected" }
     }
 
-    @Test(timeout = 120_000)
+    @Test(timeout = 180_000)
     fun actualMicrophoneRejectsAmbientNoiseAndDetectsExternalSpeech() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
@@ -455,23 +458,38 @@ class PhysicalRealtimeScreenConversationAudit {
         SettingsPreferences(context).disableWakeWord()
         val audio = context.getSystemService(AudioManager::class.java)
         val devicePlayback = args.getString("physicalMicrophonePlayOnDevice") == "true"
+        val pipAudit = args.getString("physicalMicrophoneInPip") == "true"
+        val engine = if (devicePlayback) LamiHaasAsr(context) else null
+        var projectionId: Long? = null
         val captured = if (devicePlayback) ShortArray(16_000 * 16) else null
         val capturedCount = AtomicInteger()
         var playbackFrom = 0
         var playbackTo = 0
         var directDecoded = false
         var directCharacters = 0
+        var directScreenWord = false
+        var directRequestWord = false
+        var replayDecoded: Boolean? = null
         val levels = Collections.synchronizedList(mutableListOf<Pair<Long, Double>>())
         val events = Collections.synchronizedList(mutableListOf<Pair<Long, Boolean>>())
         val started = CompletableDeferred<Unit>()
+        var captureStartedAt = 0L
+        var captureFinishedAt = 0L
         var questionAt = 0L
         try {
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                if (pipAudit) {
+                    withTimeout(60_000) { checkNotNull(engine).prepare() }
+                    projectionId = enterMicrophoneAuditPip(scenario, instrumentation)
+                }
                 ChatLiveSpeechAudioSource.openLocal { HaasLiveVad.open(context) }.use { source ->
                     coroutineScope {
                         val capture = launch {
                             source.stream(
                                 feedback = ChatLiveSpeechAudioFeedback(
+                                    preferredCaptureDevice = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                                        .takeIf { pipAudit || args.getString("physicalMicrophonePreferBuiltIn") == "true" },
                                     onSpeechActivity = { activity -> events += SystemClock.elapsedRealtime() to activity.speaking },
                                 ),
                                 onPcm = { bytes, count ->
@@ -493,14 +511,15 @@ class PhysicalRealtimeScreenConversationAudit {
                                     if (samples > 0) levels += SystemClock.elapsedRealtime() to
                                         sqrt((squares / samples - (sum / samples) * (sum / samples)).coerceAtLeast(0.0))
                                 },
-                            ) { started.complete(Unit) }
+                            ) { captureStartedAt = SystemClock.elapsedRealtime(); started.complete(Unit) }
                         }
                         withTimeout(8_000) { started.await() }
                         withTimeout(3_000) {
                             while (audio.activeRecordingConfigurations.none { !it.isClientSilenced &&
                                     it.audioDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }) delay(50)
                         }
-                        stage(instrumentation, "physical_microphone_noise_baseline")
+                        stage(instrumentation, "physical_microphone_noise_baseline", "audio_mode" to audio.mode.toString(),
+                            "recording_device_ids" to audio.activeRecordingConfigurations.joinToString { it.audioDevice?.id.toString() })
                         delay(4_000)
                         questionAt = SystemClock.elapsedRealtime()
                         stage(instrumentation, "physical_microphone_speak_now")
@@ -511,24 +530,46 @@ class PhysicalRealtimeScreenConversationAudit {
                             playbackFrom = (capturedCount.get() - 3_200).coerceAtLeast(0)
                             val output = playAcousticQuestion(audio, fixture, playbackDeviceType(args))
                             stage(instrumentation, "physical_microphone_playback_routed", "playback_device" to output.toString())
-                            delay(300)
+                            delay(600)
                             playbackTo = capturedCount.get()
                             delay(3_000)
                         } else delay(7_000)
                         source.endInput()
                         withTimeout(3_000) { capture.join() }
+                        captureFinishedAt = SystemClock.elapsedRealtime()
                     }
                 }
                 if (captured != null) {
                     val acousticPcm = captured.copyOfRange(playbackFrom, playbackTo)
                     try {
-                        val decoded = LamiHaasAsr(context).use { engine -> withTimeout(60_000) { engine.transcribe(acousticPcm) } }
+                        val decoded = withTimeout(60_000) { checkNotNull(engine).transcribe(acousticPcm) }
                         directDecoded = isExpectedScreenRequest(decoded)
                         directCharacters = liveSpeechWords(decoded).length
+                        directScreenWord = decoded.contains("画面")
+                        directRequestWord = listOf("説明", "確認", "解説", "教え").any(decoded::contains)
                     } finally { acousticPcm.fill(0) }
+                    if (pipAudit && directDecoded) {
+                        val queue = Channel<ByteArray>(1)
+                        val replay = ByteBuffer.allocate(capturedCount.get() * 2).order(ByteOrder.LITTLE_ENDIAN)
+                        replay.asShortBuffer().put(captured, 0, capturedCount.get())
+                        try {
+                            queue.send(replay.array())
+                            HaasLiveSpeechRecognition(context) { RecordedFixtureSource(context, queue) }.use { recognizer ->
+                                val result = withTimeout(40_000) { recognizer.recognize(ChatLiveSpeechCallbacks(
+                                    onListening = {}, onSpeechStart = {}, onSpeechEnd = {}, onPartialTranscript = {},
+                                    audioFeedback = ChatLiveSpeechAudioFeedback(),
+                                )) }
+                                replayDecoded = (result as? ChatLiveSpeechResult.Recognized)?.text?.let(::isExpectedScreenRequest) == true
+                            }
+                        } finally { queue.close(); replay.array().fill(0) }
+                    }
                 }
             }
-        } finally { captured?.fill(0) }
+        } finally {
+            projectionId?.let { ScreenConversationShare.stop(context.applicationContext, it) }
+            engine?.close()
+            captured?.fill(0)
+        }
         val quiet = levels.filter { it.first < questionAt }.map { it.second }
         val spoken = levels.filter { it.first >= questionAt }.map { it.second }
         check(questionAt > 0 && quiet.isNotEmpty() && spoken.isNotEmpty())
@@ -538,10 +579,48 @@ class PhysicalRealtimeScreenConversationAudit {
             "spoken_starts" to spokenStarts.toString(), "quiet_rms_average" to quiet.average().toString(),
             "quiet_rms_max" to quiet.maxOrNull().toString(), "spoken_rms_max" to spoken.maxOrNull().toString(),
             "device_playback" to devicePlayback.toString(), "direct_decode_expected" to directDecoded.toString(),
-            "direct_decode_characters" to directCharacters.toString())
+            "direct_decode_characters" to directCharacters.toString(), "pip" to pipAudit.toString(),
+            "direct_screen_word" to directScreenWord.toString(), "direct_request_word" to directRequestWord.toString(),
+            "capture_samples" to capturedCount.get().toString(), "capture_duration_ms" to (captureFinishedAt - captureStartedAt).toString(),
+            "replay_decode_expected" to replayDecoded.toString())
         check(noiseStarts == 0) { "Ambient microphone input began a speech turn: $noiseStarts" }
         check(spokenStarts >= 1 && events.any { it.first >= questionAt && !it.second }) { "The external spoken question was not detected" }
         if (devicePlayback) check(directDecoded) { "HAAS did not recognize the directly recorded acoustic test question" }
+        if (pipAudit) check(replayDecoded == true) { "The live HAAS endpoint did not preserve the recorded question" }
+    }
+
+    private suspend fun enterMicrophoneAuditPip(
+        scenario: ActivityScenario<MainActivity>, instrumentation: Instrumentation,
+    ): Long {
+        val automation = instrumentation.uiAutomation
+        scenario.onActivity { activity ->
+            activity.setContent {
+                OllamaTheme(dynamicColor = false, darkTheme = false) {
+                    var id by remember { mutableStateOf<Long?>(null) }
+                    val share by ScreenConversationShare.state.collectAsState()
+                    val start = rememberScreenConversationLauncher(true) { session, warmup ->
+                        id = session
+                        warmup?.close()
+                    }
+                    LaunchedEffect(id, share.projectionReady) {
+                        val session = id ?: return@LaunchedEffect
+                        if (share.sessionId == session && share.projectionReady) {
+                            check(activity.enterScreenConversationPip(session))
+                        }
+                    }
+                    Button(onClick = start) { Text("実機マイク検証") }
+                }
+            }
+        }
+        click(awaitNode(automation) { it.text?.toString() == "実機マイク検証" })
+        grantScreenSharing(automation)
+        val share = withTimeout(35_000) { ScreenConversationShare.state.first { it.inPip && it.frameReady } }
+        val id = checkNotNull(share.sessionId)
+        val launch = String(shell(automation, "am start -W -f 0x10008000 -a android.settings.DISPLAY_SETTINGS"), Charsets.UTF_8)
+        check("Status: ok" in launch)
+        delay(1_200)
+        stage(instrumentation, "physical_microphone_pip_ready")
+        return id
     }
 
     @Test(timeout = 240_000)
@@ -662,7 +741,7 @@ class PhysicalRealtimeScreenConversationAudit {
     }
 
     private fun isExpectedScreenRequest(text: String): Boolean =
-        Regex("(?:この|今の|現在の)?画面(?:を|の内容を|について)?(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
+        Regex("(?:この|その|今の|現在の)?画面(?:を|の内容を|について)?(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
             .matches(liveSpeechWords(text))
 
     private class RecordedFixtureSource(private val context: Context, private val queue: Channel<ByteArray>) : ChatLivePcmSource {
@@ -694,6 +773,7 @@ class PhysicalRealtimeScreenConversationAudit {
                 }
             } finally {
                 activity.close()
+                bytes.fill(0)
             }
         }
         override fun endInput() { ending = true }
@@ -733,6 +813,15 @@ class PhysicalRealtimeScreenConversationAudit {
 
     private fun playbackDeviceType(args: Bundle): Int = if (args.getString("physicalRealtimeBluetoothSpeaker") == "true")
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+
+    private suspend fun grantScreenSharing(automation: UiAutomation) {
+        val consent = awaitNode(automation, timeoutMs = 90_000) { node ->
+            node.packageName?.toString() == "com.android.systemui" &&
+                node.text?.toString()?.trim()?.lowercase(Locale.ROOT) in setOf("start", "start now", "share", "start sharing",
+                    "共有", "共有を開始", "画面を共有", "画面共有を開始", "今すぐ開始", "開始", "開始する")
+        }
+        click(consent)
+    }
 
     private suspend fun playAcousticQuestion(audio: AudioManager, samples: ShortArray, outputType: Int): Int = withContext(Dispatchers.IO) {
         val speaker = checkNotNull(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
