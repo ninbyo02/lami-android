@@ -35,8 +35,8 @@ internal fun CalendarSpeechSettingsRows(preferences: SettingsPreferences) {
         onCheckedChange = { value -> scope.launch { preferences.setCalendarSpeechTitles(value) } },
     )
     SettingsToggleRowItem(
-        headline = "指定したイヤホンで予定の詳細を読み上げる",
-        supporting = "個人用として登録したイヤホンの出力を確認できたとき、場所・メモも自動で読み上げます。有線・USB機器は再接続やアプリ再起動時に指定し直してください。",
+        headline = "指定イヤホンで予定の詳細を読み上げる",
+        supporting = "場所・メモも読み上げます。有線・USBは再接続・アプリ再起動時に再指定してください。",
         leadingIcon = null,
         checked = trustedHeadset != null,
         modifier = Modifier.testTag("calendar-speech-headset"),
