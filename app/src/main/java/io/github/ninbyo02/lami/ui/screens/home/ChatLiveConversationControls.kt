@@ -294,7 +294,10 @@ internal fun ChatLiveConversationControls(
         if (speakerReplyActive) {
             speakerReplySettling = true
         } else if (speakerReplySettling) {
-            delay(350)
+            // Android can retain voice-communication audio policy for about
+            // 500 ms after the speaker track drains. Reopen the microphone
+            // after that release, as well as the acoustic playback tail.
+            delay(850)
             speakerReplySettling = false
         }
     }
