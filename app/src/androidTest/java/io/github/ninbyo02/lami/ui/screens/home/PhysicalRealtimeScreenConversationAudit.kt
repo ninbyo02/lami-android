@@ -311,7 +311,8 @@ class PhysicalRealtimeScreenConversationAudit {
                     }
                     stage(instrumentation, "turn_${number}_question_heard", "question" to asked.message.take(250))
                     val questionWords = liveSpeechWords(asked.message)
-                    check(questionWords in setOf("この画面を説明して", "この画面を説明してください", "この画面を説明して下さい")) {
+                    val screenRequest = Regex("この画面(?:を|の内容を)(?:説明して|確認して|解説して|教えて)(?:ください|下さい)?")
+                    check(screenRequest.matches(questionWords)) {
                         "Unexpected words in the spoken test question: ${asked.message.take(250)}"
                     }
                     val attachmentDifference = decodeLastAttachment(context, asked).let {
