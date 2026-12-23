@@ -21,9 +21,14 @@ class AssistantInvocationSourceContractTest {
         assertTrue(body.contains("話しかけてください"))
         assertFalse(main().contains("FLAG_IGNORE_GLOBAL_SETTING"))
         val wake = File("src/main/java/io/github/ninbyo02/lami/assistant/LamiVoiceInteractionService.kt").readText()
-        assertTrue(wake.contains("Settings.System.HAPTIC_FEEDBACK_ENABLED"))
-        assertFalse(wake.contains("FLAG_BYPASS_INTERRUPTION_POLICY"))
-        assertFalse(wake.contains("FLAG_IGNORE_GLOBAL_SETTING"))
+        val feedback = File("src/main/java/io/github/ninbyo02/lami/assistant/WakeFeedback.kt").readText()
+        assertTrue(wake.contains("confirmationFeedback(requestWakeHaptic("))
+        assertTrue(feedback.contains("VibrationAttributes.USAGE_NOTIFICATION"))
+        for (source in listOf(wake, feedback)) {
+            assertFalse(source.contains("Settings.System.HAPTIC_FEEDBACK_ENABLED"))
+            assertFalse(source.contains("FLAG_BYPASS_INTERRUPTION_POLICY"))
+            assertFalse(source.contains("FLAG_IGNORE_GLOBAL_SETTING"))
+        }
     }
     @Test fun microphoneWaitsForPlaybackCleanupAndOtherCaptureMustBeIdle() {
         val source = File("src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt").readText()
