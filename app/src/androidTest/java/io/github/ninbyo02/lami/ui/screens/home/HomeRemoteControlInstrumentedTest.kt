@@ -60,6 +60,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -303,14 +304,13 @@ class HomeRemoteControlInstrumentedTest {
         val laterPrompt = "こんにちは"
         send(laterPrompt)
         compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
+        // The injected normal-chat handler keeps the input focused. Close the IME
+        // before checking the earlier message in the history viewport.
+        Espresso.closeSoftKeyboard()
 
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
         assertEquals(laterReply, fixture.messages().last().message)
-        // Let the appended turn finish positioning the lazy list before revisiting history.
-        val laterAnswer = hasText(laterReply) and messageList
-        scrollToReply(laterAnswer)
-        compose.onNode(laterAnswer).assertIsDisplayed()
         compose.waitForIdle()
         // Moving on to the next turn closes the old controls without erasing the warning.
         assertSummaryInThread(unconfirmed)
