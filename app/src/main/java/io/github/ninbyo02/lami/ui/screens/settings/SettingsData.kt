@@ -82,6 +82,8 @@ data class PendingLemonadeAutoUnload(
     val mode: LemonadeAutoUnloadMode,
     val deadlineEpochMs: Long,
     val expectedLastUse: Long? = null,
+    // Older installations have no ID. Each newly scheduled reservation has its own ID.
+    val reservationId: String? = null,
 ) {
     fun isValid(): Boolean =
         baseUrl.isNotBlank() && targetModel.isNotBlank() && mode.delayMs != null && deadlineEpochMs > 0L
