@@ -10,6 +10,7 @@ data class IntegratedAssistantRequest(
     val autoSubmit: Boolean,
     val fromWakeWord: Boolean = false,
     val recognizedCommand: String? = null,
+    val screen: AssistantScreenContext? = null,
 )
 
 data class IntegratedAssistantRequestState(
@@ -35,9 +36,10 @@ object IntegratedAssistantRequests {
 
     val state: StateFlow<IntegratedAssistantRequestState> = queue.state
 
-    fun request(autoSubmit: Boolean = false): IntegratedAssistantRequest = queue.request(autoSubmit)
-    internal fun requestFromWakeWord(detection: WakeWordDetection): IntegratedAssistantRequest =
-        queue.request(autoSubmit = true, fromWakeWord = true, recognizedCommand = detection.command)
+    fun request(autoSubmit: Boolean = false, screen: AssistantScreenContext? = null): IntegratedAssistantRequest =
+        queue.request(autoSubmit, screen = screen)
+    internal fun requestFromWakeWord(detection: WakeWordDetection, screen: AssistantScreenContext? = null): IntegratedAssistantRequest =
+        queue.request(autoSubmit = true, fromWakeWord = true, recognizedCommand = detection.command, screen = screen)
     fun isLatest(id: Long): Boolean = queue.isLatest(id)
     fun cancel(id: Long): Boolean = queue.cancel(id)
     fun cancelLatest(): Boolean = queue.cancelLatest()
@@ -55,8 +57,9 @@ internal class IntegratedAssistantRequestQueue {
     val state: StateFlow<IntegratedAssistantRequestState> = mutableState.asStateFlow()
 
     @Synchronized
-    fun request(autoSubmit: Boolean, fromWakeWord: Boolean = false, recognizedCommand: String? = null): IntegratedAssistantRequest {
-        val request = IntegratedAssistantRequest(mutableState.value.latestId + 1L, autoSubmit, fromWakeWord, recognizedCommand)
+    fun request(autoSubmit: Boolean, fromWakeWord: Boolean = false, recognizedCommand: String? = null,
+        screen: AssistantScreenContext? = null): IntegratedAssistantRequest {
+        val request = IntegratedAssistantRequest(mutableState.value.latestId + 1L, autoSubmit, fromWakeWord, recognizedCommand, screen)
         mutableState.value = IntegratedAssistantRequestState(
             latestId = request.id,
             pending = request,

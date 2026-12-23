@@ -1,0 +1,60 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScreenConversationFramesTest {
+    @Test
+    fun staticScreenRemainsAvailableWithoutRepeatedFrames() {
+        val buffer = ScreenConversationFrames()
+        buffer.offer(frame(1_000, 1))
+        buffer.offer(frame(1_500, 1))
+        buffer.offer(frame(2_000, 1))
+
+        assertEquals(listOf(1_000L), times(buffer.snapshot(40_000, 42_000, 5)))
+    }
+
+    @Test
+    fun recentChangesAreOrderedAndSingleImageModelsUseTheNewestView() {
+        val buffer = ScreenConversationFrames()
+        buffer.offer(frame(1_000, 1))
+        buffer.offer(frame(2_000, 2))
+        buffer.offer(frame(2_500, 2))
+        buffer.offer(frame(3_000, 3))
+        buffer.offer(frame(4_000, 4))
+
+        assertEquals(listOf(1_000L, 2_000L, 3_000L), times(buffer.snapshot(1_900, 3_500, 5)))
+        assertEquals(listOf(3_000L), times(buffer.snapshot(1_900, 3_500, 1)))
+        assertEquals(listOf(4_000L), times(buffer.snapshot(10_000, 12_000, 1)))
+    }
+
+    @Test
+    fun historyIsBoundedAndClearedWhenSharingStopsOrResizes() {
+        val buffer = ScreenConversationFrames()
+        for (i in 1..10) buffer.offer(frame(i * 500L, i.toByte()))
+        buffer.offer(frame(300, 99))
+
+        assertEquals(listOf(3_000L, 3_500L, 4_000L, 4_500L, 5_000L), times(buffer.snapshot(2_000, 5_000, 10)))
+        buffer.offer(frame(20_000, 11))
+        assertEquals(listOf(20_000L), times(buffer.snapshot(19_000, 20_000, 5)))
+        buffer.clear()
+        assertTrue(buffer.snapshot(19_000, 20_000, 5).isEmpty())
+        buffer.offer(frame(21_000, 11))
+        assertEquals(listOf(21_000L), times(buffer.snapshot(21_000, 21_000, 5)))
+    }
+
+    @Test
+    fun screenPromptIdentifiesCurrentImagesAndMissingImages() {
+        val seen = screenConversationPrompt("これは何ですか？", true)
+        val missing = screenConversationPrompt("これは何ですか？", false)
+        assertTrue(seen.contains("最後の画像"))
+        assertTrue(seen.contains("観察対象"))
+        assertTrue(missing.contains("取得できていません"))
+        assertTrue(seen.endsWith("これは何ですか？"))
+        assertTrue(missing.endsWith("これは何ですか？"))
+    }
+
+    private fun frame(time: Long, content: Byte) = ChatLiveCameraFrame(byteArrayOf(content), time)
+    private fun times(frames: List<ChatLiveCameraFrame>) = frames.map(ChatLiveCameraFrame::elapsedRealtimeMs)
+}

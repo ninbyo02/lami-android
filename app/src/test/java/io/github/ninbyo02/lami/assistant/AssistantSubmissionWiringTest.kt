@@ -40,15 +40,16 @@ class AssistantSubmissionWiringTest {
     @Test fun eachCaptureOwnsAnIdAndItsExplicitAutoSendDecision() {
         val entry = main.substringAfter("private fun acceptAssistantIntent(").substringBefore("override fun onStart")
         val authorization = entry.indexOf("AssistantLauncher.consumeLaunch(this, request) ?: return")
-        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.request(launch.autoSubmit)"))
+        assertTrue(authorization in 0 until entry.indexOf("AssistantScreenHandoff::consume"))
+        assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.request(launch.autoSubmit, screen)"))
         assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.requestFromWakeWord("))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
-        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id)"))
+        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage)"))
         assertTrue(capture.contains("!IntegratedAssistantRequests.finish(owned.id)"))
     }
     @Test fun delayedSubmissionChecksLatestRequestAndUnchangedComposer() {
-        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id ->").substringBefore("onFailure =")
+        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id, screenImage ->").substringBefore("onFailure =")
         assertTrue(collector.indexOf("IntegratedAssistantRequests.isLatest(id)") < collector.indexOf("userPrompt = text"))
         assertTrue(collector.contains("captureOwner.acceptsTranscript(assistantComposer)"))
         assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,15 +25,18 @@ internal class TakeChatPicture : ActivityResultContracts.TakePicture() {
 internal object ChatCameraCapture {
     private const val CACHE_DIRECTORY = "chat_camera"
     private const val FILE_PREFIX = "capture_"
+    private const val SCREEN_PREFIX = "capture_screen_"
     private const val FILE_SUFFIX = ".jpg"
     private val captureName = Regex("${FILE_PREFIX}[A-Za-z0-9_-]+${Regex.escape(FILE_SUFFIX)}")
 
-    fun create(context: Context): Uri {
+    fun create(context: Context): Uri = create(context, FILE_PREFIX)
+
+    private fun create(context: Context, prefix: String): Uri {
         val directory = captureDirectory(context)
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("撮影した写真の保存先を作成できませんでした。")
         }
-        val file = File.createTempFile(FILE_PREFIX, FILE_SUFFIX, directory)
+        val file = File.createTempFile(prefix, FILE_SUFFIX, directory)
         return try {
             FileProvider.getUriForFile(context, authority(context), file)
         } catch (failure: RuntimeException) {
@@ -42,6 +46,24 @@ internal object ChatCameraCapture {
     }
 
     fun owns(context: Context, uri: Uri): Boolean = captureFile(context, uri) != null
+
+    fun isAssistantScreen(context: Context, uri: Uri): Boolean =
+        captureFile(context, uri)?.name?.startsWith(SCREEN_PREFIX) == true
+
+    /** Use the existing private image attachment directory and its normal cleanup path. */
+    fun saveAssistantScreen(context: Context, bitmap: Bitmap): Uri {
+        require(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0)
+        val uri = create(context, SCREEN_PREFIX)
+        try {
+            checkNotNull(captureFile(context, uri)).outputStream().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) { "Screen image encoding failed" }
+            }
+            return uri
+        } catch (failure: Throwable) {
+            delete(context, uri)
+            throw failure
+        }
+    }
 
     fun saveJpeg(context: Context, jpeg: ByteArray): Uri {
         require(jpeg.isNotEmpty())
