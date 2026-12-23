@@ -26,7 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Shizuku constructs this binder in the shell process, with the requesting app's context. */
+/** Runs in the authorized ADB shell process with LAMI's application context. */
 public final class SvaShellService extends ISvaShellService.Stub {
     private static final int SHELL_UID = 2000;
     private static final String VENDOR_PACKAGE = "com.quicinc.voice.activation";
@@ -52,7 +52,7 @@ public final class SvaShellService extends ISvaShellService.Stub {
         appUid = context.getApplicationInfo().uid;
         if (Process.myUid() != SHELL_UID) throw new SecurityException("SVA requires an authorized ADB shell service");
         // Attribute the capture to the process that really owns it. The context supplied
-        // by Shizuku normally carries the application's package, whose UID is different.
+        // carries the application's package, whose UID is different.
         shellContext = new ContextWrapper(context) {
             @Override public AttributionSource getAttributionSource() {
                 return new AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build();

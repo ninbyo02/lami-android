@@ -1,0 +1,127 @@
+package io.github.ninbyo02.lami.asr.platform.sva
+
+import android.content.Context
+import android.os.Binder
+import android.os.IBinder
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import io.github.ninbyo02.lami.sva.adb.LocalAdb
+import io.github.ninbyo02.lami.sva.adb.LocalAdbDiscovery
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Local ADB launches only the DSP binder. Its lifetime is tied to LAMI's app process. */
+internal object SvaLocalShell {
+    private class Pending(val token: String) {
+        val lifetime = Binder()
+        val received = CompletableDeferred<IBinder>()
+        var binder: IBinder? = null
+    }
+
+    private data class Session(val binder: IBinder, val lifetime: IBinder, val death: IBinder.DeathRecipient)
+
+    private val lock = Any()
+    private val launcher = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pending: Pending? = null
+    @Volatile private var session: Session? = null
+    private var lastAutomaticAttempt = -30_000L
+
+    fun binder(): IBinder? = session?.binder?.takeIf { it.isBinderAlive }
+
+    fun paired(context: Context): Boolean = LocalAdb.paired(context)
+
+    fun accept(token: String, binder: IBinder): IBinder? = synchronized(lock) {
+        val request = pending ?: return@synchronized null
+        if (request.token != token || request.binder != null || !binder.isBinderAlive) return@synchronized null
+        request.binder = binder
+        request.received.complete(binder)
+        request.lifetime
+    }
+
+    suspend fun start(context: Context, port: Int? = null) = launcher.withLock {
+        if (binder() != null) return@withLock
+        val app = context.applicationContext
+        check(paired(app)) { "LAMI has not been paired with wireless debugging" }
+        val connectPort = port ?: withTimeoutOrNull(8_000L) {
+            LocalAdbDiscovery.ports(app, LocalAdbDiscovery.Service.CONNECTION).first { it > 0 }
+        } ?: throw SvaUnavailable("Wireless debugging connection port was not discovered")
+        val token = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val request = Pending(token)
+        synchronized(lock) { pending = request }
+        var installed = false
+        try {
+            LocalAdb.startService(app, connectPort, token)
+            val remote = withTimeoutOrNull(8_000L) { request.received.await() }
+                ?: throw SvaUnavailable("DSP shell service did not start")
+            withContext(Dispatchers.IO) {
+                val service = ISvaShellService.Stub.asInterface(remote)
+                check(remote.interfaceDescriptor == ISvaShellService::class.java.name && service.isSupported()) {
+                    "Qualcomm DSP is unavailable"
+                }
+                val death = IBinder.DeathRecipient { onDeath(remote) }
+                synchronized(lock) {
+                    remote.linkToDeath(death, 0)
+                    session = Session(remote, request.lifetime, death)
+                    installed = true
+                }
+                SvaWakeWordStore.changed()
+            }
+        } finally {
+            val abandoned = synchronized(lock) {
+                if (pending === request) pending = null
+                request.binder.takeUnless { installed }
+            }
+            if (abandoned != null) withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { ISvaShellService.Stub.asInterface(abandoned).destroy() }
+            }
+        }
+    }
+
+    fun requestAutomaticStart(context: Context) {
+        if (binder() != null || !paired(context) ||
+            runCatching { Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) }.getOrDefault(0) != 1) return
+        synchronized(lock) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastAutomaticAttempt < 30_000L) return
+            lastAutomaticAttempt = now
+        }
+        val app = context.applicationContext
+        scope.launch {
+            try { start(app) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { Log.w("LamiSva", "local_shell_auto_start_failed", failure) }
+            catch (failure: LinkageError) { Log.w("LamiSva", "local_adb_unavailable", failure) }
+        }
+    }
+
+    fun discard(binder: IBinder) {
+        val old = remove(binder) ?: return
+        runCatching { old.binder.unlinkToDeath(old.death, 0) }
+        runCatching { ISvaShellService.Stub.asInterface(binder).destroy() }
+        SvaWakeWordStore.changed()
+    }
+
+    private fun onDeath(binder: IBinder) {
+        if (remove(binder) != null) SvaWakeWordStore.changed()
+    }
+
+    private fun remove(binder: IBinder): Session? = synchronized(lock) {
+        val current = session ?: return@synchronized null
+        if (current.binder != binder) return@synchronized null
+        session = null
+        current
+    }
+}

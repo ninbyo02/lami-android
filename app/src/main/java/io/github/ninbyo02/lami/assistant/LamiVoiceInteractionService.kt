@@ -32,7 +32,8 @@ import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureFailure
 import io.github.ninbyo02.lami.asr.foundation.wake.JapaneseWakeWord
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordConfiguration
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordDetection
-import io.github.ninbyo02.lami.asr.platform.sva.SvaShizuku
+import io.github.ninbyo02.lami.asr.platform.sva.SvaLocalShell
+import io.github.ninbyo02.lami.asr.platform.sva.SvaShellConnection
 import io.github.ninbyo02.lami.asr.platform.sva.SvaStandbyRecovery
 import io.github.ninbyo02.lami.asr.platform.sva.SvaWakeWordStore
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
@@ -217,12 +218,15 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                             }
                         }
                         val dspRequested = SvaWakeWordStore.isEnabled(applicationContext)
+                        if (microphone.headsetDeviceId == null && dspRequested) {
+                            SvaLocalShell.requestAutomaticStart(applicationContext)
+                        }
                         // Keep recovery across voice input and reply playback. Consume a pending
                         // retry when starting a DSP attempt, including when its model is unavailable.
                         // A selected headset requires PCM from Android's communication input
                         // instead of the handset's hardware hotword detector.
                         val model = if (microphone.headsetDeviceId == null && dspRequested &&
-                            SvaShizuku.authorized() && recovery.beginDspAttempt(SystemClock.elapsedRealtime()))
+                            SvaShellConnection.authorized(applicationContext) && recovery.beginDspAttempt(SystemClock.elapsedRealtime()))
                             SvaWakeWordStore.read(applicationContext, phrase) else null
                         if (model != null) {
                             // Preparation and rearming need to finish even with the screen off.
@@ -269,7 +273,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                             listenOnHeadset(listener, confirmed)
                         } else {
                             val retryWhenIdle = if (dspRequested && recovery.retryScheduled) {
-                                { recovery.canUseDsp(SystemClock.elapsedRealtime()) && SvaShizuku.authorized() }
+                                { recovery.canUseDsp(SystemClock.elapsedRealtime()) && SvaShellConnection.authorized(applicationContext) }
                             } else null
                             listener.awaitDetection(
                                 onListening = { WakeWordStandby.cpuListening(dspRequested) },

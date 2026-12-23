@@ -1,7 +1,11 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +42,9 @@ import io.github.ninbyo02.lami.asr.WakeWordListener
 import io.github.ninbyo02.lami.asr.foundation.wake.JapaneseWakeWord
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordConfiguration
 import io.github.ninbyo02.lami.asr.platform.sva.SvaEnrollmentInfo
+import io.github.ninbyo02.lami.asr.platform.sva.SvaAdbPairingService
 import io.github.ninbyo02.lami.asr.platform.sva.SvaLanguageSource
+import io.github.ninbyo02.lami.asr.platform.sva.SvaLocalShell
 import io.github.ninbyo02.lami.asr.platform.sva.SvaShellConnection
 import io.github.ninbyo02.lami.asr.platform.sva.SvaShizuku
 import io.github.ninbyo02.lami.asr.platform.sva.SvaTrainingRecordings
@@ -46,6 +52,7 @@ import io.github.ninbyo02.lami.asr.platform.sva.SvaWakeWordStore
 import io.github.ninbyo02.lami.asr.platform.sva.trainSvaEnrollment
 import io.github.ninbyo02.lami.assistant.WakeWordBackend
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import io.github.ninbyo02.lami.sva.adb.LocalAdb
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +80,9 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
     val score = enrollmentInfo?.matchingScore
     var threshold by remember { mutableIntStateOf(SvaWakeWordStore.DEFAULT_THRESHOLD) }
     var reuseLoadedModel by remember { mutableStateOf(true) }
-    var running by remember { mutableStateOf(false) }
+    var shizukuRunning by remember { mutableStateOf(false) }
+    var localRunning by remember { mutableStateOf(false) }
+    var localPaired by remember { mutableStateOf(false) }
     var authorized by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var connectionVerified by remember { mutableStateOf(false) }
@@ -83,6 +92,56 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
     var restoreConfirmation by remember { mutableStateOf(false) }
     var deleteRecordingsConfirmation by remember { mutableStateOf(false) }
     var downloadDialog by remember { mutableStateOf(false) }
+    var pairingDialog by remember { mutableStateOf(false) }
+    var manualPairing by remember { mutableStateOf(false) }
+    var manualConnection by remember { mutableStateOf(false) }
+
+    fun openDebuggingSettings() {
+        val opened = runCatching { context.startActivity(Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS")) }.isSuccess ||
+            runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }.isSuccess
+        if (!opened) error = "Androidの設定からワイヤレスデバッグを開いてください。"
+    }
+
+    fun beginPairing() {
+        if (app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            try {
+                SvaAdbPairingService.start(app)
+                openDebuggingSettings()
+            } catch (_: Exception) {
+                manualPairing = true
+            }
+        } else {
+            manualPairing = true
+        }
+    }
+
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) beginPairing() else manualPairing = true
+    }
+
+    fun startLocal(port: Int? = null, pairingCode: String? = null) {
+        scope.launch {
+            busy = true
+            error = null
+            try {
+                if (pairingCode != null) {
+                    LocalAdb.pair(app, requireNotNull(port), pairingCode)
+                    SvaWakeWordStore.changed()
+                }
+                SvaLocalShell.start(app, if (pairingCode == null) port else null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("LamiSva", "local_adb_manual_start_failed", failure)
+                error = "DSP接続を開始できませんでした。ワイヤレスデバッグの設定、接続ポート、ペア設定を確認してください。"
+            } catch (failure: LinkageError) {
+                Log.w("LamiSva", "local_adb_unavailable", failure)
+                error = "この端末でADB接続を初期化できませんでした。"
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     LaunchedEffect(app) {
         try { withContext(Dispatchers.IO) { SvaWakeWordStore.prepareLanguageModels(app) } }
@@ -92,7 +151,7 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
     }
 
     LaunchedEffect(configuration, revision) {
-        // React to phrase changes, model writes, and arrival/death of Shizuku's binder.
+        // React to phrase changes, model writes, and arrival/death of the DSP binder.
         val snapshot = withContext(Dispatchers.IO) {
             val target = configuration?.let { runCatching { JapaneseWakeWord.compile(it.phrase, it.reading) }.getOrNull() }
             val source = SvaWakeWordStore.languageSource(app)
@@ -108,8 +167,10 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
         languageReady = snapshot.languageReady
         languageSource = snapshot.languageSource
         enrollmentInfo = snapshot.enrollmentInfo
-        running = SvaShizuku.running()
-        authorized = SvaShizuku.authorized()
+        localRunning = SvaLocalShell.binder() != null
+        localPaired = SvaLocalShell.paired(app)
+        shizukuRunning = !localPaired && SvaShizuku.running()
+        authorized = SvaShellConnection.authorized(app)
         if (!authorized) connectionVerified = false
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -145,7 +206,7 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
                 backend.backend == WakeWordBackend.QUALCOMM_SVA -> "Qualcomm DSPで待機中"
                 backend.headset -> "ヘッドセットのマイクを使用するためCPUで待機中"
                 enabled && backend.fallback -> "DSP待機が利用できないためCPUで待機中"
-                enabled && !authorized -> "Shizukuが利用可能になるまでCPUで待機します。"
+                enabled && !authorized -> "DSP接続が利用可能になるまでCPUで待機します。"
                 enabled && score == null -> "現在の呼びかけ語の登録が必要です。"
                 else -> "DSP検出後も既存の日本語音声認識で呼びかけを確認します。"
             }, style = MaterialTheme.typography.bodySmall,
@@ -168,16 +229,38 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
             }
             Text("対応端末では検出後もDSP内のモデルを保持し、再待機時の処理を減らします。", style = MaterialTheme.typography.bodySmall)
         }
-        if (!running) {
-            Text("ShizukuをADBモードで開始してください。端末の再起動後も開始が必要です。", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = {
-                val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/"))
-                runCatching { context.startActivity(intent) }
-            }) { Text("Shizukuを開く") }
-        } else if (!authorized) {
-            TextButton(onClick = { runCatching { SvaShizuku.requestPermission() } }) { Text("Shizukuを許可する") }
+        if (localRunning) {
+            Text("LAMI内蔵ADB接続 起動中", style = MaterialTheme.typography.bodySmall)
         } else {
+            Text(if (localPaired) "LAMIのADBペア設定済み。ワイヤレスデバッグを有効にしてDSP接続を開始してください。"
+                else "LAMI内蔵ADB接続を利用できます。初回はワイヤレスデバッグのペア設定が必要です。",
+                style = MaterialTheme.typography.bodySmall)
+            if (localPaired) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { startLocal() }, enabled = !busy, modifier = Modifier.testTag("wake-sva-local-start")) {
+                        Text("DSP接続を開始")
+                    }
+                    TextButton(onClick = { manualConnection = true }, enabled = !busy) { Text("ポートを指定") }
+                }
+            }
+            TextButton(onClick = { pairingDialog = true }, enabled = !busy, modifier = Modifier.testTag("wake-sva-local-pair")) {
+                Text(if (localPaired) "LAMIのADBを再ペア設定" else "LAMIのADBペア設定")
+            }
+            TextButton(onClick = { manualPairing = true }, enabled = !busy) { Text("ペア設定情報を手動入力") }
+            if (!localPaired) {
+                if (authorized) {
+                    Text("従来のShizukuで接続中。LAMIのADBペア設定で内蔵接続に移行できます。",
+                        style = MaterialTheme.typography.bodySmall)
+                } else if (shizukuRunning) {
+                    TextButton(onClick = { runCatching { SvaShizuku.requestPermission() } }) { Text("従来のShizukuを許可する") }
+                } else if (context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api") != null) {
+                    TextButton(onClick = {
+                        context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { runCatching { context.startActivity(it) } }
+                    }) { Text("従来のShizukuを開く") }
+                }
+            }
+        }
+        if (authorized) {
             TextButton(onClick = { scope.launch {
                 busy = true
                 error = null
@@ -311,6 +394,27 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 
+    if (pairingDialog) AlertDialog(
+        onDismissRequest = { pairingDialog = false },
+        title = { Text("LAMI DSPのペア設定") },
+        text = { Text("Androidの開発者向けオプションでワイヤレスデバッグを有効にし、「ペア設定コードによるデバイスのペア設定」を開きます。LAMIの通知に表示される入力欄へ6桁のコードを入力してください。") },
+        confirmButton = { TextButton(onClick = {
+            pairingDialog = false
+            if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) beginPairing()
+            else notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }) { Text("設定を開く") } },
+        dismissButton = { TextButton(onClick = { pairingDialog = false }) { Text("キャンセル") } },
+    )
+    if (manualPairing || manualConnection) SvaAdbPortDialog(
+        pairing = manualPairing,
+        onOpenSettings = ::openDebuggingSettings,
+        onDismiss = { manualPairing = false; manualConnection = false },
+        onSubmit = { port, code ->
+            manualPairing = false
+            manualConnection = false
+            startLocal(port, code)
+        },
+    )
     enrollment?.let { request ->
         SvaEnrollmentDialog(request, onDismiss = { enrollment = null })
     }
@@ -368,6 +472,33 @@ internal fun QualcommSvaSettingsSection(configuration: WakeWordConfiguration?, s
             scope.launch { withContext(Dispatchers.IO) { SvaWakeWordStore.clearEnrollment(app) } }
         }) { Text("削除") } },
         dismissButton = { TextButton(onClick = { removeConfirmation = false }) { Text("キャンセル") } },
+    )
+}
+
+@Composable
+private fun SvaAdbPortDialog(pairing: Boolean, onOpenSettings: () -> Unit, onDismiss: () -> Unit, onSubmit: (Int, String?) -> Unit) {
+    var portText by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (pairing) "ADBペア設定情報" else "ADB接続ポート") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (pairing) "分割画面でAndroidのペア設定コードを表示し、ペア設定用のポート番号と6桁コードを入力してください。"
+                    else "ワイヤレスデバッグ画面の「IPアドレスとポート」に表示されるポート番号を入力してください。")
+                TextButton(onClick = onOpenSettings) { Text("Androidの設定を開く") }
+                OutlinedTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, singleLine = true,
+                    label = { Text("ポート番号") })
+                if (pairing) OutlinedTextField(code, { code = it.filter { char -> char in '0'..'9' }.take(6) }, singleLine = true,
+                    label = { Text("6桁のペア設定コード") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { port?.let { onSubmit(it, code.takeIf { pairing }) } },
+                enabled = port != null && (!pairing || code.length == 6)) { Text(if (pairing) "ペア設定" else "開始") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }
 
