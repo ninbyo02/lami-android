@@ -28,7 +28,7 @@ if [[ "$DEVICE_COUNT" -lt 1 ]]; then
 fi
 
 echo "[npu-experiment] installing $APK_PATH"
-adb install -r "$APK_PATH"
+python3 scripts/device_update.py probe-install --package "$PACKAGE_NAME" --apk "$APK_PATH"
 
 echo "[npu-experiment] installed package path"
 adb shell pm path "$PACKAGE_NAME" || {

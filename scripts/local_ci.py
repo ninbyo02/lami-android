@@ -30,6 +30,23 @@ TOKENIZER_PATHS = (
 DEBUG_REUSE_FILES = frozenset((
     "AGENTS.md", "docs/update_sh_local_workflow.md",
     "scripts/local_ci.py", "scripts/tests/test_local_ci.py",
+    "update.sh", "scripts/device_update.py", "scripts/tests/test_device_update.py",
+    "scripts/emulator.sh",
+    "scripts/install_npu_experiment_and_check_dispatch.sh",
+    "scripts/lami_build_remote_control_full.sh",
+    "scripts/provision_tts_comparison_models.py",
+    "scripts/run_conversation_api_ab.sh",
+    "scripts/run_npu_conversation_policy_device_validation.sh",
+    "scripts/run_qairt244_lower_level_single_token_smoke.sh",
+    "scripts/run_qairt244_npu_diagnostic_chat_ui_multirun.sh",
+    "scripts/run_qairt244_npu_diagnostic_chat_ui_smoke.sh",
+    "scripts/run_qairt244_npu_memory_cleanup_profile.sh",
+    "scripts/run_qairt244_short_multitoken_smoke.sh",
+    "scripts/run_standard_npu_release_automated_conversation_suite.sh",
+    "scripts/run_standard_npu_release_conversation_validation.sh",
+    "scripts/run_standard_npu_release_preflight.sh",
+    "scripts/tests/test_npu_conversation_policy_device_validation.sh",
+    "scripts/voice/run_qwen_android_decoder_comparison.sh",
 ))
 DEBUG_PROOF_STEPS = frozenset((
     "debug-checks", "rust-jni", "debug-package", "debug-manifest", "room-schema-history",
@@ -318,7 +335,8 @@ class Runner:
                        "test_npu_conversation_policy_device_validation",
                        "test_npu_conversation_policy_device_summary",
                        "test_standard_release_automated_conversation_suite",
-                       "test_conversation_api_ab_harness"):
+                       "test_conversation_api_ab_harness",
+                       "test_limited_adb_install_support"):
             self.step(script, "bash", f"scripts/tests/{script}.sh")
         self.step("voice-matrix", sys.executable, "scripts/check_voice_matrix_kernel.py")
         self.step("voice-export-syntax", sys.executable, "-m", "py_compile",
@@ -336,7 +354,8 @@ class Runner:
                   "scripts.tests.test_verify_dependency_audit",
                   "scripts.tests.test_refactor_inventory", "scripts.tests.test_refactor_guard",
                   "scripts.tests.test_refactor_loop_controller", "scripts.tests.test_manifest_processes",
-                  "scripts.tests.test_local_ci", "scripts.tests.test_android_release")
+                  "scripts.tests.test_local_ci", "scripts.tests.test_android_release",
+                  "scripts.tests.test_device_update")
         manifest = "diagnostics/resident-cp-rust/Cargo.toml"
         self.step("rust-test", "cargo", "test", "--offline", "--locked",
                   "--manifest-path", manifest, "--features", "ffi-host-test")

@@ -128,8 +128,12 @@ adb_cmd shell getprop ro.product.model >"$out_dir/device_model.txt"
 adb_cmd shell getprop ro.build.fingerprint >"$out_dir/device_fingerprint.txt"
 
 if [[ "$skip_install" == false ]]; then
-  adb_cmd install -r -t --no-streaming "$gpu_apk" >"$out_dir/gpu_install.txt"
-  adb_cmd install -r -t --no-streaming "$npu_apk" >"$out_dir/npu_install.txt"
+  gpu_apk="$(realpath "$gpu_apk")"
+  npu_apk="$(realpath "$npu_apk")"
+  (cd "$root_dir" && python3 scripts/device_update.py probe-install --serial "$endpoint" \
+    --package "$gpu_app_id" --apk "$gpu_apk") >"$out_dir/gpu_install.txt"
+  (cd "$root_dir" && python3 scripts/device_update.py probe-install --serial "$endpoint" \
+    --package "$npu_app_id" --apk "$npu_apk") >"$out_dir/npu_install.txt"
 fi
 
 unstop_package() {
