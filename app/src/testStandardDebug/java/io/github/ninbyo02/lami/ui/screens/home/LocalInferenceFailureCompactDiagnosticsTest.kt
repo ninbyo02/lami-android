@@ -4,6 +4,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
 import java.io.RandomAccessFile
@@ -15,15 +16,57 @@ class LocalInferenceFailureCompactDiagnosticsTest {
     fun `CPU failure builds local compact diagnostics`() {
         val text = buildFailureText(PreferredBackendDryRunSetting.CPU)
 
-        assertTrue(text.contains("[DEV診断: Local inference failure compact]"))
-        assertFalse(text.contains("[DEV診断: NPU S1 compact]"))
-        assertTrue(text.contains("selected_backend=CPU"))
-        assertTrue(text.contains("requested_backend=CPU"))
-        assertTrue(text.contains("effective_backend=CPU"))
-        assertTrue(text.contains("route_family=local_cpu"))
-        assertTrue(text.contains("backend_evidence=cpu_route"))
-        assertFalse(text.contains("selected_backend=CPU\nrequested_backend=NPU"))
-        assertFalse(text.contains("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result="))
+        assertEquals("[DEV診断: Local inference failure compact]", text.lineSequence().first())
+        assertFalse("[DEV診断: NPU S1 compact]" in text.lineSequence())
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("selected_backend", "CPU")
+        textFields.assertValue("requested_backend", "CPU")
+        textFields.assertValue("effective_backend", "CPU")
+        textFields.assertValue("route_family", "local_cpu")
+        textFields.assertValue("backend_evidence", "cpu_route")
+
+        textFields.assertAbsent("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result")
+    }
+
+    @Test
+    fun `compact backend contract rejects removed renamed repeated and incorrect fields`() {
+        val text = buildFailureText(PreferredBackendDryRunSetting.CPU)
+        DiagnosticFields.parse(text).assertValue("selected_backend", "CPU")
+
+        val variants = listOf(
+            text.lineSequence().filterNot { it.startsWith("selected_backend=") }.joinToString("\n"),
+            text.replace("\nselected_backend=CPU", "\nprevious_selected_backend=CPU"),
+            text + "\nselected_backend=CPU",
+            text.replace("\nselected_backend=CPU", "\nselected_backend=CPU_extra"),
+        )
+        variants.forEach { invalid ->
+            assertThrows(AssertionError::class.java) {
+                DiagnosticFields.parse(invalid).assertValue("selected_backend", "CPU")
+            }
+        }
+    }
+
+    @Test
+    fun `compact probe defaults retain measured fields and release privacy filtering`() {
+        val privatePrompt = "private diagnostic prompt"
+        val input = LocalInferenceFailureCompactInput(
+            inputPrompt = privatePrompt,
+            preferredBackendSetting = PreferredBackendDryRunSetting.GPU,
+            gpuEngineInitializeInternalErrorDetected = "true",
+            gpuPrefillProbeDiagnostics = mapOf("probe_enabled" to "true"),
+        )
+        val dev = DiagnosticFields.parse(
+            buildLocalInferenceFailureCompactDiagnosticsText(input, includeDeveloperDetails = true),
+        )
+        dev.assertValue("gpu_engine_initialize_internal_error_detected", "true")
+        dev.assertValue("input_prompt", privatePrompt)
+
+        val releaseText = buildLocalInferenceFailureCompactDiagnosticsText(input, includeDeveloperDetails = false)
+        val release = DiagnosticFields.parse(releaseText)
+        release.assertValue("gpu_engine_initialize_internal_error_detected", "true")
+        release.assertValue("selected_backend", "GPU")
+        release.assertAbsent("input_prompt")
+        assertFalse(releaseText.contains(privatePrompt))
     }
 
     @Test
@@ -102,35 +145,39 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("failure_stage=cpu_generate_compiled_model_invoke_failed"))
-        assertTrue(compact.contains("cpu_failure_stage=cpu_generate_compiled_model_invoke_failed"))
-        assertTrue(compact.contains("cpu_route_selected=true"))
-        assertTrue(compact.contains("cpu_engine_config_backend=CPU"))
-        assertTrue(compact.contains("cpu_generate_started=true"))
-        assertTrue(compact.contains("cpu_generate_finished=false"))
-        assertTrue(compact.contains("cpu_generate_failed_before_first_token=true"))
-        assertTrue(compact.contains("cpu_generate_exception_status_code=13"))
-        assertTrue(compact.contains("cpu_generate_exception_error_line=756"))
-        assertTrue(compact.contains("cpu_generate_exception_summary=failed_to_invoke_compiled_model"))
-        assertTrue(compact.contains("cpu_failure_interpretation=compiled_model_invoke_failed_during_cpu_generate"))
-        assertTrue(compact.contains("cpu_holder_reuse_block_reason=backend_changed"))
-        assertTrue(compact.contains("cpu_previous_holder_backend=GPU"))
-        assertTrue(compact.contains("cpu_route_probe_result=failure"))
-        assertTrue(compact.contains("selected_model_backend_constraint_hint=not_detected_by_path"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("failure_stage", "cpu_generate_compiled_model_invoke_failed")
+        compactFields.assertValue("cpu_failure_stage", "cpu_generate_compiled_model_invoke_failed")
+        compactFields.assertValue("cpu_route_selected", "true")
+        compactFields.assertValue("cpu_engine_config_backend", "CPU")
+        compactFields.assertValue("cpu_generate_started", "true")
+        compactFields.assertValue("cpu_generate_finished", "false")
+        compactFields.assertValue("cpu_generate_failed_before_first_token", "true")
+        compactFields.assertValue("cpu_callback_invoked_count", "0")
+        compactFields.assertValue("cpu_callback_non_empty_text_count", "0")
+        compactFields.assertValue("cpu_generate_exception_status_code", "13")
+        compactFields.assertValue("cpu_generate_exception_error_line", "756")
+        compactFields.assertValue("cpu_generate_exception_summary", "failed_to_invoke_compiled_model")
+        compactFields.assertValue("cpu_failure_interpretation", "compiled_model_invoke_failed_during_cpu_generate")
+        compactFields.assertValue("cpu_holder_reuse_block_reason", "backend_changed")
+        compactFields.assertValue("cpu_previous_holder_backend", "GPU")
+        compactFields.assertValue("cpu_route_probe_result", "failure")
+        compactFields.assertValue("selected_model_backend_constraint_hint", "not_detected_by_path")
     }
 
     @Test
     fun `GPU failure builds local compact diagnostics`() {
         val text = buildFailureText(PreferredBackendDryRunSetting.GPU)
 
-        assertTrue(text.contains("[DEV診断: Local inference failure compact]"))
-        assertFalse(text.contains("[DEV診断: NPU S1 compact]"))
-        assertTrue(text.contains("selected_backend=GPU"))
-        assertTrue(text.contains("requested_backend=GPU"))
-        assertTrue(text.contains("effective_backend=GPU"))
-        assertTrue(text.contains("route_family=local_gpu"))
-        assertTrue(text.contains("backend_evidence=gpu_route"))
-        assertFalse(text.contains("selected_backend=GPU\nrequested_backend=NPU"))
+        assertEquals("[DEV診断: Local inference failure compact]", text.lineSequence().first())
+        assertFalse("[DEV診断: NPU S1 compact]" in text.lineSequence())
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("selected_backend", "GPU")
+        textFields.assertValue("requested_backend", "GPU")
+        textFields.assertValue("effective_backend", "GPU")
+        textFields.assertValue("route_family", "local_gpu")
+        textFields.assertValue("backend_evidence", "gpu_route")
+
         assertQairt244GpuNativeMarkerBridgeFieldsPresent(text)
     }
 
@@ -161,31 +208,33 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_marker=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_event=before_compiled_model_prefill_invoke"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_settings_backend=GPU"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_signature=prefill_128"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_prompt_token_length=7"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_prefill_effective_token_length=6"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_prefill_start_position=0"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_prefill_end_position=5"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_input_kv_cache_tensor_count=32"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_output_kv_cache_tensor_count=32"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_input_kv_cache_tensors=kv0:shape=[1,2,3]:bytes=6:type=Int8"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_native_prefill_preinvoke_marker", "qairt244_gpu_prefill_preinvoke_v1")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_event", "before_compiled_model_prefill_invoke")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_settings_backend", "GPU")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_signature", "prefill_128")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_prompt_token_length", "7")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_prefill_effective_token_length", "6")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_prefill_start_position", "0")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_prefill_end_position", "5")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_input_kv_cache_tensor_count", "32")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_output_kv_cache_tensor_count", "32")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_input_kv_cache_tensors", "kv0:shape=[1,2,3]:bytes=6:type=Int8")
     }
 
     @Test
     fun `Automatic failure builds local compact diagnostics`() {
         val text = buildFailureText(PreferredBackendDryRunSetting.DEFAULT)
 
-        assertTrue(text.contains("[DEV診断: Local inference failure compact]"))
-        assertFalse(text.contains("[DEV診断: NPU S1 compact]"))
-        assertTrue(text.contains("selected_backend=Automatic"))
-        assertTrue(text.contains("requested_backend=Automatic"))
-        assertTrue(text.contains("effective_backend=Automatic"))
-        assertTrue(text.contains("route_family=local_default"))
-        assertTrue(text.contains("backend_evidence=local_default"))
-        assertFalse(text.contains("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result="))
+        assertEquals("[DEV診断: Local inference failure compact]", text.lineSequence().first())
+        assertFalse("[DEV診断: NPU S1 compact]" in text.lineSequence())
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("selected_backend", "Automatic")
+        textFields.assertValue("requested_backend", "Automatic")
+        textFields.assertValue("effective_backend", "Automatic")
+        textFields.assertValue("route_family", "local_default")
+        textFields.assertValue("backend_evidence", "local_default")
+        textFields.assertAbsent("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result")
     }
 
     @Test
@@ -235,69 +284,63 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(text.contains("[DEV診断: Local inference failure compact]"))
-        assertTrue(text.contains("route_family=local_gpu"))
-        assertTrue(text.contains("failure_stage=gpu_watchdog_timeout"))
-        assertTrue(text.contains("gpu_watchdog_timeout_ms=60000"))
-        assertTrue(text.contains("gpu_watchdog_mode=extended_dev_60s"))
-        assertTrue(text.contains("gpu_timeout_stage=engine_constructor"))
-        assertTrue(text.contains("gpu_timeout_elapsed_ms=60001"))
-        assertTrue(text.contains("gpu_engine_create_duration_ms=60001"))
-        assertTrue(text.contains("gpu_engine_create_started=true"))
-        assertTrue(text.contains("gpu_engine_create_finished=false"))
-        assertTrue(text.contains("gpu_engine_create_timeout_suspected=true"))
-        assertTrue(text.contains("guard_recommendation=switch_to_cpu_or_npu"))
-        assertTrue(text.contains("gpu_compatibility_mode=edge_gallery_like"))
-        assertTrue(text.contains("gpu_engine_config_profile=edge_gallery_like_text_only"))
-        assertTrue(text.contains("gpu_experiment_mode=edge_gallery_like"))
-        assertTrue(text.contains("gpu_experiment_modes_available=edge_gallery_like,gpu_sampler_only_minimal,gpu_no_sampling_acceleration,gpu_disable_topk_gpu_sampler_candidate,gpu_cache_dir_null,gpu_cache_dir_app_files,gpu_max_tokens_32,gpu_max_tokens_4096,gpu_cache_dir_app_files_no_sampler,gpu_cache_dir_null_no_sampler,gpu_text_only_null_modalities"))
-        assertTrue(text.contains("gpu_cache_dir_mode=gallery_like_null_for_app_model_path"))
-        assertTrue(text.contains("gpu_engine_config_model_path=/models/gemma-4-E2B-it.litertlm"))
-        assertTrue(text.contains("gpu_engine_config_model_path_tail=gemma-4-E2B-it.litertlm"))
-        assertTrue(text.contains("gpu_engine_config_cache_dir=null"))
-        assertTrue(text.contains("gpu_engine_config_backend=GPU"))
-        assertTrue(text.contains("gpu_engine_config_vision_backend=null"))
-        assertTrue(text.contains("gpu_engine_config_audio_backend=null"))
-        assertTrue(text.contains("gpu_engine_config_max_tokens=1024"))
-        assertTrue(text.contains("gpu_engine_initialize_call_state=not_reached_engine_constructor_pending"))
-        assertTrue(text.contains("gpu_timeout_checkpoint=engine_constructor"))
-        assertTrue(text.contains("generate_call_started_at_elapsed_ms=unavailable"))
-        assertTrue(text.contains("first_token_received_at_elapsed_ms=unavailable"))
-        assertTrue(text.contains("generate_before_first_token_elapsed_ms=unavailable"))
-        assertTrue(text.contains("gpu_generate_before_first_token_timeout_suspected=false"))
-        assertTrue(text.contains("gpu_sampler_config_enabled=true"))
-        assertTrue(text.contains("gpu_sampler_config_top_k=64"))
-        assertTrue(text.contains("gpu_sampler_config_top_p=0.95"))
-        assertTrue(text.contains("gpu_sampler_config_temperature=1.0"))
-        assertTrue(text.contains("gpu_sampler_acceleration_policy=gallery_sampler_config"))
-        assertTrue(text.contains("gpu_conversation_config_sampler_present=true"))
-        assertTrue(text.contains("edge_gallery_e2b_allowlist_max_tokens=4096"))
-        assertTrue(text.contains("gpu_max_tokens_alignment=differs_from_edge_gallery_e2b_allowlist"))
-        assertTrue(text.contains("gpu_options_configured=false"))
-        assertTrue(text.contains("gpu_options_source=EngineConfig_backend_only_no_explicit_GpuOptions"))
-        assertTrue(text.contains("gpu_edge_gallery_diff_applied=true"))
-        assertTrue(text.contains("gpu_litert_executor_error_file=unavailable"))
-        assertTrue(text.contains("gpu_failure_interpretation=unknown"))
-        assertTrue(text.contains("litert_lm_backend_candidates="))
-        assertTrue(text.contains("litert_lm_backend_gpu_artisan_available="))
-        assertTrue(text.contains("litert_lm_backend_cpu_artisan_available="))
-        assertTrue(text.contains("litert_lm_backend_google_tensor_artisan_available="))
-        assertTrue(text.contains("litert_lm_engine_config_artisan_api_available="))
-        assertTrue(text.contains("litert_lm_runtime_config_available="))
-        assertTrue(text.contains("litert_lm_backend_constraint_api_available="))
-        assertTrue(text.contains("litert_lm_preferred_engine_type_api_available="))
-        assertTrue(text.contains("selected_model_backend_constraint_hint=not_detected_by_path"))
-        assertTrue(text.contains("selected_model_artisan_hint=not_detected_by_path"))
-        assertTrue(text.contains("edge_gallery_artisan_static_evidence=GPU_ARTISAN,CPU_ARTISAN,GOOGLE_TENSOR_ARTISAN,Artisan_model_detected,LlmGpuArtisanExecutor"))
-        assertTrue(text.contains("litert_runtime_executor_candidates="))
-        assertTrue(text.contains("litert_runtime_executor_selection_hint="))
-        assertTrue(text.contains("litert_runtime_backend_constraint_hint="))
-        assertTrue(text.contains("litert_runtime_compiled_model_executor_hint="))
-        assertTrue(text.contains("litert_runtime_gpu_executor_hint="))
-        assertTrue(text.contains("litert_runtime_artisan_evidence="))
-        assertTrue(text.contains("gpu_generate_started=false"))
-        assertTrue(text.contains("gpu_first_token_received=false"))
-        assertTrue(text.contains("gpu_stale_callback_ignored=true"))
+        assertEquals("[DEV診断: Local inference failure compact]", text.lineSequence().first())
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("route_family", "local_gpu")
+        textFields.assertValue("failure_stage", "gpu_watchdog_timeout")
+        textFields.assertValue("gpu_watchdog_timeout_ms", "60000")
+        textFields.assertValue("gpu_watchdog_mode", "extended_dev_60s")
+        textFields.assertValue("gpu_timeout_stage", "engine_constructor")
+        textFields.assertValue("gpu_timeout_elapsed_ms", "60001")
+        textFields.assertValue("gpu_engine_create_duration_ms", "60001")
+        textFields.assertValue("gpu_engine_create_started", "true")
+        textFields.assertValue("gpu_engine_create_finished", "false")
+        textFields.assertValue("gpu_engine_create_timeout_suspected", "true")
+        textFields.assertValue("guard_recommendation", "switch_to_cpu_or_npu")
+        textFields.assertValue("gpu_compatibility_mode", "edge_gallery_like")
+        textFields.assertValue("gpu_engine_config_profile", "edge_gallery_like_text_only")
+        textFields.assertValue("gpu_experiment_mode", "edge_gallery_like")
+        textFields.assertValue(
+            "gpu_experiment_modes_available",
+            "edge_gallery_like,gpu_sampler_only_minimal,gpu_no_sampling_acceleration,gpu_disable_topk_gpu_sampler_candidate,gpu_cache_dir_null,gpu_cache_dir_app_files,gpu_max_tokens_32,gpu_max_tokens_4096,gpu_cache_dir_app_files_no_sampler,gpu_cache_dir_null_no_sampler,gpu_text_only_null_modalities",
+        )
+        textFields.assertValue("gpu_cache_dir_mode", "gallery_like_null_for_app_model_path")
+        textFields.assertValue("gpu_engine_config_model_path", "/models/gemma-4-E2B-it.litertlm")
+        textFields.assertValue("gpu_engine_config_model_path_tail", "gemma-4-E2B-it.litertlm")
+        textFields.assertValue("gpu_engine_config_cache_dir", "null")
+        textFields.assertValue("gpu_engine_config_backend", "GPU")
+        textFields.assertValue("gpu_engine_config_vision_backend", "null")
+        textFields.assertValue("gpu_engine_config_audio_backend", "null")
+        textFields.assertValue("gpu_engine_config_max_tokens", "1024")
+        textFields.assertValue("gpu_engine_initialize_call_state", "not_reached_engine_constructor_pending")
+        textFields.assertValue("gpu_timeout_checkpoint", "engine_constructor")
+        textFields.assertValue("generate_call_started_at_elapsed_ms", "unavailable")
+        textFields.assertValue("first_token_received_at_elapsed_ms", "unavailable")
+        textFields.assertValue("generate_before_first_token_elapsed_ms", "unavailable")
+        textFields.assertValue("gpu_generate_before_first_token_timeout_suspected", "false")
+        textFields.assertValue("gpu_sampler_config_enabled", "true")
+        textFields.assertValue("gpu_sampler_config_top_k", "64")
+        textFields.assertValue("gpu_sampler_config_top_p", "0.95")
+        textFields.assertValue("gpu_sampler_config_temperature", "1.0")
+        textFields.assertValue("gpu_sampler_acceleration_policy", "gallery_sampler_config")
+        textFields.assertValue("gpu_conversation_config_sampler_present", "true")
+        textFields.assertValue("edge_gallery_e2b_allowlist_max_tokens", "4096")
+        textFields.assertValue("gpu_max_tokens_alignment", "differs_from_edge_gallery_e2b_allowlist")
+        textFields.assertValue("gpu_options_configured", "false")
+        textFields.assertValue("gpu_options_source", "EngineConfig_backend_only_no_explicit_GpuOptions")
+        textFields.assertValue("gpu_edge_gallery_diff_applied", "true")
+        textFields.assertValue("gpu_litert_executor_error_file", "unavailable")
+        textFields.assertValue("gpu_failure_interpretation", "unknown")
+        assertStandardLiteRtLmApiFields(textFields)
+        textFields.assertValue("selected_model_backend_constraint_hint", "not_detected_by_path")
+        textFields.assertValue("selected_model_artisan_hint", "not_detected_by_path")
+        textFields.assertValue(
+            "edge_gallery_artisan_static_evidence",
+            "GPU_ARTISAN,CPU_ARTISAN,GOOGLE_TENSOR_ARTISAN,Artisan_model_detected,LlmGpuArtisanExecutor",
+        )
+        textFields.assertValue("gpu_generate_started", "false")
+        textFields.assertValue("gpu_first_token_received", "false")
+        textFields.assertValue("gpu_stale_callback_ignored", "true")
     }
 
     @Test
@@ -306,52 +349,26 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             selectedModelPath = "/models/gemma-4-E2B-it_qualcomm_sm8750.litertlm",
         )
 
-        assertTrue(diagnostics.backendCandidates.isNotBlank())
-        assertTrue(diagnostics.gpuArtisanAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.cpuArtisanAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.googleTensorArtisanAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.engineConfigArtisanApiAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.runtimeConfigAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.backendConstraintApiAvailable in setOf("true", "false"))
-        assertTrue(diagnostics.preferredEngineTypeApiAvailable in setOf("true", "false"))
+        assertEquals("CPU,GPU,NPU", diagnostics.backendCandidates)
+        assertEquals("false", diagnostics.gpuArtisanAvailable)
+        assertEquals("false", diagnostics.cpuArtisanAvailable)
+        assertEquals("false", diagnostics.googleTensorArtisanAvailable)
+        assertEquals("false", diagnostics.engineConfigArtisanApiAvailable)
+        assertEquals("false", diagnostics.runtimeConfigAvailable)
+        assertEquals("false", diagnostics.backendConstraintApiAvailable)
+        assertEquals("false", diagnostics.preferredEngineTypeApiAvailable)
         assertEquals("path_contains_sm8750_or_qualcomm", diagnostics.selectedModelBackendConstraintHint)
         assertEquals("not_detected_by_path", diagnostics.selectedModelArtisanHint)
-        assertTrue(diagnostics.edgeGalleryArtisanStaticEvidence.contains("GPU_ARTISAN"))
-        assertTrue(diagnostics.runtimeExecutorCandidates.isNotBlank())
-        assertTrue(
-            diagnostics.runtimeExecutorSelectionHint in setOf(
-                "public_api_executor_selection_surface_detected",
-                "runtime_config_public_but_no_executor_selection_surface",
-                "public_api_executor_selection_surface_unavailable",
-            ),
+        assertEquals(
+            "GPU_ARTISAN,CPU_ARTISAN,GOOGLE_TENSOR_ARTISAN,Artisan_model_detected,LlmGpuArtisanExecutor",
+            diagnostics.edgeGalleryArtisanStaticEvidence,
         )
-        assertTrue(
-            diagnostics.runtimeBackendConstraintHint in setOf(
-                "public_api_backend_constraint_surface_detected",
-                "public_api_backend_constraint_surface_unavailable",
-            ),
-        )
-        assertTrue(
-            diagnostics.runtimeCompiledModelExecutorHint in setOf(
-                "public_api_compiled_model_executor_surface_detected",
-                "native_or_internal_compiled_model_executor_only",
-            ),
-        )
-        assertTrue(
-            diagnostics.runtimeGpuExecutorHint in setOf(
-                "public_backend_gpu_artisan_available",
-                "public_gpu_executor_surface_detected",
-                "public_backend_gpu_only",
-                "no_public_gpu_executor_surface_detected",
-            ),
-        )
-        assertTrue(
-            diagnostics.runtimeArtisanEvidence in setOf(
-                "public_api_artisan_surface_detected",
-                "edge_gallery_static_only_public_api_unavailable",
-                "none_detected",
-            ),
-        )
+        assertEquals("Backend.GPU,GPU", diagnostics.runtimeExecutorCandidates)
+        assertEquals("public_api_executor_selection_surface_unavailable", diagnostics.runtimeExecutorSelectionHint)
+        assertEquals("public_api_backend_constraint_surface_unavailable", diagnostics.runtimeBackendConstraintHint)
+        assertEquals("native_or_internal_compiled_model_executor_only", diagnostics.runtimeCompiledModelExecutorHint)
+        assertEquals("public_backend_gpu_only", diagnostics.runtimeGpuExecutorHint)
+        assertEquals("edge_gallery_static_only_public_api_unavailable", diagnostics.runtimeArtisanEvidence)
     }
 
     @Test
@@ -423,28 +440,29 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(text.contains("failure_stage=gpu_watchdog_timeout"))
-        assertTrue(text.contains("gpu_watchdog_failure_stage=gpu_watchdog_timeout_generate_before_first_token"))
-        assertTrue(text.contains("gpu_timeout_stage=generate_before_first_token"))
-        assertTrue(text.contains("engine_initialize_finished=true"))
-        assertTrue(text.contains("conversation_create_finished=true"))
-        assertTrue(text.contains("generate_started=true"))
-        assertTrue(text.contains("first_token_received=false"))
-        assertTrue(text.contains("gpu_last_known_stage=generate_started"))
-        assertTrue(text.contains("gpu_timeout_checkpoint=generate_started"))
-        assertTrue(text.contains("generate_call_started_at_elapsed_ms=1234"))
-        assertTrue(text.contains("first_token_received_at_elapsed_ms=unavailable"))
-        assertTrue(text.contains("generate_before_first_token_elapsed_ms=58767"))
-        assertTrue(text.contains("gpu_generate_before_first_token_timeout_suspected=true"))
-        assertTrue(text.contains("stale_callback_ignored=true"))
-        assertTrue(text.contains("held_engine_exists=true"))
-        assertTrue(text.contains("held_engine_reused=false"))
-        assertTrue(text.contains("experiment_mode=gpu_no_sampling_acceleration"))
-        assertTrue(text.contains("gpu_sampler_config_enabled=false"))
-        assertTrue(text.contains("gpu_conversation_config_sampler_present=false"))
-        assertTrue(text.contains("gpu_sampler_acceleration_policy=conversation_config_without_sampler"))
-        assertTrue(text.contains("gpu_failure_interpretation=normal_route_generate_hangs_after_successful_initialize"))
-        assertTrue(text.contains("gpu_route_divergence_point=normal_route_generate_started_before_first_token_timeout"))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("failure_stage", "gpu_watchdog_timeout")
+        textFields.assertValue("gpu_watchdog_failure_stage", "gpu_watchdog_timeout_generate_before_first_token")
+        textFields.assertValue("gpu_timeout_stage", "generate_before_first_token")
+        textFields.assertValue("gpu_engine_initialize_finished", "true")
+        textFields.assertValue("gpu_conversation_create_finished", "true")
+        textFields.assertValue("gpu_generate_started", "true")
+        textFields.assertValue("gpu_first_token_received", "false")
+        textFields.assertValue("gpu_last_known_stage", "generate_started")
+        textFields.assertValue("gpu_timeout_checkpoint", "generate_started")
+        textFields.assertValue("generate_call_started_at_elapsed_ms", "1234")
+        textFields.assertValue("first_token_received_at_elapsed_ms", "unavailable")
+        textFields.assertValue("generate_before_first_token_elapsed_ms", "58767")
+        textFields.assertValue("gpu_generate_before_first_token_timeout_suspected", "true")
+        textFields.assertValue("stale_callback_ignored", "true")
+        textFields.assertValue("held_engine_exists", "true")
+        textFields.assertValue("held_engine_reused", "false")
+        textFields.assertValue("experiment_mode", "gpu_no_sampling_acceleration")
+        textFields.assertValue("gpu_sampler_config_enabled", "false")
+        textFields.assertValue("gpu_conversation_config_sampler_present", "false")
+        textFields.assertValue("gpu_sampler_acceleration_policy", "conversation_config_without_sampler")
+        textFields.assertValue("gpu_failure_interpretation", "normal_route_generate_hangs_after_successful_initialize")
+        textFields.assertValue("gpu_route_divergence_point", "normal_route_generate_started_before_first_token_timeout")
     }
 
     @Test
@@ -504,20 +522,22 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("debug_lami_gpu_generate_probe_mode=raw_callback_only"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_call_entered=true"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_call_returned=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_invoked_count=0"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_stall_interpretation=native_generate_no_callback"))
-        assertTrue(routeDiagnostics.contains("callback_route_diff=gpu_generate_entered_no_callback"))
-        assertTrue(compact.contains("debug_lami_gpu_generate_probe_mode=raw_callback_only"))
-        assertTrue(compact.contains("gpu_generate_call_entered=true"))
-        assertTrue(compact.contains("gpu_generate_call_returned=true"))
-        assertTrue(compact.contains("gpu_callback_invoked_count=0"))
-        assertTrue(compact.contains("gpu_done_true_seen=false"))
-        assertTrue(compact.contains("gpu_callback_exception_class=none"))
-        assertTrue(compact.contains("gpu_generate_stall_interpretation=native_generate_no_callback"))
-        assertTrue(compact.contains("callback_route_diff=gpu_generate_entered_no_callback"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("debug_lami_gpu_generate_probe_mode", "raw_callback_only")
+        routeDiagnosticsFields.assertValue("gpu_generate_call_entered", "true")
+        routeDiagnosticsFields.assertValue("gpu_generate_call_returned", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_invoked_count", "0")
+        routeDiagnosticsFields.assertValue("gpu_generate_stall_interpretation", "native_generate_no_callback")
+        routeDiagnosticsFields.assertValue("callback_route_diff", "gpu_generate_entered_no_callback")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("debug_lami_gpu_generate_probe_mode", "raw_callback_only")
+        compactFields.assertValue("gpu_generate_call_entered", "true")
+        compactFields.assertValue("gpu_generate_call_returned", "true")
+        compactFields.assertValue("gpu_callback_invoked_count", "0")
+        compactFields.assertValue("gpu_done_true_seen", "false")
+        compactFields.assertValue("gpu_callback_exception_class", "none")
+        compactFields.assertValue("gpu_generate_stall_interpretation", "native_generate_no_callback")
+        compactFields.assertValue("callback_route_diff", "gpu_generate_entered_no_callback")
     }
 
     @Test
@@ -583,20 +603,22 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("failure_stage=gpu_raw_callback_probe_success"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_non_empty_text_count=12"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_stall_interpretation=gpu_callback_text_observed"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_success_classification=gpu_callback_text_observed"))
-        assertTrue(routeDiagnostics.contains("gpu_raw_callback_probe_status=success"))
-        assertTrue(routeDiagnostics.contains("gpu_failure_interpretation=gpu_raw_callback_success_ui_path_needs_promotion"))
-        assertTrue(routeDiagnostics.contains("litert_compiled_model_executor_failure_category=unknown"))
-        assertTrue(compact.contains("status=diagnostic_success"))
-        assertTrue(compact.contains("reason=gpu_raw_callback_probe_success"))
-        assertTrue(compact.contains("failure_stage=gpu_raw_callback_probe_success"))
-        assertTrue(compact.contains("gpu_raw_callback_probe_status=success"))
-        assertTrue(compact.contains("gpu_failure_interpretation=gpu_raw_callback_success_ui_path_needs_promotion"))
-        assertTrue(compact.contains("litert_compiled_model_executor_failure_category=unknown"))
-        assertFalse(compact.contains("gpu_generate_exception_summary=failed_to_invoke_compiled_model"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("failure_stage", "gpu_raw_callback_probe_success")
+        routeDiagnosticsFields.assertValue("gpu_callback_non_empty_text_count", "12")
+        routeDiagnosticsFields.assertValue("gpu_generate_stall_interpretation", "gpu_callback_text_observed")
+        routeDiagnosticsFields.assertValue("gpu_callback_success_classification", "gpu_callback_text_observed")
+        routeDiagnosticsFields.assertValue("gpu_raw_callback_probe_status", "success")
+        routeDiagnosticsFields.assertValue("gpu_failure_interpretation", "gpu_raw_callback_success_ui_path_needs_promotion")
+        routeDiagnosticsFields.assertValue("litert_compiled_model_executor_failure_category", "unknown")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("status", "diagnostic_success")
+        compactFields.assertValue("reason", "gpu_raw_callback_probe_success")
+        compactFields.assertValue("failure_stage", "gpu_raw_callback_probe_success")
+        compactFields.assertValue("gpu_raw_callback_probe_status", "success")
+        compactFields.assertValue("gpu_failure_interpretation", "gpu_raw_callback_success_ui_path_needs_promotion")
+        compactFields.assertValue("litert_compiled_model_executor_failure_category", "unknown")
+        compactFields.assertValue("gpu_generate_exception_summary", "unknown")
     }
 
     @Test
@@ -657,20 +679,22 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("debug_lami_gpu_generate_probe_mode=callback_to_ui"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_to_ui_enabled=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_text_promoted_to_ui=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_promoted_text_length=7"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_promoted_non_empty_count=3"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_success_classification=gpu_callback_text_promoted_to_ui"))
-        assertTrue(routeDiagnostics.contains("gpu_ui_append_started=true"))
-        assertTrue(routeDiagnostics.contains("gpu_ui_append_finished=true"))
-        assertTrue(routeDiagnostics.contains("gpu_ui_first_visible_text_elapsed_ms=1111"))
-        assertTrue(routeDiagnostics.contains("gpu_streaming_completion_reason=flow_completed_non_empty_response"))
-        assertTrue(compact.contains("status=success"))
-        assertTrue(compact.contains("gpu_callback_to_ui_enabled=true"))
-        assertTrue(compact.contains("gpu_callback_text_promoted_to_ui=true"))
-        assertTrue(compact.contains("gpu_callback_success_classification=gpu_callback_text_promoted_to_ui"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("debug_lami_gpu_generate_probe_mode", "callback_to_ui")
+        routeDiagnosticsFields.assertValue("gpu_callback_to_ui_enabled", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_text_promoted_to_ui", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_promoted_text_length", "7")
+        routeDiagnosticsFields.assertValue("gpu_callback_promoted_non_empty_count", "3")
+        routeDiagnosticsFields.assertValue("gpu_callback_success_classification", "gpu_callback_text_promoted_to_ui")
+        routeDiagnosticsFields.assertValue("gpu_ui_append_started", "true")
+        routeDiagnosticsFields.assertValue("gpu_ui_append_finished", "true")
+        routeDiagnosticsFields.assertValue("gpu_ui_first_visible_text_elapsed_ms", "1111")
+        routeDiagnosticsFields.assertValue("gpu_streaming_completion_reason", "flow_completed_non_empty_response")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("status", "success")
+        compactFields.assertValue("gpu_callback_to_ui_enabled", "true")
+        compactFields.assertValue("gpu_callback_text_promoted_to_ui", "true")
+        compactFields.assertValue("gpu_callback_success_classification", "gpu_callback_text_promoted_to_ui")
     }
 
     @Test
@@ -731,17 +755,19 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("debug_lami_gpu_generate_probe_mode=normal_callback_streaming"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_to_ui_enabled=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_text_promoted_to_ui=true"))
-        assertTrue(routeDiagnostics.contains("gpu_ui_append_finished=true"))
-        assertTrue(routeDiagnostics.contains("gpu_streaming_completion_reason=flow_completed_non_empty_response"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_stall_interpretation=gpu_callback_text_observed"))
-        assertTrue(compact.contains("status=success"))
-        assertTrue(compact.contains("failure_stage=none"))
-        assertTrue(compact.contains("debug_lami_gpu_generate_probe_mode=normal_callback_streaming"))
-        assertTrue(compact.contains("gpu_callback_text_promoted_to_ui=true"))
-        assertTrue(compact.contains("gpu_ui_append_finished=true"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("debug_lami_gpu_generate_probe_mode", "normal_callback_streaming")
+        routeDiagnosticsFields.assertValue("gpu_callback_to_ui_enabled", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_text_promoted_to_ui", "true")
+        routeDiagnosticsFields.assertValue("gpu_ui_append_finished", "true")
+        routeDiagnosticsFields.assertValue("gpu_streaming_completion_reason", "flow_completed_non_empty_response")
+        routeDiagnosticsFields.assertValue("gpu_generate_stall_interpretation", "gpu_callback_text_observed")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("status", "success")
+        compactFields.assertValue("failure_stage", "none")
+        compactFields.assertValue("debug_lami_gpu_generate_probe_mode", "normal_callback_streaming")
+        compactFields.assertValue("gpu_callback_text_promoted_to_ui", "true")
+        compactFields.assertValue("gpu_ui_append_finished", "true")
     }
 
     @Test
@@ -823,49 +849,50 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("debug_lami_gpu_generate_probe_mode=normal"))
-        assertTrue(routeDiagnostics.contains("gpu_normal_route_use_callback_streaming=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_path_selected=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_path_reason=dev_gate_normal_route"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_success_count=1"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_non_empty_callback_count=461"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_done_true_seen=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_final_text_length=1200"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_reused_held_engine=true"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_completion_reason=flow_completed_non_empty_response"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_failure_reason=none"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_expected_edge_gallery_e2b=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_model_size_bytes=2588147712"))
-        assertTrue(
-            routeDiagnostics.contains(
-                "standard_gpu_probe_model_sha256_expected=181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
-            ),
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("debug_lami_gpu_generate_probe_mode", "normal")
+        routeDiagnosticsFields.assertValue("gpu_normal_route_use_callback_streaming", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_path_selected", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_path_reason", "dev_gate_normal_route")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_success_count", "1")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_non_empty_callback_count", "461")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_done_true_seen", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_final_text_length", "1200")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_reused_held_engine", "true")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_completion_reason", "flow_completed_non_empty_response")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_failure_reason", "none")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_expected_edge_gallery_e2b", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_model_size_bytes", "2588147712")
+        routeDiagnosticsFields.assertValue(
+            "standard_gpu_probe_model_sha256_expected",
+            "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
         )
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_model_sha256_actual=device_unavailable"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_model_identity_hint=edge_gallery_e2b_expected"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_runtime_stack=standardDebug"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_callback_streaming_gate=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_result_candidate=success"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_enabled=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_eligible=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_block_reason=none"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_model_size_bytes=2588147712"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_model_identity_hint=edge_gallery_e2b_expected"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_runtime_stack=standardDebug_dev_gate"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_result=success"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_text_promoted_to_ui=true"))
-        assertTrue(routeDiagnostics.contains("gpu_ui_append_finished=true"))
-        assertTrue(routeDiagnostics.contains("gpu_streaming_completion_reason=flow_completed_non_empty_response"))
-        assertTrue(compact.contains("status=success"))
-        assertTrue(compact.contains("failure_stage=none"))
-        assertTrue(compact.contains("gpu_normal_route_use_callback_streaming=true"))
-        assertTrue(compact.contains("gpu_callback_streaming_path_selected=true"))
-        assertTrue(compact.contains("gpu_callback_streaming_failure_reason=none"))
-        assertTrue(compact.contains("standard_gpu_probe_expected_edge_gallery_e2b=true"))
-        assertTrue(compact.contains("standard_gpu_probe_result_candidate=success"))
-        assertTrue(compact.contains("standard_gpu_runtime_alignment_candidate_enabled=true"))
-        assertTrue(compact.contains("standard_gpu_runtime_alignment_candidate_eligible=true"))
-        assertTrue(compact.contains("standard_gpu_runtime_alignment_candidate_result=success"))
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_model_sha256_actual", "device_unavailable")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_model_identity_hint", "edge_gallery_e2b_expected")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_runtime_stack", "standardDebug")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_callback_streaming_gate", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_result_candidate", "success")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_enabled", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_eligible", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_block_reason", "none")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_model_size_bytes", "2588147712")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_model_identity_hint", "edge_gallery_e2b_expected")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_runtime_stack", "standardDebug_dev_gate")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "success")
+        routeDiagnosticsFields.assertValue("gpu_callback_text_promoted_to_ui", "true")
+        routeDiagnosticsFields.assertValue("gpu_ui_append_finished", "true")
+        routeDiagnosticsFields.assertValue("gpu_streaming_completion_reason", "flow_completed_non_empty_response")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("status", "success")
+        compactFields.assertValue("failure_stage", "none")
+        compactFields.assertValue("gpu_normal_route_use_callback_streaming", "true")
+        compactFields.assertValue("gpu_callback_streaming_path_selected", "true")
+        compactFields.assertValue("gpu_callback_streaming_failure_reason", "none")
+        compactFields.assertValue("standard_gpu_probe_expected_edge_gallery_e2b", "true")
+        compactFields.assertValue("standard_gpu_probe_result_candidate", "success")
+        compactFields.assertValue("standard_gpu_runtime_alignment_candidate_enabled", "true")
+        compactFields.assertValue("standard_gpu_runtime_alignment_candidate_eligible", "true")
+        compactFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "success")
     }
 
     @Test
@@ -935,31 +962,25 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_expected_edge_gallery_e2b=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_callback_streaming_gate=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_result_candidate=failure"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_enabled=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_eligible=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_result=failure"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_mismatch_summary=runtime_stack_mismatch_suspected"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_single_so_swap_forbidden=true"))
-        assertTrue(
-            routeDiagnostics.contains(
-                "standard_gpu_runtime_stack_promotion_blocked_reason=standard_runtime_stack_not_aligned",
-            ),
-        )
-        assertTrue(routeDiagnostics.contains("gpu_generate_exception_error_line=735"))
-        assertTrue(compact.contains("standard_gpu_probe_expected_edge_gallery_e2b=true"))
-        assertTrue(compact.contains("standard_gpu_probe_result_candidate=failure"))
-        assertTrue(compact.contains("standard_gpu_runtime_alignment_candidate_result=failure"))
-        assertTrue(compact.contains("standard_gpu_runtime_stack_mismatch_summary=runtime_stack_mismatch_suspected"))
-        assertTrue(compact.contains("standard_gpu_runtime_stack_single_so_swap_forbidden=true"))
-        assertTrue(
-            compact.contains(
-                "standard_gpu_runtime_stack_promotion_blocked_reason=standard_runtime_stack_not_aligned",
-            ),
-        )
-        assertTrue(compact.contains("litert_lm_error_status_code=13"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_expected_edge_gallery_e2b", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_callback_streaming_gate", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_result_candidate", "failure")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_enabled", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_eligible", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "failure")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_stack_mismatch_summary", "runtime_stack_mismatch_suspected")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_stack_single_so_swap_forbidden", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_stack_promotion_blocked_reason", "standard_runtime_stack_not_aligned")
+        routeDiagnosticsFields.assertValue("gpu_generate_exception_error_line", "735")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("standard_gpu_probe_expected_edge_gallery_e2b", "true")
+        compactFields.assertValue("standard_gpu_probe_result_candidate", "failure")
+        compactFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "failure")
+        compactFields.assertValue("standard_gpu_runtime_stack_mismatch_summary", "runtime_stack_mismatch_suspected")
+        compactFields.assertValue("standard_gpu_runtime_stack_single_so_swap_forbidden", "true")
+        compactFields.assertValue("standard_gpu_runtime_stack_promotion_blocked_reason", "standard_runtime_stack_not_aligned")
+        compactFields.assertValue("litert_lm_error_status_code", "13")
     }
 
     @Test
@@ -1019,30 +1040,38 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_source_flavor=standard"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_liblitert_present=true"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_liblitertlm_jni_present=true"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_marker_expected=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_artifact_marker_present=false"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_native_hook_present=false"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_dispatch_qualcomm_present=true"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_compiler_plugin_qualcomm_present=true"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_loaded_gemma_constraint_provider_present=true"))
-        assertTrue(routeDiagnostics.contains("runtime_stack_alignment_interpretation=standard_runtime_stack_mismatch_candidate"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_mismatch_high_priority_candidates=libLiteRt.so,liblitertlm_jni.so,libLiteRtDispatch_Qualcomm.so,libLiteRtCompilerPlugin_Qualcomm.so,libGemmaModelConstraintProvider.so"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_required_alignment_unit=libLiteRt.so+liblitertlm_jni.so+libLiteRtDispatch_Qualcomm.so+libLiteRtCompilerPlugin_Qualcomm.so+libGemmaModelConstraintProvider.so"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_mismatch_summary=runtime_stack_mismatch_suspected"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_stack_promotion_blocked_reason=standard_runtime_stack_not_aligned"))
-        assertTrue(compact.contains("runtime_stack_loaded_source_flavor=standard"))
-        assertTrue(compact.contains("runtime_stack_loaded_liblitert_present=true"))
-        assertTrue(compact.contains("runtime_stack_loaded_liblitertlm_jni_present=true"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_marker_expected=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_artifact_marker_present=false"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_native_hook_present=false"))
-        assertTrue(compact.contains("runtime_stack_alignment_interpretation=standard_runtime_stack_mismatch_candidate"))
-        assertTrue(compact.contains("standard_gpu_runtime_alignment_candidate_result=failure"))
-        assertTrue(compact.contains("standard_gpu_runtime_stack_mismatch_summary=runtime_stack_mismatch_suspected"))
-        assertTrue(compact.contains("standard_gpu_runtime_stack_promotion_blocked_reason=standard_runtime_stack_not_aligned"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_source_flavor", "standard")
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_liblitert_present", "true")
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_liblitertlm_jni_present", "true")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "false")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_dispatch_qualcomm_present", "true")
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_compiler_plugin_qualcomm_present", "true")
+        routeDiagnosticsFields.assertValue("runtime_stack_loaded_gemma_constraint_provider_present", "true")
+        routeDiagnosticsFields.assertValue("runtime_stack_alignment_interpretation", "standard_runtime_stack_mismatch_candidate")
+        routeDiagnosticsFields.assertValue(
+            "standard_gpu_runtime_stack_mismatch_high_priority_candidates",
+            "libLiteRt.so,liblitertlm_jni.so,libLiteRtDispatch_Qualcomm.so,libLiteRtCompilerPlugin_Qualcomm.so,libGemmaModelConstraintProvider.so",
+        )
+        routeDiagnosticsFields.assertValue(
+            "standard_gpu_runtime_stack_required_alignment_unit",
+            "libLiteRt.so+liblitertlm_jni.so+libLiteRtDispatch_Qualcomm.so+libLiteRtCompilerPlugin_Qualcomm.so+libGemmaModelConstraintProvider.so",
+        )
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_stack_mismatch_summary", "runtime_stack_mismatch_suspected")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_stack_promotion_blocked_reason", "standard_runtime_stack_not_aligned")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("runtime_stack_loaded_source_flavor", "standard")
+        compactFields.assertValue("runtime_stack_loaded_liblitert_present", "true")
+        compactFields.assertValue("runtime_stack_loaded_liblitertlm_jni_present", "true")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "false")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
+        compactFields.assertValue("runtime_stack_alignment_interpretation", "standard_runtime_stack_mismatch_candidate")
+        compactFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "failure")
+        compactFields.assertValue("standard_gpu_runtime_stack_mismatch_summary", "runtime_stack_mismatch_suspected")
+        compactFields.assertValue("standard_gpu_runtime_stack_promotion_blocked_reason", "standard_runtime_stack_not_aligned")
     }
 
     @Test
@@ -1089,32 +1118,29 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_marker_expected=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_artifact_marker_present=true"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_artifact_marker_source="))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_native_hook_present=false"))
-        assertTrue(routeDiagnostics.contains("gpu_native_prefill_preinvoke_native_hook_result=unavailable:UnsatisfiedLinkError"))
-        assertTrue(routeDiagnostics.contains("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result=failure"))
-        assertTrue(routeDiagnostics.contains("qairt244_gpu_prefill_preinvoke_native_marker_string=unavailable"))
-        assertTrue(routeDiagnostics.contains("qairt244_gpu_prefill_preinvoke_jni_symbol_available=false"))
-        assertTrue(routeDiagnostics.contains("qairt244_gpu_prefill_preinvoke_native_marker_available=false"))
-        assertTrue(routeDiagnostics.contains("qairt244_gpu_prefill_preinvoke_native_marker_exception_class=UnsatisfiedLinkError"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_marker_expected=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_artifact_marker_present=true"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_artifact_marker_source="))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_native_hook_present=false"))
-        assertTrue(compact.contains("gpu_native_prefill_preinvoke_native_hook_result=unavailable:UnsatisfiedLinkError"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "true")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", nativeDir.resolve("liblitertlm_jni.so").absolutePath)
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_native_hook_result", "unavailable:UnsatisfiedLinkError")
+        routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result", "failure")
+        routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_string", "unavailable")
+        routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_jni_symbol_available", "false")
+        routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_available", "false")
+        routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_exception_class", "UnsatisfiedLinkError")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "true")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", nativeDir.resolve("liblitertlm_jni.so").absolutePath)
+        compactFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_native_hook_result", "unavailable:UnsatisfiedLinkError")
         assertQairt244GpuNativeMarkerBridgeFieldsPresent(compact)
-        assertTrue(compact.contains("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result=failure"))
-        assertTrue(compact.contains("qairt244_gpu_prefill_preinvoke_jni_symbol_available=false"))
-        assertTrue(compact.contains("qairt244_gpu_prefill_preinvoke_native_marker_available=false"))
-        assertTrue(compact.contains("qairt244_gpu_prefill_preinvoke_native_marker_exception_class=UnsatisfiedLinkError"))
-        assertEquals(
-            1,
-            compact.lineSequence()
-                .count { it.startsWith("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result=") },
-        )
-        assertFalse(compact.contains("gpu_native_prefill_preinvoke_event=before_compiled_model_prefill_invoke"))
+        compactFields.assertValue("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result", "failure")
+        compactFields.assertValue("qairt244_gpu_prefill_preinvoke_jni_symbol_available", "false")
+        compactFields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_available", "false")
+        compactFields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_exception_class", "UnsatisfiedLinkError")
+        compactFields.assertValue("gpu_native_prefill_preinvoke_event", "unavailable")
     }
 
     @Test
@@ -1209,20 +1235,22 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             flags = LocalRouteDiagnosticFlags(failureStage = "none"),
         )
 
-        assertFalse(cpuDiagnostics.contains("runtime_stack_loaded_source_flavor="))
-        assertFalse(npuDiagnostics.contains("runtime_stack_loaded_source_flavor="))
-        assertFalse(cpuDiagnostics.contains("minimal_runtime_probe_flavor="))
-        assertFalse(npuDiagnostics.contains("minimal_runtime_probe_flavor="))
-        assertFalse(cpuDiagnostics.contains("standard_gpu_minimal_runtime_candidate_flavor="))
-        assertFalse(npuDiagnostics.contains("standard_gpu_minimal_runtime_candidate_flavor="))
-        assertFalse(cpuDiagnostics.contains("standard_gpu_minimal_runtime_candidate_enabled="))
-        assertFalse(npuDiagnostics.contains("standard_gpu_minimal_runtime_candidate_enabled="))
-        assertFalse(cpuDiagnostics.contains("standard_gpu_runtime_stack_mismatch_summary="))
-        assertFalse(npuDiagnostics.contains("standard_gpu_runtime_stack_mismatch_summary="))
-        assertFalse(cpuDiagnostics.contains("gpu_native_prefill_preinvoke_marker_expected="))
-        assertFalse(npuDiagnostics.contains("gpu_native_prefill_preinvoke_marker_expected="))
-        assertFalse(cpuDiagnostics.contains("gpu_native_prefill_preinvoke_artifact_marker_present="))
-        assertFalse(npuDiagnostics.contains("gpu_native_prefill_preinvoke_artifact_marker_present="))
+        val cpuDiagnosticsFields = DiagnosticFields.parse(cpuDiagnostics)
+        cpuDiagnosticsFields.assertAbsent("runtime_stack_loaded_source_flavor")
+        val npuDiagnosticsFields = DiagnosticFields.parse(npuDiagnostics)
+        npuDiagnosticsFields.assertAbsent("runtime_stack_loaded_source_flavor")
+        cpuDiagnosticsFields.assertAbsent("minimal_runtime_probe_flavor")
+        npuDiagnosticsFields.assertAbsent("minimal_runtime_probe_flavor")
+        cpuDiagnosticsFields.assertAbsent("standard_gpu_minimal_runtime_candidate_flavor")
+        npuDiagnosticsFields.assertAbsent("standard_gpu_minimal_runtime_candidate_flavor")
+        cpuDiagnosticsFields.assertAbsent("standard_gpu_minimal_runtime_candidate_enabled")
+        npuDiagnosticsFields.assertAbsent("standard_gpu_minimal_runtime_candidate_enabled")
+        cpuDiagnosticsFields.assertAbsent("standard_gpu_runtime_stack_mismatch_summary")
+        npuDiagnosticsFields.assertAbsent("standard_gpu_runtime_stack_mismatch_summary")
+        cpuDiagnosticsFields.assertAbsent("gpu_native_prefill_preinvoke_marker_expected")
+        npuDiagnosticsFields.assertAbsent("gpu_native_prefill_preinvoke_marker_expected")
+        cpuDiagnosticsFields.assertAbsent("gpu_native_prefill_preinvoke_artifact_marker_present")
+        npuDiagnosticsFields.assertAbsent("gpu_native_prefill_preinvoke_artifact_marker_present")
     }
 
     @Test
@@ -1245,8 +1273,9 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertFalse(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_enabled="))
-        assertFalse(routeDiagnostics.contains("standard_gpu_runtime_stack_mismatch_summary="))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertAbsent("standard_gpu_runtime_alignment_candidate_enabled")
+        routeDiagnosticsFields.assertAbsent("standard_gpu_runtime_stack_mismatch_summary")
     }
 
     @Test
@@ -1281,16 +1310,13 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             elapsedMs = 2_000L,
         )
 
-        assertTrue(routeDiagnostics.contains("standard_gpu_probe_expected_edge_gallery_e2b=true"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_enabled=false"))
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_eligible=false"))
-        assertTrue(
-            routeDiagnostics.contains(
-                "standard_gpu_runtime_alignment_candidate_block_reason=candidate_gate_disabled",
-            ),
-        )
-        assertTrue(routeDiagnostics.contains("standard_gpu_runtime_alignment_candidate_result=failure"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_exception_error_line=735"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("standard_gpu_probe_expected_edge_gallery_e2b", "true")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_enabled", "false")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_eligible", "false")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_block_reason", "candidate_gate_disabled")
+        routeDiagnosticsFields.assertValue("standard_gpu_runtime_alignment_candidate_result", "failure")
+        routeDiagnosticsFields.assertValue("gpu_generate_exception_error_line", "735")
     }
 
     @Test
@@ -1342,34 +1368,24 @@ class LocalInferenceFailureCompactDiagnosticsTest {
                 ),
             )
 
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_enabled=true"))
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_eligible=false"))
-            assertTrue(
-                routeDiagnostics.contains(
-                    "standard_gpu_minimal_runtime_candidate_block_reason=liblitert_sha_mismatch",
-                ),
-            )
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_result=failure"))
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_success_gate=false"))
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_dispatch_present=false"))
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_compiler_plugin_present=false"))
-            assertTrue(routeDiagnostics.contains("standard_gpu_minimal_runtime_candidate_constraint_provider_present=false"))
-            assertTrue(
-                routeDiagnostics.contains(
-                    "standard_gpu_minimal_runtime_candidate_runtime_stack=standardDebug_minimal_runtime_dev_gate",
-                ),
-            )
-            assertTrue(
-                routeDiagnostics.contains(
-                    "standard_gpu_minimal_runtime_candidate_interpretation=blocked:liblitert_sha_mismatch",
-                ),
-            )
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_enabled=true"))
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_eligible=false"))
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_result=failure"))
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_dispatch_present=false"))
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_compiler_plugin_present=false"))
-            assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_constraint_provider_present=false"))
+            val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_enabled", "true")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_eligible", "false")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_block_reason", "liblitert_sha_mismatch")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_result", "failure")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_success_gate", "false")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_dispatch_present", "false")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_compiler_plugin_present", "false")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_constraint_provider_present", "false")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_runtime_stack", "standardDebug_minimal_runtime_dev_gate")
+            routeDiagnosticsFields.assertValue("standard_gpu_minimal_runtime_candidate_interpretation", "blocked:liblitert_sha_mismatch")
+            val compactFields = DiagnosticFields.parse(compact)
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_enabled", "true")
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_eligible", "false")
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_result", "failure")
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_dispatch_present", "false")
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_compiler_plugin_present", "false")
+            compactFields.assertValue("standard_gpu_minimal_runtime_candidate_constraint_provider_present", "false")
         } finally {
             System.clearProperty("debug.lami.standard_gpu_minimal_runtime_candidate")
             model.delete()
@@ -1521,32 +1537,23 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_flavor=true"))
-        assertTrue(
-            compact.contains(
-                "standard_gpu_minimal_runtime_candidate_application_id=io.github.ninbyo02.lami.gpustandardminimal",
-            ),
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_flavor", "true")
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_application_id", "io.github.ninbyo02.lami.gpustandardminimal")
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_result", "success")
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_success_gate", "true")
+        compactFields.assertValue(
+            "standard_gpu_minimal_runtime_candidate_loaded_liblitert_sha256",
+            "$STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERT_SHA256",
         )
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_result=success"))
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_success_gate=true"))
-        assertTrue(
-            compact.contains(
-                "standard_gpu_minimal_runtime_candidate_loaded_liblitert_sha256=$STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERT_SHA256",
-            ),
+        compactFields.assertValue(
+            "standard_gpu_minimal_runtime_candidate_loaded_liblitertlm_jni_sha256",
+            "$STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERTLM_JNI_SHA256",
         )
-        assertTrue(
-            compact.contains(
-                "standard_gpu_minimal_runtime_candidate_loaded_liblitertlm_jni_sha256=$STANDARD_GPU_MINIMAL_RUNTIME_CANDIDATE_LITERTLM_JNI_SHA256",
-            ),
-        )
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_dispatch_present=false"))
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_compiler_plugin_present=false"))
-        assertTrue(compact.contains("standard_gpu_minimal_runtime_candidate_constraint_provider_present=false"))
-        assertTrue(
-            compact.contains(
-                "runtime_stack_alignment_interpretation=standard_gpu_minimal_runtime_candidate_stack_success",
-            ),
-        )
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_dispatch_present", "false")
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_compiler_plugin_present", "false")
+        compactFields.assertValue("standard_gpu_minimal_runtime_candidate_constraint_provider_present", "false")
+        compactFields.assertValue("runtime_stack_alignment_interpretation", "standard_gpu_minimal_runtime_candidate_stack_success")
     }
 
     @Test
@@ -1611,13 +1618,15 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_callback_exception_class=java.lang.IllegalStateException"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_stall_interpretation=callback_exception_before_first_token"))
-        assertTrue(compact.contains("gpu_callback_exception_class=java.lang.IllegalStateException"))
-        assertFalse(routeDiagnostics.contains("gpu_callback_exception_message="))
-        assertFalse(routeDiagnostics.contains("gpu_callback_exception_chain="))
-        assertTrue(compact.contains("gpu_callback_exception_stage=flow_collect_callback"))
-        assertTrue(compact.contains("gpu_generate_stall_interpretation=callback_exception_before_first_token"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_callback_exception_class", "java.lang.IllegalStateException")
+        routeDiagnosticsFields.assertValue("gpu_generate_stall_interpretation", "callback_exception_before_first_token")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_callback_exception_class", "java.lang.IllegalStateException")
+        routeDiagnosticsFields.assertAbsent("gpu_callback_exception_message")
+        routeDiagnosticsFields.assertAbsent("gpu_callback_exception_chain")
+        compactFields.assertValue("gpu_callback_exception_stage", "flow_collect_callback")
+        compactFields.assertValue("gpu_generate_stall_interpretation", "callback_exception_before_first_token")
     }
 
     @Test
@@ -1738,45 +1747,37 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("failure_stage=gpu_generate_compiled_model_invoke_failed"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_exception_status_code=13"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_exception_error_line=735"))
-        assertTrue(routeDiagnostics.contains("gpu_generate_exception_summary=failed_to_invoke_compiled_model"))
-        assertTrue(routeDiagnostics.contains("gpu_watchdog_bypassed_due_to_generate_exception=true"))
-        assertTrue(routeDiagnostics.contains("litert_lm_error_kind=compiled_model_invoke_failed"))
-        assertTrue(routeDiagnostics.contains("litert_lm_error_recoverability_hint=try_gpu_runtime_stack_alignment"))
-        assertTrue(routeDiagnostics.contains("litert_compiled_model_executor_failure_category=compiled_model_invoke"))
-        assertTrue(routeDiagnostics.contains("gpu_sampler_config_enabled=false"))
-        assertTrue(routeDiagnostics.contains("gpu_sampler_acceleration_policy=conversation_config_without_sampler"))
-        assertTrue(routeDiagnostics.contains("gpu_failure_interpretation=compiled_model_invoke_failed_during_generate"))
-        assertTrue(routeDiagnostics.contains("litert_runtime_executor_candidates="))
-        assertTrue(routeDiagnostics.contains("litert_runtime_executor_selection_hint="))
-        assertTrue(routeDiagnostics.contains("litert_runtime_backend_constraint_hint="))
-        assertTrue(routeDiagnostics.contains("litert_runtime_compiled_model_executor_hint="))
-        assertTrue(routeDiagnostics.contains("litert_runtime_gpu_executor_hint="))
-        assertTrue(routeDiagnostics.contains("litert_runtime_artisan_evidence="))
-        assertFalse(routeDiagnostics.contains("gpu_compiled_model_creation_failed=true"))
-        assertTrue(compact.contains("failure_stage=gpu_generate_compiled_model_invoke_failed"))
-        assertTrue(compact.contains("gpu_generate_exception_seen=true"))
-        assertTrue(compact.contains("gpu_generate_exception_status_code=13"))
-        assertTrue(compact.contains("gpu_generate_exception_error_file=runtime/executor/llm_litert_compiled_model_executor.cc"))
-        assertTrue(compact.contains("gpu_generate_exception_error_line=735"))
-        assertTrue(compact.contains("gpu_generate_exception_summary=failed_to_invoke_compiled_model"))
-        assertTrue(compact.contains("gpu_generate_failed_before_first_token=true"))
-        assertTrue(compact.contains("gpu_watchdog_bypassed_due_to_generate_exception=true"))
-        assertTrue(compact.contains("litert_lm_error_kind=compiled_model_invoke_failed"))
-        assertTrue(compact.contains("litert_lm_error_status_code=13"))
-        assertTrue(compact.contains("litert_lm_error_recoverability_hint=try_gpu_runtime_stack_alignment"))
-        assertTrue(compact.contains("litert_compiled_model_executor_failure_category=compiled_model_invoke"))
-        assertTrue(compact.contains("litert_runtime_executor_candidates="))
-        assertTrue(compact.contains("litert_runtime_executor_selection_hint="))
-        assertTrue(compact.contains("litert_runtime_backend_constraint_hint="))
-        assertTrue(compact.contains("litert_runtime_compiled_model_executor_hint="))
-        assertTrue(compact.contains("litert_runtime_gpu_executor_hint="))
-        assertTrue(compact.contains("litert_runtime_artisan_evidence="))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("failure_stage", "gpu_generate_compiled_model_invoke_failed")
+        routeDiagnosticsFields.assertValue("gpu_generate_exception_status_code", "13")
+        routeDiagnosticsFields.assertValue("gpu_generate_exception_error_line", "735")
+        routeDiagnosticsFields.assertValue("gpu_generate_exception_summary", "failed_to_invoke_compiled_model")
+        routeDiagnosticsFields.assertValue("gpu_watchdog_bypassed_due_to_generate_exception", "true")
+        routeDiagnosticsFields.assertValue("litert_lm_error_kind", "compiled_model_invoke_failed")
+        routeDiagnosticsFields.assertValue("litert_lm_error_recoverability_hint", "try_gpu_runtime_stack_alignment")
+        routeDiagnosticsFields.assertValue("litert_compiled_model_executor_failure_category", "compiled_model_invoke")
+        routeDiagnosticsFields.assertValue("gpu_sampler_config_enabled", "false")
+        routeDiagnosticsFields.assertValue("gpu_sampler_acceleration_policy", "conversation_config_without_sampler")
+        routeDiagnosticsFields.assertValue("gpu_failure_interpretation", "compiled_model_invoke_failed_during_generate")
+        assertStandardLiteRtLmApiFields(routeDiagnosticsFields)
+        routeDiagnosticsFields.assertValue("gpu_compiled_model_creation_failed", "false")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("failure_stage", "gpu_generate_compiled_model_invoke_failed")
+        compactFields.assertValue("gpu_generate_exception_seen", "true")
+        compactFields.assertValue("gpu_generate_exception_status_code", "13")
+        compactFields.assertValue("gpu_generate_exception_error_file", "runtime/executor/llm_litert_compiled_model_executor.cc")
+        compactFields.assertValue("gpu_generate_exception_error_line", "735")
+        compactFields.assertValue("gpu_generate_exception_summary", "failed_to_invoke_compiled_model")
+        compactFields.assertValue("gpu_generate_failed_before_first_token", "true")
+        compactFields.assertValue("gpu_watchdog_bypassed_due_to_generate_exception", "true")
+        compactFields.assertValue("litert_lm_error_kind", "compiled_model_invoke_failed")
+        compactFields.assertValue("litert_lm_error_status_code", "13")
+        compactFields.assertValue("litert_lm_error_recoverability_hint", "try_gpu_runtime_stack_alignment")
+        compactFields.assertValue("litert_compiled_model_executor_failure_category", "compiled_model_invoke")
+        assertStandardLiteRtLmApiFields(compactFields)
         assertFalse(routeDiagnostics.contains("こんにちは"))
-        assertTrue(compact.contains("gpu_generate_prompt_length_chars=5"))
-        assertTrue(compact.contains("gpu_generate_input_token_estimate=unavailable"))
+        compactFields.assertValue("gpu_generate_prompt_length_chars", "5")
+        compactFields.assertValue("gpu_generate_input_token_estimate", "unavailable")
     }
 
     @Test
@@ -1868,6 +1869,14 @@ class LocalInferenceFailureCompactDiagnosticsTest {
 
     @Test
     fun `GPU timeout compact includes held engine lifecycle destroy diagnostics`() {
+        val lifecycleHistory =
+            "holder_acquired@elapsed_ms=1:reason=acquire:heldHash=123|" +
+                "holder_timeout_cleanup@elapsed_ms=2:reason=gpu_watchdog_timeout_holder_clear:heldHash=123|" +
+                "holder_closed@elapsed_ms=3:reason=gpu_watchdog_timeout_holder_clear:heldHash=123"
+        val snapshotBeforeDestroy =
+            "holder_hash=7;engine_hash=123;backend=GPU;model_path=/models/gemma-4-E2B-it.litertlm;" +
+                "initialize_state=see_gpu_engine_initialize_finished;conversation_state=see_gpu_conversation_create_finished;" +
+                "generate_state=see_gpu_generate_started"
         val routeContext = buildLocalRouteDiagnosticContext(
             selectedModelName = "gemma-4-E2B-it",
             selectedModelFile = "/models/gemma-4-E2B-it.litertlm",
@@ -1897,16 +1906,11 @@ class LocalInferenceFailureCompactDiagnosticsTest {
                 holderTimeoutCleanup = true,
                 holderFailureCleanup = false,
                 holderProcessRestart = true,
-                heldEngineLifecycleHistory =
-                    "holder_acquired@elapsed_ms=1:reason=acquire:heldHash=123|" +
-                        "holder_timeout_cleanup@elapsed_ms=2:reason=gpu_watchdog_timeout_holder_clear:heldHash=123|" +
-                        "holder_closed@elapsed_ms=3:reason=gpu_watchdog_timeout_holder_clear:heldHash=123",
+                heldEngineLifecycleHistory = lifecycleHistory,
                 heldEngineDestroyReason = "gpu_watchdog_timeout_holder_clear",
                 heldEngineLastOwner = "ChatScreen.gpuExperimentalWatchdog",
                 heldEngineLastFailureStage = "gpu_watchdog_timeout",
-                heldEngineSnapshotBeforeDestroy =
-                    "holder_hash=7;engine_hash=123;backend=GPU;model_path=/models/gemma-4-E2B-it.litertlm;" +
-                        "initialize_state=see_gpu_engine_initialize_finished;conversation_state=see_gpu_conversation_create_finished;generate_state=see_gpu_generate_started",
+                heldEngineSnapshotBeforeDestroy = snapshotBeforeDestroy,
             ),
             elapsedMs = 60_002L,
         )
@@ -1927,20 +1931,22 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("holder_timeout_cleanup=true"))
-        assertTrue(routeDiagnostics.contains("held_engine_destroy_reason=gpu_watchdog_timeout_holder_clear"))
-        assertTrue(routeDiagnostics.contains("held_engine_last_owner=ChatScreen.gpuExperimentalWatchdog"))
-        assertTrue(routeDiagnostics.contains("held_engine_last_failure_stage=gpu_watchdog_timeout"))
-        assertTrue(routeDiagnostics.contains("held_engine_snapshot_before_destroy=holder_hash=7"))
-        assertTrue(compact.contains("holder_invalidated=true"))
-        assertTrue(compact.contains("holder_closed=true"))
-        assertTrue(compact.contains("holder_timeout_cleanup=true"))
-        assertTrue(compact.contains("held_engine_destroy_reason=gpu_watchdog_timeout_holder_clear"))
-        assertTrue(compact.contains("held_engine_lifecycle_history=holder_acquired@elapsed_ms=1"))
-        assertTrue(compact.contains("held_engine_snapshot_before_destroy=holder_hash=7"))
-        assertTrue(compact.contains("gpu_alignment_holder_cleared=true"))
-        assertTrue(compact.contains("gpu_alignment_holder_clear_reason=gpu_watchdog_timeout_holder_clear"))
-        assertTrue(compact.contains("gpu_alignment_holder_reuse_block_reason=timeout_cleanup"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("holder_timeout_cleanup", "true")
+        routeDiagnosticsFields.assertValue("held_engine_destroy_reason", "gpu_watchdog_timeout_holder_clear")
+        routeDiagnosticsFields.assertValue("held_engine_last_owner", "ChatScreen.gpuExperimentalWatchdog")
+        routeDiagnosticsFields.assertValue("held_engine_last_failure_stage", "gpu_watchdog_timeout")
+        routeDiagnosticsFields.assertValue("held_engine_snapshot_before_destroy", snapshotBeforeDestroy)
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("holder_invalidated", "true")
+        compactFields.assertValue("holder_closed", "true")
+        compactFields.assertValue("holder_timeout_cleanup", "true")
+        compactFields.assertValue("held_engine_destroy_reason", "gpu_watchdog_timeout_holder_clear")
+        compactFields.assertValue("held_engine_lifecycle_history", lifecycleHistory)
+        compactFields.assertValue("held_engine_snapshot_before_destroy", snapshotBeforeDestroy)
+        compactFields.assertValue("gpu_alignment_holder_cleared", "true")
+        compactFields.assertValue("gpu_alignment_holder_clear_reason", "gpu_watchdog_timeout_holder_clear")
+        compactFields.assertValue("gpu_alignment_holder_reuse_block_reason", "timeout_cleanup")
     }
 
     @Test
@@ -1999,15 +2005,17 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_present_before_acquire=false"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_acquire_result=created"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_reused=false"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_created=true"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_reuse_block_reason=first_turn_no_previous_holder"))
-        assertTrue(compact.contains("gpu_alignment_holder_present_before_acquire=false"))
-        assertTrue(compact.contains("gpu_alignment_holder_acquire_result=created"))
-        assertTrue(compact.contains("gpu_alignment_holder_reuse_block_reason=first_turn_no_previous_holder"))
-        assertTrue(compact.contains("gpu_callback_streaming_reused_held_engine=false"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_present_before_acquire", "false")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_acquire_result", "created")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_reused", "false")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_created", "true")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_reuse_block_reason", "first_turn_no_previous_holder")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_alignment_holder_present_before_acquire", "false")
+        compactFields.assertValue("gpu_alignment_holder_acquire_result", "created")
+        compactFields.assertValue("gpu_alignment_holder_reuse_block_reason", "first_turn_no_previous_holder")
+        compactFields.assertValue("gpu_callback_streaming_reused_held_engine", "false")
     }
 
     @Test
@@ -2048,10 +2056,11 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             elapsedMs = 980L,
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_reused=true"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_acquire_result=reused"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_reuse_block_reason=reuse_ok"))
-        assertTrue(routeDiagnostics.contains("gpu_callback_streaming_reused_held_engine=true"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_reused", "true")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_acquire_result", "reused")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_reuse_block_reason", "reuse_ok")
+        routeDiagnosticsFields.assertValue("gpu_callback_streaming_reused_held_engine", "true")
     }
 
     @Test
@@ -2089,9 +2098,10 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             elapsedMs = 1_001L,
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_cleared=true"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_clear_reason=success_cleanup"))
-        assertTrue(routeDiagnostics.contains("gpu_alignment_holder_reuse_block_reason=holder_cleared_after_success"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_cleared", "true")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_clear_reason", "success_cleanup")
+        routeDiagnosticsFields.assertValue("gpu_alignment_holder_reuse_block_reason", "holder_cleared_after_success")
     }
 
     @Test
@@ -2161,40 +2171,42 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         )
 
         assertTrue(routeDiagnostics.startsWith("LOCAL_ROUTE_DIAG "))
-        assertTrue(routeDiagnostics.contains("probe_enabled=true"))
-        assertTrue(routeDiagnostics.contains("probe_run_timed_out=true"))
-        assertTrue(routeDiagnostics.contains("probe_timeout_stage=generate_before_first_token"))
-        assertTrue(routeDiagnostics.contains("probe_skipped_normal_generate=true"))
-        assertTrue(compact.contains("probe_requested=true"))
-        assertTrue(compact.contains("probe_enabled=true"))
-        assertTrue(compact.contains("probe_run_started=true"))
-        assertTrue(compact.contains("probe_run_timed_out=true"))
-        assertTrue(compact.contains("probe_skipped_normal_generate=true"))
-        assertTrue(compact.contains("probe_prompt_variant=single_ascii"))
-        assertTrue(compact.contains("probe_prompt_length_chars=2"))
-        assertTrue(compact.contains("probe_max_tokens=1"))
-        assertTrue(compact.contains("probe_sampler_enabled=false"))
-        assertTrue(compact.contains("probe_cache_dir_mode=null"))
-        assertTrue(compact.contains("probe_engine_config_started=true"))
-        assertTrue(compact.contains("probe_engine_initialize_finished=true"))
-        assertTrue(compact.contains("probe_conversation_create_finished=true"))
-        assertTrue(compact.contains("probe_generate_started=true"))
-        assertTrue(compact.contains("probe_first_token_received=false"))
-        assertTrue(compact.contains("probe_timeout_stage=generate_before_first_token"))
-        assertTrue(compact.contains("probe_failure_stage=gpu_prefill_probe_timeout_generate_before_first_token"))
-        assertTrue(compact.contains("probe_exception_cause_class=unavailable"))
-        assertTrue(compact.contains("probe_exception_cause_message_raw=unavailable"))
-        assertTrue(compact.contains("probe_exception_cause_message_sanitized=unavailable"))
-        assertTrue(compact.contains("probe_exception_root_cause_class=unavailable"))
-        assertTrue(compact.contains("probe_exception_chain=unavailable"))
-        assertTrue(compact.contains("probe_reflection_target_exception_class=unavailable"))
-        assertTrue(compact.contains("probe_generate_before_first_token_elapsed_ms=14900"))
-        assertTrue(compact.contains("probe_cleanup_started=true"))
-        assertTrue(compact.contains("probe_cleanup_result=cancel_requested_native_generate_may_still_be_processing"))
-        assertTrue(compact.contains("probe_invalidated_held_engine=true"))
-        assertTrue(compact.contains("probe_normal_generate_blocked_reason=probe_opt_in_runs_without_normal_generate"))
-        assertTrue(compact.contains("previous_invocation_still_processing_detected=false"))
-        assertTrue(compact.contains("lite_rt_lm_previous_invocation_still_processing=false"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("probe_enabled", "true")
+        routeDiagnosticsFields.assertValue("probe_run_timed_out", "true")
+        routeDiagnosticsFields.assertValue("probe_timeout_stage", "generate_before_first_token")
+        routeDiagnosticsFields.assertValue("probe_skipped_normal_generate", "true")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("probe_requested", "true")
+        compactFields.assertValue("probe_enabled", "true")
+        compactFields.assertValue("probe_run_started", "true")
+        compactFields.assertValue("probe_run_timed_out", "true")
+        compactFields.assertValue("probe_skipped_normal_generate", "true")
+        compactFields.assertValue("probe_prompt_variant", "single_ascii")
+        compactFields.assertValue("probe_prompt_length_chars", "2")
+        compactFields.assertValue("probe_max_tokens", "1")
+        compactFields.assertValue("probe_sampler_enabled", "false")
+        compactFields.assertValue("probe_cache_dir_mode", "null")
+        compactFields.assertValue("probe_engine_config_started", "true")
+        compactFields.assertValue("probe_engine_initialize_finished", "true")
+        compactFields.assertValue("probe_conversation_create_finished", "true")
+        compactFields.assertValue("probe_generate_started", "true")
+        compactFields.assertValue("probe_first_token_received", "false")
+        compactFields.assertValue("probe_timeout_stage", "generate_before_first_token")
+        compactFields.assertValue("probe_failure_stage", "gpu_prefill_probe_timeout_generate_before_first_token")
+        compactFields.assertValue("probe_exception_cause_class", "unavailable")
+        compactFields.assertValue("probe_exception_cause_message_raw", "unavailable")
+        compactFields.assertValue("probe_exception_cause_message_sanitized", "unavailable")
+        compactFields.assertValue("probe_exception_root_cause_class", "unavailable")
+        compactFields.assertValue("probe_exception_chain", "unavailable")
+        compactFields.assertValue("probe_reflection_target_exception_class", "unavailable")
+        compactFields.assertValue("probe_generate_before_first_token_elapsed_ms", "14900")
+        compactFields.assertValue("probe_cleanup_started", "true")
+        compactFields.assertValue("probe_cleanup_result", "cancel_requested_native_generate_may_still_be_processing")
+        compactFields.assertValue("probe_invalidated_held_engine", "true")
+        compactFields.assertValue("probe_normal_generate_blocked_reason", "probe_opt_in_runs_without_normal_generate")
+        compactFields.assertValue("previous_invocation_still_processing_detected", "false")
+        compactFields.assertValue("lite_rt_lm_previous_invocation_still_processing", "false")
     }
 
     @Test
@@ -2242,16 +2254,18 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(routeDiagnostics.contains("gpu_litert_executor_error_file=runtime/executor/llm_litert_compiled_model_executor.cc"))
-        assertTrue(routeDiagnostics.contains("gpu_litert_executor_error_line=1546"))
-        assertTrue(routeDiagnostics.contains("gpu_litert_compiled_model_error_file=external/litert/litert/cc/litert_compiled_model.h"))
-        assertTrue(routeDiagnostics.contains("gpu_litert_compiled_model_error_line=1140"))
-        assertTrue(routeDiagnostics.contains("gpu_engine_initialize_internal_error_detected=true"))
-        assertTrue(routeDiagnostics.contains("gpu_compiled_model_creation_failed=true"))
-        assertTrue(routeDiagnostics.contains("gpu_failure_interpretation=compiled_model_creation_failed_before_conversation"))
-        assertTrue(compact.contains("gpu_litert_executor_error_line=1546"))
-        assertTrue(compact.contains("gpu_litert_compiled_model_error_line=1140"))
-        assertTrue(compact.contains("gpu_failure_interpretation=compiled_model_creation_failed_before_conversation"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("gpu_litert_executor_error_file", "runtime/executor/llm_litert_compiled_model_executor.cc")
+        routeDiagnosticsFields.assertValue("gpu_litert_executor_error_line", "1546")
+        routeDiagnosticsFields.assertValue("gpu_litert_compiled_model_error_file", "external/litert/litert/cc/litert_compiled_model.h")
+        routeDiagnosticsFields.assertValue("gpu_litert_compiled_model_error_line", "1140")
+        routeDiagnosticsFields.assertValue("gpu_engine_initialize_internal_error_detected", "true")
+        routeDiagnosticsFields.assertValue("gpu_compiled_model_creation_failed", "true")
+        routeDiagnosticsFields.assertValue("gpu_failure_interpretation", "compiled_model_creation_failed_before_conversation")
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_litert_executor_error_line", "1546")
+        compactFields.assertValue("gpu_litert_compiled_model_error_line", "1140")
+        compactFields.assertValue("gpu_failure_interpretation", "compiled_model_creation_failed_before_conversation")
     }
 
     @Test
@@ -2280,8 +2294,9 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             elapsedMs = 10L,
         )
 
-        assertTrue(routeDiagnostics.contains("probe_start_blocked_reason=no_held_engine"))
-        assertTrue(routeDiagnostics.contains("gpu_route_divergence_point=held_engine_probe_blocked_no_held_engine"))
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertValue("probe_start_blocked_reason", "no_held_engine")
+        routeDiagnosticsFields.assertValue("gpu_route_divergence_point", "held_engine_probe_blocked_no_held_engine")
     }
 
     @Test
@@ -2296,17 +2311,21 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             exceptionMessage = wrapper.message ?: "none",
         )
 
-        assertTrue(text.contains("failure_exception_class=java.lang.reflect.InvocationTargetException"))
-        assertTrue(text.contains("failure_exception_message=none"))
-        assertTrue(text.contains("failure_cause_class=java.lang.IllegalStateException"))
-        assertTrue(text.contains("failure_cause_message=engine create failed"))
-        assertTrue(text.contains("failure_root_cause_class=java.lang.IllegalArgumentException"))
-        assertTrue(text.contains("failure_root_cause_message=backend enum mismatch"))
-        assertTrue(text.contains("reflection_target_exception_class=java.lang.IllegalStateException"))
-        assertTrue(text.contains("reflection_target_exception_message=engine create failed"))
-        assertTrue(text.contains("reflection_target_exception_root_cause_class=java.lang.IllegalArgumentException"))
-        assertTrue(text.contains("reflection_target_exception_root_cause_message=backend enum mismatch"))
-        assertTrue(text.contains("exception_chain=java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:engine create failed -> java.lang.IllegalArgumentException:backend enum mismatch"))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("failure_exception_class", "java.lang.reflect.InvocationTargetException")
+        textFields.assertValue("failure_exception_message", "none")
+        textFields.assertValue("failure_cause_class", "java.lang.IllegalStateException")
+        textFields.assertValue("failure_cause_message", "engine create failed")
+        textFields.assertValue("failure_root_cause_class", "java.lang.IllegalArgumentException")
+        textFields.assertValue("failure_root_cause_message", "backend enum mismatch")
+        textFields.assertValue("reflection_target_exception_class", "java.lang.IllegalStateException")
+        textFields.assertValue("reflection_target_exception_message", "engine create failed")
+        textFields.assertValue("reflection_target_exception_root_cause_class", "java.lang.IllegalArgumentException")
+        textFields.assertValue("reflection_target_exception_root_cause_message", "backend enum mismatch")
+        textFields.assertValue(
+            "exception_chain",
+            "java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:engine create failed -> java.lang.IllegalArgumentException:backend enum mismatch",
+        )
     }
 
     @Test
@@ -2320,11 +2339,12 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             exceptionMessage = wrapper.message ?: "none",
         )
 
-        assertTrue(text.contains("failure_exception_message=none"))
-        assertTrue(text.contains("failure_cause_message=none"))
-        assertTrue(text.contains("failure_root_cause_message=none"))
-        assertTrue(text.contains("reflection_target_exception_message=none"))
-        assertTrue(text.contains("exception_chain=java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:none"))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("failure_exception_message", "none")
+        textFields.assertValue("failure_cause_message", "none")
+        textFields.assertValue("failure_root_cause_message", "none")
+        textFields.assertValue("reflection_target_exception_message", "none")
+        textFields.assertValue("exception_chain", "java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:none")
     }
 
     @Test
@@ -2336,9 +2356,10 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             exceptionMessage = "create failed",
         )
 
-        assertFalse(text.contains("probe_enabled="))
-        assertFalse(text.contains("probe_run_started="))
-        assertTrue(text.contains("lite_rt_lm_previous_invocation_still_processing=false"))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertAbsent("probe_enabled")
+        textFields.assertAbsent("probe_run_started")
+        textFields.assertValue("lite_rt_lm_previous_invocation_still_processing", "false")
     }
 
     @Test
@@ -2366,9 +2387,10 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("failure_exception_class=com.google.ai.edge.litertlm.LiteRtLmJniException"))
-        assertTrue(compact.contains("gpu_generate_exception_error_line=836"))
-        assertTrue(compact.contains("gpu_generate_failed_before_first_token=true"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("failure_exception_class", "com.google.ai.edge.litertlm.LiteRtLmJniException")
+        compactFields.assertValue("gpu_generate_exception_error_line", "836")
+        compactFields.assertValue("gpu_generate_failed_before_first_token", "true")
         assertQairt244GpuNativeMarkerBridgeFieldsPresent(compact)
         assertTrue(
             compact.indexOf("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result=") <
@@ -2397,7 +2419,8 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("failure_stage=gpu_generate_compiled_model_invoke_failed"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("failure_stage", "gpu_generate_compiled_model_invoke_failed")
         assertQairt244GpuNativeMarkerBridgeFieldsPresent(compact)
         assertTrue(
             compact.indexOf("qairt244_gpu_prefill_preinvoke_native_marker_exception_class=") <
@@ -2451,22 +2474,23 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("selected_backend=GPU"))
-        assertTrue(compact.contains("route_family=local_gpu"))
-        assertTrue(compact.contains("status=failure"))
-        assertTrue(compact.contains("reason=local_inference_failure"))
-        assertTrue(compact.contains("failure_stage=gpu_generate_compiled_model_invoke_failed"))
-        assertTrue(compact.contains("gallery_stack_probe_enabled=true"))
-        assertTrue(compact.contains("gallery_stack_probe_application_id=io.github.ninbyo02.lami.gallerystackgpu"))
-        assertTrue(compact.contains("gallery_stack_probe_native_stack_source=not_staged"))
-        assertTrue(compact.contains("gallery_stack_probe_liblitert_sha256=unavailable"))
-        assertTrue(compact.contains("gallery_stack_probe_liblitertlm_jni_sha256=unavailable"))
-        assertTrue(compact.contains("gallery_stack_probe_runtime_stack_alignment_level=model_only"))
-        assertTrue(compact.contains("gallery_stack_probe_allowlist_config_applied=true"))
-        assertTrue(compact.contains("litert_compiled_model_executor_failure_category=compiled_model_invoke"))
-        assertTrue(compact.contains("gpu_generate_exception_error_file=runtime/executor/llm_litert_compiled_model_executor.cc"))
-        assertTrue(compact.contains("gpu_generate_exception_error_line=735"))
-        assertTrue(compact.contains("cpu_gpu_generate_diff=cpu_callback_ok_gpu_compiled_model_invoke_failed"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("selected_backend", "GPU")
+        compactFields.assertValue("route_family", "local_gpu")
+        compactFields.assertValue("status", "failure")
+        compactFields.assertValue("reason", "local_inference_failure")
+        compactFields.assertValue("failure_stage", "gpu_generate_compiled_model_invoke_failed")
+        compactFields.assertValue("gallery_stack_probe_enabled", "true")
+        compactFields.assertValue("gallery_stack_probe_application_id", "io.github.ninbyo02.lami.gallerystackgpu")
+        compactFields.assertValue("gallery_stack_probe_native_stack_source", "not_staged")
+        compactFields.assertValue("gallery_stack_probe_liblitert_sha256", "unavailable")
+        compactFields.assertValue("gallery_stack_probe_liblitertlm_jni_sha256", "unavailable")
+        compactFields.assertValue("gallery_stack_probe_runtime_stack_alignment_level", "model_only")
+        compactFields.assertValue("gallery_stack_probe_allowlist_config_applied", "true")
+        compactFields.assertValue("litert_compiled_model_executor_failure_category", "compiled_model_invoke")
+        compactFields.assertValue("gpu_generate_exception_error_file", "runtime/executor/llm_litert_compiled_model_executor.cc")
+        compactFields.assertValue("gpu_generate_exception_error_line", "735")
+        compactFields.assertValue("cpu_gpu_generate_diff", "cpu_callback_ok_gpu_compiled_model_invoke_failed")
     }
 
     @Test
@@ -2503,27 +2527,20 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("runtime_alignment_probe_flavor=true"))
-        assertTrue(compact.contains("runtime_alignment_stack_source=dev-only GPU runtime alignment promotion candidate"))
-        assertTrue(
-            compact.contains(
-                "runtime_alignment_liblitert_sha256=31b3c86cefaa0838a234af1bdff8831be4cff438c501afb9b9d50460fe83ed24",
-            ),
-        )
-        assertTrue(
-            compact.contains(
-                "runtime_alignment_liblitertlm_jni_sha256=ac97fd1a7e3755eb77127599928011a7ecd75f3170749f034f568de1e0d27b6f",
-            ),
-        )
-        assertTrue(compact.contains("runtime_alignment_dispatch_qualcomm_present=false"))
-        assertTrue(compact.contains("runtime_alignment_compiler_plugin_qualcomm_present=false"))
-        assertTrue(compact.contains("runtime_alignment_gemma_constraint_provider_present=false"))
-        assertTrue(compact.contains("runtime_alignment_result_candidate=failure"))
-        assertTrue(compact.contains("runtime_alignment_success_gate=true"))
-        assertTrue(compact.contains("gpu_callback_streaming_path_selected=true"))
-        assertTrue(compact.contains("failure_stage=gpu_generate_compiled_model_invoke_failed"))
-        assertTrue(compact.contains("litert_lm_error_kind=compiled_model_invoke_failed"))
-        assertTrue(compact.contains("gpu_litert_executor_error_line=735"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("runtime_alignment_probe_flavor", "true")
+        compactFields.assertValue("runtime_alignment_stack_source", "dev-only GPU runtime alignment promotion candidate")
+        compactFields.assertValue("runtime_alignment_liblitert_sha256", "31b3c86cefaa0838a234af1bdff8831be4cff438c501afb9b9d50460fe83ed24")
+        compactFields.assertValue("runtime_alignment_liblitertlm_jni_sha256", "ac97fd1a7e3755eb77127599928011a7ecd75f3170749f034f568de1e0d27b6f")
+        compactFields.assertValue("runtime_alignment_dispatch_qualcomm_present", "false")
+        compactFields.assertValue("runtime_alignment_compiler_plugin_qualcomm_present", "false")
+        compactFields.assertValue("runtime_alignment_gemma_constraint_provider_present", "false")
+        compactFields.assertValue("runtime_alignment_result_candidate", "failure")
+        compactFields.assertValue("runtime_alignment_success_gate", "true")
+        compactFields.assertValue("gpu_callback_streaming_path_selected", "true")
+        compactFields.assertValue("failure_stage", "gpu_generate_compiled_model_invoke_failed")
+        compactFields.assertValue("litert_lm_error_kind", "compiled_model_invoke_failed")
+        compactFields.assertValue("gpu_litert_executor_error_line", "735")
     }
 
     @Test
@@ -2557,25 +2574,24 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("minimal_runtime_probe_flavor=true"))
-        assertTrue(compact.contains("minimal_runtime_probe_liblitert_present=true"))
-        assertTrue(compact.contains("minimal_runtime_probe_liblitertlm_jni_present=true"))
-        assertTrue(compact.contains("minimal_runtime_probe_runtime_stack_source=core_pair_only"))
-        assertTrue(compact.contains("minimal_runtime_probe_result_candidate=success"))
-        assertTrue(compact.contains("minimal_runtime_probe_success_gate=true"))
-        assertTrue(
-            compact.contains(
-                "minimal_runtime_probe_loaded_liblitert_sha256=31b3c86cefaa0838a234af1bdff8831be4cff438c501afb9b9d50460fe83ed24",
-            ),
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("minimal_runtime_probe_flavor", "true")
+        compactFields.assertValue("minimal_runtime_probe_liblitert_present", "true")
+        compactFields.assertValue("minimal_runtime_probe_liblitertlm_jni_present", "true")
+        compactFields.assertValue("minimal_runtime_probe_runtime_stack_source", "core_pair_only")
+        compactFields.assertValue("minimal_runtime_probe_result_candidate", "success")
+        compactFields.assertValue("minimal_runtime_probe_success_gate", "true")
+        compactFields.assertValue(
+            "minimal_runtime_probe_loaded_liblitert_sha256",
+            "31b3c86cefaa0838a234af1bdff8831be4cff438c501afb9b9d50460fe83ed24",
         )
-        assertTrue(
-            compact.contains(
-                "minimal_runtime_probe_loaded_liblitertlm_jni_sha256=ac97fd1a7e3755eb77127599928011a7ecd75f3170749f034f568de1e0d27b6f",
-            ),
+        compactFields.assertValue(
+            "minimal_runtime_probe_loaded_liblitertlm_jni_sha256",
+            "ac97fd1a7e3755eb77127599928011a7ecd75f3170749f034f568de1e0d27b6f",
         )
-        assertTrue(compact.contains("minimal_runtime_probe_dispatch_present=false"))
-        assertTrue(compact.contains("minimal_runtime_probe_compiler_plugin_present=false"))
-        assertTrue(compact.contains("minimal_runtime_probe_constraint_provider_present=false"))
+        compactFields.assertValue("minimal_runtime_probe_dispatch_present", "false")
+        compactFields.assertValue("minimal_runtime_probe_compiler_plugin_present", "false")
+        compactFields.assertValue("minimal_runtime_probe_constraint_provider_present", "false")
     }
 
     @Test
@@ -2589,12 +2605,13 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             exceptionMessage = wrapper.message ?: "none",
         )
 
-        assertTrue(text.contains("failure_stage=engine-create"))
-        assertTrue(text.contains("failure_cause_class=java.lang.IllegalStateException"))
-        assertTrue(text.contains("failure_cause_message=Previous invocation still processing. Wait for done=true."))
-        assertTrue(text.contains("lite_rt_lm_previous_invocation_still_processing=true"))
-        assertTrue(text.contains("generate_concurrency_violation_suspected=true"))
-        assertTrue(text.contains("guard_recommendation=reset_gpu_engine_or_force_cpu"))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertValue("failure_stage", "engine-create")
+        textFields.assertValue("failure_cause_class", "java.lang.IllegalStateException")
+        textFields.assertValue("failure_cause_message", "Previous invocation still processing. Wait for done=true.")
+        textFields.assertValue("lite_rt_lm_previous_invocation_still_processing", "true")
+        textFields.assertValue("generate_concurrency_violation_suspected", "true")
+        textFields.assertValue("guard_recommendation", "reset_gpu_engine_or_force_cpu")
     }
 
     @Test
@@ -2622,11 +2639,12 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(localText.contains("[DEV診断: Local inference failure compact]"))
-        assertFalse(localText.contains("[DEV診断: NPU S1 compact]"))
-        assertTrue(npuText.contains("[DEV診断: NPU S1 compact]"))
-        assertFalse(npuText.contains("[DEV診断: Local inference failure compact]"))
-        assertFalse(npuText.contains("reflection_target_exception_class="))
+        assertEquals("[DEV診断: Local inference failure compact]", localText.lineSequence().first())
+        assertFalse("[DEV診断: NPU S1 compact]" in localText.lineSequence())
+        assertEquals("[DEV診断: NPU S1 compact]", npuText.lineSequence().first())
+        assertFalse("[DEV診断: Local inference failure compact]" in npuText.lineSequence())
+        val npuTextFields = DiagnosticFields.parse(npuText)
+        npuTextFields.assertAbsent("reflection_target_exception_class")
     }
 
     @Test
@@ -2710,34 +2728,36 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_output_raw_callback_text_length=18"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_output_raw_callback_text_length", "18")
         assertFalse(routeDiagnostics.contains("こんにちは。材料です。"))
-        assertTrue(compact.contains("gpu_output_callback_chunk_count=3"))
-        assertTrue(compact.contains("gpu_output_suspicious_fragment_detected=false"))
-        assertTrue(compact.contains("gpu_output_suspicious_fragment_reason=none"))
-        assertTrue(compact.contains("gpu_output_suspicious_fragment_position=none"))
-        assertTrue(compact.contains("gpu_output_chunk_join_strategy=raw_callback_append:dev_gate_normal_route"))
-        assertTrue(compact.contains("gpu_output_chunk_boundary_suspected=false"))
-        assertFalse(routeDiagnostics.contains("gpu_output_last_chunks_summary="))
-        assertTrue(compact.contains("gpu_output_quality_matrix_mode=baseline"))
-        assertTrue(compact.contains("gpu_output_quality_sampler_mode=edge_gallery_like"))
-        assertTrue(compact.contains("gpu_output_quality_streaming_mode=incremental_callback_streaming"))
-        assertTrue(compact.contains("gpu_output_quality_effective_max_tokens=4096"))
-        assertTrue(compact.contains("gpu_output_quality_collect_only_enabled=false"))
-        assertTrue(compact.contains("gpu_output_quality_ui_incremental_append_enabled=true"))
-        assertTrue(compact.contains("gpu_output_chunk_length_histogram=0=0;1_2=0;3_8=3;9_32=0;33_plus=0"))
-        assertTrue(compact.contains("gpu_output_quality_candidate_result=quality_candidate_pass"))
-        assertTrue(compact.contains("gpu_output_quality_recommendation=none"))
-        assertFalse(compact.contains("gpu_output_actual_ui_appended_text_tail=こんにちは。材料です。"))
-        assertTrue(compact.contains("average_chunk_length=6.00"))
-        assertTrue(compact.contains("median_chunk_length=6"))
-        assertTrue(compact.contains("p90_chunk_length=6"))
-        assertTrue(compact.contains("one_char_chunk_ratio=0.000"))
-        assertTrue(compact.contains("two_char_or_less_chunk_ratio=0.000"))
-        assertFalse(routeDiagnostics.contains("callback_first_30_chunks="))
-        assertFalse(routeDiagnostics.contains("callback_last_30_chunks="))
-        assertTrue(compact.contains("callback_quality_classification=healthy_large_chunks"))
-        assertTrue(compact.contains("callback_corruption_earliest_stage=none"))
+        compactFields.assertValue("gpu_output_callback_chunk_count", "3")
+        compactFields.assertValue("gpu_output_suspicious_fragment_detected", "false")
+        compactFields.assertValue("gpu_output_suspicious_fragment_reason", "none")
+        compactFields.assertValue("gpu_output_suspicious_fragment_position", "none")
+        compactFields.assertValue("gpu_output_chunk_join_strategy", "raw_callback_append:dev_gate_normal_route")
+        compactFields.assertValue("gpu_output_chunk_boundary_suspected", "false")
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertAbsent("gpu_output_last_chunks_summary")
+        compactFields.assertValue("gpu_output_quality_matrix_mode", "baseline")
+        compactFields.assertValue("gpu_output_quality_sampler_mode", "edge_gallery_like")
+        compactFields.assertValue("gpu_output_quality_streaming_mode", "incremental_callback_streaming")
+        compactFields.assertValue("gpu_output_quality_effective_max_tokens", "4096")
+        compactFields.assertValue("gpu_output_quality_collect_only_enabled", "false")
+        compactFields.assertValue("gpu_output_quality_ui_incremental_append_enabled", "true")
+        compactFields.assertValue("gpu_output_chunk_length_histogram", "0=0;1_2=0;3_8=3;9_32=0;33_plus=0")
+        compactFields.assertValue("gpu_output_quality_candidate_result", "quality_candidate_pass")
+        compactFields.assertValue("gpu_output_quality_recommendation", "none")
+        compactFields.assertValue("gpu_output_actual_ui_appended_text_tail", "unavailable")
+        compactFields.assertValue("average_chunk_length", "6.00")
+        compactFields.assertValue("median_chunk_length", "6")
+        compactFields.assertValue("p90_chunk_length", "6")
+        compactFields.assertValue("one_char_chunk_ratio", "0.000")
+        compactFields.assertValue("two_char_or_less_chunk_ratio", "0.000")
+        routeDiagnosticsFields.assertAbsent("callback_first_30_chunks")
+        routeDiagnosticsFields.assertAbsent("callback_last_30_chunks")
+        compactFields.assertValue("callback_quality_classification", "healthy_large_chunks")
+        compactFields.assertValue("callback_corruption_earliest_stage", "none")
     }
 
     @Test
@@ -2849,28 +2869,30 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_output_suspicious_fragment_detected=true"))
-        assertTrue(compact.contains("gpu_output_suspicious_fragment_position=tail"))
-        assertTrue(compact.contains("gpu_output_mixed_japanese_fragment_detected=true"))
-        assertTrue(compact.contains("gpu_output_mixed_language_fragment_detected="))
-        assertTrue(compact.contains("gpu_output_chunk_boundary_suspected=true"))
-        assertFalse(routeDiagnostics.contains("gpu_output_last_chunks_summary="))
-        assertTrue(compact.contains("gpu_output_chunk_length_histogram=0=2;1_2=25;3_8=5;9_32=0;33_plus=0"))
-        assertTrue(compact.contains("gpu_output_quality_candidate_result=quality_candidate_fail"))
-        assertTrue(compact.contains("gpu_output_quality_failure_block_reason=chunk_boundary_or_sampler_fragmentation"))
-        assertTrue(compact.contains("average_chunk_length=1.50"))
-        assertTrue(compact.contains("two_char_or_less_chunk_ratio=0.833"))
-        assertTrue(compact.contains("callback_quality_classification=severe_fragmentation"))
-        assertTrue(compact.contains("callback_corruption_earliest_stage=raw_callback"))
-        assertTrue(compact.contains("gpu_fragmentation_score=0.900"))
-        assertTrue(compact.contains("gpu_fragmentation_percentile=p50=1;p90=2;p95=2"))
-        assertTrue(compact.contains("gpu_fragmentation_tail_score=1.000"))
-        assertTrue(compact.contains("gpu_chunk_size_distribution=0=2;1_2=25;3_8=5;9_32=0;33_plus=0"))
-        assertTrue(compact.contains("gpu_chunk_length_sequence=1,1,2,1,3,1,1"))
-        assertTrue(compact.contains("gpu_fragmentation_cluster_count=4"))
-        assertTrue(compact.contains("gpu_fragmentation_cluster_max_length=7"))
-        assertTrue(compact.contains("gpu_fragmentation_cluster_avg_length=4.25"))
-        assertTrue(compact.contains("gpu_sampler_root_cause_candidate=runtime_decode_fragmentation"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_output_suspicious_fragment_detected", "true")
+        compactFields.assertValue("gpu_output_suspicious_fragment_position", "tail")
+        compactFields.assertValue("gpu_output_mixed_japanese_fragment_detected", "true")
+        compactFields.assertValue("gpu_output_mixed_language_fragment_detected", "true")
+        compactFields.assertValue("gpu_output_chunk_boundary_suspected", "true")
+        val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
+        routeDiagnosticsFields.assertAbsent("gpu_output_last_chunks_summary")
+        compactFields.assertValue("gpu_output_chunk_length_histogram", "0=2;1_2=25;3_8=5;9_32=0;33_plus=0")
+        compactFields.assertValue("gpu_output_quality_candidate_result", "quality_candidate_fail")
+        compactFields.assertValue("gpu_output_quality_failure_block_reason", "chunk_boundary_or_sampler_fragmentation")
+        compactFields.assertValue("average_chunk_length", "1.50")
+        compactFields.assertValue("two_char_or_less_chunk_ratio", "0.833")
+        compactFields.assertValue("callback_quality_classification", "severe_fragmentation")
+        compactFields.assertValue("callback_corruption_earliest_stage", "raw_callback")
+        compactFields.assertValue("gpu_fragmentation_score", "0.900")
+        compactFields.assertValue("gpu_fragmentation_percentile", "p50=1;p90=2;p95=2")
+        compactFields.assertValue("gpu_fragmentation_tail_score", "1.000")
+        compactFields.assertValue("gpu_chunk_size_distribution", "0=2;1_2=25;3_8=5;9_32=0;33_plus=0")
+        compactFields.assertValue("gpu_chunk_length_sequence", "1,1,2,1,3,1,1")
+        compactFields.assertValue("gpu_fragmentation_cluster_count", "4")
+        compactFields.assertValue("gpu_fragmentation_cluster_max_length", "7")
+        compactFields.assertValue("gpu_fragmentation_cluster_avg_length", "4.25")
+        compactFields.assertValue("gpu_sampler_root_cause_candidate", "runtime_decode_fragmentation")
     }
 
     @Test
@@ -2945,31 +2967,32 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("cpu_compare_requested=true"))
-        assertTrue(compact.contains("cpu_compare_enabled=true"))
-        assertTrue(compact.contains("cpu_compare_finished=true"))
-        assertTrue(compact.contains("cpu_compare_skipped_reason=none"))
-        assertTrue(compact.contains("cpu_callback_invoked_count=8"))
-        assertTrue(compact.contains("cpu_callback_non_empty_text_count=8"))
-        assertTrue(compact.contains("cpu_avg_chunk_length=12.50"))
-        assertTrue(compact.contains("cpu_median_chunk_length=12"))
-        assertTrue(compact.contains("cpu_p90_chunk_length=16"))
-        assertTrue(compact.contains("cpu_one_char_chunk_ratio=0.000"))
-        assertTrue(compact.contains("gpu_avg_chunk_length=1.75"))
-        assertTrue(compact.contains("cpu_callback_count=8"))
-        assertTrue(compact.contains("gpu_callback_count=40"))
-        assertTrue(compact.contains("cpu_two_char_or_less_ratio=0.000"))
-        assertTrue(compact.contains("cpu_chunk_length_histogram=0=1;1_2=0;3_8=0;9_32=8;33_plus=0"))
-        assertTrue(compact.contains("cpu_callback_quality_classification=healthy_large_chunks"))
-        assertTrue(compact.contains("cpu_output_suspicious_fragment_detected=false"))
-        assertTrue(compact.contains("gpu_two_char_or_less_ratio=0.900"))
-        assertTrue(compact.contains("callback_quality_compare_result=gpu_only_corrupt"))
-        assertTrue(compact.contains("callback_quality_compare_reason=gpu_chunks_much_smaller_than_cpu"))
-        assertTrue(compact.contains("cpu_gpu_avg_chunk_length_ratio=0.140"))
-        assertTrue(compact.contains("cpu_gpu_two_char_or_less_ratio_delta=0.900"))
-        assertTrue(compact.contains("cpu_gpu_callback_count_delta=32"))
-        assertTrue(compact.contains("cpu_gpu_same_prompt=true"))
-        assertTrue(compact.contains("cpu_gpu_same_max_tokens=true"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("cpu_compare_requested", "true")
+        compactFields.assertValue("cpu_compare_enabled", "true")
+        compactFields.assertValue("cpu_compare_finished", "true")
+        compactFields.assertValue("cpu_compare_skipped_reason", "none")
+        compactFields.assertValue("cpu_callback_invoked_count", "8")
+        compactFields.assertValue("cpu_callback_non_empty_text_count", "8")
+        compactFields.assertValue("cpu_avg_chunk_length", "12.50")
+        compactFields.assertValue("cpu_median_chunk_length", "12")
+        compactFields.assertValue("cpu_p90_chunk_length", "16")
+        compactFields.assertValue("cpu_one_char_chunk_ratio", "0.000")
+        compactFields.assertValue("gpu_avg_chunk_length", "1.75")
+        compactFields.assertValue("cpu_callback_count", "8")
+        compactFields.assertValue("gpu_callback_count", "40")
+        compactFields.assertValue("cpu_two_char_or_less_ratio", "0.000")
+        compactFields.assertValue("cpu_chunk_length_histogram", "0=1;1_2=0;3_8=0;9_32=8;33_plus=0")
+        compactFields.assertValue("cpu_callback_quality_classification", "healthy_large_chunks")
+        compactFields.assertValue("cpu_output_suspicious_fragment_detected", "false")
+        compactFields.assertValue("gpu_two_char_or_less_ratio", "0.900")
+        compactFields.assertValue("callback_quality_compare_result", "gpu_only_corrupt")
+        compactFields.assertValue("callback_quality_compare_reason", "gpu_chunks_much_smaller_than_cpu")
+        compactFields.assertValue("cpu_gpu_avg_chunk_length_ratio", "0.140")
+        compactFields.assertValue("cpu_gpu_two_char_or_less_ratio_delta", "0.900")
+        compactFields.assertValue("cpu_gpu_callback_count_delta", "32")
+        compactFields.assertValue("cpu_gpu_same_prompt", "true")
+        compactFields.assertValue("cpu_gpu_same_max_tokens", "true")
     }
 
     @Test
@@ -3028,12 +3051,13 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_output_quality_matrix_mode=collect_only"))
-        assertTrue(compact.contains("gpu_output_quality_streaming_mode=collect_only_final_commit"))
-        assertTrue(compact.contains("gpu_output_quality_collect_only_enabled=true"))
-        assertTrue(compact.contains("gpu_output_quality_ui_incremental_append_enabled=false"))
-        assertTrue(compact.contains("gpu_output_chunk_join_strategy=raw_callback_collect_only_final_commit:dev_gate_normal_route"))
-        assertTrue(compact.contains("gpu_output_ui_append_changed_text=false"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_output_quality_matrix_mode", "collect_only")
+        compactFields.assertValue("gpu_output_quality_streaming_mode", "collect_only_final_commit")
+        compactFields.assertValue("gpu_output_quality_collect_only_enabled", "true")
+        compactFields.assertValue("gpu_output_quality_ui_incremental_append_enabled", "false")
+        compactFields.assertValue("gpu_output_chunk_join_strategy", "raw_callback_collect_only_final_commit:dev_gate_normal_route")
+        compactFields.assertValue("gpu_output_ui_append_changed_text", "false")
     }
 
     @Test
@@ -3099,20 +3123,17 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("edge_gallery_parity_mode=edge_gallery_parity_sampler_none"))
-        assertTrue(compact.contains("edge_gallery_parity_engine_config_profile=edge_gallery_like_text_only"))
-        assertTrue(compact.contains("edge_gallery_parity_conversation_config_profile=no_sampler_config"))
-        assertTrue(compact.contains("edge_gallery_parity_callback_mode=incremental_callback_streaming"))
-        assertTrue(compact.contains("edge_gallery_parity_holder_reuse=false"))
-        assertTrue(compact.contains("edge_gallery_parity_cache_dir_mode=gallery_like_null_for_app_model_path"))
-        assertTrue(compact.contains("edge_gallery_parity_sampler_present=false"))
-        assertTrue(compact.contains("edge_gallery_parity_candidate_result=quality_candidate_fail"))
-        assertTrue(
-            compact.contains(
-                "edge_gallery_parity_difference_summary=edge_gallery_gpu_ok_lami_gpu_raw_callback_decode_fragmentation",
-            ),
-        )
-        assertTrue(compact.contains("gpu_output_quality_promotion_blocker=true"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("edge_gallery_parity_mode", "edge_gallery_parity_sampler_none")
+        compactFields.assertValue("edge_gallery_parity_engine_config_profile", "edge_gallery_like_text_only")
+        compactFields.assertValue("edge_gallery_parity_conversation_config_profile", "no_sampler_config")
+        compactFields.assertValue("edge_gallery_parity_callback_mode", "incremental_callback_streaming")
+        compactFields.assertValue("edge_gallery_parity_holder_reuse", "false")
+        compactFields.assertValue("edge_gallery_parity_cache_dir_mode", "gallery_like_null_for_app_model_path")
+        compactFields.assertValue("edge_gallery_parity_sampler_present", "false")
+        compactFields.assertValue("edge_gallery_parity_candidate_result", "quality_candidate_fail")
+        compactFields.assertValue("edge_gallery_parity_difference_summary", "edge_gallery_gpu_ok_lami_gpu_raw_callback_decode_fragmentation")
+        compactFields.assertValue("gpu_output_quality_promotion_blocker", "true")
     }
 
     @Test
@@ -3182,20 +3203,17 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_output_quality_matrix_mode=edge_gallery_final_response_probe"))
-        assertTrue(compact.contains("edge_gallery_generate_api_candidate=send_message_async_flow_collect_final_candidate"))
-        assertTrue(compact.contains("edge_gallery_callback_text_semantics_candidate=delta_chunks"))
-        assertTrue(compact.contains("edge_gallery_callback_done_semantics_candidate=done_true_not_seen"))
-        assertTrue(compact.contains("lami_callback_join_strategy_candidate=raw_callback_collect_only_final_commit:dev_gate_normal_route"))
-        assertTrue(compact.contains("gpu_callback_last_non_empty_text_length=2"))
-        assertTrue(compact.contains("gpu_callback_final_candidate_source=last_non_empty_callback"))
-        assertTrue(compact.contains("edge_gallery_final_response_probe_result=fail"))
-        assertTrue(
-            compact.contains(
-                "edge_gallery_final_response_probe_difference_summary=last_non_empty_callback_is_delta_not_final_response",
-            ),
-        )
-        assertTrue(compact.contains("gpu_output_quality_promotion_blocker=true"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_output_quality_matrix_mode", "edge_gallery_final_response_probe")
+        compactFields.assertValue("edge_gallery_generate_api_candidate", "send_message_async_flow_collect_final_candidate")
+        compactFields.assertValue("edge_gallery_callback_text_semantics_candidate", "delta_chunks")
+        compactFields.assertValue("edge_gallery_callback_done_semantics_candidate", "done_true_not_seen")
+        compactFields.assertValue("lami_callback_join_strategy_candidate", "raw_callback_collect_only_final_commit:dev_gate_normal_route")
+        compactFields.assertValue("gpu_callback_last_non_empty_text_length", "2")
+        compactFields.assertValue("gpu_callback_final_candidate_source", "last_non_empty_callback")
+        compactFields.assertValue("edge_gallery_final_response_probe_result", "fail")
+        compactFields.assertValue("edge_gallery_final_response_probe_difference_summary", "last_non_empty_callback_is_delta_not_final_response")
+        compactFields.assertValue("gpu_output_quality_promotion_blocker", "true")
     }
 
     @Test
@@ -3278,16 +3296,17 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(compact.contains("gpu_perf_engine_acquire_elapsed_ms=42"))
-        assertTrue(compact.contains("gpu_perf_engine_create_or_reuse=reuse"))
-        assertTrue(compact.contains("gpu_perf_slow_path_detected=false"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_clear_reason_detail=app-backgrounded"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_clear_after_success_ms=120"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_background_detection_source=HeldEngineLifecycleBridge.onStop"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_onstop_deferred=true"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_clear_suppressed_after_success=true"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_actual_background_confirmed=false"))
-        assertTrue(compact.contains("gpu_holder_lifecycle_reuse_expected_next_turn=true"))
+        val compactFields = DiagnosticFields.parse(compact)
+        compactFields.assertValue("gpu_perf_engine_acquire_elapsed_ms", "42")
+        compactFields.assertValue("gpu_perf_engine_create_or_reuse", "reuse")
+        compactFields.assertValue("gpu_perf_slow_path_detected", "false")
+        compactFields.assertValue("gpu_holder_lifecycle_clear_reason_detail", "app-backgrounded")
+        compactFields.assertValue("gpu_holder_lifecycle_clear_after_success_ms", "120")
+        compactFields.assertValue("gpu_holder_lifecycle_background_detection_source", "HeldEngineLifecycleBridge.onStop")
+        compactFields.assertValue("gpu_holder_lifecycle_onstop_deferred", "true")
+        compactFields.assertValue("gpu_holder_lifecycle_clear_suppressed_after_success", "true")
+        compactFields.assertValue("gpu_holder_lifecycle_actual_background_confirmed", "false")
+        compactFields.assertValue("gpu_holder_lifecycle_reuse_expected_next_turn", "true")
     }
 
     @Test
@@ -3302,10 +3321,11 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(trace.contains("gpu_prefill_probe_enabled=false"))
-        assertTrue(trace.contains("gpu_prefill_probe_requested=false"))
-        assertTrue(trace.contains("gpu_prefill_probe_blocks_normal_generate=false"))
-        assertTrue(trace.contains("gpu_prefill_probe_block_reason=none"))
+        val traceFields = DiagnosticFields.parse(trace)
+        traceFields.assertValue("gpu_prefill_probe_enabled", "false")
+        traceFields.assertValue("gpu_prefill_probe_requested", "false")
+        traceFields.assertValue("gpu_prefill_probe_blocks_normal_generate", "false")
+        traceFields.assertValue("gpu_prefill_probe_block_reason", "none")
     }
 
     @Test
@@ -3325,21 +3345,23 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             ),
         )
 
-        assertTrue(trace.contains("gpu_prefill_probe_enabled=true"))
-        assertTrue(trace.contains("gpu_prefill_probe_requested=true"))
-        assertTrue(trace.contains("gpu_prefill_probe_blocks_normal_generate=true"))
-        assertTrue(trace.contains("gpu_prefill_probe_block_reason=no_held_engine"))
-        assertTrue(trace.contains("gpu_prefill_probe_requires_held_engine=true"))
-        assertTrue(trace.contains("gpu_prefill_probe_held_engine_present=false"))
+        val traceFields = DiagnosticFields.parse(trace)
+        traceFields.assertValue("gpu_prefill_probe_enabled", "true")
+        traceFields.assertValue("gpu_prefill_probe_requested", "true")
+        traceFields.assertValue("gpu_prefill_probe_blocks_normal_generate", "true")
+        traceFields.assertValue("gpu_prefill_probe_block_reason", "no_held_engine")
+        traceFields.assertValue("gpu_prefill_probe_requires_held_engine", "true")
+        traceFields.assertValue("gpu_prefill_probe_held_engine_present", "false")
     }
 
     @Test
     fun `CPU compact does not include GPU quality and minimal runtime candidate diagnostics without route trace`() {
         val text = buildFailureText(PreferredBackendDryRunSetting.CPU)
 
-        assertFalse(text.contains("standard_gpu_minimal_runtime_candidate_flavor="))
-        assertFalse(text.contains("gpu_output_raw_callback_text_length="))
-        assertFalse(text.contains("gpu_perf_engine_acquire_elapsed_ms="))
+        val textFields = DiagnosticFields.parse(text)
+        textFields.assertAbsent("standard_gpu_minimal_runtime_candidate_flavor")
+        textFields.assertAbsent("gpu_output_raw_callback_text_length")
+        textFields.assertAbsent("gpu_perf_engine_acquire_elapsed_ms")
     }
 
     private fun buildFailureText(
@@ -3432,14 +3454,44 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         )
     }
 
+    private fun assertStandardLiteRtLmApiFields(fields: DiagnosticFields) {
+        fields.assertValue("litert_lm_backend_candidates", "CPU,GPU,NPU")
+        fields.assertValue("litert_lm_backend_gpu_artisan_available", "false")
+        fields.assertValue("litert_lm_backend_cpu_artisan_available", "false")
+        fields.assertValue("litert_lm_backend_google_tensor_artisan_available", "false")
+        fields.assertValue("litert_lm_engine_config_artisan_api_available", "false")
+        fields.assertValue("litert_lm_runtime_config_available", "false")
+        fields.assertValue("litert_lm_backend_constraint_api_available", "false")
+        fields.assertValue("litert_lm_preferred_engine_type_api_available", "false")
+        fields.assertValue("litert_runtime_executor_candidates", "Backend.GPU,GPU")
+        fields.assertValue("litert_runtime_executor_selection_hint", "public_api_executor_selection_surface_unavailable")
+        fields.assertValue("litert_runtime_backend_constraint_hint", "public_api_backend_constraint_surface_unavailable")
+        fields.assertValue("litert_runtime_compiled_model_executor_hint", "native_or_internal_compiled_model_executor_only")
+        fields.assertValue("litert_runtime_gpu_executor_hint", "public_backend_gpu_only")
+        fields.assertValue("litert_runtime_artisan_evidence", "edge_gallery_static_only_public_api_unavailable")
+    }
+
     private fun assertQairt244GpuNativeMarkerBridgeFieldsPresent(text: String) {
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_marker_expected=qairt244_gpu_prefill_preinvoke_v1"))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result="))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_native_marker_string="))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_jni_symbol_available="))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_native_marker_available="))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_native_marker_exception_class="))
-        assertTrue(text.contains("qairt244_gpu_prefill_preinvoke_native_marker_exception_message="))
+        val fields = DiagnosticFields.parse(text)
+        fields.assertValue("qairt244_gpu_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
+        val result = fields["qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result"]
+        assertTrue("Unexpected native marker bridge result: $result", result == "success" || result == "failure")
+        fields.assertValue("qairt244_gpu_prefill_preinvoke_jni_symbol_available", (result == "success").toString())
+        if (result == "success") {
+            val marker = fields["qairt244_gpu_prefill_preinvoke_native_marker_string"]
+            assertTrue(marker.isNotBlank())
+            fields.assertValue(
+                "qairt244_gpu_prefill_preinvoke_native_marker_available",
+                marker.contains("qairt244_gpu_prefill_preinvoke_v1").toString(),
+            )
+            fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_exception_class", "none")
+            fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_exception_message", "none")
+        } else {
+            fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_string", "unavailable")
+            fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_available", "false")
+            fields.assertNonBlank("qairt244_gpu_prefill_preinvoke_native_marker_exception_class")
+            fields.assertNonBlank("qairt244_gpu_prefill_preinvoke_native_marker_exception_message")
+        }
     }
 
     private fun createNativeStackTestDir(
