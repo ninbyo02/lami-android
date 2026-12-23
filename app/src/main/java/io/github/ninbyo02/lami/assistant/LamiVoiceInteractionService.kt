@@ -18,11 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.PowerManager
 import android.os.SystemClock
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import android.service.voice.VoiceInteractionService
-import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.ninbyo02.lami.MainActivity
@@ -213,7 +209,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                                 if (ready && isSelected(this@LamiVoiceInteractionService) &&
                                     audio.mode == AudioManager.MODE_NORMAL && hasMicrophonePermission(this@LamiVoiceInteractionService) &&
                                     isAssistantInputUnlocked(this@LamiVoiceInteractionService)) {
-                                    WakeWordStandby.confirmationFeedback(requestWakeHaptic())
+                                    WakeWordStandby.confirmationFeedback(requestWakeHaptic(this@LamiVoiceInteractionService))
                                 }
                             }
                         }
@@ -394,21 +390,6 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
             }
             handoffInProgress.value = false
         }
-    }
-
-    private fun requestWakeHaptic(): Boolean = try {
-        val vibrator = getSystemService(VibratorManager::class.java)?.defaultVibrator
-        if (vibrator?.hasVibrator() == true &&
-            Settings.System.getInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0) != 0) {
-            vibrator.vibrate(
-                VibrationEffect.createOneShot(70L, VibrationEffect.DEFAULT_AMPLITUDE),
-                VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION),
-            )
-            true
-        } else false
-    } catch (failure: RuntimeException) {
-        Log.w(TAG, "wake_haptic_failed type=${failure.javaClass.simpleName}")
-        false
     }
 
     private fun releaseHandoff() {
