@@ -95,11 +95,15 @@ class LocalCiTest(unittest.TestCase):
         runner.reused_debug = None
         runner.gradle = ["./gradlew"]
         runner.root = Path(".")
+        runner.log_dir = Path("reports")
         with patch("local_ci.require_clean"):
             local_ci.Runner.run(runner, "base", [])
         names = [call.args[0] for call in runner.step.call_args_list]
+        self.assertLess(names.index("dependency-audit"), names.index("litertlm-variant-dependencies"))
+        self.assertIn("infrared-tests", names)
         self.assertLess(names.index("debug-checks"), names.index("rust-jni"))
         self.assertLess(names.index("rust-jni"), names.index("debug-package"))
+        self.assertLess(names.index("debug-package"), names.index("dependency-duplicate-classes"))
 
     def test_tokenizer_paths(self):
         self.assertTrue(local_ci.matches(["app/build.gradle.kts"], local_ci.TOKENIZER_PATHS))
