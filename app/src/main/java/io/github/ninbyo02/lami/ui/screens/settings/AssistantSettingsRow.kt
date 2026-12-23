@@ -10,8 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +48,16 @@ internal fun AssistantSettingsRow() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var selected by remember { mutableStateOf(AssistantSystemSettings.isSelected(context)) }
+    var showManualSelection by rememberSaveable { mutableStateOf(false) }
+    val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        selected = AssistantSystemSettings.isSelected(context)
+        showManualSelection = !selected
+    }
+    fun openAndroidSettings() {
+        if (!AssistantSystemSettings.openSettings { settingsLauncher.launch(it) }) {
+            Toast.makeText(context, "端末の設定からデジタルアシスタントアプリを開いてください", Toast.LENGTH_LONG).show()
+        }
+    }
     DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) selected = AssistantSystemSettings.isSelected(context)
@@ -50,17 +65,49 @@ internal fun AssistantSettingsRow() {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    SettingsNavRowItem(
-        headline = "標準アシスタントに設定",
-        supporting = if (selected) "LAMIが選択されています" else "Androidの設定でLAMIを選択します",
-        leadingIcon = Icons.Filled.Mic,
-        testTag = "assistant-settings",
-        onClick = {
-            if (!AssistantSystemSettings.open(context)) {
-                Toast.makeText(context, "端末の設定から標準のアシスタントを選択してください", Toast.LENGTH_LONG).show()
+    Column {
+        if (selected) {
+            SettingsActionRowItem(
+                headline = "標準アシスタント設定済み",
+                supporting = "LAMIが選択されています",
+                leadingIcon = Icons.Filled.Mic,
+                modifier = Modifier.testTag("assistant-settings"),
+                action = {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                onRowClick = null,
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+            SettingsNavRowItem(
+                headline = "画面アクセスの設定",
+                supporting = "Androidで画面のテキストとスクリーンショットの利用を許可",
+                leadingIcon = Icons.Filled.Visibility,
+                testTag = "assistant-screen-access-settings",
+                onClick = ::openAndroidSettings,
+            )
+        } else {
+            SettingsNavRowItem(
+                headline = "標準アシスタントに設定",
+                supporting = "確認画面でLAMIを選択します",
+                leadingIcon = Icons.Filled.Mic,
+                testTag = "assistant-settings",
+                onClick = {
+                    if (!AssistantSystemSettings.requestSelection(context) { settingsLauncher.launch(it) }) {
+                        Toast.makeText(context, "端末の設定から標準のアシスタントを選択してください", Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
+            if (showManualSelection) {
+                SettingsNavRowItem(
+                    headline = "Androidの設定から選択",
+                    supporting = null,
+                    leadingIcon = Icons.Filled.Mic,
+                    testTag = "assistant-manual-settings",
+                    onClick = ::openAndroidSettings,
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
