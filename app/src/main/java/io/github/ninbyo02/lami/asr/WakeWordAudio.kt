@@ -32,6 +32,7 @@ import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
 import io.github.ninbyo02.lami.asr.platform.sva.SvaArmResult
 import io.github.ninbyo02.lami.asr.platform.sva.SvaCapture
 import io.github.ninbyo02.lami.asr.platform.sva.SvaPcmInput
+import io.github.ninbyo02.lami.asr.platform.sva.SvaQuietRetry
 import io.github.ninbyo02.lami.asr.platform.sva.SvaShellConnection
 import io.github.ninbyo02.lami.asr.platform.sva.SvaStandbyRecovery
 import io.github.ninbyo02.lami.asr.platform.sva.SvaUnavailable
@@ -70,7 +71,8 @@ internal class WakeWordListener(private val context: Context, private val phrase
         onConfirmed: suspend () -> Unit,
         headset: Boolean = false,
         expectedBluetoothInputType: Int? = null,
-    ): WakeWordDetection = withPreparedReazonSpeech(context, verification = true) { preparing ->
+        retryWhenIdle: (() -> Boolean)? = null,
+    ): WakeWordDetection? = withPreparedReazonSpeech(context, verification = true) { preparing ->
         JapaneseKeywordSpotter(context, phrase).use { spotter ->
             WakeWordStandby.microphone.withLock {
                 // Retain microphone ownership across rejected candidates. The capture
@@ -78,13 +80,18 @@ internal class WakeWordListener(private val context: Context, private val phrase
                 WakeMicrophone(context,
                     sourceType = if (headset) AudioInputSource.VOICE_COMMUNICATION else AudioInputSource.MIC,
                     expectedBluetoothInputType = expectedBluetoothInputType).use { microphone ->
-                    var detection: WakeWordDetection? = null
-                    while (detection == null) {
-                        currentCoroutineContext().ensureActive()
-                        detection = verifyCandidate(microphone, spotter, preparing, onListening, onConfirmed)
-                        if (detection == null) spotter.reset()
+                    try {
+                        var detection: WakeWordDetection? = null
+                        while (detection == null) {
+                            currentCoroutineContext().ensureActive()
+                            detection = verifyCandidate(microphone, spotter, preparing, onListening, onConfirmed,
+                                retryWhenIdle = retryWhenIdle)
+                            if (detection == null) spotter.reset()
+                        }
+                        detection
+                    } catch (_: WakeStandbyRetry) {
+                        null
                     }
-                    checkNotNull(detection)
                 }
             }
         }
@@ -211,6 +218,7 @@ internal class WakeWordListener(private val context: Context, private val phrase
         onListening: () -> Unit,
         onConfirmed: suspend () -> Unit,
         maxKeywordSamples: Int? = null,
+        retryWhenIdle: (() -> Boolean)? = null,
     ): WakeWordDetection? = coroutineScope {
         var focusedAudio: FloatArray? = null
         var retryAudio: FloatArray? = null
@@ -243,6 +251,7 @@ internal class WakeWordListener(private val context: Context, private val phrase
                         verified
                     }
                 }, canFinishBare = fastBareWake::get, maxKeywordSamples = maxKeywordSamples,
+                    retryWhenIdle = retryWhenIdle,
                     onRetryAudio = retryWindow?.let { window ->
                         { samples ->
                             retryAudio = samples
@@ -407,6 +416,7 @@ private suspend fun <T> withPreparedReazonSpeech(
 private data class WakeAudioUtterance(val pcm: FloatArray, val complete: Boolean)
 private data class WakeAudioCandidate(val utterance: WakeAudioUtterance, val bareTail: Boolean)
 private class WakeCaptureEnded : IllegalStateException("Wake capture ended")
+private class WakeStandbyRetry : Exception()
 
 /** Reuse the existing bounded AudioRecord owner and keep the keyword stream independent of speech endpoints. */
 private class WakeMicrophone(
@@ -447,12 +457,14 @@ private class WakeMicrophone(
         onKeyword: (FloatArray) -> Unit,
         canFinishBare: () -> Boolean,
         maxKeywordSamples: Int? = null,
+        retryWhenIdle: (() -> Boolean)? = null,
         onRetryAudio: ((FloatArray) -> Unit)? = null,
     ): WakeAudioCandidate {
         val historyCapacity = maxKeywordSamples?.coerceIn(FRAME_SAMPLES, MAX_WAKE_HISTORY_SAMPLES)
             ?: MAX_WAKE_HISTORY_SAMPLES
         val history = WakeWordAudioHistory(historyCapacity)
         val pcm = FloatArray(FRAME_SAMPLES)
+        val quietRetry = retryWhenIdle?.let(::SvaQuietRetry)
         var ready = false
         var searchedSamples = 0
         try {
@@ -467,6 +479,7 @@ private class WakeMicrophone(
                 if (maxKeywordSamples != null) searchedSamples += pcm.size
                 if (hit == null) {
                     if (maxKeywordSamples != null && searchedSamples >= maxKeywordSamples) throw WakeCaptureEnded()
+                    if (quietRetry?.accept(pcm) == true) throw WakeStandbyRetry()
                     continue
                 }
                 // Phone timestamps measure the actual phrase duration. Reserve additional

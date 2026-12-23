@@ -28,6 +28,8 @@ import java.io.PrintWriter
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Explicit bounded standby; no silent playback, microphone, or automatic restart. */
 class BluetoothAssistStandbyService : Service() {
@@ -325,8 +327,11 @@ class BluetoothAssistStandbyService : Service() {
         const val EXTRA_MINUTES = "standby_minutes"
         private const val CHANNEL = "lami_bluetooth_standby"
         private const val RECONNECT_GRACE_MS = 60_000L
-        @Volatile var standbyRunning = false
-            private set
+        private val mutableStandbyRunning = MutableStateFlow(false)
+        internal val standbyRunningFlow = mutableStandbyRunning.asStateFlow()
+        var standbyRunning: Boolean
+            get() = mutableStandbyRunning.value
+            private set(value) { mutableStandbyRunning.value = value }
         @Volatile var remainingMillis = 0L
             private set
         @Volatile var statusText = "停止中"
