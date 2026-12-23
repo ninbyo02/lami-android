@@ -67,6 +67,15 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <provider
+            android:name=".asr.platform.sva.SvaShellProvider"
+            android:authorities="${applicationId}.sva-shell"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <service
+            android:name=".asr.platform.sva.SvaAdbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+        <provider
             android:name=".tts.SpeechQualityInitProvider"
             android:authorities="${applicationId}.speech-quality-init"
             android:exported="false" />

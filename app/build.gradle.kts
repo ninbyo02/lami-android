@@ -2191,6 +2191,7 @@ dependencies {
     implementation(files(voiceAuditionSherpaAar).builtBy(prepareVoiceAuditionRuntime))
     implementation(project(":geniex-bridge"))
     implementation(project(":infrared"))
+    implementation(project(":sva-adb"))
 
     implementation(libs.shizuku.api)
     // The app manifest references ShizukuProvider from this artifact.

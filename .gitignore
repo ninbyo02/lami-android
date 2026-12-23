@@ -11,6 +11,7 @@
 /build
 /geniex-bridge/build/
 /geniex-engine/build/
+/sva-adb/build/
 /captures
 .externalNativeBuild
 .cxx

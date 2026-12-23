@@ -25,6 +25,18 @@ import rikka.shizuku.Shizuku
 
 internal class SvaUnavailable(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+internal enum class SvaShellBackend { LOCAL_ADB, LEGACY_SHIZUKU, UNAVAILABLE }
+
+internal fun selectSvaShellBackend(
+    localRunning: Boolean,
+    localPaired: Boolean,
+    shizukuAuthorized: Boolean,
+): SvaShellBackend = when {
+    localRunning -> SvaShellBackend.LOCAL_ADB
+    !localPaired && shizukuAuthorized -> SvaShellBackend.LEGACY_SHIZUKU
+    else -> SvaShellBackend.UNAVAILABLE
+}
+
 internal object SvaShizuku {
     private const val REQUEST_CODE = 7319
 
@@ -177,17 +189,45 @@ internal class SvaShellConnection private constructor(
         if (releaseFailure == null) releaseFailure = queue.failure.get()
     }
 
-    private fun close() {
+    private fun open() {
+        service.asBinder().linkToDeath(serviceDeath, 0)
+        service.connect(ownerToken)
+        if (!service.isSupported()) throw SvaUnavailable("Qualcomm SVA is unavailable")
+    }
+
+    private fun close(): Boolean {
         captures.getAndSet(null)?.channel?.cancel()
         runCatching { service.asBinder().unlinkToDeath(serviceDeath, 0) }
-        runCatching { service.disconnect() }
+        return runCatching { service.disconnect() }.isSuccess
     }
 
     companion object {
         private val owner = Mutex()
 
+        private fun backend(context: Context, localRunning: Boolean): SvaShellBackend {
+            val paired = SvaLocalShell.paired(context)
+            return selectSvaShellBackend(localRunning, paired, !localRunning && !paired && SvaShizuku.authorized())
+        }
+
+        fun authorized(context: Context): Boolean =
+            backend(context, SvaLocalShell.binder() != null) != SvaShellBackend.UNAVAILABLE
+
         suspend fun <T> use(context: Context, block: suspend (SvaShellConnection) -> T): T = owner.withLock {
-            if (!SvaShizuku.authorized()) throw SvaUnavailable("Shizuku is unavailable")
+            val local = SvaLocalShell.binder()
+            if (local != null) {
+                val client = SvaShellConnection(ISvaShellService.Stub.asInterface(local))
+                try {
+                    client.open()
+                    return@withLock block(client)
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        if (!client.close()) SvaLocalShell.discard(local)
+                    }
+                }
+            }
+            if (backend(context, localRunning = false) != SvaShellBackend.LEGACY_SHIZUKU) {
+                throw SvaUnavailable("DSP shell service is unavailable")
+            }
             val app = context.applicationContext
             val args = Shizuku.UserServiceArgs(ComponentName(app, SvaShellService::class.java))
                 .processNameSuffix("sva_shell").tag("lami-sva").daemon(false).version(5)
@@ -215,9 +255,7 @@ internal class SvaShellConnection private constructor(
                 val client = SvaShellConnection(service)
                 connection = client
                 clientRef.set(client)
-                binder.linkToDeath(client.serviceDeath, 0)
-                service.connect(client.ownerToken)
-                if (!service.isSupported()) throw SvaUnavailable("Qualcomm SVA is unavailable")
+                client.open()
                 block(client)
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
