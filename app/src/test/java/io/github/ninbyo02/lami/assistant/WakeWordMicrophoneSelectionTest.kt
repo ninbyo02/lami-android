@@ -23,4 +23,13 @@ class WakeWordMicrophoneSelectionTest {
         assertEquals(WakeWordMicrophoneSelection(),
             selectWakeWordMicrophone(LiveConversationMicPreference.PHONE, 31))
     }
+
+    @Test fun mediaButtonStandbyKeepsScoFreeWithoutChangingTheSavedMicrophonePreference() {
+        for (preference in LiveConversationMicPreference.entries) {
+            assertEquals(WakeWordMicrophoneSelection(),
+                selectWakeWordMicrophone(preference, 31, bluetoothButtonStandby = true))
+            assertEquals(selectWakeWordMicrophone(preference, 31),
+                selectWakeWordMicrophone(preference, 31, bluetoothButtonStandby = false))
+        }
+    }
 }

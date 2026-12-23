@@ -148,12 +148,10 @@ private class FakeChatDao(initialChat: Chat) : ChatDao {
 private class FakeMessageDao(seed: List<Message>) : MessageDao {
     private val messages = seed.toMutableList()
 
-    override suspend fun insertMessage(message: Message) {
-        messages += message.copy(messageID = messages.size + 1)
-    }
+    override suspend fun chatExists(chatId: Int): Boolean = true
 
-    override suspend fun insertMessageAndReturnId(message: Message): Long {
-        insertMessage(message)
+    override suspend fun insertMessageRow(message: Message): Long {
+        messages += message.copy(messageID = messages.size + 1)
         return 1L
     }
 

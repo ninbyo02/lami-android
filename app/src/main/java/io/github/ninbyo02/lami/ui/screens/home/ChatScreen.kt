@@ -1190,9 +1190,8 @@ internal fun Home(
     val uiState by viewModel.uiState.collectAsState()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     var effectiveChatId by rememberSaveable { mutableStateOf<Int?>(chatId) }
-    val displayedChatOwner = remember { Any() }
-    var displayedChatId by remember { mutableStateOf<Int?>(null) }
-    val displayedChatReady = displayedChatId != null && displayedChatId == effectiveChatId
+    val displayedChatOwner = remember(viewModel) { Any() }
+    var displayedChatId by remember(viewModel, chatId) { mutableStateOf<Int?>(null) }
     DisposableEffect(viewModel, displayedChatOwner) {
         onDispose { viewModel.releaseDisplayedChat(displayedChatOwner) }
     }
@@ -1211,6 +1210,8 @@ internal fun Home(
     var suppressAutoNewChat by rememberSaveable { mutableStateOf(false) }
     var suppressChatContentWhileClosingDrawer by rememberSaveable { mutableStateOf(false) }
     var pendingNavigateChatId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val displayedChatReady = displayedChatId != null && displayedChatId == effectiveChatId &&
+        pendingNavigateChatId == null && !isCreatingChat
     val interactionSource = remember { MutableInteractionSource() }
     var userPrompt: String by rememberSaveable { mutableStateOf("") }
     val assistantRequests by IntegratedAssistantRequests.state.collectAsState()
@@ -1855,7 +1856,7 @@ internal fun Home(
     val currentLocalSendModel by rememberUpdatedState(localSendModel)
     fun currentLocalSendDestination(): LocalSendDestination? {
         val currentChatId = effectiveChatId ?: return null
-        if (displayedChatId != currentChatId || selectedInferenceTarget != InferenceTarget.LOCAL ||
+        if (displayedChatId != currentChatId || isCreatingChat || selectedInferenceTarget != InferenceTarget.LOCAL ||
             pendingNavigateChatId?.let { it != currentChatId } == true
         ) return null
         return LocalSendDestination(currentChatId, currentLocalSendModel)
@@ -1864,7 +1865,7 @@ internal fun Home(
         localSendOwner.isCurrent(request, currentLocalSendDestination())
     fun requireCurrentLocalSend(request: LocalSendRequest) =
         localSendOwner.requireCurrent(request, currentLocalSendDestination())
-    LaunchedEffect(effectiveChatId, pendingNavigateChatId, selectedInferenceTarget, localSendModel) {
+    LaunchedEffect(effectiveChatId, displayedChatId, isCreatingChat, pendingNavigateChatId, selectedInferenceTarget, localSendModel) {
         RemoteControlChatModelLease.trackNormal(localSendOwner.cancelUnless(currentLocalSendDestination()))
     }
     var localGpuWatchdogJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
@@ -5609,38 +5610,60 @@ internal fun Home(
 
     // Room may publish the inserted chat before insertChatAndReturnId resumes.
     // Catalog/title updates must not cancel creation or discard this screen's ID.
-    LaunchedEffect(chatId) {
-        val resolvedChatId = chatId ?: effectiveChatId
-        try {
-            if (resolvedChatId != null && viewModel.retainDisplayedChat(displayedChatOwner, resolvedChatId)) {
-                effectiveChatId = resolvedChatId
-                displayedChatId = resolvedChatId
+    LaunchedEffect(chatId, effectiveChatId) {
+        val requestedChatId = chatId ?: effectiveChatId
+        val resolvedChatId = try {
+            if (requestedChatId != effectiveChatId) displayedChatId = null
+            // Prefer an explicit navigation destination over a saved replacement chat.
+            val retainedChatId = listOfNotNull(chatId, effectiveChatId).distinct().firstOrNull { candidateId ->
+                viewModel.retainDisplayedChat(displayedChatOwner, candidateId)
+            }
+            if (retainedChatId != null) {
+                effectiveChatId = retainedChatId
+                displayedChatId = retainedChatId
                 suppressAutoNewChat = false
+                retainedChatId
             } else {
-                // A restored empty chat can already have been removed by an earlier app version.
-                effectiveChatId = null
+                // Older builds could remove the parent of a restored, empty conversation.
                 displayedChatId = null
-                if (resolvedChatId != null) suppressAutoNewChat = false
-                if (shouldAutoCreateNewChat(suppressAutoNewChat, effectiveChatId, isCreatingChat)) {
+                if (requestedChatId != null) suppressAutoNewChat = false
+                if (shouldAutoCreateNewChat(suppressAutoNewChat, null, isCreatingChat)) {
                     isCreatingChat = true
-                    effectiveChatId = withContext(Dispatchers.IO) {
-                        viewModel.insertChatAndReturnId(
-                            Chat(title = "New chat", titleSource = TitleSource.TEMP),
-                            displayOwner = displayedChatOwner,
-                        )
-                    }
-                    displayedChatId = effectiveChatId
-                    // Keep Home and its inference scope alive. Navigation is reserved
-                    // for an explicit thread switch, including the New chat button.
+                    val newChatId = viewModel.insertChatAndReturnId(
+                        Chat(title = "New chat", titleSource = TitleSource.TEMP),
+                        displayOwner = displayedChatOwner,
+                    )
+                    effectiveChatId = newChatId
+                    displayedChatId = newChatId
                 }
+                // The effect restarts with the committed ID. Keep the composer and its draft.
+                return@LaunchedEffect
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             android.util.Log.e("LamiChat", "Unable to prepare chat", failure)
             snackbarHostState.showSnackbar("チャットを作成できませんでした。新しいチャットを開いて、もう一度お試しください。")
+            return@LaunchedEffect
         } finally {
             isCreatingChat = false
+        }
+
+        // An explicit deletion or an invalidated saved destination can bypass screen navigation.
+        // Reopen a valid empty chat while retaining any unsent composer text.
+        viewModel.awaitChatDeletion(resolvedChatId)
+        if (effectiveChatId == resolvedChatId) {
+            displayedChatId = null
+            toggle = false
+            localStopRequested = true
+            remoteStopRequested = true
+            localInferenceJob?.cancel()
+            remoteRequestJob?.cancel()
+            viewModel.cancelRemoteRequest()
+            viewModel.resetUiState()
+            isLocalInferenceRunning = false
+            suppressAutoNewChat = false
+            effectiveChatId = null
         }
     }
 
@@ -6567,13 +6590,24 @@ internal fun Home(
     val createNewChatAndNavigate: () -> Unit = {
         remoteConversation.cancel()
         coroutineScope.launch {
-            val newChatId = viewModel.insertChatAndReturnId(
-                Chat(title = "New chat", titleSource = TitleSource.TEMP),
-                displayOwner = displayedChatOwner,
-            )
-            effectiveChatId = newChatId
-            displayedChatId = newChatId
-            pendingNavigateChatId = newChatId
+            if (isCreatingChat || pendingNavigateChatId != null) return@launch
+            isCreatingChat = true
+            try {
+                val newChatId = viewModel.insertChatAndReturnId(
+                    Chat(title = "New chat", titleSource = TitleSource.TEMP),
+                )
+                // The destination claims its own chat. Keep this screen's saved ID for Back.
+                suppressChatContentWhileClosingDrawer = true
+                suppressAutoNewChat = true
+                pendingNavigateChatId = newChatId
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.e("LamiChat", "Unable to create chat", failure)
+                snackbarHostState.showSnackbar("新しいチャットを作成できませんでした。もう一度お試しください。")
+            } finally {
+                isCreatingChat = false
+            }
         }
     }
     val attachmentSheetContent: @Composable () -> Unit = {
@@ -7536,7 +7570,8 @@ internal fun Home(
                                     }
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
-                                            if (!displayedChatReady) return@send
+                                            if (displayedChatId == null || displayedChatId != effectiveChatId ||
+                                                pendingNavigateChatId != null || isCreatingChat) return@send
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
@@ -8120,7 +8155,7 @@ internal fun Home(
                                                                     finishLiveConversationTurn(voiceQuestion)
                                                                 }
                                                             } finally {
-                                                                if (!userMessageSaved && voiceQuestion == null && effectiveChatId == currentChatId) {
+                                                                if (!userMessageSaved && voiceQuestion == null) {
                                                                     if (userPrompt.isEmpty()) userPrompt = requestDraft
                                                                     if (selectedImageUriStrings.isEmpty()) {
                                                                         selectedImageUriStrings = requestAttachmentUris.map(Uri::toString)
@@ -13589,6 +13624,7 @@ internal fun Home(
                                                             onOpenSettings = { sesameChat.openSettings(message.chatId) },
                                                             actionsEnabled = !isInferenceRunningUi && !inlineRemoteState.busy &&
                                                                 !isRemoteControlModelBusy && !sesameChat.busy,
+                                                            latestInConversation = index == messagesForList.lastIndex,
                                                         )
                                                     }
                                                 } else null,

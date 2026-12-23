@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
@@ -59,6 +60,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -83,6 +85,7 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.geniex.GenieXModel
 import io.github.ninbyo02.lami.geniex.genieXNpuActivity
+import io.github.ninbyo02.lami.sesame.SesameConversationResultCard
 import io.github.ninbyo02.lami.sesame.SesameOperationOutcome
 import io.github.ninbyo02.lami.sesame.SesameResultCardMetadata
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
@@ -134,6 +137,7 @@ import io.github.ninbyo02.remotest.RemoErrorKind
 import io.github.ninbyo02.remotest.RemoException
 import io.github.ninbyo02.remotest.RemoSignal
 import java.io.File
+import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import java.time.LocalDate
@@ -188,8 +192,10 @@ class HomeRemoteControlInstrumentedTest {
         }
         if (optIn != null && InstrumentationRegistry.getArguments().getString(optIn) != "true") return
         if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
+            testName.methodName == "missingChatRestoresAValidDestinationAndPreservesTheComposerDraft" ||
             testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
             testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel" ||
+            testName.methodName == "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel" ||
             testName.methodName == "weeklyCalendarQuestionsReadGoogleEventsBeforeTheSelectedServerModel" ||
             testName.methodName == "liveMicrophoneChecksReplyAndSaveHistoryWithoutAModel" ||
             testName.methodName == "liveTopicReviewRepliesLocallyAndSavesAnOrdinaryChatTurn" ||
@@ -240,7 +246,7 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     @Test
-    fun sesameSuccessClosesTheCardAndAnUnconfirmedResultKeepsItInTheThread() {
+    fun sesameResultsStayAsRepliesAndOnlyExplicitlyOpenedControlsAreShown() {
         val confirmed = "「玄関」の解錠状態を確認しました。"
         val alreadySatisfied = "「玄関」の鍵はすでに解錠されています。"
         val unconfirmed = "「玄関」の解錠結果は確認できていません。"
@@ -255,39 +261,132 @@ class HomeRemoteControlInstrumentedTest {
         val card = hasTestTag("sesame-conversation-result")
         val messageList = hasAnyAncestor(hasTestTag(LIST))
         val inThread = card and messageList
+        val expand = hasTestTag("sesame-conversation-expand")
         val refresh = hasTestTag("sesame-conversation-refresh")
+        val settings = hasTestTag("sesame-conversation-settings")
+        val close = hasTestTag("sesame-conversation-close")
+        fun scrollToReply(reply: SemanticsMatcher) {
+            compose.waitUntil(5_000) {
+                runCatching {
+                    compose.onNodeWithTag(LIST).performScrollToNode(reply)
+                    compose.onNode(reply).assertIsDisplayed()
+                }.isSuccess
+            }
+        }
         fun assertSummaryInThread(reply: String) {
             val summary = hasTestTag("sesame-conversation-summary") and messageList and hasAnyDescendant(hasText(reply))
-            compose.onNodeWithTag(LIST).performScrollToNode(summary)
+            scrollToReply(summary)
             compose.onNode(summary).assertIsDisplayed()
-            compose.onNode(refresh and hasAnyAncestor(summary)).assertIsDisplayed()
+            compose.onNode(expand and hasAnyAncestor(summary)).assertIsDisplayed()
             compose.onAllNodes(card and hasAnyDescendant(hasText(reply))).assertCountEquals(0)
             compose.onAllNodes(hasText(reply) and messageList).assertCountEquals(1)
         }
-        fun assertResultsInThread() {
-            assertSummaryInThread(confirmed)
-            assertSummaryInThread(alreadySatisfied)
-            compose.onNodeWithTag(LIST).performScrollToNode(inThread)
+        fun openUnconfirmed() {
+            val summary = hasTestTag("sesame-conversation-summary") and messageList and
+                hasAnyDescendant(hasText(unconfirmed))
+            compose.onNode(expand and hasAnyAncestor(summary)).performClick()
             compose.onNode(inThread).assertIsDisplayed()
             compose.onNode(refresh and hasAnyAncestor(inThread)).assertIsDisplayed()
+            compose.onNode(settings and hasAnyAncestor(inThread)).assertIsDisplayed()
             compose.onNode(hasText(unconfirmed) and hasAnyAncestor(inThread)).assertIsDisplayed()
-            compose.onAllNodes(card).assertCountEquals(1)
+            compose.onAllNodes(hasText(unconfirmed) and messageList).assertCountEquals(1)
         }
-        assertResultsInThread()
+        assertSummaryInThread(confirmed)
+        assertSummaryInThread(alreadySatisfied)
+        assertSummaryInThread(unconfirmed)
 
+        openUnconfirmed()
+        compose.onNode(close and hasAnyAncestor(inThread)).performClick()
+        assertSummaryInThread(unconfirmed)
+        compose.onAllNodes(card).assertCountEquals(0)
+
+        openUnconfirmed()
         val laterPrompt = "こんにちは"
         send(laterPrompt)
         compose.waitUntil(5_000) { fixture.normalMessages.contains(laterPrompt) }
+        // The injected normal-chat handler keeps the input focused. Close the IME
+        // before checking the earlier message in the history viewport.
+        Espresso.closeSoftKeyboard()
 
         val laterReply = "こんにちは。次の話題です。"
         fixture.appendCompletedTurn(laterPrompt, laterReply)
         assertEquals(laterReply, fixture.messages().last().message)
+        compose.waitForIdle()
+        // Moving on to the next turn closes the old controls without erasing the warning.
+        assertSummaryInThread(unconfirmed)
         compose.runOnUiThread { visible.value = false }
         compose.waitForIdle()
         compose.runOnUiThread { visible.value = true }
         compose.waitUntil(5_000) { compose.onNodeWithTag(LIST).fetchSemanticsNodesOrEmpty() }
         compose.waitForIdle()
-        assertResultsInThread()
+        assertSummaryInThread(confirmed)
+        assertSummaryInThread(alreadySatisfied)
+        assertSummaryInThread(unconfirmed)
+        compose.onAllNodes(card).assertCountEquals(0)
+    }
+
+    @Test
+    fun sesameResultControlActionsCollapseWithoutChangingTheRecordedResult() {
+        val reply = "「玄関」の現在の鍵の状態は確認できていません。"
+        var refreshed = 0
+        var settingsOpened = 0
+        compose.setContent {
+            MaterialTheme {
+                SesameConversationResultCard(
+                    message = reply,
+                    metadata = SesameResultCardMetadata(SesameOperationOutcome.UNKNOWN, "test-registration"),
+                    onRefresh = { refreshed++ },
+                    onOpenSettings = { settingsOpened++ },
+                )
+            }
+        }
+
+        fun assertCollapsed() {
+            compose.onNodeWithTag("sesame-conversation-summary").assertIsDisplayed()
+            compose.onAllNodesWithTag("sesame-conversation-result").assertCountEquals(0)
+            compose.onAllNodesWithText(reply).assertCountEquals(1)
+        }
+        assertCollapsed()
+        compose.onNodeWithTag("sesame-conversation-expand").performClick()
+        compose.onNodeWithTag("sesame-conversation-refresh").performClick()
+        assertCollapsed()
+        compose.onNodeWithTag("sesame-conversation-expand").performClick()
+        compose.onNodeWithTag("sesame-conversation-settings").performClick()
+        assertCollapsed()
+        compose.runOnIdle {
+            assertEquals(1, refreshed)
+            assertEquals(1, settingsOpened)
+        }
+    }
+
+    @Test
+    fun missingChatRestoresAValidDestinationAndPreservesTheComposerDraft() {
+        val expiredChatId = fixture.createExpiredPlaceholder()
+        show(startChatId = expiredChatId)
+        compose.waitUntil(10_000) {
+            fixture.viewModel.chats.value.any { it.chatId > expiredChatId && it.titleSource == TitleSource.TEMP }
+        }
+        val recoveredChat = fixture.viewModel.chats.value.single { it.chatId > expiredChatId && it.titleSource == TitleSource.TEMP }
+        val question = "ラミィ、書斎ライトを消灯にして"
+        compose.onNodeWithTag(INPUT).performTextInput(question)
+        compose.waitUntil(5_000) { enabled(SEND) }
+        assertEquals(0, fixture.cleanupEmptyChats())
+
+        // Simulate an explicit deletion of the displayed row with a draft still in the composer.
+        fixture.deleteFixtureChat(recoveredChat)
+        compose.waitUntil(10_000) {
+            fixture.viewModel.chats.value.any { it.chatId > recoveredChat.chatId && it.titleSource == TitleSource.TEMP }
+        }
+        fixture.selectChat(fixture.viewModel.chats.value.single {
+            it.chatId > recoveredChat.chatId && it.titleSource == TitleSource.TEMP
+        }.chatId)
+        compose.onNodeWithTag(INPUT).assertTextContains(question)
+        compose.waitUntil(5_000) { enabled(SEND) }
+        compose.onNodeWithTag(SEND).performClick()
+        awaitPhase(InlineRemoteControlPhase.COMPLETED, timeoutMs = 10_000)
+        assertEquals(question, fixture.messages().single { it.isSendbyMe }.message)
+        assertEquals(1, fixture.cards().size)
+        assertEquals(0, fixture.foreignKeyViolations())
     }
 
     @After fun cleanUp() {
@@ -299,7 +398,9 @@ class HomeRemoteControlInstrumentedTest {
             fixture.cards().none { it.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING } }
         compose.runOnUiThread { fixture.viewModels.clear() }
         fixture.close()
-        if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST)) {
+        if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST,
+                "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel",
+                "missingChatRestoresAValidDestinationAndPreservesTheComposerDraft")) {
             isolatedContext?.deleteOwnedState()
         } else {
             isolatedContext?.deleteOwnedPreferences()
@@ -1930,8 +2031,8 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     @Test fun calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val image = createCalendarComposerTestImage(context)
+        val context = requireNotNull(isolatedContext)
+        val image = createCalendarComposerTestImage(context, "さくらクリニック")
         try {
             show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
             compose.onNode(hasContentDescription("Tools")).performClick()
@@ -1943,6 +2044,13 @@ class HomeRemoteControlInstrumentedTest {
             compose.onNodeWithTag("calendar-start-date").assertTextContains("2026-12-19")
             compose.onNodeWithTag("calendar-start-time").assertTextContains("09:30")
             compose.onNodeWithTag("calendar-end-time").assertTextContains("10:30")
+            compose.onNodeWithTag("calendar-facility-preview").assertIsDisplayed()
+            val preview = context.cacheDir.resolve("calendar-name-previews").listFiles().orEmpty().single()
+            val message = fixture.messages().single { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+            val attachment = File(URI(requireNotNull(message.attachmentUriString)))
+            assertEquals(context.filesDir.resolve("chat_attachments"), attachment.parentFile)
+            assertTrue(attachment.isFile)
+            assertTrue(context.cacheDir.resolve("calendar-ocr-sources").listFiles().orEmpty().isEmpty())
             assertTrue(fixture.normalMessages.isEmpty())
             assertEquals(0, fixture.models.get())
             assertEquals(0, fixture.modelCalls.get())
@@ -1950,8 +2058,11 @@ class HomeRemoteControlInstrumentedTest {
             saveNativeScreenshot("home-calendar-schedule-wording.png")
             compose.onNodeWithText("キャンセル").performClick()
             compose.waitUntil(5_000) {
-                fixture.messages().any { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+                !preview.exists() && compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isEmpty()
             }
+            assertTrue(attachment.isFile)
+            assertTrue(context.contentResolver.openInputStream(image)?.use { it.read() != -1 } == true)
+            assertTrue(fixture.messages().any { it.messageID == message.messageID && it.attachmentUriString == message.attachmentUriString })
             assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
         } finally { context.contentResolver.delete(image, null, null) }
     }
@@ -2497,7 +2608,8 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
-        activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null) {
+        activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null,
+        startChatId: Int = fixture.chatId) {
         compose.setContent {
             MaterialTheme {
                 val snackbar = remember { SnackbarHostState() }
@@ -2513,7 +2625,7 @@ class HomeRemoteControlInstrumentedTest {
                     LaunchedEffect(nav) {
                         nav.currentBackStackEntryFlow.collect { visitedRoutes.add(it.destination.route.orEmpty()) }
                     }
-                    NavHost(navController = nav, startDestination = if (startAtRoot) Routes.CHAT_ROOT else Routes.chat(fixture.chatId)) {
+                    NavHost(navController = nav, startDestination = if (startAtRoot) Routes.CHAT_ROOT else Routes.chat(startChatId)) {
                         composable(Routes.CHAT_ROOT) { Home(nav, fixture.viewModel) }
                         composable(Routes.CHAT_WITH_ID_ROUTE,
                             arguments = listOf(navArgument(Routes.CHAT_ID_ARG_ROUTE) { type = NavType.IntType })) { entry ->
@@ -2658,7 +2770,8 @@ class HomeRemoteControlInstrumentedTest {
                     return id
                 }
             }
-            viewModel = OllamaViewModel(ChatRepository(chats.messageDao(), chatDao),
+            val repository = if (holdCreatedChats) ChatRepository(chats.messageDao(), chatDao) else ChatRepository(chats)
+            viewModel = OllamaViewModel(repository,
                 ModelPreferenceRepository(app.modelPreferenceDao()), settings, null,
                 serverUrl, shouldAutoLoadModels = false,
                 availableModelsFetcher = { _, _ -> emptyList() })
@@ -2745,6 +2858,18 @@ class HomeRemoteControlInstrumentedTest {
         fun messages(): List<Message> = runBlocking(Dispatchers.IO) { chats.messageDao().getAllMessages(chatId).first() }
         fun appendCompletedTurn(prompt: String, reply: String, card: SesameResultCardMetadata? = null) = runBlocking {
             viewModel.insertCompletedTurn(chatId, prompt, reply, replySourceSummary = card?.encode())
+        }
+        fun createExpiredPlaceholder(): Int = runBlocking(Dispatchers.IO) {
+            val repository = ChatRepository(chats)
+            val id = repository.newChat(Chat(title = "New chat", titleSource = TitleSource.TEMP))
+            check(repository.deleteChatIfStillEmptyTempPlaceholder(id))
+            id
+        }
+        fun cleanupEmptyChats(): Int = runBlocking(Dispatchers.IO) { ChatRepository(chats).cleanupEmptyTempPlaceholderChats() }
+        fun deleteFixtureChat(chat: Chat) = runBlocking(Dispatchers.IO) { ChatRepository(chats).deleteChat(chat) }
+        fun selectChat(id: Int) { chatId = id }
+        fun foreignKeyViolations(): Int = runBlocking(Dispatchers.IO) {
+            chats.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { it.count }
         }
         fun cards() = messages().filter { it.isRemoteControlCard() }
         fun newNormalAssistants() = messages().drop(originalMessages.size).filter { !it.isSendbyMe && !it.isRemoteControlCard() }

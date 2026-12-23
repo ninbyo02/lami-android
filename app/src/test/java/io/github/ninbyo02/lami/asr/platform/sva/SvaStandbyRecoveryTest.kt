@@ -29,13 +29,36 @@ class SvaStandbyRecoveryTest {
 
     @Test fun dspRecoverySurvivesSubsequentStandbyStartsAndCanBeResetBySettings() {
         val recovery = SvaStandbyRecovery()
+        assertFalse(recovery.retryScheduled)
         recovery.deferDsp(40_000L)
+        assertTrue(recovery.retryScheduled)
         assertFalse(recovery.canUseDsp(42_000L))
+        assertFalse(recovery.beginDspAttempt(42_000L))
         assertFalse(recovery.canUseDsp(159_999L))
         assertTrue(recovery.canUseDsp(160_000L))
+        assertTrue(recovery.beginDspAttempt(160_000L))
+        assertFalse(recovery.retryScheduled)
         recovery.deferDsp(160_000L)
         recovery.reset()
         assertTrue(recovery.canUseDsp(161_000L))
+        assertFalse(recovery.retryScheduled)
+    }
+
+    @Test fun continuousCpuStandbyRetriesDspOnlyAfterCooldownAndQuietAudio() {
+        val recovery = SvaStandbyRecovery()
+        recovery.deferDsp(0L)
+        var now = 119_000L
+        val retry = SvaQuietRetry { recovery.retryScheduled && recovery.canUseDsp(now) }
+        val quiet = FloatArray(320) { 0.001f }.apply { this[0] = 0.008f }
+        val speech = FloatArray(320) { 0.004f }
+        repeat(75) { assertFalse(retry.accept(quiet)) }
+        now = 120_000L
+        repeat(74) { assertFalse(retry.accept(quiet)) }
+        assertFalse(retry.accept(speech))
+        repeat(74) { assertFalse(retry.accept(quiet)) }
+        assertTrue(retry.accept(quiet))
+        assertTrue(recovery.beginDspAttempt(now))
+        repeat(75) { assertFalse(retry.accept(quiet)) }
     }
 
     @Test fun dspCaptureCanDetectALaterWakeWordAndLeavesRoomForTheCommandTail() {

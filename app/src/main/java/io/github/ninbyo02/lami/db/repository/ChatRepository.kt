@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
+import io.github.ninbyo02.lami.db.DisplayedChatRegistry
 import io.github.ninbyo02.lami.db.dao.ChatDao
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.dao.MessageDao
@@ -20,8 +21,11 @@ import io.github.ninbyo02.lami.utils.AutoTitleGenerator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 
 internal data class ChatHistory(val rows: List<Message>, val recentBodies: Map<Message, String>)
+internal data class DisplayedChatClaim(val chatId: Int, val previousChatId: Int?)
 
 class ChatRepository private constructor(
     private val messageDao: MessageDao,
@@ -37,6 +41,7 @@ class ChatRepository private constructor(
     internal constructor(messageDao: MessageDao, chatDao: ChatDao) : this(messageDao, chatDao, null, { emptySet() })
 
     val allChats: Flow<List<Chat>> = chatDao.getAllChats()
+    private val displayedChats = database?.displayedChats ?: DisplayedChatRegistry()
 
     fun getMessages(chatId: Int) = messageDao.observeHistoryPreviews(chatId)
 
@@ -72,34 +77,51 @@ class ChatRepository private constructor(
         return messageDao.getLatestMessagesByChatIds(chatIds)
     }
 
-    suspend fun newChat(chat: Chat): Int {
-        return chatDao.insertChat(chat).toInt()
+    suspend fun newChat(chat: Chat): Int = displayedChats.mutex.withLock {
+        chatDao.insertChat(chat).toInt()
     }
 
-    internal suspend fun getChatById(chatId: Int): Chat? = chatDao.getChatById(chatId)
+    internal suspend fun createDisplayedChat(chat: Chat, owner: Any): DisplayedChatClaim = displayedChats.mutex.withLock {
+        val chatId = chatDao.insertChat(chat).toInt()
+        DisplayedChatClaim(chatId, displayedChats.owners.put(owner, chatId))
+    }
+
+    internal suspend fun retainDisplayedChat(owner: Any, chatId: Int): DisplayedChatClaim? = displayedChats.mutex.withLock {
+        if (chatDao.getChatById(chatId) == null) return@withLock null
+        DisplayedChatClaim(chatId, displayedChats.owners.put(owner, chatId))
+    }
+
+    internal suspend fun releaseDisplayedChat(owner: Any): Int? = displayedChats.mutex.withLock {
+        displayedChats.owners.remove(owner)?.takeUnless { it in displayedChats.owners.values }
+    }
+
+    internal suspend fun awaitChatDeletion(chatId: Int) {
+        allChats.map { chats -> chats.none { it.chatId == chatId } }.first { it }
+    }
 
     suspend fun deleteChat(chat: Chat) {
         deleteAndDetach { chatDao.deleteChat(chat) }
     }
 
-    suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int): Boolean {
-        if (messageDao.countMessages(chatId) != 0 || chatId in chatsWithSpaceDrafts()) {
-            return false
+
+    suspend fun deleteChatIfStillEmptyTempPlaceholder(chatId: Int): Boolean = displayedChats.mutex.withLock {
+        if (chatId in displayedChats.owners.values || chatId in chatsWithSpaceDrafts()) {
+            return@withLock false
         }
         val deletedRows = deleteAndDetach {
-            chatDao.deleteChatIfStillEmptyTempPlaceholder(chatId = chatId, expectedSource = TitleSource.TEMP)
+            chatDao.deleteChatIfStillEmptyTempPlaceholder(chatId, TitleSource.TEMP)
         }
-        return deletedRows == 1
+        deletedRows == 1
     }
 
-    suspend fun cleanupEmptyTempPlaceholderChats(displayedChatIds: Set<Int> = emptySet()): Int {
-        val retainedChatIds = chatsWithSpaceDrafts() + displayedChatIds
-        return deleteAndDetach {
-            if (retainedChatIds.isEmpty()) {
+    suspend fun cleanupEmptyTempPlaceholderChats(): Int = displayedChats.mutex.withLock {
+        val retainedChats = chatsWithSpaceDrafts() + displayedChats.owners.values
+        deleteAndDetach {
+            if (retainedChats.isEmpty()) {
                 chatDao.deleteEmptyTempPlaceholderChats(expectedSource = TitleSource.TEMP)
             } else {
                 allChats.first().count { chat ->
-                    chat.titleSource == TitleSource.TEMP && chat.chatId !in retainedChatIds &&
+                    chat.titleSource == TitleSource.TEMP && chat.chatId !in retainedChats &&
                         chatDao.deleteChatIfStillEmptyTempPlaceholder(chat.chatId, TitleSource.TEMP) == 1
                 }
             }

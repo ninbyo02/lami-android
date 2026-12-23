@@ -35,6 +35,7 @@
     <string name="space_placement_failed">Could not save the space placement.</string>
     <string name="space_calendar_heading">Google Calendar</string>
     <string name="space_calendar_connect">Calendar connection</string>
+    <string name="space_connection_settings">Connection settings</string>
     <string name="space_calendar_choose">Choose a calendar to show the next seven days in this space.</string>
     <string name="space_calendar_permission">Allow calendar reading in Android app settings to show your events here.</string>
     <string name="space_calendar_grant">Allow calendar reading</string>

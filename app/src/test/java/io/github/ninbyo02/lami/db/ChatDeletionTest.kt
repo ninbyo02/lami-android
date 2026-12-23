@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.room.Room
 import androidx.room.withTransaction
+import io.github.ninbyo02.lami.db.dao.ChatUnavailableException
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.repository.ChatRepository
@@ -125,8 +126,13 @@ class ChatDeletionTest {
             assertEquals(chat.chatId, repository.newChat(chat.copy(title = "After")))
             assertEquals("After", database.chatDao().getChatById(chat.chatId)?.title)
             assertEquals(listOf("keep me"), repository.getMessagesSnapshot(chat.chatId).map { it.message })
-            val result = runCatching { repository.insert(Message(chatId = 99, message = "orphan", isSendbyMe = true)) }
-            assertTrue(result.exceptionOrNull() is SQLiteConstraintException)
+            val orphan = Message(chatId = 99, message = "orphan", isSendbyMe = true)
+            val result = runCatching { repository.insert(orphan) }
+            assertTrue(result.exceptionOrNull() is ChatUnavailableException)
+            // Direct database writes must still be protected by the foreign key.
+            val rawWrite = runCatching { database.messageDao().insertMessageRow(orphan) }
+            assertTrue(rawWrite.exceptionOrNull() is SQLiteConstraintException)
+            assertTrue(repository.getMessagesSnapshot(99).isEmpty())
             assertTrue(database.attachmentDeletionDao().pending().isEmpty())
         }
     }

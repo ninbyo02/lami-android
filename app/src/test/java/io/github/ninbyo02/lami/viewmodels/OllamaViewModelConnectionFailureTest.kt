@@ -1272,8 +1272,8 @@ internal class FakeChatDao : ChatDao {
 }
 
 internal class FakeMessageDao(private val initial: List<Message> = emptyList()) : MessageDao {
-    override suspend fun insertMessage(message: Message) = Unit
-    override suspend fun insertMessageAndReturnId(message: Message): Long = 1L
+    override suspend fun chatExists(chatId: Int): Boolean = true
+    override suspend fun insertMessageRow(message: Message): Long = 1L
     override fun getAllMessages(chatId: Int) = flowOf(initial)
     override fun observeHistoryPreviews(chatId: Int) = getAllMessages(chatId)
     override suspend fun getRecentModelMessageRows(chatId: Int, limit: Int, calendarPrefix: String, maxBodyBytes: Long): List<ChatMessageRow> =

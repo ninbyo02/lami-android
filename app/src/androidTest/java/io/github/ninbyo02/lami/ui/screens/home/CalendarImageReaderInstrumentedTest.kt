@@ -32,31 +32,36 @@ class CalendarImageReaderInstrumentedTest {
         assumeNotNull(path)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val input = CalendarImageReader(context).prepare("カレンダーに登録して", listOf(Uri.fromFile(File(requireNotNull(path)))))
-        assertTrue(input.imageUris.single().endsWith(".png"))
-        val original = ChatAttachmentImagePreparer.decodeScaled(context, Uri.fromFile(File(path)), 2400)
-        val durable = ChatAttachmentImagePreparer.decodeScaled(context, Uri.parse(input.imageUris.single()), 2400)
-        try { assertTrue("The OCR source must retain the original pixels", original.sameAs(durable)) }
-        finally { original.recycle(); durable.recycle() }
-        val name = "お茶の水・井上眼科クリニック"
-        assertTrue(input.draft.facilityCandidates.toString(), name in input.draft.facilityCandidates)
-        if (input.draft.facilityName.isNotEmpty()) {
-            assertEquals(name, input.draft.facilityName)
-            assertEquals("診察（$name）", input.draft.title)
-            assertEquals(name, input.draft.location)
-        } else {
-            assertTrue(input.draft.facilityCandidates.size > 1)
-            assertEquals("", input.draft.location)
+        try {
+            input.prepareHistoryAttachments()
+            assertTrue(input.imageUris.single().endsWith(".png"))
+            val original = ChatAttachmentImagePreparer.decodeScaled(context, Uri.fromFile(File(path)), 2400)
+            val durable = ChatAttachmentImagePreparer.decodeScaled(context, Uri.parse(input.imageUris.single()), 2400)
+            try { assertTrue("The OCR source must retain the original pixels", original.sameAs(durable)) }
+            finally { original.recycle(); durable.recycle() }
+            val name = "お茶の水・井上眼科クリニック"
+            assertTrue(input.draft.facilityCandidates.toString(), name in input.draft.facilityCandidates)
+            if (input.draft.facilityName.isNotEmpty()) {
+                assertEquals(name, input.draft.facilityName)
+                assertEquals("診察（$name）", input.draft.title)
+                assertEquals(name, input.draft.location)
+            } else {
+                assertTrue(input.draft.facilityCandidates.size > 1)
+                assertEquals("", input.draft.location)
+            }
+            assertTrue(input.draft.facilityReviewRequired)
+            assertFalse(input.draft.facilityNameConfirmed)
+            assertNotNull(input.facilityPreviewUri)
+            assertTrue(File(requireNotNull(Uri.parse(input.facilityPreviewUri).path)).isFile)
+            try { input.draft.event(); fail("The source name must be reviewed") } catch (_: IllegalArgumentException) { }
+            val event = input.draft.withFacilityName(name).copy(facilityNameConfirmed = true).event()
+            assertEquals("診察（$name）", event.title)
+            assertEquals(name, event.location)
+            assertEquals(Instant.parse("2026-12-19T00:30:00Z").toEpochMilli(), event.startMillis)
+            File(context.filesDir, "calendar-facility-ocr-verification.txt").writeText("${input.draft}\npreview=${input.facilityPreviewUri}\n\n${input.source}")
+        } finally {
+            input.releaseImages()
         }
-        assertTrue(input.draft.facilityReviewRequired)
-        assertFalse(input.draft.facilityNameConfirmed)
-        assertNotNull(input.facilityPreviewUri)
-        assertTrue(File(requireNotNull(Uri.parse(input.facilityPreviewUri).path)).isFile)
-        try { input.draft.event(); fail("The source name must be reviewed") } catch (_: IllegalArgumentException) { }
-        val event = input.draft.withFacilityName(name).copy(facilityNameConfirmed = true).event()
-        assertEquals("診察（$name）", event.title)
-        assertEquals(name, event.location)
-        assertEquals(Instant.parse("2026-12-19T00:30:00Z").toEpochMilli(), event.startMillis)
-        File(context.filesDir, "calendar-facility-ocr-verification.txt").writeText("${input.draft}\npreview=${input.facilityPreviewUri}\n\n${input.source}")
     }
 
     @Test fun suppliedReservationScreenshotHasTheReportedDateAndTime() = runBlocking {

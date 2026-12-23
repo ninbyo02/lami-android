@@ -112,14 +112,19 @@ class SpaceCalendarInstrumentedTest {
             }
             compose.activityRule.scenario.recreate()
             openSpace()
-            waitForTitles("Added agenda item")
-            assertEquals("true", evaluate("document.querySelector('body > section[data-lami-calendar] .lami-calendar-list') !== null"))
-            clickEnabled("space-calendar-open")
+            compose.waitUntil(10_000) { compose.onNodeWithTag("space-web-view").isDisplayed() }
+            compose.waitUntil(10_000) { evaluate("document.querySelector('#note') !== null") == "true" }
+            waitForTitles()
+            assertEquals("false", evaluate("document.querySelector('[data-lami-calendar]') !== null"))
+            compose.onNodeWithTag("space-calendar-open").assertDoesNotExist()
+            // The connection remains manageable from the library after a revision removes its display slot.
+            clickEnabled("space-close-viewer")
+            clickEnabled("space-connections-$id")
+            clickEnabled("space-settings-calendar")
             val disconnect = compose.onNode(hasTestTag("space-calendar-disconnect") and isEnabled())
             compose.waitUntil(10_000) { disconnect.isDisplayed() }
             disconnect.performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(10_000) { !compose.onNodeWithTag("space-calendar-disconnect").isDisplayed() }
-            waitForTitles()
             assertNull(runBlocking { store.calendarLink(id).first() })
         } finally {
             runBlocking {
