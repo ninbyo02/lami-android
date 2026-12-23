@@ -152,6 +152,26 @@ class SpriteEditorDraftStoreInstrumentedTest {
         }
     }
 
+    @Test
+    fun zipPngEntryCannotExpandBeyondTheEncodedByteLimit() = runBlocking {
+        val directory = testDirectory()
+        try {
+            val limits = SpriteImageLimits.forDevice(InstrumentationRegistry.getInstrumentation().targetContext)
+            val store = SpriteEditorDraftStore(directory, limits)
+            ZipOutputStream(File(directory, "sprite_editor_autosave.zip").outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("image.png"))
+                zip.write(solidSpritePng(288, 288))
+                val block = ByteArray(8192)
+                repeat(((limits.maxPixels * 8L + 1024 * 1024) / block.size).toInt() + 1) { zip.write(block) }
+                zip.closeEntry()
+            }
+            assertNull(store.load())
+            assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith("sprite-draft-") })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun draftStore(directory: File): SpriteEditorDraftStore = SpriteEditorDraftStore(
         directory, SpriteImageLimits.forDevice(InstrumentationRegistry.getInstrumentation().targetContext),
     )

@@ -70,6 +70,19 @@ class SpritePngDecoderInstrumentedTest {
     }
 
     @Test
+    fun highBitDepthPngStillProducesBoundedArgb8888Pixels() {
+        val decoded = decodeSpritePng(ImageDecoder.createSource(solidSpritePng(576, 576, bitDepth = 16)), limits)
+        try {
+            assertEquals(576, decoded.width)
+            assertEquals(576, decoded.height)
+            assertEquals(Bitmap.Config.ARGB_8888, decoded.config)
+            assertEquals(576 * 576 * 4, decoded.allocationByteCount)
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    @Test
     fun invalidAndTruncatedImagesFailWithoutReturningAPartialBitmap() {
         val png = solidSpritePng(288, 288)
         for (bytes in listOf(byteArrayOf(1, 2, 3, 4), png.copyOf(40))) {
@@ -103,7 +116,8 @@ class SpritePngDecoderInstrumentedTest {
 }
 
 /** Generate an actual RGBA PNG using only one decoded row and the compressed data. */
-internal fun solidSpritePng(width: Int, height: Int): ByteArray {
+internal fun solidSpritePng(width: Int, height: Int, bitDepth: Int = 8): ByteArray {
+    require(bitDepth == 8 || bitDepth == 16)
     val output = ByteArrayOutputStream()
     DataOutputStream(output).use { png ->
         png.write(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
@@ -119,13 +133,13 @@ internal fun solidSpritePng(width: Int, height: Int): ByteArray {
             png.writeInt(crc.value.toInt())
         }
         val header = ByteBuffer.allocate(13).putInt(width).putInt(height)
-            .put(8.toByte()).put(6.toByte()).put(0.toByte()).put(0.toByte()).put(0.toByte()).array()
+            .put(bitDepth.toByte()).put(6.toByte()).put(0.toByte()).put(0.toByte()).put(0.toByte()).array()
         writeChunk("IHDR", header)
         val compressed = ByteArrayOutputStream()
         val deflater = Deflater(Deflater.BEST_SPEED)
         try {
             DeflaterOutputStream(compressed, deflater).use { stream ->
-                val row = ByteArray(width * 4 + 1)
+                val row = ByteArray(width * 4 * (bitDepth / 8) + 1)
                 repeat(height) { stream.write(row) }
             }
         } finally {

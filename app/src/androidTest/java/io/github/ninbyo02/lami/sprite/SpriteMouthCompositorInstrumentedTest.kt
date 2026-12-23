@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.sprite
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.util.Log
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.R
@@ -96,6 +97,36 @@ class SpriteMouthCompositorInstrumentedTest {
         cache.load(second)
         assertEquals(setOf(second), cache.images.value.keys)
         assertEquals(64L, cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() })
+    }
+
+    @Test
+    fun repeatedLargeFrameLoadsRespectTheActualDeviceBudget() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val budget = SpriteImageLimits.forDevice(context).mouthCacheBytes
+        val sheet = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val config = SpriteSheetConfig(
+            2, 1, 1024, 512,
+            listOf(BoxPosition(0, 0, 0, 1024, 512), BoxPosition(1, 0, 512, 1024, 512)),
+            mouthCrop = SpriteMouthCrop(2, 2, List(2) { SpriteFaceOffset(1, 1) }),
+        )
+        try {
+            val cache = SpriteMouthCompositionCache(requireNotNull(SpriteMouthCompositor.create(sheet, config)), budget)
+            var peakBytes = 0L
+            cache.prepare(listOf(0, 1))
+            val keys = (0..1).flatMap { base -> (0..1).map { mouth -> SpriteMouthFrameKey(base, mouth) } }
+            repeat(4) {
+                for (key in keys) {
+                    cache.load(key)
+                    assertTrue(cache.images.value.containsKey(key))
+                    val bytes = cache.images.value.values.sumOf { it.asAndroidBitmap().allocationByteCount.toLong() }
+                    assertTrue("Retained cache exceeded $budget bytes: $bytes", bytes <= budget)
+                    peakBytes = maxOf(peakBytes, bytes)
+                }
+            }
+            Log.i("SpriteMemoryTest", "peak retained mouth cache=$peakBytes bytes, budget=$budget bytes")
+        } finally {
+            sheet.recycle()
+        }
     }
 
     @Test
