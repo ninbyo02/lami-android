@@ -6,8 +6,11 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -47,8 +50,17 @@ internal class HaasLiveSpeechRecognition(
     }
 
     override suspend fun recognize(callbacks: ChatLiveSpeechCallbacks): ChatLiveSpeechResult = try {
-        engineCall { prepare() }
-        capture(callbacks)
+        coroutineScope {
+            // A cold HAAS model can take several seconds to initialize. Start recording
+            // while it loads so the first question is preserved even during preparation.
+            val preparation = async<Unit>(start = CoroutineStart.UNDISPATCHED) {
+                val startedAt = clock()
+                engineCall { prepare() }
+                Log.d(TAG, "recognition_engine_ready duration_ms=${clock() - startedAt}")
+            }
+            if (preparation.isCompleted) preparation.await()
+            capture(callbacks, preparation)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: BackendFailure) {
@@ -64,7 +76,10 @@ internal class HaasLiveSpeechRecognition(
         ChatLiveSpeechRecognizer.errorResult(SpeechRecognizer.ERROR_AUDIO)
     }
 
-    private suspend fun capture(callbacks: ChatLiveSpeechCallbacks): ChatLiveSpeechResult = coroutineScope {
+    private suspend fun capture(
+        callbacks: ChatLiveSpeechCallbacks,
+        preparation: Deferred<Unit>,
+    ): ChatLiveSpeechResult = coroutineScope {
         // AudioSource waits for each callback, so capture timers must run in the outer scope.
         val captureScope = this
         val samples = ShortArray(LamiHaasAsr.SAMPLE_RATE * 20)
@@ -104,6 +119,7 @@ internal class HaasLiveSpeechRecognition(
                         ) {
                             launch probe@{
                                 delay(ENDPOINT_PROBE_DELAY_MS)
+                                preparation.await()
                                 val startedAt = clock()
                                 val transcript = probeEndpoint(samples.copyOfRange(first, last))
                                 currentCoroutineContext().ensureActive()
@@ -144,8 +160,10 @@ internal class HaasLiveSpeechRecognition(
                 if (size == samples.size) source.endInput()
             }) {
                 withContext(Dispatchers.Main.immediate) {
+                    Log.d(TAG, "capture_started realtime_ms=${clock()}")
                     callbacks.onListening()
                     noSpeechTimeout = captureScope.launch {
+                        preparation.await()
                         delay(NO_SPEECH_TIMEOUT_MS)
                         source.endInput()
                     }
@@ -160,7 +178,10 @@ internal class HaasLiveSpeechRecognition(
             }
             val end = minOf((lastSpeechSample ?: size) + POST_ROLL_SAMPLES, size)
             val utterance = samples.copyOfRange(start, end)
-            val text = try { engineCall { transcribe(utterance) } } finally { utterance.fill(0) }
+            val text = try {
+                preparation.await()
+                engineCall { transcribe(utterance) }
+            } finally { utterance.fill(0) }
             if (text.isNotBlank()) {
                 Log.d(TAG, "recognition_completed realtime_ms=${clock()} speech_ms=${detectedSpeechSamples / 16} characters=${text.length}")
             }

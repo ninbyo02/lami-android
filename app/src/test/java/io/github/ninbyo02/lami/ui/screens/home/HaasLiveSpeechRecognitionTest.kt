@@ -99,6 +99,29 @@ class HaasLiveSpeechRecognitionTest {
         }
     }
 
+    @Test fun theFirstQuestionIsCapturedWhileTheColdModelIsPreparing() = runTest {
+        val events = mutableListOf<String>()
+        var prepared = false
+        val source = Source { feedback, pcm ->
+            speak(feedback, pcm)
+            feedback.onSpeechActivity(LiveSpeechActivity(speaking = false))
+        }
+        HaasLiveSpeechRecognition(
+            prepareEngine = { delay(30_000); prepared = true },
+            transcribe = { assertTrue(prepared); "この画面を説明して" },
+            closeEngine = {}, openAudioSource = { source }, clock = { testScheduler.currentTime },
+        ).use { recognizer ->
+            val result = async { recognizer.recognize(callbacks(events)) }
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(events.containsAll(listOf("listening", "speech", "end")))
+            assertFalse(prepared)
+            assertFalse(result.isCompleted)
+            assertEquals(ChatLiveSpeechResult.Recognized("この画面を説明して", 0L), result.await())
+            assertTrue(source.closed)
+        }
+    }
+
     @Test fun aBriefSpeechDetectionDoesNotDecodeNoiseIntoAQuestion() = runTest {
         val source = Source { feedback, pcm ->
             feedback.onSpeechActivity(LiveSpeechActivity(speaking = true))

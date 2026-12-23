@@ -190,7 +190,9 @@ internal fun ChatLiveConversationControls(
     // Keep a bounded fallback for this session after reconnecting the HAAS process has failed.
     var haasFailed by remember(context, config.enabled, haasEnabled) { mutableStateOf(false) }
     var repeatAfterSpeechFailure by remember(context, config.enabled) { mutableStateOf(false) }
-    val useHaas = haasInstalled && !haasFailed && resumed && config.enabled && recognitionOverride == null
+    // A PiP transition may briefly pause the activity while the screen session remains active.
+    val useHaas = haasInstalled && !haasFailed && (resumed || config.screenSessionId != null) &&
+        config.enabled && recognitionOverride == null
     val haasRecognition = remember(context, useHaas) {
         if (useHaas) HaasLiveSpeechRecognition(context.applicationContext) else null
     }

@@ -209,7 +209,9 @@ class PhysicalRealtimeScreenConversationAudit {
             suspend fun verifyTurn(number: Int, action: String, screenTerms: List<String>): Bitmap {
                 val previousMessageId = db.messageDao().getAllMessages(chat.chatId).first().maxOfOrNull { it.messageID } ?: 0
                 val switchedAt = SystemClock.elapsedRealtime()
-                shell(automation, "am start -W -a $action")
+                val component = String(shell(automation, "cmd package resolve-activity --brief -a $action"), Charsets.UTF_8)
+                    .lineSequence().map(String::trim).last { it.startsWith("com.android.settings/") }
+                shell(automation, "am start -W --activity-new-task --activity-clear-task -a $action -n '$component'")
                 stage(instrumentation, "turn_${number}_screen_launched")
                 val node = withTimeoutOrNull(10_000) {
                     awaitNode(automation) {
@@ -218,8 +220,8 @@ class PhysicalRealtimeScreenConversationAudit {
                     }
                 }
                 val foreground = String(shell(automation, "dumpsys activity activities"), Charsets.UTF_8)
-                    .lineSequence().any { "topResumedActivity=" in it && "com.android.settings/" in it }
-                check(foreground) { "Settings did not become the foreground Activity" }
+                    .lineSequence().any { "topResumedActivity=" in it && component in it }
+                check(foreground) { "The requested Settings page did not become the foreground Activity: $component" }
                 stage(instrumentation, "turn_${number}_screen_ui_matched", "accessibility_match" to (node != null).toString())
                 delay(1_200)
                 val reference = checkNotNull(automation.takeScreenshot())
