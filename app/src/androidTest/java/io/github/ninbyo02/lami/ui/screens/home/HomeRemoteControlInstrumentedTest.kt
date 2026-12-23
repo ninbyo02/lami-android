@@ -134,6 +134,7 @@ import io.github.ninbyo02.remotest.RemoErrorKind
 import io.github.ninbyo02.remotest.RemoException
 import io.github.ninbyo02.remotest.RemoSignal
 import java.io.File
+import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import java.time.LocalDate
@@ -190,6 +191,7 @@ class HomeRemoteControlInstrumentedTest {
         if (optIn != null || testName.methodName in LAYA_HOME_TESTS || testName.methodName == ROOT_INITIALIZATION_TEST ||
             testName.methodName == "strataSearchUsesTheSamePanelAndCancelsWithoutSubmittingToTheModel" ||
             testName.methodName == "travelTimeTextOpensRegistrationBeforeTheSelectedServerModel" ||
+            testName.methodName == "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel" ||
             testName.methodName == "weeklyCalendarQuestionsReadGoogleEventsBeforeTheSelectedServerModel" ||
             testName.methodName == "liveMicrophoneChecksReplyAndSaveHistoryWithoutAModel" ||
             testName.methodName == "liveTopicReviewRepliesLocallyAndSavesAnOrdinaryChatTurn" ||
@@ -299,7 +301,8 @@ class HomeRemoteControlInstrumentedTest {
             fixture.cards().none { it.remoteControlCardMetadata()?.phase == InlineRemoteControlPhase.WORKING } }
         compose.runOnUiThread { fixture.viewModels.clear() }
         fixture.close()
-        if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST)) {
+        if (testName.methodName in setOf(REAL_NPU_TEXT_FIRST_TEST, ROOT_INITIALIZATION_TEST,
+                "calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel")) {
             isolatedContext?.deleteOwnedState()
         } else {
             isolatedContext?.deleteOwnedPreferences()
@@ -1930,8 +1933,8 @@ class HomeRemoteControlInstrumentedTest {
     }
 
     @Test fun calendarScheduleWordingWithAnImageOpensRegistrationInsteadOfTheNormalModel() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val image = createCalendarComposerTestImage(context)
+        val context = requireNotNull(isolatedContext)
+        val image = createCalendarComposerTestImage(context, "さくらクリニック")
         try {
             show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
             compose.onNode(hasContentDescription("Tools")).performClick()
@@ -1943,6 +1946,13 @@ class HomeRemoteControlInstrumentedTest {
             compose.onNodeWithTag("calendar-start-date").assertTextContains("2026-12-19")
             compose.onNodeWithTag("calendar-start-time").assertTextContains("09:30")
             compose.onNodeWithTag("calendar-end-time").assertTextContains("10:30")
+            compose.onNodeWithTag("calendar-facility-preview").assertIsDisplayed()
+            val preview = context.cacheDir.resolve("calendar-name-previews").listFiles().orEmpty().single()
+            val message = fixture.messages().single { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+            val attachment = File(URI(requireNotNull(message.attachmentUriString)))
+            assertEquals(context.filesDir.resolve("chat_attachments"), attachment.parentFile)
+            assertTrue(attachment.isFile)
+            assertTrue(context.cacheDir.resolve("calendar-ocr-sources").listFiles().orEmpty().isEmpty())
             assertTrue(fixture.normalMessages.isEmpty())
             assertEquals(0, fixture.models.get())
             assertEquals(0, fixture.modelCalls.get())
@@ -1950,8 +1960,11 @@ class HomeRemoteControlInstrumentedTest {
             saveNativeScreenshot("home-calendar-schedule-wording.png")
             compose.onNodeWithText("キャンセル").performClick()
             compose.waitUntil(5_000) {
-                fixture.messages().any { it.isSendbyMe && it.message == "カレンダーに予定して下さい。" }
+                !preview.exists() && compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isEmpty()
             }
+            assertTrue(attachment.isFile)
+            assertTrue(context.contentResolver.openInputStream(image)?.use { it.read() != -1 } == true)
+            assertTrue(fixture.messages().any { it.messageID == message.messageID && it.attachmentUriString == message.attachmentUriString })
             assertTrue(fixture.messages().none { !it.isSendbyMe && it.message.contains("保存しました") })
         } finally { context.contentResolver.delete(image, null, null) }
     }

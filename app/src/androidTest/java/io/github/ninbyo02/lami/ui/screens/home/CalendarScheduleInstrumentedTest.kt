@@ -28,6 +28,7 @@ import io.github.ninbyo02.lami.skills.calendar.CalendarImageReader
 import io.github.ninbyo02.lami.skills.calendar.calendarAppointmentDraft
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.net.URI
 import java.time.Duration
 import org.junit.Assert.*
 import org.junit.Rule
@@ -89,6 +90,40 @@ class CalendarScheduleInstrumentedTest {
         compose.onNodeWithText("キャンセル").performClick()
         compose.runOnIdle { assertFalse(conversation.active) }
         assertEquals(0, writes)
+    }
+
+    @Test fun registeringASyntheticClinicReviewReleasesThePreviewAndKeepsTheHistoryImage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val image = createCalendarComposerTestImage(context, "さくらクリニック")
+        val input = try {
+            runBlocking { CalendarImageReader(context).prepare("カレンダーに登録して", listOf(image)) }
+        } catch (failure: Throwable) {
+            context.contentResolver.delete(image, null, null)
+            throw failure
+        }
+        try {
+            val temporarySource = File(URI(input.imageUris.single()))
+            val preview = File(URI(requireNotNull(input.facilityPreviewUri)))
+            show(input)
+            val attachment = File(URI(input.imageUris.single()))
+            assertFalse(temporarySource.exists())
+            assertTrue(attachment.isFile)
+            compose.onNodeWithTag("calendar-facility-preview").assertIsDisplayed()
+            compose.onNodeWithTag("calendar-facility-name").performScrollTo().performTextReplacement("さくらクリニック")
+            compose.onNodeWithTag("calendar-facility-confirm").performScrollTo().performClick()
+            compose.onNodeWithTag("calendar-save").performClick()
+            compose.waitUntil(5_000) { conversation.receipt != null && !conversation.saving }
+            assertEquals(1, writes)
+            assertEquals("さくらクリニック", saved?.location)
+            assertFalse(preview.exists())
+            assertTrue(attachment.isFile)
+        } finally {
+            if (::conversation.isInitialized) compose.runOnIdle { conversation.close() }
+            input.releaseImages()
+            // This test substitutes the history writer, so its recorded attachment is test-owned.
+            input.imageUris.forEach { File(URI(it)).delete() }
+            context.contentResolver.delete(image, null, null)
+        }
     }
 
     @Test fun invalidEditedTimeKeepsTheDialogOpenWithoutAWrite() {
