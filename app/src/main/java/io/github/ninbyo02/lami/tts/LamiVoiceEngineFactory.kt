@@ -52,7 +52,7 @@ object LamiVoiceEngineFactory {
         startupPreload: LamiLight5GpuStartupPreload? = null,
     ): LamiSelectedVoiceEngine {
         val app = context.applicationContext
-        val playback = LiveVoicePlayback()
+        val playback = createAvatarVoicePlayback(app)
         return LamiSelectedVoiceEngine(selections, create = { modelId ->
             LamiPostalPronunciation.prepareInBackground(app.cacheDir)
             if (modelId == ANDROID_VOICE_MODEL_ID) {

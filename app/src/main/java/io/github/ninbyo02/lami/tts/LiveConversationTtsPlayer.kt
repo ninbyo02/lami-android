@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
 
 internal const val LIVE_ANNOUNCEMENT_CLIP_MS = 2_400
@@ -89,7 +90,7 @@ internal class LiveConversationModelTts(
 ) : LiveConversationSpeech {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val playback = LiveVoicePlayback()
+    private val playback = createAvatarVoicePlayback(app)
     override val playbackState = playback.state
     private data class Reading(val answer: String, val parts: List<String>, val streamed: Boolean)
     private class ReadingAttempt(val progress: LivePcmSentencePauses, var reading: Reading? = null)
@@ -319,7 +320,7 @@ internal class LiveConversationTtsPlayer(
     context: Context,
     private val allowDefaultOutput: Boolean = true,
     private val preferredOutput: () -> AudioDeviceInfo?,
-    private val playback: LiveVoicePlayback = LiveVoicePlayback(),
+    private val playback: LiveVoicePlayback = createAvatarVoicePlayback(context),
 ) : LiveConversationSpeech, LamiVoiceEngine {
     // Android initializes the offline engine in the constructor.
     override fun prewarm() = Unit
@@ -346,6 +347,7 @@ internal class LiveConversationTtsPlayer(
         val file: File,
         val trace: LiveConversationTtsTrace?,
         val ownsTrace: Boolean,
+        val mouthAnalysis: AndroidTtsMouthAnalysis?,
     ) {
         var synthesized = false
     }
@@ -370,6 +372,7 @@ internal class LiveConversationTtsPlayer(
     private var utterance: Utterance? = null
     private var nextUtterance: Utterance? = null
     private var nextSynthesisFailed = false
+    private val mouthAnalyses = ConcurrentHashMap<String, AndroidTtsMouthAnalysis>()
     private var player: MediaPlayer? = null
     private var progressPoll: Runnable? = null
     private var mouthTrack: LiveVoicePlayback.Track? = null
@@ -404,7 +407,18 @@ internal class LiveConversationTtsPlayer(
     private val synthesisListener = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit
 
+        override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+            if (utteranceId != null) mouthAnalyses[utteranceId]?.begin(sampleRateInHz, audioFormat, channelCount)
+        }
+
+        override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+            if (utteranceId != null && audio != null && audio.isNotEmpty()) {
+                mouthAnalyses[utteranceId]?.audioAvailable(audio)
+            }
+        }
+
         override fun onDone(utteranceId: String?) {
+            if (utteranceId != null) mouthAnalyses[utteranceId]?.end()
             mainHandler.post {
                 val synthesized = utterance?.takeIf { it.id == utteranceId }
                     ?: nextUtterance?.takeIf { it.id == utteranceId }
@@ -481,7 +495,9 @@ internal class LiveConversationTtsPlayer(
         val text = pendingSentences.removeFirstOrNull() ?: return
         runCatching {
             val file = File.createTempFile("live-tts-", ".wav", appContext.cacheDir)
-            val current = Utterance("live-tts-${++utteranceSequence}", file, trace, ownsTrace)
+            val current = Utterance("live-tts-${++utteranceSequence}", file, trace, ownsTrace,
+                playback.vowelModel()?.let(::AndroidTtsMouthAnalysis))
+            current.mouthAnalysis?.let { mouthAnalyses[current.id] = it }
             if (prefetch) nextUtterance = current else utterance = current
             check(engine?.synthesizeToFile(text, Bundle(), file, current.id) == TextToSpeech.SUCCESS)
         }.onFailure { failure ->
@@ -503,6 +519,7 @@ internal class LiveConversationTtsPlayer(
     }
 
     private fun failPrefetch() {
+        nextUtterance?.let { mouthAnalyses.remove(it.id) }
         nextUtterance?.file?.delete()
         nextUtterance = null
         nextSynthesisFailed = true
@@ -623,6 +640,7 @@ internal class LiveConversationTtsPlayer(
     private fun releaseUtterance() {
         if (utterance?.synthesized == false || nextUtterance?.synthesized == false) runCatching { engine?.stop() }
         releasePlayer()
+        mouthAnalyses.clear()
         nextUtterance?.file?.delete()
         nextUtterance = null
         nextSynthesisFailed = false
@@ -637,6 +655,7 @@ internal class LiveConversationTtsPlayer(
         progressPoll = null
         val media = player
         val file = utterance?.file
+        utterance?.let { mouthAnalyses.remove(it.id) }
         player = null
         utterance = null
         runCatching { media?.release() }
@@ -648,14 +667,29 @@ internal class LiveConversationTtsPlayer(
         val mouth = mouthTrack ?: playback.begin(LiveVoiceOutput.ANDROID_REPLY)
         mouthTrack = mouth
         val deadline = SystemClock.elapsedRealtime() + 5_000
+        var announced = false
         val poll = object : Runnable {
             override fun run() {
                 if (player !== media || utterance !== current) return
-                if (runCatching { media.isPlaying && media.currentPosition > 0 }.getOrDefault(false)) {
-                    trace?.audioPresented(SystemClock.elapsedRealtime())
-                    if (SystemClock.uptimeMillis() < readyUntilMs) mainHandler.postAtTime(this, readyUntilMs)
-                    else mouth?.present(LiveVoiceMouth.SMALL)
-                } else if (SystemClock.elapsedRealtime() < deadline) mainHandler.postDelayed(this, 10)
+                val now = SystemClock.elapsedRealtime()
+                val position = runCatching { media.currentPosition.takeIf { media.isPlaying && it > 0 } }.getOrNull()
+                if (position != null) {
+                    if (!announced) {
+                        trace?.audioPresented(now)
+                        announced = true
+                    }
+                    if (SystemClock.uptimeMillis() < readyUntilMs) {
+                        mainHandler.postAtTime(this, readyUntilMs)
+                        return
+                    }
+                    val analysis = current.mouthAnalysis
+                    val pose = analysis?.atPositionMs(position.toLong(), now)
+                    mouth?.present(pose?.mouth ?: LiveVoiceMouth.SMALL, vowel = pose?.vowel)
+                    if (analysis != null) mainHandler.postDelayed(this, 20L)
+                } else if (announced && current.mouthAnalysis != null) {
+                    mouth?.present(LiveVoiceMouth.CLOSED)
+                    mainHandler.postDelayed(this, 20L)
+                } else if (now < deadline) mainHandler.postDelayed(this, 10L)
             }
         }
         progressPoll = poll

@@ -15,6 +15,15 @@ internal fun SpriteMouthFrames.frameForPlayback(
     playback: LiveVoicePlaybackState,
     animationsEnabled: Boolean,
 ): Int? {
-    if (playback.output == null) return null
-    return frameFor(if (!animationsEnabled || playback.isSentencePause) LiveVoiceMouth.CLOSED else playback.mouth)
+    if (playback.output == null || !animationsEnabled || playback.isSentencePause || playback.mouth == LiveVoiceMouth.CLOSED) {
+        return null
+    }
+    return playback.vowel?.let { activeVowels?.frame(it) }
 }
+
+internal val DEFAULT_MOUTH_REPLACEMENT_STATUSES = setOf(
+    LamiSpriteStatus.Speaking,
+    LamiSpriteStatus.TalkShort,
+    LamiSpriteStatus.TalkLong,
+    LamiSpriteStatus.TalkCalm,
+)

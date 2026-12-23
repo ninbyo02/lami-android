@@ -87,21 +87,22 @@ class LamiSpriteSheetRepositoryOverrideTest {
             image.eraseColor(android.graphics.Color.MAGENTA)
             val config = requireNotNull(SpriteSheetConfig.default3x3().centeredGrid(576, 576)).copy(
                 faceCrop = SpriteFaceCrop(144, List(9) { SpriteFaceOffset(16, it) }),
-                mouthFrames = SpriteMouthFrames(2, 4, 8),
+                mouthFrames = SpriteMouthFrames(2, 4, 8, permittedFrames = listOf(1, 3, 6)),
                 mouthMode = SpriteMouthMode.REGION,
-                mouthCrop = SpriteMouthCrop(28, 28, List(9) { SpriteFaceOffset(72, 96 + it) }),
+                mouthCrop = SpriteMouthCrop(28, 28, List(9) { SpriteFaceOffset(72, 96) }),
             )
             val data = LamiSpriteSheetRepository.applyOverride(
                 context, image, config, settings.spriteSheetSelection.first(),
             ).getOrThrow()
-            assertEquals(config, data.config)
+            val migrated = config.copy(faceCrop = null)
+            assertEquals(migrated, data.config)
             assertTrue(target.isFile)
             val restored = (LamiSpriteSheetRepository.reload(context) as SpriteSheetLoadResult.Success).data
             assertTrue(restored.isOverride)
-            assertEquals(config, restored.config)
+            assertEquals(migrated, restored.config)
             assertTrue(image.sameAs(restored.bitmap))
 
-            val adjusted = config.copy(faceCrop = config.faceCrop?.copy(sizePx = 140))
+            val adjusted = migrated.copy(mouthCrop = config.mouthCrop?.resized(26, 28, config.boxes))
             LamiSpriteSheetRepository.saveConfig(context, adjusted, restored.selection)
             val saved = (LamiSpriteSheetRepository.reload(context) as SpriteSheetLoadResult.Success).data
             assertEquals(adjusted, saved.config)

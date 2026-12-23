@@ -19,45 +19,99 @@ data class BoxPosition(
 @Parcelize
 data class SpriteFaceOffset(val x: Int, val y: Int) : Parcelable
 
-/** A common square size, with one offset relative to each normal frame's top-left corner. */
+/** Legacy face-crop payload retained for older JSON and Android parcel restoration. */
 @Parcelize
 data class SpriteFaceCrop(
     val sizePx: Int,
     val offsets: List<SpriteFaceOffset>,
-) : Parcelable {
-    fun fits(boxes: List<BoxPosition>): Boolean =
-        sizePx > 0 && offsets.size == boxes.size && boxes.all { box ->
-            val offset = offsets.getOrNull(box.frameIndex) ?: return@all false
-            sizePx <= box.width && sizePx <= box.height &&
-                offset.x in 0..(box.width - sizePx) && offset.y in 0..(box.height - sizePx)
-        }
+) : Parcelable
 
-    fun clampedTo(boxes: List<BoxPosition>): SpriteFaceCrop {
-        val side = sizePx.coerceIn(1, boxes.minOf { minOf(it.width, it.height) }.coerceAtLeast(1))
-        return SpriteFaceCrop(
-            sizePx = side,
-            offsets = boxes.sortedBy { it.frameIndex }.map { box ->
-                val offset = offsets.getOrNull(box.frameIndex) ?: SpriteFaceOffset(0, 0)
-                SpriteFaceOffset(
-                    x = offset.x.coerceIn(0, (box.width - side).coerceAtLeast(0)),
-                    y = offset.y.coerceIn(0, (box.height - side).coerceAtLeast(0)),
-                )
-            },
-        )
+enum class JapaneseVowel(val label: String) {
+    A("あ"), I("い"), U("う"), E("え"), O("お"),
+}
+
+/** The five vowel donors in the same sheet, using zero-based indices. */
+@Parcelize
+data class SpriteVowelFrames(
+    val a: Int?,
+    val i: Int?,
+    val u: Int?,
+    val e: Int?,
+    val o: Int?,
+) : Parcelable {
+    fun frame(vowel: JapaneseVowel): Int? = when (vowel) {
+        JapaneseVowel.A -> a
+        JapaneseVowel.I -> i
+        JapaneseVowel.U -> u
+        JapaneseVowel.E -> e
+        JapaneseVowel.O -> o
+    }
+
+    fun withFrame(vowel: JapaneseVowel, index: Int): SpriteVowelFrames = when (vowel) {
+        JapaneseVowel.A -> copy(a = index)
+        JapaneseVowel.I -> copy(i = index)
+        JapaneseVowel.U -> copy(u = index)
+        JapaneseVowel.E -> copy(e = index)
+        JapaneseVowel.O -> copy(o = index)
+    }
+
+    fun fits(frameCount: Int): Boolean = JapaneseVowel.entries.all { vowel ->
+        frame(vowel)?.let { it in 0 until frameCount } == true
     }
 }
 
-/** Internal, zero-based frame indices for the three PCM mouth poses. */
+/** Internal, zero-based frame indices for audio-driven mouth poses. */
 @Parcelize
 data class SpriteMouthFrames(
     val closed: Int,
     val small: Int,
     val open: Int,
+    val vowelFrames: SpriteVowelFrames? = null,
+    // Retained to migrate the previous sheet-wide switch into per-animation settings.
+    val vowelSyncEnabled: Boolean = false,
+    val permittedFrames: List<Int>? = null,
+    val requiresCropReview: Boolean = false,
 ) : Parcelable {
-    fun fits(frameCount: Int): Boolean =
+    private fun levelFramesFit(frameCount: Int): Boolean =
         closed in 0 until frameCount && small in 0 until frameCount && open in 0 until frameCount
 
+    fun fits(frameCount: Int): Boolean = levelFramesFit(frameCount) &&
+        vowelFrames?.fits(frameCount) != false && (!vowelSyncEnabled || vowelFrames != null) &&
+        permittedFrames?.let { indices -> indices.size == validPermissions(indices, frameCount).size } != false
+
+    val activeVowels: SpriteVowelFrames?
+        get() = vowelFrames.takeUnless { requiresCropReview }
+
+    fun normalized(frameCount: Int): SpriteMouthFrames? {
+        if (!levelFramesFit(frameCount)) return null
+        val validVowels = vowelFrames?.takeIf { it.fits(frameCount) }
+        return copy(
+            vowelFrames = validVowels,
+            vowelSyncEnabled = vowelSyncEnabled && validVowels != null,
+            permittedFrames = permittedFrames?.let { validPermissions(it, frameCount) },
+        )
+    }
+
+    fun donorFrames(): List<Int> = JapaneseVowel.entries.mapNotNull { activeVowels?.frame(it) }
+
+    fun permitsReplacement(frameIndex: Int): Boolean = permittedFrames?.contains(frameIndex) == true
+
+    fun withPermissionDefaults(isOverride: Boolean, frameCount: Int): SpriteMouthFrames =
+        if (permittedFrames != null) this else copy(
+            permittedFrames = if (!isOverride && frameCount == 9) listOf(1, 2, 3, 6) else emptyList(),
+        )
+
+    fun withPermission(frameIndex: Int, permitted: Boolean): SpriteMouthFrames {
+        val indices = permittedFrames.orEmpty()
+        return copy(permittedFrames = if (permitted) (indices + frameIndex).distinct().sorted() else indices - frameIndex)
+    }
+
+    fun configuredVowels(): SpriteVowelFrames = vowelFrames ?: SpriteVowelFrames(open, small, small, open, open)
+
     companion object {
+        private fun validPermissions(indices: List<Int>, frameCount: Int): List<Int> =
+            indices.filterNotNull().filter { it in 0 until frameCount }.distinct().sorted()
+
         fun standard(frameCount: Int): SpriteMouthFrames {
             val last = (frameCount - 1).coerceAtLeast(0)
             return SpriteMouthFrames(0, minOf(1, last), minOf(6, last))
@@ -78,21 +132,21 @@ data class SpriteSheetConfig(
     val frameHeight: Int,
     val boxes: List<BoxPosition>,
     val insertionEnabled: Boolean = false,
-    val faceCrop: SpriteFaceCrop? = null,
+    val faceCrop: SpriteFaceCrop? = null, // Legacy JSON/parcel field; omitted from new settings.
     val mouthFrames: SpriteMouthFrames? = null,
     val mouthMode: SpriteMouthMode? = null,
     val mouthCrop: SpriteMouthCrop? = null,
+    val muteMask: SpriteMuteMaskConfig? = null,
 ) : Parcelable {
     @IgnoredOnParcel
     val frameCount: Int = (rows * cols).coerceAtLeast(0)
 
-    fun toJson(gson: Gson = Gson()): String = gson.toJson(this)
+    fun toJson(gson: Gson = Gson()): String = gson.toJson(
+        if (faceCrop == null) this else copy(faceCrop = null)
+    )
 
     fun validate(): String? {
         validateNormalGeometry()?.let { return it }
-        if (faceCrop?.fits(boxesWithInternalIndex()) == false) {
-            return "顔アップ範囲は各コマの通常範囲内に収めてください"
-        }
         if (mouthFrames?.fits(frameCount) == false) {
             return "口パク用コマは1〜${frameCount}の範囲で指定してください"
         }
@@ -101,6 +155,9 @@ data class SpriteSheetConfig(
         }
         if (mouthMode == SpriteMouthMode.REGION && mouthCrop == null) {
             return "口領域合成の口枠を設定してください"
+        }
+        if (muteMask?.fits(frameCount) == false) {
+            return "マスクのサイズとコマ別補正を確認してください"
         }
         return null
     }
@@ -159,22 +216,13 @@ data class SpriteSheetConfig(
             mouthCrop = null,
             mouthMode = null,
             mouthFrames = null,
+            muteMask = null,
         )
     }
 
-    fun displayBoxes(useFaceCrop: Boolean): List<BoxPosition> {
-        val normalBoxes = boxesWithInternalIndex()
-        val face = faceCrop?.takeIf { useFaceCrop && it.fits(normalBoxes) } ?: return normalBoxes
-        return normalBoxes.map { box ->
-            val offset = face.offsets[box.frameIndex]
-            box.copy(
-                x = box.x + offset.x,
-                y = box.y + offset.y,
-                width = face.sizePx,
-                height = face.sizePx,
-            )
-        }
-    }
+    /** All display targets use the normal frames, including callers with the old face-crop option. */
+    @Suppress("UNUSED_PARAMETER")
+    fun displayBoxes(useFaceCrop: Boolean): List<BoxPosition> = boxesWithInternalIndex()
 
     fun effectiveMouthMode(isOverride: Boolean): SpriteMouthMode {
         val validCrop = mouthCrop?.fits(boxesWithInternalIndex()) == true
@@ -184,7 +232,7 @@ data class SpriteSheetConfig(
             SpriteMouthMode.STATE_ANIMATION -> SpriteMouthMode.STATE_ANIMATION
             null -> when {
                 validCrop -> SpriteMouthMode.REGION
-                mouthFrames?.fits(frameCount) == true || !isOverride -> SpriteMouthMode.FULL_FRAME
+                mouthFrames?.normalized(frameCount) != null || !isOverride -> SpriteMouthMode.FULL_FRAME
                 else -> SpriteMouthMode.STATE_ANIMATION
             }
         }
@@ -193,10 +241,12 @@ data class SpriteSheetConfig(
     fun effectiveMouthFrames(isOverride: Boolean): SpriteMouthFrames? {
         val mode = effectiveMouthMode(isOverride)
         if (mode == SpriteMouthMode.STATE_ANIMATION) return null
-        return mouthFrames?.takeIf { it.fits(frameCount) } ?: when (mode) {
+        val frames = mouthFrames?.normalized(frameCount) ?: when (mode) {
             SpriteMouthMode.REGION -> SpriteMouthFrames.standardComposition(frameCount)
             else -> SpriteMouthFrames.standard(frameCount)
         }
+        return if (mode == SpriteMouthMode.REGION) frames.withPermissionDefaults(isOverride, frameCount)
+            else frames.copy(vowelFrames = null, vowelSyncEnabled = false)
     }
 
     fun hasBundledNormalGeometry(): Boolean =
@@ -204,26 +254,18 @@ data class SpriteSheetConfig(
             boxesWithInternalIndex().sortedBy { it.frameIndex } == LEGACY_SAFE_FALLBACK.boxes
 
     /** Applied only when the repository is displaying the bundled PNG. */
-    fun withBundledMouthDefaults(): SpriteSheetConfig =
-        if (mouthMode == null && mouthCrop == null && hasBundledNormalGeometry()) {
+    fun withBundledMouthDefaults(): SpriteSheetConfig {
+        val config = if (mouthMode == null && mouthCrop == null && hasBundledNormalGeometry()) {
             copy(
                 mouthMode = SpriteMouthMode.REGION,
                 mouthCrop = SpriteMouthCrop.BUNDLED,
                 mouthFrames = mouthFrames ?: SpriteMouthFrames.standardComposition(frameCount),
             )
         } else this
-
-    fun mouthOutsideFaceFrames(): List<Int> {
-        val normal = boxesWithInternalIndex()
-        val face = faceCrop?.takeIf { it.fits(normal) } ?: return emptyList()
-        val mouth = mouthCrop?.takeIf { it.fits(normal) } ?: return emptyList()
-        return normal.mapNotNull { box ->
-            val f = face.offsets[box.frameIndex]
-            val m = mouth.offsets[box.frameIndex]
-            if (m.x < f.x || m.y < f.y ||
-                m.x + mouth.widthPx > f.x + face.sizePx || m.y + mouth.heightPx > f.y + face.sizePx
-            ) box.frameIndex else null
-        }
+        val frames = config.mouthFrames
+        return if (frames != null && config.effectiveMouthMode(isOverride = false) == SpriteMouthMode.REGION) {
+            config.copy(mouthFrames = frames.withPermissionDefaults(isOverride = false, frameCount = config.frameCount))
+        } else config
     }
 
     companion object {
@@ -320,16 +362,31 @@ fun SpriteSheetConfig.isUninitialized(): Boolean {
 
 fun SpriteSheetConfig.toSpriteBoxes(): List<BoxPosition> = boxesWithInternalIndex()
 
-fun SpriteSheetConfig.normalize(defaultConfig: SpriteSheetConfig = SpriteSheetConfig.default3x3()): SpriteSheetConfig {
+fun SpriteSheetConfig.normalize(
+    defaultConfig: SpriteSheetConfig = SpriteSheetConfig.default3x3(),
+    bundledImage: Boolean = false,
+): SpriteSheetConfig {
     val validationError = validateNormalGeometry()
     if (isUninitialized() || validationError != null) return defaultConfig
     val normalBoxes = boxesWithInternalIndex()
-    val validMouthCrop = mouthCrop?.takeIf { runCatching { it.fits(normalBoxes) }.getOrDefault(false) }
+    val bundledGeometry = bundledImage && hasBundledNormalGeometry()
+    val validMouthCrop = mouthCrop?.let { runCatching { it.sharedFor(normalBoxes, bundledGeometry) }.getOrNull() }
+    val needsMouthReview = mouthCrop?.let { crop ->
+        runCatching { !crop.hasCommonPosition && !(bundledGeometry && crop.isLegacyBundled) }.getOrDefault(true)
+    } == true
+    val normalizedMouthFrames = mouthFrames?.normalized(frameCount)?.let { frames ->
+        // A legacy custom union can include pixels outside the old patches. Re-enable after previewing it.
+        if (needsMouthReview || mouthMode == SpriteMouthMode.REGION && validMouthCrop == null) {
+            frames.copy(vowelSyncEnabled = false, requiresCropReview = true)
+        }
+        else frames
+    }
     return copy(
         boxes = normalBoxes,
-        faceCrop = faceCrop?.takeIf { runCatching { it.fits(normalBoxes) }.getOrDefault(false) },
-        mouthFrames = mouthFrames?.takeIf { it.fits(frameCount) },
+        faceCrop = null,
+        mouthFrames = normalizedMouthFrames,
         mouthCrop = validMouthCrop,
+        muteMask = muteMask?.normalized(frameCount),
         mouthMode = if (mouthMode == SpriteMouthMode.REGION && validMouthCrop == null) {
             SpriteMouthMode.STATE_ANIMATION
         } else mouthMode,

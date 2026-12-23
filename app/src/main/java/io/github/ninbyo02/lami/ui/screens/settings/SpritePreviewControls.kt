@@ -102,8 +102,6 @@ internal fun SpriteSettingsControls(
     onMoveYNegative: () -> Unit, onMoveYPositive: () -> Unit,
     onSizeDecrease: () -> Unit, onSizeIncrease: () -> Unit,
     enabled: Boolean = true,
-    onHeightDecrease: (() -> Unit)? = null,
-    onHeightIncrease: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -196,7 +194,7 @@ internal fun SpriteSettingsControls(
                         contentPadding = buttonContentPadding,
                         shape = buttonShape
                     ) {
-                        Text(if (onHeightDecrease != null) "W-" else "-")
+                        Text("-")
                     }
                 }
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
@@ -208,7 +206,7 @@ internal fun SpriteSettingsControls(
                         contentPadding = buttonContentPadding,
                         shape = buttonShape
                     ) {
-                        Text(if (onHeightIncrease != null) "W+" else "+")
+                        Text("+")
                     }
                 }
                 Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
@@ -234,29 +232,6 @@ internal fun SpriteSettingsControls(
                     ) {
                         Text("Y+")
                     }
-                }
-            }
-            if (onHeightDecrease != null && onHeightIncrease != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onHeightDecrease,
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).height(buttonHeight).testTag("spriteAdjustMouthHeightDecrease"),
-                        colors = defaultControlButtonColors,
-                        contentPadding = buttonContentPadding,
-                        shape = buttonShape,
-                    ) { Text("H-") }
-                    FilledTonalButton(
-                        onClick = onHeightIncrease,
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).height(buttonHeight).testTag("spriteAdjustMouthHeightIncrease"),
-                        colors = defaultControlButtonColors,
-                        contentPadding = buttonContentPadding,
-                        shape = buttonShape,
-                    ) { Text("H+") }
                 }
             }
         }

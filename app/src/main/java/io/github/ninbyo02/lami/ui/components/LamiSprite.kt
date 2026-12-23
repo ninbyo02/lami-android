@@ -40,6 +40,8 @@ import androidx.annotation.DrawableRes
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.SpriteMouthMode
+import io.github.ninbyo02.lami.data.SpriteMuteMaskColor
+import io.github.ninbyo02.lami.data.muteMaskRegions
 import io.github.ninbyo02.lami.data.normalize
 import io.github.ninbyo02.lami.sprite.SpriteMouthCompositionCache
 import io.github.ninbyo02.lami.sprite.SpriteMouthCompositor
@@ -133,7 +135,9 @@ fun LamiSprite3x3(
     frameIndexProvider: (() -> Int)? = null,
     sheetData: SpriteSheetData? = null,
     darkThemeOverride: Boolean? = null,
-    mouthFrameIndexProvider: (() -> Int?)? = null,
+    mouthFrameIndexProvider: ((Int) -> Int?)? = null,
+    prewarmMouthFrames: Boolean = true,
+    showMuteMask: Boolean = false,
 ) {
     val sizeDp = layout.sizeDp
     val contentOffsetDp = layout.contentOffsetDp
@@ -145,7 +149,9 @@ fun LamiSprite3x3(
     val autoCropTransparentArea = frameOverrides.autoCropTransparentArea
     val frameSizePx = frameOverrides.frameSizePx
     val frameMaps = frameOverrides.frameMaps
-    val normalizedConfig = remember(spriteSheetConfig) { spriteSheetConfig.normalize(DefaultSpriteSheetConfig) }
+    val normalizedConfig = remember(spriteSheetConfig, sheetData?.isOverride) {
+        spriteSheetConfig.normalize(DefaultSpriteSheetConfig, bundledImage = sheetData?.isOverride == false)
+    }
     val sheet = if (sheetData != null) {
         sheetData
     } else {
@@ -178,6 +184,16 @@ fun LamiSprite3x3(
         }
     }
     val spriteColorFilter = rememberNightSpriteColorFilterForDarkTheme(darkThemeOverride = darkThemeOverride)
+    val maskRegions = remember(normalizedConfig, sheet.isOverride, showMuteMask) {
+        if (showMuteMask) normalizedConfig.muteMaskRegions(sheet.isOverride).associateBy { it.frameIndex }
+        else emptyMap()
+    }
+    val maskBitmap = if (maskRegions.isNotEmpty()) {
+        val resource = if (normalizedConfig.muteMask?.effectiveColor == SpriteMuteMaskColor.BLACK) {
+            R.drawable.lami_mute_mask_black
+        } else R.drawable.lami_mute_mask_white
+        rememberSpriteSheet(resource)
+    } else null
     val useMouthComposition = mouthFrameIndexProvider != null &&
         normalizedConfig.effectiveMouthMode(sheet.isOverride) == SpriteMouthMode.REGION
     val mouthCache = remember(sheet.bitmap, normalizedConfig.boxes, normalizedConfig.mouthCrop, useMouthComposition) {
@@ -189,14 +205,16 @@ fun LamiSprite3x3(
     val latestBaseIndex = rememberUpdatedState(frameIndex)
     val latestBaseProvider = rememberUpdatedState(frameIndexProvider)
     val latestMouthProvider = rememberUpdatedState(mouthFrameIndexProvider)
+    val latestShowMuteMask = rememberUpdatedState(showMuteMask)
     val mouthFrames = normalizedConfig.effectiveMouthFrames(sheet.isOverride)
     val lastIndex = (normalizedConfig.frameCount - 1).coerceAtLeast(0)
-    LaunchedEffect(mouthCache, mouthFrames, lastIndex) {
+    LaunchedEffect(mouthCache, mouthFrames, lastIndex, prewarmMouthFrames) {
         val cache = mouthCache ?: return@LaunchedEffect
-        mouthFrames?.let { cache.prepare(listOf(it.closed, it.small, it.open)) }
+        if (prewarmMouthFrames) mouthFrames?.let { cache.prepare(it.donorFrames(), it.permittedFrames.orEmpty()) }
         snapshotFlow {
-            val mouthIndex = latestMouthProvider.value?.invoke()
+            if (latestShowMuteMask.value) return@snapshotFlow null
             val baseIndex = (latestBaseProvider.value?.invoke() ?: latestBaseIndex.value).coerceIn(0, lastIndex)
+            val mouthIndex = latestMouthProvider.value?.invoke(baseIndex)
             mouthIndex?.takeIf { it in 0..lastIndex }?.let { SpriteMouthFrameKey(baseIndex, it) }
         }.collect { frame -> frame?.let { cache.load(it) } }
     }
@@ -206,10 +224,9 @@ fun LamiSprite3x3(
         val index = (frameIndexProvider?.invoke() ?: frameIndex)
             .coerceIn(0, lastIndex)
         val frame = geometry.get(index) ?: return@Canvas
-        val mouthIndex = if (mouthCache != null) mouthFrameIndexProvider?.invoke() else null
+        val mouthIndex = if (!showMuteMask && mouthCache != null) mouthFrameIndexProvider?.invoke(index) else null
         val composed = mouthIndex?.let { composedImages?.value?.get(SpriteMouthFrameKey(index, it)) }
-        // The cached image is the normal frame. Translate the existing absolute drawing rectangle
-        // into this image, so a face crop uses exactly the same geometry as the ordinary renderer.
+        // Translate the existing absolute drawing rectangle into the composed frame's local coordinates.
         val localRegion = composed?.let { image ->
             val origin = mouthCache?.normalOrigin(index) ?: return@let null
             val offset = frame.region.srcOffset - origin
@@ -218,7 +235,7 @@ fun LamiSprite3x3(
                     offset.x <= image.width - it.srcSize.width && offset.y <= image.height - it.srcSize.height
             }
         }
-        drawFrameRegion(
+        val drawn = drawFrameRegion(
             sheet = if (localRegion != null) composed else sheet.imageBitmap,
             region = localRegion ?: frame.region,
             dstSize = dstSize,
@@ -226,6 +243,11 @@ fun LamiSprite3x3(
             colorFilter = spriteColorFilter,
             placeholder = { offset, size -> drawFramePlaceholder(offset, size) },
         )
+        if (drawn && maskBitmap != null) {
+            maskRegions[index]?.let { region ->
+                drawSpriteMuteMask(maskBitmap, region, frame, dstSize, spriteColorFilter)
+            }
+        }
     }
 }
 
@@ -278,11 +300,11 @@ data class LamiSpritePresentation(
 internal val LamiAvatarShape = RoundedCornerShape(8.dp)
 
 internal fun headerAvatarLayout(size: Dp) =
-    LamiStatusSpriteLayout(sizeDp = size, contentOffsetDp = 0.dp, useFaceCrop = true)
+    LamiStatusSpriteLayout(sizeDp = size, contentOffsetDp = 0.dp)
 
 internal val LiveAvatarSize = 48.dp
 
-internal fun liveAvatarLayout() = LamiStatusSpriteLayout(sizeDp = LiveAvatarSize, useFaceCrop = true)
+internal fun liveAvatarLayout() = LamiStatusSpriteLayout(sizeDp = LiveAvatarSize)
 
 internal fun aboutAvatarPresentation(size: Dp) = LamiSpritePresentation(
     shape = CircleShape,

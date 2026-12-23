@@ -37,6 +37,7 @@ data class SpriteEditorState(
     val sheetConfig: SpriteSheetConfig? = null,
     val initialSheetConfig: SpriteSheetConfig? = sheetConfig,
     val savedSheetConfig: SpriteSheetConfig? = null,
+    val imageSource: String = "適用中の画像",
 ) {
     fun withBitmap(newBitmap: Bitmap): SpriteEditorState {
         return copy(
@@ -58,6 +59,17 @@ data class SpriteEditorState(
         )
     }
 
+    internal fun resetToBundledSprite(bundledBitmap: Bitmap): SpriteEditorState {
+        val normalized = ensureArgb8888(bundledBitmap)
+        val nextSelection = rectNormalizeClamp(selection, normalized.width, normalized.height)
+        return copy(
+            bitmap = normalized,
+            imageBitmap = normalized.asImageBitmap(),
+            sheetConfig = SpriteSheetConfig.default3x3().withBundledMouthDefaults(),
+            imageSource = "標準ラミィの画像",
+        ).withSelection(nextSelection)
+    }
+
     fun withClipboard(newClipboard: Bitmap?): SpriteEditorState = copy(clipboard = newClipboard)
 
     fun withSavedSnapshot(newSnapshot: Bitmap?): SpriteEditorState = copy(
@@ -74,7 +86,7 @@ fun createInitialEditorState(bitmap: Bitmap, config: SpriteSheetConfig? = null):
         imageW = safeBitmap.width,
         imageH = safeBitmap.height,
     )
-    val sheetConfig = config?.takeIf { it.fitsImage(safeBitmap.width, safeBitmap.height) }
+    val sheetConfig = config?.takeIf { it.fitsImage(safeBitmap.width, safeBitmap.height) }?.copy(faceCrop = null)
         ?: SpriteSheetConfig.default3x3().centeredGrid(safeBitmap.width, safeBitmap.height)
     return SpriteEditorState(
         bitmap = safeBitmap,

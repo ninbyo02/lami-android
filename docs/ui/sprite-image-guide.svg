@@ -1,13 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="288" height="288" viewBox="0 0 288 288" role="img" aria-labelledby="title desc">
   <title id="title">LAMI スプライト画像 制作用ガイド</title>
-  <desc id="desc">96pxのセル9個。青い枠は88px、緑の破線は80px、オレンジの破線は直径72pxの円形表示の目安。青緑の破線は14×14pxの口枠の位置例。</desc>
+  <desc id="desc">96pxのセル9個とコマ番号。青緑の破線は通常枠からX37、Y51、幅12、高さ15pxの共通口枠の位置例。</desc>
   <defs>
     <g id="cell" fill="none">
       <rect x="0.5" y="0.5" width="95" height="95" stroke="#64748b" stroke-width="1"/>
-      <rect x="4" y="4" width="88" height="88" stroke="#2563eb" stroke-width="1"/>
-      <rect x="8" y="8" width="80" height="80" rx="0" stroke="#15803d" stroke-width="1" stroke-dasharray="3 2"/>
-      <circle cx="48" cy="48" r="36" stroke="#c56a11" stroke-width="1" stroke-dasharray="2 2"/>
-      <rect x="41" y="57" width="14" height="14" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="3 2"/>
+      <rect x="41" y="55" width="12" height="15" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="3 2"/>
     </g>
   </defs>
   <g>
@@ -31,10 +28,5 @@
     <text x="16" y="216">7</text>
     <text x="112" y="216">8</text>
     <text x="208" y="216">9</text>
-  </g>
-  <g font-family="Noto Sans CJK JP, sans-serif" font-size="10" font-weight="700" fill="#0f766e" stroke="#ffffff" stroke-width="1.2" paint-order="stroke fill" text-anchor="middle">
-    <text x="48" y="82">閉</text>
-    <text x="144" y="82">小</text>
-    <text x="240" y="82">大</text>
   </g>
 </svg>
