@@ -41,6 +41,17 @@ internal class AndroidLocalModelStore(private val context: Context) {
         .toAbsolutePath()
         .normalize()
 
+    private val stagedInstaller = installer(ModelArtifactSource { relativePath ->
+        val path = stagingRoot.resolve(relativePath).normalize()
+        check(path.parent == stagingRoot) { "model source escaped staging root" }
+        Channels.newInputStream(
+            Files.newByteChannel(
+                path,
+                setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS),
+            ),
+        )
+    })
+
     val stagingPath: String
         get() = stagingRoot.toString()
 
@@ -51,22 +62,11 @@ internal class AndroidLocalModelStore(private val context: Context) {
 
     suspend fun loadOrInstall(): VerifiedModel {
         val owner = currentCoroutineContext()
-        return install(
-            ModelArtifactSource { relativePath ->
-                val path = stagingRoot.resolve(relativePath).normalize()
-                check(path.parent == stagingRoot) { "model source escaped staging root" }
-                Channels.newInputStream(
-                    Files.newByteChannel(
-                        path,
-                        setOf<OpenOption>(
-                            StandardOpenOption.READ,
-                            LinkOption.NOFOLLOW_LINKS,
-                        ),
-                    ),
-                )
-            },
+        return stagedInstaller.install(
+            ReazonSpeechModel.manifest,
             CopyCancellationCheck { owner.ensureActive() },
-        ).also { clearStagingFiles() }
+            afterInstall = ::clearStagingFiles,
+        )
     }
 
     suspend fun importSelected(uris: List<Uri>): VerifiedModel =
@@ -103,16 +103,19 @@ internal class AndroidLocalModelStore(private val context: Context) {
                         throw failure
                     }
                 }
-                install(source, cancellation)
+                installer(source).install(ReazonSpeechModel.manifest, cancellation)
             })
         }
 
     suspend fun isInstalledAndVerified(): Boolean {
-        currentCoroutineContext().ensureActive()
-        if (!Files.isDirectory(installedModelPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        val owner = currentCoroutineContext()
+        owner.ensureActive()
         return try {
-            loadOrInstall()
-            true
+            stagedInstaller.isInstalledAndVerified(
+                ReazonSpeechModel.manifest,
+                CopyCancellationCheck { owner.ensureActive() },
+                afterVerification = ::clearStagingFiles,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -121,8 +124,7 @@ internal class AndroidLocalModelStore(private val context: Context) {
     }
 
     fun removeInstalledModel() {
-        deleteTree(installedModelPath())
-        clearStagingFiles()
+        stagedInstaller.removeInstallation(ReazonSpeechModel.manifest, afterRemoval = ::clearStagingFiles)
     }
 
     private fun displayName(uri: Uri, signal: CancellationSignal): String {
@@ -133,19 +135,13 @@ internal class AndroidLocalModelStore(private val context: Context) {
         } ?: throw IllegalArgumentException("model document has no display name")
     }
 
-    private fun install(source: ModelArtifactSource, cancellation: CopyCancellationCheck): VerifiedModel =
+    private fun installer(source: ModelArtifactSource): AtomicModelInstaller =
         AtomicModelInstaller(
             root = root,
             source = source,
             approvalPolicy = ReazonSpeechModel.approvalPolicy,
             directorySync = AndroidDirectorySync,
-        ).install(ReazonSpeechModel.manifest, cancellation)
-
-    private fun installedModelPath(): Path = root
-        .resolve(ReazonSpeechModel.ID)
-        .resolve(ReazonSpeechModel.VERSION)
-        .resolve(ReazonSpeechModel.manifest.contentFingerprint)
-        .normalize()
+        )
 
     private fun clearStagingFiles() {
         deleteTree(stagingRoot)
