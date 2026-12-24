@@ -330,6 +330,7 @@ class Runner:
                   flush=True)
 
     def host_checks(self):
+        self.step("code-mode-compiler", "node", "--test", "scripts/tests/test_code_mode_compiler.cjs")
         self.step("native-binaries", "bash", "scripts/tests/test_no_tracked_native_binaries.sh")
         for script in ("test_npu_conversation_policy_artifact_verification",
                        "test_npu_conversation_policy_device_validation",

@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import io.github.ninbyo02.lami.BuildConfig
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -28,7 +29,7 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 
 private const val COMPILER_ORIGIN = "https://lami-space-compiler.invalid"
-private const val COMPILER_URL = "$COMPILER_ORIGIN/index.html"
+private const val CODE_MODE_COMPILER_ORIGIN = "https://lami-code-mode-compiler.invalid"
 private const val COMPILER_POLICY =
     "default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 private const val PLAYER_POLICY =
@@ -40,20 +41,42 @@ private const val WIDGETS_PATH = "/space-widgets.js"
 internal const val SPACE_CLOCK_SLOT = "data-lami-clock"
 internal const val SPACE_WEATHER_SLOT = "data-lami-weather"
 
-internal suspend fun compileSpaceTypeScript(context: Context, source: String): String =
+internal suspend fun compileSpaceTypeScript(context: Context, source: String): String {
+    val payload = compileWithTimeout(context, source, COMPILER_ORIGIN)
+    return payload.optString("javaScript").takeIf { it.isNotBlank() }
+        ?: throw SpaceException("型検査の結果を取得できませんでした。")
+}
+
+// CM-01: only the declarative capability identifiers leave the compiler; never generated JavaScript.
+internal suspend fun compileCodeModeTypeScript(context: Context, source: String): List<String> {
+    check(BuildConfig.DEBUG) { "Code Mode is available only in debug builds." }
+    require(source.length in 1..4096)
+    val payload = compileWithTimeout(context, source, CODE_MODE_COMPILER_ORIGIN)
+    val ids = payload.optJSONArray("capabilityIds")
+        ?: throw SpaceException("Code Modeのプランを取得できませんでした。")
+    if (payload.has("javaScript") || ids.length() !in 1..3) {
+        throw SpaceException("Code Modeのプラン形式が不正です。")
+    }
+    return (0 until ids.length()).map { index ->
+        ids.opt(index) as? String ?: throw SpaceException("Code Modeの操作IDが不正です。")
+    }
+}
+
+private suspend fun compileWithTimeout(context: Context, source: String, origin: String): JSONObject =
     withContext(Dispatchers.Main.immediate) {
-        withTimeoutOrNull(30_000) { compileLocally(context, source) }
+        withTimeoutOrNull(30_000) { compileLocally(context, source, origin) }
             ?: throw SpaceException("端末内での型検査が時間内に終わりませんでした。")
     }
 
-private suspend fun compileLocally(context: Context, source: String): String {
-    val result = CompletableDeferred<String>()
+private suspend fun compileLocally(context: Context, source: String, origin: String): JSONObject {
+    val result = CompletableDeferred<JSONObject>()
+    val compilerUrl = "$origin/index.html"
     val webView = WebView(context).apply { configureForLocalSpace() }
     var port: WebMessagePort? = null
     fun fail(message: String) {
         result.completeExceptionally(SpaceException(message))
     }
-    webView.webViewClient = object : LocalSpaceClient(Uri.parse(COMPILER_ORIGIN)) {
+    webView.webViewClient = object : LocalSpaceClient(Uri.parse(origin)) {
         override fun localResponse(path: String): WebResourceResponse? {
             // The Android asset packager unpacks files named *.gz when it builds the APK.
             val asset = when (path) {
@@ -69,7 +92,7 @@ private suspend fun compileLocally(context: Context, source: String): String {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (url != COMPILER_URL || port != null || result.isCompleted) return
+            if (url != compilerUrl || port != null || result.isCompleted) return
             try {
                 val channel = view.createWebMessageChannel()
                 port = channel[0]
@@ -77,18 +100,17 @@ private suspend fun compileLocally(context: Context, source: String): String {
                     override fun onMessage(port: WebMessagePort, message: WebMessage) {
                         try {
                             val payload = JSONObject(message.data.orEmpty())
-                            val javaScript = payload.optString("javaScript")
-                            if (javaScript.isBlank()) {
+                            if (payload.has("error")) {
                                 fail(payload.optString("error").ifBlank { "型検査の結果を取得できませんでした。" })
                             } else {
-                                result.complete(javaScript)
+                                result.complete(payload)
                             }
                         } catch (_: Exception) {
                             fail("型検査の結果を読み込めませんでした。")
                         }
                     }
                 })
-                view.postWebMessage(WebMessage(source, arrayOf(channel[1])), Uri.parse(COMPILER_ORIGIN))
+                view.postWebMessage(WebMessage(source, arrayOf(channel[1])), Uri.parse(origin))
             } catch (_: RuntimeException) {
                 fail("型検査を開始できませんでした。")
             }
@@ -104,7 +126,7 @@ private suspend fun compileLocally(context: Context, source: String): String {
         }
     }
     try {
-        webView.loadUrl(COMPILER_URL)
+        webView.loadUrl(compilerUrl)
         return result.await()
     } finally {
         port?.close()

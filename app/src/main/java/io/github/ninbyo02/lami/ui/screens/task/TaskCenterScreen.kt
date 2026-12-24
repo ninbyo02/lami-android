@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.skills.calendar.hasCalendarReadPermission
 import io.github.ninbyo02.lami.task.AgentTask
@@ -104,6 +104,7 @@ internal fun TaskCenterRoute(
 ) {
     val model: TaskCenterViewModel = viewModel { TaskCenterViewModel(runtime) }
     val interaction by model.interaction.collectAsStateWithLifecycle()
+    var codeModeOpen by remember { mutableStateOf(false) }
     var mcpOpen by rememberSaveable { mutableStateOf(false) }
     if (mcpOpen) McpSessionDialog(onDismiss = { mcpOpen = false })
     var detailId by rememberSaveable { mutableStateOf(initialTaskId) }
@@ -155,6 +156,16 @@ internal fun TaskCenterRoute(
     }
     val canSubmit = (tasks != null || detail != null) &&
         !interaction.pending && !interaction.loadFailed && permissionTaskId == null
+    if (BuildConfig.DEBUG && codeModeOpen) {
+        CodeModePlanDialog(
+            canSubmit = canSubmit,
+            onDismiss = { codeModeOpen = false },
+            onCreate = { plan ->
+                codeModeOpen = false
+                model.create(chatId, plan, projectTitle)
+            },
+        )
+    }
     val back = { if (detailId != null && initialTaskId == null) detailId = null else onBack() }
     BackHandler(enabled = detailId != null && initialTaskId == null, onBack = back)
     Scaffold(
@@ -213,6 +224,10 @@ internal fun TaskCenterRoute(
                             modifier = Modifier.testTag("task_create_demo")) { Text("承認デモを作成") }
                         OutlinedButton(onClick = { mcpOpen = true }, modifier = Modifier.testTag("task_open_mcp")) {
                             Text("MCP 接続（試験）")
+                        }
+                        if (BuildConfig.DEBUG) {
+                            OutlinedButton(onClick = { codeModeOpen = true }, enabled = canSubmit,
+                                modifier = Modifier.testTag("task_open_code_mode")) { Text("Code Mode（試験）") }
                         }
                     }
                 }

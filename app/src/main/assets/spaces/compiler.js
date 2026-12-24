@@ -15,7 +15,11 @@ window.addEventListener("message", async event => {
     worker = new Worker("/checker.js");
     worker.onmessage = event => finish(event.data);
     worker.onerror = () => finish({ error: "型検査用のファイルを読み込めませんでした。" });
-    worker.postMessage({ source: event.data, libraries });
+    worker.postMessage({
+      source: event.data,
+      libraries,
+      mode: window.location.hostname === "lami-code-mode-compiler.invalid" ? "code-mode" : "space",
+    });
   } catch (error) {
     finish({ error: error.message || "型検査を開始できませんでした。" });
   }
