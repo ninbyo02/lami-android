@@ -54,9 +54,10 @@ private const val ASSISTANT_CAPTURE_LOG_TAG = "LamiAssistantCapture"
 internal fun AssistantCaptureEffect(
     busy: Boolean,
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
+    canAttachScreenImage: Boolean = true,
     prepareCapture: suspend () -> Unit = {},
     prepareWakeReply: suspend () -> FloatArray? = { null },
-    onTranscript: (text: String, autoSubmit: Boolean, requestId: Long, screenImage: Uri?) -> Boolean,
+    onTranscript: (text: String, autoSubmit: Boolean, requestId: Long, screenImage: Uri?, screenText: String?) -> Boolean,
     onFailure: (message: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -73,6 +74,7 @@ internal fun AssistantCaptureEffect(
     val latestOnFailure by rememberUpdatedState(onFailure)
     val latestPrepareCapture by rememberUpdatedState(prepareCapture)
     val latestPrepareWakeReply by rememberUpdatedState(prepareWakeReply)
+    val latestImageSupported by rememberUpdatedState(canAttachScreenImage)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
 
@@ -139,6 +141,7 @@ internal fun AssistantCaptureEffect(
 
         val owned = IntegratedAssistantRequests.claim(current.id, destinationId) ?: return@LaunchedEffect
         var screenImage: Uri? = null
+        var screenText: String? = null
         try {
             latestPrepareCapture()
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
@@ -149,21 +152,29 @@ internal fun AssistantCaptureEffect(
                 !isAssistantInputUnlocked(context)) return@LaunchedEffect
             if (result is ChatLiveSpeechResult.Recognized &&
                 isAssistantScreenQuestion(result.text, allowContextual = owned.screen != null)) {
-                val screenshot = owned.screen?.imageAt(SystemClock.elapsedRealtime())
-                if (screenshot == null) {
+                val now = SystemClock.elapsedRealtime()
+                screenText = owned.screen?.textAt(now)
+                val screenshot = owned.screen?.imageAt(now)?.takeIf {
+                    screenQuestionNeedsImage(result.text, screenText) && (latestImageSupported || screenText == null)
+                }
+                if (screenshot == null && screenText == null) {
                     if (IntegratedAssistantRequests.finish(owned.id)) latestOnFailure(ASSISTANT_SCREEN_UNAVAILABLE)
                     return@LaunchedEffect
                 }
-                IntegratedAssistantRequests.updateStatus(owned.id, "画面の画像を準備しています…")
-                try {
-                    withContext(Dispatchers.IO) {
-                        screenImage = ChatCameraCapture.saveAssistantScreen(context.applicationContext, screenshot)
+                if (screenshot != null) {
+                    IntegratedAssistantRequests.updateStatus(owned.id, "画面の画像を準備しています…")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            screenImage = ChatCameraCapture.saveAssistantScreen(context.applicationContext, screenshot)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (screenText == null) {
+                            if (IntegratedAssistantRequests.finish(owned.id)) latestOnFailure("画面の画像を準備できませんでした。もう一度呼び出してください。")
+                            return@LaunchedEffect
+                        }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (IntegratedAssistantRequests.finish(owned.id)) latestOnFailure("画面の画像を準備できませんでした。もう一度呼び出してください。")
-                    return@LaunchedEffect
                 }
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !isAssistantInputUnlocked(context))
                     return@LaunchedEffect
@@ -175,7 +186,7 @@ internal fun AssistantCaptureEffect(
             when (result) {
                 is ChatLiveSpeechResult.Recognized -> {
                     // A rejected or cancelled transcript must not leave an unowned screen file.
-                    if (latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage)) screenImage = null
+                    if (latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage, screenText)) screenImage = null
                 }
                 ChatLiveSpeechResult.NoSpeech ->
                     latestOnFailure("声を聞き取れませんでした。もう一度呼び出して話しかけてください。")

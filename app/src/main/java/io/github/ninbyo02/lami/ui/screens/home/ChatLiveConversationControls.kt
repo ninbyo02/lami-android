@@ -703,7 +703,7 @@ internal fun ChatLiveConversationControls(
                 showMuteMask = config.showMuteMask,
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("画面共有", style = MaterialTheme.typography.labelSmall)
+                Text(if (screenShare?.textReady == true) "画面共有・文字" else "画面共有", style = MaterialTheme.typography.labelSmall)
                 Text(status ?: "会話中", style = MaterialTheme.typography.bodySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("chat-live-conversation-status"))

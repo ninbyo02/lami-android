@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.settings
 
 import android.Manifest
 import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,10 +37,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.ninbyo02.lami.assistant.AssistantSystemSettings
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.assistant.BluetoothAssistSetupActivity
 import io.github.ninbyo02.lami.assistant.JabraUsbSetupActivity
 import io.github.ninbyo02.lami.assistant.PioneerBluetoothConnection
 import io.github.ninbyo02.lami.assistant.PioneerPairingState
+import io.github.ninbyo02.lami.ui.screens.home.screenConversationTextAccessEnabled
 import kotlinx.coroutines.delay
 
 @Composable
@@ -47,8 +50,12 @@ internal fun AssistantSettingsRow() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var selected by remember { mutableStateOf(AssistantSystemSettings.isSelected(context)) }
+    var textAccessEnabled by remember { mutableStateOf(screenConversationTextAccessEnabled(context)) }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         selected = AssistantSystemSettings.isSelected(context)
+    }
+    val textAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        textAccessEnabled = screenConversationTextAccessEnabled(context)
     }
     fun openAndroidSettings() {
         if (!AssistantSystemSettings.openSettings { settingsLauncher.launch(it) }) {
@@ -57,7 +64,10 @@ internal fun AssistantSettingsRow() {
     }
     DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) selected = AssistantSystemSettings.isSelected(context)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                selected = AssistantSystemSettings.isSelected(context)
+                textAccessEnabled = screenConversationTextAccessEnabled(context)
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -96,6 +106,20 @@ internal fun AssistantSettingsRow() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 50.dp, end = 12.dp, bottom = 10.dp),
+        )
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+        SettingsNavRowItem(
+            headline = "ライブ画面の文字取得",
+            supporting = if (textAccessEnabled) "許可済み・共有中の文字取得と枠表示" else "ユーザー補助で${context.getString(R.string.screen_conversation_access_label)}を許可",
+            leadingIcon = Icons.Filled.Settings,
+            testTag = "assistant-live-screen-access-settings",
+            onClick = {
+                try {
+                    textAccessLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (failure: RuntimeException) {
+                    Toast.makeText(context, "端末のユーザー補助設定を開いてください", Toast.LENGTH_LONG).show()
+                }
+            },
         )
     }
 }

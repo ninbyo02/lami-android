@@ -54,4 +54,39 @@ class AssistantScreenContextTest {
         assertNull(queue.claim(fresh.id)?.screen)
     }
 
+    @Test fun textOnlyContextSurvivesTheHandoffAndExpiresLikeAnImage() {
+        var now = 10_000L
+        val tickets = AssistantScreenTickets { now }
+        val ticket = tickets.issue(null, "ネットワークとインターネット")
+        val context = checkNotNull(tickets.consume(ticket))
+        assertEquals("ネットワークとインターネット", context.textAt(now))
+        assertNull(context.imageAt(now))
+        now += 60_001
+        assertNull(context.textAt(now))
+    }
+
+    @Test fun readingUsesStructuredTextAndVisualQuestionsKeepAnImage() {
+        val text = "設定\nディスプレイ"
+        assertFalse(screenQuestionNeedsImage("画面の文字を読んで", text))
+        assertFalse(screenQuestionNeedsImage("この設定はどういう意味？", text))
+        assertTrue(screenQuestionNeedsImage("この画面の文字を読んで", null))
+        assertTrue(screenQuestionNeedsImage("画面の文字の色を教えて", text))
+        assertTrue(screenQuestionNeedsImage("今の画面を説明して", text))
+        val prompt = assistantScreenPrompt("画面を読んで", text, hasImage = false)
+        assertTrue(prompt.contains("ディスプレイ"))
+        assertTrue(prompt.contains("観察対象"))
+        assertTrue(prompt.contains("画像は添付されていません"))
+        assertTrue(prompt.endsWith("画面を読んで"))
+    }
+
+    @Test fun collectorDeduplicatesAndBoundsScreenText() {
+        val collector = ScreenTextCollector()
+        collector.add("  Settings\n  Display   size  ")
+        collector.add("Settings")
+        assertEquals("Settings\nDisplay size", collector.result())
+        collector.add("a".repeat(20_000))
+        assertTrue(collector.full)
+        assertTrue(checkNotNull(collector.result()).length <= 8_000)
+    }
+
 }

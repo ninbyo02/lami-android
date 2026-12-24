@@ -19,6 +19,7 @@ data class AssistantComposerSubmission(
     val text: String,
     val owner: AssistantComposerSnapshot,
     val screenImageUri: String? = null,
+    val screenText: String? = null,
 ) {
     fun canSubmit(current: AssistantComposerSnapshot, busy: Boolean, latest: Boolean): Boolean =
         !busy && latest && text.isNotBlank() && owner.chatId != null &&

@@ -2,6 +2,8 @@
     <string name="startup_preparing">LAMIを準備中…</string>
     <string name="startup_initialization_failed">LAMIの初期化に失敗しました。再試行してください。</string>
     <string name="startup_retry">再試行</string>
+    <string name="screen_conversation_access_label">ラミィの画面参照</string>
+    <string name="screen_conversation_access_description">画面共有ライブ会話を開始したときに、表示中のアプリの文字やボタンの説明を読み取り、ラミィが参照している画面に紫色の枠を表示します。共有の終了や画面のロック時に文字の取得と枠の表示を終了します。</string>
     <string name="about">アプリについて</string>
     <string name="about_license_title">ライセンス</string>
     <string name="about_license_line1">本プロジェクトは Apache License, Version 2.0 に基づいて配布されています。</string>

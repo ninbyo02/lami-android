@@ -413,8 +413,8 @@ class MainActivity : ComponentActivity() {
         heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
     }
 
-    internal fun startScreenConversation(consent: Intent): Long? =
-        ScreenConversationShare.start(applicationContext, consent)?.also { screenConversationId = it }
+    internal fun startScreenConversation(consent: Intent, borderColor: Int, textAccessRequested: Boolean): Long? =
+        ScreenConversationShare.start(applicationContext, consent, borderColor, textAccessRequested)?.also { screenConversationId = it }
 
     internal fun enterScreenConversationPip(sessionId: Long): Boolean {
         if (screenConversationId != sessionId || !ScreenConversationShare.beginPip(sessionId)) return false

@@ -45,11 +45,11 @@ class AssistantSubmissionWiringTest {
         assertTrue(authorization in 0 until entry.indexOf("IntegratedAssistantRequests.requestFromWakeWord("))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("IntegratedAssistantRequests.claim(current.id, destinationId)"))
-        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage)"))
+        assertTrue(capture.contains("latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage, screenText)"))
         assertTrue(capture.contains("!IntegratedAssistantRequests.finish(owned.id)"))
     }
     @Test fun delayedSubmissionChecksLatestRequestAndUnchangedComposer() {
-        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id, screenImage ->").substringBefore("onFailure =")
+        val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id, screenImage, screenText ->").substringBefore("onFailure =")
         assertTrue(collector.indexOf("IntegratedAssistantRequests.isLatest(id)") < collector.indexOf("userPrompt = text"))
         assertTrue(collector.contains("captureOwner.acceptsTranscript(assistantComposer)"))
         assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))

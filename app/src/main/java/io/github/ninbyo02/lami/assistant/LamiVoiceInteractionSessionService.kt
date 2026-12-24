@@ -15,12 +15,15 @@ class LamiVoiceInteractionSessionService : VoiceInteractionSessionService() {
 
 /** Reuse the existing chat Activity and composer instead of creating a second assistant UI. */
 private class LamiVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
-    private class Invocation(val wakeTicket: String?, val screenRequested: Boolean)
+    private class Invocation(val wakeTicket: String?, val screenRequested: Boolean, var awaitingFlags: Int) {
+        var text: String? = null
+        var screenshot: Bitmap? = null
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var pending: Invocation? = null
     private val screenTimeout = Runnable {
-        pending?.let { launch(it, null) }
+        pending?.let(::launch)
     }
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
@@ -35,33 +38,51 @@ private class LamiVoiceInteractionSession(context: Context) : VoiceInteractionSe
         cancelPending()
         val screenRequested = assistantScreenCaptureAllowed(context) &&
             showFlags and ASSISTANT_SCREEN_SHOW_FLAGS != 0
-        val invocation = Invocation(ticket, screenRequested)
         val disabledContext = getUserDisabledShowContext() or getDisabledShowContext()
-        val canReceiveScreenshot = screenRequested && !overlapping &&
-            showFlags and ASSISTANT_SCREEN_SHOW_FLAGS == ASSISTANT_SCREEN_SHOW_FLAGS &&
-            disabledContext and ASSISTANT_SCREEN_SHOW_FLAGS == 0
-        if (canReceiveScreenshot) {
-            // Android requests the foreground screenshot before showing the session.
-            // Wait for its callback before the chat Activity replaces that foreground app.
+        val awaitingFlags = if (screenRequested && !overlapping)
+            showFlags and ASSISTANT_SCREEN_SHOW_FLAGS and disabledContext.inv() else 0
+        val invocation = Invocation(ticket, screenRequested, awaitingFlags)
+        if (awaitingFlags != 0) {
+            // Android requests the foreground context before showing the session.
+            // Accept text and pixels independently before chat replaces that foreground app.
             pending = invocation
             handler.postDelayed(screenTimeout, SCREEN_TIMEOUT_MS)
         } else {
-            launch(invocation, null)
+            launch(invocation)
         }
+    }
+
+    override fun onHandleAssist(state: AssistState) {
+        super.onHandleAssist(state)
+        val invocation = pending ?: return
+        if (!state.isFocused || invocation.awaitingFlags and SHOW_WITH_ASSIST == 0) return
+        try {
+            invocation.text = assistStructureText(state.assistStructure)
+        } catch (failure: RuntimeException) {
+            Log.w("LamiAssistantScreen", "assist_text_unavailable", failure)
+        }
+        received(invocation, SHOW_WITH_ASSIST)
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
         val invocation = pending ?: return
-        launch(invocation, screenshot)
+        if (invocation.awaitingFlags and SHOW_WITH_SCREENSHOT == 0) return
+        invocation.screenshot = screenshot
+        received(invocation, SHOW_WITH_SCREENSHOT)
     }
 
-    private fun launch(invocation: Invocation, screenshot: Bitmap?) {
+    private fun received(invocation: Invocation, flag: Int) {
+        invocation.awaitingFlags = invocation.awaitingFlags and flag.inv()
+        if (invocation.awaitingFlags == 0) launch(invocation)
+    }
+
+    private fun launch(invocation: Invocation) {
         pending = null
         handler.removeCallbacks(screenTimeout)
         val screenTicket = if (invocation.screenRequested && assistantScreenCaptureAllowed(context)) {
-            Log.i("LamiAssistantScreen", "capture_available=${screenshot != null}")
-            AssistantScreenHandoff.issue(screenshot)
+            Log.i("LamiAssistantScreen", "capture_available=${invocation.screenshot != null} text_available=${invocation.text != null}")
+            AssistantScreenHandoff.issue(invocation.screenshot, invocation.text)
         } else null
         try {
             if (invocation.wakeTicket == null) AssistantLauncher.launchAssist(context, screenTicket = screenTicket)

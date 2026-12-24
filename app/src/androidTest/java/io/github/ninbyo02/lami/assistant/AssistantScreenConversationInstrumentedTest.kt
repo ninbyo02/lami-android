@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -74,6 +75,16 @@ class AssistantSystemScreenInstrumentedTest {
             ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_ASSIST")).use { it.readBytes() }
             val state = captured.await()
             val request = checkNotNull(state.active ?: state.pending)
+            val screenText = checkNotNull(request.screen?.textAt(SystemClock.elapsedRealtime())) {
+                "Android did not deliver the focused activity's text structure"
+            }
+            assertTrue("The text must describe Android Settings", listOf("Settings", "Network & internet", "設定", "ネットワークとインターネット")
+                .any { screenText.contains(it, ignoreCase = true) })
+            if (InstrumentationRegistry.getArguments().getString("assistantTextOnlyAudit") == "true") {
+                assertNull("Disabled screenshot permission must still allow text", request.screen?.imageAt(SystemClock.elapsedRealtime()))
+                IntegratedAssistantRequests.cancel(request.id)
+                return@runBlocking
+            }
             val original = checkNotNull(request.screen?.imageAt(SystemClock.elapsedRealtime())) {
                 "Android did not deliver the foreground screenshot"
             }
@@ -184,6 +195,33 @@ class AssistantScreenConversationInstrumentedTest {
                     assertTrue(rows.first().attachmentUriString != null || rows.first().attachmentUriStringsJson != null)
                     assertEquals(reply, rows.last().message)
                     assertTrue(backend.chatRequests.isEmpty())
+
+                    // A reading question can use structured text without sending an available image.
+                    val readingQuestion = "画面の文字を読んで"
+                    val visibleText = "Display\nBrightness level"
+                    instrumentation.runOnMainSync {
+                        val screen = checkNotNull(AssistantScreenHandoff.consume(AssistantScreenHandoff.issue(image, visibleText)))
+                        IntegratedAssistantRequests.requestFromWakeWord(WakeWordDetection(readingQuestion), screen)
+                    }
+                    compose.waitUntil(30_000) { backend.chatRequests.isNotEmpty() }
+                    val readingRequest = checkNotNull(backend.chatRequests.poll())
+                    val readingMessages = readingRequest.body.getJSONArray("messages")
+                    val content = readingMessages.getJSONObject(readingMessages.length() - 1).get("content")
+                    val readingPrompt = if (content is org.json.JSONArray) {
+                        val textParts = (0 until content.length()).map(content::getJSONObject)
+                        assertTrue(textParts.all { it.getString("type") == "text" })
+                        textParts.joinToString("\n") { it.getString("text") }
+                    } else content.toString()
+                    assertTrue(readingPrompt.contains(readingQuestion))
+                    assertTrue(readingPrompt.contains("Brightness level"))
+                    assertTrue(readingPrompt.contains("画像は添付されていません"))
+                    compose.waitUntil(30_000) {
+                        val updated = runBlocking { chats.messageDao().getAllMessages(chat.chatId).first() }
+                        updated.size >= 4 && updated.last().status == MessageStatus.COMPLETED
+                    }
+                    val updated = runBlocking { chats.messageDao().getAllMessages(chat.chatId).first() }
+                    assertEquals(readingQuestion, updated[updated.lastIndex - 1].message)
+                    assertEquals(reply, updated.last().message)
                 }
             } finally {
                 image.recycle()
