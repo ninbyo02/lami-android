@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,6 +64,32 @@ class ScreenConversationFramesTest {
         assertEquals(listOf(500L, 2_500L), times(screenConversationRequestFrames(frames, "Compare the current screen to before.")))
         assertEquals(frames.takeLast(1), screenConversationRequestFrames(frames.takeLast(1), "画面の違いは？"))
         assertTrue(screenConversationRequestFrames(emptyList(), "今は何？").isEmpty())
+    }
+
+    @Test
+    fun liveTextIsPrimaryForReadingAndImagesComplementVisualQuestions() {
+        val frames = (1..3).map { frame(it * 500L, it.toByte()) }
+        val text = "Display\nBrightness level"
+        assertTrue(screenConversationRequestFrames(frames, "画面の文字を読み上げて", text).isEmpty())
+        assertEquals(listOf(1_500L), times(screenConversationRequestFrames(frames, "画面の文字の色を教えて", text)))
+        assertEquals(listOf(500L, 1_500L), times(screenConversationRequestFrames(frames, "前の画面との違いは？", text)))
+        assertEquals(listOf(1_500L), times(screenConversationRequestFrames(frames, "画面を読んで", null)))
+        assertTrue(screenConversationPrompt("画面を読んで", false, text).contains("Brightness level"))
+    }
+
+    @Test
+    fun textObservationsFollowTheSpeechBoundaryAndClearOnUnavailableContent() {
+        val texts = ScreenConversationTexts()
+        texts.offer(1_000, "Settings")
+        texts.offer(1_500, "Settings")
+        assertEquals("Settings", texts.at(30_000))
+        texts.offer(31_000, "Display")
+        assertEquals("Settings", texts.at(30_900))
+        assertEquals("Display", texts.at(31_000))
+        texts.offer(31_500, null)
+        assertNull(texts.at(32_000))
+        texts.clear()
+        assertNull(texts.at(31_000))
     }
 
     private fun frame(time: Long, content: Byte) = ChatLiveCameraFrame(byteArrayOf(content), time)

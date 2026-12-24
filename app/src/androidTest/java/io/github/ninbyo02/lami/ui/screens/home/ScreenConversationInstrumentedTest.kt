@@ -2,10 +2,12 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import android.Manifest
 import android.app.UiAutomation
+import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import java.io.File
 import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -55,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -104,10 +107,13 @@ class ScreenConversationInstrumentedTest {
         assumeTrue(arguments.getString("screenConversationAudit") == "true")
         val readAloudAudit = arguments.getString("screenConversationReadAloudAudit") == "true"
         val stopByLock = arguments.getString("screenConversationStopByLock") == "true"
+        val textAudit = arguments.getString("screenConversationTextAudit") == "true"
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         assumeTrue(context.supportsScreenConversation())
-        val automation = instrumentation.uiAutomation
+        val automation = if (textAudit) instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            else instrumentation.uiAutomation
+        if (textAudit) restoreGrantedTextAccessAfterInstrumentationRestart(context, automation)
         val db = AppDatabase.getDatabase(context)
         val chats = ChatDatabase.getDatabase(context)
         val urls = db.baseUrlDao()
@@ -171,6 +177,10 @@ class ScreenConversationInstrumentedTest {
                     start.performScrollTo()
                     start.assertIsEnabled()
                     start.performClick()
+                    if (!screenConversationTextAccessEnabled(context)) {
+                        compose.waitUntil(10_000) { compose.onNodeWithTag("screen-access-image-only").isDisplayed() }
+                        compose.onNodeWithTag("screen-access-image-only").performClick()
+                    }
                     acceptProjection(automation)
                     waitFor("MainActivity did not enter PiP with a live screen projection") {
                         val state = ScreenConversationShare.state.value
@@ -185,8 +195,23 @@ class ScreenConversationInstrumentedTest {
                             automation.rootInActiveWindow?.packageName?.toString() == "com.android.settings"
                         }
                         SystemClock.sleep(1_000)
+                        val expectedLabels = if (action == Settings.ACTION_DISPLAY_SETTINGS)
+                            listOf("Brightness level", "Adaptive brightness", "Display size", "明るさ", "ディスプレイ")
+                        else listOf("Network & internet", "Connected devices", "Battery", "ネットワーク", "接続済みのデバイス")
+                        if (textAudit) {
+                            waitFor("The live text did not follow the foreground window") {
+                                val text = ScreenConversationShare.textAt(id, SystemClock.elapsedRealtime()).orEmpty()
+                                expectedLabels.any { text.contains(it, ignoreCase = true) }
+                            }
+                            waitFor("LAMI theme border is missing from the shared application") {
+                                automation.takeScreenshot()?.let { image ->
+                                    try { themeBorderVisible(image) } finally { image.recycle() }
+                                } == true
+                            }
+                        }
                         val reference = checkNotNull(automation.takeScreenshot())
                         try {
+                            if (textAudit) saveEvidence(context, reference, "0$completedTurns-live-border.png")
                             waitFor("The projection did not update to the foreground Settings screen") {
                                 val now = SystemClock.elapsedRealtime()
                                 val frame = ScreenConversationShare.framesAt(id, now, now, 1).lastOrNull()
@@ -211,6 +236,8 @@ class ScreenConversationInstrumentedTest {
                                 .single { it.getString("type") == "text" }.getString("text")
                             assertTrue(text.contains(question))
                             assertTrue(text.contains("発話時の端末画面"))
+                            if (textAudit) assertTrue("Structured text must reach the model together with the image",
+                                expectedLabels.any { text.contains(it, ignoreCase = true) })
                             waitFor("The reply was not saved while another app was in the foreground") {
                                 val rows = runBlocking { chats.messageDao().getAllMessages(chat.chatId).first() }
                                 rows.size >= completedTurns * 2 && rows.last().status == MessageStatus.COMPLETED
@@ -237,6 +264,28 @@ class ScreenConversationInstrumentedTest {
                     } finally {
                         first.recycle()
                     }
+                    if (textAudit) {
+                        val readingQuestion = "画面の文字を読んで"
+                        val reading = recognition.next()
+                        instrumentation.runOnMainSync { reading.say(readingQuestion) }
+                        waitFor("No text-first model request was sent") { backend.chatRequests.isNotEmpty() }
+                        val request = checkNotNull(backend.chatRequests.poll())
+                        val messages = request.body.getJSONArray("messages")
+                        val content = messages.getJSONObject(messages.length() - 1).get("content")
+                        val prompt = if (content is org.json.JSONArray) {
+                            val parts = (0 until content.length()).map(content::getJSONObject)
+                            assertTrue("A reading question must omit image attachments", parts.all { it.getString("type") == "text" })
+                            parts.joinToString("\n") { it.getString("text") }
+                        } else content.toString()
+                        assertTrue(prompt.contains(readingQuestion))
+                        assertTrue(prompt.contains("画面から取得した文字情報"))
+                        assertTrue(listOf("Brightness level", "Adaptive brightness", "Display size", "明るさ", "ディスプレイ")
+                            .any { prompt.contains(it, ignoreCase = true) })
+                        waitFor("The text-first reply was not saved") {
+                            val rows = runBlocking { chats.messageDao().getAllMessages(chat.chatId).first() }
+                            rows.size >= 6 && rows.last().status == MessageStatus.COMPLETED
+                        }
+                    }
                     val pending = recognition.next()
                     try {
                         if (stopByLock) shell(automation, "input keyevent KEYCODE_SLEEP")
@@ -249,6 +298,17 @@ class ScreenConversationInstrumentedTest {
                         }
                         val now = SystemClock.elapsedRealtime()
                         assertTrue(ScreenConversationShare.framesAt(id, now, now, 5).isEmpty())
+                        assertNull(ScreenConversationShare.textAt(id, now))
+                        if (textAudit && !stopByLock) {
+                            waitFor("The purple border did not disappear when sharing stopped") {
+                                automation.takeScreenshot()?.let { image ->
+                                    try { !themeBorderVisible(image) } finally { image.recycle() }
+                                } == true
+                            }
+                            checkNotNull(automation.takeScreenshot()).let { image ->
+                                try { saveEvidence(context, image, "03-sharing-ended.png") } finally { image.recycle() }
+                            }
+                        }
                     } finally {
                         if (stopByLock) {
                             shell(automation, "input keyevent KEYCODE_WAKEUP")
@@ -273,6 +333,54 @@ class ScreenConversationInstrumentedTest {
                 }
             }
         }
+    }
+
+    private fun saveEvidence(context: Context, image: Bitmap, name: String) {
+        val directory = checkNotNull(context.getExternalFilesDir("screen-context-audit"))
+        directory.mkdirs()
+        File(directory, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun restoreGrantedTextAccessAfterInstrumentationRestart(context: Context, automation: UiAutomation) {
+        val resolver = context.contentResolver
+        val component = ComponentName(context, ScreenConversationAccessibilityService::class.java)
+        val enabled = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val entries = enabled.split(':').filter(String::isNotBlank)
+        assertTrue("Grant Lami screen access through Android Accessibility before this audit",
+            entries.any { ComponentName.unflattenFromString(it) == component })
+        if (screenConversationTextAccessEnabled(context)) return
+        // Android instrumentation restarts the target process, which can mark its previously
+        // granted accessibility service as crashed. Rebind that same service without changing
+        // the user's other enabled services or granting a previously unapproved permission.
+        automation.adoptShellPermissionIdentity(Manifest.permission.WRITE_SECURE_SETTINGS)
+        try {
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                entries.filter { ComponentName.unflattenFromString(it) != component }.joinToString(":"))
+            SystemClock.sleep(300)
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, enabled)
+            Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        } finally {
+            automation.dropShellPermissionIdentity()
+        }
+        waitFor("The granted screen accessibility service did not rebind", 10_000) {
+            screenConversationTextAccessEnabled(context)
+        }
+    }
+
+    private fun themeBorderVisible(image: Bitmap): Boolean {
+        val primary = Color.rgb(102, 80, 164)
+        fun matchingEdge(x: Int): Boolean {
+            val ys = (image.height / 5 until image.height * 4 / 5 step 8)
+            return ys.count { y ->
+                val pixel = image.getPixel(x, y)
+                abs(Color.red(pixel) - Color.red(primary)) <= 8 &&
+                    abs(Color.green(pixel) - Color.green(primary)) <= 8 &&
+                    abs(Color.blue(pixel) - Color.blue(primary)) <= 8
+            }.toDouble() / ys.count().coerceAtLeast(1) > 0.7
+        }
+        val width = minOf(16, image.width / 4)
+        return (0 until width).any(::matchingEdge) &&
+            (image.width - width until image.width).any(::matchingEdge)
     }
 
     private fun verifyReadAloud(automation: UiAutomation, began: Long) {

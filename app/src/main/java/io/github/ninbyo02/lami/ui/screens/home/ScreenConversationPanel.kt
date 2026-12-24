@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -47,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.MainActivity
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.asr.platform.haas.LamiHaasAsr
 import io.github.ninbyo02.lami.ui.screens.settings.LiveHaasAsrPreference
 import kotlinx.coroutines.CancellationException
@@ -72,10 +76,13 @@ internal fun rememberScreenConversationLauncher(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latestEnabled by rememberUpdatedState(enabled)
     val latestStarted by rememberUpdatedState(onStarted)
+    val latestBorderColor by rememberUpdatedState(MaterialTheme.colorScheme.primary.toArgb())
     val recognitionOverride by rememberUpdatedState(LocalLiveSpeechRecognition.current)
     val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf<Intent?>(null) }
     var requestPending by remember { mutableStateOf(false) }
+    var showAccessDialog by remember { mutableStateOf(false) }
+    var textAccessRequested by remember { mutableStateOf(false) }
     var haasWarmup by remember { mutableStateOf<LamiHaasAsr?>(null) }
     fun releaseWarmup() {
         haasWarmup?.close()
@@ -159,6 +166,50 @@ internal fun rememberScreenConversationLauncher(
             notice("画面共有ライブ会話にはマイクの許可が必要です。")
         }
     }
+    fun requestMicrophone() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            requestScreen()
+        } else microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!latestEnabled || activity == null) requestPending = false
+        else if (screenConversationTextAccessEnabled(context)) {
+            textAccessRequested = true
+            scope.launch {
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                if (latestEnabled) requestMicrophone() else requestPending = false
+            }
+        } else showAccessDialog = true
+    }
+    if (showAccessDialog) {
+        AlertDialog(
+            onDismissRequest = { showAccessDialog = false; requestPending = false },
+            title = { Text("画面の文字情報を利用") },
+            text = {
+                Text("ユーザー補助で「${context.getString(R.string.screen_conversation_access_label)}」を許可すると、画面共有ライブ会話中に表示中の文字やボタンの説明を読み取り、参照中の画面にテーマカラーの枠を表示します。")
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("screen-access-settings-open"),
+                    onClick = {
+                        showAccessDialog = false
+                        try {
+                            accessLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } catch (failure: RuntimeException) {
+                            showAccessDialog = true
+                            notice("ユーザー補助の設定を開けませんでした。")
+                        }
+                    },
+                ) { Text("許可を設定") }
+            },
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("screen-access-image-only"),
+                    onClick = { showAccessDialog = false; textAccessRequested = false; requestMicrophone() },
+                ) { Text("画像だけで開始") }
+            },
+        )
+    }
     LaunchedEffect(consent) {
         val granted = consent ?: return@LaunchedEffect
         // Starting the microphone foreground service requires a visible activity.
@@ -166,7 +217,8 @@ internal fun rememberScreenConversationLauncher(
         consent = null
         requestPending = false
         if (latestEnabled && activity != null) {
-            val id = activity.startScreenConversation(granted)
+            val id = activity.startScreenConversation(granted, latestBorderColor,
+                textAccessRequested && screenConversationTextAccessEnabled(context))
             if (id != null) {
                 val warmup = haasWarmup
                 haasWarmup = null
@@ -190,9 +242,9 @@ internal fun rememberScreenConversationLauncher(
     return {
         if (latestEnabled && !requestPending && activity != null) {
             requestPending = true
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                requestScreen()
-            } else microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            textAccessRequested = screenConversationTextAccessEnabled(context)
+            if (textAccessRequested) requestMicrophone()
+            else showAccessDialog = true
         }
     }
 }

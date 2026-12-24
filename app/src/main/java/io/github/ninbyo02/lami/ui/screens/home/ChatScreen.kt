@@ -411,11 +411,12 @@ private data class LocalLiveVoiceQuestion(
     val topicReviewReply: String? = null,
     val imageSearchOwner: WebSearchOwner? = null,
     val screenShared: Boolean = false,
+    val screenText: String? = null,
 ) {
     fun replyPrompt(prompt: String): String {
         val question = if (readingAfterClarification == null) prompt else liveReadingClarificationPrompt(prompt)
         return if (screenShared && !isStandaloneLiveGreeting(transcript.orEmpty())) {
-            screenConversationPrompt(question, frames.isNotEmpty())
+            screenConversationPrompt(question, frames.isNotEmpty(), screenText)
         } else question
     }
 }
@@ -1235,9 +1236,11 @@ internal fun Home(
     var userPrompt: String by rememberSaveable { mutableStateOf("") }
     val assistantRequests by IntegratedAssistantRequests.state.collectAsState()
     var pendingAssistantSubmission by remember { mutableStateOf<AssistantComposerSubmission?>(null) }
+    var assistantScreenDraft by remember { mutableStateOf<AssistantComposerSubmission?>(null) }
     fun cancelAssistantCapture() {
         IntegratedAssistantRequests.cancelLatest()
         pendingAssistantSubmission = null
+        assistantScreenDraft = null
     }
     val assistantLifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(assistantLifecycle) {
@@ -5110,7 +5113,7 @@ internal fun Home(
                     val modelPrompt = if (live && useHistory && isStandaloneLiveGreeting(text)) {
                         text
                     } else {
-                        val inputPrompt = if (live && imageFiles.isEmpty()) liveAudioOnlyPrompt(inferencePrompt) else inferencePrompt
+                        val inputPrompt = if (live && imageFiles.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(inferencePrompt) else inferencePrompt
                         val guidedPrompt = if (live && (includeMemory || voiceQuestion.screenShared)) voiceQuestion.replyPrompt(inputPrompt) else inputPrompt
                         if (live && includeMemory) withLiveConversationMemory(memoryNote, guidedPrompt) else guidedPrompt
                     }
@@ -7177,9 +7180,12 @@ internal fun Home(
                             val request = if (liveConversation.specificationDiscussion) transcript else
                                 resolveLiveConversationCorrection(transcript, correctionContext, remoteCatalog)
                             val allowImages = liveConversation.visualEnabled
+                            val screenText = liveConversation.screenSessionId?.takeIf { !greeting && textSearch == null }?.let {
+                                ScreenConversationShare.textAt(it, speech.timing.boundaryAt ?: SystemClock.elapsedRealtime())
+                            }
                             val currentFrames = if (allowImages && !greeting && textSearch == null) {
-                                if (liveConversation.screenSharing && selectedInferenceTarget == InferenceTarget.SERVER) {
-                                    screenConversationRequestFrames(frames, request)
+                                if (liveConversation.screenSharing) {
+                                    screenConversationRequestFrames(frames, request, screenText.takeUnless { liveSearchRefersToImage(request) })
                                 } else frames
                             } else emptyList()
                             val memory = liveConversation.memory.prepare(LiveMemoryScope(currentChatId, sessionId, liveConversationModelKey), request,
@@ -7223,6 +7229,7 @@ internal fun Home(
                                 searchSeed = memory.search,
                                 cameraEpoch = liveConversation.camera.epoch.takeIf { !liveConversation.screenSharing && questionFrames.isNotEmpty() },
                                 screenShared = liveConversation.screenSharing,
+                                screenText = screenText,
                                 server = selectedInferenceTarget == InferenceTarget.SERVER,
                                 speechAddress = speech.address,
                                 preparedReply = preparedReply,
@@ -7519,6 +7526,10 @@ internal fun Home(
                                         TextButton(onClick = { cancelAssistantCapture() }) { Text("キャンセル") }
                                     }
                                 }
+                                if (assistantScreenDraft != null) {
+                                    Text("画面の文字情報を取得済み", color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                                }
                                 if (selectedImageUris.isNotEmpty()) {
                                     AttachmentPreviewRow(
                                         uris = selectedImageUris,
@@ -7666,11 +7677,23 @@ internal fun Home(
                                         weatherQuestionToResume = pendingWeatherQuestion
                                         pendingWeatherQuestion = null
                                     }
+                                    val assistantHasOtherMedia = selectedAudioUriString != null || remoteVideo.hasDraft
+                                    fun currentAssistantComposer() = AssistantComposerSnapshot(
+                                        effectiveChatId, userPrompt, selectedInferenceTarget.toString(),
+                                        selectedModel.toString(), composerLocalModelPath.toString(), selectedImageUriStrings,
+                                        selectedAudioUriString != null || remoteVideo.hasDraft,
+                                    )
+                                    val assistantComposer = currentAssistantComposer()
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
                                             if (displayedChatId == null || displayedChatId != effectiveChatId ||
                                                 pendingNavigateChatId != null || isCreatingChat) return@send
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
+                                            val assistantScreenText = assistantScreenDraft?.takeIf {
+                                                voiceQuestion == null && isAssistantInputUnlocked(context) &&
+                                                    it.canSubmit(currentAssistantComposer(), busy = false,
+                                                        latest = IntegratedAssistantRequests.isLatest(it.requestId))
+                                            }?.screenText
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
                                             if (sesameChat.busy || linkPaymentDialog != null) return@send
@@ -7845,8 +7868,9 @@ internal fun Home(
                                             val assistantScreenAttachment = voiceQuestion == null && selectedImageUris.singleOrNull()?.let {
                                                 ChatCameraCapture.isAssistantScreen(context, it)
                                             } == true
+                                            val assistantScreenQuestion = assistantScreenAttachment || assistantScreenText != null
                                             val spaceSubmission = spaceWorkspace.draft?.let { draft ->
-                                                if (voiceQuestion != null || webSearchMode || hasComposerMedia) {
+                                                if (voiceQuestion != null || webSearchMode || hasComposerMedia || assistantScreenQuestion) {
                                                     coroutineScope.launch {
                                                         snackbarHostState.showSnackbar(context.getString(R.string.space_text_only))
                                                     }
@@ -7856,7 +7880,7 @@ internal fun Home(
                                                 if (instruction.isEmpty()) return@send
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
-                                            val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia
+                                            val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia && !assistantScreenQuestion
                                             if (plainChat && calendarSpeech.acceptsCommand(userPrompt, null)) {
                                                 stopTtsWithCleanup(suppressedMessageId = null, armTapGuards = false)
                                                 val speech = calendarSpeech.handleCommand(userPrompt, null, currentCalendarOutput(null), calendarSpeechHeadset)
@@ -8018,10 +8042,10 @@ internal fun Home(
                                                 return@send
                                             }
 
-                                            val requestedWebSearch = if (spaceSubmission == null && voiceQuestion == null) {
-                                                webSearchSubject(userPrompt, webSearchMode && !assistantScreenAttachment)
+                                            val requestedWebSearch = if (spaceSubmission == null && voiceQuestion == null && !assistantScreenQuestion) {
+                                                webSearchSubject(userPrompt, webSearchMode)
                                             } else null
-                                            if (voiceQuestion == null && webSearchMode && !assistantScreenAttachment && requestedWebSearch == null) {
+                                            if (voiceQuestion == null && webSearchMode && !assistantScreenQuestion && requestedWebSearch == null) {
                                                 webSearchMode = false
                                                 coroutineScope.launch { snackbarHostState.showSnackbar("ウェブ検索は開始していません。文章は入力欄に残っています。") }
                                                 return@send
@@ -8051,13 +8075,13 @@ internal fun Home(
                                             } else voiceQuestion?.searchResult?.evidence
 
                                             val layaWeatherMode = if (spaceSubmission == null && requestedWebSearch == null && voiceQuestion == null && !hasComposerMedia &&
-                                                selectedInferenceTarget == InferenceTarget.LOCAL
+                                                !assistantScreenQuestion && selectedInferenceTarget == InferenceTarget.LOCAL
                                             ) {
                                                 LayaChatTrial.weatherMode(context)
                                             } else {
                                                 LayaWeatherTrialMode.OFF
                                             }
-                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null && !assistantScreenAttachment) {
+                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null && !assistantScreenQuestion) {
                                                 val applianceRoute = synchronized(remoteConversationPolicy) {
                                                     remoteConversationPolicy.route(userPrompt, remoteCatalog,
                                                         hasAttachments = hasComposerMedia, nowMs = System.currentTimeMillis())
@@ -8163,7 +8187,7 @@ internal fun Home(
                                                             hasAudio = requestAudioUri != null,
                                                         )
                                                         if (requestPrompt.isBlank()) return@send
-                                                        val sensorAwarePrompt = if (assistantScreenAttachment) assistantScreenPrompt(requestPrompt)
+                                                        val sensorAwarePrompt = if (assistantScreenQuestion) assistantScreenPrompt(requestPrompt, assistantScreenText, assistantScreenAttachment)
                                                             else spaceSubmission?.modelPrompt
                                                                 ?: promptWithDeviceMotionContext(requestPrompt, allChatsOrNull.modelChatHistory(), currentChatId)
                                                         codexHeaderFailure = null
@@ -8196,7 +8220,7 @@ internal fun Home(
                                                                 viewModel.sendPrompt(
                                                                     prompt = if (voiceQuestion == null) sensorAwarePrompt else withLiveConversationMemory(
                                                                         voiceQuestion.memoryTurn?.context,
-                                                                        voiceQuestion.replyPrompt(if (liveAttachments.isEmpty()) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt)),
+                                                                        voiceQuestion.replyPrompt(if (liveAttachments.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt)),
                                                                     chatId = currentChatId,
                                                                     conversationId = codexConversationId(context, currentChatId) +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
@@ -8328,7 +8352,7 @@ internal fun Home(
                                                         )
                                                     }
                                                     if (baseRequestPrompt.isBlank()) return@send
-                                                    val requestPrompt = if (assistantScreenAttachment) assistantScreenPrompt(baseRequestPrompt) else baseRequestPrompt
+                                                    val requestPrompt = if (assistantScreenQuestion) assistantScreenPrompt(baseRequestPrompt, assistantScreenText, assistantScreenAttachment) else baseRequestPrompt
                                                     val requestHistoryText = spaceSubmission?.historyText ?: baseRequestPrompt
                                                     val recentTurns = allChatsOrNull.modelChatHistory().takeLast(2)
                                                     val previousQuestion = recentTurns.firstOrNull()
@@ -8364,7 +8388,7 @@ internal fun Home(
                                                     } else {
                                                         null
                                                     }
-                                                    val weatherRequest = if (assistantScreenAttachment || preparedWebSearch != null) null else if (layaWeatherMode == LayaWeatherTrialMode.WEATHER) {
+                                                    val weatherRequest = if (assistantScreenQuestion || preparedWebSearch != null) null else if (layaWeatherMode == LayaWeatherTrialMode.WEATHER) {
                                                         if (locationFollowUp != null) {
                                                             locationFollowUp
                                                         } else if (layaTurn != null && eligibleLayaWeatherRequest(layaTurn.validatedRequest)) {
@@ -8972,7 +8996,7 @@ internal fun Home(
                                                                                 history = localConversationHistorySnapshot,
                                                                                 currentUserPrompt = if (voiceQuestion?.conversationSessionId != null) withLiveConversationMemory(
                                                                                     voiceQuestion.memoryTurn?.context, voiceQuestion.replyPrompt(
-                                                                                        if (voiceQuestion.frames.isEmpty()) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt,
+                                                                                        if (voiceQuestion.frames.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt,
                                                                                     ),
                                                                                 ) else requestPrompt,
                                                                             )
@@ -9048,7 +9072,7 @@ internal fun Home(
                                                                                     ).run(
                                                                                         userPrompt = localPromptWithDeviceTime(replyContext.withReplyContext(
                                                                                             if (voiceQuestion?.conversationSessionId != null) voiceQuestion.replyPrompt(
-                                                                                                if (voiceQuestion.frames.isEmpty()) liveAudioOnlyPrompt(requestPrompt) else requestPrompt,
+                                                                                                if (voiceQuestion.frames.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(requestPrompt) else requestPrompt,
                                                                                             ) else requestPrompt,
                                                                                         )),
                                                                                         contextText = if (voiceQuestion?.conversationSessionId != null) voiceQuestion.memoryTurn?.context.orEmpty() else LocalConversationHistoryPolicy.npuContext(localConversationHistorySnapshot),
@@ -12482,7 +12506,6 @@ internal fun Home(
                                         if (webSearches.composer.ready?.owner == webSearchOwner && webSearches.composer.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantHasOtherMedia = selectedAudioUriString != null || remoteVideo.hasDraft
                                     val assistantExternalBusy = sesameChat.busy || linkPaymentDialog != null || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
@@ -12494,10 +12517,6 @@ internal fun Home(
                                         attachSheetOpen || driveLiteVerificationOpen || expandDialogOpen ||
                                         (hasComposerMedia && pendingAssistantSubmission?.ownsScreenAttachment(selectedImageUriStrings, assistantHasOtherMedia) != true) ||
                                         pendingWeatherQuestion != null || pendingLayaWeatherTurn != null || pendingCurrentLocationQuestion != null
-                                    val assistantComposer = AssistantComposerSnapshot(
-                                        effectiveChatId, userPrompt, selectedInferenceTarget.toString(),
-                                        selectedModel.toString(), composerLocalModelPath.toString(), selectedImageUriStrings, assistantHasOtherMedia,
-                                    )
                                     SideEffect {
                                         HeadsetVolumeAnnouncements.conversationActive = liveConversation.sessionId != null
                                         HeadsetVolumeAnnouncements.assistantWorkActive = assistantExternalBusy ||
@@ -12513,20 +12532,22 @@ internal fun Home(
                                             busy = assistantExternalBusy || hasComposerMedia ||
                                                 (captureRequestId != null && !captureOwner.acceptsTranscript(assistantComposer)),
                                             microphone = conversationAudio.microphone,
+                                            canAttachScreenImage = canAttachChatImage,
                                             prepareCapture = {
                                                 stopTtsWithCleanup(currentSpeakingAssistantMessageId, armTapGuards = false, keepIdleVoice = true)
                                                 ttsController.stopForVoiceInput()
                                             },
                                             prepareWakeReply = wakeReplies::prepareNext,
-                                            onTranscript = { text, autoSubmit, id, screenImage ->
+                                            onTranscript = { text, autoSubmit, id, screenImage, screenText ->
                                                 if (IntegratedAssistantRequests.isLatest(id) &&
-                                                    captureOwner.acceptsTranscript(assistantComposer) && text.isNotBlank()
+                                                    captureOwner.acceptsTranscript(currentAssistantComposer()) && text.isNotBlank()
                                                 ) {
                                                     userPrompt = text
                                                     screenImage?.let { selectedImageUriStrings = listOf(it.toString()) }
-                                                    sesameComposerVoiceTurn = if (screenImage == null) ("assistant:" + id) to text else null
-                                                    pendingAssistantSubmission = if (autoSubmit)
-                                                        AssistantComposerSubmission(id, text, captureOwner, screenImage?.toString()) else null
+                                                    sesameComposerVoiceTurn = if (screenImage == null && screenText == null) ("assistant:" + id) to text else null
+                                                    val submission = AssistantComposerSubmission(id, text, captureOwner, screenImage?.toString(), screenText)
+                                                    assistantScreenDraft = submission.takeIf { screenText != null }
+                                                    pendingAssistantSubmission = submission.takeIf { autoSubmit }
                                                     true
                                                 } else false
                                             },
@@ -12535,10 +12556,16 @@ internal fun Home(
                                             },
                                         )
                                     }
+                                    LaunchedEffect(assistantScreenDraft, assistantComposer, assistantRequests.latestId, assistantRequests.latestRequestCancelled) {
+                                        val draft = assistantScreenDraft ?: return@LaunchedEffect
+                                        if (!draft.canSubmit(currentAssistantComposer(), busy = false,
+                                                latest = IntegratedAssistantRequests.isLatest(draft.requestId))) assistantScreenDraft = null
+                                    }
                                     LaunchedEffect(pendingAssistantSubmission, assistantExternalBusy, remoteCatalogLoaded, displayedChatReady,
                                         assistantComposer, assistantRequests.latestId, assistantRequests.latestRequestCancelled, canAttachChatImage) {
                                         val submission = pendingAssistantSubmission ?: return@LaunchedEffect
-                                        val screenQuestion = submission.screenImageUri != null
+                                        val screenImage = submission.screenImageUri != null
+                                        val screenQuestion = screenImage || submission.screenText != null
                                         val catalogReady = screenQuestion || remoteCatalogLoaded
                                         val modelSendAvailable = resolveChatSendAvailability(
                                             localChatHistoryReady = localChatHistoryReady,
@@ -12548,11 +12575,11 @@ internal fun Home(
                                             selectedLocalModelPath = composerLocalModelPath,
                                             serverUrl = baseUrl,
                                             hasPromptText = userPrompt.isNotEmpty(),
-                                            hasImageInput = screenQuestion,
+                                            hasImageInput = screenImage,
                                             isInferenceRunning = isInferenceRunningUi,
                                         ).enabled
                                         val available = displayedChatReady && catalogReady && if (screenQuestion) {
-                                            canAttachChatImage && spaceWorkspace.draft == null && modelSendAvailable
+                                            (!screenImage || canAttachChatImage) && spaceWorkspace.draft == null && modelSendAvailable
                                         } else (
                                             remoteHomeBindings != null ||
                                                 (!webSearchMode && isCalendarSkillRequest(userPrompt, hasComposerMedia)) ||
@@ -12565,11 +12592,14 @@ internal fun Home(
                                                 remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog)
                                             )
                                         val latest = IntegratedAssistantRequests.isLatest(submission.requestId)
-                                        val decision = submission.autoSendDecision(assistantComposer, assistantExternalBusy,
+                                        val currentComposer = currentAssistantComposer()
+                                        val decision = submission.autoSendDecision(currentComposer, assistantExternalBusy,
                                             latest, catalogReady, available)
                                         if (android.util.Log.isLoggable(ASSISTANT_SUBMIT_LOG_TAG, android.util.Log.DEBUG)) {
                                             android.util.Log.d(ASSISTANT_SUBMIT_LOG_TAG, "request=${submission.requestId} decision=$decision " +
-                                                "catalog_ready=$remoteCatalogLoaded busy=$assistantExternalBusy available=$available latest=$latest")
+                                                "catalog_ready=$remoteCatalogLoaded busy=$assistantExternalBusy available=$available latest=$latest " +
+                                                "draft_matches=${currentComposer.draft == submission.text} " +
+                                                "images_match=${currentComposer.imageUris == listOfNotNull(submission.screenImageUri)}")
                                         }
                                         // Readiness can change after recognition. Retain this exact request until it can send,
                                         // or its composer/identity is invalidated; never turn a temporary wait into dictation.
@@ -12593,7 +12623,7 @@ internal fun Home(
                                             }
                                             sendComposer(null)
                                         } else if (decision == AssistantAutoSendDecision.KEEP_DRAFT && latest) {
-                                            snackbarHostState.showSnackbar(if (screenQuestion && !canAttachChatImage)
+                                            snackbarHostState.showSnackbar(if (screenImage && !canAttachChatImage)
                                                 "画面を添付しました。画像入力に対応するモデルを選択して送信してください。"
                                             else "認識した音声を入力欄に残しました。モデルと実行状態を確認して送信してください。")
                                         }

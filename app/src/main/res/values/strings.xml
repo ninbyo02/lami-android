@@ -3,6 +3,8 @@
     <string name="startup_initialization_failed">LAMI could not start. Please try again.</string>
     <string name="startup_retry">Retry</string>
     <string name="app_name" translatable="false">Lami</string>
+    <string name="screen_conversation_access_label">Lami screen access</string>
+    <string name="screen_conversation_access_description">During a live screen conversation, Lami reads visible app text and button descriptions and draws a purple border around the referenced window. Reading and the border stop when screen sharing ends or the device locks.</string>
     <string name="about">About</string>
     <string name="version" translatable="false">1.0.0</string>
     <string name="about_license_title">License</string>
