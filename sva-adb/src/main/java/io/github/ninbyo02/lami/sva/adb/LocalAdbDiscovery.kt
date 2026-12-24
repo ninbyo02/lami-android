@@ -8,6 +8,7 @@ import java.net.BindException
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
+import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.awaitClose
@@ -63,7 +64,7 @@ object LocalAdbDiscovery {
                                 NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
                             }.getOrDefault(emptyList())
                             val available = info.port in 1..65535 && info.hostAddresses.any { it in localAddresses } &&
-                                isLocalPortInUse(info.port)
+                                isLocalPortAvailable(service, info.port)
                             synchronized(lock) {
                                 if (active && callbacks[serviceKey] === this) {
                                     if (available) {
@@ -108,12 +109,26 @@ object LocalAdbDiscovery {
         }
     }
 
-    /** mDNS can retain an old TLS port after wireless debugging restarts. Probe
-     * occupancy without consuming an ADB connection or pairing attempt. */
-    private fun isLocalPortInUse(port: Int): Boolean = try {
+    /** mDNS can retain an old TLS port after wireless debugging restarts. */
+    private fun isLocalPortAvailable(service: Service, port: Int): Boolean {
+        val address = InetSocketAddress("127.0.0.1", port)
+        if (service == Service.CONNECTION) {
+            // A recently closed port can still reject bind() due to TIME_WAIT.
+            // Require an accepting TCP listener; LocalAdb then authenticates it.
+            return try {
+                Socket().use { it.connect(address, 300) }
+                true
+            } catch (_: IOException) { false }
+        }
+        // Do not open a connection to the short-lived pairing server before
+        // the user enters its code.
+        return isPairingPortInUse(address)
+    }
+
+    private fun isPairingPortInUse(address: InetSocketAddress): Boolean = try {
         ServerSocket().use { socket ->
             socket.reuseAddress = false
-            socket.bind(InetSocketAddress("127.0.0.1", port))
+            socket.bind(address)
         }
         false
     } catch (_: BindException) {

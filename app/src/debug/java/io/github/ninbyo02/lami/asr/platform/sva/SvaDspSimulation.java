@@ -2,9 +2,11 @@ package io.github.ninbyo02.lami.asr.platform.sva;
 
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
-import android.os.SharedMemory;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.util.Log;
 
 import io.github.ninbyo02.lami.BuildConfig;
@@ -24,7 +26,7 @@ public final class SvaDspSimulation implements SvaRecognitionSession {
     private int remainingCaptures;
     private boolean loaded;
     private boolean armed;
-    private boolean closed;
+    private volatile boolean closed;
 
     private SvaDspSimulation(SvaSoundTrigger.Listener listener) {
         this.listener = listener;
@@ -77,20 +79,47 @@ public final class SvaDspSimulation implements SvaRecognitionSession {
         }
     }
 
-    private synchronized void capture() {
-        if (closed || !armed || remainingCaptures == 0) return;
-        armed = false;
-        remainingCaptures--;
-        // Anonymous memory contains one second of silent PCM16. Deliver the
-        // descriptor through the same Binder callback as a real DSP candidate.
-        try (SharedMemory memory = SharedMemory.create("LAMI simulated DSP PCM", PCM_BYTES)) {
-            memory.setProtect(OsConstants.PROT_READ);
-            try (ParcelFileDescriptor pcm = SvaSoundTrigger.duplicate(memory)) {
-                listener.onCapture(pcm, SystemClock.elapsedRealtime(), 0, 0, 0, 50);
+    private void capture() {
+        synchronized (this) {
+            if (closed || !armed || remainingCaptures == 0) return;
+            armed = false;
+            remainingCaptures--;
+        }
+        // Use the same finite PCM pipe as the hardware implementation; ashmem
+        // descriptors for model storage do not necessarily support stream reads.
+        try {
+            ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+            try (ParcelFileDescriptor read = pipe[0]; ParcelFileDescriptor write = pipe[1]) {
+                synchronized (this) {
+                    if (closed) return;
+                    listener.onCapture(read, SystemClock.elapsedRealtime(), 0, 0, 0, 50);
+                }
+                read.close(); // Binder now owns the receiver's read end.
+                Os.fcntlInt(write.getFileDescriptor(), OsConstants.F_SETFL, OsConstants.O_NONBLOCK);
+                StructPollfd poll = new StructPollfd();
+                poll.fd = write.getFileDescriptor();
+                poll.events = (short) OsConstants.POLLOUT;
+                byte[] pcm = new byte[PCM_BYTES];
+                int offset = 0;
+                long deadline = SystemClock.elapsedRealtime() + 2000;
+                // Do not hold the session lock while writing. Closing standby
+                // must also cancel a capture whose reader has stopped.
+                while (!closed && offset < pcm.length && SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        offset += Os.write(write.getFileDescriptor(), pcm, offset, pcm.length - offset);
+                    } catch (ErrnoException failure) {
+                        if (failure.errno == OsConstants.EPIPE) return;
+                        if (failure.errno != OsConstants.EAGAIN) throw failure;
+                        Os.poll(new StructPollfd[] { poll }, 100);
+                    }
+                }
+                if (!closed && offset != pcm.length) throw new IllegalStateException("Simulated DSP capture stalled");
             }
         } catch (Exception failure) {
-            Log.w("LamiSva", "simulated_capture_failed", failure);
-            listener.onFailure(1);
+            if (!closed) {
+                Log.w("LamiSva", "simulated_capture_failed", failure);
+                listener.onFailure(1);
+            }
         }
     }
 

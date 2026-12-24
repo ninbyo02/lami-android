@@ -19,6 +19,9 @@ import io.github.ninbyo02.lami.sva.adb.LocalAdb
 import io.github.ninbyo02.lami.sva.adb.LocalAdbDiscovery
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -68,6 +71,7 @@ class SvaEmulatorStandbyTest {
             Log.i(TAG, "Recovered from Binder death: $originalPid -> $restartedPid")
 
             setWirelessDebugging(false)
+            await("The old wireless debugging TCP listener is closed") { !portAcceptsConnections(originalPort) }
             shell("kill $restartedPid")
             awaitCpu()
             assertTrue(LocalAdb.paired(context))
@@ -109,26 +113,33 @@ class SvaEmulatorStandbyTest {
                 WakeWordStandby.svaDiagnostics.modelLoads > loads && isDspListening()
             }
             assertEquals(pid, shellPid())
-            Log.i(TAG, "Simulated capture, model reuse, screen-off standby and pause/resume passed")
+            preferences.disableWakeWord()
+            await("Disabling wake standby releases the model") {
+                WakeWordStandby.status.value == WakeWordStandbyStatus.OFF &&
+                    WakeWordStandby.backend.value.backend == WakeWordBackend.INACTIVE
+            }
+            preferences.setWakeWordConfiguration(phrase.phrase, phrase.reading, true)
+            assertEquals(pid, awaitDsp())
+            Log.i(TAG, "Simulated capture, model reuse, screen-off standby, pause/resume and off/on passed")
         }
     }
 
     @Test(timeout = 360_000)
     fun repeatedRejectedCandidatesFallBackToCpuAndRecoverWhenQuiet() = runBlocking {
         withSimulation(captures = 5) {
-            await("Repeated simulated DSP candidates cause CPU fallback", 90_000) {
-                WakeWordStandby.svaDiagnostics.fallbacks > baseline.fallbacks && isCpuListening()
+            await("Repeated simulated DSP candidates cause fallback", 90_000) {
+                WakeWordStandby.svaDiagnostics.fallbacks > baseline.fallbacks
             }
+            val fallbackObserved = SystemClock.elapsedRealtime()
             val before = WakeWordStandby.svaDiagnostics
             assertTrue("Five simulated captures must reach the verifier", before.captures - baseline.captures >= 5)
             assertEquals(baseline.confirmations, before.confirmations)
-            val fallbackObserved = SystemClock.elapsedRealtime()
+            awaitCpu()
             await("The recovery cooldown expires and quiet CPU audio allows DSP again", 150_000) {
                 isDspListening() && WakeWordStandby.svaDiagnostics.modelLoads > before.modelLoads
             }
             val elapsed = SystemClock.elapsedRealtime() - fallbackObserved
-            // Moving from the fallback decision into CPU listening takes a little time.
-            assertTrue("Recovery happened before the cooldown: $elapsed ms", elapsed >= 110_000)
+            assertTrue("Recovery happened before the cooldown: $elapsed ms", elapsed >= 119_000)
             assertTrue(WakeWordStandby.svaDiagnostics.fallbacks > baseline.fallbacks)
             Log.i(TAG, "CPU fallback and DSP recovery passed in $elapsed ms")
         }
@@ -223,12 +234,17 @@ class SvaEmulatorStandbyTest {
         await("Wireless debugging becomes ${if (enabled) "enabled" else "disabled"}", 15_000) {
             shell("settings get global adb_wifi_enabled") == expected
         }
-        if (enabled) delay(1000) // The TLS listener and mDNS announcement start asynchronously.
+        delay(1000) // The TLS listener and mDNS announcement change asynchronously.
     }
 
     private suspend fun discoveredPort(): Int = requireNotNull(withTimeoutOrNull(15_000) {
         LocalAdbDiscovery.ports(context, LocalAdbDiscovery.Service.CONNECTION).first { it > 0 }
     }) { "The AVD did not advertise its own wireless debugging connection port" }
+
+    private fun portAcceptsConnections(port: Int): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 300) }
+        true
+    } catch (_: IOException) { false }
 
     private suspend fun awaitCpu() = await("CPU listens while DSP is unavailable", 90_000) { isCpuListening() }
 
