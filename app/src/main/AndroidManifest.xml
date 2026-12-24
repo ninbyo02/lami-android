@@ -54,6 +54,9 @@
             <process android:process=":kokoro_audition">
                 <deny-permission android:name="android.permission.INTERNET" />
             </process>
+            <process android:process=":code_mode_sandbox">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
             <process android:process=":speech_quality">
                 <deny-permission android:name="android.permission.INTERNET" />
             </process>

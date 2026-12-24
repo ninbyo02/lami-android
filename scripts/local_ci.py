@@ -423,7 +423,7 @@ class Runner:
     def artifacts(self, release=False):
         if not release:
             self.step("debug-manifest", sys.executable, "scripts/verify_manifest_processes.py",
-                      "app/build/outputs/apk/standard/debug/app-standard-debug.apk")
+                      "app/build/outputs/apk/standard/debug/app-standard-debug.apk", "--code-mode", "debug")
             return
         self.step("release-artifacts", "bash", "scripts/verify_local_release_artifacts.sh")
 

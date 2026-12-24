@@ -12,6 +12,20 @@ internal object CodeModePlan {
         return diagnosticPlan(capabilityIds)
     }
 
+    // CM-04 early expansion: only the pre-existing harmless, approval-bound demo.
+    fun fromSandboxOutput(capabilityIds: List<String>, sourceDigest: String): TaskPlan {
+        check(BuildConfig.DEBUG)
+        require(capabilityIds.size in 1..3)
+        val steps = capabilityIds.map { id ->
+            when (id) {
+                TaskCapability.RUNTIME_STATUS.id -> TaskCapability.RUNTIME_STATUS
+                TaskCapability.CONFIRMED_NOOP.id -> TaskCapability.CONFIRMED_NOOP
+                else -> error("Code Mode capability is not allowed.")
+            }
+        }
+        return TaskPlan("Code Mode: 隔離プラン", steps, codeModeSourceDigest = sourceDigest)
+    }
+
     internal fun diagnosticPlan(capabilityIds: List<String>): TaskPlan {
         require(capabilityIds.size in 1..3) { "Code Mode supports 1–3 steps." }
         val steps = capabilityIds.map { id ->

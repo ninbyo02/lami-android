@@ -30,6 +30,7 @@ import org.jsoup.Jsoup
 
 private const val COMPILER_ORIGIN = "https://lami-space-compiler.invalid"
 private const val CODE_MODE_COMPILER_ORIGIN = "https://lami-code-mode-compiler.invalid"
+private const val CODE_MODE_SANDBOX_ORIGIN = "https://lami-code-mode-sandbox-compiler.invalid"
 private const val COMPILER_POLICY =
     "default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 private const val PLAYER_POLICY =
@@ -59,6 +60,24 @@ internal suspend fun compileCodeModeTypeScript(context: Context, source: String)
     }
     return (0 until ids.length()).map { index ->
         ids.opt(index) as? String ?: throw SpaceException("Code Modeの操作IDが不正です。")
+    }
+}
+
+// CM-02 only receives bounded inert instructions, not executable JavaScript.
+internal suspend fun compileSandboxCodeModeTypeScript(context: Context, source: String): List<String> {
+    check(BuildConfig.DEBUG)
+    require(source.length in 1..4096)
+    val payload = compileWithTimeout(context, source, CODE_MODE_SANDBOX_ORIGIN)
+    val instructions = payload.optJSONArray("instructions")
+        ?: throw SpaceException("隔離プランの命令列がありません。")
+    if (payload.has("javaScript") || payload.has("capabilityIds") || instructions.length() !in 1..96) {
+        throw SpaceException("隔離プランの形式が不正です。")
+    }
+    return (0 until instructions.length()).map { index ->
+        val instruction = instructions.opt(index) as? String
+            ?: throw SpaceException("隔離プランの命令形式が不正です。")
+        if (instruction.length !in 1..16) throw SpaceException("隔離プランの命令が長すぎます。")
+        instruction
     }
 }
 

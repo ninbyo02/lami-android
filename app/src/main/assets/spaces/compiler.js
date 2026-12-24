@@ -18,7 +18,8 @@ window.addEventListener("message", async event => {
     worker.postMessage({
       source: event.data,
       libraries,
-      mode: window.location.hostname === "lami-code-mode-compiler.invalid" ? "code-mode" : "space",
+      mode: window.location.hostname === "lami-code-mode-sandbox-compiler.invalid" ? "code-mode-sandbox" :
+        window.location.hostname === "lami-code-mode-compiler.invalid" ? "code-mode" : "space",
     });
   } catch (error) {
     finish({ error: error.message || "型検査を開始できませんでした。" });

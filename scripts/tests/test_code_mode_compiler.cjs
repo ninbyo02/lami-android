@@ -52,3 +52,45 @@ test("Spaces retains ordinary TypeScript and DOM compilation", async () => {
   assert.equal(out.capabilityIds, undefined);
   assert.ok((await compile("const x: number = 'wrong';", "space")).error);
 });
+
+test("CM-02 emits bounded inert instructions for arithmetic, constants and approval demo", async () => {
+  const source = "const n: number = 1 + 1; export default plan([...repeat(n, lami.runtimeStatus()), lami.confirmedNoop()]);";
+  assert.deepEqual(await compile(source, "code-mode-sandbox"), {
+    instructions: ["N:1", "N:1", "ADD", "EMIT_STATUS", "N:1", "EMIT_NOOP"],
+  });
+  assert.deepEqual(await compile("export default plan([lami.runtimeStatus()]);", "code-mode-sandbox"), {
+    instructions: ["N:1", "EMIT_STATUS"],
+  });
+  assert.deepEqual(await compile("const n = (3 - 1) * 1; export default plan([...repeat(n, lami.runtimeStatus())]);", "code-mode-sandbox"), {
+    instructions: ["N:3", "N:1", "SUB", "N:1", "MUL", "EMIT_STATUS"],
+  });
+});
+test("CM-02 rejects authority expansion, unsafe syntax, unchecked types and unbounded expressions", async () => {
+  for (const source of [
+    "export default plan([lami.calendarWeek()]);",
+    "export default plan([lami.runtimeStatus(1)]);",
+    "export default plan([lami['runtimeStatus']()]);",
+    "export default plan([lami.runtimeStatus?.()]);",
+    "export default plan([lami.runtimeStatus()]); while (true) {}",
+    "export default plan([...repeat(2.5, lami.runtimeStatus())]);",
+    "export default plan([...repeat(-1, lami.runtimeStatus())]);",
+    "export default plan([...repeat(1025, lami.runtimeStatus())]);",
+    "export default plan([...repeat(1 / 0, lami.runtimeStatus())]);",
+    "export default plan([...repeat(1 as any, lami.runtimeStatus())]);",
+    "let n = 2; export default plan([...repeat(n, lami.runtimeStatus())]);",
+    "const n = Date.now(); export default plan([...repeat(n, lami.runtimeStatus())]);",
+    "const n: string = '2'; export default plan([...repeat(n, lami.runtimeStatus())]);",
+    "// @ts-nocheck\nconst n: string = 2; export default plan([...repeat(n, lami.runtimeStatus())]);",
+    "const a = 1; const b = a+a+a+a; const c = b+b+b+b; const d = c+c+c+c; export default plan([...repeat(d, lami.runtimeStatus())]);",
+    "export default plan([...repeat(" + "(".repeat(20) + "1" + ")".repeat(20) + ", lami.runtimeStatus())]);",
+    " ".repeat(4097),
+  ]) {
+    const out = await compile(source, "code-mode-sandbox");
+    assert.ok(out.error, source + "\n" + JSON.stringify(out));
+    assert.equal(out.instructions, undefined);
+    assert.equal(out.javaScript, undefined);
+    assert.equal(out.capabilityIds, undefined);
+  }
+  // CM-01 must not gain the CM-02 demo capability.
+  assert.ok((await compile("export default plan([lami.confirmedNoop()]);")).error);
+});
