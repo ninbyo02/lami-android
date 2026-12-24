@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -103,6 +104,21 @@ class WakeReplyCacheTest {
         assertNull(wakeReplyPlaybackGain(floatArrayOf(0.0001f)))
         assertFalse(cache.contains(key, phrase))
         assertNull(cache.take(key))
+    }
+
+    @Test
+    fun wiredBundledRepliesStaySlightlyBelowTheMeasuredChatLevel() {
+        val directory = File("src/main/assets/wake_word/lami_replies")
+        for (index in WAKE_REPLY_PHRASES.indices) {
+            val samples = requireNotNull(decodeWakeReplyPcm(directory.resolve("reply-$index.f32le").readBytes()))
+            val rms = sqrt(samples.sumOf { it.toDouble() * it } / samples.size).toFloat()
+            val wiredGain = requireNotNull(wakeReplyPlaybackGain(samples, wired = true))
+            val regularGain = requireNotNull(wakeReplyPlaybackGain(samples))
+
+            assertEquals(0.09f, rms * wiredGain, 0.00001f)
+            assertTrue(wiredGain < regularGain)
+            assertTrue(samples.maxOf { abs(it * wiredGain) } <= 0.900001f)
+        }
     }
 
     @Test

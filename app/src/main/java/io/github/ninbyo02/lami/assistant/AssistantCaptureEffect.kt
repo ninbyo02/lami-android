@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.assistant
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -26,7 +27,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import io.github.ninbyo02.lami.asr.recognizeWakeCommand
+import io.github.ninbyo02.lami.tts.RoutedSpeechOutput
 import io.github.ninbyo02.lami.tts.bluetoothSpeechMediaOutput
+import io.github.ninbyo02.lami.tts.isWiredSpeechOutput
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
@@ -153,7 +156,7 @@ internal fun AssistantCaptureEffect(
                 if (owned.fromWakeWord) {
                     WakeWordStandby.acquireInteractiveCommunicationRoute().use {
                         replyBeforeCommand(
-                            context, microphone, latestPrepareWakeReply, requireBluetoothMedia = false,
+                            context, microphone, latestPrepareWakeReply, requireHeadsetMedia = false,
                         ) { IntegratedAssistantRequests.isLatest(owned.id) && isAssistantInputUnlocked(context) }
                     }
                 }
@@ -243,7 +246,7 @@ private suspend fun captureOnce(
                 context.getSystemService(AudioManager::class.java)?.let(::readWakeReplyMediaVolume)
             } else null
             val acknowledgementPlayed = fromWakeWord && replyBeforeCommand(
-                context, microphone, prepareWakeReply, requireBluetoothMedia = true, authorized = authorized,
+                context, microphone, prepareWakeReply, requireHeadsetMedia = true, authorized = authorized,
             )
             if (!authorized()) {
                 IntegratedAssistantRequests.cancel(requestId)
@@ -295,22 +298,26 @@ private suspend fun captureOnce(
     }
 }
 
-/** Clear the standby route before speaking over A2DP, then open SCO for the command. */
+/** Prefer the headset's media playback before opening the command microphone. */
 private suspend fun replyBeforeCommand(
     context: Context,
     microphone: LiveConversationMicPreference,
     prepareReply: suspend () -> FloatArray?,
-    requireBluetoothMedia: Boolean,
+    requireHeadsetMedia: Boolean,
     authorized: () -> Boolean,
 ): Boolean = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java) ?: return@withContext false
     val headset = runCatching {
         selectLiveConversationOutput(audio.availableCommunicationDevices, audio.communicationDevice, microphone)
-            ?.takeIf { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
     }.getOrNull()
-    val media = if (headset != null) bluetoothSpeechMediaOutput(audio, headset)
-        else bluetoothSpeechMediaOutput(audio)
-    if ((requireBluetoothMedia && media == null) || !authorized()) return@withContext false
+    val media = if (headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+        bluetoothSpeechMediaOutput(audio, headset)
+    } else {
+        RoutedSpeechOutput.current(context, AudioAttributes.USAGE_MEDIA)?.device?.takeIf {
+            isWiredSpeechOutput(it.type) && (!requireHeadsetMedia || it.id == headset?.id)
+        } ?: bluetoothSpeechMediaOutput(audio)
+    }
+    if ((requireHeadsetMedia && media == null) || !authorized()) return@withContext false
     val reply = prepareWakeAcknowledgement(prepareReply)
     if (!authorized()) {
         reply?.fill(0f)

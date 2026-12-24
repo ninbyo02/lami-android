@@ -15,6 +15,8 @@ internal val WAKE_REPLY_PHRASES = listOf("はい！", "はーい！", "どうぞ
 internal const val WAKE_REPLY_MAX_MS = 1_800
 private const val WAKE_REPLY_MAX_SAMPLES = LamiPcmContract.SAMPLE_RATE * WAKE_REPLY_MAX_MS / 1_000
 internal const val WAKE_REPLY_MAX_BYTES = WAKE_REPLY_MAX_SAMPLES * Float.SIZE_BYTES
+// Archived Light5 chat replies are about 0.10 RMS. Leave the wired cue slightly below them.
+private const val WIRED_WAKE_REPLY_RMS = 0.09f
 
 /** A small, disposable bank of previously synthesized replies for one voice revision. */
 internal class WakeReplyCache(private val root: File, private val random: Random = Random.Default) {
@@ -103,7 +105,7 @@ internal fun decodeWakeReplyPcm(bytes: ByteArray): FloatArray? {
 }
 
 /** Match short replies by RMS, leaving headroom for their loudest sample. */
-internal fun wakeReplyPlaybackGain(samples: FloatArray): Float? {
+internal fun wakeReplyPlaybackGain(samples: FloatArray, wired: Boolean = false): Float? {
     if (samples.isEmpty() || samples.size > WAKE_REPLY_MAX_SAMPLES) return null
     var peak = 0f
     var energy = 0.0
@@ -116,7 +118,8 @@ internal fun wakeReplyPlaybackGain(samples: FloatArray): Float? {
     val rms = sqrt(energy / samples.size).toFloat()
     val gain = minOf(0.16f / rms, 0.9f / peak, 8f)
     // Reject effectively silent synthesis rather than playing amplified noise.
-    return gain.takeIf { rms * it >= 0.04f }
+    if (rms * gain < 0.04f) return null
+    return if (wired) minOf(gain, WIRED_WAKE_REPLY_RMS / rms) else gain
 }
 
 internal fun wakeReplyHash(value: String): String = MessageDigest.getInstance("SHA-256")

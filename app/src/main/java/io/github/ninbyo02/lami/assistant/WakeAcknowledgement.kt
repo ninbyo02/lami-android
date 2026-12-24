@@ -11,6 +11,7 @@ import io.github.ninbyo02.lami.tts.LamiPcmContract
 import io.github.ninbyo02.lami.tts.PcmRouteReadiness
 import io.github.ninbyo02.lami.tts.WAKE_REPLY_PHRASES
 import io.github.ninbyo02.lami.tts.WakeReplyReferenceVoice
+import io.github.ninbyo02.lami.tts.isWiredSpeechOutput
 import io.github.ninbyo02.lami.tts.playVoicePcm
 import io.github.ninbyo02.lami.tts.wakeReplyPlaybackGain
 import io.github.ninbyo02.lami.util.DebugTraceFile
@@ -73,47 +74,55 @@ internal suspend fun playWakeAcknowledgement(
         return false
     }
 
-    val selectedGain = prepared?.let(::wakeReplyPlaybackGain)
+    val selectedGain = prepared?.let { wakeReplyPlaybackGain(it) }
     val samples = if (selectedGain != null) prepared else {
         WakeReplyReferenceVoice.read(context, WAKE_REPLY_PHRASES.first())
     }
     try {
-        val gain = selectedGain ?: samples?.let(::wakeReplyPlaybackGain)
-        if (samples != null && gain != null) {
-            for (index in samples.indices) samples[index] *= gain
+        val defaultGain = selectedGain ?: samples?.let { wakeReplyPlaybackGain(it) }
+        if (samples != null && defaultGain != null) {
             val source = if (selectedGain != null) "selected" else "bundled"
             repeat(if (mediaOutput == null) 2 else 1) { attempt ->
-                val outputType = try {
+                val played = try {
                     withTimeoutOrNull(REPLY_PLAYBACK_TIMEOUT_MS) {
-                        if (mediaOutput != null) {
-                            val chunks = Channel<FloatArray>(1)
-                            chunks.trySend(samples).getOrThrow()
-                            chunks.close()
-                            playVoicePcm(chunks, CompletableDeferred(), mediaOutput,
-                                prepareTrackBeforePcm = false, mediaContext = context)
-                            mediaOutput.type
-                        } else {
-                            playWakeReplyPcm(audio, samples, headset, expectedBluetoothInputType, replyMediaVolume)
+                        val output = mediaOutput ?: if (headset) awaitHeadsetOutput(audio, expectedBluetoothInputType) else null
+                        val wired = output != null && isWiredSpeechOutput(output.type)
+                        val gain = if (wired) checkNotNull(wakeReplyPlaybackGain(samples, wired = true)) else defaultGain
+                        val playbackSamples = FloatArray(samples.size) { samples[it] * gain }
+                        try {
+                            val outputType = if (output?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                                val chunks = Channel<FloatArray>(1)
+                                chunks.trySend(playbackSamples).getOrThrow()
+                                chunks.close()
+                                playVoicePcm(chunks, CompletableDeferred(), output,
+                                    prepareTrackBeforePcm = false, mediaContext = context)
+                                output.type
+                            } else {
+                                playWakeReplyPcm(audio, playbackSamples, output,
+                                    checkCommunicationRoute = headset && mediaOutput == null, mediaVolume = replyMediaVolume)
+                            }
+                            trace(context, "wake_reply_played source=$source gain=$gain output_type=$outputType attempt=${attempt + 1}")
+                        } finally {
+                            playbackSamples.fill(0f)
                         }
+                        true
                     } ?: error("Wake reply playback timed out")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
                     trace(context, "wake_reply_playback_failed attempt=${attempt + 1} type=${failure.javaClass.simpleName} reason=${failure.message}")
-                    null
+                    false
                 } catch (failure: LinkageError) {
                     trace(context, "wake_reply_playback_failed attempt=${attempt + 1} type=${failure.javaClass.simpleName}")
-                    null
+                    false
                 }
-                if (outputType != null) {
-                    trace(context, "wake_reply_played source=$source gain=$gain output_type=$outputType attempt=${attempt + 1}")
-                    return true
-                }
+                if (played) return true
                 if (attempt == 0 && mediaOutput == null) delay(100L)
             }
         }
+        val headsetOutput = if (headset) currentHeadsetOutput(audio, expectedBluetoothInputType) else null
         if (mediaOutput == null && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
-            (!headset || currentHeadsetOutput(audio, expectedBluetoothInputType) != null)) {
+            (!headset || (headsetOutput != null && !isWiredSpeechOutput(headsetOutput.type)))) {
             playListeningTone(if (headset) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC)
         }
         return false
@@ -127,11 +136,11 @@ internal suspend fun playWakeAcknowledgement(
 private suspend fun playWakeReplyPcm(
     audio: AudioManager,
     samples: FloatArray,
-    headset: Boolean,
-    expectedBluetoothInputType: Int?,
+    output: AudioDeviceInfo?,
+    checkCommunicationRoute: Boolean,
     mediaVolume: WakeReplyMediaVolume?,
 ): Int = coroutineScope {
-    val output = if (headset) awaitHeadsetOutput(audio, expectedBluetoothInputType) else null
+    val communicationUsage = checkCommunicationRoute && output != null && !isWiredSpeechOutput(output.type)
     val silence = FloatArray(LamiPcmContract.SAMPLE_RATE / 20)
     val chunks = Channel<FloatArray>(1)
     val trackReady = CompletableDeferred<AudioTrack>()
@@ -140,7 +149,7 @@ private suspend fun playWakeReplyPcm(
     var replyVolume: Closeable? = null
 
     fun routedOutput(track: AudioTrack): AudioDeviceInfo? = track.routedDevice?.takeIf {
-        output == null || (it.id == output.id && audio.communicationDevice?.id == output.id)
+        output == null || (it.id == output.id && (!checkCommunicationRoute || audio.communicationDevice?.id == output.id))
     }
     fun checkRoute(track: AudioTrack) {
         confirmedOutput.get()?.let {
@@ -153,7 +162,7 @@ private suspend fun playWakeReplyPcm(
         playVoicePcm(chunks, started, output,
             onTrackReady = { trackReady.complete(it) },
             onTrackDrained = ::checkRoute,
-            communicationUsage = headset,
+            communicationUsage = communicationUsage,
             onTrackProgress = ::checkRoute,
         )
     }
