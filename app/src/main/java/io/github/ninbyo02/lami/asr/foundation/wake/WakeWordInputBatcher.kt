@@ -8,7 +8,7 @@ package io.github.ninbyo02.lami.asr.foundation.wake
  * Each returned buffer must be consumed synchronously before the next append.
  */
 internal class WakeWordInputBatcher(
-    private val framesPerDecode: Int,
+    val framesPerDecode: Int,
 ) : AutoCloseable {
     private val batch = FloatArray(framesPerDecode * FRAME_SAMPLES)
     private var framesSinceDecode = 0

@@ -24,6 +24,7 @@ internal class JapaneseKeywordSpotter(context: Context, phrase: JapaneseWakeWord
     private var stream: OnlineStream
     private val standbyBatcher: WakeWordInputBatcher?
     private var lastDecodeCount = 0
+    val standbyFramesPerDecode: Int? get() = standbyBatcher?.framesPerDecode
     var nativeInputCalls: Long = 0
         private set
     var nativeDecodeCalls: Long = 0

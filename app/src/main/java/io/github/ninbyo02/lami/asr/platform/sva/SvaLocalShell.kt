@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
@@ -124,9 +125,12 @@ internal object SvaLocalShell {
     suspend fun maintainAutomaticConnection(context: Context, canConnect: () -> Boolean) {
         val app = context.applicationContext
         if (binder() != null || !paired(app)) return
+        val wifi = app.getSystemService(WifiManager::class.java)
         wifiAvailability(app).collectLatest { available ->
             if (!available) return@collectLatest
-            while (paired(app) && binder() == null) {
+            // The radio can already be off when ConnectivityManager still reports
+            // its previous Wi-Fi network during teardown.
+            while (wifi.isWifiEnabled && paired(app) && binder() == null) {
                 val nextAttempt = SystemClock.elapsedRealtime() + AUTOMATIC_RETRY_MILLIS
                 if (canConnect()) {
                     Log.d("LamiSva", "local_shell_auto_start")

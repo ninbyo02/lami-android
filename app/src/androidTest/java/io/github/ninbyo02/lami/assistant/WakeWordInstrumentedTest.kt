@@ -127,7 +127,7 @@ class WakeWordInstrumentedTest {
                 assertEquals(WakeWordBackend.CPU, WakeWordStandby.backend.value.backend)
                 assertTrue("The CPU fallback must use the handset microphone",
                     WakeWordStandby.backend.value.fallback && !WakeWordStandby.backend.value.headset)
-                delay(3_000)
+                delay(7_000)
                 assertEquals("Quiet standby woke the assistant", baseline, IntegratedAssistantRequests.state.value.latestId)
                 assertTrue("Screen must be off when playback starts", !power.isInteractive)
             }
