@@ -29,7 +29,6 @@ import io.github.ninbyo02.lami.asr.platform.audio.AndroidAudioRecordInput
 import io.github.ninbyo02.lami.asr.platform.audio.AndroidMicrophonePermissionGate
 import io.github.ninbyo02.lami.asr.platform.audio.AudioInputSource
 import io.github.ninbyo02.lami.asr.platform.sherpa.BundledReazonSpeech
-import io.github.ninbyo02.lami.asr.platform.sherpa.JapaneseKeywordHit
 import io.github.ninbyo02.lami.asr.platform.sherpa.JapaneseKeywordSpotter
 import io.github.ninbyo02.lami.asr.platform.sherpa.SileroCommandVad
 import io.github.ninbyo02.lami.asr.platform.sva.SvaArmResult
@@ -469,8 +468,9 @@ private class WakeMicrophone(
         val history = WakeWordAudioHistory(historyCapacity)
         val pcm = FloatArray(FRAME_SAMPLES)
         val quietRetry = retryWhenIdle?.let(::SvaQuietRetry)
-        val standbySilence = if (maxKeywordSamples == null && sourceType == AudioInputSource.MIC) {
-            spotter.standbyFramesPerDecode?.let { WakeWordStandbySilence(it * FRAME_SAMPLES) }
+        val standbySilence = if (maxKeywordSamples == null && sourceType == AudioInputSource.MIC &&
+            spotter.supportsStandbyBatching) {
+            WakeWordStandbySilence()
         } else null
         var ready = false
         var searchedSamples = 0
@@ -481,13 +481,8 @@ private class WakeMicrophone(
                     ready = true
                     onReady()
                 }
-                val hit = when (val action = standbySilence?.accept(pcm)) {
-                    WakeWordStandbySilence.Action.Skip -> null
-                    is WakeWordStandbySilence.Action.Resume ->
-                        replayWakeHistory(spotter, history, action.replaySamples) ?: spotter.acceptStandbyFrame(pcm)
-                    else -> spotter.acceptStandbyFrame(pcm)
-                }
                 history.append(pcm)
+                val hit = spotter.acceptStandbyFrame(pcm, quiet = standbySilence?.isSustainedQuiet(pcm) == true)
                 if (maxKeywordSamples != null) searchedSamples += pcm.size
                 if (hit == null) {
                     if (maxKeywordSamples != null && searchedSamples >= maxKeywordSamples) throw WakeCaptureEnded()
@@ -497,7 +492,7 @@ private class WakeMicrophone(
                 // Phone timestamps measure the actual phrase duration. Reserve additional
                 // context for encoder look-ahead, the final vowel and the first phone.
                 val lookback = hit.phoneDurationSamples?.coerceAtMost(MAX_WAKE_HISTORY_SAMPLES)
-                    ?.plus(WAKE_CONTEXT_SAMPLES) ?: MAX_WAKE_HISTORY_SAMPLES
+                    ?.plus(WAKE_CONTEXT_SAMPLES + hit.bufferedAfterHitSamples) ?: MAX_WAKE_HISTORY_SAMPLES
                 // ReazonSpeech needs leading acoustic context even when the hardware
                 // lookback begins immediately before the first phone. Zero padding
                 // preserves every real sample and also covers the independent command pass.
@@ -516,26 +511,6 @@ private class WakeMicrophone(
         } finally {
             history.close()
             pcm.fill(0f)
-        }
-    }
-
-    private suspend fun replayWakeHistory(
-        spotter: JapaneseKeywordSpotter,
-        history: WakeWordAudioHistory,
-        sampleCount: Int,
-    ): JapaneseKeywordHit? {
-        val recorded = history.recent(sampleCount)
-        val frame = FloatArray(FRAME_SAMPLES)
-        try {
-            for (start in recorded.indices step frame.size) {
-                currentCoroutineContext().ensureActive()
-                recorded.copyInto(frame, startIndex = start, endIndex = start + frame.size)
-                spotter.acceptStandbyFrame(frame)?.let { return it }
-            }
-            return null
-        } finally {
-            recorded.fill(0f)
-            frame.fill(0f)
         }
     }
 

@@ -16,7 +16,7 @@ import kotlin.math.ceil
 import org.json.JSONObject
 
 /** Only the duration between phone timestamps is needed, since the native decoder may reset its time origin. */
-internal data class JapaneseKeywordHit(val phoneDurationSamples: Int?)
+internal data class JapaneseKeywordHit(val phoneDurationSamples: Int?, val bufferedAfterHitSamples: Int = 0)
 
 /** The Apache-2.0 Japanese phone Zipformer runs through the app's existing sherpa-onnx JNI. */
 internal class JapaneseKeywordSpotter(context: Context, phrase: JapaneseWakeWord) : AutoCloseable {
@@ -24,7 +24,7 @@ internal class JapaneseKeywordSpotter(context: Context, phrase: JapaneseWakeWord
     private var stream: OnlineStream
     private val standbyBatcher: WakeWordInputBatcher?
     private var lastDecodeCount = 0
-    val standbyFramesPerDecode: Int? get() = standbyBatcher?.framesPerDecode
+    val supportsStandbyBatching: Boolean get() = standbyBatcher != null
     var nativeInputCalls: Long = 0
         private set
     var nativeDecodeCalls: Long = 0
@@ -77,11 +77,14 @@ internal class JapaneseKeywordSpotter(context: Context, phrase: JapaneseWakeWord
     }
 
     /** Lossless standby input; the native decoder still sees every sample in order. */
-    fun acceptStandbyFrame(samples: FloatArray): JapaneseKeywordHit? {
+    fun acceptStandbyFrame(samples: FloatArray, quiet: Boolean = false): JapaneseKeywordHit? {
         val batcher = standbyBatcher ?: return accept(samples)
-        val input = batcher.append(samples) ?: return null
+        val input = batcher.append(samples, quiet) ?: return null
         return try {
-            acceptWaveform(input).also { batcher.onDecoded(lastDecodeCount) }
+            val hit = acceptWaveform(input)
+            val bufferedAfterHit = batcher.bufferedSamplesAfterHit(lastDecodeCount)
+            batcher.onDecoded(lastDecodeCount)
+            if (hit != null && bufferedAfterHit > 0) hit.copy(bufferedAfterHitSamples = bufferedAfterHit) else hit
         } finally {
             if (input !== samples) input.fill(0f)
         }
