@@ -92,12 +92,12 @@ class WakeReplyCacheTest {
     }
 
     @Test
-    fun wiredBundledRepliesStaySlightlyBelowTheMeasuredChatLevel() {
+    fun wiredBundledRepliesMatchTheMeasuredChatLevelWithinPeakHeadroom() {
         val directory = File("src/main/assets/wake_word/lami_replies")
         val referenceLevels = mapOf(
-            LamiSupertonicNpuBundle.CPU_MODEL_ID to 0.09f,
-            QWEN_LAMI_REALTIME_VOICE_MODEL_ID to 0.056f,
-            "irodori-tts:pdd2-hybrid" to 0.13f,
+            LamiSupertonicNpuBundle.CPU_MODEL_ID to 0.094f,
+            QWEN_LAMI_REALTIME_VOICE_MODEL_ID to 0.059f,
+            "irodori-tts:pdd2-hybrid" to 0.14f,
         )
         for (index in WAKE_REPLY_PHRASES.indices) {
             val samples = requireNotNull(decodeWakeReplyPcm(directory.resolve("reply-$index.f32le").readBytes()))
@@ -106,8 +106,7 @@ class WakeReplyCacheTest {
             for ((modelId, expectedRms) in referenceLevels) {
                 val wiredGain = requireNotNull(wakeReplyPlaybackGain(samples, wiredVoiceModelId = modelId))
 
-                assertEquals(expectedRms, rms * wiredGain, 0.00001f)
-                assertTrue(wiredGain < regularGain)
+                assertEquals(minOf(expectedRms, rms * regularGain), rms * wiredGain, 0.00001f)
                 assertTrue(samples.maxOf { abs(it * wiredGain) } <= 0.900001f)
             }
         }

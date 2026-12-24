@@ -120,11 +120,11 @@ internal fun wakeReplyPlaybackGain(samples: FloatArray, wiredVoiceModelId: Strin
     return if (wiredVoiceModelId != null) minOf(gain, wiredWakeReplyRms(wiredVoiceModelId) / rms) else gain
 }
 
-/** Calibrated against the archived chat speech for each model. Light5 supplies the default reference. */
+/** Match the median loudness of archived chat speech for each model. Light5 is the default reference. */
 private fun wiredWakeReplyRms(modelId: String): Float = when (modelId) {
-    QWEN_LAMI_VOICE_MODEL_ID, QWEN_LAMI_GPU_VOICE_MODEL_ID, QWEN_LAMI_REALTIME_VOICE_MODEL_ID -> 0.056f
-    "irodori-tts:pdd2-cpu", "irodori-tts:pdd2-hybrid" -> 0.13f
-    else -> 0.09f
+    QWEN_LAMI_VOICE_MODEL_ID, QWEN_LAMI_GPU_VOICE_MODEL_ID, QWEN_LAMI_REALTIME_VOICE_MODEL_ID -> 0.059f
+    "irodori-tts:pdd2-cpu", "irodori-tts:pdd2-hybrid" -> 0.14f
+    else -> 0.094f
 }
 
 internal fun wakeReplyHash(value: String): String = MessageDigest.getInstance("SHA-256")
