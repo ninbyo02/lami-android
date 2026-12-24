@@ -195,6 +195,8 @@ class AssistantScreenConversationInstrumentedTest {
                     assertTrue(rows.first().attachmentUriString != null || rows.first().attachmentUriStringsJson != null)
                     assertEquals(reply, rows.last().message)
                     assertTrue(backend.chatRequests.isEmpty())
+                    compose.waitUntil(10_000) { compose.onNodeWithContentDescription("Send Button").isDisplayed() }
+                    compose.waitForIdle()
 
                     // A reading question can use structured text without sending an available image.
                     val readingQuestion = "画面の文字を読んで"

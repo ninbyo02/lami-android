@@ -7678,10 +7678,12 @@ internal fun Home(
                                         pendingWeatherQuestion = null
                                     }
                                     val assistantHasOtherMedia = selectedAudioUriString != null || remoteVideo.hasDraft
-                                    val assistantComposer = AssistantComposerSnapshot(
+                                    fun currentAssistantComposer() = AssistantComposerSnapshot(
                                         effectiveChatId, userPrompt, selectedInferenceTarget.toString(),
-                                        selectedModel.toString(), composerLocalModelPath.toString(), selectedImageUriStrings, assistantHasOtherMedia,
+                                        selectedModel.toString(), composerLocalModelPath.toString(), selectedImageUriStrings,
+                                        selectedAudioUriString != null || remoteVideo.hasDraft,
                                     )
+                                    val assistantComposer = currentAssistantComposer()
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
                                             if (displayedChatId == null || displayedChatId != effectiveChatId ||
@@ -7689,7 +7691,7 @@ internal fun Home(
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
                                             val assistantScreenText = assistantScreenDraft?.takeIf {
                                                 voiceQuestion == null && isAssistantInputUnlocked(context) &&
-                                                    it.canSubmit(assistantComposer, busy = false,
+                                                    it.canSubmit(currentAssistantComposer(), busy = false,
                                                         latest = IntegratedAssistantRequests.isLatest(it.requestId))
                                             }?.screenText
                                             cancelAssistantCapture()
@@ -12538,7 +12540,7 @@ internal fun Home(
                                             prepareWakeReply = wakeReplies::prepareNext,
                                             onTranscript = { text, autoSubmit, id, screenImage, screenText ->
                                                 if (IntegratedAssistantRequests.isLatest(id) &&
-                                                    captureOwner.acceptsTranscript(assistantComposer) && text.isNotBlank()
+                                                    captureOwner.acceptsTranscript(currentAssistantComposer()) && text.isNotBlank()
                                                 ) {
                                                     userPrompt = text
                                                     screenImage?.let { selectedImageUriStrings = listOf(it.toString()) }
@@ -12556,7 +12558,7 @@ internal fun Home(
                                     }
                                     LaunchedEffect(assistantScreenDraft, assistantComposer, assistantRequests.latestId, assistantRequests.latestRequestCancelled) {
                                         val draft = assistantScreenDraft ?: return@LaunchedEffect
-                                        if (!draft.canSubmit(assistantComposer, busy = false,
+                                        if (!draft.canSubmit(currentAssistantComposer(), busy = false,
                                                 latest = IntegratedAssistantRequests.isLatest(draft.requestId))) assistantScreenDraft = null
                                     }
                                     LaunchedEffect(pendingAssistantSubmission, assistantExternalBusy, remoteCatalogLoaded, displayedChatReady,
@@ -12590,11 +12592,14 @@ internal fun Home(
                                                 remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog)
                                             )
                                         val latest = IntegratedAssistantRequests.isLatest(submission.requestId)
-                                        val decision = submission.autoSendDecision(assistantComposer, assistantExternalBusy,
+                                        val currentComposer = currentAssistantComposer()
+                                        val decision = submission.autoSendDecision(currentComposer, assistantExternalBusy,
                                             latest, catalogReady, available)
                                         if (android.util.Log.isLoggable(ASSISTANT_SUBMIT_LOG_TAG, android.util.Log.DEBUG)) {
                                             android.util.Log.d(ASSISTANT_SUBMIT_LOG_TAG, "request=${submission.requestId} decision=$decision " +
-                                                "catalog_ready=$remoteCatalogLoaded busy=$assistantExternalBusy available=$available latest=$latest")
+                                                "catalog_ready=$remoteCatalogLoaded busy=$assistantExternalBusy available=$available latest=$latest " +
+                                                "draft_matches=${currentComposer.draft == submission.text} " +
+                                                "images_match=${currentComposer.imageUris == listOfNotNull(submission.screenImageUri)}")
                                         }
                                         // Readiness can change after recognition. Retain this exact request until it can send,
                                         // or its composer/identity is invalidated; never turn a temporary wait into dictation.

@@ -51,9 +51,9 @@ class AssistantSubmissionWiringTest {
     @Test fun delayedSubmissionChecksLatestRequestAndUnchangedComposer() {
         val collector = chat.substringAfter("onTranscript = { text, autoSubmit, id, screenImage, screenText ->").substringBefore("onFailure =")
         assertTrue(collector.indexOf("IntegratedAssistantRequests.isLatest(id)") < collector.indexOf("userPrompt = text"))
-        assertTrue(collector.contains("captureOwner.acceptsTranscript(assistantComposer)"))
+        assertTrue(collector.contains("captureOwner.acceptsTranscript(currentAssistantComposer())"))
         assertTrue(chat.contains("IntegratedAssistantRequests.isLatest(submission.requestId)"))
-        assertTrue(chat.contains("submission.autoSendDecision(assistantComposer, assistantExternalBusy,"))
+        assertTrue(chat.contains("submission.autoSendDecision(currentComposer, assistantExternalBusy,"))
         assertTrue(chat.indexOf("submission.autoSendDecision(") < chat.indexOf("pendingAssistantSubmission = null", chat.indexOf("submission.autoSendDecision(")))
         val send = chat.substringAfter("if (decision == AssistantAutoSendDecision.SEND)")
         assertTrue(send.indexOf("!isAssistantInputUnlocked(context)") in 0 until send.indexOf("sendComposer(null)"))

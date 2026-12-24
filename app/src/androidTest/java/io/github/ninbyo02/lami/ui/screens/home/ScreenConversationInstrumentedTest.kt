@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import android.Manifest
 import android.app.UiAutomation
+import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -112,8 +113,7 @@ class ScreenConversationInstrumentedTest {
         assumeTrue(context.supportsScreenConversation())
         val automation = if (textAudit) instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             else instrumentation.uiAutomation
-        if (textAudit) assertTrue("Enable Lami screen access in Android Accessibility before this audit",
-            screenConversationTextAccessEnabled(context))
+        if (textAudit) restoreGrantedTextAccessAfterInstrumentationRestart(context, automation)
         val db = AppDatabase.getDatabase(context)
         val chats = ChatDatabase.getDatabase(context)
         val urls = db.baseUrlDao()
@@ -339,6 +339,32 @@ class ScreenConversationInstrumentedTest {
         val directory = checkNotNull(context.getExternalFilesDir("screen-context-audit"))
         directory.mkdirs()
         File(directory, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun restoreGrantedTextAccessAfterInstrumentationRestart(context: Context, automation: UiAutomation) {
+        val resolver = context.contentResolver
+        val component = ComponentName(context, ScreenConversationAccessibilityService::class.java)
+        val enabled = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val entries = enabled.split(':').filter(String::isNotBlank)
+        assertTrue("Grant Lami screen access through Android Accessibility before this audit",
+            entries.any { ComponentName.unflattenFromString(it) == component })
+        if (screenConversationTextAccessEnabled(context)) return
+        // Android instrumentation restarts the target process, which can mark its previously
+        // granted accessibility service as crashed. Rebind that same service without changing
+        // the user's other enabled services or granting a previously unapproved permission.
+        automation.adoptShellPermissionIdentity(Manifest.permission.WRITE_SECURE_SETTINGS)
+        try {
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                entries.filter { ComponentName.unflattenFromString(it) != component }.joinToString(":"))
+            SystemClock.sleep(300)
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, enabled)
+            Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        } finally {
+            automation.dropShellPermissionIdentity()
+        }
+        waitFor("The granted screen accessibility service did not rebind", 10_000) {
+            screenConversationTextAccessEnabled(context)
+        }
     }
 
     private fun themeBorderVisible(image: Bitmap): Boolean {
