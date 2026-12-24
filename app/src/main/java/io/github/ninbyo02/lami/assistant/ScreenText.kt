@@ -13,7 +13,8 @@ internal class ScreenTextCollector {
     val full: Boolean get() = length >= MAX_CHARS
 
     fun add(value: CharSequence?) {
-        val text = value?.toString()?.trim()?.takeIf { it.isNotEmpty() && !full } ?: return
+        if (full) return
+        val text = value?.take(MAX_CHARS - length)?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: return
         for (line in text.lineSequence()) {
             val normalized = line.trim().replace(WHITESPACE, " ").take(MAX_CHARS - length)
             if (normalized.isNotEmpty() && lines.add(normalized)) length += normalized.length + 1
@@ -111,4 +112,4 @@ internal fun screenQuestionNeedsImage(question: String, screenText: String?): Bo
     screenText.isNullOrBlank() || VISUAL_QUESTION.containsMatchIn(question) || !TEXT_QUESTION.containsMatchIn(question)
 
 internal fun screenTextForPrompt(screenText: String): String =
-    "画面から取得した文字情報（表示順）\n" + screenText.lineSequence().joinToString("\n") { "・$it" }
+    "画面から取得した文字情報\n" + screenText.lineSequence().joinToString("\n") { "・$it" }

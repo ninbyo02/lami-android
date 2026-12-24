@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -58,12 +59,25 @@ class ScreenConversationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        observation?.cancel()
-        border = ScreenConversationBorder(this)
+        val previous = observation
+        border?.hide()
+        val indicator = ScreenConversationBorder(this)
+        border = indicator
         observation = scope.launch {
+            previous?.cancelAndJoin()
             ScreenConversationShare.state.map(::activeShare).distinctUntilChanged().collectLatest { share ->
-                if (share != null) observe(share)
+                setWatching(share != null)
+                if (share != null) observe(share, indicator)
             }
+        }
+    }
+
+    private fun setWatching(watching: Boolean) {
+        val info = serviceInfo ?: return
+        val events = if (watching) WATCH_EVENTS else 0
+        if (info.eventTypes != events) {
+            info.eventTypes = events
+            serviceInfo = info
         }
     }
 
@@ -75,7 +89,7 @@ class ScreenConversationAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    private suspend fun observe(share: ActiveShare) {
+    private suspend fun observe(share: ActiveShare, indicator: ScreenConversationBorder) {
         try {
             while (currentCoroutineContext().isActive) {
                 val now = SystemClock.elapsedRealtime()
@@ -93,13 +107,13 @@ class ScreenConversationAccessibilityService : AccessibilityService() {
                     if (assistantScreenCaptureAllowed(this) &&
                         ScreenConversationShare.publishText(share.id, generation, capturedAt, target?.text)
                     ) {
-                        if (target == null) border?.hide() else border?.show(target.bounds, share.color)
+                        if (target == null) indicator.hide() else indicator.show(target.bounds, share.color)
                     } else {
-                        border?.hide()
+                        indicator.hide()
                     }
                 } else {
                     ScreenConversationShare.clearText(share.id)
-                    border?.hide()
+                    indicator.hide()
                 }
                 // Change events refresh the lightweight tree promptly. The slow fallback also
                 // handles windows that do not report every scroll/content change.
@@ -108,7 +122,7 @@ class ScreenConversationAccessibilityService : AccessibilityService() {
             }
         } finally {
             ScreenConversationShare.clearText(share.id)
-            border?.hide()
+            indicator.hide()
         }
     }
 
@@ -147,6 +161,8 @@ class ScreenConversationAccessibilityService : AccessibilityService() {
 
     private companion object {
         const val TAG = "LamiScreenAccess"
+        const val WATCH_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     }
 }
 
@@ -184,7 +200,7 @@ private class ScreenConversationBorder(context: Context) {
     }
 
     fun hide() {
-        if (bounds == null) return
+        if (bounds == null && view.parent == null) return
         bounds = null
         try {
             manager.removeViewImmediate(view)
