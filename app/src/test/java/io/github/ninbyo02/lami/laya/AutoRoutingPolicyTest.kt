@@ -45,6 +45,8 @@ class AutoRoutingPolicyTest {
         val ticket = AutoChatRouteTicket(input, InferenceTarget.SERVER)
         val installed = input.copy(currentTarget = InferenceTarget.SERVER)
         assertFalse(ticket.matches(input))
+        assertTrue(ticket.canConfirmServer(input))
+        assertFalse(ticket.canConfirmServer(input.copy(serverModel = "model-b")))
         assertTrue(ticket.matches(installed))
         assertFalse(ticket.matches(installed.copy(draft = "別の質問")))
         assertFalse(ticket.matches(installed.copy(chatId = 2)))

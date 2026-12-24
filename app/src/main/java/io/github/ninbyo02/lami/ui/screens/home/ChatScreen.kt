@@ -12709,29 +12709,45 @@ internal fun Home(
                                             }
                                         }
                                         autoRouteTicket = AutoChatRouteTicket(request, target)
-                                        if (target != request.currentTarget) selectInferenceTarget(target)
-                                        if (selectedInferenceTarget != target) {
-                                            autoRouteTicket = null
-                                            return@LaunchedEffect
+                                        if (target == InferenceTarget.LOCAL && target != request.currentTarget) {
+                                            selectInferenceTarget(target)
+                                            if (selectedInferenceTarget != target) autoRouteTicket = null
                                         }
-                                        if (target == InferenceTarget.LOCAL && target == request.currentTarget) {
-                                            latestSendComposer(null)
-                                        } else if (target == InferenceTarget.SERVER) {
-                                            // The destination dialog below is shown only when the exact ticket still matches.
-                                        } else {
-                                            coroutineScope.launch { snackbarHostState.showSnackbar("AUTO：スマホ内LLMに切り替えました。準備後にもう一度送信してください。") }
-                                        }
+                                        // No server selection change (including persisted selection) before explicit confirmation.
+                                        // The one-shot resume effect below waits for the selected route and current history.
                                     }
                                     LaunchedEffect(latestAutoRouteInput, hasComposerMedia, webSearchMode, liveConversation.sessionId) {
                                         val ticket = autoRouteTicket ?: return@LaunchedEffect
                                         val input = latestAutoRouteInput
                                         if (input == null || ticket.input.chatId != input.chatId || ticket.input.draft != input.draft ||
                                             ticket.input.settings != input.settings || hasComposerMedia || webSearchMode ||
-                                            liveConversation.sessionId != null || (input.currentTarget == ticket.target && !ticket.matches(input))
-                                        ) autoRouteTicket = null
+                                            liveConversation.sessionId != null ||
+                                            (ticket.target == InferenceTarget.SERVER && !ticket.canConfirmServer(input)) ||
+                                            (ticket.target == InferenceTarget.LOCAL && input.currentTarget == ticket.target && !ticket.matches(input))
+                                        ) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                        }
+                                    }
+                                    LaunchedEffect(autoRouteTicket, autoRouteServerConfirmed, latestAutoRouteInput, localChatHistoryReady,
+                                        isInferenceRunningUi, hasComposerMedia, webSearchMode, liveConversation.sessionId) {
+                                        val ticket = autoRouteTicket ?: return@LaunchedEffect
+                                        val current = latestAutoRouteInput ?: return@LaunchedEffect
+                                        if (ticket.target == InferenceTarget.SERVER && !autoRouteServerConfirmed) return@LaunchedEffect
+                                        if (hasComposerMedia || webSearchMode || liveConversation.sessionId != null ||
+                                            !remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isInferenceRunningUi
+                                        ) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                            return@LaunchedEffect
+                                        }
+                                        if (!ticket.matches(current)) return@LaunchedEffect
+                                        if (ticket.target == InferenceTarget.LOCAL && !localChatHistoryReady) return@LaunchedEffect
+                                        latestSendComposer(null)
                                     }
                                     val serverAutoTicket = autoRouteTicket?.takeIf {
-                                        it.target == InferenceTarget.SERVER && latestAutoRouteInput?.let(it::matches) == true &&
+                                        !autoRouteServerConfirmed && it.target == InferenceTarget.SERVER &&
+                                            latestAutoRouteInput?.let(it::canConfirmServer) == true &&
                                             !hasComposerMedia && !webSearchMode && liveConversation.sessionId == null
                                     }
                                     if (serverAutoTicket != null) {
@@ -12741,11 +12757,11 @@ internal fun Home(
                                             text = { Text("送信先：$baseUrl\nモデル：${serverAutoTicket.input.serverModel}\n依頼と会話履歴を送信します。接続先によっては利用料金が発生します。") },
                                             confirmButton = {
                                                 TextButton(onClick = {
-                                                    if (latestAutoRouteInput?.let(serverAutoTicket::matches) == true &&
+                                                    if (latestAutoRouteInput?.let(serverAutoTicket::canConfirmServer) == true &&
                                                         remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                                                     ) {
-                                                        autoRouteServerConfirmed = true
-                                                        latestSendComposer(null)
+                                                        if (selectedInferenceTarget != InferenceTarget.SERVER) selectInferenceTarget(InferenceTarget.SERVER)
+                                                        if (selectedInferenceTarget == InferenceTarget.SERVER) autoRouteServerConfirmed = true
                                                     }
                                                 }) { Text("確認して送信") }
                                             },
@@ -12828,7 +12844,7 @@ internal fun Home(
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = autoRouteRequest == null && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
+                                        enabled = autoRouteRequest == null && autoRouteTicket == null && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
                                             spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && displayedChatReady &&

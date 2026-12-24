@@ -60,6 +60,8 @@ import androidx.navigation.NavController
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.laya.AutoRoutingSettings
+import io.github.ninbyo02.lami.laya.LayaChatTrial
+import io.github.ninbyo02.lami.laya.LayaTrialMode
 import io.github.ninbyo02.lami.laya.routingServerIdentity
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.api.ssh.SshTunnels
@@ -156,6 +158,10 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Laya 自動ルーティング（試験）", style = MaterialTheme.typography.titleMedium)
+                            Text(if (LayaChatTrial.mode(context) != LayaTrialMode.OFF && LayaChatTrial.hasPackagedNativeLibraries(context))
+                                "Laya試験ランタイムの設定あり（推論成功は別途確認）"
+                            else "Laya未準備：分類できない場合はスマホ内LLMのみを候補にします。",
+                                style = MaterialTheme.typography.bodySmall)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(autoRouting.enabled, { value ->
                                     operate { preferences.saveAutoRoutingSettings(autoRouting.copy(enabled = value)) }

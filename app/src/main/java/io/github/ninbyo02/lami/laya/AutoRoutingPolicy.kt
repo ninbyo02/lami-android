@@ -74,12 +74,18 @@ internal data class AutoChatRouteInput(
 
 /** Transient, exact-draft, one-use selection. No persisted or blanket approvals. */
 internal data class AutoChatRouteTicket(val input: AutoChatRouteInput, val target: InferenceTarget) {
+    private fun sameRequest(current: AutoChatRouteInput): Boolean =
+        input.chatId == current.chatId && input.draft == current.draft && input.settings == current.settings
+
+    fun canConfirmServer(current: AutoChatRouteInput): Boolean =
+        target == InferenceTarget.SERVER && sameRequest(current) &&
+            (current.currentTarget == input.currentTarget || current.currentTarget == target) &&
+            current.serverReady && input.serverIdentity == current.serverIdentity && input.serverModel == current.serverModel
+
     fun matches(current: AutoChatRouteInput): Boolean =
-        input.chatId == current.chatId && input.draft == current.draft &&
-            input.settings == current.settings && target == current.currentTarget &&
+        sameRequest(current) && target == current.currentTarget &&
             when (target) {
                 InferenceTarget.LOCAL -> current.localReady
-                InferenceTarget.SERVER -> current.serverReady && input.serverIdentity == current.serverIdentity &&
-                    input.serverModel == current.serverModel
+                InferenceTarget.SERVER -> canConfirmServer(current)
             }
 }

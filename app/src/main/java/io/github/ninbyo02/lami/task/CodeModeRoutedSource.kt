@@ -18,6 +18,8 @@ import io.github.ninbyo02.lami.ui.screens.home.generateRemoteControlNpuPlan
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelEngine
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.File
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -117,7 +119,13 @@ internal object CodeModeRoutedSource {
                             "送信先または許可設定が変わりました。"
                         }
                         // Only the explicitly entered request and a fixed grammar are sent; never chat history.
-                        RemoteControlChatHttpModel(url, profile.provider, model, strata = profile.connection).generate(prompt)
+                        RemoteControlChatHttpModel(
+                            url, profile.provider, model,
+                            client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+                                .readTimeout(45, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
+                                .retryOnConnectionFailure(false).build(),
+                            strata = profile.connection,
+                        ).generate(prompt)
                     }
                     RoutingDestination.ASK_USER -> error("生成先を確認してください。")
                 }
