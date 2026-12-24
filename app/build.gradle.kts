@@ -191,6 +191,9 @@ fun checkedNativeRuntimeAars(configuration: Configuration, artifacts: ArtifactCo
 }
 
 val genieXAndroidNdkVersion = "28.2.13676358"
+val emulatorDspTest = providers.gradleProperty("lami.emulatorDspTest")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
 val standardNpuRuntimeEnabled = providers.gradleProperty("lami.standardNpuRuntimeEnabled")
     .map { it.toBooleanStrict() }
     .orElse(false)
@@ -255,6 +258,7 @@ android {
         val buildPrNumber = resolveBuildPrNumber()
         buildConfigField("Boolean", "GPU_IDLE_PREWARM_DIAGNOSTIC", "false")
         buildConfigField("Boolean", "STANDARD_GPU_OPENCL_RUNTIME", "false")
+        buildConfigField("Boolean", "SVA_EMULATOR_TEST", "false")
         // Keep commit and PR identifiers as runtime fields so a metadata-only
         // change does not invalidate Kotlin's compile-time constant ABI.
         buildConfigField("String", "GIT_SHA", "String.valueOf(\"$gitSha\")")
@@ -533,6 +537,14 @@ android {
             providers.gradleProperty("lami.debugApplicationIdSuffix").orNull?.let { suffix ->
                 require(Regex("\\.[a-z][a-z0-9_]*").matches(suffix)) { "Invalid debug application ID suffix" }
                 applicationIdSuffix = suffix
+            }
+            if (emulatorDspTest.get()) {
+                require(applicationIdSuffix == null || applicationIdSuffix == ".dspemu")
+                require(!gpuIdlePrewarmDiagnostic.get() && !imageBenchmark.get())
+                applicationIdSuffix = ".dspemu"
+                versionNameSuffix = "-dsp-emulator-test"
+                manifestPlaceholders["lamiApplicationLabel"] = "LAMI DSP Emulator Test"
+                buildConfigField("Boolean", "SVA_EMULATOR_TEST", "true")
             }
             buildConfigField("String", "LITERTLM_ANDROID_VERSION", "\"$liteRtLmAndroidDebugVersion\"")
             if (gpuIdlePrewarmDiagnostic.get()) {

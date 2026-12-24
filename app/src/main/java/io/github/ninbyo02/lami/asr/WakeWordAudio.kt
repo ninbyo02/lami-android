@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import io.github.ninbyo02.lami.assistant.WakeWordVerificationResult
+import io.github.ninbyo02.lami.assistant.WakeReplyMediaVolume
 import io.github.ninbyo02.lami.assistant.playWakeAcknowledgement
 import io.github.ninbyo02.lami.assistant.prepareWakeAcknowledgement
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureEvent
@@ -351,6 +352,7 @@ internal suspend fun recognizeWakeCommand(
     onSpeechEnd: () -> Unit,
     prepareReply: suspend () -> FloatArray? = { null },
     expectedBluetoothInputType: Int? = null,
+    mediaVolume: WakeReplyMediaVolume? = null,
     canStartRecording: () -> Boolean = { true },
 ): ChatLiveSpeechResult = WakeWordStandby.withInteractiveMicrophone { coroutineScope {
     if (!canStartRecording()) return@coroutineScope ChatLiveSpeechResult.NoSpeech
@@ -371,7 +373,7 @@ internal suspend fun recognizeWakeCommand(
                         reply?.fill(0f)
                         return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
                     }
-                    playWakeAcknowledgement(context, headset, reply)
+                    playWakeAcknowledgement(context, headset, reply, expectedBluetoothInputType, mediaVolume)
                     if (!canStartRecording()) return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
                     microphone.readUtterance(it, endpoint, onListening, onSpeechStart)
                 }

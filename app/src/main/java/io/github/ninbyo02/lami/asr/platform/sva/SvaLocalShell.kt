@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import io.github.ninbyo02.lami.sva.adb.LocalAdb
 import io.github.ninbyo02.lami.sva.adb.LocalAdbDiscovery
@@ -15,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,6 +24,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Local ADB launches only the DSP binder. Its lifetime is tied to LAMI's app process. */
 internal object SvaLocalShell {
+    private const val AUTOMATIC_RETRY_MILLIS = 30_000L
+
     private class Pending(val token: String) {
         val lifetime = Binder()
         val received = CompletableDeferred<IBinder>()
@@ -37,7 +39,8 @@ internal object SvaLocalShell {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pending: Pending? = null
     @Volatile private var session: Session? = null
-    private var lastAutomaticAttempt = -30_000L
+    private var lastAutomaticAttempt = -AUTOMATIC_RETRY_MILLIS
+    private var automaticAttemptInFlight = false
 
     fun binder(): IBinder? = session?.binder?.takeIf { it.isBinderAlive }
 
@@ -55,9 +58,34 @@ internal object SvaLocalShell {
         if (binder() != null) return@withLock
         val app = context.applicationContext
         check(paired(app)) { "LAMI has not been paired with wireless debugging" }
-        val connectPort = port ?: withTimeoutOrNull(8_000L) {
-            LocalAdbDiscovery.ports(app, LocalAdbDiscovery.Service.CONNECTION).first { it > 0 }
-        } ?: throw SvaUnavailable("Wireless debugging connection port was not discovered")
+        if (port != null) {
+            startAtPort(app, port)
+            return@withLock
+        }
+        // Keep discovery running if a cached or concurrently advertised port
+        // cannot authenticate. The accepted Binder proves the usable endpoint.
+        val attempted = mutableSetOf<Int>()
+        var lastFailure: Exception? = null
+        val connected = withTimeoutOrNull(25_000L) {
+            LocalAdbDiscovery.ports(app, LocalAdbDiscovery.Service.CONNECTION).first { candidate ->
+                if (candidate <= 0 || !attempted.add(candidate)) return@first false
+                try {
+                    startAtPort(app, candidate)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastFailure = failure
+                    false
+                }
+            }
+        }
+        if (connected == null && binder() == null) {
+            throw SvaUnavailable("No usable local wireless debugging connection port was discovered", lastFailure)
+        }
+    }
+
+    private suspend fun startAtPort(app: Context, connectPort: Int) {
         val token = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val request = Pending(token)
         synchronized(lock) { pending = request }
@@ -90,20 +118,33 @@ internal object SvaLocalShell {
         }
     }
 
-    fun requestAutomaticStart(context: Context) {
-        if (binder() != null || !paired(context) ||
-            runCatching { Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) }.getOrDefault(0) != 1) return
+    /** Retry while handset wake standby needs the paired service. Once the
+     * Binder is alive, there is no periodic work during DSP standby. */
+    suspend fun maintainAutomaticConnection(context: Context, canConnect: () -> Boolean) {
+        val app = context.applicationContext
+        while (paired(app) && binder() == null) {
+            if (canConnect()) requestAutomaticStart(app)
+            delay(AUTOMATIC_RETRY_MILLIS)
+        }
+    }
+
+    private fun requestAutomaticStart(context: Context) {
+        if (binder() != null || !paired(context)) return
         synchronized(lock) {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastAutomaticAttempt < 30_000L) return
+            if (automaticAttemptInFlight || now - lastAutomaticAttempt < AUTOMATIC_RETRY_MILLIS) return
             lastAutomaticAttempt = now
+            automaticAttemptInFlight = true
         }
         val app = context.applicationContext
         scope.launch {
+            // The Settings.Global wireless-debugging flag is not a public app
+            // API. Discover and authenticate against the actual local listener.
             try { start(app) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { Log.w("LamiSva", "local_shell_auto_start_failed", failure) }
             catch (failure: LinkageError) { Log.w("LamiSva", "local_adb_unavailable", failure) }
+            finally { synchronized(lock) { automaticAttemptInFlight = false } }
         }
     }
 

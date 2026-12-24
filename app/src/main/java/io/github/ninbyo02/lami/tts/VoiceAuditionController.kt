@@ -440,6 +440,20 @@ internal suspend fun playVoicePcm(
     prepareTrackBeforePcm: Boolean = false,
     communicationUsage: Boolean = false,
     beforePlay: suspend (AudioTrack) -> Unit = {},
+) = playVoicePcm(chunks, audioStarted, output, onTrackReady, onTrackDrained,
+    prepareTrackBeforePcm, communicationUsage, onTrackProgress = null, beforePlay = beforePlay)
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal suspend fun playVoicePcm(
+    chunks: ReceiveChannel<FloatArray>,
+    audioStarted: CompletableDeferred<Long>,
+    output: AudioDeviceInfo?,
+    onTrackReady: (AudioTrack) -> Unit,
+    onTrackDrained: (AudioTrack) -> Unit,
+    prepareTrackBeforePcm: Boolean = false,
+    communicationUsage: Boolean = false,
+    onTrackProgress: ((AudioTrack) -> Unit)?,
+    beforePlay: suspend (AudioTrack) -> Unit = {},
 ) {
     val playbackContext = currentCoroutineContext()
     val trace = playbackContext[LiveConversationTtsTrace]
@@ -528,7 +542,12 @@ internal suspend fun playVoicePcm(
         presented = true
         presentation.onPresented()
     }
-    val onProgress = if (timestamp != null) ::reportProgress else null
+    val onProgress: (() -> Unit)? = if (timestamp != null || onTrackProgress != null) {
+        {
+            reportProgress()
+            onTrackProgress?.invoke(track)
+        }
+    } else null
     val writeBlockSize = if (presentation == null) 1024 else rate / 100
     try {
         check(track.state == AudioTrack.STATE_INITIALIZED) { "端末の音声出力を初期化できませんでした" }

@@ -3,6 +3,9 @@ package io.github.ninbyo02.lami.assistant
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +29,7 @@ import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
 import io.github.ninbyo02.lami.ui.screens.settings.LiveConversationMicPreference
+import io.github.ninbyo02.lami.util.ChatCameraCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,9 +54,10 @@ private const val ASSISTANT_CAPTURE_LOG_TAG = "LamiAssistantCapture"
 internal fun AssistantCaptureEffect(
     busy: Boolean,
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
+    canAttachScreenImage: Boolean = true,
     prepareCapture: suspend () -> Unit = {},
     prepareWakeReply: suspend () -> FloatArray? = { null },
-    onTranscript: (text: String, autoSubmit: Boolean, requestId: Long) -> Unit,
+    onTranscript: (text: String, autoSubmit: Boolean, requestId: Long, screenImage: Uri?, screenText: String?) -> Boolean,
     onFailure: (message: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -69,6 +74,7 @@ internal fun AssistantCaptureEffect(
     val latestOnFailure by rememberUpdatedState(onFailure)
     val latestPrepareCapture by rememberUpdatedState(prepareCapture)
     val latestPrepareWakeReply by rememberUpdatedState(prepareWakeReply)
+    val latestImageSupported by rememberUpdatedState(canAttachScreenImage)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
 
@@ -134,6 +140,8 @@ internal fun AssistantCaptureEffect(
         }
 
         val owned = IntegratedAssistantRequests.claim(current.id, destinationId) ?: return@LaunchedEffect
+        var screenImage: Uri? = null
+        var screenText: String? = null
         try {
             latestPrepareCapture()
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
@@ -142,13 +150,44 @@ internal fun AssistantCaptureEffect(
                 ?: captureOnce(context, microphone, owned.id, owned.fromWakeWord, latestPrepareWakeReply)
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                 !isAssistantInputUnlocked(context)) return@LaunchedEffect
+            if (result is ChatLiveSpeechResult.Recognized &&
+                isAssistantScreenQuestion(result.text, allowContextual = owned.screen != null)) {
+                val now = SystemClock.elapsedRealtime()
+                screenText = owned.screen?.textAt(now)
+                val screenshot = owned.screen?.imageAt(now)?.takeIf {
+                    screenQuestionNeedsImage(result.text, screenText) && (latestImageSupported || screenText == null)
+                }
+                if (screenshot == null && screenText == null) {
+                    if (IntegratedAssistantRequests.finish(owned.id)) latestOnFailure(ASSISTANT_SCREEN_UNAVAILABLE)
+                    return@LaunchedEffect
+                }
+                if (screenshot != null) {
+                    IntegratedAssistantRequests.updateStatus(owned.id, "画面の画像を準備しています…")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            screenImage = ChatCameraCapture.saveAssistantScreen(context.applicationContext, screenshot)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (screenText == null) {
+                            if (IntegratedAssistantRequests.finish(owned.id)) latestOnFailure("画面の画像を準備できませんでした。もう一度呼び出してください。")
+                            return@LaunchedEffect
+                        }
+                    }
+                }
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !isAssistantInputUnlocked(context))
+                    return@LaunchedEffect
+            }
             // Finishing is conditional: an old result must not clear a new request.
             if (!IntegratedAssistantRequests.finish(owned.id) ||
                 !IntegratedAssistantRequests.isLatest(owned.id)
             ) return@LaunchedEffect
             when (result) {
-                is ChatLiveSpeechResult.Recognized ->
-                    latestOnTranscript(result.text, owned.autoSubmit, owned.id)
+                is ChatLiveSpeechResult.Recognized -> {
+                    // A rejected or cancelled transcript must not leave an unowned screen file.
+                    if (latestOnTranscript(result.text, owned.autoSubmit, owned.id, screenImage, screenText)) screenImage = null
+                }
                 ChatLiveSpeechResult.NoSpeech ->
                     latestOnFailure("声を聞き取れませんでした。もう一度呼び出して話しかけてください。")
                 ChatLiveSpeechResult.Unavailable ->
@@ -163,6 +202,7 @@ internal fun AssistantCaptureEffect(
                 latestOnFailure("音声入力を開始または完了できませんでした。もう一度お試しください。")
             }
         } finally {
+            screenImage?.let { ChatCameraCapture.delete(context.applicationContext, it) }
             // An interrupted capture invalidates its ID. Normal finish already
             // removed active ownership, so its transcript remains deliverable.
             IntegratedAssistantRequests.cancelIfInFlight(owned.id)
@@ -187,6 +227,9 @@ private suspend fun captureOnce(
                 IntegratedAssistantRequests.cancel(requestId)
                 return@withTimeoutOrNull null
             }
+            val mediaVolume = if (fromWakeWord) {
+                context.getSystemService(AudioManager::class.java)?.let(::readWakeReplyMediaVolume)
+            } else null
             val route = ChatLiveConversationAudioRoute.open(context, microphone)
             try {
                 IntegratedAssistantRequests.updateStatus(requestId, "マイクの音声経路を確認しています…")
@@ -209,6 +252,7 @@ private suspend fun captureOnce(
                             context, routeStatus.headset, onListening, onSpeechStart, onSpeechEnd,
                             prepareReply = prepareWakeReply,
                             expectedBluetoothInputType = routeStatus.bluetoothInputType,
+                            mediaVolume = mediaVolume,
                             canStartRecording = authorized,
                         )
                     }

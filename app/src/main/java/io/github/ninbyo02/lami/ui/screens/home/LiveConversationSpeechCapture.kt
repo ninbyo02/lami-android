@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.media.AudioDeviceInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,6 +18,7 @@ internal sealed interface ChatLiveSpeechResult {
         val message: String,
         val retryable: Boolean = false,
         val minimumRetryDelayMs: Long = 0L,
+        val backendUnavailable: Boolean = false,
     ) : ChatLiveSpeechResult
 }
 
@@ -28,6 +30,7 @@ internal data class ChatLiveSpeechAudioFeedback(
     val canEndFollowUp: (String) -> Boolean = { false },
     val canRetryFollowUp: () -> Boolean = { false },
     val onFinalConfidence: (Float?) -> Unit = {},
+    val preferredCaptureDevice: AudioDeviceInfo? = null,
 )
 
 internal data class LiveSpeechReplyState(
@@ -96,6 +99,9 @@ internal class LiveConversationSpeechCapture(
     private val replyPreparation: LiveReplyPreparation? = null,
     private val speakerVerification: LiveSpeakerVerification? = null,
     private val recognizeSeparated: (suspend (FloatArray) -> ChatLiveSpeechResult)? = null,
+    private val includeFollowUpFrames: Boolean = false,
+    private val speakerDuplexEnabled: Boolean = true,
+    private val preferredCaptureDevice: AudioDeviceInfo? = null,
 ) {
     private val policy = LiveConversationTurnTakingPolicy()
     private var active = true
@@ -119,6 +125,8 @@ internal class LiveConversationSpeechCapture(
         backchannelEnabled && !it.busy && !it.speaking && !interrupted
     }
 
+    private fun duplexSafe(): Boolean = headset() || (speakerDuplexEnabled && echoCancellationReady)
+
     private fun observeReply() {
         if (!continuationCaptured) {
             continuationCaptured = true
@@ -126,7 +134,7 @@ internal class LiveConversationSpeechCapture(
         }
         val reply = current()
         if (reply.busy || reply.speaking) preparationBlocked = true
-        policy.observe(reply.busy, reply.speaking, headset() || echoCancellationReady, reply.text)
+        policy.observe(reply.busy, reply.speaking, duplexSafe(), reply.text)
     }
 
     private fun interruptIfNeeded(decision: LiveSpeechDecision, final: Boolean = false) {
@@ -146,7 +154,7 @@ internal class LiveConversationSpeechCapture(
 
     private fun interimQuestion(text: String): String? {
         if (!active || interrupted || speechEndedAt != null || microphoneSpeechStartedAt == null ||
-            taskContinuation != null || !(headset() || echoCancellationReady) || !current().readingReply
+            taskContinuation != null || !duplexSafe() || !current().readingReply
         ) return null
         return policy.interimQuestion(text, requireAddress())
     }
@@ -338,7 +346,8 @@ internal class LiveConversationSpeechCapture(
                     }
                 },
                 audioFeedback = ChatLiveSpeechAudioFeedback(
-                    requestEchoCancellation = true,
+                    requestEchoCancellation = speakerDuplexEnabled || headset(),
+                    preferredCaptureDevice = preferredCaptureDevice,
                     speakerAudio = speakerAudio,
                     canEndFollowUp = { text ->
                         active && !preparationBlocked && followUpIsCurrent() && isLiveConversationFollowUp(text)
@@ -348,8 +357,8 @@ internal class LiveConversationSpeechCapture(
                     onEchoCancellationReady = { ready ->
                         if (active) {
                             echoCancellationReady = ready
-                            if (!ready && !headset()) cancelInterimQuestion()
-                            echoReady(ready)
+                            if (!duplexSafe()) cancelInterimQuestion()
+                            echoReady(ready && speakerDuplexEnabled)
                         }
                     },
                     onSpeechActivity = { activity ->
@@ -372,7 +381,7 @@ internal class LiveConversationSpeechCapture(
         }
         backchannels.finishUtterance()
         if (speech == ChatLiveSpeechResult.NoSpeech) {
-            reviewFollowUp(speech, decision = null)?.let { return it }
+            reviewFollowUp(speech, decision = null)?.let { return withFollowUpFrames(it) }
         }
         if (speech !is ChatLiveSpeechResult.Recognized) return LiveSpeechCaptureResult(speech)
         observeReply()
@@ -398,7 +407,7 @@ internal class LiveConversationSpeechCapture(
             taskContinuation?.accept?.invoke(decision.text) == true
         ) return LiveSpeechCaptureResult(speech, decision, speechEndedAt = speechEndedAt, continued = true)
         if (decision.address == LiveSpeechAddress.FOLLOW_UP || decision.intent == LiveSpeechIntent.IGNORE) {
-            reviewFollowUp(speech, decision)?.let { return it }
+            reviewFollowUp(speech, decision)?.let { return withFollowUpFrames(it) }
         }
         if (speakerVerification != null && decision.address == LiveSpeechAddress.EXPLICIT) {
             // Replace the reference even when overlap makes this utterance unsuitable for enrollment.
@@ -406,11 +415,18 @@ internal class LiveConversationSpeechCapture(
             else withSpeakerAudio(use = speakerVerification::replaceReference)
         }
         interruptIfNeeded(decision, final = true)
-        val frames = if (decision.intent == LiveSpeechIntent.REQUEST && decision.address != LiveSpeechAddress.FOLLOW_UP) {
+        val frames = if (decision.intent == LiveSpeechIntent.REQUEST &&
+            (includeFollowUpFrames || decision.address != LiveSpeechAddress.FOLLOW_UP)
+        ) {
             speechFrames ?: framesAt(speechStartedAt, clock())
         } else emptyList()
         return LiveSpeechCaptureResult(speech, decision, frames, speechEndedAt)
     }
+
+    private fun withFollowUpFrames(result: LiveSpeechCaptureResult): LiveSpeechCaptureResult =
+        if (includeFollowUpFrames && result.decision?.intent == LiveSpeechIntent.REQUEST) {
+            result.copy(frames = speechFrames ?: framesAt(speechStartedAt, clock()))
+        } else result
 
     private companion object {
         const val LOW_CONFIDENCE = 0.45f

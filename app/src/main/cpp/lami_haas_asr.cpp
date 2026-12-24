@@ -70,10 +70,10 @@ class EglContext {
   bool initialized_ = false;
 };
 
-Handle OpenEnvironment(Api& api, const std::string& directory, const EglContext* egl) {
+Handle OpenEnvironment(Api& api, const std::string& directory, const EglContext* egl, bool cpu_encoder) {
   const lami_litert::EnvironmentOption options[] = {
       {22, {8, {.string = directory.c_str()}}},
-      {24, {2, {.integer = kGpu | kCpu}}},
+      {24, {2, {.integer = cpu_encoder ? kCpu : (kGpu | kCpu)}}},
       {6, {2, {.integer = egl ? egl->Display() : 0}}},
       {7, {2, {.integer = egl ? egl->Context() : 0}}},
   };
@@ -229,10 +229,10 @@ class Signature {
 
 class Haas {
  public:
-  explicit Haas(const std::string& root, bool open_gl)
-      : api_(root + "/runtime"), egl_(open_gl ? std::make_unique<EglContext>() : nullptr),
-        env_(OpenEnvironment(api_, root + "/runtime", egl_.get()), api_.DestroyEnvironment),
-        encoder_(api_, env_.get(), root + "/haas_ja_encoder_10s_f16.tflite", kGpu, open_gl),
+  explicit Haas(const std::string& root, bool open_gl, bool cpu_encoder)
+      : api_(root + "/runtime", !cpu_encoder), egl_(open_gl && !cpu_encoder ? std::make_unique<EglContext>() : nullptr),
+        env_(OpenEnvironment(api_, root + "/runtime", egl_.get(), cpu_encoder), api_.DestroyEnvironment),
+        encoder_(api_, env_.get(), root + "/haas_ja_encoder_10s_f16.tflite", cpu_encoder ? kCpu : kGpu, open_gl),
         mel_(api_, env_.get(), root + "/haas_ja_mel_10s.tflite", kCpu),
         decoder_(api_, env_.get(), root + "/haas_ja_decoder_i8.tflite", kCpu),
         mel_sig_(api_, env_.get(), mel_, 0, "serving_default", {{"audio", kSamples}, {"n_valid", 1, kInt32}},
@@ -246,7 +246,9 @@ class Haas {
                    {"kda1_rec_out", kPredictorStateSizes[2]}, {"kda1_conv_out", kPredictorStateSizes[3]}}),
         joint_sig_(api_, env_.get(), decoder_, 1, "joint", {{"enc_frame", kWidth}, {"dec_out", kWidth}}, {{"logits", kLogits}}) {
     for (size_t i = 0; i < state_.size(); ++i) state_[i].resize(kPredictorStateSizes[i]);
-    if (egl_) {
+    if (cpu_encoder) {
+      __android_log_print(ANDROID_LOG_INFO, "LamiHaas", "encoder=cpu");
+    } else if (egl_) {
       __android_log_print(ANDROID_LOG_INFO, "LamiHaas", "encoder=opengl fully_non_cpu=1 renderer=%s",
                           reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     } else {
@@ -329,7 +331,7 @@ void Throw(JNIEnv* env, const char* message) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_ninbyo02_lami_asr_platform_haas_LamiHaasAsr_openNative(JNIEnv* env, jobject, jstring root) {
+Java_io_github_ninbyo02_lami_asr_platform_haas_LamiHaasAsr_openNative(JNIEnv* env, jobject, jstring root, jboolean cpu_encoder) {
   const char* directory = env->GetStringUTFChars(root, nullptr);
   if (!directory) return 0;
   try {
@@ -338,7 +340,7 @@ Java_io_github_ninbyo02_lami_asr_platform_haas_LamiHaasAsr_openNative(JNIEnv* en
 #else
     constexpr bool open_gl = true;
 #endif
-    auto recognizer = std::make_unique<Haas>(directory, open_gl);
+    auto recognizer = std::make_unique<Haas>(directory, open_gl, cpu_encoder == JNI_TRUE);
     env->ReleaseStringUTFChars(root, directory);
     return reinterpret_cast<jlong>(recognizer.release());
   } catch (const std::exception& failure) {

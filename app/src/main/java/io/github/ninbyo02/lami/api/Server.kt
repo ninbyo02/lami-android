@@ -83,17 +83,21 @@ object RetrofitClient {
         get() = connection?.retrofit?.create(OllamaApiService::class.java)
             ?: error(SERVER_SELECTION_REQUIRED_MESSAGE)
 
-    internal fun forEndpoint(url: String, apiKey: String): OllamaApiService {
+    internal fun forEndpoint(url: String, apiKey: String, readTimeoutMs: Long = client.readTimeoutMillis.toLong()): OllamaApiService {
         val endpoint = requireNotNull(normalizeServerBaseUrl(url, authenticated = apiKey.isNotBlank())) {
             validateUrlFormat(url, authenticated = apiKey.isNotBlank()).errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE
         }
         val cached = connection?.retrofit
-        if (cached?.baseUrl()?.toString() == endpoint && apiKey.isBlank()) {
+        val defaultTimeout = readTimeoutMs == client.readTimeoutMillis.toLong()
+        if (cached?.baseUrl()?.toString() == endpoint && apiKey.isBlank() && defaultTimeout) {
             return cached.create(OllamaApiService::class.java)
         }
-        val endpointClient = if (apiKey.isBlank()) client else client.newBuilder()
-            .addInterceptor { chain ->
-                chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiKey").build())
+        val endpointClient = if (apiKey.isBlank() && defaultTimeout) client else client.newBuilder()
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .apply {
+                if (apiKey.isNotBlank()) addInterceptor { chain ->
+                    chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiKey").build())
+                }
             }.build()
         return buildRetrofit(endpoint, endpointClient).create(OllamaApiService::class.java)
     }

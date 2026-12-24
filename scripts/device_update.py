@@ -15,10 +15,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 
 PACKAGE = "io.github.ninbyo02.lami"
+VOICE_SERVICE = PACKAGE + ".assistant.LamiVoiceInteractionService"
 BRANCH_PREFIX = "local/device/"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 GIT_SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -100,6 +102,85 @@ def write_json(path, value):
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def component_name(value):
+    package, separator, name = value.partition("/")
+    if not separator:
+        return None
+    return package, package + name if name.startswith(".") else name
+
+
+def assistant_bound(dump, component):
+    active = re.search(r"^\s*mComponent=(\S+)", dump, re.MULTILINE)
+    binding = re.search(r"^\s*mBound=true\s+mService=(\S+)", dump, re.MULTILINE)
+    return (active is not None and component_name(active[1]) == component_name(component) and
+            binding is not None and binding[1] != "null")
+
+
+def ensure_selected_assistant_binding(device, package):
+    """Restore the selected LAMI assistant after a package replacement if its binder is stale."""
+    setting = ("settings", "--user", "0", "get", "secure", "voice_interaction_service")
+    try:
+        component = device.shell(*setting)
+        if component_name(component) != (package, VOICE_SERVICE):
+            return
+        if device.shell("am", "get-current-user") != "0":
+            return
+
+        def wait_for_binding():
+            for attempt in range(6):
+                if device.shell(*setting) != component:
+                    return None  # The user's assistant choice changed.
+                if assistant_bound(device.shell("dumpsys", "-t", "2", "voiceinteraction"), component):
+                    return True
+                if attempt < 5:
+                    time.sleep(1)
+            return False
+
+        connected = wait_for_binding()
+        if connected is False:
+            # Keep the temporary setting change inside one device shell, with
+            # restoration on interruption. Do not overwrite a newly chosen assistant.
+            require(device.read_identity() == device.identity, "ADB target changed during assistant recovery.")
+            device.shell("sh", "-c", """
+get_service() { settings --user 0 get secure voice_interaction_service; }
+get_assistant() { settings --user 0 get secure assistant; }
+selected="$1"
+current="$(get_service)" || exit 1
+[ "$current" = "$selected" ] || exit 0
+original_assistant="$(get_assistant)" || exit 1
+restore() {
+    current="$(get_service)" || return 1
+    if [ -z "$current" ] || [ "$current" = null ]; then
+        settings --user 0 put secure voice_interaction_service "$selected" || return 1
+    fi
+    if [ "$(get_service)" = "$selected" ] && [ -n "$original_assistant" ] && [ "$original_assistant" != null ]; then
+        current_assistant="$(get_assistant)" || return 1
+        if [ -z "$current_assistant" ] || [ "$current_assistant" = null ]; then
+            settings --user 0 put secure assistant "$original_assistant"
+        fi
+    fi
+}
+trap restore EXIT
+trap 'exit 1' HUP INT TERM
+settings --user 0 put secure voice_interaction_service '' || exit 1
+for attempt in 1 2 3 4 5; do
+    if ! dumpsys -t 2 voiceinteraction | grep -q 'mComponent=.*LamiVoiceInteractionService$'; then
+        break
+    fi
+    sleep 0.2
+done
+restore || exit 1
+trap - EXIT
+""", "lami-assistant-rebind", component)
+            connected = wait_for_binding()
+        if connected is True:
+            print("Selected LAMI voice assistant is connected.", flush=True)
+        elif connected is False:
+            print("APK verified, but the selected LAMI voice assistant has not connected.", file=sys.stderr)
+    except (OSError, DeploymentError, subprocess.CalledProcessError) as error:
+        print(f"APK verified, but assistant connection recovery failed: {error}", file=sys.stderr)
 
 
 def sdk_tool(root, name):
@@ -277,6 +358,13 @@ class Deployment:
         self.directory = self.shared / package
         self.state_file = self.directory / "state.json"
         self.branch = f"{BRANCH_PREFIX}{device.identity}/{package}"
+        self.source_ref_prefix = f"refs/lami-device/{device.identity}/{package}"
+
+    def require_owner(self):
+        if self.owner_file.exists():
+            owner = json.loads(self.owner_file.read_text())
+            require(owner["git_common_dir"] == str(self.common),
+                    f"This device/package is managed by {owner['git_common_dir']}. Use that repository.")
 
     @contextmanager
     def locked(self):
@@ -285,11 +373,32 @@ class Deployment:
             fcntl.flock(lock, fcntl.LOCK_EX)
             require(self.device.read_identity() == self.device.identity,
                     "ADB device changed while waiting for the deployment lock.")
-            if self.owner_file.exists():
-                owner = json.loads(self.owner_file.read_text())
-                require(owner["git_common_dir"] == str(self.common),
-                        f"This device/package is managed by {owner['git_common_dir']}. Use that repository.")
+            self.require_owner()
             yield
+
+    def pin_sources(self, sources):
+        commands = []
+        for source in sorted(set(sources)):
+            require(re.fullmatch(r"[0-9a-f]{40}", source), "Invalid recorded source commit.")
+            commands.append(f"update {self.source_ref_prefix}/{source} {source}\n")
+        if commands:
+            subprocess.run(["git", "update-ref", "--stdin"], cwd=self.root,
+                           input="".join(commands), text=True, check=True)
+
+    def submit(self, includes):
+        # Publish immutable commit refs before waiting for the device lock. If
+        # the submitter is interrupted, the next holder can recover the refs.
+        self.require_owner()
+        sources = [commit(self.root, ref) for ref in includes]
+        self.pin_sources(sources)
+        return sources
+
+    def queued_sources(self, state, sources=()):
+        queued = [target for target in dict.fromkeys([*state["queued"], *sources])
+                  if not ancestor(self.root, target, state["head"])]
+        pinned = git(self.root, "for-each-ref", "--format=%(objectname)",
+                     f"--no-merged={state['head']}", self.source_ref_prefix + "/").splitlines()
+        return list(dict.fromkeys([*queued, *pinned]))
 
     def save(self, state):
         # The registry must survive deletion of a submitting work branch or
@@ -299,13 +408,7 @@ class Deployment:
             sources.add(state["installed"]["commit"])
         if state["pending"]:
             sources.add(state["pending"]["receipt"]["commit"])
-        prefix = f"refs/lami-device/{self.device.identity}/{self.package}"
-        commands = []
-        for source in sorted(sources):
-            require(re.fullmatch(r"[0-9a-f]{40}", source), "Invalid recorded source commit.")
-            commands.append(f"update {prefix}/{source} {source}\n")
-        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.root,
-                       input="".join(commands), text=True, check=True)
+        self.pin_sources(sources)
         write_json(self.state_file, state)
 
     def load(self):
@@ -495,19 +598,18 @@ class Deployment:
                   "Deployment is blocked until reconciled.", file=sys.stderr)
 
     def enqueue(self, state, includes):
-        # Keep requested commits even when a merge conflicts or an APK drifts.
-        # A later deployment must integrate them before it can replace the app.
-        sources = [commit(self.root, ref) for ref in includes]
-        state["queued"] = [target for target in dict.fromkeys([*state["queued"], *sources])
-                           if not ancestor(self.root, target, state["head"])]
+        # Recover submissions from refs even when their workers stopped before
+        # they could acquire the lock and write the registry.
+        sources = self.submit(includes)
+        state["queued"] = self.queued_sources(state, sources)
         self.save(state)
 
     def prepare(self, state, includes):
         self.enqueue(state, includes)
         root = self.worktree(state)
         future = self.fetch_future()
-        targets = list(dict.fromkeys([future, *state["queued"]]))
         self.enqueue(state, [future])
+        targets = list(dict.fromkeys([future, *state["queued"]]))
         for target in targets:
             if not ancestor(root, target, commit(root, "HEAD")):
                 # Leave conflicted merges in the dedicated checkout for review.
@@ -518,8 +620,7 @@ class Deployment:
             require(ancestor(root, target, head), f"Device integration lost {target}.")
         clean_checkout(root)
         state["head"] = head
-        state["queued"] = []
-        self.save(state)
+        self.enqueue(state, [])
         print(f"Prepared {self.branch}: {head}\nWorktree: {root}", flush=True)
         return root
 
@@ -554,7 +655,9 @@ class Deployment:
             self.prepare(state, [])
 
     def install(self, state, apk, receipt, args):
-        require(not state["queued"], "Requested source commits are still awaiting integration.")
+        self.enqueue(state, [])
+        if state["queued"]:
+            return False
         removed = sorted(set(state["protected_entries"]) - set(receipt["inventory"]))
         permitted = sorted(set(args.allow_removed))
         require(removed == permitted and (not removed or args.removal_reason),
@@ -570,7 +673,8 @@ class Deployment:
         require(commit(root, "HEAD") == receipt["commit"] == state["head"],
                 "The managed branch changed after the APK was built.")
         future = self.fetch_future()
-        if not ancestor(root, future, receipt["commit"]):
+        self.enqueue(state, [])
+        if state["queued"] or not ancestor(root, future, receipt["commit"]):
             return False
         require(self.device.installed_sha(self.package) == actual,
                 "The installed APK changed before installation.")
@@ -588,6 +692,7 @@ class Deployment:
                 f"Installed APK verification failed: {final_sha} != {receipt['sha256']}. "
                 "The pending receipt has been retained.")
         self.finish(state, receipt)
+        ensure_selected_assistant_binding(self.device, self.package)
         return True
 
     def deploy(self, state, args):
@@ -595,6 +700,9 @@ class Deployment:
         self.require_current(state)
         for _ in range(3):
             root = self.prepare(state, [])
+            if state["queued"]:
+                print("A newer source was submitted during integration. Integrating again.", flush=True)
+                continue
             source = state["head"]
             gradle_args = state["gradle_args"] + args.gradle_arg
             require(all(arg.startswith("-") for arg in gradle_args),
@@ -621,16 +729,19 @@ class Deployment:
             receipt = inspect_apk(root, apk, source, self.package)
             receipt["gradle_args"] = gradle_args
             if self.install(state, apk, receipt, args):
-                if ancestor(root, self.fetch_future(), source):
+                future = self.fetch_future()
+                self.enqueue(state, [])
+                if not state["queued"] and ancestor(root, future, source):
                     return
-                # A new PR merged during installation. The installed source still
-                # contains the preceding device head; bring in the new PR as well.
+                # A new source arrived during installation. The installed source
+                # still includes the preceding device head.
                 args.clean_install = False
                 args.allow_removed = []
-            print("origin/future advanced during deployment. Integrating and rebuilding.", flush=True)
-        raise DeploymentError("origin/future changed repeatedly; rerun the managed deployment.")
+            print("A newer source was submitted or origin/future advanced. Integrating and rebuilding.", flush=True)
+        raise DeploymentError("Sources changed repeatedly; rerun the managed deployment.")
 
     def install_apk(self, state, args):
+        self.enqueue(state, [])
         self.require_current(state)
         source = commit(self.root, args.source)
         require(commit(self.root, "HEAD") == source,
@@ -645,10 +756,13 @@ class Deployment:
         require(receipt["sha256"] == args.sha256, "APK differs from its expected SHA-256.")
         git_run(root, "merge", "--ff-only", source)
         state["head"] = source
-        state["queued"] = []
-        self.save(state)
+        self.enqueue(state, [])
         require(self.install(state, args.apk, receipt, args),
-                "origin/future advanced after this APK was built. Deploy the merged source.")
+                "A newer source was submitted or origin/future advanced. Deploy the merged source.")
+        future = self.fetch_future()
+        self.enqueue(state, [])
+        require(not state["queued"] and ancestor(root, future, source),
+                "A newer source arrived during installation. Deploy the merged source.")
 
     def probe_install(self, apk):
         digest = sha256_file(apk)
@@ -680,6 +794,7 @@ class Deployment:
 
     def status(self, state):
         actual = self.resolve_pending(state)
+        self.enqueue(state, [])
         root = Path(state["worktree"])
         head = commit(root, "HEAD")
         known_future = commit(self.root, "origin/future")
@@ -785,6 +900,8 @@ def main():
         if hasattr(args, "apk") and args.apk:
             args.apk = args.apk.resolve()
         manager = Deployment(root, Device(args.serial), args.package)
+        if args.command in ("queue", "prepare", "deploy") and args.include:
+            args.include = manager.submit(args.include)
         with manager.locked():
             if args.command == "register":
                 manager.register(args)

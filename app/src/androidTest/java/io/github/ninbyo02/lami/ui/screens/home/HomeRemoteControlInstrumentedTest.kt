@@ -2035,8 +2035,7 @@ class HomeRemoteControlInstrumentedTest {
         val image = createCalendarComposerTestImage(context, "さくらクリニック")
         try {
             show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
-            compose.onNode(hasContentDescription("Tools")).performClick()
-            compose.onNodeWithText("画像を添付").performClick()
+            attachCalendarComposerImage()
             send("カレンダーに予定して下さい。")
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty()
@@ -2450,8 +2449,7 @@ class HomeRemoteControlInstrumentedTest {
         try {
             fixture.enableResultSpeech()
             show(activityResultRegistryOwner = CalendarImagePickerTestOwner(image))
-            compose.onNode(hasContentDescription("Tools")).performClick()
-            compose.onNodeWithText("画像を添付").performClick()
+            attachCalendarComposerImage()
             send("カレンダーに予定して下さい。")
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("calendar-schedule-dialog").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(5_000) { enabled("calendar-save") }
@@ -2636,6 +2634,15 @@ class HomeRemoteControlInstrumentedTest {
             }
         }
         compose.waitUntil(5_000) { compose.onNodeWithTag(INPUT).fetchSemanticsNodesOrEmpty() }
+    }
+
+    private fun attachCalendarComposerImage() {
+        compose.onNode(hasContentDescription("Tools")).performClick()
+        compose.onNodeWithText("画像を添付").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("attachment_remove_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("attachment_remove_0").assertIsDisplayed()
     }
 
     private fun send(text: String) {

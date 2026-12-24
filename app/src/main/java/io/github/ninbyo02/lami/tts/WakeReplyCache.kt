@@ -7,6 +7,8 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 internal val WAKE_REPLY_PHRASES = listOf("はい！", "はーい！", "どうぞ！", "何でしょう？", "はい、どうぞ。", "なーに？", "どうしたの？")
@@ -37,8 +39,7 @@ internal class WakeReplyCache(private val root: File, private val random: Random
     }
 
     fun store(voiceKey: String, phrase: String, samples: FloatArray, played: Boolean = false) = synchronized(lock) {
-        LamiPcmContract.validate(samples)
-        require(samples.size <= WAKE_REPLY_MAX_SAMPLES)
+        requireNotNull(wakeReplyPlaybackGain(samples)) { "Invalid or inaudible wake reply" }
         val directory = directory(voiceKey)
         if (!directory.exists() && !directory.mkdirs()) throw IOException("Cannot create wake reply cache")
         val bytes = ByteBuffer.allocate(samples.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
@@ -96,12 +97,26 @@ internal fun decodeWakeReplyPcm(bytes: ByteArray): FloatArray? {
     if (bytes.size !in Float.SIZE_BYTES..WAKE_REPLY_MAX_BYTES || bytes.size % Float.SIZE_BYTES != 0) return null
     val samples = FloatArray(bytes.size / Float.SIZE_BYTES)
     ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(samples)
-    return try {
-        LamiPcmContract.validate(samples)
-        samples
-    } catch (_: IllegalArgumentException) {
-        null
+    if (wakeReplyPlaybackGain(samples) != null) return samples
+    samples.fill(0f)
+    return null
+}
+
+/** Match short replies by RMS, leaving headroom for their loudest sample. */
+internal fun wakeReplyPlaybackGain(samples: FloatArray): Float? {
+    if (samples.isEmpty() || samples.size > WAKE_REPLY_MAX_SAMPLES) return null
+    var peak = 0f
+    var energy = 0.0
+    for (sample in samples) {
+        if (!sample.isFinite() || sample !in -1f..1f) return null
+        peak = maxOf(peak, abs(sample))
+        energy += sample.toDouble() * sample
     }
+    if (peak == 0f) return null
+    val rms = sqrt(energy / samples.size).toFloat()
+    val gain = minOf(0.16f / rms, 0.9f / peak, 8f)
+    // Reject effectively silent synthesis rather than playing amplified noise.
+    return gain.takeIf { rms * it >= 0.04f }
 }
 
 internal fun wakeReplyHash(value: String): String = MessageDigest.getInstance("SHA-256")

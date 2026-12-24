@@ -1,15 +1,17 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from scripts import device_update as deploy
@@ -62,6 +64,66 @@ class FakeDevice:
         self.current = digest
         if self.interrupt == "installed":
             raise subprocess.CalledProcessError(1, "adb")
+
+
+class SelectedAssistantBindingTest(unittest.TestCase):
+    component = PACKAGE + "/.assistant.LamiVoiceInteractionService"
+    ready = "  mComponent=" + component + "\n  mBound=true mService=android.service.voice.IVoiceInteractionService$Stub$Proxy@abc"
+    stale = "  mComponent=" + component + "\n  mBound=true mService=null"
+
+    def test_only_the_running_selected_service_counts_as_connected(self):
+        self.assertTrue(deploy.assistant_bound(self.ready, self.component))
+        self.assertTrue(deploy.assistant_bound(self.ready, PACKAGE + "/" + deploy.VOICE_SERVICE))
+        self.assertFalse(deploy.assistant_bound(self.stale, self.component))
+        self.assertFalse(deploy.assistant_bound(self.ready.replace("mBound=true", "mBound=false"), self.component))
+        self.assertFalse(deploy.assistant_bound(self.ready.replace(self.component, "other/.Service"), self.component))
+
+    def device(self, selection=None, binding=None):
+        device = Mock()
+        device.identity = "known-device"
+        device.read_identity.return_value = device.identity
+        device.selection = selection if selection is not None else self.component
+        device.binding = binding if binding is not None else self.ready
+
+        def shell(*args):
+            if args[0] == "settings":
+                return device.selection
+            if args[0] == "am":
+                return "0"
+            if args[0] == "dumpsys":
+                return device.binding
+            if args[0] == "sh":
+                device.binding = self.ready
+                return ""
+            raise AssertionError(args)
+
+        device.shell.side_effect = shell
+        return device
+
+    @patch.object(deploy.time, "sleep")
+    def test_rebinds_stale_selected_assistant_once(self, _sleep):
+        device = self.device(binding=self.stale)
+        deploy.ensure_selected_assistant_binding(device, PACKAGE)
+        rebinds = [call for call in device.shell.call_args_list if call.args[0] == "sh"]
+        self.assertEqual(len(rebinds), 1)
+        self.assertEqual(rebinds[0].args[-1], self.component)
+        self.assertEqual(device.selection, self.component)
+        self.assertEqual(device.binding, self.ready)
+
+    @patch.object(deploy.time, "sleep")
+    def test_healthy_and_other_assistants_are_left_connected(self, sleep):
+        for device in [self.device(), self.device(selection="other/.Service"), self.device(selection="")]:
+            deploy.ensure_selected_assistant_binding(device, PACKAGE)
+            self.assertFalse(any(call.args[0] == "sh" for call in device.shell.call_args_list))
+        sleep.assert_not_called()
+
+    @patch.object(deploy.time, "sleep")
+    def test_selection_change_during_binding_wait_is_preserved(self, sleep):
+        device = self.device(binding=self.stale)
+        sleep.side_effect = lambda _: setattr(device, "selection", "other/.Service")
+        deploy.ensure_selected_assistant_binding(device, PACKAGE)
+        self.assertFalse(any(call.args[0] == "sh" for call in device.shell.call_args_list))
+        self.assertEqual(device.selection, "other/.Service")
 
 
 class DeviceWorkflowTest(unittest.TestCase):
@@ -180,6 +242,62 @@ class DeviceWorkflowTest(unittest.TestCase):
             self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
             self.manager.prepare(state, [])
             self.assertTrue(deploy.ancestor(self.root, source, state["head"]))
+
+    def test_submission_survives_interruption_while_waiting_for_device_lock(self):
+        root, source = self.work("interrupted-submitter", "pending.txt")
+        ref = f"refs/lami-device/{self.device.identity}/{PACKAGE}/{source}"
+        manager = deploy.Deployment(self.device_root, self.device, PACKAGE)
+
+        @contextmanager
+        def interrupt_wait(_manager):
+            # The CLI has submitted the commit, but has not acquired the device
+            # lock or changed the shared deployment registry.
+            self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
+            self.assertNotIn(source, self.manager.load()["queued"])
+            raise KeyboardInterrupt
+            yield
+
+        with self.manager.locked():
+            state = self.manager.load()
+            self.manager.prepare(state, [])
+            apk, receipt = self.candidate(self.manager, state, "built-before-submission")
+            with patch.object(deploy, "Device", return_value=self.device), \
+                    patch.object(deploy.Deployment, "locked", interrupt_wait), \
+                    patch.object(Path, "cwd", return_value=root), \
+                    patch.object(sys, "argv", ["device_update.py", "deploy", "--serial", self.device.serial,
+                                               "--include", "interrupted-submitter"]):
+                with self.assertRaises(KeyboardInterrupt):
+                    deploy.main()
+            self.command(self.root, "worktree", "remove", str(root))
+            self.command(self.root, "branch", "-D", "interrupted-submitter")
+            self.assertEqual(deploy.git(self.root, "rev-parse", ref), source)
+            self.assertFalse(self.manager.install(state, apk, receipt, options()))
+            self.assertEqual(self.device.installs, [])
+            self.assertIn(source, self.manager.load()["queued"])
+            with self.assertRaisesRegex(deploy.DeploymentError, "awaiting integration"):
+                manager.status(manager.load())
+            with self.assertRaisesRegex(deploy.DeploymentError, "stale"):
+                manager.install_apk(manager.load(), options(
+                    source=state["head"], apk=apk, sha256=deploy.sha256_file(apk)))
+            self.manager.prepare(state, [])
+            self.assertTrue(deploy.ancestor(self.root, source, state["head"]))
+            self.assertEqual(state["queued"], [])
+            self.install_candidate(self.manager, state, "after-recovering-submission")
+
+    def test_install_apk_checks_submissions_not_yet_in_the_registry(self):
+        _, source = self.work("new-submission", "new-submission.txt")
+        manager = deploy.Deployment(self.device_root, self.device, PACKAGE)
+        with manager.locked():
+            state = manager.load()
+            manager.prepare(state, [])
+            apk, _ = self.candidate(manager, state, "prebuilt")
+            manager.submit([source])
+            self.assertNotIn(source, manager.load()["queued"])
+            with self.assertRaisesRegex(deploy.DeploymentError, "stale"):
+                manager.install_apk(state, options(source=state["head"], apk=apk,
+                                                   sha256=deploy.sha256_file(apk)))
+            self.assertIn(source, manager.load()["queued"])
+            self.assertEqual(self.device.installs, [])
 
     def test_drift_observation_is_retained_if_another_apk_is_installed_later(self):
         with self.manager.locked():

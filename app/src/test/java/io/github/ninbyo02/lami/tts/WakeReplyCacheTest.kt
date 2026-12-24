@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -71,6 +72,37 @@ class WakeReplyCacheTest {
         cache.store(key, phrase, floatArrayOf(0.4f))
         assertTrue(cache.contains(key, phrase))
         assertArrayEquals(floatArrayOf(0.4f), cache.take(key)?.samples, 0f)
+    }
+
+    @Test
+    fun quietAndLoudRepliesAreBroughtToTheSameLevelWithoutClipping() {
+        val quiet = floatArrayOf(0.1f, -0.1f, 0.05f, -0.05f)
+        val loud = FloatArray(quiet.size) { quiet[it] * 4f }
+        val quietGain = requireNotNull(wakeReplyPlaybackGain(quiet))
+        val loudGain = requireNotNull(wakeReplyPlaybackGain(loud))
+        assertTrue(quietGain > 1f)
+        assertTrue(loudGain < 1f)
+        assertArrayEquals(FloatArray(quiet.size) { quiet[it] * quietGain },
+            FloatArray(loud.size) { loud[it] * loudGain }, 0.00001f)
+
+        val highPeak = FloatArray(100) { if (it == 0) 0.98f else 0.04f }
+        val gain = requireNotNull(wakeReplyPlaybackGain(highPeak))
+        assertTrue(highPeak.maxOf { abs(it * gain) } <= 0.900001f)
+    }
+
+    @Test
+    fun nearlySilentPreviouslyCachedReplyIsTreatedAsMissing() {
+        val directory = temporary.newFolder()
+        val cache = WakeReplyCache(directory)
+        val key = "selected-voice"
+        val phrase = WAKE_REPLY_PHRASES.first()
+        cache.store(key, phrase, floatArrayOf(0.1f))
+        val clip = directory.resolve(wakeReplyHash(key)).resolve("reply-0.f32le")
+        clip.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.0001f).array())
+
+        assertNull(wakeReplyPlaybackGain(floatArrayOf(0.0001f)))
+        assertFalse(cache.contains(key, phrase))
+        assertNull(cache.take(key))
     }
 
     @Test

@@ -39,9 +39,9 @@ struct Api {
   }
   Library library;
   Library accelerator;
-  explicit Api(const std::string& runtime_directory)
+  explicit Api(const std::string& runtime_directory, bool load_accelerator = true)
       : library(OpenLibrary(runtime_directory + "/libLiteRt.so")),
-        accelerator(OpenLibrary(runtime_directory + "/libLiteRtClGlAccelerator.so")) {}
+        accelerator(load_accelerator ? OpenLibrary(runtime_directory + "/libLiteRtClGlAccelerator.so") : Library()) {}
   template<class Function> Function Symbol(const char* name) {
     auto result = reinterpret_cast<Function>(dlsym(library.get(),name));
     if (!result) throw std::runtime_error(std::string("Missing LiteRT symbol: ") + name);

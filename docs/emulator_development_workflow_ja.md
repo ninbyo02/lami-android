@@ -18,6 +18,34 @@ AVDとADB serialは `scripts/emulator.env` の設定を使う。指定して起�
 
 APKの出力先は `build/emulator-chat-smoke/app`。固定応答はエミュレーター内のテスト用HTTPサーバーが返す。履歴確認後にテスト会話を削除し、AVDは起動したままにする。ビルドの依存がキャッシュ済みなら、末尾に `-- --offline` を指定できる。
 
+## DSP待機と内蔵ADBの検証
+
+Android 15の専用AVDで `-Plami.emulatorDspTest=true` を指定したStandardDebugを使う。検証用アプリIDは `io.github.ninbyo02.lami.dspemu`。実際のワイヤレスADB、TLSペア設定、shell UID 2000のサービス、Binder、音声アシスタントと日本語音声認識を通し、DSPのモデルロードと検出通知を模擬する。模擬DSPは通常のDebugでは無効で、Releaseには模擬実装を同梱しない。Qualcomm実機では音声検出精度と実際の消費電力も確認する。
+
+```sh
+./gradlew --build-cache -Plami.allowMissingQairt244Jni=true \
+  -Plami.standardNpuRuntimeEnabled=false \
+  -Plami.standardQairtNativeDir=build/no-qairt-dsp-emulator \
+  -Plami.voiceAuditionSherpaAar=app/libs/sherpa-onnx-1.13.6.aar \
+  -Plami.emulatorDspTest=true :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
+
+git lami-device probe-install --serial emulator-5560 \
+  --package io.github.ninbyo02.lami.dspemu \
+  --apk app/build/outputs/apk/standard/debug/app-standard-debug.apk
+git lami-device probe-install --serial emulator-5560 \
+  --package io.github.ninbyo02.lami.dspemu.test \
+  --apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
+
+adb -s emulator-5560 shell am instrument -w -r \
+  -e class io.github.ninbyo02.lami.asr.platform.sva.SvaEmulatorStandbyTest \
+  -e svaEmulatorAudit true \
+  io.github.ninbyo02.lami.dspemu.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+初回はAVDの開発者向けオプションでワイヤレスデバッグを許可し、「ペア設定コードによるペア設定」を表示する。テストの実行時に表示されたペア設定用のポートと6桁コードを `-e svaPairingPort <ポート> -e svaPairingCode <コード>` として追加する。以降は保存済みのLAMIのペア設定を使用する。
+
+テストはワイヤレスデバッグの停止・再開、接続ポートの変更、shellプロセスの終了、画面消灯、音声アシスタントの一時的な選択変更を行うため、専用AVDを使う。Shizukuが未導入であることを確認した上で、自動接続、Binder切断後の再接続、無音候補の再待機、CPU待機への退避と静音時の復帰、WakeLockの解放を検証する。
+
 ## PC CPU推論とGoogle TTSを使う環境
 
 PCデスクトップ／アプリ一覧の **LAMI Emulator Development** から起動できる。
