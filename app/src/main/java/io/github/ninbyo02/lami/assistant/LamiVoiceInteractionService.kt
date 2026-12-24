@@ -207,7 +207,20 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                             WakeWordStandby.update(WakeWordStandbyStatus.ERROR)
                             return@collectLatest
                         }
-                        listen(phrase, recovery, microphone)
+                        coroutineScope {
+                            val connection = if (microphone.headsetDeviceId == null && SvaWakeWordStore.isEnabled(applicationContext)) {
+                                launch(Dispatchers.IO) {
+                                    SvaLocalShell.maintainAutomaticConnection(applicationContext) {
+                                        hasMicrophonePermission(this@LamiVoiceInteractionService) && audio.mode == AudioManager.MODE_NORMAL
+                                    }
+                                }
+                            } else null
+                            try {
+                                listen(phrase, recovery, microphone)
+                            } finally {
+                                connection?.cancel()
+                            }
+                        }
                     }
                 }
             }
@@ -244,9 +257,6 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
                             }
                         }
                         val dspRequested = SvaWakeWordStore.isEnabled(applicationContext)
-                        if (microphone.headsetDeviceId == null && dspRequested) {
-                            SvaLocalShell.requestAutomaticStart(applicationContext)
-                        }
                         // Keep recovery across voice input and reply playback. Consume a pending
                         // retry when starting a DSP attempt, including when its model is unavailable.
                         // A selected headset requires PCM from Android's communication input
