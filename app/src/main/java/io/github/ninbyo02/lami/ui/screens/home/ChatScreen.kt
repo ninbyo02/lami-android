@@ -12729,6 +12729,14 @@ internal fun Home(
                                             autoRouteServerConfirmed = false
                                         }
                                     }
+                                    LaunchedEffect(autoRouteTicket) {
+                                        val ticket = autoRouteTicket ?: return@LaunchedEffect
+                                        delay(30_000L)
+                                        if (autoRouteTicket == ticket) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                        }
+                                    }
                                     LaunchedEffect(autoRouteTicket, autoRouteServerConfirmed, latestAutoRouteInput, localChatHistoryReady,
                                         isInferenceRunningUi, hasComposerMedia, webSearchMode, liveConversation.sessionId) {
                                         val ticket = autoRouteTicket ?: return@LaunchedEffect
@@ -12844,7 +12852,7 @@ internal fun Home(
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = autoRouteRequest == null && autoRouteTicket == null && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
+                                        enabled = autoRouteRequest == null && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
                                             spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && displayedChatReady &&
