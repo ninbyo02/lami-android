@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import io.github.ninbyo02.lami.laya.allowsServer
+import io.github.ninbyo02.lami.laya.routingServerIdentity
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -637,6 +639,7 @@ class OllamaViewModel(
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
         onLiveAnswerRetry: (() -> Unit)? = null,
+        expectedAutoRoutingServer: String? = null,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -672,6 +675,16 @@ class OllamaViewModel(
             val activeRemoteProvider = profile.provider
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
+            if (expectedAutoRoutingServer != null) {
+                val currentIdentity = routingServerIdentity(activeRemoteProvider, activeBaseUrl)
+                val settings = settingsPreferences.autoRoutingSettingsFlow.first()
+                check(currentIdentity == expectedAutoRoutingServer && settings.allowsServer(currentIdentity, codexEnabled)) {
+                    "AUTOの送信先または許可設定が変更されました。もう一度選択してください。"
+                }
+                check(!isLiveConversation && attachmentUris.isEmpty() && audioUri == null && videoAttachmentUri == null) {
+                    "AUTOの送信は通常のテキスト会話に限定されています。"
+                }
+            }
             val useCodex = codexEnabled && !isLiveConversation
             val instructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")

@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.spaces.compileCodeModeTypeScript
 import io.github.ninbyo02.lami.spaces.compileSandboxCodeModeTypeScript
 import io.github.ninbyo02.lami.task.CodeModeCoordinator
+import io.github.ninbyo02.lami.task.CodeModeProposalRoute
+import io.github.ninbyo02.lami.task.CodeModeRoutedSource
+import io.github.ninbyo02.lami.laya.RoutingDestination
 import io.github.ninbyo02.lami.task.CodeModeSandbox
 import io.github.ninbyo02.lami.task.CodeModeTemplateGenerator
 import io.github.ninbyo02.lami.task.EffectKind
@@ -46,6 +49,8 @@ internal fun CodeModePlanDialog(
     var isolated by remember { mutableStateOf(true) }
     var source by remember { mutableStateOf(CodeModeCoordinator.SANDBOX_SAMPLE) }
     var request by remember { mutableStateOf("") }
+    var serverModel by remember { mutableStateOf("") }
+    var proposalRoute by remember { mutableStateOf<CodeModeProposalRoute?>(null) }
     var digest by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<TaskPlan?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -65,6 +70,7 @@ internal fun CodeModePlanDialog(
                         enabled = !busy,
                         onCheckedChange = {
                             isolated = it
+                            proposalRoute = null
                             source = if (it) CodeModeCoordinator.SANDBOX_SAMPLE else CodeModePlan.SAMPLE_SOURCE
                             preview = null
                             digest = null
@@ -77,7 +83,7 @@ internal fun CodeModePlanDialog(
                 if (isolated) {
                     OutlinedTextField(
                         value = request,
-                        onValueChange = { if (it.length <= 120) request = it },
+                        onValueChange = { if (it.length <= 120) { request = it; proposalRoute = null } },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().testTag("code_mode_request"),
                         label = { Text("定型依頼（端末診断・承認デモ）") },
@@ -105,6 +111,58 @@ internal fun CodeModePlanDialog(
                             }
                         },
                     ) { Text("定型コードを提案（実行しない）") }
+                    OutlinedTextField(
+                        value = serverModel,
+                        onValueChange = { if (it.length <= 120) { serverModel = it; proposalRoute = null } },
+                        enabled = !busy,
+                        label = { Text("サーバー生成モデル名（任意）") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    TextButton(
+                        enabled = !busy && request.isNotBlank(),
+                        onClick = {
+                            val submitted = request
+                            val model = serverModel
+                            busy = true
+                            error = null
+                            proposalRoute = null
+                            scope.launch {
+                                try {
+                                    proposalRoute = CodeModeRoutedSource.prepare(context, submitted, model)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    error = "AI生成先を判定できません。AUTO設定・モデルを確認してください。"
+                                } finally { busy = false }
+                            }
+                        },
+                    ) { Text("LayaでAI生成先を判定（通信なし）") }
+                    proposalRoute?.let { route ->
+                        Text(route.label)
+                        if (route.destination == RoutingDestination.SERVER) Text(
+                            "確認して生成すると、依頼文と制約だけを上記のサーバーに送信します。費用が発生する場合があります。会話履歴・ファイル・ツール権限は送りません。"
+                        )
+                        TextButton(
+                            enabled = !busy && route.destination != RoutingDestination.ASK_USER,
+                            onClick = {
+                                busy = true
+                                preview = null
+                                digest = null
+                                error = null
+                                scope.launch {
+                                    try {
+                                        source = CodeModeRoutedSource.generate(context, route)
+                                        proposalRoute = null
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        error = "AIコード提案に失敗しました。自動で別のモデルへ再送していません。"
+                                    } finally { busy = false }
+                                }
+                            },
+                        ) { Text("確認してAIコード提案（実行しない）") }
+                    }
                 }
                 OutlinedTextField(
                     value = source,

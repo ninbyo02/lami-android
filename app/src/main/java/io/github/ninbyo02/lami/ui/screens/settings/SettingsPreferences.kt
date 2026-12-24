@@ -24,6 +24,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.laya.AutoRoutingSettings
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.SpriteSheetSelection
 import io.github.ninbyo02.lami.data.normalize
@@ -568,6 +569,10 @@ class SettingsPreferences(private val context: Context) {
     private val legacyGenericGenieXPathKey = stringPreferencesKey("geniex_legacy_generic_model_path")
     private val localModelEngineKey = stringPreferencesKey("local_model_engine")
     private val inferenceTargetKey = stringPreferencesKey("inference_target")
+    private val autoRoutingEnabledKey = booleanPreferencesKey("laya_auto_routing")
+    private val autoRoutingServerKey = stringPreferencesKey("laya_auto_routing_server")
+    private val autoRoutingSubscriptionKey = booleanPreferencesKey("laya_auto_codex_subscription")
+    private val autoRoutingApiKey = booleanPreferencesKey("laya_auto_codex_api")
     private val inferenceStatsDisplayModeKey = stringPreferencesKey("inference_stats_display_mode")
     private val preferredBackendDryRunKey = stringPreferencesKey("lami_dev_preferred_backend_dry_run")
     private val markdownStreamingModeKey = stringPreferencesKey("dev_markdown_streaming_mode")
@@ -938,6 +943,26 @@ class SettingsPreferences(private val context: Context) {
     }.distinctUntilChanged()
 
     val inferenceTargetFlow: Flow<InferenceTarget> = context.dataStore.data.map(::readInferenceTarget)
+
+    internal val autoRoutingSettingsFlow: Flow<AutoRoutingSettings> = context.dataStore.data.map { values ->
+        if (!BuildConfig.DEBUG) AutoRoutingSettings() else AutoRoutingSettings(
+            enabled = values[autoRoutingEnabledKey] == true,
+            allowedServer = values[autoRoutingServerKey],
+            includeCodexSubscription = values[autoRoutingSubscriptionKey] == true,
+            includeCodexApi = values[autoRoutingApiKey] == true,
+        )
+    }.distinctUntilChanged()
+
+    internal suspend fun saveAutoRoutingSettings(value: AutoRoutingSettings) {
+        check(BuildConfig.DEBUG)
+        context.dataStore.edit { values ->
+            values[autoRoutingEnabledKey] = value.enabled
+            if (value.allowedServer == null) values.remove(autoRoutingServerKey)
+            else values[autoRoutingServerKey] = value.allowedServer
+            values[autoRoutingSubscriptionKey] = value.includeCodexSubscription
+            values[autoRoutingApiKey] = value.includeCodexApi
+        }
+    }
 
     private fun readInferenceTarget(preferences: Preferences): InferenceTarget {
         val stored = preferences[inferenceTargetKey]

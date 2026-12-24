@@ -58,6 +58,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import io.github.ninbyo02.lami.api.RetrofitClient
+import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.laya.AutoRoutingSettings
+import io.github.ninbyo02.lami.laya.routingServerIdentity
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.api.ssh.isSshServerHost
@@ -99,6 +102,10 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
     val preferences = remember(context) { SettingsPreferences(context) }
     val groups by profiles.groups.collectAsState(initial = emptyList())
     val activeProfile by remember(preferences) { preferences.remoteConnectionProfileFlow }.collectAsState(initial = null)
+    val autoRouting by remember(preferences) { preferences.autoRoutingSettingsFlow }.collectAsState(initial = AutoRoutingSettings())
+    val routingIdentity = activeProfile?.let {
+        routingServerIdentity(it.provider, activeUrl)?.takeUnless { _ -> it.codex.isActive(it.provider) }
+    }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var addingPc by remember { mutableStateOf(false) }
@@ -143,6 +150,43 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { notice = ""; scanningSetup = true }, enabled = !busy) { Text("QRでPCを追加") }
                         TextButton(onClick = { notice = ""; addingPc = true }, enabled = !busy) { Text("PCを追加") }
+                    }
+                }
+                if (BuildConfig.DEBUG) item {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Laya 自動ルーティング（試験）", style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(autoRouting.enabled, { value ->
+                                    operate { preferences.saveAutoRoutingSettings(autoRouting.copy(enabled = value)) }
+                                }, enabled = !busy)
+                                Text("AUTO（オフの場合は従来の手動選択）")
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(routingIdentity != null && autoRouting.allowedServer == routingIdentity, { value ->
+                                    operate {
+                                        preferences.saveAutoRoutingSettings(autoRouting.copy(
+                                            allowedServer = if (value) routingIdentity else null,
+                                        ))
+                                    }
+                                }, enabled = !busy && autoRouting.enabled && routingIdentity != null)
+                                Text("現在のサーバーをAUTO候補にする")
+                            }
+                            Text("サーバーへの送信は毎回確認。接続先が変われば再許可が必要です。Codex作業モードは会話AUTOの対象外。", style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(autoRouting.includeCodexSubscription, { value ->
+                                    operate { preferences.saveAutoRoutingSettings(autoRouting.copy(includeCodexSubscription = value)) }
+                                }, enabled = !busy && autoRouting.enabled)
+                                Text("開発候補：Codex ChatGPT契約（実行未有効）")
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(autoRouting.includeCodexApi, { value ->
+                                    operate { preferences.saveAutoRoutingSettings(autoRouting.copy(includeCodexApi = value)) }
+                                }, enabled = !busy && autoRouting.enabled)
+                                Text("開発候補：Codex API課金（実行未有効）")
+                            }
+                            Text("開発候補の設定だけでは認証・課金・リポジトリ変更を許可しません。", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 if (groups.isEmpty()) item { Text("PCを追加して、利用するサービスを選択してください。") }
