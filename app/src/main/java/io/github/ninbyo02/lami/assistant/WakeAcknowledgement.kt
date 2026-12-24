@@ -14,6 +14,7 @@ import io.github.ninbyo02.lami.tts.WakeReplyReferenceVoice
 import io.github.ninbyo02.lami.tts.isWiredSpeechOutput
 import io.github.ninbyo02.lami.tts.playVoicePcm
 import io.github.ninbyo02.lami.tts.wakeReplyPlaybackGain
+import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.util.DebugTraceFile
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicReference
@@ -28,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -87,7 +89,10 @@ internal suspend fun playWakeAcknowledgement(
                     withTimeoutOrNull(REPLY_PLAYBACK_TIMEOUT_MS) {
                         val output = mediaOutput ?: if (headset) awaitHeadsetOutput(audio, expectedBluetoothInputType) else null
                         val wired = output != null && isWiredSpeechOutput(output.type)
-                        val gain = if (wired) checkNotNull(wakeReplyPlaybackGain(samples, wired = true)) else defaultGain
+                        val gain = if (wired) {
+                            val modelId = SettingsPreferences(context).ttsVoiceModelIdFlow.first()
+                            checkNotNull(wakeReplyPlaybackGain(samples, wiredVoiceModelId = modelId))
+                        } else defaultGain
                         val playbackSamples = FloatArray(samples.size) { samples[it] * gain }
                         try {
                             val outputType = if (output?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {

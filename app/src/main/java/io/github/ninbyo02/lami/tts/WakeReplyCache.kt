@@ -15,8 +15,6 @@ internal val WAKE_REPLY_PHRASES = listOf("はい！", "はーい！", "どうぞ
 internal const val WAKE_REPLY_MAX_MS = 1_800
 private const val WAKE_REPLY_MAX_SAMPLES = LamiPcmContract.SAMPLE_RATE * WAKE_REPLY_MAX_MS / 1_000
 internal const val WAKE_REPLY_MAX_BYTES = WAKE_REPLY_MAX_SAMPLES * Float.SIZE_BYTES
-// Archived Light5 chat replies are about 0.10 RMS. Leave the wired cue slightly below them.
-private const val WIRED_WAKE_REPLY_RMS = 0.09f
 
 /** A small, disposable bank of previously synthesized replies for one voice revision. */
 internal class WakeReplyCache(private val root: File, private val random: Random = Random.Default) {
@@ -105,7 +103,7 @@ internal fun decodeWakeReplyPcm(bytes: ByteArray): FloatArray? {
 }
 
 /** Match short replies by RMS, leaving headroom for their loudest sample. */
-internal fun wakeReplyPlaybackGain(samples: FloatArray, wired: Boolean = false): Float? {
+internal fun wakeReplyPlaybackGain(samples: FloatArray, wiredVoiceModelId: String? = null): Float? {
     if (samples.isEmpty() || samples.size > WAKE_REPLY_MAX_SAMPLES) return null
     var peak = 0f
     var energy = 0.0
@@ -119,7 +117,14 @@ internal fun wakeReplyPlaybackGain(samples: FloatArray, wired: Boolean = false):
     val gain = minOf(0.16f / rms, 0.9f / peak, 8f)
     // Reject effectively silent synthesis rather than playing amplified noise.
     if (rms * gain < 0.04f) return null
-    return if (wired) minOf(gain, WIRED_WAKE_REPLY_RMS / rms) else gain
+    return if (wiredVoiceModelId != null) minOf(gain, wiredWakeReplyRms(wiredVoiceModelId) / rms) else gain
+}
+
+/** Calibrated against the archived chat speech for each model. Light5 supplies the default reference. */
+private fun wiredWakeReplyRms(modelId: String): Float = when (modelId) {
+    QWEN_LAMI_VOICE_MODEL_ID, QWEN_LAMI_GPU_VOICE_MODEL_ID, QWEN_LAMI_REALTIME_VOICE_MODEL_ID -> 0.056f
+    "irodori-tts:pdd2-cpu", "irodori-tts:pdd2-hybrid" -> 0.13f
+    else -> 0.09f
 }
 
 internal fun wakeReplyHash(value: String): String = MessageDigest.getInstance("SHA-256")
