@@ -156,7 +156,7 @@ internal fun AssistantCaptureEffect(
                 if (owned.fromWakeWord) {
                     WakeWordStandby.acquireInteractiveCommunicationRoute().use {
                         replyBeforeCommand(
-                            context, microphone, latestPrepareWakeReply, requireHeadsetMedia = false,
+                            context, microphone, latestPrepareWakeReply, requireBluetoothMedia = false,
                         ) { IntegratedAssistantRequests.isLatest(owned.id) && isAssistantInputUnlocked(context) }
                     }
                 }
@@ -246,7 +246,7 @@ private suspend fun captureOnce(
                 context.getSystemService(AudioManager::class.java)?.let(::readWakeReplyMediaVolume)
             } else null
             val acknowledgementPlayed = fromWakeWord && replyBeforeCommand(
-                context, microphone, prepareWakeReply, requireHeadsetMedia = true, authorized = authorized,
+                context, microphone, prepareWakeReply, requireBluetoothMedia = true, authorized = authorized,
             )
             if (!authorized()) {
                 IntegratedAssistantRequests.cancel(requestId)
@@ -298,26 +298,26 @@ private suspend fun captureOnce(
     }
 }
 
-/** Prefer the headset's media playback before opening the command microphone. */
+/** Play before opening SCO or when the wake detector already has the command. */
 private suspend fun replyBeforeCommand(
     context: Context,
     microphone: LiveConversationMicPreference,
     prepareReply: suspend () -> FloatArray?,
-    requireHeadsetMedia: Boolean,
+    requireBluetoothMedia: Boolean,
     authorized: () -> Boolean,
 ): Boolean = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java) ?: return@withContext false
-    val headset = runCatching {
+    val scoHeadset = runCatching {
         selectLiveConversationOutput(audio.availableCommunicationDevices, audio.communicationDevice, microphone)
+            ?.takeIf { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
     }.getOrNull()
-    val media = if (headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-        bluetoothSpeechMediaOutput(audio, headset)
-    } else {
-        RoutedSpeechOutput.current(context, AudioAttributes.USAGE_MEDIA)?.device?.takeIf {
-            isWiredSpeechOutput(it.type) && (!requireHeadsetMedia || it.id == headset?.id)
-        } ?: bluetoothSpeechMediaOutput(audio)
+    val wiredMedia = if (!requireBluetoothMedia && scoHeadset == null) {
+        RoutedSpeechOutput.current(context, AudioAttributes.USAGE_MEDIA)?.device?.takeIf { isWiredSpeechOutput(it.type) }
+    } else null
+    val media = wiredMedia ?: bluetoothSpeechMediaOutput(audio, scoHeadset)
+    if ((requireBluetoothMedia && media == null) || !authorized()) {
+        return@withContext false
     }
-    if ((requireHeadsetMedia && media == null) || !authorized()) return@withContext false
     val reply = prepareWakeAcknowledgement(prepareReply)
     if (!authorized()) {
         reply?.fill(0f)

@@ -501,7 +501,13 @@ internal suspend fun playVoicePcm(
     val rate = LamiPcmContract.SAMPLE_RATE
     val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
     check(minimum > 0) { "端末の音声出力を初期化できませんでした" }
-    val usage = voicePcmUsage(output?.type, communicationUsage)
+    val usage = if (!communicationUsage &&
+        voicePcmUsesMedia(output?.type)
+    ) {
+        AudioAttributes.USAGE_MEDIA
+    } else {
+        AudioAttributes.USAGE_VOICE_COMMUNICATION
+    }
     val track = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -690,13 +696,9 @@ internal suspend fun playVoicePcm(
     }
 }
 
-internal fun voicePcmUsage(outputType: Int?, communicationUsage: Boolean): Int =
-    when {
-        communicationUsage -> AudioAttributes.USAGE_VOICE_COMMUNICATION
-        outputType == null || outputType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
-            outputType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || isWiredSpeechOutput(outputType) -> AudioAttributes.USAGE_MEDIA
-        else -> AudioAttributes.USAGE_VOICE_COMMUNICATION
-    }
+internal fun voicePcmUsesMedia(outputType: Int?): Boolean =
+    outputType == null || outputType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+        outputType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || isWiredSpeechOutput(outputType)
 
 private suspend fun writeAuditionSamples(
     track: AudioTrack, samples: FloatArray, start: Int, onProgress: (() -> Unit)?,

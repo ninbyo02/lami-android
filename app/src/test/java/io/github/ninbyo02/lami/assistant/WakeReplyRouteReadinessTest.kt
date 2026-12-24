@@ -1,13 +1,11 @@
 package io.github.ninbyo02.lami.assistant
 
-import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import io.github.ninbyo02.lami.tts.PcmRouteReadiness
-import io.github.ninbyo02.lami.tts.voicePcmUsage
+import io.github.ninbyo02.lami.tts.voicePcmUsesMedia
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,16 +15,11 @@ import org.junit.Test
 class WakeReplyRouteReadinessTest {
     @Test
     fun wiredWakeReplyUsesTheSameMediaUsageAsChatSpeech() {
-        val chatUsage = voicePcmUsage(null, communicationUsage = false)
-        assertEquals(AudioAttributes.USAGE_MEDIA, chatUsage)
-        for (type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)) {
-            assertEquals(chatUsage, voicePcmUsage(type, communicationUsage = false))
-            assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                voicePcmUsage(type, communicationUsage = true))
-        }
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION,
-            voicePcmUsage(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, communicationUsage = true))
-        assertEquals(chatUsage, voicePcmUsage(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, communicationUsage = false))
+        assertTrue(voicePcmUsesMedia(null))
+        assertTrue(voicePcmUsesMedia(AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertTrue(voicePcmUsesMedia(AudioDeviceInfo.TYPE_USB_HEADSET))
+        assertTrue(voicePcmUsesMedia(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertFalse(voicePcmUsesMedia(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
     }
 
     @Test

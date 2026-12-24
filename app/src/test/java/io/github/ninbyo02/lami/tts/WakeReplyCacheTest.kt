@@ -92,21 +92,6 @@ class WakeReplyCacheTest {
     }
 
     @Test
-    fun nearlySilentPreviouslyCachedReplyIsTreatedAsMissing() {
-        val directory = temporary.newFolder()
-        val cache = WakeReplyCache(directory)
-        val key = "selected-voice"
-        val phrase = WAKE_REPLY_PHRASES.first()
-        cache.store(key, phrase, floatArrayOf(0.1f))
-        val clip = directory.resolve(wakeReplyHash(key)).resolve("reply-0.f32le")
-        clip.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.0001f).array())
-
-        assertNull(wakeReplyPlaybackGain(floatArrayOf(0.0001f)))
-        assertFalse(cache.contains(key, phrase))
-        assertNull(cache.take(key))
-    }
-
-    @Test
     fun wiredBundledRepliesStaySlightlyBelowTheMeasuredChatLevel() {
         val directory = File("src/main/assets/wake_word/lami_replies")
         for (index in WAKE_REPLY_PHRASES.indices) {
@@ -119,6 +104,21 @@ class WakeReplyCacheTest {
             assertTrue(wiredGain < regularGain)
             assertTrue(samples.maxOf { abs(it * wiredGain) } <= 0.900001f)
         }
+    }
+
+    @Test
+    fun nearlySilentPreviouslyCachedReplyIsTreatedAsMissing() {
+        val directory = temporary.newFolder()
+        val cache = WakeReplyCache(directory)
+        val key = "selected-voice"
+        val phrase = WAKE_REPLY_PHRASES.first()
+        cache.store(key, phrase, floatArrayOf(0.1f))
+        val clip = directory.resolve(wakeReplyHash(key)).resolve("reply-0.f32le")
+        clip.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.0001f).array())
+
+        assertNull(wakeReplyPlaybackGain(floatArrayOf(0.0001f)))
+        assertFalse(cache.contains(key, phrase))
+        assertNull(cache.take(key))
     }
 
     @Test
