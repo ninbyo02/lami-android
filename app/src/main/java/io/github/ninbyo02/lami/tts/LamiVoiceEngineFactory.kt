@@ -81,7 +81,7 @@ object LamiVoiceEngineFactory {
                         requireNotNull(playback.begin(LiveVoiceOutput.PCM_REPLY)).use { owner ->
                             withContext(owner) {
                                 if (playPcm == null || currentCoroutineContext()[SpeechOutputAuthorization] != null) {
-                                    playVoicePcm(chunks, started, prepareTrackBeforePcm = readAhead)
+                                    playVoicePcm(chunks, started, prepareTrackBeforePcm = readAhead, mediaContext = app)
                                 }
                                 else playPcm(chunks, started)
                             }
