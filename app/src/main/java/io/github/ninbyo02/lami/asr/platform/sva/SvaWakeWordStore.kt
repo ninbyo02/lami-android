@@ -379,7 +379,12 @@ internal object SvaWakeWordStore {
     private fun trainingFile(context: Context, modelId: String) = File(trainingDirectory(context), "$modelId.bin")
     private fun preferences(context: Context) = context.getSharedPreferences("qualcomm-sva", Context.MODE_PRIVATE)
 
-    private fun vendorVersion(context: Context): Long? = try {
-        context.packageManager.getPackageInfo(VENDOR_PACKAGE, PackageManager.PackageInfoFlags.of(0)).longVersionCode
-    } catch (_: PackageManager.NameNotFoundException) { null }
+    private fun vendorVersion(context: Context): Long? {
+        // The dedicated emulator APK uses its own model identity. A simulated
+        // enrollment must never be accepted by the hardware backend.
+        if (SvaDspSimulation.enabled()) return -1L
+        return try {
+            context.packageManager.getPackageInfo(VENDOR_PACKAGE, PackageManager.PackageInfoFlags.of(0)).longVersionCode
+        } catch (_: PackageManager.NameNotFoundException) { null }
+    }
 }

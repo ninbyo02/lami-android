@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.assistant
 import android.os.SystemClock
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordDetection
 import io.github.ninbyo02.lami.asr.platform.sva.SvaArmResult
+import io.github.ninbyo02.lami.asr.platform.sva.SvaDspSimulation
 import java.io.Closeable
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,7 +28,7 @@ internal enum class WakeWordStandbyStatus(val label: String) {
 
 internal enum class WakeWordVerificationResult { NONE, PENDING, CONFIRMED, BIASED_CONFIRMED, REJECTED, INTERRUPTED }
 
-internal enum class WakeWordBackend { INACTIVE, CPU, QUALCOMM_SVA }
+internal enum class WakeWordBackend { INACTIVE, CPU, QUALCOMM_SVA, SIMULATED_DSP }
 
 internal data class WakeWordBackendState(
     val backend: WakeWordBackend,
@@ -116,7 +117,9 @@ internal object WakeWordStandby {
                 lastRejectedRearmMillis = rejectedRearmMillis,
             )
         }
-        mutableBackend.value = WakeWordBackendState(WakeWordBackend.QUALCOMM_SVA)
+        mutableBackend.value = WakeWordBackendState(
+            if (SvaDspSimulation.enabled()) WakeWordBackend.SIMULATED_DSP else WakeWordBackend.QUALCOMM_SVA,
+        )
         update(WakeWordStandbyStatus.LISTENING)
     }
 
@@ -200,7 +203,7 @@ internal object WakeWordStandby {
                 lastHapticRequested = hapticRequested,
             )
         }
-        if (mutableBackend.value.backend == WakeWordBackend.QUALCOMM_SVA) {
+        if (mutableBackend.value.backend in setOf(WakeWordBackend.QUALCOMM_SVA, WakeWordBackend.SIMULATED_DSP)) {
             sva.update { it.copy(confirmations = it.confirmations + 1,
                 lastTriggerToFeedbackMs = (SystemClock.elapsedRealtime() - it.lastTriggerElapsedMs).coerceAtLeast(0L)) }
         }
