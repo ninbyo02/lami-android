@@ -43,12 +43,7 @@ class VerifyBundleSignature {
                 if (signers == null || signers.length != 1) {
                     throw new SecurityException("AAB entry must have exactly one signer");
                 }
-                var certificates = signers[0].getSignerCertPath().getCertificates();
-                if (certificates.isEmpty()) {
-                    throw new SecurityException("Missing AAB signer certificate");
-                }
-                // Java 17 compatibility: List.getFirst() was added in Java 21.
-                var certificate = certificates.get(0);
+                var certificate = signers[0].getSignerCertPath().getCertificates().getFirst();
                 var fingerprint = HexFormat.of().formatHex(
                         MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded()));
                 if (!fingerprint.equals(args[1])) {
