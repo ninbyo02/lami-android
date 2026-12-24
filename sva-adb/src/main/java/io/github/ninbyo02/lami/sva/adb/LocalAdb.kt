@@ -13,7 +13,11 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLSocket
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.conscrypt.Conscrypt
 
@@ -76,7 +80,7 @@ object LocalAdb {
             "io.github.ninbyo02.lami.asr.platform.sva.SvaShellStarter " +
             "${quote(context.packageName)} ${appInfo.uid} $token </dev/null >/dev/null 2>&1 & sleep 0.5"
         val identity = AdbIdentity.load(context, allowCreate = false)
-        connect(port).use { socket ->
+        useStartSocket(port) { socket ->
             val plainInput = DataInputStream(socket.inputStream)
             val plainOutput = DataOutputStream(socket.outputStream)
             writeMessage(plainOutput, A_CNXN, A_VERSION, 4096, "host::\u0000".toByteArray())
@@ -106,9 +110,27 @@ object LocalAdb {
         }
     }
 
-    private fun connect(port: Int): Socket {
+    private suspend fun useStartSocket(port: Int, block: (Socket) -> Unit) = coroutineScope {
+        Socket().use { socket ->
+            // A Wi-Fi loss can cancel the attempt during blocking ADB I/O.
+            val closeOnCancel = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    runCatching { socket.close() }
+                }
+            }
+            try {
+                connect(port, socket)
+                block(socket)
+            } finally {
+                closeOnCancel.cancel()
+            }
+        }
+    }
+
+    private fun connect(port: Int, socket: Socket = Socket()): Socket {
         require(port in 1..65535)
-        val socket = Socket()
         try {
             socket.connect(InetSocketAddress(HOST, port), 3_000)
             socket.soTimeout = 5_000

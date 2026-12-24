@@ -4,6 +4,7 @@ import android.app.UiAutomation
 import android.content.ComponentName
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,6 +82,34 @@ class SvaEmulatorStandbyTest {
             val recoveredPid = awaitDsp()
             assertNotEquals(restartedPid, recoveredPid)
             Log.i(TAG, "Recovered after wireless restart: port $originalPort -> $newPort, shell PID $recoveredPid")
+        }
+    }
+
+    @Test(timeout = 300_000)
+    fun stopsAutomaticAttemptsWithoutWifiAndRestartsOnReconnect() = runBlocking {
+        withSimulation(captures = 0) {
+            val originalPid = awaitDsp()
+            val attempts = automaticStartAttempts()
+            try {
+                shell("svc wifi disable")
+                await("Wi-Fi is off") {
+                    shell("cmd wifi status").lineSequence().firstOrNull() == "Wifi is disabled"
+                }
+                if (shellPid() == originalPid) shell("kill $originalPid")
+                awaitCpu()
+                // Cover a complete retry interval with no Wi-Fi network.
+                delay(32_000)
+                assertEquals("There must be no local ADB attempts without Wi-Fi", attempts, automaticStartAttempts())
+                assertTrue(isCpuListening())
+
+                restoreWifi()
+                await("Wi-Fi recovery starts local ADB", 10_000) { automaticStartAttempts() > attempts }
+                setWirelessDebugging(true)
+                assertNotEquals(originalPid, awaitDsp())
+                Log.i(TAG, "Wi-Fi loss suspended local ADB retries, and reconnect restored DSP standby")
+            } finally {
+                withContext(NonCancellable) { restoreWifi() }
+            }
         }
     }
 
@@ -235,6 +264,15 @@ class SvaEmulatorStandbyTest {
             shell("settings get global adb_wifi_enabled") == expected
         }
         delay(1000) // The TLS listener and mDNS announcement change asynchronously.
+    }
+
+    private fun automaticStartAttempts(): Int =
+        shell("logcat -d --pid=${Process.myPid()} -s LamiSva:D").lineSequence()
+            .count { it.endsWith("local_shell_auto_start") }
+
+    private suspend fun restoreWifi() {
+        shell("svc wifi enable")
+        await("Wi-Fi has an IPv4 address") { shell("ip -o -4 addr show wlan0").contains(" inet ") }
     }
 
     private suspend fun discoveredPort(): Int = requireNotNull(withTimeoutOrNull(15_000) {

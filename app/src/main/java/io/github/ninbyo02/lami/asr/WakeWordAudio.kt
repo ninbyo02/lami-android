@@ -24,6 +24,7 @@ import io.github.ninbyo02.lami.asr.foundation.vad.VadEvent
 import io.github.ninbyo02.lami.asr.foundation.wake.JapaneseWakeWord
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordAudioHistory
 import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordDetection
+import io.github.ninbyo02.lami.asr.foundation.wake.WakeWordStandbySilence
 import io.github.ninbyo02.lami.asr.platform.audio.AndroidAudioRecordInput
 import io.github.ninbyo02.lami.asr.platform.audio.AndroidMicrophonePermissionGate
 import io.github.ninbyo02.lami.asr.platform.audio.AudioInputSource
@@ -423,7 +424,7 @@ private class WakeStandbyRetry : Exception()
 /** Reuse the existing bounded AudioRecord owner and keep the keyword stream independent of speech endpoints. */
 private class WakeMicrophone(
     private val context: Context,
-    sourceType: AudioInputSource = AudioInputSource.MIC,
+    private val sourceType: AudioInputSource = AudioInputSource.MIC,
     input: AudioCaptureInput? = null,
     expectedBluetoothInputType: Int? = null,
 ) : AutoCloseable {
@@ -467,6 +468,9 @@ private class WakeMicrophone(
         val history = WakeWordAudioHistory(historyCapacity)
         val pcm = FloatArray(FRAME_SAMPLES)
         val quietRetry = retryWhenIdle?.let(::SvaQuietRetry)
+        val standbySilence = if (maxKeywordSamples == null && sourceType == AudioInputSource.MIC) {
+            WakeWordStandbySilence()
+        } else null
         var ready = false
         var searchedSamples = 0
         try {
@@ -476,8 +480,17 @@ private class WakeMicrophone(
                     ready = true
                     onReady()
                 }
+                val action = standbySilence?.accept(pcm)
+                val onsetHit = if (action == WakeWordStandbySilence.Action.RESUME) {
+                    // A skipped interval is a stream discontinuity. Replay the actual
+                    // preceding audio, including any quiet part of the first syllable.
+                    spotter.reset()
+                    val onset = history.recent(WakeWordStandbySilence.PREROLL_SAMPLES)
+                    try { spotter.accept(onset) } finally { onset.fill(0f) }
+                } else null
                 history.append(pcm)
-                val hit = spotter.acceptStandbyFrame(pcm)
+                val hit = if (action == WakeWordStandbySilence.Action.SKIP) null
+                    else onsetHit ?: spotter.acceptStandbyFrame(pcm)
                 if (maxKeywordSamples != null) searchedSamples += pcm.size
                 if (hit == null) {
                     if (maxKeywordSamples != null && searchedSamples >= maxKeywordSamples) throw WakeCaptureEnded()
