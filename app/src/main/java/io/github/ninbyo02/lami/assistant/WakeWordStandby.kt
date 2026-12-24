@@ -77,6 +77,7 @@ internal data class WakeWordVerificationDiagnostics(
 internal object WakeWordStandby {
     val microphone = Mutex()
     private val communicationRoute = Mutex()
+    private val standbyCommunicationRoute = Mutex()
     private val mutableStatus = MutableStateFlow(WakeWordStandbyStatus.OFF)
     val status = mutableStatus.asStateFlow()
     private val mutableBackend = MutableStateFlow(WakeWordBackendState(WakeWordBackend.INACTIVE))
@@ -139,7 +140,26 @@ internal object WakeWordStandby {
     suspend fun acquireInteractiveCommunicationRoute(): Closeable = acquireInteractiveResource(communicationRoute)
 
     suspend fun <T> withStandbyCommunicationRoute(block: suspend () -> T): T =
-        communicationRoute.withLock { block() }
+        communicationRoute.withLock { standbyCommunicationRoute.withLock { block() } }
+
+    /** Wait for the standby SCO request to be cleared before opening media audio. */
+    suspend fun acquireMediaPlayback(): Closeable {
+        val pause = pauseForPlayback()
+        val owner = Any()
+        try {
+            standbyCommunicationRoute.lock(owner)
+        } catch (failure: Throwable) {
+            pause.close()
+            throw failure
+        }
+        val closed = AtomicBoolean(false)
+        return Closeable {
+            if (closed.compareAndSet(false, true)) {
+                standbyCommunicationRoute.unlock(owner)
+                pause.close()
+            }
+        }
+    }
 
     private suspend fun acquireInteractiveResource(resource: Mutex): Closeable {
         interactiveMicrophones.update { it + 1 }

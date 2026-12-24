@@ -8,6 +8,7 @@ import android.media.ToneGenerator
 import android.os.SystemClock
 import android.util.Log
 import io.github.ninbyo02.lami.tts.LamiPcmContract
+import io.github.ninbyo02.lami.tts.PcmRouteReadiness
 import io.github.ninbyo02.lami.tts.WAKE_REPLY_PHRASES
 import io.github.ninbyo02.lami.tts.WakeReplyReferenceVoice
 import io.github.ninbyo02.lami.tts.playVoicePcm
@@ -57,6 +58,7 @@ internal suspend fun playWakeAcknowledgement(
     prepared: FloatArray?,
     expectedBluetoothInputType: Int? = null,
     mediaVolume: WakeReplyMediaVolume? = null,
+    mediaOutput: AudioDeviceInfo? = null,
 ): Boolean {
     val audio = context.getSystemService(AudioManager::class.java)
     if (audio == null) {
@@ -80,10 +82,19 @@ internal suspend fun playWakeAcknowledgement(
         if (samples != null && gain != null) {
             for (index in samples.indices) samples[index] *= gain
             val source = if (selectedGain != null) "selected" else "bundled"
-            repeat(2) { attempt ->
+            repeat(if (mediaOutput == null) 2 else 1) { attempt ->
                 val outputType = try {
                     withTimeoutOrNull(REPLY_PLAYBACK_TIMEOUT_MS) {
-                        playWakeReplyPcm(audio, samples, headset, expectedBluetoothInputType, replyMediaVolume)
+                        if (mediaOutput != null) {
+                            val chunks = Channel<FloatArray>(1)
+                            chunks.trySend(samples).getOrThrow()
+                            chunks.close()
+                            playVoicePcm(chunks, CompletableDeferred(), mediaOutput,
+                                prepareTrackBeforePcm = false, mediaContext = context)
+                            mediaOutput.type
+                        } else {
+                            playWakeReplyPcm(audio, samples, headset, expectedBluetoothInputType, replyMediaVolume)
+                        }
                     } ?: error("Wake reply playback timed out")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -98,10 +109,10 @@ internal suspend fun playWakeAcknowledgement(
                     trace(context, "wake_reply_played source=$source gain=$gain output_type=$outputType attempt=${attempt + 1}")
                     return true
                 }
-                if (attempt == 0) delay(100L)
+                if (attempt == 0 && mediaOutput == null) delay(100L)
             }
         }
-        if (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+        if (mediaOutput == null && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
             (!headset || currentHeadsetOutput(audio, expectedBluetoothInputType) != null)) {
             playListeningTone(if (headset) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC)
         }
@@ -149,13 +160,14 @@ private suspend fun playWakeReplyPcm(
     try {
         val track = trackReady.await()
         started.await()
-        val readiness = WakeReplyRouteReadiness()
+        val readiness = PcmRouteReadiness()
         val verified = withTimeoutOrNull(ROUTE_TIMEOUT_MS) {
             var ready: AudioDeviceInfo? = null
             while (ready == null) {
                 val routed = routedOutput(track)
-                if (readiness.observe(routed?.id, routed?.isBluetoothOutput == true,
-                        track.playbackHeadPosition.toUInt().toLong(), SystemClock.elapsedRealtime())) {
+                if (readiness.observe(routed?.id,
+                        track.playbackHeadPosition.toUInt().toLong(), SystemClock.elapsedRealtime(),
+                        settleMillis = if (routed?.isBluetoothOutput == true) 450L else 60L)) {
                     ready = routed
                 } else {
                     // Keep the mixer active while SCO/A2DP settles. The bounded
@@ -189,30 +201,6 @@ private suspend fun playWakeReplyPcm(
                 replyVolume?.close()
             }
         }
-    }
-}
-
-/** A stale communication-device selection can disappear again during SCO handoff. */
-internal class WakeReplyRouteReadiness {
-    private var previousRoute: Int? = null
-    private var stableSinceMs = 0L
-    private var stableSinceFrame = 0L
-    private var previousFrame = 0L
-
-    fun observe(routeId: Int?, bluetooth: Boolean, playedFrames: Long, nowMs: Long): Boolean {
-        if (routeId == null || playedFrames <= 0L) {
-            previousRoute = null
-            return false
-        }
-        if (routeId != previousRoute || playedFrames < previousFrame) {
-            previousRoute = routeId
-            stableSinceMs = nowMs
-            stableSinceFrame = playedFrames
-        }
-        previousFrame = playedFrames
-        val stableMs = if (bluetooth) 450L else 60L
-        return nowMs - stableSinceMs >= stableMs &&
-            playedFrames - stableSinceFrame >= LamiPcmContract.SAMPLE_RATE * stableMs / 1_000
     }
 }
 

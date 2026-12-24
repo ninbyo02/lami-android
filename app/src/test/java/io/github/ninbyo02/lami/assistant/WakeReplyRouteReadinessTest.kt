@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.assistant
 
+import io.github.ninbyo02.lami.tts.PcmRouteReadiness
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -12,23 +13,32 @@ import org.junit.Test
 class WakeReplyRouteReadinessTest {
     @Test
     fun bluetoothHandoffMustSettleAgainAfterScoDisconnects() {
-        val readiness = WakeReplyRouteReadiness()
-        assertFalse(readiness.observe(7, true, 240, 0))
-        assertFalse(readiness.observe(7, true, 8_640, 350))
-        assertFalse(readiness.observe(null, false, 8_640, 360))
-        assertFalse(readiness.observe(7, true, 9_600, 600))
-        assertFalse(readiness.observe(7, true, 19_200, 1_000))
-        assertTrue(readiness.observe(7, true, 20_400, 1_050))
+        val readiness = PcmRouteReadiness()
+        assertFalse(readiness.observe(7, 240, 0, 450L))
+        assertFalse(readiness.observe(7, 8_640, 350, 450L))
+        assertFalse(readiness.observe(null, 8_640, 360, 450L))
+        assertFalse(readiness.observe(7, 9_600, 600, 450L))
+        assertFalse(readiness.observe(7, 19_200, 1_000, 450L))
+        assertTrue(readiness.observe(7, 20_400, 1_050, 450L))
     }
 
     @Test
     fun timeAloneCannotEstablishAPlayingRoute() {
-        val readiness = WakeReplyRouteReadiness()
-        assertFalse(readiness.observe(2, false, 0, 0))
-        assertFalse(readiness.observe(2, false, 240, 20))
-        assertFalse(readiness.observe(2, false, 240, 200))
-        assertTrue(readiness.observe(2, false, 1_680, 260))
-        assertFalse(readiness.observe(3, false, 1_920, 270))
+        val readiness = PcmRouteReadiness()
+        assertFalse(readiness.observe(2, 0, 0, 60L))
+        assertFalse(readiness.observe(2, 240, 20, 60L))
+        assertFalse(readiness.observe(2, 240, 200, 60L))
+        assertTrue(readiness.observe(2, 1_680, 260, 60L))
+        assertFalse(readiness.observe(3, 1_920, 270, 60L))
+    }
+
+    @Test
+    fun mediaWaitsForTheA2dpHandoffAndItsMutedStartupPeriod() {
+        val readiness = PcmRouteReadiness()
+        assertFalse(readiness.observe(null, 12_000, 500, 350L))
+        assertFalse(readiness.observe(8, 16_800, 700, 350L))
+        assertFalse(readiness.observe(8, 22_800, 950, 350L))
+        assertTrue(readiness.observe(8, 25_200, 1_050, 350L))
     }
 
     @Test
