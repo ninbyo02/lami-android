@@ -109,7 +109,7 @@ internal object AndroidGeneralMemoryFts : GeneralMemorySearchIndex {
                 db.execSQL("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, revision UNINDEXED, title, content, tokenize='trigram')")
                 records.forEach {
                     db.execSQL("INSERT INTO notes(id,revision,title,content) VALUES (?,?,?,?)",
-                        arrayOf(it.id, it.revision, normalizeMemoryText(it.title), normalizeMemoryText(it.content)))
+                        arrayOf<Any>(it.id, it.revision, normalizeMemoryText(it.title), normalizeMemoryText(it.content)))
                 }
                 val quoted = "\"" + normalizedQuery.replace("\"", "\"\"") + "\""
                 db.rawQuery("SELECT id, revision FROM notes WHERE notes MATCH ?", arrayOf(quoted)).use { c ->
