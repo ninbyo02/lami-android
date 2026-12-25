@@ -24,6 +24,10 @@ class AndroidIntentMemoryStoreTest {
             AndroidIntentMemoryStore(context, cipher, name).use { db ->
                 db.replace(listOf(record))
                 assertEquals(listOf(record), db.read())
+                assertThrows(IllegalArgumentException::class.java) {
+                    db.replace(listOf(record, record.copy(id = "duplicate-expression")))
+                }
+                assertEquals(listOf(record), db.read())
                 db.readableDatabase.rawQuery("SELECT payload FROM personal_intent_memory", null).use {
                     assertTrue(it.moveToFirst())
                     assertFalse(it.getBlob(0).toString(Charsets.UTF_8).contains(candidate.expression))

@@ -117,7 +117,7 @@ internal fun intentMemoryRevision(context: Context, target: IntentMemoryTarget):
 
 /** Canonical operation parser wins. Learned expressions only get a local, no-send review. */
 internal fun personalDeviceCommand(context: Context, raw: String, voice: Boolean): LayaLocalDeviceCommand? =
-    layaLocalDeviceCommand(raw) ?: MemoryManagerLite.get(context).review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE) {
+    layaLocalDeviceCommand(raw) ?: AndroidMemoryManager.get(context).review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE) {
         intentMemoryRevision(context, it)
     }?.let { LayaLocalDeviceCommand.ReviewMemory(raw, voice, it) }
 
@@ -130,7 +130,7 @@ internal suspend fun runLayaLocalDevice(
 ): String? = when (command) {
     is LayaLocalDeviceCommand.ReviewMemory -> {
         if (!isCurrent()) null else {
-            val current = MemoryManagerLite.get(context).review(command.raw, command.voice, INTENT_MEMORY_LOCAL_PROFILE) {
+            val current = AndroidMemoryManager.get(context).review(command.raw, command.voice, INTENT_MEMORY_LOCAL_PROFILE) {
                 intentMemoryRevision(context, it)
             }
             if (!isCurrent()) null

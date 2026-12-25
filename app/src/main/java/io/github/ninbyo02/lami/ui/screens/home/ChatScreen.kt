@@ -227,7 +227,7 @@ import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
 import io.github.ninbyo02.lami.db.entity.INTENT_MEMORY_HISTORY_SOURCE
-import io.github.ninbyo02.lami.memory.MemoryManagerLite
+import io.github.ninbyo02.lami.memory.AndroidMemoryManager
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
@@ -6289,7 +6289,7 @@ internal fun Home(
     val inlineRemoteState by remoteConversation.state.collectAsState()
     var sesameComposerVoiceTurn by remember(effectiveChatId) { mutableStateOf<Pair<String, String>?>(null) }
     var localDeviceBusy by remember { mutableStateOf(false) }
-    val intentMemoryManager = remember(context.applicationContext) { MemoryManagerLite.get(context.applicationContext) }
+    val intentMemoryManager = remember(context.applicationContext) { AndroidMemoryManager.get(context.applicationContext) }
     LaunchedEffect(intentMemoryManager) { intentMemoryManager.load() }
     val sesameChat = rememberSesameChatConversation(
         chatId = effectiveChatId,

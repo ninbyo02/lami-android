@@ -127,6 +127,34 @@ class IntentMemoryTest {
             resolveRemoteChatTokenBudget(4096, "test", history = rows))
     }
 
+    @Test fun invalidAdapterSnapshotFailsClosedAndCannotReplaceRecords() = runTest {
+        val valid = record()
+        val store = FakeStore()
+        store.records = listOf(valid, valid.copy(id = "other-id"))
+        val manager = MemoryManagerLite(store) { now }
+        manager.load()
+        assertEquals(IntentMemoryState.Unavailable, manager.state.value)
+        assertNull(manager.review("メイン機を起動して", false, profile) { "r1" })
+        assertEquals(MemoryChange.UNAVAILABLE, manager.approve(correction, profile))
+        assertEquals(0, store.writes)
+        assertEquals(MemoryChange.SAVED, manager.forgetAll(profile))
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test fun invalidProfileAndExpiryAreRejectedBeforeAdapterWrite() {
+        val valid = record()
+        assertThrows(IllegalArgumentException::class.java) {
+            requireValidIntentMemorySnapshot(listOf(valid.copy(profileId = "work")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireValidIntentMemorySnapshot(listOf(valid.copy(expiresAt = valid.createdAt)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireValidIntentMemorySnapshot(listOf(valid, valid))
+        }
+        requireValidIntentMemorySnapshot(listOf(valid))
+    }
+
     private class FakeStore : IntentMemoryStore {
         var records = emptyList<IntentMemoryRecord>()
         var writes = 0

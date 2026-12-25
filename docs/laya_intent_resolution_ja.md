@@ -79,3 +79,30 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 
 ### 次のゲート
 現段階はユーザー承認された個人記憶をLocal-firstで再利用する初期slice。自然な会話中の候補抽出・確認UI、正式な複数Profile/一般Memory Record及びNFD昇格契約、登録済み機器の安全なalias実行、SESAME/家電の権限を維持した拡張、実結果による文脈参照を順次検証。生音声、認証情報、MACアドレス、秘密、任意のTool Request、モデル出力をMemory Recordへ格納しない。実機インストール・操作は別承認。
+
+### LIR-05 / DB-01〜08: Primary Store・検索・Embedding の交換可能化（2026-12-25）
+
+設計判断は Memory Architecture §12, §15–16、Constitution の Cross-Spec Responsibility、NFD（正式名称 LAMI Nurture-First Development）、Agentic Runtime Roadmap Phase 2 / LIR-05 / ADK-07 に従う。Android Local Store が唯一の runtime Primary Store、Memory Manager が候補生成・承認・Commit・昇格・忘却・検索を所有する。Google Drive は設計のSSOTであり個人記憶の保存先ではない。Spark/Laya は必要な記憶候補を要求するだけ、Drive は埋め込み等の Compute Result を返すだけ、LWI は観測・Capability を担当する。Task/Step/Approval/Attempt、CPRS、LSD、認証、原文・登録revisionの再照合は不変。DB/Embedding/検索スコアは許可・根拠・成功観測ではない。
+
+**現状の監査 (DB-01):** Room Chat/Message/FTS・Task DB はそれぞれの所有者のまま。LiveConversationMemory は会話内のWorking Memory。LIR-05専用の暗号化SQLite v1は既に Memory Manager Lite の単一local Profile専用Primary Storeであり、Roomへ移設・コピーしない。64件・90日・明示承認・AES-GCM/Keystore・バックアップ除外・secure_delete・ローカル履歴排除・完全一致no-sendを維持。このサブタイプの内容は検索用ベクトル・FTS・外部転送・Replica・モデル入力に展開しない。汎用Memory v0.1/FTS5、複数Profileは未実装。
+
+**分離する契約:**
+- MemoryStore<Record> は上限付き専用サブタイプの正本port。完全snapshotの読み取りと原子的置換のみ。単一所有者、型/件数/ID/同種表現/Scope/期限の構造検証は保存方式と独立。期限切れRecordは忘却用に読み出せても利用不可。DBロックやKeystore、JSON、Android APIをadapter内に閉じ込める。大規模Record CRUD/transaction/revision/CASはMemory v0.1に合わせて別契約とし、全件置換を流用しない。
+- AndroidMemoryManager は既存Android SQLite adapterを選ぶcomposition root（単一manager）。MemoryManagerLite本体からAndroid依存を分離。DB名、schema、暗号鍵alias、AAD、payload version、旧データ復号、復号不能時の明示全件忘却は変更しない。古い/不正scope・重複snapshotはfail-closed、勝手な修復や新規保存先へのfallbackを禁止する。
+- VectorIndex/FullTextIndex/Graph は正本から再生成可能な派生index。Record ID + 内容revision + Profile/domain・embedding spaceで分離。結果は候補参照のみで、Primary Storeを再読込し最新revision、approval、lifecycle、source、sensitivity、scope、expiryを再検証してからContext Assemblyへ渡す。削除・訂正・拒否・失効・Profile切替は古いindex/キャッシュに残っても返さない。なお Safety/承認や明示的なexact keyを類似度で落とさない。
+- LocalMemoryEmbeddingProvider はモデルID/重みrevision/tokenize・pooling・preprocess revision/次元を識別し、別space混在を拒否。正規化cosineを初期比較契約に固定し、backendの距離・近似scoreは共通尺度への変換または正本候補の再採点で比較。異model更新時は別generation再構築、外部推論への暗黙fallbackなし。embeddingは機微情報を含む派生データとして扱い、承認・用途・削除・アクセス制御を原本同等にする。
+- 既存完全一致検索は必須で不変。汎用Memory v0.1のFTS5を先行し、量/品質/遅延によりAppSearch・sqlite-vec・HNSW（USearch/ObjectBox/kromus等）を比較。第三者SDK導入は依存/ライセンス/ABI/容量/電力/削除・再構築・offline・Android/iOSの検証後のみ。ObjectBox等は検索adapter候補で、Android Primary Storeを外部サービスへ移さない。SIMD/部分選択は測定後に内部最適化。
+- 設定からのDB変更は将来の明示的な管理操作。原本adapter交換にはスキーマ/キー/版/承認・出典・削除済み情報の移行、件数と内容照合、移行時write排他またはrevision付き差分、原子的なactive generation切替と旧DBの隔離が必要。失敗時は旧正本を維持。移行後の旧DBへのrollbackで新規更新や忘却が復活しない設計、削除済みデータをバックアップから復元しない扱い、暗号鍵・削除伝播・中断復旧をテストする。派生indexは移行せず再構築できる。復号不能の個人記憶を無断でエクスポートしない。実際のデータ移行/バックアップ/削除・設定UIは未実装。
+
+| 段階 | 初期実装・受入ゲート |
+|---|---|
+| DB-01 | 既存所有者・SSOT・NFD監査、上記非変更境界と段階を記録。 |
+| DB-02 | 上限付き型付きStore portとadapter非依存のsnapshot検証。異Profile、壊れた/重複snapshotで無効化、明示忘却を維持。 |
+| DB-03 | 既存SQLite/Keystore adapterとAndroid composition rootを分離。旧schema/鍵/暗号payload互換、置換失敗時の原本維持、host再open/forget検証。Room Chat/Taskは変更なし。 |
+| DB-04 | Kotlinのmodel spaceとLocalMemoryEmbeddingProvider/MemoryVectorIndex契約、メモリ内exact cosine reference（合成fixture限定）。次元・NaN/Infinity・zero norm・異model/pipeline/scope・重複・tie・置換・clearを検証。実モデル・個人記憶/既存実行への接続なし。 |
+| DB-05 | 未実装: Memory v0.1の承認済み一般Record/FTS5と安全な候補再照合を先に完成させ、AppSearch・sqlite-vecを同一分割fixtureで比較（recall@k、順位同点、Profile/削除・訂正・source、p50/p95、RAM/ディスク/電池、オフライン）。 |
+| DB-06 | 未実装: HNSW/部分選択/SIMDをDB-05の基準に比較して、効果が確認されたbackendのみ採用。 |
+| DB-07 | 未実装: 実DB交換・暗号化移行・復旧・バックアップ/削除伝播の障害注入、同時書込み/プロセス死・古いindex候補の拒否、明示承認UI。 |
+| DB-08 | 未実装: Kotlin Multiplatform/iOSのadapter互換性（Android依存typeをportに持ち込まない。現状はAndroid/JVMの同一module内分離でありKMP target化ではない）。 |
+
+CIと実測は別: DB-02/03/04のhostテストは合成データのみ、新規ライブラリ/モデルをDLせず、現行のTask・チャット・認証/受入経路を維持する。実機・性能および本番index統合は別ゲート。CI結果は該当head/PR test mergeで記録する。設計上の候補を実装済みと表示しない。

@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun IntentMemorySettings(enabled: Boolean) {
     val context = LocalContext.current.applicationContext
-    val manager = remember(context) { MemoryManagerLite.get(context) }
+    val manager = remember(context) { AndroidMemoryManager.get(context) }
     val state by manager.state.collectAsState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(manager) { manager.load() }
