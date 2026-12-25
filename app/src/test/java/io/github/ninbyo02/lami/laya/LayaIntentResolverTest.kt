@@ -43,6 +43,15 @@ class LayaIntentResolverTest {
         }
     }
 
+    @Test fun aRegisteredNameCannotOverrideAGenericCategoryOrResolveAnUnqualifiedLight() {
+        assertEquals(LayaApplianceIntent.NeedsTarget,
+            LayaIntentResolver.appliance("照明のスイッチを切って", listOf(tv.copy(name = "照明"))))
+        assertEquals(LayaApplianceIntent.NeedsTarget,
+            LayaIntentResolver.appliance("テレビのスイッチを切って", listOf(light.copy(name = "テレビ"))))
+        assertEquals(LayaApplianceIntent.NeedsTarget,
+            LayaIntentResolver.appliance("ライトのスイッチを切って", listOf(light.copy(name = "ライト"))))
+    }
+
     @Test fun calendarRecoversOnlyExplicitCurrentWeekRead() {
         listOf("今週の予程を確認して", "今週の予定を各人して", "今週のスケジュールをチェックして")
             .forEach { assertEquals(it, "今週の予定を確認して", LayaIntentResolver.calendarReadText(it)) }

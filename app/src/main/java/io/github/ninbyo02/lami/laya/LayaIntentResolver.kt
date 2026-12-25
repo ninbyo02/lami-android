@@ -65,6 +65,10 @@ internal object LayaIntentResolver {
                 targets.filter { it.category == name || it in named }
             } else named
             val target = candidates.singleOrNull() ?: return LayaApplianceIntent.NeedsTarget
+            // A stored name cannot change the meaning of a generic category, and an
+            // unqualified "ライト" may refer to a household light or the phone LED.
+            if ((name in listOf("照明", "テレビ") && target.category != name) || name == "ライト")
+                return LayaApplianceIntent.NeedsTarget
             val rule = matchedRules.singleOrNull { it.category == target.category } ?: return null
             if (target.id.isBlank() || target.revision.isBlank() ||
                 targets.count { it.id == target.id } != 1) return LayaApplianceIntent.NeedsTarget

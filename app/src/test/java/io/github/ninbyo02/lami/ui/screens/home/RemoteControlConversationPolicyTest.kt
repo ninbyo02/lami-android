@@ -852,6 +852,9 @@ class RemoteControlConversationPolicyTest {
         assertEquals("テレビをオフにして", tvRoute.userIntent)
         assertEquals("テレビのスイッチを切って", tvRoute.originalCommand)
         assertTrue(policy.route("テレビのスイッチを切って", listOf(catalog[2]), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("照明のスイッチを切って", listOf(tv.copy(name = "照明")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("テレビのスイッチを切って", listOf(light.copy(name = "テレビ")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("ライトのスイッチを切って", listOf(light.copy(name = "ライト")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
         for (text in listOf("照明を転倒しないで", "照明を転倒して？", "照明を転倒してから消して", "『照明を転倒して』を翻訳して")) {
             assertFalse(text, policy.route(text, listOf(light), nowMs = 1000) is RemoteControlConversationRoute.Operation)
         }
