@@ -34,7 +34,10 @@ internal class AndroidIntentMemoryStore(
     name: String = "lami-memory-v1.db",
 ) : SQLiteOpenHelper(context.applicationContext, name, null, 1), IntentMemoryStore {
     override fun onConfigure(db: SQLiteDatabase) {
-        db.execSQL("PRAGMA secure_delete = ON")
+        // SQLite PRAGMA assignment returns a row; use a query and verify it instead of execSQL.
+        db.rawQuery("PRAGMA secure_delete = ON", null).use {
+            check(it.moveToFirst() && it.getInt(0) == 1)
+        }
     }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE personal_intent_memory (id TEXT NOT NULL PRIMARY KEY, payload BLOB NOT NULL)")
