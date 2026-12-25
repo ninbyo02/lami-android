@@ -22,7 +22,11 @@ private val standaloneTtsAssignment = Regex("(?:(?:val|var|let|const)\\s+)?[A-Za
  * Display text intentionally keeps emoji/decorative symbols, but TTS should not read
  * sparkle/emoji artifacts such as "キラキラ" or emoji descriptions aloud.
  */
-internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean = false): String {
+internal fun sanitizeAssistantTextForTts(
+    text: String,
+    preserveLayout: Boolean = false,
+    normalizeOrderedLists: Boolean = true,
+): String {
     // Summarize code before word matching sees embedded assets such as base64 images.
     val source = withoutWebSearchSources(text)
     val prose = when {
@@ -32,7 +36,7 @@ internal fun sanitizeAssistantTextForTts(text: String, preserveLayout: Boolean =
         })
         else -> source
     }
-    val math = readLatexForJapaneseSpeech(prose)
+    val math = readLatexForJapaneseSpeech(if (normalizeOrderedLists) omitOrderedListMarkersForSpeech(prose) else prose)
     val normalized = prepareSpeechUnicode(readCelsiusForJapaneseVoice(readMarkdownLinkLabelsForSpeech(math)))
         .let { SpeechTextBuilder.prepareHeadingsForSpeech(it) }
         .replace("\r\n", "\n")
@@ -68,6 +72,7 @@ internal fun sanitizeAssistantStreamingProseForTts(text: String, preserveLayout:
                 standaloneTtsCall.matches(line) || standaloneTtsAssignment.matches(line)
         }
         .joinToString(if (preserveLayout) "\n" else " ")
-    val speech = sanitizeAssistantTextForTts(prose, preserveLayout)
+    // The cumulative stream already normalized lists, before a split could create a new line start.
+    val speech = sanitizeAssistantTextForTts(prose, preserveLayout, normalizeOrderedLists = false)
     return if (preserveLayout) ChatReplyPacing.retainLayout(prose, speech) else speech
 }
