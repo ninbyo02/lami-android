@@ -119,3 +119,22 @@ CIと実測は別: DB-02/03/04のhostテストは合成データのみ、新規�
 - Memory Manager側のbounded Working Contextは単一local profile・同一通常chat・直後の1ターン・観測時刻から30秒（履歴保存遅延で延長しない）・同じrevision・所有tokenに限定し、画面/ライブ切替、前景離脱、他の送信/中断、clock逆行で消える。一時観測は独立したPersonal MemoryとしてCommitしない。既存LiveConversationMemoryへ混入させない。通常チャットの「それ/さっきのを消して/つけて/点灯して/消灯して」の短い肯定指示は、最新結果がある場合も固定no-send確認のみ。対象不明でも再指示を要求し、明示機器名・操作の新規入力を既存gateに通す。省略指示は保存済みの音声訂正より優先し、古い個人記憶から文脈を推定しない。モデルへの曖昧操作fallback、暗黙再送、bearer approval、学習済みaliasからの直接操作は禁止。
 - LIR-06 read-only slice拡張: 従来の「AとBを確認して」に加え、「今週の予定を確認して、それからLAMIの推論状態を確認して」および逆順（それから/次に、確認して/チェックして）の全体一致のみ。TaskPlanが既存TaskCapabilityを同順で再検証し、日付/zone固定、既存TaskPolicy/Approval/Attemptを保持。LIR-02の確定ASR候補は二readの順序付きsignatureを比較し、順序/片側のみ/追加操作等の不一致は再発話を要求する。両read対象を含む不支持形（否定、引用、追加操作、日付等）は片方だけ実行せずno-send。一般の複文分割・任意のwrite/条件/並列・複数デバイスの物理操作への拡張は行わない。
 - LIR-05f/06ホスト受入: 合成fixtureで候補抽出と未承認0 write、誤方向/登録なし/異profile、明示忘却・古いsnapshot拒否、OS観測の不一致/未確認/取消、直後の1turn/TTL/異chat/古いtoken、誤変換・否定・引用・複合拒否、両方向TaskPlanと片側のみの誤起動防止。実機ASR/Keystore/TorchCallbackの精度・遅延・電力、複数Profile、汎用Memory Manager/DB-05〜08、会話からの自発候補抽出、実結果の長期学習・自律操作は未完。NFDの昇格は別途本人確認と根拠・訂正/忘却契約を設計し、実測と安全評価の合格後に進める。
+
+## DB-05a〜e 一般記憶の縦断・派生検索（2026-12-25）
+Memory Architecture / Memory v0.1 / Constitution / LAMI-NFD を上位仕様とし、Phase 1→2→3 の順序を維持する。DB-01〜04の型付きportを継承。LIR-05の個人意図記憶（別名、確定音声訂正、短命Working観測）は検索対象外。LIR-06のTaskPlan、Capability/CPRS、Policy/Approval/Attempt、原文/revision・認証・OS観測・no-sendの各gateには一般記憶を入力しない。記憶は許可・操作・実行結果でもない。
+
+### DB-05a 初期Record / Primary Store / lifecycle
+- 単一Android local Profile の本人入力の一般メモだけを扱う。最大128件、title 1〜80文字、content 1〜900文字、UUID、schema v1、単調増加する内容revision、created、confirmed、90日validity、Personal/Growing/APPROVED/OBSERVED、USER_DIRECT/USER_CONFIRMATION、PRIVATE、ACTIVE/ARCHIVED。期限切れ・clock逆行・ARCHIVEDは管理画面で閲覧/忘却可能だが検索不可。編集・再確認には同じID/正本revisionと明示承認、確認時刻を更新してACTIVEへ戻す。保管はrevisionを増やし、検索から除外、忘却は物理レコード削除（フラッシュ完全消去の保証なし）。未承認の候補は画面内にのみ保持し保存しない。自動抽出/保存/昇格、拒否内容の保存、Project/Safety、複数Profile、正式な汎用Memory v0.1の全フィールドや任意のsource/evidenceは未実装。一般記憶の入力は本人判断で秘密・認証・機微情報を登録しない旨を明示するが、自由文を完全に秘密検知できるとは主張しない。モデル・外部Provider・履歴・バックアップへ送らない。
+- AndroidMemoryManagerの同じ単一MemoryManagerLiteが所有。追加されるGeneralMemoryStoreはCRUD/atomic compareAndSet/read/forgetAll（単一local Profile専用）、旧IntentMemoryStoreの全件snapshot置換とは別。Android SQLite adapter lami-general-memory-v1.db、ID以外はAES-GCM暗号化（別鍵alias・AAD）、secure_delete、既存OSバックアップ/端末移行全除外を継承。row IDと暗号payload IDを照合、構造検証、復号不正/容量超過は無効化。CASはトランザクションで現Record全体を比較。復号不能でも明示的な当該subtype全件忘却を提供。既存intentのDB名/schema/key/AAD/payloadは変更しない。Chat/Task変更なし。原本adapter選択はcomposition rootのみ。DB-07が満たされるまで実データの移行/切替なし。
+
+### DB-05b 日本語文字検索
+- GeneralMemorySearchIndexはRecord snapshot→ID/revisionの派生候補port、NFKC + Locale.ROOT小文字化したtitle/contentのliteral substringを基準とする（形態素/意味検索、BM25順位、同義語辞書ではない）。SQLite FTS5 trigramをRAM-only DBに都度作成/破棄する実験adapter、3コードポイント未満・FTS/tokenizer 非対応/エラーは純Kotlin exactへ戻す。永続平文索引や検索語ログなし。候補は現在の正本を再読込し、scope/approved fixed axes/ACTIVE/validity/ID/revision/実際の部分一致を検証する。不一致/誤った候補は返さない。メモリindexのfalse-negativeもexact基準との照合で補う。検索結果は設定画面のみでContext Assemblyなし。現在の小規模・都度構築では速度向上を保証しない。CI内で候補境界・已削除/更新・scope・日本語/短語/引用の照合を行う。FTS5実機availabilityと性能は別ゲート。
+
+### DB-05c 管理UI
+- サーバー設定の「一般記憶（Memory Manager・試験版）」から明示登録→内容確認→承認、一覧・手動文字検索・出典（本人確認）/有効状態・編集/再確認・保管・一件/全件忘却。検索時は現在の正本のみ、更新時は検索結果をクリアして再読込。LIR-05個人記憶の設定/履歴local-onlyは別のまま。自由文を操作命令として解釈しない。実機画面・Keystore・ストレージ検証は別gate。
+
+### DB-05d/e 以後の受入と順序（未実装）
+- DB-05d: 本番の正本を動かさず、同一合成/利用者承認済み非機微Corpusで exact と FTS5、AppSearch、sqlite-vec（候補adapter）の条件別比較。FTS5の実機有効可否、1/2文字/表記差/日本語のrecall、削除・改版・再起動・検索中の忘却、p50/p95初回/連続、RAM/ディスク/消費電力、ライセンス/ABI/依存、offline・暗号化/バックアップ除外を測る。AppSearchは端末内でも平文やOS転送を許容できない場合不採用。索引は候補のみ、削除/失効/訂正/異scopeの漏出0。依存追加は比較と設計レビュー後。
+- DB-05e: Gemma等の明示配布済みembedding modelをLocalMemoryEmbeddingProviderに接続する前に、実モデル/重み・tokenizer/pooling/preprocess/version/次元/量子化/端末制約・モデルライセンスを確定。DB-04 exact cosineと日本語のrecall@k/precision@k・latency/電池、テキスト転送なし、用途同意、索引の再構築/削除・失効の再照合を評価。LIR-05固有意図記憶・Safety/SECRET は対象外、外部APIへの暗黙fallback禁止。モデルの取得・実行・embedding保存・Context Assemblyは未実装。
+- DB-06: DB-05d/eで正確性の基準確立後、HNSWのef/M等とexact/部分選択/SIMDを同じCorpusで比較。上限、品質、削除反映、RAM・電力・起動再構築を測り、速度/recallの改善が確認できたbackendだけ採用。vectorized quicksortは順位選択がボトルネックなら検討、全件sortを初期解としない。
+- DB-07: adapter間データ移行/rollback/原子切替、鍵ローテーション、断電・同時更新/忘却・バックアップ復元・削除伝播に対する障害注入。正本の複製は最小、移行前の明示承認・試行検証・旧世代の隔離と削除を設計。DB-08: KMP/iOS Keychain/Core Data/SQLite等をadapter候補として比較、独立のプラットフォーム検証。汎用Memory全仕様とユーザー承認の昇格契約は段階的に拡張。

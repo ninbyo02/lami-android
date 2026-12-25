@@ -15,6 +15,8 @@ internal enum class MemoryChange { SAVED, CONFLICT, STALE, UNAVAILABLE, INVALID 
 /** Memory Manager Lite's first durable subtype. No capture, write or promotion from a model/ASR. */
 internal class MemoryManagerLite(
     private val store: IntentMemoryStore,
+    private val generalStore: GeneralMemoryStore? = null,
+    private val generalIndex: GeneralMemorySearchIndex = ExactGeneralMemoryIndex,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
@@ -78,6 +80,88 @@ internal class MemoryManagerLite(
     } catch (_: Exception) {
         mutableState.value = IntentMemoryState.Unavailable
         MemoryChange.UNAVAILABLE
+    }
+
+    // The same Memory Manager owns the general subtype; no automatic write or action routing.
+    suspend fun listGeneral(profile: String): GeneralMemoryState = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            try { GeneralMemoryState.Ready(readGeneral(profile)) }
+            catch (_: Exception) { GeneralMemoryState.Unavailable }
+        }
+    }
+
+    private fun readGeneral(profile: String): List<GeneralMemoryRecord> {
+        require(profile == INTENT_MEMORY_LOCAL_PROFILE)
+        return checkNotNull(generalStore).read(profile).toList()
+            .also { requireGeneralMemoryRecords(profile, it) }
+            .sortedWith(compareByDescending<GeneralMemoryRecord> { it.confirmedAt }.thenBy { it.id })
+    }
+
+    suspend fun approveGeneral(draft: GeneralMemoryDraft, profile: String,
+        expected: GeneralMemoryRecord? = null): MemoryChange = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val record = newGeneralMemory(draft, profile, clock(), expected) ?: return@synchronized MemoryChange.INVALID
+            try {
+                val current = readGeneral(profile)
+                if (expected != null && expected !in current) return@synchronized MemoryChange.STALE
+                if (expected == null && current.size >= GENERAL_MEMORY_MAX) return@synchronized MemoryChange.INVALID
+                val saved = checkNotNull(generalStore).let {
+                    if (expected == null) it.insert(record) else it.compareAndSet(expected, record)
+                }
+                if (saved) MemoryChange.SAVED else MemoryChange.STALE
+            } catch (_: Exception) { MemoryChange.UNAVAILABLE }
+        }
+    }
+
+    suspend fun archiveGeneral(expected: GeneralMemoryRecord, profile: String): MemoryChange =
+        changeGeneral(expected, profile, archive = true)
+
+    suspend fun forgetGeneral(expected: GeneralMemoryRecord, profile: String): MemoryChange =
+        changeGeneral(expected, profile, archive = false)
+
+    private suspend fun changeGeneral(expected: GeneralMemoryRecord, profile: String, archive: Boolean): MemoryChange =
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                if (profile != INTENT_MEMORY_LOCAL_PROFILE || profile != expected.profileId ||
+                    !validGeneralMemory(expected) || (archive && (expected.revision == Long.MAX_VALUE ||
+                    expected.lifecycle == GeneralMemoryLifecycle.ARCHIVED))) return@synchronized MemoryChange.INVALID
+                try {
+                    if (expected !in readGeneral(profile)) return@synchronized MemoryChange.STALE
+                    val next = if (archive) expected.copy(revision = expected.revision + 1,
+                        lifecycle = GeneralMemoryLifecycle.ARCHIVED) else null
+                    if (checkNotNull(generalStore).compareAndSet(expected, next)) MemoryChange.SAVED else MemoryChange.STALE
+                } catch (_: Exception) { MemoryChange.UNAVAILABLE }
+            }
+        }
+
+    suspend fun forgetAllGeneral(profile: String): MemoryChange = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (profile != INTENT_MEMORY_LOCAL_PROFILE) return@synchronized MemoryChange.INVALID
+            try { checkNotNull(generalStore).forgetAll(profile); MemoryChange.SAVED }
+            catch (_: Exception) { MemoryChange.UNAVAILABLE }
+        }
+    }
+
+    /** Explicit local settings lookup only; never a context assembly or execution authority.
+     * Re-read the canonical record after index lookup, reject stale/foreign/expired/archived results.
+     */
+    suspend fun searchGeneral(profile: String, query: String): GeneralMemoryState = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            try {
+                val normalized = normalizeMemoryText(query.trim())
+                require(normalized.length in 1..160 && normalized.none { it.isISOControl() })
+                val snapshot = readGeneral(profile).filter { it.usable(clock()) }
+                val refs = try { generalIndex.search(snapshot, normalized) }
+                    catch (_: Exception) { ExactGeneralMemoryIndex.search(snapshot, normalized) }
+                val allowed = snapshot.map { GeneralMemoryRef(it.id, it.revision) }.toSet()
+                val hits = refs.toSet().intersect(allowed)
+                val now = clock()
+                GeneralMemoryState.Ready(readGeneral(profile).filter { record ->
+                    GeneralMemoryRef(record.id, record.revision) in hits && record.usable(now) &&
+                        matchesGeneralMemory(record, normalized)
+                })
+            } catch (_: Exception) { GeneralMemoryState.Unavailable }
+        }
     }
 
     /** Working preview only; no store write or model input. */

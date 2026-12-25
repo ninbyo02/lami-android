@@ -102,12 +102,16 @@ private fun decodeIntentMemory(bytes: ByteArray): IntentMemoryRecord {
     return record
 }
 
-internal class AndroidPersonalMemoryCipher : MemoryRecordCipher {
+internal class AndroidPersonalMemoryCipher(
+    private val keyAlias: String = "lami.memory.personal-intent.v1",
+    aad: String = "LAMI Memory Manager Personal Intent v1",
+) : MemoryRecordCipher {
+    private val associatedData = aad.toByteArray(Charsets.UTF_8)
     override fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
         check(cipher.iv.size == 12)
-        cipher.updateAAD(AAD)
+        cipher.updateAAD(associatedData)
         return byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
     }
 
@@ -115,16 +119,16 @@ internal class AndroidPersonalMemoryCipher : MemoryRecordCipher {
         require(encrypted.size in 29..8192 && encrypted[0] == 1.toByte())
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, encrypted.copyOfRange(1, 13)))
-        cipher.updateAAD(AAD)
+        cipher.updateAAD(associatedData)
         return cipher.doFinal(encrypted, 13, encrypted.size - 13)
     }
 
     private fun key(create: Boolean): SecretKey = synchronized(KEY_LOCK) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+        (store.getKey(keyAlias, null) as? SecretKey)?.let { return@synchronized it }
         check(create)
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true).build())
@@ -132,8 +136,6 @@ internal class AndroidPersonalMemoryCipher : MemoryRecordCipher {
     }
 
     private companion object {
-        const val KEY_ALIAS = "lami.memory.personal-intent.v1"
-        val AAD = "LAMI Memory Manager Personal Intent v1".toByteArray(Charsets.UTF_8)
         val KEY_LOCK = Any()
     }
 }
@@ -143,6 +145,7 @@ internal object AndroidMemoryManager {
     @Volatile private var instance: MemoryManagerLite? = null
 
     fun get(context: Context): MemoryManagerLite = instance ?: synchronized(this) {
-        instance ?: MemoryManagerLite(AndroidIntentMemoryStore(context.applicationContext)).also { instance = it }
+        instance ?: MemoryManagerLite(AndroidIntentMemoryStore(context.applicationContext),
+            AndroidGeneralMemoryStore(context.applicationContext), AndroidGeneralMemoryFts).also { instance = it }
     }
 }

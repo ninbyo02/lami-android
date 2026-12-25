@@ -148,6 +148,7 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                 if (groups.isEmpty()) item { Text("PCを追加して、利用するサービスを選択してください。") }
                 item { PcWakeSettings(enabled = !busy && !hasActiveRemoteRequest()) }
                 item { IntentMemorySettings(enabled = !busy && !hasActiveRemoteRequest()) }
+                item { GeneralMemorySettings(enabled = !busy && !hasActiveRemoteRequest()) }
                 if (groups.isNotEmpty() && activeUrl.isBlank()) {
                     item {
                         Text(RetrofitClient.getLastInitializationState()?.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE)
