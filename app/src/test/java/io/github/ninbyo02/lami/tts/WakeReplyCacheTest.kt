@@ -11,7 +11,6 @@ import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,34 +28,27 @@ class WakeReplyCacheTest {
         val original = floatArrayOf(0.12f, -0.34f, 0.56f)
         cache.store("voice-a:1", phrase, original)
 
-        assertNull(cache.take("voice-b:1"))
-        assertNull(cache.take("voice-a:2"))
-        val reply = requireNotNull(WakeReplyCache(directory).take("voice-a:1"))
-        assertEquals(phrase, reply.phrase)
-        assertArrayEquals(original, reply.samples, 0f)
-        reply.samples.fill(0f)
-        assertArrayEquals(original, cache.take("voice-a:1")?.samples, 0f)
+        assertNull(cache.take("voice-b:1", phrase))
+        assertNull(cache.take("voice-a:2", phrase))
+        val samples = requireNotNull(WakeReplyCache(directory).take("voice-a:1", phrase))
+        assertArrayEquals(original, samples, 0f)
+        samples.fill(0f)
+        assertArrayEquals(original, cache.take("voice-a:1", phrase), 0f)
     }
 
     @Test
-    fun preparedVariantsDoNotRepeatAcrossCacheInstances() {
+    fun retrievesOnlyTheRequestedPhraseFromExistingAudio() {
         val directory = temporary.newFolder()
         val key = "selected-voice"
         val cache = WakeReplyCache(directory)
         val phrases = WAKE_REPLY_PHRASES
-        for ((index, phrase) in phrases.withIndex()) {
-            cache.store(key, phrase, floatArrayOf((index + 1) / 10f), played = index == 0)
+        for (index in listOf(0, 2, 4).shuffled(Random(17))) {
+            cache.store(key, phrases[index], floatArrayOf((index + 1) / 10f))
         }
-        var previous = phrases.first()
-        val seen = mutableSetOf<String>()
-        repeat(100) { iteration ->
-            val reply = requireNotNull(WakeReplyCache(directory, Random(iteration)).take(key))
-            assertNotEquals(previous, reply.phrase)
-            assertArrayEquals(floatArrayOf((phrases.indexOf(reply.phrase) + 1) / 10f), reply.samples, 0f)
-            seen += reply.phrase
-            previous = reply.phrase
-        }
-        assertEquals(phrases.toSet(), seen)
+        val reopened = WakeReplyCache(directory)
+        assertArrayEquals(floatArrayOf(0.3f), reopened.take(key, phrases[2]), 0f)
+        assertArrayEquals(floatArrayOf(0.3f), reopened.take(key, phrases[2]), 0f)
+        assertNull(reopened.take(key, phrases[1]))
     }
 
     @Test
@@ -69,10 +61,10 @@ class WakeReplyCacheTest {
         val clip = directory.resolve(wakeReplyHash(key)).resolve("reply-0.f32le")
         clip.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(Float.NaN).array())
         assertFalse(cache.contains(key, phrase))
-        assertNull(cache.take(key))
+        assertNull(cache.take(key, phrase))
         cache.store(key, phrase, floatArrayOf(0.4f))
         assertTrue(cache.contains(key, phrase))
-        assertArrayEquals(floatArrayOf(0.4f), cache.take(key)?.samples, 0f)
+        assertArrayEquals(floatArrayOf(0.4f), cache.take(key, phrase), 0f)
     }
 
     @Test
@@ -124,7 +116,7 @@ class WakeReplyCacheTest {
 
         assertNull(wakeReplyPlaybackGain(floatArrayOf(0.0001f)))
         assertFalse(cache.contains(key, phrase))
-        assertNull(cache.take(key))
+        assertNull(cache.take(key, phrase))
     }
 
     @Test

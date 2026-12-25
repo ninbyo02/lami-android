@@ -62,7 +62,7 @@ internal fun AssistantCaptureEffect(
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
     canAttachScreenImage: Boolean = true,
     prepareCapture: suspend () -> Unit = {},
-    prepareWakeReply: suspend () -> FloatArray? = { null },
+    prepareWakeReply: suspend (recognizedCommand: String?) -> FloatArray? = { null },
     onTranscript: (text: String, autoSubmit: Boolean, requestId: Long, screenImage: Uri?, screenText: String?) -> Boolean,
     onFailure: (message: String) -> Unit,
 ) {
@@ -79,7 +79,7 @@ internal fun AssistantCaptureEffect(
     val latestOnTranscript by rememberUpdatedState(onTranscript)
     val latestOnFailure by rememberUpdatedState(onFailure)
     val latestPrepareCapture by rememberUpdatedState(prepareCapture)
-    val latestPrepareWakeReply by rememberUpdatedState(prepareWakeReply)
+    val latestWakeReplyPreparer by rememberUpdatedState(prepareWakeReply)
     val latestImageSupported by rememberUpdatedState(canAttachScreenImage)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
@@ -152,6 +152,8 @@ internal fun AssistantCaptureEffect(
             latestPrepareCapture()
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            val prepareWakeReplyForRequest = latestWakeReplyPreparer
+            val latestPrepareWakeReply: suspend () -> FloatArray? = { prepareWakeReplyForRequest(owned.recognizedCommand) }
             val result = owned.recognizedCommand?.let { command ->
                 if (owned.fromWakeWord) {
                     WakeWordStandby.acquireInteractiveCommunicationRoute().use {
