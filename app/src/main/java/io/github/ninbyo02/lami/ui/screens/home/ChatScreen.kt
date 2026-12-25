@@ -6910,6 +6910,7 @@ internal fun Home(
             liveConversation.backgroundSearch != null || liveConversation.specificationDiscussion ||
             webSearchMode || hasComposerMedia || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         ) return false
+        sesameChat.cancelClarificationForOtherDevice()
         speech.preparedReply?.close()
         cancelLiveCalendarRead()
         liveConversation.remoteControl.clearResult()
@@ -7954,6 +7955,7 @@ internal fun Home(
                                             if (localDeviceCommand != null) {
                                                 val id = effectiveChatId ?: return@send
                                                 if (!remoteForeground.get() || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@send
+                                                sesameChat.cancelClarificationForOtherDevice()
                                                 val requestText = userPrompt
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
                                                 sesameComposerVoiceTurn = null

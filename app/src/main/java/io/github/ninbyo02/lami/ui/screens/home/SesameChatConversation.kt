@@ -396,6 +396,9 @@ internal class SesameChatConversation(
         discardPendingReply()
     }
 
+    /** A new, accepted non-key device turn must not leave an earlier key question armed. */
+    fun cancelClarificationForOtherDevice() = clearClarification()
+
     private fun clearClarification() {
         clarification.clear()
         clarificationPending = false

@@ -115,6 +115,18 @@ class SesameChatConversationTest {
         assertEquals(listOf(7), fixture.savedChats)
     }
 
+    @Test fun anotherDeviceTurnDisarmsAnEarlierKeyClarification() = runTest {
+        val fixture = Fixture(this, sessionId = null)
+        fixture.registered = SesameRegistration("玄関", "test-device", "revision", true)
+        fixture.handler.readRegistration()
+        assertTrue(fixture.handler.submit(SesameChatInput(7, null, "key-desire", "玄関の鍵を開けたい")))
+        assertTrue(fixture.handler.clarificationPending)
+        fixture.handler.cancelClarificationForOtherDevice()
+        assertFalse(fixture.handler.clarificationPending)
+        assertFalse(fixture.handler.acceptsText("はい"))
+        assertNull(fixture.handler.active)
+    }
+
     private class Fixture(scope: CoroutineScope, private val sessionId: Long?) {
         private val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this)
