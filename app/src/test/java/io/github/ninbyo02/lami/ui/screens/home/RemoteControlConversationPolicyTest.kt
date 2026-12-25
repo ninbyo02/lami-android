@@ -890,6 +890,7 @@ class RemoteControlConversationPolicyTest {
         val policy = RemoteControlConversationPolicy()
         val route = policy.route(raw, listOf(tv), nowMs = 1000) as RemoteControlConversationRoute.Reply
         val review = requireNotNull(route.intentReview)
+        assertTrue(policy.canRouteWithoutChatModel(raw, listOf(tv)))
         assertEquals(raw, review.original)
         assertEquals(listOf("テレビをオンにして", "テレビをオフにして"), review.candidates.map { it.command })
         assertTrue(review.candidates.all { it.deviceId == tv.id && it.revision == tv.revision })

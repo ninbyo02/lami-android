@@ -125,10 +125,13 @@ internal class RemoteControlConversationPolicy(
     fun canRouteWithoutChatModel(text: String, devices: List<RemoteControlDeviceInfo>): Boolean {
         val original = text.trim()
         val canonical = canonicalCommand(original, devices)
+        val phrase = commandPhrase(canonical, devices)
+        val now = System.currentTimeMillis()
         return original.length in 1..300 && (layaApplianceIntent(original, devices) != null || chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name }) != null || isGpsLocationRequest(original) || isCurrentLocationRequest(original) || isRoomTemperatureRequest(original) || isRoomHumidityRequest(original) ||
-            modelFreeRoute(original, commandPhrase(canonical, devices), devices, System.currentTimeMillis()) != null ||
-            hasAcCommandWithUnparsedSuffix(commandPhrase(canonical, devices), devices) ||
-            unsupportedApplianceCommand(commandPhrase(canonical, devices), devices))
+            modelFreeRoute(original, phrase, devices, now) != null ||
+            hasAcCommandWithUnparsedSuffix(phrase, devices) ||
+            (!isDirectCommand(phrase, devices) && unsupportedApplianceCommand(phrase, devices) &&
+                reviewableReply(RemoteControlConversationRoute.Reply(""), original, phrase, devices, now).intentReview != null))
     }
 
     fun route(text: String, devices: List<RemoteControlDeviceInfo>, hasAttachments: Boolean = false, nowMs: Long): RemoteControlConversationRoute {
