@@ -111,6 +111,13 @@ internal class LayaHomeTrial(
         return true
     }
 
+    /** Android-device requests use the general router, not the household appliance prefix. */
+    suspend fun classifyDeviceFlashlight(text: String): LayaDecision? {
+        if (mode() != LayaTrialMode.LIGHTING) return null
+        return if (testBinding != null) testBinding.classify(text)
+        else LayaChatTrial.classify(context, text)
+    }
+
     private fun mode(): LayaTrialMode = testBinding?.mode ?: LayaChatTrial.mode(context)
 
     private suspend fun confirmationBlockReason(
