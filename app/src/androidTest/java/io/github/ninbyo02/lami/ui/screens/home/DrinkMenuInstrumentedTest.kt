@@ -21,10 +21,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.Locale
@@ -89,7 +94,14 @@ class DrinkMenuInstrumentedTest {
         compose.onNodeWithTag("drink-menu-start-camera").performClick()
         val shutter = compose.onNodeWithTag("drink-menu-shutter")
         compose.waitUntil(20_000) { runCatching { shutter.assertIsEnabled() }.isSuccess }
-        shutter.performClick()
+        compose.onNodeWithContentDescription("メニューに戻る").assertIsDisplayed()
+        val shutterBounds = shutter.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val previewBounds = compose.onNodeWithTag("drink-menu-preview").getUnclippedBoundsInRoot()
+        val dialogBounds = compose.onNodeWithTag("drink-menu-session").getUnclippedBoundsInRoot()
+        assertTrue("Keep the shutter below the preview", shutterBounds.top >= previewBounds.bottom)
+        assertTrue("Reserve space below the shutter", dialogBounds.bottom - shutterBounds.bottom >= 14.dp)
+        assertTrue("Keep the shutter easy to tap", shutterBounds.bottom - shutterBounds.top >= 54.dp)
+        shutter.performTouchInput { click() }
         compose.waitUntil(20_000) { session.review != null }
         compose.onNodeWithText("読み取った候補を確認").assertIsDisplayed()
         compose.onNodeWithTag("drink-menu-finish").performClick()

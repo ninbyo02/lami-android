@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -15,20 +16,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +45,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.ContextCompat
 import io.github.ninbyo02.lami.skills.menu.DrinkMenuItem
@@ -84,34 +93,53 @@ internal fun DrinkMenuDialog(session: DrinkMenuSession) {
             }
         },
         properties = DialogProperties(
-            usePlatformDefaultWidth = false,
             dismissOnClickOutside = false,
-            decorFitsSystemWindows = false,
             securePolicy = SecureFlagPolicy.SecureOn,
         ),
     ) {
+        // Use the platform window bounds so full-screen controls stay above the navigation bar.
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        SideEffect {
+            if (window.attributes.width != MATCH_PARENT || window.attributes.height != MATCH_PARENT) {
+                window.setLayout(MATCH_PARENT, MATCH_PARENT)
+            }
+        }
         Surface(Modifier.fillMaxSize().testTag("drink-menu-session")) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxSize().safeContentPadding()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = if (camera) 4.dp else 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = 4.dp,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("飲み物メニュー", style = MaterialTheme.typography.titleLarge)
+                    if (camera) {
+                        IconButton(onClick = { camera = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "メニューに戻る")
+                        }
+                    }
+                    Text(
+                        text = if (camera) "メニュー撮影" else "飲み物メニュー",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     TextButton(onClick = session::finish, modifier = Modifier.testTag("drink-menu-finish")) { Text("会を終了") }
                 }
                 HorizontalDivider()
                 val review = session.review
                 val lookup = session.lookup
-                val body = Modifier.weight(1f).padding(vertical = 12.dp)
+                val body = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp)
                 when {
                     camera -> DrinkMenuCamera(
                         onPhoto = { image ->
                             session.readCapture(image)
                             camera = false
                         },
-                        onBack = { camera = false },
-                        modifier = body,
+                        modifier = Modifier.weight(1f),
                     )
                     review != null -> DrinkMenuReviewContent(
                         review = review,
