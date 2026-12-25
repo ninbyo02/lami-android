@@ -129,6 +129,7 @@ internal class InlineRemoteControlConversation(
         CurrentLocationReply("GPSの位置情報を取得できませんでした。正確な位置情報の許可とGPSの受信状態を確認してください。", false)
     },
     private val chatTimers: ChatTimers? = null,
+    private val newIntentReviewModel: () -> RemoteControlChatModel? = { null },
 ) {
     private val lightingCalibration = LightingPercentCalibration(lightingPercentStore)
     private val monitor = Any()
@@ -154,9 +155,13 @@ internal class InlineRemoteControlConversation(
     fun submit(route: RemoteControlConversationRoute, text: String, chatId: Int,
         beforeOperation: suspend () -> String? = { null }): Boolean {
         if (route is RemoteControlConversationRoute.Chat) return false
-        val modelFactory = if (route is RemoteControlConversationRoute.Operation &&
-            route.directAcMode == null && route.directTvButton == null && route.directLightingBrightness == null && route.directLightingPercent == null && route.directLightingButton == null
-        ) newModel else null
+        val modelFactory: (() -> RemoteControlChatModel)? = when {
+            route is RemoteControlConversationRoute.Reply && route.intentReview != null ->
+                { { newIntentReviewModel() ?: error("Local intent review is disabled or unavailable") } }
+            route is RemoteControlConversationRoute.Operation &&
+                route.directAcMode == null && route.directTvButton == null && route.directLightingBrightness == null && route.directLightingPercent == null && route.directLightingButton == null -> newModel
+            else -> null
+        }
         return startRequest(route, text, chatId, modelFactory, beforeOperation = beforeOperation)
     }
 
@@ -277,8 +282,7 @@ internal class InlineRemoteControlConversation(
             ensureActive(current)
             terminal = when (val route = current.route) {
                 null -> operateSparkLighting(current, checkNotNull(current.sparkLighting))
-                is RemoteControlConversationRoute.Reply -> InlineRemoteControlCardMetadata(
-                    InlineRemoteControlPhase.COMPLETED, "送信なし") to route.message
+                is RemoteControlConversationRoute.Reply -> reviewIntent(current, route)
                 is RemoteControlConversationRoute.ScheduleLightingOff -> scheduleLightingOff(current, route)
                 is RemoteControlConversationRoute.Timer -> withContext(Dispatchers.IO) {
                     val status = if (route.request is ChatTimerRequest.CancelLighting) {
@@ -349,6 +353,43 @@ internal class InlineRemoteControlConversation(
                     catch (_: Exception) { /* A historical WORKING row renders as interrupted, never resumed. */ }
                 }
             }
+        }
+    }
+
+    /** Read-only local review, never a tool plan or an acceptance/approval continuation. */
+    private suspend fun reviewIntent(
+        current: Session,
+        route: RemoteControlConversationRoute.Reply,
+    ): Pair<InlineRemoteControlCardMetadata, String> {
+        val fallback = InlineRemoteControlCardMetadata(InlineRemoteControlPhase.COMPLETED, "送信なし") to route.message
+        val request = route.intentReview ?: return fallback
+        val model = current.model?.getOrNull() ?: return fallback
+        if (request.original != current.text.trim()) return fallback
+        suspend fun stillCurrent(): Boolean {
+            val fresh = withContext(Dispatchers.IO) { apiFactory { false }.catalog() }
+            ensureActive(current)
+            val verified = if (fresh.ok) RemoteControlConversationPolicy().route(current.text, fresh.devices, nowMs = clock()) else null
+            return (verified as? RemoteControlConversationRoute.Reply)?.intentReview == request
+        }
+        return try {
+            if (!stillCurrent()) return fallback
+            val candidate = RemoteControlChatModelLease.run {
+                try {
+                    ensureActive(current)
+                    if (!stillCurrent()) return@run null
+                    withTimeoutOrNull(8_000) { request.select(model.generate(request.prompt())) }
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { model.finishSession() }
+                }
+            } ?: return fallback
+            ensureActive(current)
+            if (!stillCurrent()) return fallback
+            InlineRemoteControlCardMetadata(InlineRemoteControlPhase.QUESTION, "確認が必要・送信なし") to request.clarification(candidate)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // No cloud fallback or execution. Keep the existing deterministic no-send reply.
+            fallback
         }
     }
 

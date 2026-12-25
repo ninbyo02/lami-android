@@ -69,6 +69,8 @@ internal class LayaHomeTrial(
             existingRoute is RemoteControlConversationRoute.CurrentLocation || existingRoute is RemoteControlConversationRoute.GpsLocation) return false
         if (existingRoute is RemoteControlConversationRoute.ScheduleLightingOff) return false
         if (existingRoute is RemoteControlConversationRoute.Timer) return false
+        // A candidate review must remain a no-send inline reply, not a Spark confirmation.
+        if (existingRoute is RemoteControlConversationRoute.Reply && existingRoute.intentReview != null) return false
         val mode = mode()
         if (mode == LayaTrialMode.OFF) return false
         val classifierText = layaApplianceClassifierText(text, devices)

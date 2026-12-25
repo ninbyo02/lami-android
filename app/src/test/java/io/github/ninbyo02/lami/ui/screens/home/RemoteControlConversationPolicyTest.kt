@@ -884,6 +884,32 @@ class RemoteControlConversationPolicyTest {
             requireNotNull(tvRoute.directTvButton).copy(powerRequest = RemoteTvPowerRequest.OFF)), listOf(tv), 1001))
     }
 
+    @Test fun localReviewOnlyOffersTwoVerifiedDirectionsForAnExplicitSingleDevice() {
+        val tv = catalog[2].withSonyButtons(SonyTvOperation.POWER)
+        val raw = "テレビを起動状態にして"
+        val policy = RemoteControlConversationPolicy()
+        val route = policy.route(raw, listOf(tv), nowMs = 1000) as RemoteControlConversationRoute.Reply
+        val review = requireNotNull(route.intentReview)
+        assertEquals(raw, review.original)
+        assertEquals(listOf("テレビをオンにして", "テレビをオフにして"), review.candidates.map { it.command })
+        assertTrue(review.candidates.all { it.deviceId == tv.id && it.revision == tv.revision })
+        assertEquals(review, (policy.routeLiveRemoteControl(raw, listOf(tv), 1001) as RemoteControlConversationRoute.Reply).intentReview)
+        assertEquals("C1", review.select("C1")?.key)
+        for (output in listOf("NONE", "C3", "C1 C2", "C1: ON", "{\"candidate\":\"C1\"}", "C1\nC2"))
+            assertNull(output, review.select(output))
+        assertTrue(review.clarification(review.candidates.first()).contains("改めて入力"))
+        assertFalse(policy.route("はい", listOf(tv), nowMs = 1002) is RemoteControlConversationRoute.Operation)
+        assertTrue(policy.route("テレビをオンにして", listOf(tv), nowMs = 1003) is RemoteControlConversationRoute.Operation)
+        for (text in listOf("テレビを起動状態にしないで", "テレビを起動状態にして？", "テレビを起動状態にしてから消して",
+            "テレビを3回起動状態にして", "テレビを明日オンにして", "テレビと照明を起動状態にして", "『テレビを起動状態にして』")) {
+            val rejected = policy.route(text, listOf(tv), nowMs = 1000)
+            assertNull(text, (rejected as? RemoteControlConversationRoute.Reply)?.intentReview)
+        }
+        for (devices in listOf(emptyList(), listOf(tv.copy(actions = emptyList())), listOf(tv, tv.copy(id = "other", name = "寝室テレビ"))))
+            assertNull((policy.route(raw, devices, nowMs = 1000) as? RemoteControlConversationRoute.Reply)?.intentReview)
+        assertTrue(policy.route(raw, listOf(tv), hasAttachments = true, nowMs = 1000) is RemoteControlConversationRoute.Chat)
+    }
+
     private fun schedulableLight(): RemoteControlDeviceInfo {
         val light = catalog.first()
         val off = RemoteControlActionInfo("off", "学習時の表示名", "学習時の表示名", light.revision, true, null,

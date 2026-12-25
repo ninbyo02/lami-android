@@ -6275,6 +6275,13 @@ internal fun Home(
             currentLocation = currentLocationReader,
             gpsLocation = gpsLocationReader,
             chatTimers = chatTimers,
+            newIntentReviewModel = {
+                if (LayaChatTrial.intentReviewEnabled(context.applicationContext))
+                    LayaChatTrial.replyModel(context.applicationContext)?.let {
+                        createLayaLightingReplyModel(context.applicationContext, it)
+                    }
+                else null
+            },
         )
     }
     val inlineRemoteState by remoteConversation.state.collectAsState()

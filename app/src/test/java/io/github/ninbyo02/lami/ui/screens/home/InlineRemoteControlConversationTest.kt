@@ -1248,6 +1248,61 @@ class InlineRemoteControlConversationTest {
         } finally { fixture.close() }
     }
 
+    @Test fun localIntentReviewOnlyAsksForAnExplicitNewCommandAndNeverSends() = runBlocking {
+        val fixture = Fixture()
+        fixture.devices = listOf(reviewLight())
+        val model = Model { prompt ->
+            assertTrue(prompt.contains("照明を起動状態にして"))
+            assertTrue(prompt.contains("C1: 照明を点灯して"))
+            "C1"
+        }
+        fixture.intentReviewModel = model
+        try {
+            fixture.sendText("照明を起動状態にして")
+            assertTrue(fixture.rows.last().message, fixture.rows.last().message.contains("「照明を点灯して」という意味"))
+            assertEquals(InlineRemoteControlPhase.QUESTION, fixture.rows.last().remoteControlCardMetadata()?.phase)
+            assertTrue(fixture.sent.isEmpty())
+            assertEquals(1, model.calls.get())
+            assertEquals(1, model.finishes.get())
+            assertEquals(0, fixture.factories.get())
+            assertFalse(fixture.policy.route("はい", fixture.catalog(), nowMs = 1001) is RemoteControlConversationRoute.Operation)
+            fixture.sendText("照明を消灯して")
+            assertEquals(1, fixture.sent.size)
+            assertEquals(1, model.calls.get())
+        } finally { fixture.close() }
+    }
+
+    @Test fun localIntentReviewRejectsInventedOutputUnavailableModelAndChangedCatalog() = runBlocking {
+        for (mode in listOf("disabled", "invalid", "failure", "changed", "cancel")) {
+            val fixture = Fixture()
+            fixture.devices = listOf(reviewLight())
+            val model = Model {
+                when (mode) {
+                    "invalid" -> "{\"tool\":\"press\"}"
+                    "failure" -> error("local inference failed")
+                    "changed" -> { fixture.devices = listOf(reviewLight().copy(name = "別の照明")); "C1" }
+                    "cancel" -> { fixture.controller.cancel(); "C1" }
+                    else -> "C1"
+                }
+            }
+            if (mode != "disabled") fixture.intentReviewModel = model
+            try {
+                fixture.sendText("照明を起動状態にして")
+                assertFalse(mode, fixture.rows.last().message.contains("という意味でしたか"))
+                assertTrue(mode, fixture.sent.isEmpty())
+                assertEquals(0, fixture.factories.get())
+                assertEquals(if (mode == "disabled") 0 else 1, model.calls.get())
+                assertEquals(model.calls.get(), model.finishes.get())
+            } finally { fixture.close() }
+        }
+    }
+
+    private fun reviewLight() = percentLight().let { light ->
+        light.copy(actions = light.actions + IrRemoteAction("preferred", "点灯",
+            panasonicLightingSignal(PanasonicLightingOperation.PREFERRED_ON, 1, 38),
+            IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE))
+    }
+
     private class Fixture(twoLights: Boolean = false, permissions: RemoteChatPermissions? = null) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val policy = RemoteControlConversationPolicy()
@@ -1274,6 +1329,7 @@ class InlineRemoteControlConversationTest {
         private val coordinator = RemoteControlCoordinator()
         val percentStore = MemoryLightingPercentStore()
         @Volatile var luxMeterFactory: (() -> LightingLuxMeter)? = null
+        @Volatile var intentReviewModel: RemoteControlChatModel? = null
         val controller = InlineRemoteControlConversation(scope, ::api, { factories.incrementAndGet(); model },
             InlineRemoteControlMessagePorts(
                 insertUser = { chatId, text -> rows += Message(messageID = ids.incrementAndGet(), chatId = chatId, message = text, isSendbyMe = true) },
@@ -1287,7 +1343,8 @@ class InlineRemoteControlConversationTest {
                     check(index >= 0)
                     rows[index] = rows[index].copy(message = text, localSourceSummary = source)
                 }), policy = policy, clock = { 1_000 }, permissions = permissions, lightingPercentStore = percentStore,
-            lightingLuxMeterFactory = { luxMeterFactory?.invoke() ?: throw LightingAutoCalibrationException("照度センサーを利用できません。") })
+            lightingLuxMeterFactory = { luxMeterFactory?.invoke() ?: throw LightingAutoCalibrationException("照度センサーを利用できません。") },
+            newIntentReviewModel = { intentReviewModel })
 
         fun catalog() = api { true }.catalog().devices
         fun operation() = policy.route("照明を消して", catalog(), nowMs = 1_000) as RemoteControlConversationRoute.Operation

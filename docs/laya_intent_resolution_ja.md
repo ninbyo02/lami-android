@@ -32,7 +32,7 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 | 段階 | 実装・受入 | 残りのゲート |
 |---|---|---|
 | LIR-02 ASR evidence | Android端末内 SpeechRecognizer に最大3候補を要求。確定した1発話、または単一commit済みsegmentの候補のみを比較。原順位・提供されたconfidenceは発話内メモリに限定し、数値で許可しない。照明/TV等の完全な単一操作候補で対象・方向・否定等の不一致を検出したら言い直し。第2候補を自動採用しない。短い異表記「電気を転倒して」「テレビをつけといて」は登録済み単一対象と検証済み操作のみに接続。 | sherpa/HAASのN-best有無・複数segmentの完全発話候補、実音声コーパスでの認識/確認率、端末の認識器互換性。 |
-| LIR-03 local review/model | 既存NPU分類器（OFF/OBSERVE/LIGHTINGのモードを維持）にcanonicalを渡す前と実行直前にrawから型付き操作を再生成し、対象ID、revision、操作引数、catalog、canonicalを照合。不一致はモデルにも実行にも渡さない。モデルのDEVICE_ACTIONは実行承認でない。 | 小型LLM候補生成は別adapterとして明示選択・失効/cancel・既存推論アービタ下で実装。モデル出力は固定schemaの既存候補ID/slotのみ（任意文字列や未登録Capabilityは拒否）。候補生成だけで操作しない。未知/矛盾は確認、confidence校正はheld-out corpusを用いる。実NPU精度・速度測定未実施。 |
+| LIR-03 local review/model | 既存NPU分類器（OFF/OBSERVE/LIGHTINGのモードを維持）にcanonicalを渡す前と実行直前にrawから型付き操作を再生成し、対象ID、revision、操作引数、catalog、canonicalを照合。不一致はモデルにも実行にも渡さない。モデルのDEVICE_ACTIONは実行承認でない。 | 小型LLMの限定候補レビューを既存NPU推論アービタ下に追加（下記）。モデル出力は固定候補IDまたはNONE。候補提示だけで操作しない。追加対象・slot抽出・confidence校正・実NPU精度/速度測定は未実施。 |
 | LIR-04 Capability integration | typed appliance再照合、read-only calendar/runtime-statusを既存TaskCapabilityのみにmap。TaskPolicy/Approval、foreground、cancel、Attempt、revision、idempotency、ローカル履歴除外を維持。 | flashlight #3044、AUTO/Code Mode #3045 は未mergeの並行PR。PC/SESAME/ロボット/MCPは各registry/adapter登録後、明示対象・認証・許可・結果／不確定時の確認を個別検証。外部/有償フォールバックなし。 |
 | LIR-05 personalization | 現在は既存のユーザー登録機器名を完全一致で利用、汎用カテゴリとの衝突は拒否。 | Memory Managerのaliasレコード（profileId、targetId/revision、alias、provenance＝user-confirmed、created/expiry、version、revoked）と明示登録・一覧/訂正/忘却UIを実装。ASRや履歴から自動的にaliasを永続化しない。衝突時は候補提示、profile変更/削除/期限切れは無効。ユーザー同意なしに生音声を保存・学習・外部送信しない。 |
 | LIR-06 compound/context | 初期対応は「今週の予定とLAMIの推論状態を確認して」及び逆順の完全一致。既存の2個のread-only TaskCapabilityで順序を保持し、日付/zone・rawを固定。既存TaskRuntimeがない経路（deferred liveを含む）は未実行の旨を返し、片方だけ実行しない。混合結果もカレンダーのlocal-only履歴型でモデル履歴から除外。 | 物理複合操作・省略/代名詞は同一chat/session/profile、明示的に成功が確認された対象revision、有効期限、取消、候補衝突の検証を導入してから。条件分岐・並列・高リスク・不可逆操作は全Stepの検証と既存Approvalを経由。 |
@@ -40,3 +40,13 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 境界: ASR候補は認識器固有の出力で、Layaの認識結果を承認・状態確認に転用しない。partial/複数segmentの候補は束ねない。既存認識器が候補を提供しない場合は従来の単一文字列経路を維持。候補の比較は現在範囲の完全な発話形に限定し、一般的なASR誤りや全Capabilityの意味判定を保証しない。Android/将来iOSのASR adapterは同じ evidence 契約で、OS権限とは独立。LIR-06のTaskPlanはカレンダー1件＋runtime-status1件のみ、順序と原文の一致を独立検証、書込み混在を拒否する。calendar結果は単独/混合ともCT/モデル履歴に渡さない。新規DB migration、別Taskランナー、独立Coreは作らない。
 
 目標値（未測定）: 登録済み操作のintent/target exact match 99%以上、誤変換fixture 95%以上、ルール判定 p95 50ms以下、ローカル候補推論 p95 1s以下（負荷/機種別に測定）、危険な無承認実行0件。確認率・誤拒否・ASR候補なし率も分母を明示し、低確信度を強制実行して成功率を上げない。評価fixtureには同音・異表現・同名/類似対象、否定、引用、数値、日付、複合、異profile、権限解除、古いrevision、操作途中取消、再開、二重送信を含める。ホストCIと実機/エミュレータの受入は別。前段の実機停止/承認条件を遵守する。
+
+
+## LIR-03a ローカルLLMによる曖昧表現の候補レビュー（試験実装）
+
+- 既存の決定的なルート・LIR-01・LIR-02を優先。照明またはテレビの明示された単一登録対象について、未知の操作表現として従来は送信なしの Reply になる短い発話だけをレビュー対象にする。否定、引用、質問、予約、数値、複合、未登録、曖昧な対象、添付、既存の許可/信号エラーは対象外。ON/OFF双方の検証済み型付き候補が揃わなければ推論しない。
+- RemoteControlConversationPolicy が current raw / catalog id→revision / 候補 C1・C2 の機器ID、revision、actionId、canonical を凍結。LayaBoundedIntentReview は原文をデータとしてローカルモデルに渡し、C1/C2/NONE のみ受理（任意のテキスト・JSON・tool call を拒否）。これはモデルによる方向推定であり、対象名補正、自由slot抽出や状態判定ではない。モデル出力を会話命令・Task/Step・ツール引数へ昇格させない。
+- InlineRemoteControlConversation（通常チャットとライブの共通処理）が、送信不能な読み取り専用catalog・既存RemoteControlChatModelLease・前景/chat所有者・取消・既存メッセージ永続化を利用。推論前・lease取得後・推論後に元の指示と現在catalogから候補を再構築し完全一致比較。モデル異常、8秒の協調的timeout、登録変更、候補なしでは従来のno-send replyに戻す。ネイティブ処理の実際の終了時間を8秒と保証せず、finishSession/lease解放まで次の処理を待たせる。通常会話・クラウドモデル・操作agent/承認・Taskランナーへのフォールバックを設けない。
+- 無送信の確認質問はアプリが固定文言で生成。単なる「はい」はこのレビューの承認にならない。機器名と操作の両方を含む新しい明示指示を再入力させ、既存policy、型付きexecutor、認証/許可、revision、TVトグル確認に改めて通す。確率や「確信度」は未校正なので表示しない。
+- 実行環境は既存のSM8750デバッグ試験専用。独立した明示opt-inファイル（アプリ内部 files/laya/intent-review-mode の内容 on）と、既存のローカル Gemma 4 E2B SM8750 litertlm を必要とする。既定OFF、通常推論先やLaya LIGHTING/OBSERVE設定の変更・無断モデルDL・外部通信なし。一般設定UI、iOS/他SoC/CPU・GPU対応、実機遅延と実音声での精度評価は次段階。
+- ホスト検証は登録済み候補、未知/危険入力、ライブの同一ルート、出力検証、未設定・推論失敗・catalog変更・途中取消、有効回答でも送信0件、明示再入力から従来経路のみ送信、通常モデル未使用とcleanupを確認する。実機・ASR・NPUの実測をCI合格と同一視しない。

@@ -94,6 +94,9 @@ internal object LayaChatTrial {
         }.getOrNull()
     }
 
+    /** Separate explicit developer opt-in; never selects a server or changes classifier mode. */
+    fun intentReviewEnabled(context: Context): Boolean = trialMode(context, "intent-review-mode") == "on"
+
     fun replyModel(context: Context): File? =
         File(context.filesDir, "laya/gemma-4-E2B-it_qualcomm_sm8750.litertlm").takeIf { it.isFile && it.length() > 0 }
 
