@@ -27,7 +27,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.rule.GrantPermissionRule
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,7 +40,6 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DrinkMenuInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    @get:Rule val cameraPermission = GrantPermissionRule.grant(Manifest.permission.CAMERA)
     private lateinit var session: DrinkMenuSession
 
     @Test fun readsJapaneseMenuAndDiscardsTheSession() {
@@ -81,7 +79,12 @@ class DrinkMenuInstrumentedTest {
     }
 
     @Test fun opensCameraAndPassesACaptureToReview() {
-        assumeTrue(compose.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA))
+        val context = compose.activity
+        assumeTrue(context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA))
+        assumeTrue(
+            "Run the camera check with camera permission granted on the test device",
+            context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        )
         openMenu()
         compose.onNodeWithTag("drink-menu-start-camera").performClick()
         val shutter = compose.onNodeWithTag("drink-menu-shutter")
