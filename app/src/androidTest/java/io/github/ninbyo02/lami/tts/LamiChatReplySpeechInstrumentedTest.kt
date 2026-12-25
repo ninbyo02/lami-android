@@ -5,6 +5,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.ui.screens.home.assistantStreamingSpeechText
+import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantStreamingProseForTts
+import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
+import io.github.ninbyo02.lami.ui.screens.home.splitQwenRealtimeStreamingText
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -281,6 +285,95 @@ class LamiChatReplySpeechInstrumentedTest {
     @Test
     fun realSupertonicStartsBeforeReplyFinishesAndPlaysContinuationOnOneTrack() = runBlocking {
         compareRealChatReply(LamiSupertonicNpuBundle.CPU_MODEL_ID, "chatSupertonicStream", "chat_supertonic_stream", 120_000)
+    }
+
+    @Test
+    fun realLight5PlaysTheSameAudioForOrderedListAndPlainText() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Pass -e chatSupertonicOrderedList true with Light5 installed",
+            InstrumentationRegistry.getArguments().getString("chatSupertonicOrderedList") == "true")
+        val context = instrumentation.targetContext
+        val modelId = LamiSupertonicNpuBundle.CPU_MODEL_ID
+        val foreground = QwenBenchmarkForeground.launch(context)
+        val completed = Channel<Pair<List<FloatArray>, Int>>(capacity = 1)
+        val engine = LamiVoiceEngineFactory.createForChat(context, MutableStateFlow(modelId), playPcm = { chunks, started ->
+            coroutineScope {
+                val pcm = mutableListOf<FloatArray>()
+                val observed = Channel<FloatArray>(Channel.RENDEZVOUS)
+                val forward = launch {
+                    try {
+                        for (samples in chunks) {
+                            pcm += samples.copyOf()
+                            observed.send(samples)
+                        }
+                    } finally {
+                        observed.close()
+                    }
+                }
+                var tracks = 0
+                var underruns = -1
+                try {
+                    playVoicePcm(observed, started, output = null, prepareTrackBeforePcm = true,
+                        onTrackReady = { track ->
+                            check(track.sampleRate == LamiPcmContract.SAMPLE_RATE)
+                            check(track.setVolume(0f) == AudioTrack.SUCCESS)
+                            tracks++
+                        },
+                        onTrackDrained = { track -> underruns = track.underrunCount })
+                    check(tracks == 1 && underruns >= 0) { "Expected one AudioTrack to drain" }
+                    completed.send(pcm to underruns)
+                } finally {
+                    forward.cancel()
+                    observed.cancel()
+                }
+            }
+        })
+        try {
+            val lines = listOf("手順を説明します。", "5分待ちます。", "3.14を確認します。")
+            val plain = "${lines[0]}\n\n${lines[1]}\n${lines[2]}"
+            val ordered = "${lines[0]}\n\n1. ${lines[1]}\n2. ${lines[2]}"
+            suspend fun render(text: String, streaming: Boolean): Pair<List<FloatArray>, Int> = withTimeout(60_000) {
+                if (streaming) {
+                    var consumed = 0
+                    var prefix: String? = null
+                    fun feed(partial: String, final: Boolean) {
+                        val speechText = assistantStreamingSpeechText(partial, final)
+                        val ready = checkNotNull(splitQwenRealtimeStreamingText(speechText, final, consumed, prefix, shortPhrases = true))
+                        consumed = ready.consumedLength
+                        prefix = speechText.trimStart().take(consumed)
+                        for (chunk in ready.texts) {
+                            val speech = sanitizeAssistantStreamingProseForTts(chunk, preserveLayout = true)
+                            if (speech.isNotEmpty()) engine.appendReplySpeech(messageId = 1, text = speech)
+                        }
+                    }
+                    for (length in 1..text.length) feed(text.take(length), final = false)
+                    feed(text, final = true)
+                    engine.finishReplySpeech()
+                } else {
+                    engine.speak(sanitizeAssistantTextForTts(text, preserveLayout = true))
+                }
+                completed.receive().also { engine.isSpeaking.first { speaking -> !speaking } }
+            }
+            for (streaming in listOf(false, true)) {
+                val (reference, _) = render(plain, streaming)
+                val (actual, underruns) = render(ordered, streaming)
+                val pcm = mergeTtsSweepPcm(actual)
+                assertTrue("Light5 must render audible speech", pcm.any { abs(it) >= 0.01f })
+                assertTrue("Ordered list must sound the same as its item text in streaming=$streaming",
+                    mergeTtsSweepPcm(reference).contentEquals(pcm))
+                instrumentation.sendStatus(0, Bundle().apply {
+                    putString("light5_ordered_list", JSONObject().put("streaming", streaming)
+                        .put("samples", pcm.size).put("pcm16_sha256", pcm16Sha256(actual))
+                        .put("tracks", 1).put("raw_underruns", underruns).toString())
+                })
+            }
+        } finally {
+            completed.cancel()
+            withContext(NonCancellable) {
+                engine.shutdownAndAwait()
+                foreground.close()
+            }
+        }
     }
 
     @Test

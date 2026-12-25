@@ -161,6 +161,16 @@ class AssistantSpeechIntegrityTest {
         assertEquals(prefix, assistantStreamingProse(prefix + "* ", final = false))
     }
 
+    @Test fun orderedListMarkersAreOmittedBeforeReplayAndStreamingSplitTheText() {
+        val expected = "手順を説明します。\n\n5分待ちます。\n3.14を使います。\n第1項を確認します。"
+        for (delimiter in listOf('.', ')')) {
+            val source = "手順を説明します。\n\n1$delimiter 5分待ちます。\n2$delimiter 3.14を使います。\n第1項を確認します。"
+            assertEquals(expected, sanitizeAssistantTextForTts(source, preserveLayout = true))
+            assertEquals(compact(expected), compact(sanitizeAssistantTextForTts(source)))
+            verify(source, expected)
+        }
+    }
+
     private fun verify(source: String, expected: String) {
         for (short in listOf(false, true)) for (size in listOf(1, 2, 3, 7, 31, 32, source.length)) {
             var consumed = 0
