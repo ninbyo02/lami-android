@@ -103,6 +103,8 @@ internal fun pcWakeReply(outcome: PcWakeOutcome, name: String): String = when (o
 internal sealed interface LayaLocalDeviceCommand {
     data class Phone(val command: DeviceFlashlightCommand) : LayaLocalDeviceCommand
     data class WakePc(val raw: String) : LayaLocalDeviceCommand
+    data class ManageMemory(val draft: IntentMemoryDraft) : LayaLocalDeviceCommand
+    data class ReviewContext(val reply: String) : LayaLocalDeviceCommand
     data class ReviewMemory(val raw: String, val voice: Boolean, val review: IntentMemoryReview) : LayaLocalDeviceCommand
 }
 
@@ -116,18 +118,45 @@ internal fun intentMemoryRevision(context: Context, target: IntentMemoryTarget):
 }
 
 /** Canonical operation parser wins. Learned expressions only get a local, no-send review. */
-internal fun personalDeviceCommand(context: Context, raw: String, voice: Boolean): LayaLocalDeviceCommand? =
-    layaLocalDeviceCommand(raw) ?: AndroidMemoryManager.get(context).review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE) {
-        intentMemoryRevision(context, it)
-    }?.let { LayaLocalDeviceCommand.ReviewMemory(raw, voice, it) }
+internal fun personalDeviceCommand(context: Context, raw: String, voice: Boolean,
+    working: IntentWorkingContext? = null, turn: IntentWorkingContext.Turn? = null): LayaLocalDeviceCommand? {
+    layaLocalDeviceCommand(raw)?.let { return it }
+    if (LayaIntentResolver.unsupportedCompoundRead(raw))
+        return LayaLocalDeviceCommand.ReviewContext("複合依頼の全操作を確認できません。予定・推論状態を別々の明示指示で確認してください。操作はしていません。")
+    val manager = AndroidMemoryManager.get(context)
+    val revision: (IntentMemoryTarget) -> String? = { intentMemoryRevision(context, it) }
+    manager.draft(raw, INTENT_MEMORY_LOCAL_PROFILE, revision)?.let { return LayaLocalDeviceCommand.ManageMemory(it) }
+    manager.review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE, revision)?.let {
+        return LayaLocalDeviceCommand.ReviewMemory(raw, voice, it)
+    }
+    val reply = working?.contextualReview(turn, raw, revision) ?: unsupportedIntentContext(raw)
+    return reply?.let { LayaLocalDeviceCommand.ReviewContext(it) }
+}
+
+internal val LayaLocalDeviceCommand.privateMemoryReview: Boolean get() =
+    this is LayaLocalDeviceCommand.ReviewMemory || this is LayaLocalDeviceCommand.ManageMemory ||
+        this is LayaLocalDeviceCommand.ReviewContext
 
 internal const val INTENT_MEMORY_HISTORY_PROMPT = "個人記憶の意図確認（端末内）"
 
 
 internal suspend fun runLayaLocalDevice(
     context: Context, command: LayaLocalDeviceCommand, classify: suspend (String) -> LayaDecision?,
+    onMemoryDraft: ((IntentMemoryDraft) -> Unit)? = null,
+    onPhoneObservation: ((PhoneLedObservation) -> Unit)? = null,
     isCurrent: () -> Boolean,
 ): String? = when (command) {
+    is LayaLocalDeviceCommand.ManageMemory -> if (!isCurrent()) null else {
+        if (command.draft == IntentMemoryDraft.Rejected)
+            "個人記憶の候補を作れませんでした。記憶設定で対象・重複・登録状態を確認してください。操作はしていません。"
+        else if (onMemoryDraft == null)
+            "個人記憶の変更はチャット入力欄または記憶設定で内容を確認してください。保存も機器操作もしていません。"
+        else {
+            onMemoryDraft(command.draft)
+            "個人記憶の変更候補を用意しました。確認画面で承認するまで保存しません。機器操作はしていません。"
+        }
+    }
+    is LayaLocalDeviceCommand.ReviewContext -> if (isCurrent()) command.reply else null
     is LayaLocalDeviceCommand.ReviewMemory -> {
         if (!isCurrent()) null else {
             val current = AndroidMemoryManager.get(context).review(command.raw, command.voice, INTENT_MEMORY_LOCAL_PROFILE) {
@@ -138,7 +167,16 @@ internal suspend fun runLayaLocalDevice(
             else IntentMemoryReview.AmbiguousOrStale.reply()
         }
     }
-    is LayaLocalDeviceCommand.Phone -> runDeviceFlashlight(command.command, classify, isCurrent) { setDeviceFlashlight(context, it) }
+    is LayaLocalDeviceCommand.Phone -> {
+        var dispatch: FlashlightDispatch? = null
+        val reply = runDeviceFlashlight(command.command, classify, isCurrent) {
+            setDeviceFlashlight(context, it).also { receipt -> dispatch = receipt }.reply
+        }
+        if (reply != null && onPhoneObservation != null) dispatch?.let {
+            observeDispatchedFlashlight(it, command.command.enabled, isCurrent)?.let(onPhoneObservation)
+        }
+        reply
+    }
     is LayaLocalDeviceCommand.WakePc -> {
         if (!isCurrent()) null
         else {

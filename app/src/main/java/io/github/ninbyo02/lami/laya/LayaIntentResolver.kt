@@ -88,13 +88,30 @@ internal object LayaIntentResolver {
         val phrase = complete(text)?.replace(polite, "") ?: return null
         val week = "(?:今週の(?:予定|予程|スケジュール))"
         val status = "(?:lamiの推論状態|ラミィの推論状態)"
+        val read = "を(?:確認して|チェックして)"
+        val then = "[、,](?:それから|次に)[、,]?"
         return when {
-            Regex("$week" + "と" + "$status" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
+            Regex("$week$read$then$status$read").matches(phrase) ||
+                Regex("$week" + "と" + "$status" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
                 listOf(LayaReadIntent.CALENDAR_WEEK, LayaReadIntent.RUNTIME_STATUS)
-            Regex("$status" + "と" + "$week" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
+            Regex("$status$read$then$week$read").matches(phrase) ||
+                Regex("$status" + "と" + "$week" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
                 listOf(LayaReadIntent.RUNTIME_STATUS, LayaReadIntent.CALENDAR_WEEK)
             else -> null
         }
+    }
+
+    /**
+     * The two known read subjects were mentioned but the whole request is not a supported plan.
+     * Do not silently submit the calendar half or pass a mixed/negated/quoted request to a model.
+     * This is not a generic conjunction detector.
+     */
+    fun unsupportedCompoundRead(text: String): Boolean {
+        if (text.length !in 1..12_000) return false
+        val phrase = normalized(text)
+        return Regex("(?:lami|ラミィ)の推論状態").containsMatchIn(phrase) &&
+            Regex("今週の(?:予定|予程|スケジュール)").containsMatchIn(phrase) &&
+            Regex("確認|チェック").containsMatchIn(phrase) && compoundReadOrder(text) == null
     }
 
     /** Only an explicitly requested, read-only current-week task can be recovered here. */

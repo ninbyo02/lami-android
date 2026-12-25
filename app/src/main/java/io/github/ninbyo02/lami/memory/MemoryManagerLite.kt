@@ -52,10 +52,10 @@ internal class MemoryManagerLite(
         }
     }
 
-    suspend fun forget(expected: IntentMemoryRecord, profile: String): MemoryChange = withContext(Dispatchers.IO) {
+    suspend fun forget(expected: IntentMemoryRecord, profile: String, stillCurrent: () -> Boolean = { true }): MemoryChange = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val records = readLocked() ?: return@synchronized MemoryChange.UNAVAILABLE
-            if (expected.profileId != profile || expected !in records) return@synchronized MemoryChange.STALE
+            if (expected.profileId != profile || expected !in records || !stillCurrent()) return@synchronized MemoryChange.STALE
             persistLocked(records.filterNot { it == expected })
         }
     }
@@ -79,6 +79,10 @@ internal class MemoryManagerLite(
         mutableState.value = IntentMemoryState.Unavailable
         MemoryChange.UNAVAILABLE
     }
+
+    /** Working preview only; no store write or model input. */
+    fun draft(raw: String, profile: String, revision: (IntentMemoryTarget) -> String?): IntentMemoryDraft? =
+        intentMemoryDraft(raw, (state.value as? IntentMemoryState.Ready)?.records, profile, revision)
 
     fun review(raw: String, voice: Boolean, profile: String,
         currentRevision: (IntentMemoryTarget) -> String?): IntentMemoryReview? {

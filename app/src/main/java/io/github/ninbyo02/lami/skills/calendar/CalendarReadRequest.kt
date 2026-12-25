@@ -56,6 +56,8 @@ private val calendarBriefReadRequest = Regex(
 
 /** Resolve dates from the device clock; an omitted month means the next occurrence of that day. */
 internal fun calendarReadIntent(prompt: String, clock: Clock = Clock.systemDefaultZone()): CalendarReadIntent? {
+    if (LayaIntentResolver.unsupportedCompoundRead(prompt))
+        return CalendarReadIntent.Invalid("複合依頼の全操作を確認できません。予定・推論状態を別々の明示指示で確認してください。予定はまだ読み取っていません。")
     if (!isCalendarReadRequest(prompt)) return null
     val normalized = Normalizer.normalize(
         if (LayaIntentResolver.compoundReadOrder(prompt) != null) "今週の予定を確認して"

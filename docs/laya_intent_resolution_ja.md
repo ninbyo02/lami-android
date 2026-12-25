@@ -106,3 +106,16 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 | DB-08 | 未実装: Kotlin Multiplatform/iOSのadapter互換性（Android依存typeをportに持ち込まない。現状はAndroid/JVMの同一module内分離でありKMP target化ではない）。 |
 
 CIと実測は別: DB-02/03/04のhostテストは合成データのみ、新規ライブラリ/モデルをDLせず、現行のTask・チャット・認証/受入経路を維持する。実機・性能および本番index統合は別ゲート。CI結果は該当head/PR test mergeで記録する。設計上の候補を実装済みと表示しない。
+
+## LIR-05b/c/d/e/f 拡張・LIR-06 次期slice（DB-01〜04との整合、2026-12-25）
+
+### 記憶の所有・承認・忘却
+- DB-01〜04のMemoryStore/IntentMemoryStore、AndroidMemoryManagerの単一所有者と旧schema/暗号/バックアップ除外を継承。追加DB、永続会話context、FTS・VectorIndexへの個人記憶の投影は行わない。DB-05以降の一般Record/検索・移行は別ゲート。NFDのHuman-Centered Control / Grow Together / User-Governed Self Evolutionに従い、モデル出力・観測を本人の記憶承認として扱わない。Layaは提案、Memory Managerは候補の型検査・承認・永続化・削除。Task/Step/Approval、機器登録・権限と分離する。
+- LIR-05b/c/e追加slice: 「メイン機」をPCの別名として覚えて、音声の「誤認識全文」を「固定canonical指示」として覚えて、「メイン機」の個人記憶を忘れて、の有限の明示管理文を完全一致で候補抽出。無関係な会話、推論結果、純粋なASR誤認識から自動候補を作らない。候補の式・対象・revision、profile、上限/重複をMemory Managerで確認、既存承認済みレコードを暗黙上書きしない。同一表現が複数種にあれば忘却も拒否し設定で特定する。訂正/再確認/期限更新は既存設定の編集を維持。
+- チャット入力欄で専用確認dialogに正規化表現・固定対象・保存/忘却の意味を表示し、明示ボタンを要求。「はい」や音声だけでCommitしない。前景、現在chat・単一local profile、同じ依頼token、60秒、有効な登録revisionをCommit前に再検査。忘却は現在のRecordと完全一致を再検査。取消・バックグラウンド・切替・期限切れ・重複・復号失敗では保存/削除しない。ライブは専用dialogへ自動遷移せず設定/チャット入力を案内する。確認候補・管理依頼・文脈レビューの履歴は両側local-only markerと固定文、原表現を永続履歴/モデル/ライブ記憶に入れない。保存/忘却の表示は実際のManager結果に従う。
+
+### LIR-05d / LIR-06 文脈の最小安全ゲート
+- 直前の操作を「成功した」とする根拠はツール返答文やモデル推測ではない。既存LEDの明示入力・Laya分類・Capability/foreground gateを変更せず、通常チャットのLED dispatch成功後にAndroid CameraManager TorchCallbackで現在のOS報告状態（同じcamera ID）を別途観測。750ms以内の最初の一致だけを採用。不一致・unavailable・timeout・取消では記憶なし。callbackは必ず解除、再操作なし。OS状態観測は物理発光や操作の因果を保証しない。PC WOLの送信は起動観測ではなく対象文脈に使わない。SESAME・他の家電、ライブ会話からの結果はこのsliceの対象外。
+- Memory Manager側のbounded Working Contextは単一local profile・同一通常chat・直後の1ターン・30秒・同じrevision・所有tokenに限定し、画面/ライブ切替、前景離脱、他の送信/中断、clock逆行で消える。一時観測は独立したPersonal MemoryとしてCommitしない。既存LiveConversationMemoryへ混入させない。通常チャットの「それ/さっきのを消して/つけて/点灯して/消灯して」の短い肯定指示は、最新結果がある場合も固定no-send確認のみ。対象不明でも再指示を要求し、明示機器名・操作の新規入力を既存gateに通す。モデルへの曖昧操作fallback、暗黙再送、bearer approval、学習済みaliasからの直接操作は禁止。
+- LIR-06 read-only slice拡張: 従来の「AとBを確認して」に加え、「今週の予定を確認して、それからLAMIの推論状態を確認して」および逆順（それから/次に、確認して/チェックして）の全体一致のみ。TaskPlanが既存TaskCapabilityを同順で再検証し、日付/zone固定、既存TaskPolicy/Approval/Attemptを保持。両read対象を含む不支持形（否定、引用、追加操作、日付等）は片方だけ実行せずno-send。一般の複文分割・任意のwrite/条件/並列・複数デバイスの物理操作への拡張は行わない。
+- LIR-05f/06ホスト受入: 合成fixtureで候補抽出と未承認0 write、誤方向/登録なし/異profile、明示忘却・古いsnapshot拒否、OS観測の不一致/未確認/取消、直後の1turn/TTL/異chat/古いtoken、誤変換・否定・引用・複合拒否、両方向TaskPlanと片側のみの誤起動防止。実機ASR/Keystore/TorchCallbackの精度・遅延・電力、複数Profile、汎用Memory Manager/DB-05〜08、会話からの自発候補抽出、実結果の長期学習・自律操作は未完。NFDの昇格は別途本人確認と根拠・訂正/忘却契約を設計し、実測と安全評価の合格後に進める。

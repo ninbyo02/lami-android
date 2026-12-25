@@ -41,4 +41,24 @@ class LayaCalendarIntentTaskTest {
         assertTrue(runCatching { TaskPlan("bad", plan.steps.reversed(), plan.calendarRequest) }.isFailure)
         assertTrue(runCatching { TaskPlan("bad", listOf(TaskCapability.CONFIRMED_NOOP, TaskCapability.CALENDAR_WEEK), plan.calendarRequest) }.isFailure)
     }
+
+    @Test fun sequentialReadOnlyPlanAndUnsupportedCompoundNeverSubmitHalf() {
+        val clock = Clock.fixed(Instant.parse("2026-12-25T00:00:00Z"), ZoneId.of("Asia/Tokyo"))
+        val raw = "今週の予定を確認して、それからLAMIの推論状態を確認して"
+        val reverse = "LAMIの推論状態を確認して、次に今週の予定をチェックして"
+        for ((request, order) in listOf(
+            raw to listOf(TaskCapability.CALENDAR_WEEK, TaskCapability.RUNTIME_STATUS),
+            reverse to listOf(TaskCapability.RUNTIME_STATUS, TaskCapability.CALENDAR_WEEK))) {
+            val plan = requireNotNull(currentWeekCalendarTask(request, requireNotNull(calendarReadIntent(request, clock))))
+            assertEquals(order, plan.steps)
+            assertEquals(request, plan.calendarRequest?.prompt)
+            assertTrue(plan.descriptors(TaskPolicy()).all { it.effect == EffectKind.READ_ONLY })
+        }
+        for (request in listOf(raw + "、鍵を開けて", "今週の予定とLAMIの推論状態を確認しないで", "『" + raw + "』",
+            "明日" + raw, raw + "、PCを起動して")) {
+            val invalid = requireNotNull(calendarReadIntent(request, clock))
+            assertTrue(request, invalid is io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent.Invalid)
+            assertNull(currentWeekCalendarTask(request, invalid))
+        }
+    }
 }
