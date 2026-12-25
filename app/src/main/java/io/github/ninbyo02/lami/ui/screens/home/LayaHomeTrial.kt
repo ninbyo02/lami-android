@@ -7,6 +7,7 @@ import io.github.ninbyo02.lami.infrared.RemoteControlDeviceInfo
 import io.github.ninbyo02.lami.infrared.correctLightingCommandHomophones
 import io.github.ninbyo02.lami.infrared.correctAcFanCommandHomophones
 import io.github.ninbyo02.lami.infrared.infraredTransmitSnapshot
+import io.github.ninbyo02.lami.laya.LayaApplianceIntent
 import io.github.ninbyo02.lami.laya.LayaChatTrial
 import io.github.ninbyo02.lami.laya.LayaDecision
 import io.github.ninbyo02.lami.laya.LayaTrialMode
@@ -69,7 +70,7 @@ internal class LayaHomeTrial(
         val mode = mode()
         if (mode == LayaTrialMode.OFF) return false
         val classifierText = layaApplianceClassifierText(text, devices)
-        val command = lightingCommand(text, devices)
+        val command = if (layaApplianceIntent(text, devices) != null) null else lightingCommand(text, devices)
         if (mode == LayaTrialMode.LIGHTING && existingRoute is RemoteControlConversationRoute.Operation &&
             (command == null || existingRoute.directAcMode != null || existingRoute.directTvButton != null ||
                 existingRoute.directLightingBrightness != null || existingRoute.directLightingPercent != null)
@@ -180,7 +181,10 @@ internal class LayaHomeTrial(
 /** Apply the same complete-command speech corrections used by the typed router, retaining the user's intent. */
 internal fun layaApplianceClassifierText(text: String, devices: List<RemoteControlDeviceInfo>): String =
     correctAcFanCommandHomophones(
-        correctLightingCommandHomophones(text, devices.filter { it.category == "照明" }.map { it.name }),
+        correctLightingCommandHomophones(
+            (layaApplianceIntent(text, devices) as? LayaApplianceIntent.Proposed)?.canonical ?: text,
+            devices.filter { it.category == "照明" }.map { it.name },
+        ),
         devices.filter { it.category == "エアコン" }.map { it.name },
     )
 

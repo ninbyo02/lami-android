@@ -646,11 +646,19 @@ internal class InlineRemoteControlConversation(
             val action = device.actions.singleOrNull { it.id == direct.actionId && it.canSend }
                 ?: return noSend("テレビの操作を確認できません。登録内容を確認してください。")
             val power = direct.powerRequest
+            val validatedCommand = if (layaApplianceIntent(route.originalCommand, catalog.devices) != null) {
+                val fresh = RemoteControlConversationPolicy().route(route.originalCommand, catalog.devices, nowMs = clock())
+                    as? RemoteControlConversationRoute.Operation
+                    ?: return noSend("補正した依頼を確認できません。")
+                if (fresh.directTvButton != direct || fresh.userIntent != route.userIntent)
+                    return noSend("補正した依頼とテレビの操作が一致することを確認できません。")
+                fresh.userIntent ?: return noSend("補正した依頼を確認できません。")
+            } else route.originalCommand
             val matches = if (power == null) {
                 action.semantic.kind == RemoteControlSemanticKind.COMMAND && action.deviceRevision == device.revision &&
-                    remoteControlOperationMatchesRequest(route.originalCommand, device, action, null)
+                    remoteControlOperationMatchesRequest(validatedCommand, device, action, null)
             } else {
-                remoteTvPowerRequest(route.originalCommand, device) == power &&
+                remoteTvPowerRequest(validatedCommand, device) == power &&
                     device.actions.singleOrNull { isVerifiedRemoteTvPowerAction(device, it) }?.id == action.id
             }
             if (!matches) {

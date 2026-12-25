@@ -512,8 +512,36 @@ class InlineRemoteControlConversationTest {
         } finally { fixture.close() }
     }
 
+    @Test fun recoveredLightingCommandUsesTheExistingSendGateAndPreservesTheOriginalUserRow() = runBlocking {
+        val permission = AtomicReference(RemoteChatPermissionMode.DAILY)
+        val fixture = Fixture(permissions = RemoteChatPermissions({ _, _ -> permission.get() }, { _, _ -> false }))
+        val on = PanasonicLightingOperation.PREFERRED_ON
+        val light = percentLight().let { it.copy(actions = it.actions + IrRemoteAction(
+            on.name, on.label, panasonicLightingSignal(on, 1, 38),
+            IrPlaybackMode.ORIGINAL, signalSource = IrSignalSource.PANASONIC_LIGHTING_COMPATIBLE,
+        )) }
+        fixture.devices = listOf(light)
+        fixture.transmitSnapshot = remoSnapshot
+        val raw = "照明を転倒して"
+        try {
+            fixture.sendText(raw)
+            assertEquals(listOf(panasonicLightingSignal(on, 1, 38)), fixture.sent)
+            assertEquals(raw, fixture.rows.first { it.isSendbyMe }.message)
+            assertEquals(0, fixture.factories.get())
+            permission.set(RemoteChatPermissionMode.OFF)
+            fixture.sendText(raw)
+            assertEquals(1, fixture.sent.size)
+            permission.set(RemoteChatPermissionMode.DAILY)
+            val old = fixture.policy.route(raw, fixture.catalog(), nowMs = 1000)
+            fixture.devices = listOf(light.copy(name = "変更した照明"))
+            assertTrue(fixture.controller.submit(old, raw, 7))
+            fixture.idle()
+            assertEquals(1, fixture.sent.size)
+        } finally { fixture.close() }
+    }
+
     @Test fun sonyTvOffRequestsRequireATvOnConfirmationAndSendOneVerifiedPowerToggle() = runBlocking {
-        for (command in listOf("TVをオフにして", "テレビをオフにして")) {
+        for (command in listOf("TVをオフにして", "テレビをオフにして", "テレビのスイッチを切って")) {
             val fixture = Fixture(permissions = RemoteChatPermissions({ _, _ -> RemoteChatPermissionMode.DAILY }, { _, _ -> false }))
             fixture.transmitSnapshot = remoSnapshot
             val tv = verifiedTv()

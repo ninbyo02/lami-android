@@ -15,6 +15,9 @@ import io.github.ninbyo02.lami.infrared.correctLightingCommandHomophones
 import io.github.ninbyo02.lami.infrared.correctLightingButtonHomophones
 import io.github.ninbyo02.lami.infrared.correctAcFanCommandHomophones
 import io.github.ninbyo02.lami.infrared.suggestRemoteVoiceCommand
+import io.github.ninbyo02.lami.laya.LayaIntentResolver
+import io.github.ninbyo02.lami.laya.LayaApplianceIntent
+import io.github.ninbyo02.lami.laya.LayaIntentTarget
 import java.text.Normalizer
 import java.util.Locale
 import java.time.ZoneId
@@ -122,7 +125,7 @@ internal class RemoteControlConversationPolicy(
     fun canRouteWithoutChatModel(text: String, devices: List<RemoteControlDeviceInfo>): Boolean {
         val original = text.trim()
         val canonical = canonicalCommand(original, devices)
-        return original.length in 1..300 && (chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name }) != null || isGpsLocationRequest(original) || isCurrentLocationRequest(original) || isRoomTemperatureRequest(original) || isRoomHumidityRequest(original) ||
+        return original.length in 1..300 && (layaApplianceIntent(original, devices) != null || chatTimerRequest(original, devices.filter { it.category == "照明" }.map { it.name }) != null || isGpsLocationRequest(original) || isCurrentLocationRequest(original) || isRoomTemperatureRequest(original) || isRoomHumidityRequest(original) ||
             modelFreeRoute(original, commandPhrase(canonical, devices), devices, System.currentTimeMillis()) != null ||
             hasAcCommandWithUnparsedSuffix(commandPhrase(canonical, devices), devices))
     }
@@ -140,6 +143,27 @@ internal class RemoteControlConversationPolicy(
         if (isCurrentLocationRequest(original)) { clear(); return RemoteControlConversationRoute.CurrentLocation }
         if (isRoomTemperatureRequest(original)) { clear(); return RemoteControlConversationRoute.RoomTemperature }
         if (isRoomHumidityRequest(original)) { clear(); return RemoteControlConversationRoute.RoomHumidity }
+        // Recovered requests are allowed only through a verified typed route. Never fall
+        // through to a model/learned-button planner when the correction cannot be verified.
+        when (val proposal = layaApplianceIntent(original, devices)) {
+            is LayaApplianceIntent.Proposed -> {
+                val direct = modelFreeRoute(proposal.canonical, commandPhrase(proposal.canonical, devices), devices, nowMs)
+                val typed = direct as? RemoteControlConversationRoute.Operation
+                val target = proposal.target
+                val matched = typed?.directLightingButton?.let { it.deviceId == target.id && it.revision == target.revision } == true ||
+                    typed?.directTvButton?.let { it.deviceId == target.id && it.revision == target.revision &&
+                        it.powerRequest in listOf(RemoteTvPowerRequest.ON, RemoteTvPowerRequest.OFF) } == true
+                if (typed != null && matched) return issue(typed.copy(originalCommand = original, userIntent = proposal.canonical), null)
+                clear()
+                return direct as? RemoteControlConversationRoute.Reply
+                    ?: noSendReply("補正した操作を登録内容と照合できません。機器名と操作を改めて指定してください。")
+            }
+            LayaApplianceIntent.NeedsTarget -> {
+                clear()
+                return noSendReply("操作対象を1台に特定できません。登録した機器名を指定してください。")
+            }
+            null -> Unit
+        }
         val canonical = canonicalCommand(original, devices)
         val phrase = commandPhrase(canonical, devices)
         if (phrase in CANCELLATIONS) {
@@ -702,3 +726,7 @@ internal class RemoteControlConversationPolicy(
         )
     }
 }
+
+/** Shared candidate extraction for chat, final ASR/live turns and dispatch revalidation. */
+internal fun layaApplianceIntent(text: String, devices: List<RemoteControlDeviceInfo>): LayaApplianceIntent? =
+    LayaIntentResolver.appliance(text, devices.map { LayaIntentTarget(it.id, it.name, it.category, it.revision) })

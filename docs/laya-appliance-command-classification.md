@@ -52,3 +52,7 @@ JVM回帰テストはアプリ4,263件（6件スキップ）と赤外線ライ�
 - 合否と全件の集計: [verification.json](../artifacts/laya-appliance-command-fix-20261210/verification.json)
 - ビルド・テスト・APKの照合: [build-verification.json](../artifacts/laya-appliance-command-fix-20261210/build-verification.json)
 - APK: [LAMI-laya-command-fix.apk](../artifacts/laya-appliance-command-fix-20261210/LAMI-laya-command-fix.apk)
+
+## 意図解決の共通化（2026-12-25）
+
+[Laya 意図理解・音声認識誤変換補正](laya_intent_resolution_ja.md) の LIR-01 は、既存分類器の精度保証や実家電の動作検証を置き換えない。新規の完全一致補正は登録された型付き直接操作で再検証し、従来の全頭・風量台補正、確認、権限、分類ゲートを保持する。

@@ -66,3 +66,7 @@ Gradle共通オプションは `--offline --no-daemon --max-workers=2 -Dorg.grad
 移行試験では、元のv15 JSONに省略されたnullable情報を実際のDDLと照合し、JSONの省略値をfalseとして扱う。数値・文字列・NULLを混在させるseed値には `List<Any?>` を明示した。移行後の全列の値・型・旧テーブルDDLの一致検査は維持している。
 
 実機・エミュレーター・ADB・インストールは実施していない。Releaseビルド、全機能のテスト、NPU/GPU推論、実際の外部操作を検証したものではない。
+
+## Laya 意図解決との接続（2026-12-25）
+
+[LIR-01](laya_intent_resolution_ja.md) の今週予定の限定補正は既存の CalendarReadIntent / currentWeekCalendarTask に接続する。原文、日付範囲、タイムゾーン、Task作成元、Permission/Policy/再開/結果投影を維持する。補正は新しいCapability/承認を付与しない。家電/SESAME等の永続Task化は従来どおり後続範囲。
