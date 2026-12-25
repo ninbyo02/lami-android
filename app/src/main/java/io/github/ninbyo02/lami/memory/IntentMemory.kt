@@ -65,11 +65,14 @@ internal fun validateIntentCandidate(candidate: IntentMemoryCandidate): Boolean 
         candidate.targetRevision.length > 128 || forbiddenText.any(text::contains)) return false
     return when (candidate.kind) {
         IntentMemoryKind.PC_ALIAS -> candidate.target == IntentMemoryTarget.PC_WAKE &&
-            aliasPattern.matches(text) && text !in reservedAlias &&
+            aliasPattern.matches(text) && text.any(Char::isLetter) && text !in reservedAlias &&
             reservedAlias.none { it != "pc" && text.contains(it) }
         IntentMemoryKind.VOICE_CORRECTION -> text.length <= 60 &&
             text.all { it.isLetterOrDigit() || it == 'ー' } &&
             text != normalizedIntentExpression(candidate.target.command) &&
+            listOf("セサミ", "sesame", "玄関", "鍵", "テレビ", "照明", "パスワード").none(text::contains) &&
+            (if (candidate.target == IntentMemoryTarget.PC_WAKE) listOf("スマホ", "携帯", "ライト", "懐中電灯").none(text::contains)
+            else listOf("パソコン", "pc").none(text::contains)) &&
             // Only a complete, affirmative request with an explicit command ending.
             // Recognition mistakes may affect spelling, not action/negation.
             (if (candidate.target == IntentMemoryTarget.PC_WAKE)

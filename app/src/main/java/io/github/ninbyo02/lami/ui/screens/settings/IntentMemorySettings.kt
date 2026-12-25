@@ -32,6 +32,7 @@ internal fun IntentMemorySettings(enabled: Boolean) {
     var preview by remember { mutableStateOf<IntentMemoryCandidate?>(null) }
     var removing by remember { mutableStateOf<IntentMemoryRecord?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var forgetAll by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
 
     fun begin(record: IntentMemoryRecord?) {
@@ -69,9 +70,23 @@ internal fun IntentMemorySettings(enabled: Boolean) {
                         onClick = { begin(null) }) { Text("呼び方・誤変換を登録") }
                 }
             }
+            if (state == IntentMemoryState.Unavailable || (state as? IntentMemoryState.Ready)?.records?.isNotEmpty() == true) {
+                TextButton(enabled = enabled && !busy, onClick = { forgetAll = true }) { Text("Layaの個人記憶をすべて忘却") }
+            }
             if (feedback.isNotBlank()) Text(feedback)
         }
     }
+    if (forgetAll) AlertDialog(onDismissRequest = { if (!busy) forgetAll = false },
+        title = { Text("Layaの個人記憶をすべて忘却しますか？") },
+        text = { Text("この機能で保存した呼び方と音声訂正をすべて削除します。会話履歴、機器登録、他の設定には影響しません。") },
+        confirmButton = { TextButton(enabled = enabled && !busy, onClick = {
+            busy = true
+            scope.launch {
+                feedback = message(manager.forgetAll(INTENT_MEMORY_LOCAL_PROFILE))
+                busy = false; forgetAll = false
+            }
+        }) { Text("すべて忘却") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { forgetAll = false }) { Text("取消") } })
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("記憶候補") },
         text = {
             Column {

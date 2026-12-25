@@ -31,6 +31,7 @@ class IntentMemoryTest {
             "「メイン機を起動して」", "明日メイン機を起動して", "他のメイン機を起動して", "はい", "それを起動して")) {
             assertNull(text, review(listOf(approved), text))
         }
+        assertNull(intentCandidate(IntentMemoryKind.PC_ALIAS, "123456", IntentMemoryTarget.PC_WAKE, "r1"))
         assertNull(intentCandidate(IntentMemoryKind.PC_ALIAS, "スマホ", IntentMemoryTarget.PC_WAKE, "r1"))
         assertNull(intentCandidate(IntentMemoryKind.PC_ALIAS, "メイン機", IntentMemoryTarget.PHONE_LED_ON, "r1"))
     }
@@ -93,6 +94,25 @@ class IntentMemoryTest {
         assertEquals(MemoryChange.UNAVAILABLE, manager.approve(correction, profile))
         assertEquals(IntentMemoryState.Unavailable, manager.state.value)
         assertNull(manager.review("メイン機を起動して", false, profile) { "r1" })
+    }
+
+    @Test fun explicitForgetAllCanRemoveRecordsWithoutReadingThem() = runTest {
+        val store = object : IntentMemoryStore {
+            var removed = false
+            override fun read(): List<IntentMemoryRecord> = error("key unavailable")
+            override fun replace(records: List<IntentMemoryRecord>) {
+                check(records.isEmpty())
+                removed = true
+            }
+        }
+        val manager = MemoryManagerLite(store) { now }
+        manager.load()
+        assertEquals(IntentMemoryState.Unavailable, manager.state.value)
+        assertEquals(MemoryChange.INVALID, manager.forgetAll("work"))
+        assertFalse(store.removed)
+        assertEquals(MemoryChange.SAVED, manager.forgetAll(profile))
+        assertTrue(store.removed)
+        assertEquals(IntentMemoryState.Ready(emptyList()), manager.state.value)
     }
 
     @Test fun bothSidesOfLocalReviewAreExcludedFromModelContext() {

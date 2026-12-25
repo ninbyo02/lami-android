@@ -198,6 +198,16 @@ internal class MemoryManagerLite(
         }
     }
 
+    /** Explicit whole-subtype forget works even when the encryption key cannot decrypt records.
+     * This store contains only the single local profile; never wipe a future multi-profile store.
+     */
+    suspend fun forgetAll(profile: String): MemoryChange = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (profile != INTENT_MEMORY_LOCAL_PROFILE) return@synchronized MemoryChange.INVALID
+            persistLocked(emptyList())
+        }
+    }
+
     private fun persistLocked(records: List<IntentMemoryRecord>): MemoryChange = try {
         store.replace(records)
         mutableState.value = IntentMemoryState.Ready(records.toList())

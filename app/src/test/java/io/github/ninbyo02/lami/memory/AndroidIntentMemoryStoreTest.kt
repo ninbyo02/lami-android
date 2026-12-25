@@ -31,10 +31,10 @@ class AndroidIntentMemoryStoreTest {
             }
             AndroidIntentMemoryStore(context, TestCipher(), name).use { db ->
                 assertTrue(runCatching { db.read() }.isFailure)
+                // Explicit whole-store forget does not need access to the old key.
+                db.replace(emptyList())
             }
             AndroidIntentMemoryStore(context, cipher, name).use { db ->
-                assertEquals(listOf(record), db.read())
-                db.replace(emptyList())
                 assertTrue(db.read().isEmpty())
             }
             AndroidIntentMemoryStore(context, cipher, name).use { assertTrue(it.read().isEmpty()) }
