@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -739,6 +740,7 @@ internal fun PlainAssistantMessage(
     liveInferenceSummary: (@Composable () -> Unit)? = null,
     messageContent: (@Composable () -> Unit)? = null,
     calendarDetailReplay: Boolean = false,
+    onReplyBodyMeasured: ((Int) -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -809,42 +811,50 @@ internal fun PlainAssistantMessage(
         inline.groupBy { it.tex.orEmpty() } to belowReply
     }
 
+    val replyBodyModifier = if (onReplyBodyMeasured != null) {
+        val topPaddingPx = with(LocalDensity.current) { contentPadding.calculateTopPadding().roundToPx() }
+        Modifier.onSizeChanged { onReplyBodyMeasured(topPaddingPx + it.height) }
+    } else {
+        Modifier
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(contentPadding)
             .testTag("assistantPlainMessage")
     ) {
-        if (messageContent != null) {
-            messageContent()
-        } else {
-            MessageSegments(
-                segments = segments,
-                enableTextSelection = shouldEnableAssistantTextSelection,
-                isStreaming = isStreaming,
-                formulaChecks = formulaChecks,
-                verifyStreamingMath = canVerifyNumbers && isStreaming,
-                codexHtmlMessage = codexHtmlMessage,
-                codexHtmlClient = codexHtmlClient,
-            )
-        }
-        val unstableTail = streamingSplit.unstable
-        if (unstableTail.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            if (shouldRenderUnstableAsCode) {
-                CodeBlockCard(
-                    lang = detectProvisionalLanguage(unstableTail),
-                    code = unstableTail,
-                    isClosed = false,
-                    isStreamingCodeBlock = isStreaming,
-                    showLineNumbers = shouldShowCodeLineNumbers(isStreaming),
-                )
+        Column(modifier = replyBodyModifier.fillMaxWidth()) {
+            if (messageContent != null) {
+                messageContent()
             } else {
-                Text(
-                    text = unstableTail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                MessageSegments(
+                    segments = segments,
+                    enableTextSelection = shouldEnableAssistantTextSelection,
+                    isStreaming = isStreaming,
+                    formulaChecks = formulaChecks,
+                    verifyStreamingMath = canVerifyNumbers && isStreaming,
+                    codexHtmlMessage = codexHtmlMessage,
+                    codexHtmlClient = codexHtmlClient,
                 )
+            }
+            val unstableTail = streamingSplit.unstable
+            if (unstableTail.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                if (shouldRenderUnstableAsCode) {
+                    CodeBlockCard(
+                        lang = detectProvisionalLanguage(unstableTail),
+                        code = unstableTail,
+                        isClosed = false,
+                        isStreamingCodeBlock = isStreaming,
+                        showLineNumbers = shouldShowCodeLineNumbers(isStreaming),
+                    )
+                } else {
+                    Text(
+                        text = unstableTail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
         if (pythonSyntaxWarnings.isNotEmpty()) {
