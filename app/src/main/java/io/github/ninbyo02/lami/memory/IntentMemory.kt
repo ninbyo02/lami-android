@@ -16,7 +16,7 @@ internal const val INTENT_MEMORY_PHONE_REVISION = "android-torch/v1"
 internal const val INTENT_MEMORY_MAX = 64
 internal const val INTENT_MEMORY_TTL_MS = 90L * 24 * 60 * 60 * 1000
 
-/** Working candidate. Only a settings confirmation may produce an approved record. */
+/** Working candidate. Only explicit user confirmation in settings or the composer dialog may produce an approved record. */
 internal data class IntentMemoryCandidate(
     val kind: IntentMemoryKind,
     val expression: String,

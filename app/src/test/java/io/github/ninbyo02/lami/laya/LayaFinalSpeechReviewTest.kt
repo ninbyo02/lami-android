@@ -44,4 +44,16 @@ class LayaFinalSpeechReviewTest {
             LayaAsrHypothesis("テレビをつけて", 1f), LayaAsrHypothesis("テレビを消して", 0f))))
         assertFalse(review("こんにちは", "こんにちは。", "こんにちは！", "テレビをつけて"))
     }
+
+    @Test fun orderedCompoundReadAlternativesMustAgreeOnBothSteps() {
+        val first = "今週の予定を確認して、それからLAMIの推論状態を確認して"
+        val equivalent = "今週の予定とLAMIの推論状態を確認して"
+        val reversed = "LAMIの推論状態を確認して、次に今週の予定を確認して"
+        assertFalse(review(first, equivalent))
+        assertTrue(review(first, reversed))
+        assertTrue(review(first, "今週の予定を確認して"))
+        assertTrue(review("今週の予定を確認して", first))
+        assertTrue(review(first, first + "、鍵を開けて"))
+        assertTrue(review(first + "、PCを起動して", equivalent))
+    }
 }

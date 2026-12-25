@@ -126,11 +126,13 @@ internal fun personalDeviceCommand(context: Context, raw: String, voice: Boolean
     val manager = AndroidMemoryManager.get(context)
     val revision: (IntentMemoryTarget) -> String? = { intentMemoryRevision(context, it) }
     manager.draft(raw, INTENT_MEMORY_LOCAL_PROFILE, revision)?.let { return LayaLocalDeviceCommand.ManageMemory(it) }
-    manager.review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE, revision)?.let {
-        return LayaLocalDeviceCommand.ReviewMemory(raw, voice, it)
-    }
+    // Deictic commands always require current working evidence, even if an old exact
+    // voice correction happens to contain the same words. A durable record is not context.
     val reply = working?.contextualReview(turn, raw, revision) ?: unsupportedIntentContext(raw)
-    return reply?.let { LayaLocalDeviceCommand.ReviewContext(it) }
+    if (reply != null) return LayaLocalDeviceCommand.ReviewContext(reply)
+    return manager.review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE, revision)?.let {
+        LayaLocalDeviceCommand.ReviewMemory(raw, voice, it)
+    }
 }
 
 internal val LayaLocalDeviceCommand.privateMemoryReview: Boolean get() =
