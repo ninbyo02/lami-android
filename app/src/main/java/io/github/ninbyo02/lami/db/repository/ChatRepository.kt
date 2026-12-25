@@ -151,9 +151,10 @@ class ChatRepository private constructor(
         reply: String,
         imageUri: String? = null,
         replySourceSummary: String? = null,
+        promptSourceSummary: String? = null,
     ): Long {
         val insertedId = messageDao.insertCompletedTurn(
-            Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
+            Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri, localSourceSummary = promptSourceSummary),
             Message(chatId = chatId, message = reply, isSendbyMe = false, localSourceSummary = replySourceSummary),
         )
         try {

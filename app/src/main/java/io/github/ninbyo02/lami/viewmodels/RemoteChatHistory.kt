@@ -4,6 +4,7 @@ import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
+import io.github.ninbyo02.lami.db.entity.isIntentMemoryReviewHistory
 import org.json.JSONObject
 import org.json.JSONArray
 import kotlin.math.min
@@ -57,7 +58,7 @@ private fun eligibleRemoteChatHistory(
     historyLimit: Int,
 ): List<OllamaChatMessage> = history.asSequence()
     .filter { message ->
-        !message.isCalendarReadHistory() && message.message.isNotBlank() &&
+        !message.isCalendarReadHistory() && !message.isIntentMemoryReviewHistory() && message.message.isNotBlank() &&
             (message.isSendbyMe || message.status == MessageStatus.COMPLETED)
     }
     .map { message ->

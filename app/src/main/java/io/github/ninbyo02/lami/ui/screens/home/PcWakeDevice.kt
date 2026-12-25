@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import io.github.ninbyo02.lami.laya.*
+import io.github.ninbyo02.lami.memory.*
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -102,16 +103,41 @@ internal fun pcWakeReply(outcome: PcWakeOutcome, name: String): String = when (o
 internal sealed interface LayaLocalDeviceCommand {
     data class Phone(val command: DeviceFlashlightCommand) : LayaLocalDeviceCommand
     data class WakePc(val raw: String) : LayaLocalDeviceCommand
+    data class ReviewMemory(val raw: String, val voice: Boolean, val review: IntentMemoryReview) : LayaLocalDeviceCommand
 }
 
 internal fun layaLocalDeviceCommand(raw: String): LayaLocalDeviceCommand? =
     deviceFlashlightCommand(raw)?.let { LayaLocalDeviceCommand.Phone(it) }
         ?: if (isPcWakeCommand(raw)) LayaLocalDeviceCommand.WakePc(raw) else null
 
+internal fun intentMemoryRevision(context: Context, target: IntentMemoryTarget): String? = when (target) {
+    IntentMemoryTarget.PC_WAKE -> PcWakeStore(context).read()?.revision
+    IntentMemoryTarget.PHONE_LED_ON, IntentMemoryTarget.PHONE_LED_OFF -> INTENT_MEMORY_PHONE_REVISION
+}
+
+/** Canonical operation parser wins. Learned expressions only get a local, no-send review. */
+internal fun personalDeviceCommand(context: Context, raw: String, voice: Boolean): LayaLocalDeviceCommand? =
+    layaLocalDeviceCommand(raw) ?: MemoryManagerLite.get(context).review(raw, voice, INTENT_MEMORY_LOCAL_PROFILE) {
+        intentMemoryRevision(context, it)
+    }?.let { LayaLocalDeviceCommand.ReviewMemory(raw, voice, it) }
+
+internal const val INTENT_MEMORY_HISTORY_PROMPT = "個人記憶の意図確認（端末内）"
+
+
 internal suspend fun runLayaLocalDevice(
     context: Context, command: LayaLocalDeviceCommand, classify: suspend (String) -> LayaDecision?,
     isCurrent: () -> Boolean,
 ): String? = when (command) {
+    is LayaLocalDeviceCommand.ReviewMemory -> {
+        if (!isCurrent()) null else {
+            val current = MemoryManagerLite.get(context).review(command.raw, command.voice, INTENT_MEMORY_LOCAL_PROFILE) {
+                intentMemoryRevision(context, it)
+            }
+            if (!isCurrent()) null
+            else if (current != null && current == command.review) current.reply()
+            else IntentMemoryReview.AmbiguousOrStale.reply()
+        }
+    }
     is LayaLocalDeviceCommand.Phone -> runDeviceFlashlight(command.command, classify, isCurrent) { setDeviceFlashlight(context, it) }
     is LayaLocalDeviceCommand.WakePc -> {
         if (!isCurrent()) null

@@ -34,7 +34,7 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 | LIR-02 ASR evidence | Android端末内 SpeechRecognizer に最大3候補を要求。確定した1発話、または単一commit済みsegmentの候補のみを比較。原順位・提供されたconfidenceは発話内メモリに限定し、数値で許可しない。照明/TV等の完全な単一操作候補で対象・方向・否定等の不一致を検出したら言い直し。第2候補を自動採用しない。短い異表記「電気を転倒して」「テレビをつけといて」は登録済み単一対象と検証済み操作のみに接続。 | sherpa/HAASのN-best有無・複数segmentの完全発話候補、実音声コーパスでの認識/確認率、端末の認識器互換性。 |
 | LIR-03 local review/model | 既存NPU分類器（OFF/OBSERVE/LIGHTINGのモードを維持）にcanonicalを渡す前と実行直前にrawから型付き操作を再生成し、対象ID、revision、操作引数、catalog、canonicalを照合。不一致はモデルにも実行にも渡さない。モデルのDEVICE_ACTIONは実行承認でない。小型LLMの限定候補レビューを既存NPU推論アービタ下に追加（下記）。モデル出力は固定候補IDまたはNONE。候補提示だけで操作しない。 | 追加対象・slot抽出・confidence校正・実NPU精度/速度測定は未実施。 |
 | LIR-04 Capability integration | typed appliance再照合、read-only calendar/runtime-statusを既存TaskCapabilityのみにmap。TaskPolicy/Approval、foreground、cancel、Attempt、revision、idempotency、ローカル履歴除外を維持。 | LIR-04aで#3044 LED差分を統合し、PC Wake-on-LAN と SESAME の型付きadapterを接続（下記）。AUTO/Code Mode #3045、ロボット/MCP、複数PC・汎用Capability catalog、Task/Stepの物理操作対応、実機検証は別ゲート。外部/有償フォールバックなし。 |
-| LIR-05 personalization | 現在は既存のユーザー登録機器名を完全一致で利用、汎用カテゴリとの衝突は拒否。 | Memory Managerのaliasレコード（profileId、targetId/revision、alias、provenance＝user-confirmed、created/expiry、version、revoked）と明示登録・一覧/訂正/忘却UIを実装。ASRや履歴から自動的にaliasを永続化しない。衝突時は候補提示、profile変更/削除/期限切れは無効。ユーザー同意なしに生音声を保存・学習・外部送信しない。 |
+| LIR-05 personalization | LIR-05a/b/c/eの初期slice: Memory Manager Lite所有の暗号化Personal Memory、明示承認されたPC別名・確定音声の完全一致訂正（PC/LED）、一覧・再確認/編集・忘却、チャット/ライブの無送信レビュー。 | 下記参照。現行は単一local Profile。自動候補抽出、複数Profile、SESAME/家電、文脈参照、実行に用いるalias、実音声・実機精度評価は別ゲート。 |
 | LIR-06 compound/context | 初期対応は「今週の予定とLAMIの推論状態を確認して」及び逆順の完全一致。既存の2個のread-only TaskCapabilityで順序を保持し、日付/zone・rawを固定。既存TaskRuntimeがない経路（deferred liveを含む）は未実行の旨を返し、片方だけ実行しない。混合結果もカレンダーのlocal-only履歴型でモデル履歴から除外。 | 物理複合操作・省略/代名詞は同一chat/session/profile、明示的に成功が確認された対象revision、有効期限、取消、候補衝突の検証を導入してから。条件分岐・並列・高リスク・不可逆操作は全Stepの検証と既存Approvalを経由。 |
 
 境界: ASR候補は認識器固有の出力で、Layaの認識結果を承認・状態確認に転用しない。partial/複数segmentの候補は束ねない。既存認識器が候補を提供しない場合は従来の単一文字列経路を維持。候補の比較は現在範囲の完全な発話形に限定し、一般的なASR誤りや全Capabilityの意味判定を保証しない。Android/将来iOSのASR adapterは同じ evidence 契約で、OS権限とは独立。LIR-06のTaskPlanはカレンダー1件＋runtime-status1件のみ、順序と原文の一致を独立検証、書込み混在を拒否する。calendar結果は単独/混合ともCT/モデル履歴に渡さない。新規DB migration、別Taskランナー、独立Coreは作らない。
@@ -63,3 +63,19 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 - 受入: ホストCIで明示完全一致と否定・引用・複合・時刻・対象違いの拒否、登録変更/解除/古いrevision/別操作/取消、ASR候補衝突、WOLパケットのバイト列/単一送信・未確認結果、SESAME認証迂回禁止と既存回帰を検証。実ネットワーク送信・スマホLED・解錠・実NPU/ASR評価は別途承認済みの実機ゲートで行う。#3044は差分統合済みだがPRのmerge/closeは別操作、#3045は未統合。
 
 - 別機器の単発指示が受理されたら、先行するSESAMEの会話確認待ちを破棄する。後続の「はい」が古い鍵の操作に結び付くことを防ぐ。
+
+## LIR-05 個人適応・NFD・Memory Manager Lite（2026-12-25）
+
+### 責務とNurture-First Development（NFD）整合
+正式名称は LAMI-NFD (LAMI Nurture-First Development)。Constitution の Grow Together / Adaptive Intelligence / Human-Centered Control / Local First / User-Governed Self Evolution を維持する。会話原文/ASR候補はWorking Memoryであり、事実・許可ではない。ユーザーが明示的に設定画面で作成した短い記憶候補を、別画面の確認・承認によりPersonal/Growing/APPROVED/ACTIVE/OBSERVED、USER_DIRECT + USER_CONFIRMATION として保存する。状態軸は独立、Crystallized Project Knowledge、Safety Memory、権限、モデル重みを変更しない。個人の呼称をGoogle Drive SSOTへ転記しない。明示承認された記憶と機器登録・操作承認は別。モデル・ASR・過去履歴・Tool Resultから自動保存/自動昇格しない。将来の候補抽出はWorking候補→レビュー→本人承認→採用/拒否とし、外部レビュー必須にせず、Project Memoryへの反映のみNFDの設計レビュー/SSOTを通す。
+
+### 実装段階
+- LIR-05a: PCの登録revisionに束縛した短い別名（例：メイン機）を登録・完全一致の現在の単一起動指示として検出。一般語・既存カテゴリ・否定/引用/複合・曖昧指示は記憶に結び付けない。既存の直接コマンドが優先。呼称から直接Wake-on-LANを送信しない。固定確認応答は「PCを起動して」の明示再入力を求め、bare yesでは何も実行しない。
+- LIR-05b: 明示的に登録・承認した確定音声の誤変換全文のみ、PC起動/スマホLED点灯・消灯の固定候補としてレビュー。文字入力には補正を適用しない。明示操作の方向、対象登録、保留操作、ASR既存競合確認は維持。学習が実行指示・raw原文を書き換えない。候補提案のみ、実際の認識器学習、ASR N-best再順位付け、音声録音・自動採集は未実装。
+- LIR-05c: 現行コードにはRoom Chat/Message、LiveConversationMemory、Task/Step/Approvalはあるが汎用Memory ManagerのRecord/Approval/FTS/Replica実装はない。Memory Manager Liteの最初の専用サブタイプとして Android Primary Store にSQLite v1（lami-memory-v1.db、最大64件、AES-GCM Android Keystoreの独立鍵）を作る。Layaは読み取り候補を要求するだけ。Chat DB migration、Task/Stepの変更、SharedPreferencesへの並行記憶、FTS/embedding/Replica、エクスポートなし。OSバックアップ既存全除外。ID、local profile、種類、正規化表現、固定targetId（enum）、registration revision、created/expiry、version、source/evidence/stateを暗号化し、平文はランダムrecord IDのみ。起動時・変更時に読込、暗号化失敗/復号不能は無効化。90日で失効、時計逆行を拒否。現在のTaskPolicy同様、単一ローカルprofileのみ。通信サーバープロファイルは本人profileではない。汎用Profile切替、汎用Store/FTS/同期・削除伝播の完成を主張しない。Android KeyStore実機検証は別ゲート。
+- LIR-05d: 代名詞・省略は現段階では実行/記憶化しない。後続実装では実際の成功を独立に確認した結果・同一chat/session/profile、対象revision、短いTTL、否定/訂正、取消、曖昧性を有効条件とする。Wake-on-LANは起動未確認のため対象状態として使えない。SESAMEの既存確認を他機器の記憶から再利用しない。
+- LIR-05e: サーバー設定内の「Laya 個人記憶」で作成→確認→承認、一覧/出典（本人確認）/期限、編集（旧レコードを正確に照合して置換）、忘却（削除、検索から即時除外）。同じ種類/表現の衝突は明示編集まで拒否、異なる候補の衝突はno-send。失効や登録解除・revision変更では候補を実行せず再確認を案内。履歴の記憶レビューは原表現を保存せず両側local-only marker、既存モデル履歴投影から除外。ライブも会話記憶に追加しない。個人記憶の削除は既存機器登録を消さない。SQLite secure_deleteを利用するがフラッシュ上の完全消去までは保証しない。同期/バックアップにコピーしない。
+- LIR-05f: ホストfixtureで完全一致、否定/引用/複合、voice/typed境界、別scope、期限・時計逆行・revision変更、衝突、承認・置換・忘却・再読込、暗号化/不正鍵拒否、モデル履歴排除を検証。実音声のintent exact match、誤実行率、確認率、p50/p95、電力は同意済み評価で測定する将来の受入であり、host CIで証明しない。誤実行0件を安全ゲートとし、確認候補を実操作成功に算入しない。
+
+### 次のゲート
+現段階はユーザー承認された個人記憶をLocal-firstで再利用する初期slice。自然な会話中の候補抽出・確認UI、正式な複数Profile/一般Memory Record及びNFD昇格契約、登録済み機器の安全なalias実行、SESAME/家電の権限を維持した拡張、実結果による文脈参照を順次検証。生音声、認証情報、MACアドレス、秘密、任意のTool Request、モデル出力をMemory Recordへ格納しない。実機インストール・操作は別承認。

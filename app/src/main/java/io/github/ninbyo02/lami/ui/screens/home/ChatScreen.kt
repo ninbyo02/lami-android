@@ -226,6 +226,8 @@ import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
+import io.github.ninbyo02.lami.db.entity.INTENT_MEMORY_HISTORY_SOURCE
+import io.github.ninbyo02.lami.memory.MemoryManagerLite
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
@@ -6287,6 +6289,8 @@ internal fun Home(
     val inlineRemoteState by remoteConversation.state.collectAsState()
     var sesameComposerVoiceTurn by remember(effectiveChatId) { mutableStateOf<Pair<String, String>?>(null) }
     var localDeviceBusy by remember { mutableStateOf(false) }
+    val intentMemoryManager = remember(context.applicationContext) { MemoryManagerLite.get(context.applicationContext) }
+    LaunchedEffect(intentMemoryManager) { intentMemoryManager.load() }
     val sesameChat = rememberSesameChatConversation(
         chatId = effectiveChatId,
         sessionId = liveConversation.sessionId,
@@ -6903,7 +6907,7 @@ internal fun Home(
     }
 
     fun submitLocalDeviceLiveQuestion(sessionId: Long, transcript: String, speech: LiveSpeechRequest): Boolean {
-        val command = layaLocalDeviceCommand(transcript) ?: return false
+        val command = personalDeviceCommand(context.applicationContext, transcript, voice = true) ?: return false
         val chatId = effectiveChatId ?: return false
         if (sessionId != liveConversation.sessionId || !canStartLocalCameraQuestion ||
             liveConversation.turn != null || liveConversation.pendingQuestion != null ||
@@ -6919,21 +6923,23 @@ internal fun Home(
         liveConversation.turnError = null
         liveConversation.interruptedQuestion = null
         localStopRequested = false
-        val memory = liveConversation.memory.prepare(
+        val memoryReview = command is LayaLocalDeviceCommand.ReviewMemory
+        val visibleTranscript = if (memoryReview) INTENT_MEMORY_HISTORY_PROMPT else transcript
+        val memory = if (memoryReview) null else liveConversation.memory.prepare(
             LiveMemoryScope(chatId, sessionId, liveConversationModelKey),
             transcript, emptyList(), allowImages = false,
         )
-        liveConversation.memory.markRemote(memory.turn)
+        memory?.let { liveConversation.memory.markRemote(it.turn) }
         val question = LocalLiveVoiceQuestion(
-            chatId = chatId, frames = emptyList(), transcript = transcript,
+            chatId = chatId, frames = emptyList(), transcript = visibleTranscript,
             conversationSessionId = sessionId,
             timing = beginLiveConversationTiming(speech.timing)?.also { it.beginPhase(LiveLatencyPhase.ACTION) },
-            memoryTurn = memory.turn,
+            memoryTurn = memory?.turn,
             server = selectedInferenceTarget == InferenceTarget.SERVER,
             speechAddress = speech.address,
         )
         liveConversation.turn = question
-        liveConversation.lastQuestion = transcript
+        liveConversation.lastQuestion = visibleTranscript
         localDeviceBusy = true
         coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -6942,7 +6948,10 @@ internal fun Home(
                         liveConversation.turn === question && !localStopRequested && remoteForeground.get() &&
                         assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                 }) ?: return@launch
-                withContext(NonCancellable) { viewModel.insertCompletedTurn(chatId, transcript, reply) }
+                withContext(NonCancellable) {
+                    val source = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview }
+                    viewModel.insertCompletedTurn(chatId, visibleTranscript, reply, replySourceSummary = source, promptSourceSummary = source)
+                }
                 if (liveConversation.turn === question && currentRemoteChatId == chatId && remoteForeground.get())
                     publishLiveConversationAnswer(question, reply)
             } catch (cancelled: CancellationException) {
@@ -7951,12 +7960,15 @@ internal fun Home(
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
                                             val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia && !assistantScreenQuestion
-                                            val localDeviceCommand = if (plainChat) layaLocalDeviceCommand(userPrompt) else null
+                                            val localDeviceCommand = if (plainChat) personalDeviceCommand(
+                                                context.applicationContext, userPrompt, voice = sesameComposerVoiceTurn?.second == userPrompt
+                                            ) else null
                                             if (localDeviceCommand != null) {
                                                 val id = effectiveChatId ?: return@send
                                                 if (!remoteForeground.get() || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@send
                                                 sesameChat.cancelClarificationForOtherDevice()
-                                                val requestText = userPrompt
+                                                val memoryReview = localDeviceCommand is LayaLocalDeviceCommand.ReviewMemory
+                                                val requestText = if (memoryReview) INTENT_MEMORY_HISTORY_PROMPT else userPrompt
                                                 stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
                                                 sesameComposerVoiceTurn = null
                                                 remoteFocusManager.clearFocus()
@@ -7973,7 +7985,9 @@ internal fun Home(
                                                                 remoteForeground.get() && assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                                                         }) ?: return@launch
                                                         val messageId = withContext(NonCancellable) {
-                                                            viewModel.insertCompletedTurn(id, requestText, reply).toInt()
+                                                            viewModel.insertCompletedTurn(id, requestText, reply,
+                                                                replySourceSummary = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview },
+                                                                promptSourceSummary = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview }).toInt()
                                                         }
                                                         if (currentRemoteChatId == id && remoteForeground.get()) speakRemoteResult(id, messageId, reply)
                                                     } catch (cancelled: CancellationException) {

@@ -473,7 +473,8 @@ class OllamaViewModel(
         reply: String,
         imageUri: String? = null,
         replySourceSummary: String? = null,
-    ): Long = chatRepository.insertCompletedTurn(chatId, prompt, reply, imageUri, replySourceSummary)
+        promptSourceSummary: String? = null,
+    ): Long = chatRepository.insertCompletedTurn(chatId, prompt, reply, imageUri, replySourceSummary, promptSourceSummary)
 
     suspend fun markAssistantMessageGenerating(messageId: Int): Boolean =
         chatRepository.markAssistantMessageGenerating(messageId)
