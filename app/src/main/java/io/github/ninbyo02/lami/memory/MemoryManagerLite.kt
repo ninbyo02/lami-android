@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.memory
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ internal class MemoryManagerLite(
     private val store: IntentMemoryStore,
     private val generalStore: GeneralMemoryStore? = null,
     private val generalIndex: GeneralMemorySearchIndex = ExactGeneralMemoryIndex,
+    private val semanticLookup: GeneralMemorySemanticLookup? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
@@ -161,6 +163,60 @@ internal class MemoryManagerLite(
                         matchesGeneralMemory(record, normalized)
                 })
             } catch (_: Exception) { GeneralMemoryState.Unavailable }
+        }
+    }
+
+    /** Explicit, local semantic evaluation only. No context injection or tool permission.
+     * Never hold the manager lock across inference, and never reuse a stale candidate revision.
+     * Production composition currently leaves semanticLookup null.
+     */
+    suspend fun searchGeneralSemantic(profile: String, query: String, limit: Int,
+        stillCurrent: () -> Boolean): GeneralMemoryState = withContext(Dispatchers.IO) {
+        try {
+            val lookup = checkNotNull(semanticLookup)
+            val text = query.trim()
+            require(text.length in 1..160 && text.none { it.isISOControl() } &&
+                generalMemoryDraft("query", text)?.content == text)
+            require(profile == INTENT_MEMORY_LOCAL_PROFILE && limit in 1..30)
+            val snapshot = synchronized(lock) {
+                check(stillCurrent())
+                readGeneral(profile).filter { it.usable(clock()) }
+            }
+            // Recheck scope/time/revision before each embedding through the guard, not just at output.
+            val refs = lookup.candidates(profile, snapshot, text, limit) {
+                synchronized(lock) {
+                    stillCurrent() && runCatching {
+                        val current = readGeneral(profile).filter { it.usable(clock()) }
+                        current == snapshot
+                    }.getOrDefault(false)
+                }
+            }
+            synchronized(lock) {
+                check(stillCurrent())
+                val current = readGeneral(profile).filter { it.usable(clock()) }
+                    .associateBy { it.id }
+                GeneralMemoryState.Ready(refs.mapNotNull { ref ->
+                    current[ref.id]?.takeIf { it.revision.toString() == ref.revision &&
+                        ref.scope == MemoryIndexScope(profile, "PERSONAL") }
+                })
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { GeneralMemoryState.Unavailable }
+    }
+
+    suspend fun previewGeneralMigration(profile: String): GeneralMemoryMigrationPreview? =
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                try { (generalStore as? GeneralMemoryGenerationRouter)?.preview(profile) }
+                catch (_: Exception) { null }
+            }
+        }
+
+    suspend fun migrateGeneral(profile: String, preview: GeneralMemoryMigrationPreview,
+        stillApproved: () -> Boolean): GeneralMemoryMigrationResult = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            (generalStore as? GeneralMemoryGenerationRouter)?.migrate(profile, preview, stillApproved)
+                ?: GeneralMemoryMigrationResult.UNAVAILABLE
         }
     }
 

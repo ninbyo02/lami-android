@@ -1,59 +1,12 @@
 package io.github.ninbyo02.lami.memory
 
-import kotlin.math.sqrt
-
-/** A change to model weights, tokenization, pooling or preprocessing changes the space. */
-internal data class MemoryEmbeddingSpace(
-    val modelId: String,
-    val modelRevision: String,
-    val pipelineRevision: String,
-    val dimensions: Int,
-) {
-    init {
-        require(modelId.isNotBlank() && modelRevision.isNotBlank() && pipelineRevision.isNotBlank())
-        require(dimensions in 1..4096)
-    }
-}
-
-/** Only a locally configured provider may implement this port. The caller owns consent and scope. */
-internal interface LocalMemoryEmbeddingProvider {
-    val space: MemoryEmbeddingSpace
-    suspend fun embed(text: String): MemoryEmbedding
-}
-
-/** Immutable copy. Reject invalid and zero-length-in-norm embeddings before indexing. */
-internal class MemoryEmbedding(val space: MemoryEmbeddingSpace, values: FloatArray) {
-    private val unit: DoubleArray
-
-    init {
-        require(values.size == space.dimensions && values.all { it.isFinite() })
-        val norm = sqrt(values.sumOf { it.toDouble() * it.toDouble() })
-        require(norm.isFinite() && norm > 0.0)
-        unit = DoubleArray(values.size) { values[it].toDouble() / norm }
-    }
-
-    fun cosine(other: MemoryEmbedding): Double {
-        require(space == other.space)
-        return unit.indices.sumOf { unit[it] * other.unit[it] }.coerceIn(-1.0, 1.0)
-    }
-}
-
-/** Index instances are partitioned by both profile and memory domain. */
-internal data class MemoryIndexScope(val profileId: String, val domain: String) {
-    init { require(profileId.isNotBlank() && domain.isNotBlank()) }
-}
-
-/** Opaque reference only; an index must not act as the authoritative record or approval source. */
-internal data class MemoryRecordRef(
-    val scope: MemoryIndexScope,
-    val id: String,
-    val revision: String,
-) {
-    init { require(id.isNotBlank() && revision.isNotBlank()) }
-}
-
-internal data class MemoryVectorEntry(val ref: MemoryRecordRef, val embedding: MemoryEmbedding)
-internal data class MemoryVectorHit(val ref: MemoryRecordRef, val cosine: Double)
+internal typealias MemoryEmbeddingSpace = io.github.ninbyo02.lami.memory.core.MemoryEmbeddingSpace
+internal typealias LocalMemoryEmbeddingProvider = io.github.ninbyo02.lami.memory.core.LocalMemoryEmbeddingProvider
+internal typealias MemoryEmbedding = io.github.ninbyo02.lami.memory.core.MemoryEmbedding
+internal typealias MemoryIndexScope = io.github.ninbyo02.lami.memory.core.MemoryIndexScope
+internal typealias MemoryRecordRef = io.github.ninbyo02.lami.memory.core.MemoryRecordRef
+internal typealias MemoryVectorEntry = io.github.ninbyo02.lami.memory.core.MemoryVectorEntry
+internal typealias MemoryVectorHit = io.github.ninbyo02.lami.memory.core.MemoryVectorHit
 
 /**
  * Derived local index port. Replace a complete bounded partition atomically; clear on forget or

@@ -8,30 +8,9 @@ import java.util.UUID
 // No Laya intent, device state, instructions/permissions or model-derived records are consumed here.
 internal const val GENERAL_MEMORY_MAX = 128
 internal const val GENERAL_MEMORY_TTL_MS = 90L * 24 * 60 * 60 * 1000
-internal data class GeneralMemoryDraft(val title: String, val content: String)
-internal enum class GeneralMemoryLifecycle { ACTIVE, ARCHIVED }
-internal data class GeneralMemoryRecord(
-    val id: String,
-    val profileId: String,
-    val revision: Long,
-    val title: String,
-    val content: String,
-    val createdAt: Long,
-    val confirmedAt: Long,
-    val expiresAt: Long,
-    val lifecycle: GeneralMemoryLifecycle = GeneralMemoryLifecycle.ACTIVE,
-) {
-    // Fixed axes in this first slice, not inferred from free text or retrieval scores.
-    val domain get() = "PERSONAL"
-    val layer get() = "GROWING"
-    val approval get() = "APPROVED"
-    val quality get() = "OBSERVED"
-    val source get() = "USER_DIRECT"
-    val evidence get() = "USER_CONFIRMATION"
-    val sensitivity get() = "PERSONAL"
-    val schemaVersion get() = 1
-    fun usable(now: Long) = lifecycle == GeneralMemoryLifecycle.ACTIVE && now in confirmedAt until expiresAt
-}
+internal typealias GeneralMemoryDraft = io.github.ninbyo02.lami.memory.core.GeneralMemoryDraft
+internal typealias GeneralMemoryLifecycle = io.github.ninbyo02.lami.memory.core.GeneralMemoryLifecycle
+internal typealias GeneralMemoryRecord = io.github.ninbyo02.lami.memory.core.GeneralMemoryRecord
 
 internal fun generalMemoryDraft(title: String, content: String): GeneralMemoryDraft? {
     val draft = GeneralMemoryDraft(title.trim(), content.trim())

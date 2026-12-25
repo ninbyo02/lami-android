@@ -238,6 +238,8 @@ require(hotmailSignatureHash.isEmpty() || Regex("[A-Za-z0-9+/]{27}=").matches(ho
 }
 
 android {
+    sourceSets.getByName("main").java.srcDir(rootProject.file("memory-core/src/commonMain/kotlin"))
+
 
     namespace = "io.github.ninbyo02.lami"
     compileSdk = 36

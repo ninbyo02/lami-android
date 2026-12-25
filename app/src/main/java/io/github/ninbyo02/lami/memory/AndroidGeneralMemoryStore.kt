@@ -11,7 +11,7 @@ internal class AndroidGeneralMemoryStore(
     private val cipher: MemoryRecordCipher = AndroidPersonalMemoryCipher(
         "lami.memory.personal-general.v1", "LAMI Memory Manager Personal General v1"),
     name: String = "lami-general-memory-v1.db",
-) : SQLiteOpenHelper(context.applicationContext, name, null, 1), GeneralMemoryStore {
+) : SQLiteOpenHelper(context.applicationContext, name, null, 1), GeneralMemoryMigrationTarget {
     override fun onConfigure(db: SQLiteDatabase) {
         db.rawQuery("PRAGMA secure_delete = ON", null).use { check(it.moveToFirst() && it.getInt(0) == 1) }
     }
@@ -64,6 +64,18 @@ internal class AndroidGeneralMemoryStore(
                 if (encrypted == null) db.delete("personal_general_memory", "id = ?", arrayOf(expected.id))
                 else db.execSQL("UPDATE personal_general_memory SET payload = ? WHERE id = ?", arrayOf(encrypted, expected.id))
                 true
+            }
+        }
+    }
+
+    /** Only an isolated migration destination may call this. Retains exact revision and lifecycle. */
+    override fun stage(profile: String, records: List<GeneralMemoryRecord>) {
+        requireGeneralMemoryRecords(profile, records)
+        val encoded = records.map { it.id to cipher.encrypt(encodeGeneralMemory(it)) }
+        transaction { db ->
+            check(read(profile).isEmpty())
+            encoded.forEach { (id, payload) ->
+                db.execSQL("INSERT INTO personal_general_memory(id,payload) VALUES (?,?)", arrayOf(id, payload))
             }
         }
     }
