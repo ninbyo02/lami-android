@@ -8849,7 +8849,13 @@ internal fun Home(
                                                                     chatTtsVoiceModelId.supportsNpuStreamingSpeech() &&
                                                                     !isTtsSuppressedForAssistant(assistantId) && !ttsController.isInCooldown()
                                                             },
-                                                            sanitizeText = ::sanitizeTextForTts,
+                                                            sanitizeText = { prose ->
+                                                                sanitizeAssistantTextForTts(
+                                                                    prose,
+                                                                    preserveLayout = chatTtsVoiceModelId.usesShortChatPhrases(),
+                                                                    normalizeOrderedLists = false,
+                                                                )
+                                                            },
                                                             onStart = { assistantId ->
                                                                 currentSpeakingAssistantMessageId = assistantId
                                                                 streamingSpeechState.streamingSpeechStartedForMessageId = assistantId

@@ -7,12 +7,17 @@ import io.github.ninbyo02.lami.tts.readLatexForJapaneseSpeech
 import io.github.ninbyo02.lami.tts.readMarkdownLinkLabelsForSpeech
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 
-private val fenceListMarker = Regex("^(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+")
+private const val ORDERED_LIST_MARKER = "[0-9]{1,9}[.)]"
+private val fenceListMarker = Regex("^(?:[-+*]|$ORDERED_LIST_MARKER)[ \\t]+")
 private val pendingListMarker = Regex("""(?:[-+*]|[0-9]{1,9}[.)]?)""")
+private val spokenOrderedListMarker = Regex("(?m)^([ \\t]*)$ORDERED_LIST_MARKER[ \\t]+")
+
+/** A Markdown list marker belongs to its source line, before speech removes whitespace or splits sentences. */
+internal fun omitOrderedListMarkersForSpeech(text: String): String = spokenOrderedListMarker.replace(text, "$1")
 
 /** Complete semantic spans before measuring the cumulative speech cursor. */
 internal fun assistantStreamingSpeechText(text: String, final: Boolean): String {
-    val prose = assistantStreamingProse(text, final)
+    val prose = omitOrderedListMarkersForSpeech(assistantStreamingProse(text, final))
     val math = readLatexForJapaneseSpeech(prose, final)
     val links = readMarkdownLinkLabelsForSpeech(math, holdPendingLink = !final)
     val inline = SpeechInlineCode.render(links, final, keepIsoDelimiters = true, keepShortDelimiters = true)
