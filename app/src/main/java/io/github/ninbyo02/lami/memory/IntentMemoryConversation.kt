@@ -66,9 +66,11 @@ internal class IntentWorkingContext(private val clock: () -> Long) {
     }
     @Synchronized fun isCurrent(turn: Turn): Boolean = current === turn
     @Synchronized fun clear() { current = null; observed = null }
-    @Synchronized fun observed(turn: Turn, result: PhoneLedObservation) {
-        if (current === turn && result.revision == INTENT_MEMORY_PHONE_REVISION)
-            observed = Observed(turn, result, clock())
+    @Synchronized fun observed(turn: Turn, result: PhoneLedObservation, observedAt: Long = clock()) {
+        val now = clock()
+        if (current === turn && result.revision == INTENT_MEMORY_PHONE_REVISION &&
+            observedAt >= 0 && now >= observedAt && now - observedAt <= 30_000L)
+            observed = Observed(turn, result, observedAt)
     }
     @Synchronized fun contextualReview(turn: Turn?, raw: String,
         revision: (IntentMemoryTarget) -> String?): String? {

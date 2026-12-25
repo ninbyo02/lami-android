@@ -90,6 +90,15 @@ class IntentMemoryConversationTest {
         working.clear()
         assertTrue(working.contextualReview(working.begin(scope), "それをつけて", revision)!!.contains("特定できません"))
         assertNull(working.begin(IntentWorkingScope(1, "other")))
+        val delayed = working.begin(scope)!!
+        val observedAt = now
+        now += 30_001
+        working.observed(delayed, PhoneLedObservation(true), observedAt) // delayed history commit must not extend TTL
+        assertTrue(working.contextualReview(working.begin(scope), "それを消して", revision)!!.contains("特定できません"))
+        val reversed = working.begin(scope)!!
+        working.observed(reversed, PhoneLedObservation(true))
+        now--
+        assertTrue(working.contextualReview(working.begin(scope), "それを消して", revision)!!.contains("特定できません"))
         assertTrue(unsupportedIntentContext("それを消して")!!.contains("特定できません"))
     }
 

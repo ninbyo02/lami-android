@@ -8040,10 +8040,10 @@ internal fun Home(
                                                 coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                                     try {
                                                         var draft: IntentMemoryDraft? = null
-                                                        var observed: PhoneLedObservation? = null
+                                                        var observed: Pair<PhoneLedObservation, Long>? = null
                                                         val reply = runLayaLocalDevice(context.applicationContext, localDeviceCommand, layaTrial::classifyDeviceFlashlight,
                                                             onMemoryDraft = { draft = it },
-                                                            onPhoneObservation = { observed = it },
+                                                            onPhoneObservation = { observed = it to SystemClock.elapsedRealtime() },
                                                             isCurrent = {
                                                                 currentRemoteChatId == id && liveConversation.sessionId == null &&
                                                                     remoteForeground.get() && assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -8056,7 +8056,7 @@ internal fun Home(
                                                         if (intentTurn != null && intentWorking.isCurrent(intentTurn) &&
                                                             currentRemoteChatId == id && liveConversation.sessionId == null && remoteForeground.get() &&
                                                             assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                                            observed?.let { intentWorking.observed(intentTurn, it) }
+                                                            observed?.let { (result, at) -> intentWorking.observed(intentTurn, result, at) }
                                                             draft?.let { pendingIntentDraft = PendingIntentDraft(intentTurn, it, SystemClock.elapsedRealtime()) }
                                                         }
                                                         if (currentRemoteChatId == id && remoteForeground.get()) speakRemoteResult(id, messageId, reply)
