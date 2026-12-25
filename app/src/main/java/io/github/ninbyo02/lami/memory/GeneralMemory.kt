@@ -28,7 +28,7 @@ internal data class GeneralMemoryRecord(
     val quality get() = "OBSERVED"
     val source get() = "USER_DIRECT"
     val evidence get() = "USER_CONFIRMATION"
-    val sensitivity get() = "PRIVATE"
+    val sensitivity get() = "PERSONAL"
     val schemaVersion get() = 1
     fun usable(now: Long) = lifecycle == GeneralMemoryLifecycle.ACTIVE && now in confirmedAt until expiresAt
 }
@@ -37,8 +37,16 @@ internal fun generalMemoryDraft(title: String, content: String): GeneralMemoryDr
     val draft = GeneralMemoryDraft(title.trim(), content.trim())
     return draft.takeIf { it.title.length in 1..80 && it.content.length in 1..900 &&
         it.title.none { c -> c.isISOControl() } &&
-        it.content.none { c -> c.isISOControl() && c != '\n' && c != '\t' } }
+        it.content.none { c -> c.isISOControl() && c != '\n' && c != '\t' } &&
+        !obviousSecret(it.title) && !obviousSecret(it.content) }
 }
+
+// Conservative rejection of explicit credential assignments and common credential shapes.
+// This is defense in depth, not a general secret classifier; no external disclosure is permitted.
+private val credentialAssignment = Regex("""(?i)(?:password|passphrase|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|secret[ _-]?key|パスワード|秘密鍵|認証トークン)\s*[:=：]\s*\S""")
+private val credentialShape = Regex("""(?i)(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\bbearer\s+[A-Z0-9._~+/=-]{12,}|\bsk-[A-Z0-9_-]{20,}|\bghp_[A-Z0-9]{20,}|\bgithub_pat_[A-Z0-9_]{20,}|\bAKIA[A-Z0-9]{16}\b)""")
+private fun obviousSecret(text: String): Boolean =
+    normalizeMemoryText(text).let { credentialAssignment.containsMatchIn(it) || credentialShape.containsMatchIn(it) }
 
 internal fun validGeneralMemory(record: GeneralMemoryRecord): Boolean =
     runCatching { UUID.fromString(record.id).toString() == record.id }.getOrDefault(false) &&

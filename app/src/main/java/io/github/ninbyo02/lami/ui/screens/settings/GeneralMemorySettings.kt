@@ -122,7 +122,7 @@ internal fun GeneralMemorySettings(enabled: Boolean) {
         }, confirmButton = {
             TextButton(enabled = enabled && !busy, onClick = {
                 val draft = generalMemoryDraft(title, content)
-                if (draft == null) feedback = "タイトルとメモを入力してください。"
+                if (draft == null) feedback = "入力の長さと内容を確認してください。認証情報は登録できません。"
                 else { preview = draft; editing = false }
             }) { Text("内容を確認") }
         }, dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } })

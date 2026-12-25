@@ -36,6 +36,7 @@ class GeneralMemoryTest {
         val first = manager.listGeneral(profile).records().single()
         assertEquals("USER_CONFIRMATION", first.evidence)
         assertEquals("GROWING", first.layer)
+        assertEquals("PERSONAL", first.sensitivity)
         assertEquals(listOf(first), manager.searchGeneral(profile, "abc").records())
         assertEquals(listOf(first), manager.searchGeneral(profile, "日本語").records())
         assertEquals(MemoryChange.SAVED, manager.archiveGeneral(first, profile))
@@ -74,6 +75,13 @@ class GeneralMemoryTest {
         assertEquals(GeneralMemoryState.Unavailable, manager.listGeneral("other"))
         assertEquals(MemoryChange.INVALID, manager.forgetAllGeneral("other"))
         assertEquals(2, store.records.size)
+    }
+
+    @Test fun obviousCredentialAssignmentsAreRejectedWhileBenignNotesAreAllowed() {
+        assertNull(generalMemoryDraft("設定", "password: synthetic-value"))
+        assertNull(generalMemoryDraft("ＡＰＩ key：sample", "内容"))
+        assertNull(generalMemoryDraft("設定", "パスワード＝sample"))
+        assertNotNull(generalMemoryDraft("セキュリティ", "パスワード管理を学ぶ"))
     }
 
     @Test fun corruptPrimaryFailsClosedButExplicitLocalWipeIsAvailable() = runBlocking {
