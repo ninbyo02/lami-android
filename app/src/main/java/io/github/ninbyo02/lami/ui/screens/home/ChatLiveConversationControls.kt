@@ -109,7 +109,7 @@ internal data class ChatLiveConversationConfig(
     val calendarRead: LiveCalendarReadControls? = null,
     val captureSuspended: Boolean = false,
     val sesameClarificationPending: Boolean = false,
-    val onDeviceFlashlightQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
+    val onLocalDeviceQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val onLinkTestQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val onSesameQuestion: ((String, LiveSpeechRequest) -> Boolean)? = null,
     val sesameResultContent: (@Composable () -> Unit)? = null,
@@ -479,7 +479,7 @@ internal fun ChatLiveConversationControls(
                                 continued = captured.continued,
                                 suspended = configAtDelivery.captureSuspended,
                             ) && ScreenConversationShare.isVoiceActive(configAtDelivery.screenSessionId, lifecycle.currentState) &&
-                            (configAtDelivery.onDeviceFlashlightQuestion?.invoke(
+                            (configAtDelivery.onLocalDeviceQuestion?.invoke(
                                 result.text, LiveSpeechRequest(captured.timing, decision.address),
                             ) == true || configAtDelivery.onLinkTestQuestion?.invoke(
                                 result.text, LiveSpeechRequest(captured.timing, decision.address),

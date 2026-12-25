@@ -30,6 +30,15 @@ class LayaFinalSpeechReviewTest {
         )) assertTrue("$a / $b", review(a, b))
     }
 
+    @Test fun deviceEvidenceDoesNotPromoteAnAlternative() {
+        assertFalse(review("PCを起動して", "パソコンの電源を入れて"))
+        assertFalse(review("スマホのLEDライトを点灯して", "turn on my phone's flashlight"))
+        assertTrue(review("turn on my phone's flashlight", "turn off my phone's flashlight"))
+        assertTrue(review("PCを起動して", "PCを停止して"))
+        assertTrue(review("スマホのライトを消して", "照明を消して"))
+        assertTrue(review("玄関の鍵を解錠して", "玄関の鍵を施錠して"))
+    }
+
     @Test fun unknownScoresCannotOverrideDisagreementAndBoundedInputWorks() {
         assertTrue(LayaFinalSpeechReview.requiresClarification(listOf(
             LayaAsrHypothesis("テレビをつけて", 1f), LayaAsrHypothesis("テレビを消して", 0f))))

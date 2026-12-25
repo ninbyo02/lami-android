@@ -5,41 +5,19 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import io.github.ninbyo02.lami.laya.LayaDecision
-import java.text.Normalizer
+import io.github.ninbyo02.lami.laya.*
 import kotlinx.coroutines.CancellationException
 
-internal data class DeviceFlashlightCommand(val enabled: Boolean, val classifierText: String)
+internal typealias DeviceFlashlightCommand = io.github.ninbyo02.lami.laya.DeviceFlashlightCommand
 
-// This is an argument/target validator, not an authorization decision. In particular,
-// "ライト" on its own is ambiguous with registered household lighting.
-private val phoneLight = """(?:(?:スマホ|スマートフォン|携帯電話|携帯|端末|本体)(?:本体)?(?:の)?(?:LEDライト|LEDフラッシュ|ライト|フラッシュライト|懐中電灯|フラッシュ)|懐中電灯|フラッシュライト)"""
-private val lightOn = """(?:つけて|付けて|点けて|点灯(?:して|させて)|オン(?:にして|して)|ON(?:にして|して))"""
-private val lightOff = """(?:消して|けして|切って|消灯(?:して|させて)|オフ(?:にして|して)|OFF(?:にして|して))"""
-private val japaneseFlashlight = Regex(
-    """^($phoneLight)(?:を)?($lightOn|$lightOff)(?:ください|下さい|お願いします|お願い)?$""",
-    RegexOption.IGNORE_CASE,
-)
-private val englishFlashlight = Regex(
-    """^(?:please )?(?:turn|switch) (on|off) (?:(?:my|the|this) )?(?:(?:phone|device)(?:'s)? )?(?:flashlight|torch)(?: please)?$""",
-    RegexOption.IGNORE_CASE,
-)
+internal fun deviceFlashlightCommand(text: String): DeviceFlashlightCommand? =
+    parsePhoneFlashlightCommand(text)
 
-internal fun deviceFlashlightCommand(text: String): DeviceFlashlightCommand? {
-    if (text.length !in 1..300) return null
-    val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).trim()
-        .trimEnd('。', '!', '！').trim()
-        .replaceFirst(Regex("""^(?:ねえ[、, ]*)?(?:ラミィ|ラミー|ラミ|LAMI)[、, ]*""", RegexOption.IGNORE_CASE), "")
-    val japanese = normalized.replace(Regex("""\s+"""), "")
-    japaneseFlashlight.matchEntire(japanese)?.let { match ->
-        val action = match.groupValues[2]
-        return DeviceFlashlightCommand(Regex(lightOn, RegexOption.IGNORE_CASE).matches(action),
-            match.groupValues[1] + "を" + action)
-    }
-    englishFlashlight.matchEntire(normalized.replace(Regex("""\s+"""), " "))?.let { match ->
-        return DeviceFlashlightCommand(match.groupValues[1].equals("on", true), normalized)
-    }
-    return null
-}
+private fun flashlightProposal(command: DeviceFlashlightCommand) = LayaDeviceProposal(
+    command.original,
+    if (command.enabled) LayaDeviceCapability.PHONE_LED_ON else LayaDeviceCapability.PHONE_LED_OFF,
+    LayaDeviceTarget(LayaDeviceKind.PHONE, "this-device", "android-torch/v1"),
+)
 
 /** Laya is the only decision gate. No timeout, rejection or stale turn may reach hardware. */
 internal suspend fun runDeviceFlashlight(
@@ -48,7 +26,8 @@ internal suspend fun runDeviceFlashlight(
     isCurrent: () -> Boolean,
     setLight: (Boolean) -> String,
 ): String? {
-    if (!isCurrent()) return null
+    val proposal = flashlightProposal(command)
+    if (!LayaDeviceGate.allowsDirect(proposal, deviceFlashlightCommand(command.original)?.takeIf { it == command }?.let(::flashlightProposal), isCurrent)) return null
     val decision = try {
         classify(command.classifierText)
     } catch (cancelled: CancellationException) {
@@ -56,7 +35,7 @@ internal suspend fun runDeviceFlashlight(
     } catch (_: Exception) {
         null
     }
-    if (!isCurrent()) return null
+    if (!LayaDeviceGate.allowsDirect(proposal, deviceFlashlightCommand(command.original)?.takeIf { it == command }?.let(::flashlightProposal), isCurrent)) return null
     return when (decision) {
         LayaDecision.DEVICE_ACTION -> setLight(command.enabled)
         null -> "端末上のLayaでライト操作を判定できませんでした。Layaの動作設定とモデルを確認してください。"

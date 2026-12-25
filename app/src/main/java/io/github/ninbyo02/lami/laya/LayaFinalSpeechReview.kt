@@ -32,7 +32,9 @@ internal object LayaFinalSpeechReview {
 
     /** Exact full command shape; target spelling and action remain separate. No fuzzy target equivalence. */
     private fun signature(text: String): Pair<String, String>? {
+        parsePhoneFlashlightCommand(text)?.let { return "this-device-phone-led" to if (it.enabled) "on" else "off" }
         if (text.length !in 1..300 || text.any { it.isISOControl() || it in "「」『』“”‘’\"'`?？【】[]{}()" }) return null
+        if (isPcWakeCommand(text)) return "registered-pc" to "start"
         val value = normalized(text)
         if (week.matches(value)) return "今週" to "calendar-read"
         if (value in setOf("はい", "いいえ", "いえ")) return "確認" to if (value == "はい") "yes" else "no"

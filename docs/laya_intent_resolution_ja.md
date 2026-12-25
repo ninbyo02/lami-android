@@ -33,7 +33,7 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 |---|---|---|
 | LIR-02 ASR evidence | Android端末内 SpeechRecognizer に最大3候補を要求。確定した1発話、または単一commit済みsegmentの候補のみを比較。原順位・提供されたconfidenceは発話内メモリに限定し、数値で許可しない。照明/TV等の完全な単一操作候補で対象・方向・否定等の不一致を検出したら言い直し。第2候補を自動採用しない。短い異表記「電気を転倒して」「テレビをつけといて」は登録済み単一対象と検証済み操作のみに接続。 | sherpa/HAASのN-best有無・複数segmentの完全発話候補、実音声コーパスでの認識/確認率、端末の認識器互換性。 |
 | LIR-03 local review/model | 既存NPU分類器（OFF/OBSERVE/LIGHTINGのモードを維持）にcanonicalを渡す前と実行直前にrawから型付き操作を再生成し、対象ID、revision、操作引数、catalog、canonicalを照合。不一致はモデルにも実行にも渡さない。モデルのDEVICE_ACTIONは実行承認でない。小型LLMの限定候補レビューを既存NPU推論アービタ下に追加（下記）。モデル出力は固定候補IDまたはNONE。候補提示だけで操作しない。 | 追加対象・slot抽出・confidence校正・実NPU精度/速度測定は未実施。 |
-| LIR-04 Capability integration | typed appliance再照合、read-only calendar/runtime-statusを既存TaskCapabilityのみにmap。TaskPolicy/Approval、foreground、cancel、Attempt、revision、idempotency、ローカル履歴除外を維持。 | flashlight #3044、AUTO/Code Mode #3045 は未mergeの並行PR。PC/SESAME/ロボット/MCPは各registry/adapter登録後、明示対象・認証・許可・結果／不確定時の確認を個別検証。外部/有償フォールバックなし。 |
+| LIR-04 Capability integration | typed appliance再照合、read-only calendar/runtime-statusを既存TaskCapabilityのみにmap。TaskPolicy/Approval、foreground、cancel、Attempt、revision、idempotency、ローカル履歴除外を維持。 | LIR-04aで#3044 LED差分を統合し、PC Wake-on-LAN と SESAME の型付きadapterを接続（下記）。AUTO/Code Mode #3045、ロボット/MCP、複数PC・汎用Capability catalog、Task/Stepの物理操作対応、実機検証は別ゲート。外部/有償フォールバックなし。 |
 | LIR-05 personalization | 現在は既存のユーザー登録機器名を完全一致で利用、汎用カテゴリとの衝突は拒否。 | Memory Managerのaliasレコード（profileId、targetId/revision、alias、provenance＝user-confirmed、created/expiry、version、revoked）と明示登録・一覧/訂正/忘却UIを実装。ASRや履歴から自動的にaliasを永続化しない。衝突時は候補提示、profile変更/削除/期限切れは無効。ユーザー同意なしに生音声を保存・学習・外部送信しない。 |
 | LIR-06 compound/context | 初期対応は「今週の予定とLAMIの推論状態を確認して」及び逆順の完全一致。既存の2個のread-only TaskCapabilityで順序を保持し、日付/zone・rawを固定。既存TaskRuntimeがない経路（deferred liveを含む）は未実行の旨を返し、片方だけ実行しない。混合結果もカレンダーのlocal-only履歴型でモデル履歴から除外。 | 物理複合操作・省略/代名詞は同一chat/session/profile、明示的に成功が確認された対象revision、有効期限、取消、候補衝突の検証を導入してから。条件分岐・並列・高リスク・不可逆操作は全Stepの検証と既存Approvalを経由。 |
 
@@ -50,3 +50,14 @@ LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未
 - 無送信の確認質問はアプリが固定文言で生成。単なる「はい」はこのレビューの承認にならない。機器名と操作の両方を含む新しい明示指示を再入力させ、既存policy、型付きexecutor、認証/許可、revision、TVトグル確認に改めて通す。確率や「確信度」は未校正なので表示しない。
 - 実行環境は既存のSM8750デバッグ試験専用。独立した明示opt-inファイル（アプリ内部 files/laya/intent-review-mode の内容 on）と、既存のローカル Gemma 4 E2B SM8750 litertlm を必要とする。既定OFF、通常推論先やLaya LIGHTING/OBSERVE設定の変更・無断モデルDL・外部通信なし。一般設定UI、iOS/他SoC/CPU・GPU対応、実機遅延と実音声での精度評価は次段階。
 - ホスト検証は登録済み候補、未知/危険入力、ライブの同一ルート、出力検証、未設定・推論失敗・catalog変更・途中取消、有効回答でも送信0件、明示再入力から従来経路のみ送信、通常モデル未使用とcleanupを確認する。実機・ASR・NPUの実測をCI合格と同一視しない。
+
+
+## LIR-04a 共通デバイス連携の初期実装（2026-12-25）
+
+- Primary Spark配下の LayaDeviceCapability / LayaDeviceTarget / LayaDeviceProposal / LayaDeviceGate は、有限のCapability ID、Provider、DeviceKind、Risk、元の確定入力、登録ID・revisionを結び付ける。候補は許可でもTool Requestでもない。実行adapterは独立して引数、現在の登録、前景・会話所有権、認証、確認、結果を検証する。型はAndroid非依存、OS/通信adapterはAndroid側。全CPRSや永続Task実行基盤の置き換えではない。Task化は複数Step、再開等の必要性と既存TaskPolicy/Approval/Attemptへの安全な接続が実装された場合に限る。日常の単発操作は既存の会話結果記録を使う。
+- ID: device.phone.led.on/off (android.camera.torch, LOCAL_REVERSIBLE)、device.pc.wake (local.wol, NETWORK_WAKE)、device.sesame.status (sesame.existing, READ_ONLY)、device.sesame.lock/unlock (sesame.existing, PHYSICAL_SECURITY)。汎用direct gateからSESAMEは除外する。状態変更・通信の自動再送・別Providerへのfallbackはしない。
+- スマホLED: PR #3044の実装を#3047へ統合。Android背面フラッシュの明示的な単一操作だけを既存Laya LIGHTING試験分類 + 現在の原文・方向・foreground検証後にCameraManagerへ渡す。未登録家電とスマホの曖昧な「ライト」は別扱い。実行許可・権限・カメラの状態は従来どおり。既定OFFのモデル実験条件を維持する。
+- PC: サーバー設定内「PC起動（Wake-on-LAN）」で表示名、有線LAN MACを1台だけ明示登録し許可、変更・解除可能。推論用サーバー登録とは別。原文に現在のPC起動指示（PC/パソコン＋起動、起こす、立ち上げる、電源を入れる等）が完全一致する場合のみ、固定Capabilityが対象revisionに結びつく。MACは登録から取得し、モデル/任意のURL/入力されたIPを使わない。設定revision・全登録値・取消・前景を再照合し、現在の非VPN Wi-FiネットワークにbindしたUDPで固定ブロードキャスト宛てport 9に1個のmagic packetのみ送る。登録なし・変更・モバイル回線・VPN・失敗はno-send/不確定として通知、再送なし。PCが起動したかは未確認。WAN・電源OFF/再起動・複数台・リモート状態確認は未実装。PC側のBIOS/NIC設定等が必要。自動起動のためにOSやWi-Fi設定を変更しない。
+- SESAME: 既存の安全な文法、登録名、会話内期限付き確認・検証済み候補からのみstatus/lock/unlockの共通型を作る。未登録・対象違いは操作画面へ渡さない。既存dialog/Controllerへregistration・raw/capability/target/revisionを渡し、実際の読み取り・prepare直前のconfig照合、pendingの操作方向、既存認証（unlock）・施錠の既存明示許可・実結果確認を保持する。設定画面OPENは物理操作ではない。曖昧な鍵の言語解析モデルはLIR-03aと共通の明示opt-inローカルモデルに限定し、利用不可なら既存確認質問。通常のサーバーLLMに暗黙に送らない。既存SESAME API通信はユーザー登録された連携として維持、資格情報はモデルへ渡さない。
+- 確定音声の候補検査はLEDの英語/日本語及びPC起動の同義形を比較、対象/方向の衝突で再発話を要求。チャット/ライブでLEDとPCのbusy・foreground・履歴結果の経路を共有し、鍵は既存のdialogと受領・取消・再開管理を維持。実行確認済み結果と未確認送信を混同しない。生音声・登録MAC・SESAME資格情報はモデルへ送らない。
+- 受入: ホストCIで明示完全一致と否定・引用・複合・時刻・対象違いの拒否、登録変更/解除/古いrevision/別操作/取消、ASR候補衝突、WOLパケットのバイト列/単一送信・未確認結果、SESAME認証迂回禁止と既存回帰を検証。実ネットワーク送信・スマホLED・解錠・実NPU/ASR評価は別途承認済みの実機ゲートで行う。#3044は差分統合済みだがPRのmerge/closeは別操作、#3045は未統合。

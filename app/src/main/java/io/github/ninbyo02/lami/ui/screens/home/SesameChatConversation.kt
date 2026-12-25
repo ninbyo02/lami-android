@@ -19,6 +19,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.sesame.*
+import io.github.ninbyo02.lami.laya.LayaDeviceProposal
+import io.github.ninbyo02.lami.laya.LayaDeviceGate
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -48,6 +50,7 @@ internal data class SesameChatDialogRequest(
     val input: SesameChatInput,
     val entry: SesameChatEntry,
     val expectedRegistration: SesameRegistration?,
+    val deviceProposal: LayaDeviceProposal? = null,
 ) {
     // Only the exact pending object returned by prepare() for this request may be attached.
     val ownedPending = AtomicReference<SesamePendingAction?>(null)
@@ -77,6 +80,7 @@ internal class SesameChatConversation(
     private val beforeRequest: () -> Unit,
     private val voiceSpeaking: () -> Boolean,
     private val saveFailure: (String) -> Unit,
+    private val loadRegistration: suspend () -> SesameRegistration? = { SesameFeature.readRegistration(context) },
 ) {
     var active by mutableStateOf<SesameChatDialogRequest?>(null)
         private set
@@ -134,7 +138,7 @@ internal class SesameChatConversation(
     }
 
     suspend fun readRegistration() {
-        val loaded = try { SesameFeature.readRegistration(context) }
+        val loaded = try { loadRegistration() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         if (registration != loaded) {
@@ -241,7 +245,19 @@ internal class SesameChatConversation(
         }
         val entry = intent.toChatEntry() ?: return
         clearClarification()
-        active = SesameChatDialogRequest(requestId, input, entry, registration)
+        openDeviceRequest(requestId, input, entry)
+    }
+
+    private fun openDeviceRequest(requestId: String, input: SesameChatInput, entry: SesameChatEntry) {
+        val registered = registration
+        val proposal = sesameDeviceProposal(input.text, entry.request, entry.targetName, registered)
+        if (entry.request != SesameChatRequest.OPEN &&
+            (proposal == null || !LayaDeviceGate.matches(proposal,
+                sesameDeviceProposal(input.text, entry.request, entry.targetName, registration)) { sameConversation(input) && foreground() })) {
+            finishText(requestId, input, "登録済みの鍵と依頼を照合できません。セサミの登録名と操作を確認してください。送信していません。")
+            return
+        }
+        active = SesameChatDialogRequest(requestId, input, entry, registered, proposal)
     }
 
     fun prepared(request: SesameChatDialogRequest, pending: SesamePendingAction) {
@@ -371,7 +387,7 @@ internal class SesameChatConversation(
         if (!receipts.accept(SesameUserTurn(chatId, currentSessionId, token), text, foreground(), false)) return
         liveResult = null
         beforeRequest()
-        active = SesameChatDialogRequest(token, input, entry, registration)
+        openDeviceRequest(token, input, entry)
     }
 
     fun background() {
@@ -475,6 +491,7 @@ internal fun SesameConversationDialogs(handler: SesameChatConversation) {
                 forceConfirmation = request.entry.forceConfirmation,
                 confirmedInConversation = request.entry.confirmedInConversation,
                 expectedRegistration = request.expectedRegistration,
+                expectedDeviceProposal = request.deviceProposal,
                 conversationRequestId = request.id,
                 onPendingPrepared = { handler.prepared(request, it) },
                 onOperationFinished = { handler.completed(request, it) },

@@ -190,7 +190,7 @@ internal class SesameController(
         }
     }
 
-    suspend fun refresh(): SesameOperationResult? {
+    suspend fun refresh(expectedRegistration: SesameRegistration? = null): SesameOperationResult? {
         if (!operationMutex.tryLock()) return null
         val operationId = UUID.randomUUID().toString()
         var registration = mutableState.value.registration
@@ -208,6 +208,10 @@ internal class SesameController(
                 return completedOperation(
                     operationId, registration, null, SesameOperationOutcome.FAILED, lastSnapshot, false,
                 )
+            }
+            if (expectedRegistration != null && registration != expectedRegistration) {
+                failBeforeSending("鍵の登録が変わりました。状態確認を取り消しました。")
+                return completedOperation(operationId, registration, null, SesameOperationOutcome.CANCELLED, lastSnapshot, false)
             }
             val snapshot = readStatus(config)
             currentCoroutineContext().ensureActive()
@@ -247,7 +251,7 @@ internal class SesameController(
     }
 
     /** Preparing an action never sends a command or asks for biometric authentication. */
-    suspend fun prepare(action: SesameAction): SesamePendingAction? {
+    suspend fun prepare(action: SesameAction, expectedRegistration: SesameRegistration? = null): SesamePendingAction? {
         if (!operationMutex.tryLock()) return null
         revokeCurrentPending("操作の確認をやり直しました。")
         updateState { it.copy(busy = true, phase = SesameOperationPhase.READING, message = null) }
@@ -260,6 +264,10 @@ internal class SesameController(
                 return null
             }
             val registration = config.registration()
+            if (expectedRegistration != null && registration != expectedRegistration) {
+                failBeforeSending("鍵の登録が変わりました。操作を取り消しました。")
+                return null
+            }
             if (!registration.canOperate) {
                 failBeforeSending("この登録は状態確認専用です。操作にはシークレットキーを登録してください。")
                 return null
