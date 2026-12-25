@@ -17,6 +17,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -132,13 +133,14 @@ internal fun DuckDuckGoSearchView(
     modifier: Modifier = Modifier,
     maxResults: Int = WEB_SEARCH_MAX_RESULTS,
     acceptEmpty: Boolean = false,
+    privateQuery: Boolean = false,
 ) {
     val results = rememberUpdatedState(onResults)
     val confirmation = rememberUpdatedState(onConfirmation)
     val failure = rememberUpdatedState(onFailure)
     val released = rememberUpdatedState(onReleased)
-    val session = remember(query, maxResults, acceptEmpty) {
-        DuckDuckGoViewSession(query, maxResults, acceptEmpty,
+    val session = remember(query, maxResults, acceptEmpty, privateQuery) {
+        DuckDuckGoViewSession(query, maxResults, acceptEmpty, privateQuery,
             { results.value(it) }, { confirmation.value() }, { failure.value(it) })
     }
     AndroidView(
@@ -154,6 +156,7 @@ private class DuckDuckGoViewSession(
     private val query: String,
     private val maxResults: Int,
     private val acceptEmpty: Boolean,
+    private val privateQuery: Boolean,
     private val onResults: (WebSearchSnapshot) -> Unit,
     private val onConfirmation: () -> Unit,
     private val onFailure: (String) -> Unit,
@@ -169,7 +172,8 @@ private class DuckDuckGoViewSession(
         web = view
         view.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = true
+            domStorageEnabled = !privateQuery
+            if (privateQuery) cacheMode = WebSettings.LOAD_NO_CACHE
             allowFileAccess = false
             allowContentAccess = false
             setGeolocationEnabled(false)
@@ -180,7 +184,7 @@ private class DuckDuckGoViewSession(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val host = request.url.host.orEmpty().lowercase()
                 val allowed = request.url.scheme == "https" && (host == "duckduckgo.com" || host.endsWith(".duckduckgo.com"))
-                if (!allowed && request.hasGesture() && publicWebSearchUrl(request.url.toString()) != null) {
+                if (!privateQuery && !allowed && request.hasGesture() && publicWebSearchUrl(request.url.toString()) != null) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                 }
                 return !allowed
@@ -194,7 +198,8 @@ private class DuckDuckGoViewSession(
             }
         }
         start = SystemClock.elapsedRealtime()
-        view.loadUrl(duckDuckGoSearchUrl(query))
+        val url = duckDuckGoSearchUrl(query)
+        if (privateQuery) view.loadUrl(url, mapOf("Cache-Control" to "no-store")) else view.loadUrl(url)
         handler.postDelayed(::sample, 250)
     }
 
@@ -237,6 +242,7 @@ private class DuckDuckGoViewSession(
         ended = true
         handler.removeCallbacksAndMessages(null)
         view.stopLoading()
+        if (privateQuery) view.clearHistory()
         view.destroy()
         web = null
     }
