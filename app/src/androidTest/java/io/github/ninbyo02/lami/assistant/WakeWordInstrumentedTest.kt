@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ninbyo02.lami.MainActivity
@@ -99,6 +100,7 @@ class WakeWordInstrumentedTest {
         val phrase = arguments.getString("wakeWordDevicePhrase") ?: DEFAULT_WAKE_WORD
         val fixture = arguments.getString("wakeWordDeviceFixture") ?: "lami.pcm"
         val expectedCommand = arguments.getString("wakeWordDeviceCommand")
+        val offline = arguments.getString("wakeWordDeviceOffline") == "true"
         val source = context.filesDir.resolve("diagnostics/wake-word/$fixture").readBytes()
         fun key(code: Int) = shell("input keyevent $code")
         try {
@@ -120,17 +122,27 @@ class WakeWordInstrumentedTest {
             assumeTrue("Screen-off invocation requires a device without an active keyguard", isAssistantInputUnlocked(context))
             withTimeout(30_000) { WakeWordStandby.status.first { it == WakeWordStandbyStatus.LISTENING } }
             val baseline = IntegratedAssistantRequests.state.value.latestId
+            if (offline) {
+                assertEquals("Wi-Fi must be off", "0", shell("settings get global wifi_on").trim())
+                assertEquals(WakeWordBackend.CPU, WakeWordStandby.backend.value.backend)
+                assertTrue("The CPU fallback must use the handset microphone",
+                    WakeWordStandby.backend.value.fallback && !WakeWordStandby.backend.value.headset)
+                delay(7_000)
+                assertEquals("Quiet standby woke the assistant", baseline, IntegratedAssistantRequests.state.value.latestId)
+                assertTrue("Screen must be off when playback starts", !power.isInteractive)
+            }
             val invocation = async {
                 val state = withTimeout(35_000) {
                     IntegratedAssistantRequests.state.first { it.latestId > baseline && it.isBusy }
                 }
                 IntegratedAssistantRequests.cancel(state.latestId)
-                checkNotNull(state.active ?: state.pending)
+                checkNotNull(state.active ?: state.pending) to SystemClock.elapsedRealtime()
             }
             audio.setStreamVolume(AudioManager.STREAM_MUSIC,
                 maxOf(oldVolume, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2), 0)
+            val playbackStarted = SystemClock.elapsedRealtime()
             playPcm(audio, source)
-            val request = invocation.await()
+            val (request, invokedAt) = invocation.await()
             assertTrue(request.fromWakeWord)
             assertTrue(request.autoSubmit)
             if (expectedCommand == null) {
@@ -141,8 +153,13 @@ class WakeWordInstrumentedTest {
             }
             withTimeout(10_000) { while (!power.isInteractive) delay(100) }
             withTimeout(30_000) { WakeWordStandby.status.first { it == WakeWordStandbyStatus.LISTENING } }
+            if (offline) {
+                assertEquals("Wi-Fi must stay off", "0", shell("settings get global wifi_on").trim())
+                assertEquals(WakeWordBackend.CPU, WakeWordStandby.backend.value.backend)
+            }
             instrumentation.sendStatus(0, Bundle().apply {
                 putString("wake_word_screen_off", "real microphone, Activity handoff and standby rearm passed")
+                putLong("wake_word_playback_to_invocation_ms", invokedAt - playbackStarted)
             })
         } finally {
             withContext(NonCancellable) {
