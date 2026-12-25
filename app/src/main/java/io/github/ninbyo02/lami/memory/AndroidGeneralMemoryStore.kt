@@ -104,8 +104,15 @@ internal object AndroidGeneralMemoryFts : GeneralMemorySearchIndex {
         if (normalizedQuery.codePointCount(0, normalizedQuery.length) < 3)
             return ExactGeneralMemoryIndex.search(records, normalizedQuery)
         val exact = ExactGeneralMemoryIndex.search(records, normalizedQuery)
-        return try {
-            val candidateRefs = SQLiteDatabase.create(null).use { db ->
+        val candidateRefs = rawFtsSearch(records, normalizedQuery)
+        // The bounded trial must preserve literal completeness across SQLite builds.
+        return if (candidateRefs != null && candidateRefs.toSet() == exact.toSet()) candidateRefs else exact
+    }
+
+    /** Null is an unavailable experimental backend, not a measured empty result. */
+    internal fun rawFtsSearch(records: List<GeneralMemoryRecord>, normalizedQuery: String): List<GeneralMemoryRef>? =
+        try {
+            SQLiteDatabase.create(null).use { db ->
                 db.execSQL("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, revision UNINDEXED, title, content, tokenize='trigram')")
                 records.forEach {
                     db.execSQL("INSERT INTO notes(id,revision,title,content) VALUES (?,?,?,?)",
@@ -116,8 +123,5 @@ internal object AndroidGeneralMemoryFts : GeneralMemorySearchIndex {
                     buildList { while (c.moveToNext()) add(GeneralMemoryRef(c.getString(0), c.getLong(1))) }
                 }
             }
-            // The bounded trial must preserve literal completeness across SQLite builds.
-            if (candidateRefs.toSet() == exact.toSet()) candidateRefs else exact
-        } catch (_: Exception) { exact }
-    }
+        } catch (_: Exception) { null }
 }

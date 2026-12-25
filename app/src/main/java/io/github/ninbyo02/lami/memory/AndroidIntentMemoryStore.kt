@@ -146,6 +146,6 @@ internal object AndroidMemoryManager {
 
     fun get(context: Context): MemoryManagerLite = instance ?: synchronized(this) {
         instance ?: MemoryManagerLite(AndroidIntentMemoryStore(context.applicationContext),
-            AndroidGeneralMemoryStore(context.applicationContext), AndroidGeneralMemoryFts).also { instance = it }
+            AndroidGeneralMemoryStore(context.applicationContext), ExactGeneralMemoryIndex).also { instance = it }
     }
 }

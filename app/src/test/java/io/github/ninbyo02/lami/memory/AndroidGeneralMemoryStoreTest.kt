@@ -58,6 +58,17 @@ class AndroidGeneralMemoryStoreTest {
         }
     }
 
+    @Test fun rawFtsCandidatesMatchWithoutFallbackWhenTokenizerAvailable() {
+        val profile = INTENT_MEMORY_LOCAL_PROFILE
+        val records = listOf("日本語検索", "別メモ", "引用符のテスト").map {
+            newGeneralMemory(generalMemoryDraft("タイトル", it)!!, profile, 1000)!!
+        }
+        val query = normalizeMemoryText("日本語")
+        val raw = AndroidGeneralMemoryFts.rawFtsSearch(records, query)
+        org.junit.Assume.assumeTrue("FTS5 trigram unavailable in this host SQLite", raw != null)
+        assertEquals(ExactGeneralMemoryIndex.search(records, query).toSet(), raw!!.toSet())
+    }
+
     private class TestCipher : MemoryRecordCipher {
         private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         override fun encrypt(plain: ByteArray): ByteArray = Cipher.getInstance("AES/GCM/NoPadding").run {
