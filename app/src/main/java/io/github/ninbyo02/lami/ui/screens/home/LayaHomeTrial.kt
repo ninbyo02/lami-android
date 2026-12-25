@@ -43,6 +43,8 @@ internal class LayaHomeTrial(
         devices: List<RemoteControlDeviceInfo>,
     ): String? {
         if (route !is RemoteControlConversationRoute.Operation) return null
+        if (layaRecoveredRouteMatches(route, devices, System.currentTimeMillis()) == false)
+            return "補正した意図の対象・操作を確認できません。機器名と操作をもう一度指定してください。"
         val mode = mode()
         if (mode == LayaTrialMode.OFF) return null
         val text = layaApplianceClassifierText(route.userIntent ?: route.command, devices)

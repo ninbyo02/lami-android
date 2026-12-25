@@ -860,6 +860,30 @@ class RemoteControlConversationPolicyTest {
         }
     }
 
+    @Test fun recoveredRouteCannotBeReplacedByDifferentModelTargetOrOperation() {
+        val base = schedulableLight()
+        val on = base.actions.first().copy(id = "on", semantic = RemoteControlSemantic(RemoteControlSemanticKind.COMMAND, "点灯・普段 / CH1"))
+        val light = base.copy(actions = base.actions + on)
+        val devices = listOf(light)
+        val raw = "電気を転倒して"
+        val route = RemoteControlConversationPolicy().route(raw, devices, nowMs = 1000) as RemoteControlConversationRoute.Operation
+        assertEquals(true, layaRecoveredRouteMatches(route, devices, 1001))
+        assertEquals("照明を点灯して", route.userIntent)
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(userIntent = "照明を消灯して"), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(directLightingButton =
+            requireNotNull(route.directLightingButton).copy(actionId = "off")), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(directLightingButton = null), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route, listOf(light.copy(revision = "changed")), 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route, devices + light.copy(id = "other"), 1001))
+        val tv = catalog[2].withSonyButtons(SonyTvOperation.POWER)
+        val tvRoute = RemoteControlConversationPolicy().route("テレビをつけといて", listOf(tv), nowMs = 1000)
+            as RemoteControlConversationRoute.Operation
+        assertEquals(RemoteTvPowerRequest.ON, tvRoute.directTvButton?.powerRequest)
+        assertEquals(true, layaRecoveredRouteMatches(tvRoute, listOf(tv), 1001))
+        assertEquals(false, layaRecoveredRouteMatches(tvRoute.copy(directTvButton =
+            requireNotNull(tvRoute.directTvButton).copy(powerRequest = RemoteTvPowerRequest.OFF)), listOf(tv), 1001))
+    }
+
     private fun schedulableLight(): RemoteControlDeviceInfo {
         val light = catalog.first()
         val off = RemoteControlActionInfo("off", "学習時の表示名", "学習時の表示名", light.revision, true, null,

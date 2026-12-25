@@ -26,3 +26,17 @@ LIR-04: Capability registry と Intent Proposal の共通型、Task/Step/Approva
 
 誤変換・言い換えごとに原文/期待対象ID/操作/結果を固定した日本語評価セットを作る。否定、同音異義、引用、質問、複数対象、未登録、期限/取消、権限OFF、古いrevision、不正提案を含む。評価指標は intent exact match、slot exact match、実操作成功率、誤実行率（危険操作は0件をリリース条件）、確認率、ASR誤り種別、p50/p95遅延・電力・オフライン率。疑義は「未解決」として計上し、成功に含めない。ルールのみ、現行Laya、ローカルLLM支援を同一fixtureで比較する。実際の誤変換は利用者同意・匿名化の上で収集し、認証情報・生音声の恒久保存を前提にしない。
 LIR-01 ホストテストは完全一致と拒否、通常/ライブ経路、未検証/曖昧登録、模擬送信権限・catalog変更・テレビ確認、予定Taskの型/期間/原文を検証する。CI結果は対象PRに記録する。音声認識実測、NPU分類精度、実家電・スマホLED動作、電力・応答速度および全Capabilityへの展開は別の受入ゲート。
+
+## LIR-02〜06 詳細設計と段階ゲート（2026-12-25）
+
+| 段階 | 実装・受入 | 残りのゲート |
+|---|---|---|
+| LIR-02 ASR evidence | Android端末内 SpeechRecognizer に最大3候補を要求。確定した1発話、または単一commit済みsegmentの候補のみを比較。原順位・提供されたconfidenceは発話内メモリに限定し、数値で許可しない。照明/TV等の完全な単一操作候補で対象・方向・否定等の不一致を検出したら言い直し。第2候補を自動採用しない。短い異表記「電気を転倒して」「テレビをつけといて」は登録済み単一対象と検証済み操作のみに接続。 | sherpa/HAASのN-best有無・複数segmentの完全発話候補、実音声コーパスでの認識/確認率、端末の認識器互換性。 |
+| LIR-03 local review/model | 既存NPU分類器（OFF/OBSERVE/LIGHTINGのモードを維持）にcanonicalを渡す前と実行直前にrawから型付き操作を再生成し、対象ID、revision、操作引数、catalog、canonicalを照合。不一致はモデルにも実行にも渡さない。モデルのDEVICE_ACTIONは実行承認でない。 | 小型LLM候補生成は別adapterとして明示選択・失効/cancel・既存推論アービタ下で実装。モデル出力は固定schemaの既存候補ID/slotのみ（任意文字列や未登録Capabilityは拒否）。候補生成だけで操作しない。未知/矛盾は確認、confidence校正はheld-out corpusを用いる。実NPU精度・速度測定未実施。 |
+| LIR-04 Capability integration | typed appliance再照合、read-only calendar/runtime-statusを既存TaskCapabilityのみにmap。TaskPolicy/Approval、foreground、cancel、Attempt、revision、idempotency、ローカル履歴除外を維持。 | flashlight #3044、AUTO/Code Mode #3045 は未mergeの並行PR。PC/SESAME/ロボット/MCPは各registry/adapter登録後、明示対象・認証・許可・結果／不確定時の確認を個別検証。外部/有償フォールバックなし。 |
+| LIR-05 personalization | 現在は既存のユーザー登録機器名を完全一致で利用、汎用カテゴリとの衝突は拒否。 | Memory Managerのaliasレコード（profileId、targetId/revision、alias、provenance＝user-confirmed、created/expiry、version、revoked）と明示登録・一覧/訂正/忘却UIを実装。ASRや履歴から自動的にaliasを永続化しない。衝突時は候補提示、profile変更/削除/期限切れは無効。ユーザー同意なしに生音声を保存・学習・外部送信しない。 |
+| LIR-06 compound/context | 初期対応は「今週の予定とLAMIの推論状態を確認して」及び逆順の完全一致。既存の2個のread-only TaskCapabilityで順序を保持し、日付/zone・rawを固定。既存TaskRuntimeがない経路（deferred liveを含む）は未実行の旨を返し、片方だけ実行しない。混合結果もカレンダーのlocal-only履歴型でモデル履歴から除外。 | 物理複合操作・省略/代名詞は同一chat/session/profile、明示的に成功が確認された対象revision、有効期限、取消、候補衝突の検証を導入してから。条件分岐・並列・高リスク・不可逆操作は全Stepの検証と既存Approvalを経由。 |
+
+境界: ASR候補は認識器固有の出力で、Layaの認識結果を承認・状態確認に転用しない。partial/複数segmentの候補は束ねない。既存認識器が候補を提供しない場合は従来の単一文字列経路を維持。候補の比較は現在範囲の完全な発話形に限定し、一般的なASR誤りや全Capabilityの意味判定を保証しない。Android/将来iOSのASR adapterは同じ evidence 契約で、OS権限とは独立。LIR-06のTaskPlanはカレンダー1件＋runtime-status1件のみ、順序と原文の一致を独立検証、書込み混在を拒否する。calendar結果は単独/混合ともCT/モデル履歴に渡さない。新規DB migration、別Taskランナー、独立Coreは作らない。
+
+目標値（未測定）: 登録済み操作のintent/target exact match 99%以上、誤変換fixture 95%以上、ルール判定 p95 50ms以下、ローカル候補推論 p95 1s以下（負荷/機種別に測定）、危険な無承認実行0件。確認率・誤拒否・ASR候補なし率も分母を明示し、低確信度を強制実行して成功率を上げない。評価fixtureには同音・異表現・同名/類似対象、否定、引用、数値、日付、複合、異profile、権限解除、古いrevision、操作途中取消、再開、二重送信を含める。ホストCIと実機/エミュレータの受入は別。前段の実機停止/承認条件を遵守する。

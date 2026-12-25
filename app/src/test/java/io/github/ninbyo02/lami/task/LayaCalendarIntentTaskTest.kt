@@ -28,4 +28,17 @@ class LayaCalendarIntentTaskTest {
         assertEquals(plan.descriptors(TaskPolicy()).single().effect, EffectKind.READ_ONLY)
         assertNull(calendarReadIntent("今週の予定を各人しないで", clock))
     }
+    @Test fun compoundPlanIsBoundToExactReadOnlyOrderedCapabilitiesAndFixedWeek() {
+        val clock = Clock.fixed(Instant.parse("2026-12-25T00:00:00Z"), ZoneId.of("Asia/Tokyo"))
+        val raw = "LAMIの推論状態と今週の予程を確認して"
+        val intent = requireNotNull(calendarReadIntent(raw, clock))
+        val plan = requireNotNull(currentWeekCalendarTask(raw, intent))
+        assertEquals(listOf(TaskCapability.RUNTIME_STATUS, TaskCapability.CALENDAR_WEEK), plan.steps)
+        assertEquals(raw, plan.calendarRequest?.prompt)
+        assertEquals(LocalDate.of(2026, 12, 21), plan.calendarRequest?.query?.start)
+        assertTrue(plan.descriptors(TaskPolicy()).all { it.effect == EffectKind.READ_ONLY })
+        assertTrue(plan.descriptors(TaskPolicy(requireStatusApproval = true)).first().requiresApproval)
+        assertTrue(runCatching { TaskPlan("bad", plan.steps.reversed(), plan.calendarRequest) }.isFailure)
+        assertTrue(runCatching { TaskPlan("bad", listOf(TaskCapability.CONFIRMED_NOOP, TaskCapability.CALENDAR_WEEK), plan.calendarRequest) }.isFailure)
+    }
 }

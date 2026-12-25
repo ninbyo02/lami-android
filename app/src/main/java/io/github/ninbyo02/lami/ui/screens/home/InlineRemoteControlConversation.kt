@@ -605,6 +605,8 @@ internal class InlineRemoteControlConversation(
             synchronized(policy) { policy.clear() }
             return noSend("家電の登録内容が変わったため、前の確認には続けられません。家電名と操作を改めて指定してください。")
         }
+        if (layaRecoveredRouteMatches(route, catalog.devices, clock()) == false)
+            return noSend("補正した依頼と登録済みの対象・操作が一致しません。")
         route.directLightingPercent?.let { direct ->
             val fresh = RemoteControlConversationPolicy().route(route.originalCommand, catalog.devices, nowMs = clock())
                 as? RemoteControlConversationRoute.Operation

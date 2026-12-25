@@ -38,6 +38,7 @@ internal fun isCalendarSkillRequest(prompt: String, hasAttachments: Boolean): Bo
 
 internal fun isCalendarReadRequest(prompt: String): Boolean {
     if (prompt.length !in 1..12_000 || isCalendarScheduleRequest(prompt)) return false
+    if (LayaIntentResolver.compoundReadOrder(prompt) != null) return true
     val text = Normalizer.normalize(LayaIntentResolver.calendarReadText(prompt), Normalizer.Form.NFKC).trim()
     if (Regex("削除|取り消|キャンセル|変更して|使い方|方法|仕組み|立て方|とは|確認しないで|見せないで|教えないで|読まないで|読み上げないで").containsMatchIn(text)) return false
     return Regex("予定|スケジュール|カレンダー|(?i)\\bcalendar\\b").containsMatchIn(text) &&
@@ -56,7 +57,10 @@ private val calendarBriefReadRequest = Regex(
 /** Resolve dates from the device clock; an omitted month means the next occurrence of that day. */
 internal fun calendarReadIntent(prompt: String, clock: Clock = Clock.systemDefaultZone()): CalendarReadIntent? {
     if (!isCalendarReadRequest(prompt)) return null
-    val normalized = Normalizer.normalize(LayaIntentResolver.calendarReadText(prompt), Normalizer.Form.NFKC)
+    val normalized = Normalizer.normalize(
+        if (LayaIntentResolver.compoundReadOrder(prompt) != null) "今週の予定を確認して"
+        else LayaIntentResolver.calendarReadText(prompt), Normalizer.Form.NFKC,
+    )
     val text = normalized.replace(Regex("\\s+"), "")
     val today = LocalDate.now(clock)
     val dates = mutableListOf<Pair<Int, LocalDate>>()

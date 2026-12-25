@@ -730,3 +730,25 @@ internal class RemoteControlConversationPolicy(
 /** Shared candidate extraction for chat, final ASR/live turns and dispatch revalidation. */
 internal fun layaApplianceIntent(text: String, devices: List<RemoteControlDeviceInfo>): LayaApplianceIntent? =
     LayaIntentResolver.appliance(text, devices.map { LayaIntentTarget(it.id, it.name, it.category, it.revision) })
+
+
+/**
+ * LIR-03/04 boundary: a model's DEVICE_ACTION classification is not target/action evidence.
+ * Rebuild a recovered route from its raw utterance and current registered catalog. Null means
+ * the request is outside this bounded recovery path; false must never enter a model/actuator.
+ */
+internal fun layaRecoveredRouteMatches(
+    route: RemoteControlConversationRoute.Operation,
+    devices: List<RemoteControlDeviceInfo>,
+    nowMs: Long,
+): Boolean? {
+    return when (layaApplianceIntent(route.originalCommand, devices)) {
+        null -> null
+        LayaApplianceIntent.NeedsTarget -> false
+        is LayaApplianceIntent.Proposed -> {
+            val fresh = RemoteControlConversationPolicy().route(route.originalCommand, devices, nowMs = nowMs)
+                as? RemoteControlConversationRoute.Operation ?: return false
+            route == fresh && (fresh.directLightingButton != null || fresh.directTvButton != null)
+        }
+    }
+}

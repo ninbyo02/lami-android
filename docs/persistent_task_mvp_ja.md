@@ -70,3 +70,7 @@ Gradle共通オプションは `--offline --no-daemon --max-workers=2 -Dorg.grad
 ## Laya 意図解決との接続（2026-12-25）
 
 [LIR-01](laya_intent_resolution_ja.md) の今週予定の限定補正は既存の CalendarReadIntent / currentWeekCalendarTask に接続する。原文、日付範囲、タイムゾーン、Task作成元、Permission/Policy/再開/結果投影を維持する。補正は新しいCapability/承認を付与しない。家電/SESAME等の永続Task化は従来どおり後続範囲。
+
+### LIR-04/06 の読み取り専用複合Task（2026-12-25）
+
+完全一致の「今週の予定とLAMIの推論状態を確認して」または逆順に限り、既存 CALENDAR_WEEK と RUNTIME_STATUS の2-Stepを発行する。週/zone、原文、順序をTaskPlanに固定し、同じoriginKey・policy・step descriptor・Attempt・再開・既存の承認を使用する。任意のLLM計画・別executor・書込み混在は許可しない。結果はcalendar情報を含むため混合Taskもcalendar local-only source summaryで表示し、モデル履歴から除外する。Task未利用/deferred liveでは部分実行しない。一般の複合書込みは未実装。詳細は [LIR設計](laya_intent_resolution_ja.md)。

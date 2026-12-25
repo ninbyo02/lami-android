@@ -593,6 +593,14 @@ internal fun ChatLiveConversationControls(
                         return@LaunchedEffect
                     }
                     is ChatLiveSpeechResult.Failed -> {
+                        if (result.ambiguousIntent) {
+                            replyPreparation?.close()
+                            followUp?.close()
+                            capturePhase = LiveSpeechCapturePhase.WAITING
+                            captureNotice = result.message
+                            delay(1_800)
+                            continue
+                        }
                         echoCancellationReady = false
                         if (utteranceStarted) repeatAfterSpeechFailure = true
                         if (haasRecognition != null && result.backendUnavailable) {

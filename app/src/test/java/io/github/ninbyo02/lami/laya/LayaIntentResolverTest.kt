@@ -59,4 +59,33 @@ class LayaIntentResolverTest {
             "今週の予定を各人して、来週も", "『今週の予定を各人して』", "予定を各人して",
             "今週の予定を各人して？").forEach { assertEquals(it, it, LayaIntentResolver.calendarReadText(it)) }
     }
+    @Test fun electricAliasAndColloquialCommandsStayBoundToUniqueRegisteredTargets() {
+        val examples = mapOf(
+            "電気を転倒して" to ("照明を点灯して" to light),
+            "電気をつけといて" to ("照明を点灯して" to light),
+            "テレビをつけといて" to ("テレビをオンにして" to tv),
+            "居間テレビを消しといて" to ("居間テレビをオフにして" to tv),
+        )
+        examples.forEach { (raw, expected) ->
+            val proposal = LayaIntentResolver.appliance(raw, catalog) as LayaApplianceIntent.Proposed
+            assertEquals(expected.first, proposal.canonical)
+            assertEquals(expected.second, proposal.target)
+        }
+        assertEquals(LayaApplianceIntent.NeedsTarget,
+            LayaIntentResolver.appliance("電気をつけといて", listOf(tv.copy(name = "電気"))))
+        assertEquals(LayaApplianceIntent.NeedsTarget,
+            LayaIntentResolver.appliance("電気をつけといて", catalog + light.copy(id = "other", name = "寝室照明")))
+        assertNull(LayaIntentResolver.appliance("電気をつけといて、テレビも", catalog))
+        assertNull(LayaIntentResolver.appliance("テレビをつけといて？", catalog))
+    }
+
+    @Test fun compoundReadIsExactOrderedAndRejectsExtraInstructions() {
+        assertEquals(listOf(LayaReadIntent.CALENDAR_WEEK, LayaReadIntent.RUNTIME_STATUS),
+            LayaIntentResolver.compoundReadOrder("今週の予程とLAMIの推論状態を確認して"))
+        assertEquals(listOf(LayaReadIntent.RUNTIME_STATUS, LayaReadIntent.CALENDAR_WEEK),
+            LayaIntentResolver.compoundReadOrder("ラミィ、LAMIの推論状態と今週の予定を確認してください。"))
+        for (text in listOf("今週の予定とLAMIの推論状態を確認しないで", "今週の予定とLAMIの推論状態を確認して、鍵を開けて",
+            "来週の予定とLAMIの推論状態を確認して", "『今週の予定とLAMIの推論状態を確認して』", "明日今週の予定とLAMIの推論状態を確認して"))
+            assertNull(text, LayaIntentResolver.compoundReadOrder(text))
+    }
 }

@@ -7,6 +7,8 @@ import java.util.Locale
 internal enum class LayaIntentRule { LIGHT_ON_HOMOPHONE, LIGHT_ON_PARAPHRASE, LIGHT_OFF_PARAPHRASE,
     TV_ON_PARAPHRASE, TV_OFF_PARAPHRASE }
 
+internal enum class LayaReadIntent { CALENDAR_WEEK, RUNTIME_STATUS }
+
 internal data class LayaIntentTarget(val id: String, val name: String, val category: String, val revision: String)
 
 internal sealed interface LayaApplianceIntent {
@@ -26,10 +28,10 @@ internal object LayaIntentResolver {
 
     private val rules = listOf(
         Rule("照明", setOf("転倒して"), "点灯して", LayaIntentRule.LIGHT_ON_HOMOPHONE),
-        Rule("照明", setOf("点灯させて", "明かりをつけて", "スイッチを入れて"), "点灯して", LayaIntentRule.LIGHT_ON_PARAPHRASE),
-        Rule("照明", setOf("消灯させて", "明かりを消して", "スイッチを切って"), "消灯して", LayaIntentRule.LIGHT_OFF_PARAPHRASE),
-        Rule("テレビ", setOf("電源を入れといて", "スイッチを入れて"), "オンにして", LayaIntentRule.TV_ON_PARAPHRASE),
-        Rule("テレビ", setOf("電源を切っといて", "スイッチを切って"), "オフにして", LayaIntentRule.TV_OFF_PARAPHRASE),
+        Rule("照明", setOf("点灯させて", "明かりをつけて", "スイッチを入れて", "つけといて", "つけておいて"), "点灯して", LayaIntentRule.LIGHT_ON_PARAPHRASE),
+        Rule("照明", setOf("消灯させて", "明かりを消して", "スイッチを切って", "消しといて", "消しておいて"), "消灯して", LayaIntentRule.LIGHT_OFF_PARAPHRASE),
+        Rule("テレビ", setOf("電源を入れといて", "スイッチを入れて", "つけといて", "つけておいて"), "オンにして", LayaIntentRule.TV_ON_PARAPHRASE),
+        Rule("テレビ", setOf("電源を切っといて", "スイッチを切って", "消しといて", "消しておいて"), "オフにして", LayaIntentRule.TV_OFF_PARAPHRASE),
     )
 
     private val calendarWeek = Regex("今週の(?:予定|予程|スケジュール)を(?:チェックして|確認して|各人して|チェック|確認)(?:ください|下さい|お願いします|お願い)?")
@@ -48,7 +50,8 @@ internal object LayaIntentResolver {
 
     fun appliance(text: String, targets: List<LayaIntentTarget>): LayaApplianceIntent? {
         val phrase = complete(text)?.replace(polite, "") ?: return null
-        val targetNames = (listOf("照明", "テレビ") + targets.map { it.name })
+        val genericCategories = mapOf("照明" to "照明", "電気" to "照明", "テレビ" to "テレビ")
+        val targetNames = (genericCategories.keys + targets.map { it.name })
             .filter { it.isNotBlank() }.map(::normalized).distinct().sortedByDescending { it.length }
         for (name in targetNames) {
             val body = when {
@@ -61,22 +64,37 @@ internal object LayaIntentResolver {
             val matchedRules = rules.filter { body in it.variants }
             if (matchedRules.isEmpty()) continue
             val named = targets.filter { normalized(it.name) == name }
-            val candidates = if (name in listOf("照明", "テレビ")) {
-                targets.filter { it.category == name || it in named }
+            val genericCategory = genericCategories[name]
+            val candidates = if (genericCategory != null) {
+                targets.filter { it.category == genericCategory || it in named }
             } else named
             val target = candidates.singleOrNull() ?: return LayaApplianceIntent.NeedsTarget
             // A stored name cannot change the meaning of a generic category, and an
             // unqualified "ライト" may refer to a household light or the phone LED.
-            if ((name in listOf("照明", "テレビ") && target.category != name) || name == "ライト")
+            if ((genericCategory != null && target.category != genericCategory) || name == "ライト")
                 return LayaApplianceIntent.NeedsTarget
             val rule = matchedRules.singleOrNull { it.category == target.category } ?: return null
             if (target.id.isBlank() || target.revision.isBlank() ||
                 targets.count { it.id == target.id } != 1) return LayaApplianceIntent.NeedsTarget
             // Do not replace the target with a guessed name or infer a different operation.
-            val canonicalName = if (name in listOf("照明", "テレビ")) name else target.name
+            val canonicalName = genericCategory ?: target.name
             return LayaApplianceIntent.Proposed(text, "${canonicalName}を${rule.action}", target, rule.id)
         }
         return null
+    }
+
+    /** A bounded two-read plan, never a generic conjunction splitter or model-generated plan. */
+    fun compoundReadOrder(text: String): List<LayaReadIntent>? {
+        val phrase = complete(text)?.replace(polite, "") ?: return null
+        val week = "(?:今週の(?:予定|予程|スケジュール))"
+        val status = "(?:lamiの推論状態|ラミィの推論状態)"
+        return when {
+            Regex("$week" + "と" + "$status" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
+                listOf(LayaReadIntent.CALENDAR_WEEK, LayaReadIntent.RUNTIME_STATUS)
+            Regex("$status" + "と" + "$week" + "を(?:確認して|確認|チェックして)").matches(phrase) ->
+                listOf(LayaReadIntent.RUNTIME_STATUS, LayaReadIntent.CALENDAR_WEEK)
+            else -> null
+        }
     }
 
     /** Only an explicitly requested, read-only current-week task can be recovered here. */

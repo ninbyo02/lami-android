@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import io.github.ninbyo02.lami.laya.LayaFinalSpeechReview
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -212,8 +213,16 @@ internal object ChatLiveSpeechRecognizer {
 
                     override fun onResults(results: Bundle?) {
                         if (!result.isActive) return
-                        val text = transcript.finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
-                        if (text == null) {
+                        val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = transcript.finish(alternatives)
+                        if (text != null && transcript.requiresFinalClarification(
+                                alternatives, results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES),
+                            )) {
+                            finishInput()
+                            result.complete(ChatLiveSpeechResult.Failed(
+                                LayaFinalSpeechReview.CLARIFICATION, ambiguousIntent = true,
+                            ))
+                        } else if (text == null) {
                             if (speechStarted && audioFeedback?.canRetryFollowUp?.invoke() == true) finishInput()
                             result.complete(ChatLiveSpeechResult.NoSpeech)
                         } else {
@@ -236,7 +245,7 @@ internal object ChatLiveSpeechRecognizer {
                         if (first != null) segmentConfidence = recognitionConfidence(segmentResults)?.let {
                             liveSpeechWords(first) to it
                         }
-                        transcript.commit(alternatives)
+                        transcript.commit(alternatives, segmentResults.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES))
                             ?.let(::publishTranscript)
                         scheduleInputEnd()
                     }
@@ -368,7 +377,7 @@ internal object ChatLiveSpeechRecognizer {
     private fun recognitionIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
-        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, LayaFinalSpeechReview.MAX_HYPOTHESES)
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
         .putExtra(RecognizerIntent.EXTRA_HIDE_PARTIAL_TRAILING_PUNCTUATION, true)
