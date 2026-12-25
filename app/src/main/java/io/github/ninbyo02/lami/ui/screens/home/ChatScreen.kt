@@ -245,6 +245,8 @@ import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
 import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
+import io.github.ninbyo02.lami.tts.ChatReadAlongPlayback
+import io.github.ninbyo02.lami.tts.ChatReadAlongSpeech
 import io.github.ninbyo02.lami.tts.shouldShowSpriteMuteMask
 import io.github.ninbyo02.lami.tts.WakeReplyPreparer
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
@@ -1595,6 +1597,7 @@ internal fun Home(
         WakeReplyPreparer(context.applicationContext, settingsPreferences, ttsController)
     }
     val isTtsSpeaking by ttsController.isSpeaking.collectAsState()
+    var readAlongRequest by remember(effectiveChatId) { mutableStateOf<ChatReadAlongRequest?>(null) }
     var keepTtsTalkingInHeader by remember(effectiveChatId) { mutableStateOf(false) }
     var selectedImageUriStrings by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
@@ -3822,6 +3825,7 @@ internal fun Home(
         keepIdleVoice: Boolean = false,
     ) {
         if (armTapGuards) calendarSpeech.cancel()
+        readAlongRequest = null
         suppressedTtsAssistantMessageId = suppressedMessageId
 
         if (keepIdleVoice) ttsController.stopForNewReply() else ttsController.stop()
@@ -4843,6 +4847,32 @@ internal fun Home(
                     localInferenceEngineHolder.notifyLifecycleEvent(reason = "tts-playback")
                 }
             }
+        }
+    }
+
+    LaunchedEffect(readAlongRequest) {
+        val request = readAlongRequest ?: return@LaunchedEffect
+        try {
+            val parts = withTimeoutOrNull(5_000) { request.renderedParts() }
+            val preserveLayout = chatTtsVoiceModelId.usesShortChatPhrases()
+            val sentences = withContext(Dispatchers.Default) {
+                chatReadAlongSentences(parts.orEmpty(), preserveLayout)
+            }
+            if (sentences.isEmpty()) {
+                coroutineScope.launch { snackbarHostState.showSnackbar("読み上げられる本文を表示できませんでした") }
+                return@LaunchedEffect
+            }
+            maybeReleaseHeldEngineForTtsPlayback()
+            val speech = ChatReadAlongSpeech(sentences.map(ChatReadAlongSentence::spoken))
+            request.speech = speech
+            ttsController.speakReadAlong(speech)
+            speech.state.first { stage ->
+                request.showSentence((stage as? ChatReadAlongPlayback.Reading)?.sentence?.let(sentences::getOrNull))
+                stage == ChatReadAlongPlayback.Ended
+            }
+        } finally {
+            request.speech?.let(ttsController::stopReadAlong)
+            if (readAlongRequest === request) readAlongRequest = null
         }
     }
 
@@ -13289,6 +13319,9 @@ internal fun Home(
                         )
                         val scrollFollow = rememberChatScrollFollow(
                             listState, latestMessageKey, latestMessageIndex, isStreamingReply, bottomBarHeight,
+                            readAlong = readAlongRequest,
+                            listTopPx = measuredContentTopPx,
+                            readingTopPx = measuredTopGradientBottomPx,
                         )
                         var previousMessagesForScroll by remember { mutableStateOf(messagesForList) }
 
@@ -13308,7 +13341,7 @@ internal fun Home(
                                 previousMessages = previousMessages,
                                 currentMessages = messagesForList,
                                 isNearBottom = !isStreamingReply && scrollFollow.isAtLatest(previousTailKey),
-                                autoFollowEnabled = scrollFollow.isEnabled,
+                                autoFollowEnabled = scrollFollow.isEnabled && readAlongRequest == null,
                             )
                             previousMessagesForScroll = messagesForList
                             if (scrollDecision is ChatScrollDecision.Item) {
@@ -13523,6 +13556,10 @@ internal fun Home(
                                                 if (codexHtml != null) assistantTextForRow
                                                 else sanitizeAssistantMessageForDisplay(assistantTextForRow, isStreamingMessageRow)
                                             }
+                                            val readingThisReply = readAlongRequest?.takeIf { it.messageId == message.messageID }
+                                            val canReadAlong = canShowTtsActions && !isInferenceRunningUi &&
+                                                liveConversation.sessionId == null && sesameCard == null &&
+                                                calendarReplay == null && codexHtml == null
                                             PlainAssistantMessage(
                                                 message = if (isStreamingMessageRow && assistantDisplayMessage.isBlank()) {
                                                     "生成中…"
@@ -13544,10 +13581,18 @@ internal fun Home(
                                                     viewModel.getMessageById(message.messageID)?.let { it.originalResponse ?: it.message }
                                                 },
                                                 showMessageActions = true,
+                                                readAlong = readingThisReply,
+                                                onReadAlongClick = if (canReadAlong) {
+                                                    { parts ->
+                                                        stopTtsWithCleanup(null, armTapGuards = false, keepIdleVoice = true)
+                                                        readAlongRequest = ChatReadAlongRequest(message.messageID, parts)
+                                                    }
+                                                } else null,
                                                 calendarDetailReplay = calendarReplay?.hasDetails == true,
                                                 isReplaying =
                                                     canShowTtsActions &&
-                                                        (streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID ||
+                                                        (readingThisReply != null ||
+                                                            streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID ||
                                                             stopUiCooldownAssistantMessageId == message.messageID),
                                                 onReplayClick = if (canShowTtsActions) {
                                                     {
@@ -13560,6 +13605,7 @@ internal fun Home(
                                                     }
 
                                                     ttsTapGuardEpoch += 1
+                                                    readAlongRequest = null
 
                                                     pendingStopUiCooldownClearJob?.cancel()
                                                     pendingStopUiCooldownClearJob = null
@@ -14813,7 +14859,10 @@ internal fun Home(
                                 SmallFloatingActionButton(
                                     onClick = {
                                         viewModel.onUserInteraction()
-                                        coroutineScope.launch { scrollFollow.scrollToLatest() }
+                                        val readingIndex = readAlongRequest?.let { request ->
+                                            messagesForList.indexOfFirst { it.messageID == request.messageId && !it.isSendbyMe }
+                                        } ?: -1
+                                        coroutineScope.launch { scrollFollow.scrollToLatest(readingIndex) }
                                     },
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -14826,7 +14875,7 @@ internal fun Home(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowDownward,
-                                        contentDescription = "最新へ"
+                                        contentDescription = if (readAlongRequest == null) "最新へ" else "読み上げ位置へ"
                                     )
                                 }
                             }
