@@ -5,6 +5,8 @@ import io.github.ninbyo02.lami.skills.web.WebSearchHit
 import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
 import io.github.ninbyo02.lami.skills.web.WebSearchPageReader
 import io.github.ninbyo02.lami.skills.web.WebSearchSource
+import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
+import io.github.ninbyo02.lami.skills.web.WebPageDates
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.LoopbackBackend
 import io.github.ninbyo02.lami.viewmodels.RemoteChatAttachmentTransportInstrumentedTest.Companion.testBaseUrl
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
@@ -141,6 +143,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.DayOfWeek
 import java.time.YearMonth
 import java.time.ZoneId
@@ -201,6 +204,8 @@ class HomeRemoteControlInstrumentedTest {
             testName.methodName == "liveTopicReviewRepliesLocallyAndSavesAnOrdinaryChatTurn" ||
             testName.methodName == "audioOnlyLiveConversationRefinesAnInferredWebQueryBeforeTheModelIsCalled" ||
             testName.methodName == "liveConversationAnswersAnotherQuestionBeforeDeliveringTheUpdatedSearch" ||
+            testName.methodName == "composerWeatherRefreshAndWebFreshness" ||
+            testName.methodName == "liveWeatherRefreshAndWebFreshness" ||
             testName.methodName == "liveCalendarQuestionsReadSyncedEventsWithoutSendingThemToTheServerModel" ||
             testName.methodName == "liveLightingTimeoutShowsTheResolvedRemoteInConversationAndHistory" ||
             testName.methodName == "calendarReadToolPreservesTheRequestedWeekAndLeavesSearchMode") {
@@ -2416,7 +2421,110 @@ class HomeRemoteControlInstrumentedTest {
         }
     }
 
-    private fun showLiveTranscripts(input: Channel<String>, webSearchBindings: WebSearchHomeBindings? = null, serverOrigin: String? = null) {
+    @Test fun composerWeatherRefreshAndWebFreshness() = verifyConversationFreshness(live = false)
+
+    @Test fun liveWeatherRefreshAndWebFreshness() = verifyConversationFreshness(live = true)
+
+    private fun verifyConversationFreshness(live: Boolean) {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val weatherRequests = CopyOnWriteArrayList<LocalWeatherRequest>()
+        val pageReads = CopyOnWriteArrayList<String>()
+        val searchQueries = CopyOnWriteArrayList<String>()
+        val publication = OffsetDateTime.now(JMA_TIME_ZONE).minusMinutes(2)
+        val date = LocalDate.now(JMA_TIME_ZONE).plusDays(1)
+        val searchHit = WebSearchHit("図書館の開館案内", "https://example.org/library", "旧い検索結果の説明")
+        val pageBody = "図書館の開館案内本文では午前9時に開館するとのことです。"
+        val searchAnswer = "案内では午前9時に開館します。"
+        val bindings = WebSearchHomeBindings(
+            search = { request ->
+                searchQueries.add(request.query)
+                WebSearchSnapshot(request.query, listOf(searchHit))
+            },
+            pageReader = WebSearchPageReader { hit, _ ->
+                pageReads.add(hit.url)
+                WebSearchSource(hit, pageBody, WebSearchBodyStatus.READ,
+                    WebPageDates(updated = date.minusYears(1)), hit.url)
+            },
+        )
+        val weather = LocalWeatherLookup { request ->
+            weatherRequests.add(request)
+            val count = weatherRequests.size
+            if (count == 3) LocalWeatherToolResult.Unavailable else {
+                val issuedAt = publication.plusMinutes((count - 1).toLong())
+                LocalWeatherToolResult.Success(LocalWeatherForecast(
+                    place = "横浜市", date = date, timeZone = JMA_TIME_ZONE,
+                    conditions = if (count == 1) "晴れ" else "雨",
+                    highCelsius = null, lowCelsius = null, maxPrecipitationPercent = null,
+                    sourceLabel = "気象庁", sourceUrl = "https://www.jma.go.jp/bosai/forecast/",
+                    issuedAt = issuedAt, jmaReports = setOf(LocalJmaForecastReport(issuedAt, false)),
+                ))
+            }
+        }
+        val previousBaseUrl = RetrofitClient.currentBaseUrl()
+        LoopbackBackend(streamingReply = { body ->
+            if (body.toString().contains("get_weather_forecast")) "[地域]の[日付]は[天気]です。" else searchAnswer
+        }).use { backend ->
+            try {
+                runBlocking { RetrofitClient.initialize(testBaseUrl(backend.origin)) }
+                if (live) {
+                    showLiveTranscripts(input, bindings, backend.origin, weather)
+                } else {
+                    fixture.configureServerSearch(backend.origin)
+                    show(webSearchBindings = bindings, weatherLookup = weather)
+                    compose.waitUntil(5_000) { fixture.viewModel.inferenceTarget.value == InferenceTarget.SERVER }
+                    compose.runOnIdle { fixture.viewModel.applyInitialSelectedModel("shared-search-fixture") }
+                    compose.waitUntil(5_000) { fixture.viewModel.selectedModel.value == "shared-search-fixture" && enabled(INPUT) }
+                    compose.onNodeWithTag("chat-web-search-toggle").performClick()
+                }
+                fun ask(question: String): String {
+                    val before = fixture.messages().size
+                    if (live) assertTrue(input.trySend(question).isSuccess) else send(question)
+                    compose.waitUntil(12_000) {
+                        val messages = fixture.messages()
+                        messages.size == before + 2 && !messages.last().isSendbyMe && messages.last().status == MessageStatus.COMPLETED
+                    }
+                    return fixture.messages().last().message
+                }
+
+                val first = ask("横浜市の明日の天気予報をネットで調べて")
+                assertTrue(first.contains("晴れ"))
+                assertTrue(first.contains("発表時刻は"))
+                assertTrue(first.contains("確認時刻は"))
+                assertTrue(first.contains("気象庁"))
+                val refreshed = ask("それ、最新？")
+                assertTrue(refreshed.contains("雨"))
+                assertEquals(listOf("横浜市", "横浜市"), weatherRequests.map { it.place })
+                assertEquals(date, weatherRequests.last().targetDate)
+                val unavailable = ask("さっきの予報をもう一度確認して。")
+                assertTrue(unavailable.startsWith("最新の予報は確認できませんでした。"))
+                assertTrue(unavailable.contains("前の回答で使った予報は"))
+                assertEquals(3, weatherRequests.size)
+                assertTrue(searchQueries.isEmpty())
+
+                val web = ask("横浜市の中央図書館の最新の開館時間をネットで調べて")
+                assertTrue(web.startsWith("確認した資料からは、情報が最新かまでは確認できませんでした。"))
+                assertTrue(web.contains(searchAnswer))
+                assertTrue(web.contains("更新日"))
+                assertEquals(listOf(searchHit.url), pageReads.toList())
+                assertTrue(checkNotNull(backend.chatRequests.lastOrNull()).body.toString().contains(pageBody))
+                if (live) {
+                    compose.onNodeWithTag("chat-live-conversation-answer").assertTextContains("情報が最新かまでは確認できませんでした。", substring = true)
+                    compose.onNodeWithTag("chat-live-conversation-end").performClick()
+                    compose.onNodeWithTag("live-conversation-end-confirm").performClick()
+                }
+            } finally {
+                input.cancel()
+                runBlocking { RetrofitClient.initialize(testBaseUrl(previousBaseUrl)) }
+            }
+        }
+    }
+
+    private fun showLiveTranscripts(
+        input: Channel<String>,
+        webSearchBindings: WebSearchHomeBindings? = null,
+        serverOrigin: String? = null,
+        weatherLookup: LocalWeatherLookup? = null,
+    ) {
         fixture.configureServerSearch(serverOrigin)
         val settings = SettingsPreferences(requireNotNull(fixture.homeContext))
         runBlocking {
@@ -2424,7 +2532,7 @@ class HomeRemoteControlInstrumentedTest {
             settings.setLiveConversationReadAloud(false)
             settings.setLiveConversationRequireAddress(false)
         }
-        show(webSearchBindings = webSearchBindings, liveRecognition = ChatLiveSpeechRecognition { callbacks ->
+        show(webSearchBindings = webSearchBindings, weatherLookup = weatherLookup, liveRecognition = ChatLiveSpeechRecognition { callbacks ->
             callbacks.onListening()
             val text = input.receive()
             callbacks.audioFeedback.onEchoCancellationReady(true)
@@ -2607,7 +2715,7 @@ class HomeRemoteControlInstrumentedTest {
 
     private fun show(startAtRoot: Boolean = false, webSearchBindings: WebSearchHomeBindings? = null,
         activityResultRegistryOwner: ActivityResultRegistryOwner? = null, liveRecognition: ChatLiveSpeechRecognition? = null,
-        startChatId: Int = fixture.chatId) {
+        startChatId: Int = fixture.chatId, weatherLookup: LocalWeatherLookup? = null) {
         compose.setContent {
             MaterialTheme {
                 val snackbar = remember { SnackbarHostState() }
@@ -2616,6 +2724,7 @@ class HomeRemoteControlInstrumentedTest {
                     LocalAppSnackbarHostState provides snackbar,
                     LocalRemoteControlHomeBindings provides fixture.bindings,
                     LocalWebSearchHomeBindings provides webSearchBindings,
+                    LocalWeatherLookupOverride provides weatherLookup,
                     LocalLiveSpeechRecognition provides liveRecognition,
                     LocalActivityResultRegistryOwner provides (activityResultRegistryOwner ?: compose.activity),
                 ) {

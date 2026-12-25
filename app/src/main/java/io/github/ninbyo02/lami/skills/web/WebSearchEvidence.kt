@@ -4,6 +4,7 @@ import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.skills.RetrievedReplyContext
 import io.github.ninbyo02.lami.tts.withoutWebSearchSources
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -17,11 +18,27 @@ internal const val WEB_SEARCH_BODY_CHARS = 650
 internal data class WebSearchHit(val title: String, val url: String, val snippet: String)
 internal data class WebSearchSnapshot(val query: String, val hits: List<WebSearchHit>, val obtainedAt: Instant = Instant.now())
 internal enum class WebSearchBodyStatus { READ, NOT_READ, UNAVAILABLE }
+internal data class WebPageDates(val published: LocalDate? = null, val updated: LocalDate? = null) {
+    fun label(): String = listOfNotNull(published?.let { "公開日 $it" }, updated?.let { "更新日 $it" }).joinToString("、")
+}
+
 internal data class WebSearchSource(
     val hit: WebSearchHit,
     val body: String? = null,
     val bodyStatus: WebSearchBodyStatus = WebSearchBodyStatus.NOT_READ,
+    val pageDates: WebPageDates = WebPageDates(),
+    val pageUrl: String? = null,
+) {
+    val hasOriginal: Boolean get() = bodyStatus == WebSearchBodyStatus.READ && !body.isNullOrBlank()
+}
+
+private val WEB_FRESHNESS_QUESTION = Regex(
+    """最新|直近|最近|現時点|現在の|今の|今現在|今日|本日|今週|今月|速報|更新(?:状況|された|日|時)|今も|いつ時点|""" +
+        """\b(?:latest|current|recent|today|now|up[- ]to[- ]date|as of|this (?:week|month)|breaking|updated)\b""",
+    RegexOption.IGNORE_CASE,
 )
+
+internal fun webSearchNeedsFreshness(text: String): Boolean = WEB_FRESHNESS_QUESTION.containsMatchIn(text)
 
 /** Only public DNS names are eligible. The fetcher's DNS policy additionally checks resolved addresses. */
 internal fun publicWebSearchUrl(raw: String): HttpUrl? {
@@ -76,6 +93,7 @@ internal class WebSearchContext(
     val snapshot: WebSearchSnapshot,
     sources: List<WebSearchSource>,
     val skill: WebSearchSkill,
+    val freshnessRequested: Boolean = false,
 ) : RetrievedReplyContext {
     val sources = sources.take(WEB_SEARCH_MAX_RESULTS).filter { source ->
         publicWebSearchUrl(source.hit.url) != null && snapshot.hits.any { it.url == source.hit.url }
@@ -83,28 +101,55 @@ internal class WebSearchContext(
 
     init { require(this.sources.isNotEmpty()) }
 
+    private val freshnessNotice = when {
+        this.sources.none { it.hasOriginal } -> "元ページの本文を確認できなかったため、情報が最新か確認できませんでした。"
+        freshnessRequested -> "確認した資料からは、情報が最新かまでは確認できませんでした。"
+        else -> null
+    }
+
+    override val requiresFinalValidation: Boolean get() = freshnessNotice != null
+
     fun note(): String = buildString {
         appendLine("アプリがDuckDuckGoで今回の質問を検索して取得した資料です。")
         appendLine(skill.instructions)
         appendLine("検索語：${snapshot.query}")
+        if (freshnessNotice != null) {
+            appendLine("アプリが冒頭に最新性を確認できなかったことを表示します。今回の情報を最新と断定せず、各資料が裏付ける範囲と時点を示してください。")
+        }
         sources.forEachIndexed { index, source ->
             appendLine("\n資料${index + 1}：${source.hit.title}")
-            appendLine(if (source.bodyStatus == WebSearchBodyStatus.READ && !source.body.isNullOrBlank()) "取得範囲：本文抜粋" else "取得範囲：検索結果の説明文のみ（本文未確認）")
-            appendLine(cleanWebSearchText(source.body?.takeIf(String::isNotBlank) ?: source.hit.snippet, WEB_SEARCH_BODY_CHARS))
+            appendLine(if (source.hasOriginal) "取得範囲：本文抜粋" else "取得範囲：検索結果の説明文のみ（本文未確認）")
+            if (source.hasOriginal) source.pageDates.label().takeIf(String::isNotBlank)?.let(::appendLine)
+            appendLine(cleanWebSearchText(if (source.hasOriginal) source.body.orEmpty() else source.hit.snippet, WEB_SEARCH_BODY_CHARS))
         }
     }
 
-    override fun withPrompt(prompt: String): String = "${note()}\n\nユーザーの質問：\n$prompt"
+    override suspend fun withPrompt(prompt: String): String = "${note()}\n\nユーザーの質問：\n$prompt"
 
-    override fun finalReply(reply: String): String = if (withoutWebSearchSources(reply).isBlank()) reply else buildString {
-        append(withoutWebSearchSources(reply).trimEnd())
-        append(WEB_SEARCH_SOURCE_DELIMITER)
-        sources.forEachIndexed { index, source ->
-            val escapedUrl = source.hit.url.replace("(", "%28").replace(")", "%29")
-            append("${index + 1}. [${webSourceLabel(source.hit.title)}]($escapedUrl) — ")
-            appendLine(if (source.bodyStatus == WebSearchBodyStatus.READ) "本文抜粋を確認" else "検索結果の説明文のみ")
+    override fun finalReply(reply: String): String {
+        val text = withoutWebSearchSources(reply).trim()
+        if (text.isBlank()) return reply
+        return buildString {
+            val notice = freshnessNotice
+            if (notice != null) append(notice)
+            val body = if (notice == null) text else text.removePrefix(notice).trimStart()
+            if (body.isNotEmpty()) {
+                if (notice != null) append("\n\n")
+                append(body)
+            }
+            append(WEB_SEARCH_SOURCE_DELIMITER)
+            sources.forEachIndexed { index, source ->
+                val original = source.pageUrl?.takeIf { source.hasOriginal }?.let(::publicWebSearchUrl)
+                val escapedUrl = (original?.toString() ?: source.hit.url).replace("(", "%28").replace(")", "%29")
+                append("${index + 1}. [${webSourceLabel(source.hit.title)}]($escapedUrl) — ")
+                if (source.hasOriginal) {
+                    append("本文抜粋を確認")
+                    source.pageDates.label().takeIf(String::isNotBlank)?.let { append("（$it）") }
+                    appendLine()
+                } else appendLine("検索結果の説明文のみ")
+            }
+            appendLine()
+            append("検索日時：${snapshot.obtainedAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("uuuu年M月d日 H時mm分", Locale.JAPAN))}")
         }
-        appendLine()
-        append("検索日時：${snapshot.obtainedAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("uuuu年M月d日 H時mm分", Locale.JAPAN))}")
     }
 }

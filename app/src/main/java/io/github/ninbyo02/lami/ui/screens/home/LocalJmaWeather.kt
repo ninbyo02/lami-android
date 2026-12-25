@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -8,6 +10,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal val JMA_TIME_ZONE: ZoneId = ZoneId.of("Asia/Tokyo")
+private val JMA_SHORT_TERM_HOURS = listOf(5, 11, 17)
+private val JMA_WEEKLY_HOURS = listOf(11, 17)
+private const val JMA_UPDATE_GRACE_MINUTES = 5L
+
+internal data class LocalJmaForecastReport(val issuedAt: OffsetDateTime?, val weekly: Boolean) {
+    fun isCurrentAt(checkedAt: Instant): Boolean {
+        val publication = issuedAt?.toInstant() ?: return false
+        val cutoff = checkedAt.atZone(JMA_TIME_ZONE).minusMinutes(JMA_UPDATE_GRACE_MINUTES)
+        val hours = if (weekly) JMA_WEEKLY_HOURS else JMA_SHORT_TERM_HOURS
+        val lastHour = hours.lastOrNull { !cutoff.toLocalTime().isBefore(LocalTime.of(it, 0)) }
+        val date = if (lastHour == null) cutoff.toLocalDate().minusDays(1) else cutoff.toLocalDate()
+        val expected = date.atTime(lastHour ?: hours.last(), 0).atZone(JMA_TIME_ZONE).toInstant()
+        return !publication.isBefore(expected) && !publication.isAfter(checkedAt)
+    }
+}
 private val jmaCityDistrictSuffixes = setOf("北部", "南部", "東部", "西部", "中部")
 private val jmaEnglishDistrictPrefix = Regex("^(Northern|Southern|Eastern|Western|Central) ")
 
@@ -119,17 +136,16 @@ internal fun parseLocalJmaForecast(
 ): LocalWeatherForecast? {
     val dailyConditions = linkedMapOf<String, Pair<String, String>>()
     val periodPrecipitation = mutableListOf<Int>()
+    val reportsUsed = linkedSetOf<LocalJmaForecastReport>()
+    val periodReports = linkedSetOf<LocalJmaForecastReport>()
     var dailyPrecipitation: Int? = null
-    var dailyPrecipitationIssuedAt: OffsetDateTime? = null
-    var periodPrecipitationIssuedAt: OffsetDateTime? = null
+    var dailyReport: LocalJmaForecastReport? = null
     var high: Double? = null
     var low: Double? = null
-    var latestIssuedAt: OffsetDateTime? = null
 
     for (forecast in forecasts.objects()) {
         val issuedAt = runCatching { OffsetDateTime.parse(forecast.getString("reportDatetime")) }.getOrNull()
         val publicationDate = issuedAt?.atZoneSameInstant(JMA_TIME_ZONE)?.toLocalDate()
-        var usedReport = false
         for (series in forecast.optJSONArray("timeSeries").objects()) {
             val time = series.optJSONArray("timeDefines") ?: continue
             val targetTimes = (0 until time.length()).mapNotNull { index ->
@@ -137,6 +153,9 @@ internal fun parseLocalJmaForecast(
                     .getOrNull()?.takeIf { it.toLocalDate() == date }?.let { index to it.hour }
             }
             for (row in series.optJSONArray("areas").objects()) {
+                val report = LocalJmaForecastReport(
+                    issuedAt, weekly = row.has("reliabilities") || row.has("tempsMin") || row.has("tempsMax"),
+                )
                 val place = row.optJSONObject("area") ?: continue
                 val code = place.optString("code")
                 val name = place.optString("name")
@@ -146,19 +165,17 @@ internal fun parseLocalJmaForecast(
                             ?.replace('　', ' ')?.takeIf { it.length in 1..100 && it.none(Char::isISOControl) }
                             ?: row.optJSONArray("weatherCodes")?.text(index)?.toIntOrNull()?.let(::jmaWeatherDescription)
                         if (description != null && dailyConditions.putIfAbsent(code, name to description) == null) {
-                            usedReport = true
+                            reportsUsed.add(report)
                         }
                         val precipitation = row.optJSONArray("pops")?.text(index)?.toIntOrNull()
                             ?.takeIf { it in 0..100 }
                         if (precipitation != null && area.regions.size == 1) {
                             if (row.has("reliabilities")) {
                                 dailyPrecipitation = precipitation
-                                dailyPrecipitationIssuedAt = issuedAt
+                                dailyReport = report
                             } else {
                                 periodPrecipitation.add(precipitation)
-                                if (issuedAt != null && periodPrecipitationIssuedAt?.isAfter(issuedAt) != true) {
-                                    periodPrecipitationIssuedAt = issuedAt
-                                }
+                                periodReports.add(report)
                             }
                         }
                     }
@@ -167,11 +184,11 @@ internal fun parseLocalJmaForecast(
                     for ((index, _) in targetTimes) {
                         if (high == null) {
                             high = row.optJSONArray("tempsMax").temperature(index)
-                            usedReport = usedReport || high != null
+                            if (high != null) reportsUsed.add(report)
                         }
                         if (low == null) {
                             low = row.optJSONArray("tempsMin").temperature(index)
-                            usedReport = usedReport || low != null
+                            if (low != null) reportsUsed.add(report)
                         }
                     }
                     val shortTemperatures = row.optJSONArray("temps") ?: continue
@@ -180,17 +197,16 @@ internal fun parseLocalJmaForecast(
                         // Tomorrow's midnight entry is the morning minimum. Today's report only provides a maximum.
                         if (low == null && hour == 0 && publicationDate?.isBefore(date) == true) {
                             low = temperature
-                            usedReport = true
+                            reportsUsed.add(report)
                         }
                         if (high == null && hour == 9) {
                             high = temperature
-                            usedReport = true
+                            reportsUsed.add(report)
                         }
                     }
                 }
             }
         }
-        if (usedReport && issuedAt != null && latestIssuedAt?.isAfter(issuedAt) != true) latestIssuedAt = issuedAt
     }
 
     val conditions = if (area.regions.size == 1) {
@@ -202,7 +218,7 @@ internal fun parseLocalJmaForecast(
     val maxPeriodProbability = periodPrecipitation.maxOrNull().takeIf { area.regions.size == 1 }
     val probability = dailyProbability ?: maxPeriodProbability
     if (conditions == null && high == null && low == null && probability == null) return null
-    val precipitationIssuedAt = if (dailyProbability != null) dailyPrecipitationIssuedAt else periodPrecipitationIssuedAt
+    if (dailyReport != null) reportsUsed.add(dailyReport) else reportsUsed.addAll(periodReports)
     return LocalWeatherForecast(
         place = area.label,
         date = date,
@@ -214,7 +230,8 @@ internal fun parseLocalJmaForecast(
         sourceLabel = "気象庁",
         sourceUrl = "https://www.jma.go.jp/bosai/forecast/#area_type=offices&area_code=${area.officeCode}",
         dailyPrecipitationPercent = dailyProbability,
-        issuedAt = listOfNotNull(latestIssuedAt, precipitationIssuedAt).maxByOrNull(OffsetDateTime::toInstant),
+        issuedAt = reportsUsed.mapNotNull { it.issuedAt }.maxByOrNull(OffsetDateTime::toInstant),
+        jmaReports = reportsUsed,
     )
 }
 
