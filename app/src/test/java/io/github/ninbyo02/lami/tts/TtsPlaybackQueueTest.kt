@@ -8,6 +8,31 @@ import org.junit.Test
 
 class TtsPlaybackQueueTest {
     @Test
+    fun readAlongWaitsForThePresentedUtteranceAndIgnoresLateCallbacks() {
+        val fixture = Fixture()
+        val speech = ChatReadAlongSpeech(listOf("最初です。", "続きです。"))
+        fixture.queue.setReady(true)
+        fixture.queue.enqueue(speech.sentences.mapIndexed { index, text ->
+            TtsQueueEntry(text) { playing -> speech.onSentencePlayback(index, playing) }
+        }, replace = true)
+        val first = fixture.attempts.first().id
+        val second = fixture.attempts.last().id
+
+        assertEquals(ChatReadAlongPlayback.Waiting, speech.state.value)
+        fixture.queue.onPresented(first)
+        assertEquals(ChatReadAlongPlayback.Reading(0), speech.state.value)
+        fixture.queue.onFinished(first)
+        assertEquals(ChatReadAlongPlayback.Waiting, speech.state.value)
+        fixture.queue.onPresented(first)
+        assertEquals(ChatReadAlongPlayback.Waiting, speech.state.value)
+        fixture.queue.onPresented(second)
+        assertEquals(ChatReadAlongPlayback.Reading(1), speech.state.value)
+        speech.finish()
+        fixture.queue.onPresented(second)
+        assertEquals(ChatReadAlongPlayback.Ended, speech.state.value)
+    }
+
+    @Test
     fun submitsLookaheadBeforePlaybackCompletesAndKeepsItBounded() {
         val fixture = Fixture()
         fixture.queue.setReady(true)

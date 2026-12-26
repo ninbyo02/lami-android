@@ -14,10 +14,13 @@ import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -70,6 +73,7 @@ class AndroidTtsController internal constructor(
     private var lastPlaybackEndedAtMs: Long = 0L
     private var playbackStateRevision = 0L
     private var wakePlayback: Closeable? = null
+    private var readAlong: ChatReadAlongSpeech? = null
     private val submittedUtterances = ConcurrentHashMap<String, SubmittedUtterance>()
     private val awaitingFirstAudio = ConcurrentHashMap.newKeySet<String>()
     private var mouthTrack: LiveVoicePlayback.Track? = null
@@ -82,6 +86,7 @@ class AndroidTtsController internal constructor(
         submit = ::submitToEngine,
         onBusyChanged = { busy ->
             if (!busy) {
+                finishReadAlong()
                 closeMouth()
                 markPlaybackEnded()
             }
@@ -133,6 +138,7 @@ class AndroidTtsController internal constructor(
                 val startedAt = SystemClock.elapsedRealtime()
                 mainHandler.post {
                     if (utteranceId == null || !playbackQueue.onStart(utteranceId)) return@post
+                    playbackQueue.onPresented(utteranceId)
                     openMouth(utteranceId, startedAt)
                     val latency = startedAt - (submittedUtterances[utteranceId]?.submittedAtMs ?: return@post)
                     val message = "playback_started utterance_id=$utteranceId submit_to_start_ms=$latency"
@@ -245,6 +251,25 @@ class AndroidTtsController internal constructor(
         speakWithQueueMode(text, TextToSpeech.QUEUE_ADD)
     }
 
+    internal fun speakReadAlong(request: ChatReadAlongSpeech) = onMain {
+        if (request.state.value == ChatReadAlongPlayback.Ended) return@onMain
+        val entries = request.sentences.mapIndexed { index, sentence ->
+            TtsQueueEntry(sentence) { playing -> request.onSentencePlayback(index, playing) }
+        }
+        speakEntries(entries, replace = true, request = request)
+    }
+
+    internal suspend fun speakReadAlongSentence(text: String, onPlayback: (Boolean) -> Unit) =
+        withContext(Dispatchers.Main.immediate) {
+            try {
+                speakEntries(listOf(TtsQueueEntry(text, onPlayback)), replace = true)
+                isSpeaking.first { !it }
+                Unit
+            } finally {
+                if (!currentCoroutineContext().isActive) stopInternal()
+            }
+        }
+
     fun speakReferencePhrase() {
         speak(TTS_REFERENCE_PHRASE)
     }
@@ -277,13 +302,19 @@ class AndroidTtsController internal constructor(
     }
 
     private fun speakWithQueueMode(text: String, queueMode: Int) = onMain {
-        if (isShutdown) return@onMain
-        routedSpeech?.stop()
-        if (initializationFailed) {
-            Log.w(LOG_TAG, "request_rejected reason=initialization_failed")
-            return@onMain
+        speakEntries(listOf(TtsQueueEntry(text)), replace = queueMode == TextToSpeech.QUEUE_FLUSH)
+    }
+
+    private fun speakEntries(entries: List<TtsQueueEntry>, replace: Boolean, request: ChatReadAlongSpeech? = null) {
+        if (isShutdown || initializationFailed) {
+            request?.finish()
+            if (!isShutdown) Log.w(LOG_TAG, "request_rejected reason=initialization_failed")
+            return
         }
-        if (!waitingForPlaceReadings && !LamiPostalPronunciation.isPrepared && LamiPostalPronunciation.mayContainPlace(text)) {
+        routedSpeech?.stop()
+        if (!waitingForPlaceReadings && !LamiPostalPronunciation.isPrepared &&
+            entries.any { LamiPostalPronunciation.mayContainPlace(it.text) }
+        ) {
             waitingForPlaceReadings = true
             playbackQueue.setReady(false)
             LamiPostalPronunciation.prepareInBackground(appContext.cacheDir) {
@@ -293,18 +324,21 @@ class AndroidTtsController internal constructor(
                 }
             }
         }
+        val queueMode = if (replace) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val requestTrace =
-            "request code_points=${text.codePointCount(0, text.length)} ready=$isReady queue_mode=$queueMode"
+            "request code_points=${entries.sumOf { it.text.codePointCount(0, it.text.length) }} ready=$isReady queue_mode=$queueMode"
         Log.i(LOG_TAG, requestTrace)
         trace(requestTrace)
-        val replace = queueMode == TextToSpeech.QUEUE_FLUSH
         if (replace) {
+            finishReadAlong()
+            readAlong = request
             closeMouth()
             submittedUtterances.clear()
             awaitingFirstAudio.clear()
             if (waitingForPlaceReadings) runCatching { tts?.stop() }
         }
-        playbackQueue.enqueue(text, replace = replace)
+        playbackQueue.enqueue(entries, replace = replace)
+        if (!playbackQueue.isBusy) finishReadAlong()
     }
 
     private fun finishUtterance(utteranceId: String?, event: String, completed: Boolean = false) {
@@ -335,7 +369,8 @@ class AndroidTtsController internal constructor(
             if (flush) runCatching { tts?.stop() }
             return emptyList()
         }
-        return if (playback != null) splitAndroidTtsSentences(speech) else listOf(speech)
+        val sentences = if (playback != null) splitAndroidTtsSentences(speech) else listOf(speech)
+        return sentences.flatMap { splitAndroidTtsText(it, TextToSpeech.getMaxSpeechInputLength()) }
     }
 
     private fun submitToEngine(text: String, flush: Boolean, utteranceId: String): Boolean =
@@ -411,6 +446,7 @@ class AndroidTtsController internal constructor(
     }
 
     private fun stopInternal() {
+        finishReadAlong()
         routedSpeech?.stop()
         cueSynthesis?.result?.cancel()
         closeMouth()
@@ -419,6 +455,11 @@ class AndroidTtsController internal constructor(
         awaitingFirstAudio.clear()
         runCatching { tts?.stop() }
         markPlaybackEnded()
+    }
+
+    private fun finishReadAlong() {
+        readAlong?.finish()
+        readAlong = null
     }
 
     override fun isInCooldown(): Boolean = isInCooldownAt(SystemClock.elapsedRealtime())
