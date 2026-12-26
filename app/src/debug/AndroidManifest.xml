@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application android:extractNativeLibs="true">
+        <service
+            android:name=".task.CodeModeSandboxService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":code_mode_sandbox" />
         <activity
             android:name=".tts.LamiQwenForegroundBenchmarkActivity"
             android:exported="false"

@@ -75,12 +75,14 @@ internal class TaskPlan(
     val title: String,
     steps: List<TaskCapability>,
     val calendarRequest: CalendarTaskRequest? = null,
+    private val codeModeSourceDigest: String? = null,
 ) {
     val steps: List<TaskCapability> = Collections.unmodifiableList(steps.toList())
 
     init {
         require(title.isNotBlank() && title.length <= 100)
         require(this.steps.size in 1..3)
+        require(codeModeSourceDigest == null || Regex("[0-9a-f]{64}").matches(codeModeSourceDigest))
         require(if (calendarRequest == null) TaskCapability.CALENDAR_WEEK !in this.steps
             else this.steps == listOf(TaskCapability.CALENDAR_WEEK) && calendarRequest.prompt.length in 1..12_000)
     }
@@ -90,7 +92,8 @@ internal class TaskPlan(
     fun fingerprint(chatId: Int?, policy: TaskPolicy, descriptors: List<TaskDescriptor>) = hashFields(
         "plan-v1", title, chatId?.toString().orEmpty(), policy.profileId, policy.revision.toString(),
         policy.requireStatusApproval.toString(),
-        *(descriptors.map { it.fingerprint() } + listOfNotNull(calendarRequest?.prompt)).toTypedArray(),
+        *(descriptors.map { it.fingerprint() } + listOfNotNull(calendarRequest?.prompt) +
+            listOfNotNull(codeModeSourceDigest?.let { "code-mode-source-v1:$it" })).toTypedArray(),
     )
 
     companion object {

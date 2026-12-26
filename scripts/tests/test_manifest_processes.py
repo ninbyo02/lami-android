@@ -71,6 +71,25 @@ class ManifestProcessesTest(unittest.TestCase):
                 self.assertFalse(result["passed"])
                 self.assertEqual(1, len(result["assistant_violations"]))
 
+    def test_code_mode_sandbox_debug_and_release_boundaries(self):
+        process = ('<processes><process/><process android:process=":code_mode_sandbox">'
+                   '<deny-permission android:name="android.permission.INTERNET"/></process></processes>')
+        service = ('<service android:name=".task.CodeModeSandboxService" '
+                   'android:exported="false" android:isolatedProcess="true" '
+                   'android:process=":code_mode_sandbox"/>')
+        self.assertTrue(verify_manifest(manifest(process + service), "debug")["passed"])
+        self.assertFalse(verify_manifest(manifest(process + service), "release")["passed"])
+        self.assertTrue(verify_manifest(manifest(process), "release")["passed"])
+        self.assertFalse(verify_manifest(manifest(process), "debug")["passed"])
+        for unsafe in (service.replace('android:exported="false"', 'android:exported="true"'),
+                       service.replace('android:isolatedProcess="true"', ''),
+                       service.replace('android:process=":code_mode_sandbox"', ''),
+                       service + '<service android:name=".Other" android:process=":code_mode_sandbox"/>'):
+            self.assertFalse(verify_manifest(manifest(process + unsafe), "debug")["passed"])
+        self.assertFalse(verify_manifest(manifest(
+            process.replace('<deny-permission android:name="android.permission.INTERNET"/>', '') + service),
+            "debug")["passed"])
+
     def test_multiple_process_blocks_cannot_hide_missing_entries(self):
         with self.assertRaises(ValueError):
             verify_manifest(manifest('<processes><process/></processes><processes/>'))

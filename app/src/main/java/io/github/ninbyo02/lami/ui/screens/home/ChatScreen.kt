@@ -54,6 +54,13 @@ import android.util.Log
 import android.widget.ImageView
 import android.widget.Toast
 import io.github.ninbyo02.lami.laya.LayaChatTrial
+import io.github.ninbyo02.lami.laya.AutoRoutingSettings
+import io.github.ninbyo02.lami.laya.AutoRoutingPolicy
+import io.github.ninbyo02.lami.laya.AutoChatRouteInput
+import io.github.ninbyo02.lami.laya.AutoChatRouteTicket
+import io.github.ninbyo02.lami.laya.RoutingPurpose
+import io.github.ninbyo02.lami.laya.RoutingDestination
+import io.github.ninbyo02.lami.laya.routingServerIdentity
 import io.github.ninbyo02.lami.laya.LayaWeatherTrialMode
 import java.time.Instant
 import io.github.ninbyo02.lami.local.buildLocalInferenceFailureDiagnosticsText
@@ -1611,6 +1618,9 @@ internal fun Home(
     val savedInferenceTarget by viewModel.inferenceTarget.collectAsState()
     val activeRemoteProfile by settingsPreferences.remoteConnectionProfileFlow.collectAsState(initial = null)
     val activeRemoteProvider = activeRemoteProfile?.provider ?: RemoteProvider.OLLAMA
+    val autoRoutingSettings by settingsPreferences.autoRoutingSettingsFlow.collectAsState(initial = AutoRoutingSettings())
+    val autoRoutingServerIdentity = activeRemoteProfile?.let { routingServerIdentity(it.provider, baseUrl) }
+    val autoRoutingCodexActive = activeRemoteProfile?.let { it.codex.isActive(it.provider) } != false
     val savedInferenceStatsDisplayMode by settingsPreferences.inferenceStatsDisplayModeFlow.collectAsState(
         initial = InferenceStatsDisplayMode.SIMPLE,
     )
@@ -7710,6 +7720,17 @@ internal fun Home(
                                     }
                                     var pendingLayaWeatherTurn by remember(effectiveChatId) { mutableStateOf<LayaWeatherTurn?>(null) }
                                     var layaWeatherDecision by remember(effectiveChatId) { mutableStateOf<LayaWeatherTurnDecision?>(null) }
+                                    var autoRouteRequest by remember(effectiveChatId) { mutableStateOf<AutoChatRouteInput?>(null) }
+                                    var autoRouteTicket by remember(effectiveChatId) { mutableStateOf<AutoChatRouteTicket?>(null) }
+                                    // Only the explicit destination dialog can confirm an AUTO server transmission.
+                                    var autoRouteServerConfirmed by remember(effectiveChatId) { mutableStateOf(false) }
+                                    fun currentAutoRouteInput(): AutoChatRouteInput? = effectiveChatId?.let { id ->
+                                        AutoChatRouteInput(
+                                            id, userPrompt, autoRoutingSettings, selectedInferenceTarget,
+                                            localInferenceAvailable, autoRoutingServerIdentity, selectedModel, autoRoutingCodexActive,
+                                        )
+                                    }
+                                    val latestAutoRouteInput by rememberUpdatedState(currentAutoRouteInput())
                                     val requestWeatherLocationPermission = rememberLauncherForActivityResult(
                                         ActivityResultContracts.RequestPermission(),
                                     ) {
@@ -7725,6 +7746,8 @@ internal fun Home(
                                     val assistantComposer = currentAssistantComposer()
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
+                                            val explicitAutoRouteTap = autoRouteServerConfirmed
+                                            autoRouteServerConfirmed = false
                                             if (displayedChatId == null || displayedChatId != effectiveChatId ||
                                                 pendingNavigateChatId != null || isCreatingChat) return@send
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
@@ -8048,6 +8071,8 @@ internal fun Home(
                                                 isInferenceRunning = false,
                                             )
                                             if ((voiceQuestion != null || remoteHomeBindings == null) && !sendAvailability.enabled &&
+                                                !(autoRoutingSettings.enabled && plainChat && remoteHomeBindings == null &&
+                                                    currentAutoRouteInput()?.let { it.localReady || it.serverReady } == true) &&
                                                 !(spaceSubmission == null && voiceQuestion == null && !hasComposerMedia &&
                                                     (layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                         remoteConversationPolicy.canRouteWithoutChatModel(userPrompt, remoteCatalog)))
@@ -8164,7 +8189,7 @@ internal fun Home(
                                                         chatId = chat,
                                                         existingRoute = applianceRoute,
                                                         devices = remoteCatalog,
-                                                        observe = layaWeatherMode == LayaWeatherTrialMode.OFF,
+                                                        observe = layaWeatherMode == LayaWeatherTrialMode.OFF && !(autoRoutingSettings.enabled && plainChat),
                                                         beforeSubmit = {
                                                             stopTtsWithCleanup(
                                                                 suppressedMessageId = currentSpeakingAssistantMessageId,
@@ -8204,6 +8229,27 @@ internal fun Home(
                                                 }
                                             }
 
+                                            // Registered action routes above remain authoritative. AUTO only governs ordinary text inference.
+                                            var autoServerIdentityForSend: String? = null
+                                            if (autoRoutingSettings.enabled && plainChat && requestedWebSearch == null &&
+                                                liveConversation.sessionId == null && remoteHomeBindings == null
+                                            ) {
+                                                val input = currentAutoRouteInput() ?: return@send
+                                                val ticket = autoRouteTicket
+                                                if (ticket != null && ticket.matches(input)) {
+                                                    if (ticket.target == InferenceTarget.SERVER && !explicitAutoRouteTap) return@send
+                                                    if (!sendAvailability.enabled) {
+                                                        coroutineScope.launch { snackbarHostState.showSnackbar(chatSendBlockedSnackbarMessage(sendAvailability.blockedReason)) }
+                                                        return@send
+                                                    }
+                                                    autoRouteTicket = null
+                                                    if (ticket.target == InferenceTarget.SERVER) autoServerIdentityForSend = input.serverIdentity
+                                                } else {
+                                                    autoRouteTicket = null
+                                                    if (autoRouteRequest == null && input.draft.isNotBlank()) autoRouteRequest = input
+                                                    return@send
+                                                }
+                                            }
                                             remoteVideo.cancelAutomaticCheck()
                                             Log.i("ChatScreen", "send entry selectedInferenceTarget=$selectedInferenceTarget")
                                             when (selectedInferenceTarget) {
@@ -8274,6 +8320,7 @@ internal fun Home(
                                                                     systemInstructions = if (voiceQuestion != null) LIVE_CONVERSATION_INSTRUCTIONS else null,
                                                                     isLiveConversation = voiceQuestion?.conversationSessionId != null || liveConversation.sessionId != null,
                                                                     expectedBaseUrl = requestBaseUrl,
+                                                                    expectedAutoRoutingServer = autoServerIdentityForSend,
                                                                     onRequestPrepared = { savedAttachmentUriStrings ->
                                                                         viewModel.insertMessage(
                                                                             Message(
@@ -12675,6 +12722,107 @@ internal fun Home(
                                     }
                                     val latestWeatherDraft by rememberUpdatedState(userPrompt)
                                     val latestSendComposer by rememberUpdatedState(sendComposer)
+                                    LaunchedEffect(autoRouteRequest, latestAutoRouteInput, hasComposerMedia, webSearchMode,
+                                        liveConversation.sessionId, spaceWorkspace.draft, isInferenceRunningUi) {
+                                        val request = autoRouteRequest ?: return@LaunchedEffect
+                                        if (request != latestAutoRouteInput || hasComposerMedia || webSearchMode ||
+                                            liveConversation.sessionId != null || spaceWorkspace.draft != null ||
+                                            isInferenceRunningUi || !remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                        ) {
+                                            autoRouteRequest = null
+                                            return@LaunchedEffect
+                                        }
+                                        val classification = try {
+                                            LayaChatTrial.classify(context, request.draft)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        if (request != latestAutoRouteInput || !remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                            autoRouteRequest = null
+                                            return@LaunchedEffect
+                                        }
+                                        autoRouteRequest = null
+                                        val destination = AutoRoutingPolicy.choose(RoutingPurpose.CHAT, classification, request.localReady, request.serverReady)
+                                        val target = when (destination) {
+                                            RoutingDestination.LOCAL -> InferenceTarget.LOCAL
+                                            RoutingDestination.SERVER -> InferenceTarget.SERVER
+                                            RoutingDestination.ASK_USER -> {
+                                                coroutineScope.launch { snackbarHostState.showSnackbar("AUTOで処理先を確定できません。依頼または手動モデル選択を確認してください。") }
+                                                return@LaunchedEffect
+                                            }
+                                        }
+                                        autoRouteTicket = AutoChatRouteTicket(request, target)
+                                        if (target == InferenceTarget.LOCAL && target != request.currentTarget) {
+                                            selectInferenceTarget(target)
+                                            if (selectedInferenceTarget != target) autoRouteTicket = null
+                                        }
+                                        // No server selection change (including persisted selection) before explicit confirmation.
+                                        // The one-shot resume effect below waits for the selected route and current history.
+                                    }
+                                    LaunchedEffect(latestAutoRouteInput, hasComposerMedia, webSearchMode, liveConversation.sessionId) {
+                                        val ticket = autoRouteTicket ?: return@LaunchedEffect
+                                        val input = latestAutoRouteInput
+                                        if (input == null || ticket.input.chatId != input.chatId || ticket.input.draft != input.draft ||
+                                            ticket.input.settings != input.settings || hasComposerMedia || webSearchMode ||
+                                            liveConversation.sessionId != null ||
+                                            (ticket.target == InferenceTarget.SERVER && !ticket.canConfirmServer(input)) ||
+                                            (ticket.target == InferenceTarget.LOCAL && input.currentTarget == ticket.target && !ticket.matches(input))
+                                        ) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                        }
+                                    }
+                                    LaunchedEffect(autoRouteTicket) {
+                                        val ticket = autoRouteTicket ?: return@LaunchedEffect
+                                        delay(30_000L)
+                                        if (autoRouteTicket == ticket) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                        }
+                                    }
+                                    LaunchedEffect(autoRouteTicket, autoRouteServerConfirmed, latestAutoRouteInput, localChatHistoryReady,
+                                        isInferenceRunningUi, hasComposerMedia, webSearchMode, liveConversation.sessionId) {
+                                        val ticket = autoRouteTicket ?: return@LaunchedEffect
+                                        val current = latestAutoRouteInput ?: return@LaunchedEffect
+                                        if (ticket.target == InferenceTarget.SERVER && !autoRouteServerConfirmed) return@LaunchedEffect
+                                        if (hasComposerMedia || webSearchMode || liveConversation.sessionId != null ||
+                                            !remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isInferenceRunningUi
+                                        ) {
+                                            autoRouteTicket = null
+                                            autoRouteServerConfirmed = false
+                                            return@LaunchedEffect
+                                        }
+                                        if (!ticket.matches(current)) return@LaunchedEffect
+                                        if (ticket.target == InferenceTarget.LOCAL && !localChatHistoryReady) return@LaunchedEffect
+                                        latestSendComposer(null)
+                                    }
+                                    val serverAutoTicket = autoRouteTicket?.takeIf {
+                                        !autoRouteServerConfirmed && it.target == InferenceTarget.SERVER &&
+                                            latestAutoRouteInput?.let(it::canConfirmServer) == true &&
+                                            !hasComposerMedia && !webSearchMode && liveConversation.sessionId == null
+                                    }
+                                    if (serverAutoTicket != null) {
+                                        AlertDialog(
+                                            onDismissRequest = { autoRouteTicket = null },
+                                            title = { Text("AUTO：サーバー推論の確認") },
+                                            text = { Text("送信先：$baseUrl\nモデル：${serverAutoTicket.input.serverModel}\n依頼と会話履歴を送信します。接続先によっては利用料金が発生します。") },
+                                            confirmButton = {
+                                                TextButton(onClick = {
+                                                    if (latestAutoRouteInput?.let(serverAutoTicket::canConfirmServer) == true &&
+                                                        remoteLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                                    ) {
+                                                        if (selectedInferenceTarget != InferenceTarget.SERVER) selectInferenceTarget(InferenceTarget.SERVER)
+                                                        if (selectedInferenceTarget == InferenceTarget.SERVER) autoRouteServerConfirmed = true
+                                                    }
+                                                }) { Text("確認して送信") }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { autoRouteTicket = null }) { Text("キャンセル") }
+                                            },
+                                        )
+                                    }
                                     LaunchedEffect(pendingLayaWeatherTurn, effectiveChatId, selectedInferenceTarget, hasComposerMedia) {
                                         val pending = pendingLayaWeatherTurn ?: return@LaunchedEffect
                                         if (pending.chatId != effectiveChatId || selectedInferenceTarget != InferenceTarget.LOCAL || hasComposerMedia) {
@@ -12749,7 +12897,7 @@ internal fun Home(
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
+                                        enabled = autoRouteRequest == null && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
                                             spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && displayedChatReady &&
@@ -12760,7 +12908,9 @@ internal fun Home(
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
-                                                (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
+                                                (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) ||
+                                                (autoRoutingSettings.enabled && spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && userPrompt.isNotBlank() &&
+                                                    currentAutoRouteInput()?.let { it.localReady || it.serverReady } == true) || resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
                                                 localImageCleanupPending = localImageRunState.busy && localInferenceJob == null,
                                                 selectedInferenceTarget = selectedInferenceTarget,

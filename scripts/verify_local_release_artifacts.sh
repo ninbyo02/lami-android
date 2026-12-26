@@ -11,7 +11,7 @@ mapfile -t bundles < <(find app/build/outputs/bundle/standardRelease -type f -na
 (( ${#apks[@]} == 1 && ${#bundles[@]} == 1 ))
 apk=${apks[0]}
 bundle=${bundles[0]}
-python3 scripts/verify_manifest_processes.py "$apk"
+python3 scripts/verify_manifest_processes.py "$apk" --code-mode release
 scripts/tests/test_standard_release_npu_packaging.sh "$apk" disabled
 scripts/tests/test_standard_release_npu_packaging.sh "$bundle" disabled
 sdk_dir=${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Set ANDROID_HOME}}
