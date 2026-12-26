@@ -44,6 +44,10 @@ internal object NaturalConversationPolicy {
         "ラミィとして日常の会話をする。相手の${kind}に対応する自然な返事を一言だけ返す。" +
         "普段の柔らかい丁寧語で、かしこまった接客口調ではない。質問を付けず、返事だけで完結。"
 
+    /** GenieX ordinary text chat uses the same policy without the longer remote preface. */
+    fun forLocalChat(prompt: String): String =
+        socialKind(prompt)?.let(::socialInstructions) ?: LOCAL_INSTRUCTIONS
+
     /** Preserve explicit roles, Codex and existing media/skill-context inference behavior. */
     fun forRemote(
         explicit: String?,

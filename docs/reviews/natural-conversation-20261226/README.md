@@ -59,3 +59,9 @@ p7は追加の社交4項目（おはよー、こんばんは、行ってきま�
 - [transcript.jsonl](transcript.jsonl): 各生成の実際のsystem/user/assistantメッセージ、モデル応答、終了理由とプロキシ内時間。最後の12レコードは実UIからのpassthrough送信。時間はプロキシ/固定モデル条件の測定であり端末ローカルTTFTではない。
 - [emulator-instrumentation.txt](emulator-instrumentation.txt): AndroidJUnitRunnerの完了結果。
 - [compact-local-transcript.jsonl](compact-local-transcript.jsonl): 短縮候補比較198件の実生成ログ（PC上のOllama、ステージ別）。
+
+## 実機初回検証で見つかったGenieX通常チャットの未適用経路
+- 2026-12-26、NX733J / インストール管理済みコミット `9e756caf2e7cb89b93983ffd4caf24693193e2d1`、APK SHA-256 `de45b39751465d890f9b4d7b2df4c61657c93715503d1bd19352a04dc75edb52`。管理記録と端末上のAPKが一致、マージ済みPR #3054を含む。
+- 14:41 JST、実機の通常チャットに「おはよう」を送ると、選択モデル `NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf` が「おはようございます！😊 今日も一日、良いスタートを切りましょう！」「何かお手伝いできることはありますか？例えば...」と答え、機能一覧を付けた。実機表示の生成時間5.7秒、14.6 token/s。生成ログでGenieX経路を確認。改修前の単一実機ケースであり包括的な比較ではない。
+- 原因はGenieXの通常テキストチャットがネイティブテンプレートへのsystemロール指示を付けずに送信していたこと。通常テキストのみ共通短縮指示・全文一致の社交指示をsystemロールとして追加し、ユーザー本文、履歴順序、既存の予算、メディア・検索文脈・ライブ処理は維持する。
+- 追加したユニットテストはsystemロール、ユーザー発言、履歴、予算、特化経路保持を検証する。実機の修正版の生成品質は別途実測するまで未確認とする。

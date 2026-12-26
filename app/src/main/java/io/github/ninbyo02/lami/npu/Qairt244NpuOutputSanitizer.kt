@@ -245,6 +245,7 @@ internal object Qairt244NpuOutputSanitizer {
     private val standaloneGreetingResponses = setOf(
         "こんにちは", "こんにちは。", "こんばんは", "こんばんは。",
         "おはよう", "おはよう。", "ありがとう", "ありがとう。",
+        "おやすみ", "おやすみ。", "おやすみなさい", "おやすみなさい。",
     )
 
     private const val HALF_WIDTH_SPACE_CODE_POINT = 0x0020

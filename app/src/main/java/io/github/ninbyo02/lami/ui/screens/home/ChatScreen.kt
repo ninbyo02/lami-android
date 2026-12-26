@@ -5169,13 +5169,15 @@ internal fun Home(
                                 )
                             }
                             val conversation = withContext(Dispatchers.IO) {
-                                val turns = buildGenieXConversation(
+                                buildGenieXProductConversation(
                                     if (useHistory && !live) route.history else emptyList(), turn,
                                     imageSupported = route.route.model.imageInputSupported,
                                     audioSupported = route.route.model.audioInputSupported,
-                                    reservedContextCharacters = if (guideLiveReply) LIVE_CONVERSATION_INSTRUCTIONS.length else 0,
+                                    ordinaryTextPrompt = text.takeIf {
+                                        useHistory && voiceQuestion == null && evidenceContext == null && historyText == text
+                                    },
+                                    guideLiveReply = guideLiveReply,
                                 )
-                                if (guideLiveReply) liveConversationGenieXTurns(turns) else turns
                             }
                             timing?.mark("geniex_call")
                             val submitted: (Long) -> Unit = { id -> timing?.mark("geniex_request", requestId = id) }

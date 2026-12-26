@@ -233,6 +233,22 @@ class Qairt244NpuOutputSanitizerTest {
     }
 
     @Test
+    fun `keeps reciprocal bedtime greetings without allowing prompt echoes`() {
+        listOf("おやすみ", "おやすみ。", "おやすみなさい", "おやすみなさい。").forEach { greeting ->
+            val result = Qairt244NpuOutputSanitizer.sanitize(greeting, greeting)
+            assertEquals(greeting, result.sanitizedOutput)
+            assertFalse(result.removedPromptEcho)
+            val explicitUserTurn = Qairt244NpuOutputSanitizer.sanitize("user: " + greeting, greeting)
+            assertEquals("", explicitUserTurn.sanitizedOutput)
+            assertTrue(explicitUserTurn.removedPromptEcho)
+        }
+        val nonGreeting = "おやすみの意味を教えて"
+        val echo = Qairt244NpuOutputSanitizer.sanitize(nonGreeting, nonGreeting)
+        assertEquals("", echo.sanitizedOutput)
+        assertTrue(echo.removedPromptEcho)
+    }
+
+    @Test
     fun `keeps observed short prompt comparison responses non empty`() {
         val cases = listOf(
             "q" to "どうしますか？",

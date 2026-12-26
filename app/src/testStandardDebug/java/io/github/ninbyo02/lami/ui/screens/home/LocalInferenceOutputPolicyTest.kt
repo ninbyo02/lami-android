@@ -137,6 +137,24 @@ class LocalInferenceOutputPolicyTest {
     }
 
     @Test
+    fun `accepts reciprocal bedtime greeting but rejects non social echo`() {
+        for (greeting in listOf("おやすみ", "おやすみなさい")) {
+            val reply = LocalInferenceOutputPolicy.evaluateLocalCandidate(
+                userPrompt = greeting,
+                response = greeting,
+            )
+            assertEquals(LocalInferenceOutputDisposition.ACCEPT, reply.disposition)
+            assertEquals(greeting, reply.acceptedText)
+        }
+        val echo = LocalInferenceOutputPolicy.evaluateLocalCandidate(
+            userPrompt = "明日の天気は",
+            response = "明日の天気は",
+        )
+        assertEquals(LocalInferenceOutputDisposition.REJECT, echo.disposition)
+        assertEquals("blank_response", echo.rejectionReason)
+    }
+
+    @Test
     fun `final local acceptance also requires a supported successful backend`() {
         val unsupported = LocalInferenceOutputPolicy.evaluateLocalCompletion(
             userPrompt = "こんにちは",
