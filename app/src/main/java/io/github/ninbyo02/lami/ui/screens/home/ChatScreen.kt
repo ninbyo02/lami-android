@@ -286,6 +286,8 @@ import io.github.ninbyo02.lami.ui.screens.settings.MAX_CHAT_LAMI_AVATAR_SIZE_DP
 import io.github.ninbyo02.lami.ui.screens.settings.MIN_CHAT_LAMI_AVATAR_SIZE_DP
 import io.github.ninbyo02.lami.ui.screens.settings.resolveResidentRouterHookDecision
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
+import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 import io.github.ninbyo02.lami.infrared.createAndroidRemoteControlApi
 import io.github.ninbyo02.lami.infrared.RemoteChatPermissionMode
 import io.github.ninbyo02.lami.infrared.RemoteChatPermissionStore
@@ -1365,6 +1367,7 @@ internal fun Home(
     val settingsPreferences = remember(context.applicationContext) {
         SettingsPreferences(context.applicationContext)
     }
+    val conversationStyleSettings by settingsPreferences.conversationStyleFlow.collectAsState(initial = ConversationStyleSettings())
     val localInferenceEngineHolder = remember(context.applicationContext) {
         LocalInferenceEngineHolder.getInstance(context.applicationContext)
     }
@@ -3894,6 +3897,7 @@ internal fun Home(
     fun launchAcceptedLocalSend(
         request: LocalSendRequest,
         onFinished: () -> Unit,
+        liveStyle: Boolean = false,
         run: suspend () -> Unit,
     ) {
         val generation = localSendOwner.createJob(coroutineScope, request, onFinished = { completed ->
@@ -3904,7 +3908,13 @@ internal fun Home(
             onFinished()
         }) {
             try {
-                run()
+                val model = request.destination.model
+                val style = settingsPreferences.conversationStyleFlow.first().resolve(
+                    ConversationStyleSettings.localModelKey(model.composerPath ?: model.selectedPath ?: model.npuPath),
+                )
+                val instruction = if (liveStyle && style.id != NEUTRAL_STYLE) liveConversationInstructions(style, local = true)
+                    else NaturalConversationPolicy.forLocalPersistent(style)
+                LocalConversationPolicy.withAnswerInstruction(instruction) { run() }
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
                     streamingAssistantPersistMutex.withLock {
@@ -5100,6 +5110,13 @@ internal fun Home(
             }
 
             try {
+                val styleModelPath = when (route) {
+                    is LocalMediaSendRoute.GenieX -> route.route.model.path
+                    is LocalMediaSendRoute.LiteRtLm -> route.route.modelPath
+                }
+                val style = settingsPreferences.conversationStyleFlow.first().resolve(
+                    ConversationStyleSettings.localModelKey(styleModelPath),
+                )
                 withContext(Dispatchers.IO) {
                     if (voiceQuestion != null) {
                         if (voiceQuestion.cameraEpoch != null && voiceQuestion.cameraEpoch != liveConversation.camera.epoch)
@@ -5177,6 +5194,7 @@ internal fun Home(
                                         useHistory && voiceQuestion == null && evidenceContext == null && historyText == text
                                     },
                                     guideLiveReply = guideLiveReply,
+                                    style = style,
                                 )
                             }
                             timing?.mark("geniex_call")
@@ -5221,6 +5239,8 @@ internal fun Home(
                             val (response, backend, stats) = route.route.generate(
                                 context.applicationContext, modelPrompt, if (useHistory && !live) route.history else emptyList(),
                                 inferenceImages, inferenceAudio, claimRetry = attempt?.let { it::retryAfter }, onPartial = emit,
+                                systemInstruction = if (live && style.id != NEUTRAL_STYLE) liveConversationInstructions(style, local = true)
+                                    else NaturalConversationPolicy.forLocalPersistent(style),
                             )
                             source = "LiteRT-LM / ${backend.name}"
                             generationStats = stats
@@ -7125,7 +7145,8 @@ internal fun Home(
                         ) return@prepare null
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
                             liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey), question),
-                            SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts)
+                            SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts,
+                            style = conversationStyleSettings.resolve(ConversationStyleSettings.localModelKey(genieXRoute.model.path)))
                     },
                     onCancelBackgroundSearch = { token ->
                         if (liveConversation.backgroundSearch?.memoryTurn === token) {
@@ -8635,7 +8656,7 @@ internal fun Home(
                                                     )
                                                     if (voiceQuestion?.conversationSessionId != null) liveConversation.turn = voiceQuestion
                                                     val ttsEnabled = ttsEnabled && voiceQuestion?.conversationSessionId == null
-                                                    launchAcceptedLocalSend(localSendRequest, onFinished = {
+                                                    launchAcceptedLocalSend(localSendRequest, liveStyle = voiceQuestion?.conversationSessionId != null, onFinished = {
                                                         if (!userMessageSaved && voiceQuestion == null && effectiveChatId == localSendRequest.chatId) {
                                                             if (userPrompt.isEmpty()) userPrompt = localSendRequest.draft
                                                             if (selectedImageUriStrings.isEmpty()) selectedImageUriStrings = localSendRequest.imageUriStrings

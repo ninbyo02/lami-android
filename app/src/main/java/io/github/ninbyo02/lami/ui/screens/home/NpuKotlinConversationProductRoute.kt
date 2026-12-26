@@ -116,6 +116,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
     private var engineAudioEnabled = false
     private var conversation: Conversation? = null
     private var conversationChatId: Int? = null
+    private var conversationInstruction: String? = null
     private var unsafeReleaseFailure: LocalImageReleaseException? = null
 
     val enabled: Boolean
@@ -194,8 +195,9 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 if (engine != null && (visionEnabled != engineVisionEnabled || audioEnabled != engineAudioEnabled)) {
                     closeLocked("multimodal_configuration_changed", trace)
                 }
-                if (conversation != null && conversationChatId != chatId) {
-                    closeConversationLocked("chat_changed", trace)
+                val instruction = LocalConversationPolicy.currentSystemInstruction()
+                if (conversation != null && (conversationChatId != chatId || conversationInstruction != instruction)) {
+                    closeConversationLocked(if (conversationChatId != chatId) "chat_changed" else "conversation_style_changed", trace)
                 }
                 val contents = NpuImageInputPolicy.contents(
                     prompt, imageFilePaths, audioFilePath,
@@ -233,9 +235,10 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 if (conversation == null) {
                     val activeEngine = requireNotNull(engine)
                     conversation = activeEngine.createConversation(
-                        LocalConversationPolicy.conversationConfig(initialTurns),
+                        LocalConversationPolicy.conversationConfig(initialTurns, systemInstruction = instruction),
                     )
                     conversationChatId = chatId
+                    conversationInstruction = instruction
                     trace("$ROUTE_ID conversation_created=true chat_id=$chatId initial_turns=${initialTurns.size}")
                 } else {
                     conversationReused = true
@@ -602,6 +605,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
         }
         conversation = null
         conversationChatId = null
+        conversationInstruction = null
         if (activeConversation != null) runCatching { trace("$ROUTE_ID conversation_closed=true reason=$reason") }
     }
 

@@ -46,6 +46,9 @@ import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.screens.settings.RemoteConnectionProfile
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
+import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.liveConversationInstructions
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
@@ -680,14 +683,17 @@ class OllamaViewModel(
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
             val useCodex = codexEnabled && !isLiveConversation
+            val style = settingsPreferences.conversationStyleFlow.first().resolve(ConversationStyleSettings.remoteModelKey(model))
             val instructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
             } else NaturalConversationPolicy.forRemote(
-                explicit = systemInstructions,
+                explicit = if (isLiveConversation && systemInstructions == LIVE_CONVERSATION_INSTRUCTIONS)
+                    liveConversationInstructions(style, local = false) else systemInstructions,
                 useCodex = useCodex,
                 prompt = prompt,
                 hasMediaOrContext = attachmentUris.isNotEmpty() || audioUri != null ||
                     videoAttachmentUri != null || replyContext != null,
+                style = style,
             )
             if (model == null) {
                 onResponseReceived("Please Choose A model".length)

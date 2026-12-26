@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import java.text.Normalizer
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
+import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 
 /** Response style only: this does not grant execution authority or alter memory policy. */
 internal object NaturalConversationPolicy {
@@ -54,8 +56,24 @@ internal object NaturalConversationPolicy {
     }
 
     /** GenieX ordinary text chat uses the same policy without the longer remote preface. */
-    fun forLocalChat(prompt: String): String =
-        socialKind(prompt)?.let(::socialInstructions) ?: LOCAL_INSTRUCTIONS
+    // Non-neutral choices remove only LAMI's style. These are grounding instructions,
+    // not an authorization mechanism; tools and approvals remain in the agent runtime.
+    const val COMMON_GROUNDING = "操作・検索は実際の実行結果に基づく。未確認の環境・記憶は不明と答える。"
+
+    private fun customOrStandard(style: ConversationStyleSelection, local: Boolean): String =
+        listOfNotNull(style.custom?.instruction(local)?.takeIf { it.isNotBlank() }, COMMON_GROUNDING)
+            .joinToString("\n\n")
+
+    fun forLocalChat(prompt: String, style: ConversationStyleSelection = ConversationStyleSelection.Neutral): String =
+        if (style.id == NEUTRAL_STYLE) socialKind(prompt)?.let(::socialInstructions) ?: LOCAL_INSTRUCTIONS
+        else customOrStandard(style, local = true)
+
+    /** Persistent LiteRT conversations must not change the system text based on each greeting. */
+    fun forLocalPersistent(style: ConversationStyleSelection): String =
+        if (style.id == NEUTRAL_STYLE) LOCAL_INSTRUCTIONS else customOrStandard(style, local = true)
+
+    fun forRemoteStyle(style: ConversationStyleSelection): String =
+        if (style.id == NEUTRAL_STYLE) REMOTE_INSTRUCTIONS else customOrStandard(style, local = false)
 
     /** Preserve explicit roles, Codex and existing media/skill-context inference behavior. */
     fun forRemote(
@@ -63,9 +81,10 @@ internal object NaturalConversationPolicy {
         useCodex: Boolean,
         prompt: String = "",
         hasMediaOrContext: Boolean = false,
+        style: ConversationStyleSelection = ConversationStyleSelection.Neutral,
     ): String? {
         if (useCodex || explicit != null || hasMediaOrContext) return explicit
-        socialKind(prompt)?.let { return socialInstructions(it) }
-        return REMOTE_INSTRUCTIONS
+        if (style.id == NEUTRAL_STYLE) socialKind(prompt)?.let { return socialInstructions(it) }
+        return forRemoteStyle(style)
     }
 }
