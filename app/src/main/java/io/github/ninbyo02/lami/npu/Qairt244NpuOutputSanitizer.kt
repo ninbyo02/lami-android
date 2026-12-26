@@ -242,11 +242,15 @@ internal object Qairt244NpuOutputSanitizer {
         "二文字",
     )
 
-    private val standaloneGreetingResponses = setOf(
-        "こんにちは", "こんにちは。", "こんばんは", "こんばんは。",
-        "おはよう", "おはよう。", "ありがとう", "ありがとう。",
-        "おやすみ", "おやすみ。", "おやすみなさい", "おやすみなさい。",
-    )
+    // A reciprocal greeting may legitimately be identical to a complete user utterance.
+    // Keep this set deliberately narrow: arrivals/departures and task prompts are not reciprocal.
+    private val standaloneGreetingResponses = setOf("ありがとう", "ありがとう。") +
+        listOf(
+            "こんにちは", "こんばんは", "おはよう", "おはようございます",
+            "おやすみ", "おやすみなさい", "またね", "また明日", "じゃあね", "バイバイ",
+        ).flatMap { greeting ->
+            listOf("", "。", "！", "!").map { punctuation -> greeting + punctuation }
+        }
 
     private const val HALF_WIDTH_SPACE_CODE_POINT = 0x0020
 }
