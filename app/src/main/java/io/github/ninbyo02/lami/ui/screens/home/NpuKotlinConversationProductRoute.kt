@@ -235,7 +235,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 if (conversation == null) {
                     val activeEngine = requireNotNull(engine)
                     conversation = activeEngine.createConversation(
-                        LocalConversationPolicy.conversationConfig(initialTurns, systemInstruction = instruction),
+                        LocalConversationPolicy.conversationConfig(initialTurns),
                     )
                     conversationChatId = chatId
                     conversationInstruction = instruction
