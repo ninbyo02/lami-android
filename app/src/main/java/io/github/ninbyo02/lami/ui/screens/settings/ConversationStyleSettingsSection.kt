@@ -21,18 +21,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private fun ConversationStyleSettings.styleName(id: String): String = when (id) {
+    INHERIT_STYLE -> "共通設定を使用"
     NEUTRAL_STYLE -> "ニュートラル（推奨）"
     MODEL_STANDARD_STYLE -> "設定なし（モデル標準）"
     else -> presets.firstOrNull { it.id == id }?.name ?: "ニュートラル（推奨）"
 }
 
 @Composable
-private fun StyleChoices(config: ConversationStyleSettings, selected: String, choose: (String) -> Unit) {
+private fun StyleChoices(config: ConversationStyleSettings, selected: String, allowInherit: Boolean = false, choose: (String) -> Unit) {
     Column(Modifier.selectableGroup()) {
-        (listOf(MODEL_STANDARD_STYLE, NEUTRAL_STYLE) + config.presets.map { it.id }).forEach { id ->
+        ((if (allowInherit) listOf(INHERIT_STYLE) else emptyList()) + listOf(MODEL_STANDARD_STYLE, NEUTRAL_STYLE) + config.presets.map { it.id }).forEach { id ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .testTag("conversation-style-" + id)
+                    .testTag((if (allowInherit) "conversation-style-override-" else "conversation-style-") + id)
                     .selectable(selected == id, role = Role.RadioButton) { choose(id) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -44,7 +45,7 @@ private fun StyleChoices(config: ConversationStyleSettings, selected: String, ch
 }
 
 @Composable
-internal fun ConversationStyleSettingsSection(preferences: SettingsPreferences) {
+internal fun ConversationStyleSettingsSection(preferences: SettingsPreferences, localTargetsOverride: List<ConversationStyleModelTarget>? = null) {
     val loaded by preferences.conversationStyleFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -94,14 +95,14 @@ internal fun ConversationStyleSettingsSection(preferences: SettingsPreferences) 
             }
             HorizontalDivider()
             Text("モデル別設定", style = MaterialTheme.typography.titleSmall)
-            Text("識別子が一致すると共通設定より優先されます。ローカルはモデルのファイル名、サーバーはモデルIDを指定します。", style = MaterialTheme.typography.bodySmall)
+            Text("登録済みのモデルを選択すると識別子を自動取得します。個別設定を共通設定より優先します。", style = MaterialTheme.typography.bodySmall)
             config.modelOverrides.entries.sortedBy { it.key }.forEach { (key, id) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(key, style = MaterialTheme.typography.bodySmall)
+                        Text(config.modelLabels[key] ?: key, style = MaterialTheme.typography.bodySmall)
                         Text(config.styleName(id), style = MaterialTheme.typography.bodyMedium)
                     }
-                    TextButton(onClick = { update({ it.copy(modelOverrides = it.modelOverrides - key) }) }) { Text("解除") }
+                    TextButton(onClick = { update({ it.clearModelOverride(key) }) }) { Text("解除") }
                 }
             }
             TextButton(onClick = { showOverride = true }) { Text("モデル別設定を追加・更新") }
@@ -150,43 +151,50 @@ internal fun ConversationStyleSettingsSection(preferences: SettingsPreferences) 
     }
     if (showOverride) {
         var local by remember { mutableStateOf(true) }
-        var model by remember { mutableStateOf("") }
-        var choice by remember { mutableStateOf(config.selected) }
+        var target by remember { mutableStateOf<ConversationStyleModelTarget?>(null) }
+        var choice by remember { mutableStateOf(INHERIT_STYLE) }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(onDismissRequest = { showOverride = false }, title = { Text("モデル別スタイル") },
             text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(local, { local = true }); Text("ローカル")
-                    RadioButton(!local, { local = false }); Text("サーバー")
+                    RadioButton(local, { local = true; target = null }); Text("ローカル")
+                    RadioButton(!local, { local = false; target = null }); Text("サーバー")
                 }
-                OutlinedTextField(model, { model = it }, label = { Text(if (local) "モデルファイル名" else "モデルID") }, singleLine = true)
-                StyleChoices(config, choice) { choice = it }
+                ConversationStyleModelPicker(preferences, local, target, onSelect = { selected ->
+                    target = selected
+                    choice = config.overrideFor(selected?.identity) ?: INHERIT_STYLE
+                    error = null
+                }, localTargetsOverride = localTargetsOverride)
+                StyleChoices(config, choice, allowInherit = true) { choice = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } },
             confirmButton = { TextButton(onClick = {
-                val key = if (local) ConversationStyleSettings.localModelKey(model.trim()) else ConversationStyleSettings.remoteModelKey(model)
-                if (key == null) error = "モデル名を入力してください。"
-                else update({ it.copy(modelOverrides = it.modelOverrides + (key to choice)) }) { showOverride = false }
-            }) { Text("保存") } },
+                val selected = target
+                if (selected == null) error = "モデルを選択してください。"
+                else update({ it.withModelOverride(selected, choice) }) { showOverride = false }
+            }, modifier = Modifier.testTag("conversation-style-override-save")) { Text("保存") } },
             dismissButton = { TextButton(onClick = { showOverride = false }) { Text("キャンセル") } })
     }
     if (showPreview) {
         var local by remember { mutableStateOf(true) }
+        var target by remember { mutableStateOf<ConversationStyleModelTarget?>(null) }
         var utterance by remember { mutableStateOf("おはよう") }
-        val style = config.resolve()
+        val style = config.resolveForModel(target?.identity)
         val instruction = if (local) NaturalConversationPolicy.forLocalChat(utterance, style)
             else NaturalConversationPolicy.forRemote(null, false, utterance, style = style).orEmpty()
         AlertDialog(onDismissRequest = { showPreview = false }, title = { Text("適用プロンプトの確認") },
             text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(local, { local = true }); Text("ローカル")
-                    RadioButton(!local, { local = false }); Text("サーバー")
+                    RadioButton(local, { local = true; target = null }); Text("ローカル")
+                    RadioButton(!local, { local = false; target = null }); Text("サーバー")
                 }
+                ConversationStyleModelPicker(preferences, local, target, onSelect = { target = it }, localTargetsOverride = localTargetsOverride)
+                if (target != null) TextButton(onClick = { target = null }) { Text("共通設定のプレビューに戻る") }
                 OutlinedTextField(utterance, { utterance = it }, label = { Text("試験入力（生成はしません）") })
-                Text("通常チャットの共通選択: " + config.styleName(style.id))
-                Text(instruction)
+                Text((target?.label ?: "通常チャットの共通選択") + ": " + config.styleName(style.id))
+                Text(instruction, modifier = Modifier.testTag("conversation-style-preview-instruction"))
                 Text("${instruction.length}文字 / 概算 ${NpuConversationBudgetPolicy.estimate(instruction)} トークン（モデルによって異なります）", style = MaterialTheme.typography.bodySmall)
-                Text("実際の回答は新規チャットで確認できます。専用処理やモデル別設定には個別の適用条件があります。", style = MaterialTheme.typography.bodySmall)
+                Text("実際の回答は新規チャットで確認できます。専用処理には個別の適用条件があります。", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = { showPreview = false }) { Text("閉じる") } })
     }

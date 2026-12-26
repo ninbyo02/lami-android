@@ -3909,12 +3909,10 @@ internal fun Home(
         }) {
             try {
                 val model = request.destination.model
-                val style = settingsPreferences.conversationStyleFlow.first().resolve(
-                    ConversationStyleSettings.localModelKey(model.composerPath ?: model.selectedPath ?: model.npuPath),
-                )
-                val instruction = if (liveStyle && style.id != NEUTRAL_STYLE) liveConversationInstructions(style, local = true)
-                    else NaturalConversationPolicy.forLocalPersistent(style)
-                LocalConversationPolicy.withAnswerInstruction(instruction) { run() }
+                LocalConversationPolicy.withAnswerStyles(
+                    settingsPreferences.conversationStyleFlow.first(),
+                    model.composerPath ?: model.selectedPath ?: model.npuPath, liveStyle,
+                ) { run() }
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
                     streamingAssistantPersistMutex.withLock {
@@ -5114,8 +5112,8 @@ internal fun Home(
                     is LocalMediaSendRoute.GenieX -> route.route.model.path
                     is LocalMediaSendRoute.LiteRtLm -> route.route.modelPath
                 }
-                val style = settingsPreferences.conversationStyleFlow.first().resolve(
-                    ConversationStyleSettings.localModelKey(styleModelPath),
+                val style = settingsPreferences.conversationStyleFlow.first().resolveForModel(
+                    ConversationStyleSettings.localIdentity(styleModelPath),
                 )
                 withContext(Dispatchers.IO) {
                     if (voiceQuestion != null) {
@@ -7146,7 +7144,7 @@ internal fun Home(
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
                             liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey), question),
                             SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts,
-                            style = conversationStyleSettings.resolve(ConversationStyleSettings.localModelKey(genieXRoute.model.path)))
+                            style = conversationStyleSettings.resolveForModel(ConversationStyleSettings.localIdentity(genieXRoute.model.path)))
                     },
                     onCancelBackgroundSearch = { token ->
                         if (liveConversation.backgroundSearch?.memoryTurn === token) {

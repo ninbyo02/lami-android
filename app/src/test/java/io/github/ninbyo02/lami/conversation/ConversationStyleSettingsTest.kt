@@ -2,6 +2,9 @@ package io.github.ninbyo02.lami.conversation
 
 import io.github.ninbyo02.lami.ui.screens.home.*
 import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.geniex.GenieXModel
+import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
+import io.github.ninbyo02.lami.ui.screens.settings.conversationStyleLocalTargets
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -63,6 +66,63 @@ class ConversationStyleSettingsTest {
         assertTrue(turns.first().text.startsWith("短く。"))
         val specialized = buildGenieXProductConversation(emptyList(), turn, false, false, null, false, style)
         assertEquals(listOf(turn), specialized)
+    }
+
+    @Test fun registeredIdentityWinsWithoutDeletingOldManualOverride() {
+        val a = requireNotNull(ConversationStyleSettings.remoteIdentity("same:model", "profile:a"))
+        val b = requireNotNull(ConversationStyleSettings.remoteIdentity("same:model", "profile:b"))
+        assertNotEquals(a.key, b.key)
+        assertEquals(a.legacyKey, b.legacyKey)
+        val legacy = custom.copy(modelOverrides = mapOf(a.legacyKey!! to MODEL_STANDARD_STYLE))
+        val target = ConversationStyleModelTarget(a, "サーバーA", "same:model", false)
+        val scoped = legacy.withModelOverride(target, INHERIT_STYLE).validate()
+        assertEquals(preset.id, scoped.resolveForModel(a).id)
+        assertEquals(MODEL_STANDARD_STYLE, scoped.resolveForModel(b).id)
+        assertEquals(scoped, ConversationStyleCodec.decode(ConversationStyleCodec.encode(scoped)))
+        assertEquals(legacy, scoped.clearModelOverride(a.key))
+        assertEquals(emptyMap<String, String>(), scoped.clearModelOverride(a.key).modelLabels)
+    }
+
+    @Test fun versionOneImportKeepsLegacyAndNewVersionStoresLabels() {
+        val old = """{"version":1,"selected":"neutral","presets":[],"modelOverrides":{"remote:example":"model_standard"}}"""
+        val decoded = ConversationStyleCodec.decode(old)
+        val identity = requireNotNull(ConversationStyleSettings.remoteIdentity("example", "profile:a"))
+        assertEquals(MODEL_STANDARD_STYLE, decoded.resolveForModel(identity).id)
+        assertEquals(decoded, ConversationStyleCodec.decode(ConversationStyleCodec.encode(decoded)))
+        assertTrue(runCatching { decoded.copy(selected = INHERIT_STYLE).validate() }.isFailure)
+    }
+
+    @Test fun localCatalogUsesRegistryIdentityNotDisplayNameAndDeduplicates() {
+        val name = "a".repeat(64) + ".gguf"
+        val a = GenieXModel("表示名", "/a/$name", false)
+        val b = GenieXModel("別名", "/b/$name", false)
+        val first = requireNotNull(ConversationStyleSettings.localIdentity("/a/model.litertlm"))
+        val second = requireNotNull(ConversationStyleSettings.localIdentity("/b/model.litertlm"))
+        assertNotEquals(first.key, second.key)
+        assertEquals(first.legacyKey, second.legacyKey)
+        assertEquals(ConversationStyleSettings.localIdentity(a.path)?.key, ConversationStyleSettings.localIdentity(b.path)?.key)
+        val targets = conversationStyleLocalTargets(listOf(a, b), LocalModelRoutingSettings(
+            npuModelPath = "/a/model.litertlm", npuModelDisplayName = "NPU",
+            genericModelPath = "/b/model.litertlm", genericModelDisplayName = "CPU",
+        ))
+        assertEquals(3, targets.size)
+        assertEquals(setOf("表示名", "NPU", "CPU"), targets.map { it.label }.toSet())
+        assertTrue(targets.all { it.local })
+    }
+
+    @Test fun acceptedStyleSnapshotResolvesActualReroutedLocalModel() = runBlocking {
+        val a = "/a/model.litertlm"
+        val b = "/b/model.litertlm"
+        val target = ConversationStyleModelTarget(requireNotNull(ConversationStyleSettings.localIdentity(b)), "fallback", "CPU", true)
+        val settings = custom.copy(selected = NEUTRAL_STYLE).withModelOverride(target, preset.id)
+        LocalConversationPolicy.withAnswerStyles(settings, a, false) {
+            assertEquals(LocalConversationPolicy.SYSTEM_INSTRUCTION, LocalConversationPolicy.currentSystemInstruction())
+            withContext(Dispatchers.IO) {
+                assertTrue(LocalConversationPolicy.currentSystemInstruction(b).startsWith("短く。"))
+                assertEquals(LocalConversationPolicy.SYSTEM_INSTRUCTION, LocalConversationPolicy.currentSystemInstruction(a))
+            }
+        }
+        assertEquals(LocalConversationPolicy.SYSTEM_INSTRUCTION, LocalConversationPolicy.currentSystemInstruction(b))
     }
 
     @Test fun scopedInstructionDoesNotLeakAndRestoresOnCancellation() = runBlocking {

@@ -683,7 +683,7 @@ class OllamaViewModel(
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
             val useCodex = codexEnabled && !isLiveConversation
-            val style = settingsPreferences.conversationStyleFlow.first().resolve(ConversationStyleSettings.remoteModelKey(model))
+            val style = settingsPreferences.conversationStyleFlow.first().resolveForModel(profile.conversationStyleIdentity(activeBaseUrl, model))
             val instructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
             } else NaturalConversationPolicy.forRemote(

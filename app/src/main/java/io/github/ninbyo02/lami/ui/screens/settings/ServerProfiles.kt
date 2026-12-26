@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
 import androidx.room.withTransaction
+import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.ssh.SshTunnels
 import io.github.ninbyo02.lami.api.ssh.isSshServerHost
@@ -36,7 +37,13 @@ internal data class RemoteConnectionProfile(
     val connection: StrataConnectionSettings,
     val codex: CodexExecutionSettings,
     val unloadMode: LemonadeAutoUnloadMode,
-)
+    // Stable registered service identity; legacy endpoints fall back to canonical URL + provider.
+    val conversationStyleScope: String? = null,
+) {
+    fun conversationStyleIdentity(url: String, model: String?) = ConversationStyleSettings.remoteIdentity(
+        model, conversationStyleScope ?: "url:" + (parseConnectionUrl(url)?.toString()?.trimEnd('/') ?: url.trimEnd('/')) + ":" + provider.storageValue,
+    )
+}
 
 internal data class LegacyServerSettings(
     val provider: RemoteProvider,
@@ -64,6 +71,7 @@ internal data class LegacyServerSettings(
                 connection = StrataConnectionSettings(host?.codexUrl.orEmpty(), host?.codexKey.orEmpty()),
             ),
             unloadMode = LemonadeAutoUnloadMode.fromStorage(endpoint.unloadMode ?: host?.unloadMode),
+            conversationStyleScope = endpoint.hostId?.let { "profile:$it:${endpoint.id}:${endpoint.provider}" },
         )
     }
 }

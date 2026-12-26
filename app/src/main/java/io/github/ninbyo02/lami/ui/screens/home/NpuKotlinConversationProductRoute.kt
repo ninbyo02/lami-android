@@ -195,7 +195,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 if (engine != null && (visionEnabled != engineVisionEnabled || audioEnabled != engineAudioEnabled)) {
                     closeLocked("multimodal_configuration_changed", trace)
                 }
-                val instruction = LocalConversationPolicy.currentSystemInstruction()
+                val instruction = LocalConversationPolicy.currentSystemInstruction(modelPath)
                 if (conversation != null && (conversationChatId != chatId || conversationInstruction != instruction)) {
                     closeConversationLocked(if (conversationChatId != chatId) "chat_changed" else "conversation_style_changed", trace)
                 }
@@ -235,7 +235,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                 if (conversation == null) {
                     val activeEngine = requireNotNull(engine)
                     conversation = activeEngine.createConversation(
-                        LocalConversationPolicy.conversationConfig(initialTurns),
+                        LocalConversationPolicy.conversationConfig(initialTurns, systemInstruction = instruction),
                     )
                     conversationChatId = chatId
                     conversationInstruction = instruction

@@ -25,6 +25,36 @@ import org.junit.runner.RunWith
 class ConversationStyleSettingsInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun registeredModelSelectionAndPersistence() {
+        val prefs = SettingsPreferences(compose.activity.applicationContext)
+        val original = runBlocking { prefs.conversationStyleFlow.first() }
+        val model = ConversationStyleModelTarget(
+            requireNotNull(ConversationStyleSettings.localIdentity("/registered/model.litertlm")),
+            "登録モデル試験", "LiteRT-LM", true,
+        )
+        try {
+            runBlocking { prefs.updateConversationStyle { ConversationStyleSettings() } }
+            compose.setContent { MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ConversationStyleSettingsSection(prefs, localTargetsOverride = listOf(model))
+                }
+            } }
+            val add = compose.onNodeWithText("モデル別設定を追加・更新")
+            compose.waitUntil(5_000) { runCatching { add.assertExists() }.isSuccess }
+            add.performScrollTo().performClick()
+            compose.onNodeWithTag("conversation-style-model-picker").performScrollTo().performClick()
+            compose.onNodeWithText(model.label).performClick()
+            compose.onNodeWithTag("conversation-style-override-model_standard").performScrollTo().performClick()
+            compose.onNodeWithTag("conversation-style-override-save").performClick()
+            compose.waitUntil(5_000) { runBlocking { prefs.conversationStyleFlow.first().resolveForModel(model.identity).id == MODEL_STANDARD_STYLE } }
+            val saved = runBlocking { prefs.conversationStyleFlow.first() }
+            assertEquals(model.label, saved.modelLabels[model.identity.key])
+            assertEquals(NEUTRAL_STYLE, saved.resolve().id)
+        } finally {
+            runBlocking { prefs.updateConversationStyle { original } }
+        }
+    }
+
     @Test fun selectAndCreateAndPersist() {
         val context = compose.activity.applicationContext
         val prefs = SettingsPreferences(context)

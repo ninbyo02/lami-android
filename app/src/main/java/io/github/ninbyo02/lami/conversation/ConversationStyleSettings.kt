@@ -3,10 +3,12 @@ package io.github.ninbyo02.lami.conversation
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 internal const val NEUTRAL_STYLE = "neutral"
 internal const val MODEL_STANDARD_STYLE = "model_standard"
+internal const val INHERIT_STYLE = "inherit"
 internal const val MAX_REMOTE_STYLE_CHARS = 4000
 internal const val MAX_LOCAL_STYLE_CHARS = 480
 
@@ -26,14 +28,37 @@ internal data class ConversationStyleSelection(val id: String, val custom: Conve
     }
 }
 
+/** A registered target has a specific identity plus the previous portable manual key.
+ * A scoped override wins; an explicit inherit masks a legacy match without deleting it.
+ */
+internal data class ConversationStyleModelIdentity(val key: String, val legacyKey: String? = null)
+
+internal data class ConversationStyleModelTarget(
+    val identity: ConversationStyleModelIdentity,
+    val label: String,
+    val detail: String,
+    val local: Boolean,
+)
+
 /** Presentation only. No capabilities, approval state, memory, tools or server credentials. */
 internal data class ConversationStyleSettings(
     val selected: String = NEUTRAL_STYLE,
     val presets: List<ConversationStylePreset> = emptyList(),
     val modelOverrides: Map<String, String> = emptyMap(),
+    val modelLabels: Map<String, String> = emptyMap(),
 ) {
     fun resolve(modelKey: String? = null): ConversationStyleSelection {
-        val id = modelKey?.let(modelOverrides::get) ?: selected
+        return selection(modelKey?.let(modelOverrides::get))
+    }
+
+    fun overrideFor(identity: ConversationStyleModelIdentity?): String? =
+        identity?.let { modelOverrides[it.key] ?: it.legacyKey?.let(modelOverrides::get) }
+
+    fun resolveForModel(identity: ConversationStyleModelIdentity?): ConversationStyleSelection =
+        selection(overrideFor(identity))
+
+    private fun selection(override: String?): ConversationStyleSelection {
+        val id = override?.takeUnless { it == INHERIT_STYLE } ?: selected
         return when (id) {
             NEUTRAL_STYLE, MODEL_STANDARD_STYLE -> ConversationStyleSelection(id)
             else -> presets.firstOrNull { it.id == id }?.let { ConversationStyleSelection(id, it) }
@@ -45,7 +70,17 @@ internal data class ConversationStyleSettings(
         selected = if (selected == id) NEUTRAL_STYLE else selected,
         presets = presets.filterNot { it.id == id },
         modelOverrides = modelOverrides.filterValues { it != id },
+        modelLabels = modelLabels.filterKeys { modelOverrides[it] != id },
     )
+
+    fun withModelOverride(target: ConversationStyleModelTarget, style: String): ConversationStyleSettings =
+        copy(
+            modelOverrides = modelOverrides + (target.identity.key to style),
+            modelLabels = modelLabels + (target.identity.key to target.label.filterNot(Char::isISOControl).take(180).ifBlank { "登録済みモデル" }),
+        )
+
+    fun clearModelOverride(key: String): ConversationStyleSettings =
+        copy(modelOverrides = modelOverrides - key, modelLabels = modelLabels - key)
 
     fun validate(): ConversationStyleSettings {
         require(presets.size <= 12) { "プリセットは12件まで保存できます。" }
@@ -63,15 +98,44 @@ internal data class ConversationStyleSettings(
             }) { "モデルのロール区切り記号や制御文字は使用できません。" }
         }
         val ids = presets.map { it.id }.toSet() + setOf(NEUTRAL_STYLE, MODEL_STANDARD_STYLE)
-        require(selected in ids && modelOverrides.values.all { it in ids }) { "存在しないスタイルです。" }
+        require(selected in ids && modelOverrides.values.all { it in ids || it == INHERIT_STYLE }) { "存在しないスタイルです。" }
         require(modelOverrides.keys.all { k ->
-            (k.startsWith("local:") || k.startsWith("remote:")) &&
-                k.substringAfter(':').isNotBlank() && k.length <= 260 && k.none(Char::isISOControl)
+            k.none(Char::isISOControl) && when {
+                k.startsWith("local:") || k.startsWith("remote:") ->
+                    k.substringAfter(':').isNotBlank() && k.length <= 260
+                k.startsWith("local-id:") -> k.substringAfter(':').matches(HEX)
+                k.startsWith("remote-profile:") -> k.substringAfter(':').substringBefore(':').matches(HEX) &&
+                    k.substringAfter(':').substringAfter(':', "").isNotBlank() && k.length <= 340
+                else -> false
+            }
         }) { "モデル識別子が不正です。" }
+        require(modelLabels.keys.all { it in modelOverrides } &&
+            modelLabels.values.all { it.isNotBlank() && it.length <= 180 && it.none(Char::isISOControl) }) {
+            "モデル表示名が不正です。"
+        }
         return this
     }
 
     companion object {
+        private val HEX = Regex("[0-9a-f]{64}")
+        private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+        /** Import-managed GGUF names are content hashes. LiteRT and other registered paths use
+         * their existing immutable import instance; never read/hash a multi-GB model here. */
+        fun localIdentity(path: String?): ConversationStyleModelIdentity? {
+            val legacy = localModelKey(path) ?: return null
+            val file = File(requireNotNull(path))
+            val identity = if (file.extension.equals("gguf", true) && file.nameWithoutExtension.matches(HEX))
+                "gguf:" + file.nameWithoutExtension else "path:" + file.absoluteFile.normalize().path
+            return ConversationStyleModelIdentity("local-id:" + digest(identity), legacy)
+        }
+
+        fun remoteIdentity(model: String?, scope: String): ConversationStyleModelIdentity? {
+            val legacy = remoteModelKey(model) ?: return null
+            return ConversationStyleModelIdentity("remote-profile:" + digest(scope) + ":" + legacy.substringAfter(':'), legacy)
+        }
+
         fun localModelKey(path: String?): String? = path?.takeIf(String::isNotBlank)?.let { "local:" + File(it).name }
         fun remoteModelKey(model: String?): String? = model?.trim()?.takeIf(String::isNotEmpty)?.let { "remote:" + it }
     }
@@ -84,7 +148,7 @@ internal object ConversationStyleCodec {
     fun encode(settings: ConversationStyleSettings): String {
         settings.validate()
         return JsonObject().apply {
-            addProperty("version", 1)
+            addProperty("version", 2)
             addProperty("selected", settings.selected)
             add("presets", com.google.gson.JsonArray().apply {
                 settings.presets.forEach { p ->
@@ -99,14 +163,19 @@ internal object ConversationStyleCodec {
             add("modelOverrides", JsonObject().apply {
                 settings.modelOverrides.forEach { (key, value) -> addProperty(key, value) }
             })
+            add("modelLabels", JsonObject().apply {
+                settings.modelLabels.forEach { (key, value) -> addProperty(key, value) }
+            })
         }.toString()
     }
 
     fun decode(raw: String): ConversationStyleSettings {
         require(raw.length <= MAX_JSON_CHARS) { "JSONが大きすぎます。" }
         val root = JsonParser.parseString(raw).asJsonObject
-        require(root.get("version")?.toString() == "1") { "未対応の設定形式です。" }
-        require(root.keySet() == setOf("version", "selected", "presets", "modelOverrides"))
+        val version = root.get("version")?.toString()
+        require(version == "1" || version == "2") { "未対応の設定形式です。" }
+        val keys = setOf("version", "selected", "presets", "modelOverrides")
+        require(root.keySet() == if (version == "2") keys + "modelLabels" else keys)
         fun string(o: JsonObject, key: String): String {
             val item = o.get(key)
             require(item != null && item.isJsonPrimitive && item.asJsonPrimitive.isString)
@@ -121,9 +190,12 @@ internal object ConversationStyleCodec {
         }
         val overrides = root.getAsJsonObject("modelOverrides")
         require(overrides.size() <= 24)
+        val labels = if (version == "2") root.getAsJsonObject("modelLabels") else JsonObject()
+        require(labels.size() <= 24)
         return ConversationStyleSettings(
             selected = string(root, "selected"), presets = presets,
             modelOverrides = overrides.keySet().associateWith { string(overrides, it) },
+            modelLabels = labels.keySet().associateWith { string(labels, it) },
         ).validate()
     }
 
