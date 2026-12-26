@@ -1,14 +1,11 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.conversation.*
 import io.github.ninbyo02.lami.db.AppDatabase
@@ -33,10 +30,16 @@ internal fun conversationStyleLocalTargets(
     }
     val genieX = (registered + listOfNotNull(routing.genieX.shared, routing.genieX.legacyNpu, routing.genieX.legacyGeneric))
         .mapNotNull { target(it.path, it.displayName, "GenieX") }
-    return (genieX + listOfNotNull(
+    val targets = (genieX + listOfNotNull(
         target(routing.npuModelPath, routing.npuModelDisplayName, "LiteRT-LM / NPU"),
         target(routing.genericModelPath, routing.genericModelDisplayName, "LiteRT-LM / CPU・GPU"),
-    )).distinctBy { it.identity.key }.sortedBy { it.label.lowercase() }
+    )).distinctBy { it.identity.key }
+    val counts = targets.groupingBy { it.label }.eachCount()
+    return targets.map { target ->
+        if ((counts[target.label] ?: 0) > 1)
+            target.copy(label = "${target.label} [${target.identity.key.takeLast(8)}]")
+        else target
+    }.sortedBy { it.label.lowercase() }
 }
 
 private data class StyleServer(val url: String, val label: String, val active: Boolean)
@@ -190,4 +193,3 @@ internal fun ConversationStyleModelPicker(
         }
     }
 }
-

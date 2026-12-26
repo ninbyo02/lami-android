@@ -108,6 +108,12 @@ class ConversationStyleSettingsTest {
         assertEquals(3, targets.size)
         assertEquals(setOf("表示名", "NPU", "CPU"), targets.map { it.label }.toSet())
         assertTrue(targets.all { it.local })
+        val sameNames = conversationStyleLocalTargets(emptyList(), LocalModelRoutingSettings(
+            npuModelPath = "/a/model.litertlm", npuModelDisplayName = "同名",
+            genericModelPath = "/b/model.litertlm", genericModelDisplayName = "同名",
+        ))
+        assertEquals(2, sameNames.map { it.label }.distinct().size)
+        assertTrue(sameNames.all { it.label.startsWith("同名 [") })
     }
 
     @Test fun acceptedStyleSnapshotResolvesActualReroutedLocalModel() = runBlocking {
