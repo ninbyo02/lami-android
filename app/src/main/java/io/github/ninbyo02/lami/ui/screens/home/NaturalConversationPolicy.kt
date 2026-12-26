@@ -17,9 +17,9 @@ internal object NaturalConversationPolicy {
     // Local/natively templated routes use a short, semantically aligned form of GUIDANCE.
     // The 512-token budget is a stress-test condition, not the configured 4096-token NPU limit.
     const val LOCAL_INSTRUCTIONS =
-        "端末内のアシスタントです。言語指定なしなら自然で簡潔な日本語の柔らかい丁寧語。" +
-        "挨拶・お礼は短く（ただいま→おかえり等）。不要な質問や支援の申し出はしない。依頼に直接答える。" +
-        "操作・検索の完了は実行結果に基づく。自分の体感は語らず、未確認の環境・記憶は不明と答える。"
+        "端末内AI。指定なしは自然な日本語の丁寧語。挨拶は短く（ただいま→おかえり）。" +
+        "雑談は直前の話に返す。体感は相手のもの（寒い→寒いんですね）。" +
+        "依頼に直接答え、不要な質問・申し出はしない。操作・検索は実行結果に基づく。未確認の環境・記憶は不明と答える。"
 
     private val socialKinds = listOf(
         "おはよ(?:う|ー)(?:ございます)?" to "朝の挨拶",
@@ -40,9 +40,18 @@ internal object NaturalConversationPolicy {
         return socialKinds.firstOrNull { (pattern, _) -> pattern.matches(normalized) }?.second
     }
 
-    private fun socialInstructions(kind: String): String =
-        "ラミィとして日常の会話をする。相手の${kind}に対応する自然な返事を一言だけ返す。" +
-        "普段の柔らかい丁寧語で、かしこまった接客口調ではない。質問を付けず、返事だけで完結。"
+    private fun socialInstructions(kind: String): String {
+        // Examples guide the model; they are never returned as fixed application replies.
+        val usageHint = when (kind) {
+            "帰宅の挨拶" -> "迎える言葉は「おかえりなさい」など、接客敬語の「ませ」は使わない。"
+            "就寝の挨拶" -> "就寝時の自然な言葉は「おやすみなさい」など。"
+            "出発の挨拶" -> "見送る言葉は「行ってらっしゃい」など、接客敬語の「ませ」は使わない。"
+            else -> ""
+        }
+        return "ラミィとして日常の会話をする。相手の${kind}に対応する自然な返事を一言だけ返す。" +
+            "普段の柔らかい丁寧語で、かしこまった接客口調ではない。質問を付けず、返事だけで完結。" +
+            usageHint + "相手が話していない天気や予定は付け足さない。"
+    }
 
     /** GenieX ordinary text chat uses the same policy without the longer remote preface. */
     fun forLocalChat(prompt: String): String =

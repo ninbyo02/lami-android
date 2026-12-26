@@ -30,6 +30,25 @@ class NaturalConversationPolicyTest {
         }
     }
 
+    @Test fun reciprocalGreetingUsesSpecificExampleWithoutReplacingModelReply() {
+        val cases = mapOf(
+            "ただいま" to "おかえりなさい",
+            "おやすみなさい" to "おやすみなさい",
+            "行ってきます" to "行ってらっしゃい",
+        )
+        cases.forEach { (prompt, example) ->
+            val guide = NaturalConversationPolicy.forLocalChat(prompt)
+            assertEquals(guide, NaturalConversationPolicy.forRemote(null, false, prompt))
+            assertTrue(guide.contains(example))
+            assertTrue(guide.contains("相手が話していない天気や予定は付け足さない"))
+            assertTrue(guide.contains("質問を付けず"))
+            assertNotEquals(example, guide)
+        }
+        assertTrue(NaturalConversationPolicy.forLocalChat("こんにちは").contains("天気や予定は付け足さない"))
+        assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat("今日は寒いね"))
+        assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat("おやすみ、明日の予定を教えて"))
+    }
+
     @Test fun greetingWithTaskOrMediaIsNotReduced() {
         listOf("こんにちは、明日の予定を教えて", "ありがとう。次の問題を出して", "今日は寒いね",
             "ただいま。部屋の温度は？", "ちょっと相談していい？").forEach {

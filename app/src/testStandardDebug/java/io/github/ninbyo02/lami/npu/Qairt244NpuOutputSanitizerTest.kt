@@ -249,6 +249,24 @@ class Qairt244NpuOutputSanitizerTest {
     }
 
     @Test
+    fun `reciprocal farewell and polite greeting are not false prompt echoes`() {
+        listOf("おはようございます", "こんにちは！", "またね", "また明日。", "じゃあね!", "バイバイ").forEach { greeting ->
+            val result = Qairt244NpuOutputSanitizer.sanitize(greeting, greeting)
+            assertEquals(greeting, result.sanitizedOutput)
+            assertFalse(result.removedPromptEcho)
+
+            val explicitUserTurn = Qairt244NpuOutputSanitizer.sanitize("user: " + greeting, greeting)
+            assertEquals("", explicitUserTurn.sanitizedOutput)
+            assertTrue(explicitUserTurn.removedPromptEcho)
+        }
+        listOf("ただいま", "行ってきます", "また明日、予定を確認して", "おはようございますか？").forEach { prompt ->
+            val echo = Qairt244NpuOutputSanitizer.sanitize(prompt, prompt)
+            assertEquals("", echo.sanitizedOutput)
+            assertTrue(echo.removedPromptEcho)
+        }
+    }
+
+    @Test
     fun `keeps observed short prompt comparison responses non empty`() {
         val cases = listOf(
             "q" to "どうしますか？",

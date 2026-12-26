@@ -137,8 +137,8 @@ class LocalInferenceOutputPolicyTest {
     }
 
     @Test
-    fun `accepts reciprocal bedtime greeting but rejects non social echo`() {
-        for (greeting in listOf("おやすみ", "おやすみなさい")) {
+    fun `accepts reciprocal greetings but rejects non social echo`() {
+        for (greeting in listOf("おやすみ", "おやすみなさい", "おはようございます", "またね", "また明日。")) {
             val reply = LocalInferenceOutputPolicy.evaluateLocalCandidate(
                 userPrompt = greeting,
                 response = greeting,

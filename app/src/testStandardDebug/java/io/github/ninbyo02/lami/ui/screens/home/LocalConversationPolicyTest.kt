@@ -28,11 +28,14 @@ class LocalConversationPolicyTest {
     fun `local natural conversation policy keeps the small engine input budget`() {
         val instruction = LocalConversationPolicy.SYSTEM_INSTRUCTION
         assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, instruction)
-        assertTrue(instruction.contains("柔らかい丁寧語"))
-        assertTrue(instruction.contains("不要な質問や支援の申し出はしない"))
-        assertTrue(instruction.contains("ただいま→おかえり等"))
-        assertTrue(instruction.contains("操作・検索の完了は実行結果に基づく"))
+        assertTrue(instruction.contains("自然な日本語の丁寧語"))
+        assertTrue(instruction.contains("不要な質問・申し出はしない"))
+        assertTrue(instruction.contains("ただいま→おかえり"))
+        assertTrue(instruction.contains("操作・検索は実行結果に基づく"))
         assertTrue(instruction.contains("未確認の環境・記憶は不明と答える"))
+        assertTrue(instruction.contains("雑談は直前の話に返す"))
+        assertTrue(instruction.contains("体感は相手のもの"))
+        assertTrue(instruction.length <= 131)
         val plan = NpuConversationBudgetPolicy.plan(
             listOf(
                 LocalConversationTurn(LocalConversationRole.USER, "今日は寒いですね。"),
