@@ -38,6 +38,8 @@ internal class LamiSelectedVoiceEngine(
         data class StopForVoiceInput(val finished: kotlinx.coroutines.CompletableDeferred<Unit>) : Command
         data class Speak(val text: String, val replace: Boolean, val authorization: SpeechOutputAuthorization? = null) : Command
         data class SpeakReply(val messageId: Int, val text: String) : Command
+        data class ReadAlong(val speech: ChatReadAlongSpeech) : Command
+        data class StopReadAlong(val speech: ChatReadAlongSpeech) : Command
         data class AppendReply(val messageId: Int, val text: String) : Command
         data object FinishReply : Command
         data object PrepareForReply : Command
@@ -61,7 +63,7 @@ internal class LamiSelectedVoiceEngine(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val preferred = MutableStateFlow<String?>(null)
-    private val commands = Channel<Command>(Channel.UNLIMITED, onUndeliveredElement = { (it as? Command.Speak)?.authorization?.revoke() })
+    private val commands = Channel<Command>(Channel.UNLIMITED, onUndeliveredElement = ::discard)
     private val closed = AtomicBoolean()
     private val speaking = MutableStateFlow(false)
     override val isSpeaking = speaking.asStateFlow()
@@ -73,6 +75,7 @@ internal class LamiSelectedVoiceEngine(
     private var activeModelId: String? = null
     private var queueStopped = false
     private var reply: Reply? = null
+    private var readAlong: ChatReadAlongSpeech? = null
     private var wakePlayback: Closeable? = null
 
     init {
@@ -102,7 +105,7 @@ internal class LamiSelectedVoiceEngine(
                     commands.receive()
                 }
                 if (closed.get()) {
-                    (command as? Command.Speak)?.authorization?.revoke()
+                    discard(command)
                     break
                 }
                 if (awaitingInitialSelection) {
@@ -112,7 +115,7 @@ internal class LamiSelectedVoiceEngine(
                         is Command.Stop, is Command.StopForVoiceInput -> {
                             pending.forEach { request ->
                                 if (request is Command.PrepareBackchannel) request.finished.complete(null)
-                                if (request is Command.Speak) request.authorization?.revoke()
+                                discard(request)
                             }
                             pending.clear()
                         }
@@ -131,11 +134,23 @@ internal class LamiSelectedVoiceEngine(
                     }
                     is Command.Speak -> {
                         finishReply()
+                        if (command.replace) readAlong = null
                         play(command)
                     }
                     is Command.SpeakReply -> {
                         finishReply()
+                        readAlong = null
                         playReply(command)
+                    }
+                    is Command.ReadAlong -> {
+                        finishReply()
+                        playReadAlong(command.speech)
+                    }
+                    is Command.StopReadAlong -> {
+                        if (readAlong === command.speech) {
+                            readAlong = null
+                            delegate?.stop()
+                        }
                     }
                     is Command.AppendReply -> appendReply(command)
                     Command.FinishReply -> finishReply()
@@ -166,6 +181,7 @@ internal class LamiSelectedVoiceEngine(
                     }
                     is Command.Stop -> {
                         finishReply()
+                        readAlong = null
                         queueStopped = true
                         delegate?.let {
                             if (command.keepIdleVoice && it is LamiChatModelVoiceEngine) it.stopForNewReply() else it.stop()
@@ -177,7 +193,7 @@ internal class LamiSelectedVoiceEngine(
                 }
             }
         } finally {
-            pending.forEach { (it as? Command.Speak)?.authorization?.revoke() }
+            pending.forEach(::discard)
             withContext(NonCancellable) {
                 try {
                     finishReply()
@@ -218,6 +234,12 @@ internal class LamiSelectedVoiceEngine(
     }
     fun stopForNewReply() = enqueue(Command.Stop(keepIdleVoice = true))
     fun speakForReply(messageId: Int, text: String) = enqueue(Command.SpeakReply(messageId, text))
+    fun speakReadAlong(speech: ChatReadAlongSpeech) = enqueue(Command.ReadAlong(speech))
+    fun stopReadAlong(speech: ChatReadAlongSpeech) {
+        if (speech.state.value == ChatReadAlongPlayback.Ended) return
+        speech.finish()
+        enqueue(Command.StopReadAlong(speech))
+    }
     fun appendReplySpeech(messageId: Int, text: String) = enqueue(Command.AppendReply(messageId, text))
     fun finishReplySpeech() = enqueue(Command.FinishReply)
     fun prepareForReply() = enqueue(Command.PrepareForReply)
@@ -251,7 +273,15 @@ internal class LamiSelectedVoiceEngine(
     }
 
     private fun enqueue(command: Command) {
-        if (closed.get() || commands.trySend(command).isFailure) (command as? Command.Speak)?.authorization?.revoke()
+        if (closed.get() || commands.trySend(command).isFailure) discard(command)
+    }
+
+    private fun discard(command: Command) {
+        when (command) {
+            is Command.Speak -> command.authorization?.revoke()
+            is Command.ReadAlong -> command.speech.finish()
+            else -> Unit
+        }
     }
 
     private suspend fun play(request: Command.Speak) {
@@ -279,6 +309,19 @@ internal class LamiSelectedVoiceEngine(
             releaseAfterPlayback(active, request.messageId)
         } else {
             presentationReady.value = request.messageId
+        }
+        if (active != null) publishBusy(active.isSpeaking.value)
+    }
+
+    private suspend fun playReadAlong(request: ChatReadAlongSpeech) {
+        if (request.state.value == ChatReadAlongPlayback.Ended) return
+        val active = selectEngine(replace = true)
+        playback.clear()
+        readAlong = request
+        when (active) {
+            is AndroidTtsController -> active.speakReadAlong(request)
+            is LamiChatModelVoiceEngine -> active.speakReadAlong(request)
+            else -> request.finish()
         }
         if (active != null) publishBusy(active.isSpeaking.value)
     }
@@ -406,6 +449,7 @@ internal class LamiSelectedVoiceEngine(
     private suspend fun disposeDelegate() {
         val previous = delegate
         delegate = null
+        readAlong = null
         activeModelId = null
         playback.clear()
         previous?.shutdownAndAwait()
