@@ -70,8 +70,8 @@ internal data class LiteRtLmMediaRoute(
         imageFiles: List<File>,
         audioFile: File?,
         claimRetry: ((Exception) -> Boolean)? = null,
-        onPartial: (String) -> Unit,
         systemInstruction: String = LocalConversationPolicy.SYSTEM_INSTRUCTION,
+        onPartial: (String) -> Unit,
     ): LiteRtMediaReply = withContext(Dispatchers.IO) {
         val usesImages = imageFiles.isNotEmpty() || initialTurns.any { it.imageFilePaths.isNotEmpty() }
         val usesAudio = audioFile != null || initialTurns.any { it.audioFilePath != null }
