@@ -1,0 +1,51 @@
+package io.github.ninbyo02.lami.ui.screens.home
+
+import java.text.Normalizer
+
+/** Response style only: this does not grant execution authority or alter memory policy. */
+internal object NaturalConversationPolicy {
+    const val GUIDANCE =
+        "話し相手として自然に会話する。日本語は柔らかいです・ます調を基本に、相手の発言へ直接答える。" +
+        "挨拶・お礼・雑談は短い返事で自然に完結してよい。求められていない助言や支援の申し出は付け足さない。" +
+        "相談は聞き、明確な依頼には具体的な答えを先に伝え、必要な時だけ確認する。誤りには率直に答える。" +
+        "天気や体調などは相手の体験として受け止め、自分が同じ感覚を持つように語らない。" +
+        "過去の会話・環境・操作や検索の結果は実際に得た情報だけに基づく。" +
+        "確認できない情報について聞かれたら、不明だと明示して必要なことだけ確認する。"
+
+    const val REMOTE_INSTRUCTIONS = "あなたはラミィ（LAMI）です。" + GUIDANCE
+
+    private val socialKinds = listOf(
+        "おはよ(?:う|ー)(?:ございます)?" to "朝の挨拶",
+        "こんにちは|こんにちわ" to "昼の挨拶",
+        "こんばんは|こんばんわ" to "夜の挨拶",
+        "ただいま(?:戻りました)?" to "帰宅の挨拶",
+        "おやすみ(?:なさい)?" to "就寝の挨拶",
+        "(?:どうも)?ありがとう(?:ございます|ございました)?" to "感謝の言葉",
+        "行ってきます|いってきます" to "出発の挨拶",
+        "またね|また明日|じゃあね|バイバイ" to "別れの挨拶",
+    ).map { (phrase, kind) -> Regex("(?:$phrase)[\\s。、.!?〜～]*") to kind }
+
+    /** Match only a full social utterance, not e.g. 「こんにちは、予定を確認して」.
+     * This selects a system instruction; the model still generates the entire reply.
+     */
+    internal fun socialKind(prompt: String): String? {
+        val normalized = Normalizer.normalize(prompt, Normalizer.Form.NFKC).trim()
+        return socialKinds.firstOrNull { (pattern, _) -> pattern.matches(normalized) }?.second
+    }
+
+    private fun socialInstructions(kind: String): String =
+        "ラミィとして日常の会話をする。相手の${kind}に対応する自然な返事を一言だけ返す。" +
+        "普段の柔らかい丁寧語で、かしこまった接客口調ではない。質問を付けず、返事だけで完結。"
+
+    /** Explicit/specialized roles and media-bearing requests cannot be narrowed to a greeting. */
+    fun forRemote(
+        explicit: String?,
+        useCodex: Boolean,
+        prompt: String = "",
+        hasMediaOrContext: Boolean = false,
+    ): String? {
+        if (useCodex || explicit != null) return explicit
+        if (!hasMediaOrContext) socialKind(prompt)?.let { return socialInstructions(it) }
+        return REMOTE_INSTRUCTIONS
+    }
+}
