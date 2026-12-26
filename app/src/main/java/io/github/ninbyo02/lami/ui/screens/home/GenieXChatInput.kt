@@ -31,6 +31,38 @@ internal fun Message.chatAttachmentUris(): List<Uri> {
     return strings.map(Uri::parse)
 }
 
+private const val GENIEX_CHAT_CONTEXT_CHARACTERS = 3_000
+
+/**
+ * Normal product text chat uses one system-role style instruction and native model templating.
+ * Keep contextual/media and live inference on their existing routes. Reserve the instruction
+ * inside the existing text budget rather than expanding the history window.
+ */
+internal fun buildGenieXProductConversation(
+    messages: List<Message>,
+    currentTurn: GenieXTurn,
+    imageSupported: Boolean,
+    audioSupported: Boolean,
+    ordinaryTextPrompt: String?,
+    guideLiveReply: Boolean,
+): List<GenieXTurn> {
+    val turns = buildGenieXConversation(
+        messages, currentTurn, imageSupported, audioSupported,
+        reservedContextCharacters = if (guideLiveReply) LIVE_CONVERSATION_INSTRUCTIONS.length else 0,
+    )
+    if (guideLiveReply) return liveConversationGenieXTurns(turns)
+    if (ordinaryTextPrompt == null || turns.any { it.orderedImagePaths.isNotEmpty() || it.audioPath != null }) {
+        return turns
+    }
+    val instruction = NaturalConversationPolicy.forLocalChat(ordinaryTextPrompt)
+    // Do not push an already very long current input beyond the established budget.
+    if (currentTurn.text.length + instruction.length > GENIEX_CHAT_CONTEXT_CHARACTERS) return turns
+    return listOf(GenieXTurn("system", instruction)) + buildGenieXConversation(
+        messages, currentTurn, imageSupported, audioSupported,
+        reservedContextCharacters = instruction.length,
+    )
+}
+
 internal fun buildGenieXConversation(
     messages: List<Message>,
     currentTurn: GenieXTurn,
@@ -39,7 +71,7 @@ internal fun buildGenieXConversation(
     reservedContextCharacters: Int = 0,
 ): List<GenieXTurn> {
     // Budget the 4096-token window for the prompt, reply, and optional media.
-    var remainingHistoryCharacters = (3_000 - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
+    var remainingHistoryCharacters = (GENIEX_CHAT_CONTEXT_CHARACTERS - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
     var includeRecentMedia = (imageSupported || audioSupported) &&
         currentTurn.orderedImagePaths.isEmpty() && currentTurn.audioPath == null
     val history = mutableListOf<GenieXTurn>()
