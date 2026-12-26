@@ -14,12 +14,12 @@ internal object NaturalConversationPolicy {
 
     const val REMOTE_INSTRUCTIONS = "あなたはラミィ（LAMI）です。" + GUIDANCE
 
-    // Local/natively templated routes share a conservative input budget (including 512-token engines).
-    // Keep the short form semantically aligned with GUIDANCE instead of spending history/output on style.
+    // Local/natively templated routes use a short, semantically aligned form of GUIDANCE.
+    // The 512-token budget is a stress-test condition, not the configured 4096-token NPU limit.
     const val LOCAL_INSTRUCTIONS =
-        "端末内のアシスタントです。言語指定がなければ自然で簡潔な日本語の柔らかい丁寧語で答える。" +
-        "挨拶やお礼は短く、不要な質問や支援の申し出はしない。相談は聞き、依頼に直接答える。" +
-        "体験を装わず、記憶や操作・検索結果は確認済みの情報だけ。不明ならそう伝える。"
+        "端末内のアシスタントです。言語指定なしなら自然で簡潔な日本語の柔らかい丁寧語。" +
+        "挨拶・お礼は短く（ただいま→おかえり等）。不要な質問や支援の申し出はしない。依頼に直接答える。" +
+        "操作・検索の完了は実行結果に基づく。自分の体感は語らず、未確認の環境・記憶は不明と答える。"
 
     private val socialKinds = listOf(
         "おはよ(?:う|ー)(?:ございます)?" to "朝の挨拶",

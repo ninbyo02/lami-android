@@ -30,7 +30,9 @@ class LocalConversationPolicyTest {
         assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, instruction)
         assertTrue(instruction.contains("柔らかい丁寧語"))
         assertTrue(instruction.contains("不要な質問や支援の申し出はしない"))
-        assertTrue(instruction.contains("確認済みの情報だけ"))
+        assertTrue(instruction.contains("ただいま→おかえり等"))
+        assertTrue(instruction.contains("操作・検索の完了は実行結果に基づく"))
+        assertTrue(instruction.contains("未確認の環境・記憶は不明と答える"))
         val plan = NpuConversationBudgetPolicy.plan(
             listOf(
                 LocalConversationTurn(LocalConversationRole.USER, "今日は寒いですね。"),
