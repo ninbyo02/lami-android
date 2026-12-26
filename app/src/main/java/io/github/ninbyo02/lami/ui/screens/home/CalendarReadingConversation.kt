@@ -10,6 +10,7 @@ import io.github.ninbyo02.lami.skills.calendar.GoogleCalendarReader
 import io.github.ninbyo02.lami.skills.calendar.calendarAgendaMessage
 import io.github.ninbyo02.lami.skills.calendar.calendarAgendaSpeechContent
 import io.github.ninbyo02.lami.skills.calendar.requestsCalendarSpeechDetails
+import io.github.ninbyo02.lami.laya.LayaIntentResolver
 import io.github.ninbyo02.lami.task.TaskPlan
 import io.github.ninbyo02.lami.task.currentWeekCalendarTask
 import java.util.UUID
@@ -54,7 +55,10 @@ internal class CalendarReadingConversation(
         val submitter = submitWeekTask?.takeUnless { deferReply }
         val task = submitter?.let { currentWeekCalendarTask(prompt, intent) }
         val stage = if (task != null) CalendarReadingStage.SUBMITTING_TASK else CalendarReadingStage.READING
-        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, intent, prompt, stage, deferReply)
+        val effectiveIntent = if (task == null && LayaIntentResolver.compoundReadOrder(prompt) != null) {
+            CalendarReadIntent.Invalid("複数の確認を行うには通常チャットのタスク機能を使用してください。まだ確認していません。")
+        } else intent
+        val owner = CalendarReadingSession(UUID.randomUUID().toString(), chatId, effectiveIntent, prompt, stage, deferReply)
         latestId = owner.id
         pending = owner
         job = scope.launch {
@@ -66,8 +70,8 @@ internal class CalendarReadingConversation(
                 }
                 messages.user(chatId, prompt, emptyList())
                 if (!owns(owner)) return@launch
-                if (intent is CalendarReadIntent.Invalid) {
-                    answer(owner, intent.message)
+                if (effectiveIntent is CalendarReadIntent.Invalid) {
+                    answer(owner, effectiveIntent.message)
                 } else if (!hasPermission()) pending = owner.copy(stage = CalendarReadingStage.PERMISSION)
                 else obtain(owner)
             } catch (cancelled: CancellationException) { throw cancelled }

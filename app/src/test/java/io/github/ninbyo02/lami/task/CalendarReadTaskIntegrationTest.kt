@@ -114,6 +114,55 @@ class CalendarReadTaskIntegrationTest : TaskRoomFixture() {
         assertFalse(result.text.contains('\uFFFD'))
     }
 
+    @Test fun compoundReadPreservesOrderPermissionResumeIdempotencyAndLocalOnlyProjection() = runBlocking {
+        val fixture = tasks()
+        val chatId = fixture.database.chatDao().insertChat(Chat(title = "複合照会")).toInt()
+        val raw = "LAMIの推論状態と今週の予定を確認して"
+        val plan = requireNotNull(currentWeekCalendarTask(raw, requireNotNull(calendarReadIntent(raw, weekClock))))
+        val permission = AtomicBoolean(false)
+        val reads = AtomicInteger()
+        val statuses = AtomicInteger()
+        val calendar = CalendarReadTask(GoogleCalendarReader {
+            assertEquals(week, it)
+            reads.incrementAndGet()
+            agenda(it)
+        }, permission::get)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val foreground = TaskForeground()
+        val runner = TaskRunner(fixture.repository, foreground, Dispatchers.Default, execute = { step ->
+            when (TaskCapability.fromId(step.descriptor.capabilityId)) {
+                TaskCapability.RUNTIME_STATUS -> { statuses.incrementAndGet(); StepOutcome.Success("端末内の状態") }
+                TaskCapability.CALENDAR_WEEK -> calendar.execute(step)
+                else -> error("Unexpected capability")
+            }
+        })
+        val runtime = TaskRuntime(fixture.repository, runner, foreground, scope)
+        runtime.onVisible(Any())
+        try {
+            val id = runtime.submit("compound-read", chatId, plan)
+            val blocked = fixture.awaitSnapshot(id) { it.task.blockedReason == TaskBlock.CALENDAR_PERMISSION_REQUIRED }
+            assertEquals(listOf(TaskCapability.RUNTIME_STATUS.id, TaskCapability.CALENDAR_WEEK.id),
+                blocked.steps.map { it.step.descriptor.capabilityId })
+            assertEquals(1, statuses.get())
+            assertEquals(0, reads.get())
+            assertEquals(id, runtime.submit("compound-read", chatId, plan))
+            permission.set(true)
+            assertEquals(CommandCode.ACCEPTED, runtime.dispatch(fixture.command(id, CommandKind.RESUME)).code)
+            fixture.awaitSnapshot(id) { it.task.finalMessageId != null }
+            fixture.repository.publishFinal(id)
+            assertEquals(1, statuses.get())
+            assertEquals(1, reads.get())
+            val rows = fixture.database.messageDao().getAllMessages(chatId).first()
+            assertEquals(raw, rows.first().message)
+            assertEquals(2, rows.size)
+            assertTrue(rows.last().isCalendarReadHistory())
+            assertTrue(requireNotNull(rows.last().localSourceSummary).contains("端末だけの予定"))
+            assertTrue(requireNotNull(rows.last().localSourceSummary).contains("端末内の状態"))
+            assertEquals(listOf(rows.first()), rows.modelChatHistory())
+            assertEquals(listOf(rows.first()), ChatRepository(fixture.database).getRecentModelMessages(chatId, 20))
+        } finally { scope.cancel() }
+    }
+
     private fun agenda(query: CalendarQuery) = CalendarAgenda(query, 1, listOf(CalendarAgendaEntry(
         1, GoogleCalendar(1, "テスト用", "fixture@example.invalid"), "端末だけの予定",
         query.startMillis + 3600_000, query.startMillis + 7200_000,

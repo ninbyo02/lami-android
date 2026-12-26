@@ -39,6 +39,20 @@ class SesameControllerTest {
     }
 
     @Test
+    fun changedRegistrationCannotEnterConversationReadOrPrepare() = runTest {
+        val f = Fixture()
+        val original = requireNotNull(f.store.config).registration()
+        val changed = original.copy(revision = "previous-revision")
+        val status = requireNotNull(f.controller.refresh(expectedRegistration = changed))
+        assertEquals(SesameOperationOutcome.CANCELLED, status.outcome)
+        assertFalse(status.commandAttempted)
+        assertNull(f.controller.prepare(SesameAction.UNLOCK, expectedRegistration = changed))
+        assertEquals(0, f.api.reads)
+        assertTrue(f.api.commands.isEmpty())
+        f.assertFinished()
+    }
+
+    @Test
     fun readOnlyRegistrationCanRefreshButCannotPrepareAnOperation() = runTest {
         val f = Fixture(config(secretKey = ""))
         f.controller.refresh()

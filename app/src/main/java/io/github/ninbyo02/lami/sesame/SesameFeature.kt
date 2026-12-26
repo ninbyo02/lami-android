@@ -46,6 +46,7 @@ internal fun SesameFeatureDialog(
     forceConfirmation: Boolean = false,
     confirmedInConversation: Boolean = false,
     expectedRegistration: SesameRegistration? = null,
+    expectedDeviceProposal: io.github.ninbyo02.lami.laya.LayaDeviceProposal? = null,
     conversationRequestId: String? = null,
     onPendingPrepared: (SesamePendingAction) -> Unit = {},
     onOperationFinished: (SesameOperationResult) -> Unit = {},
@@ -121,6 +122,7 @@ internal fun SesameFeatureDialog(
             forceConfirmation = forceConfirmation,
             confirmedInConversation = confirmedInConversation,
             expectedRegistration = expectedRegistration,
+            expectedDeviceProposal = expectedDeviceProposal,
             authenticateUnlock = authenticate,
             onPendingPrepared = {
                 ownedPending.set(it)

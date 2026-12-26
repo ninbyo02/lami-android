@@ -229,6 +229,8 @@ import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
+import io.github.ninbyo02.lami.db.entity.INTENT_MEMORY_HISTORY_SOURCE
+import io.github.ninbyo02.lami.memory.*
 import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.db.entity.toInferenceStats
@@ -6306,16 +6308,82 @@ internal fun Home(
             currentLocation = currentLocationReader,
             gpsLocation = gpsLocationReader,
             chatTimers = chatTimers,
+            newIntentReviewModel = {
+                if (LayaChatTrial.intentReviewEnabled(context.applicationContext))
+                    LayaChatTrial.replyModel(context.applicationContext)?.let {
+                        createLayaLightingReplyModel(context.applicationContext, it)
+                    }
+                else null
+            },
         )
     }
     val inlineRemoteState by remoteConversation.state.collectAsState()
     var sesameComposerVoiceTurn by remember(effectiveChatId) { mutableStateOf<Pair<String, String>?>(null) }
+    var localDeviceBusy by remember { mutableStateOf(false) }
+    val intentMemoryManager = remember(context.applicationContext) { AndroidMemoryManager.get(context.applicationContext) }
+    LaunchedEffect(intentMemoryManager) { intentMemoryManager.load() }
+    val intentWorking = remember(effectiveChatId, liveConversation.sessionId) {
+        IntentWorkingContext(SystemClock::elapsedRealtime)
+    }
+    var pendingIntentDraft by remember(intentWorking) { mutableStateOf<PendingIntentDraft?>(null) }
+    DisposableEffect(intentWorking, assistantLifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                intentWorking.clear()
+                pendingIntentDraft = null
+            }
+        }
+        assistantLifecycle.addObserver(observer)
+        onDispose {
+            intentWorking.clear()
+            assistantLifecycle.removeObserver(observer)
+        }
+    }
+    pendingIntentDraft?.let { pending ->
+        LaunchedEffect(pending) {
+            delay(60_000L)
+            if (pendingIntentDraft === pending) { pendingIntentDraft = null; intentWorking.clear() }
+        }
+        fun currentDraft() = pendingIntentDraft === pending && intentWorking.isCurrent(pending.turn) &&
+            pending.validAt(SystemClock.elapsedRealtime()) && currentRemoteChatId == pending.turn.scope.chatId &&
+            liveConversation.sessionId == null && remoteForeground.get() &&
+            assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        IntentMemoryConversationDialog(pending.draft, localDeviceBusy, onConfirm = {
+            if (currentDraft() && !localDeviceBusy) {
+                localDeviceBusy = true
+                coroutineScope.launch {
+                    try {
+                        val result = when (val draft = pending.draft) {
+                            is IntentMemoryDraft.Save -> intentMemoryManager.approve(draft.candidate, pending.turn.scope.profile) {
+                                currentDraft() && intentMemoryRevision(context.applicationContext, draft.candidate.target) == draft.candidate.targetRevision
+                            }
+                            is IntentMemoryDraft.Forget -> intentMemoryManager.forget(draft.record, pending.turn.scope.profile, ::currentDraft)
+                            IntentMemoryDraft.Rejected -> MemoryChange.INVALID
+                        }
+                        if (currentDraft()) snackbarHostState.showSnackbar(intentMemoryChangeMessage(result))
+                    } finally {
+                        if (pendingIntentDraft === pending) pendingIntentDraft = null
+                        localDeviceBusy = false
+                        intentWorking.clear()
+                    }
+                }
+            }
+        }, onCancel = {
+            pendingIntentDraft = null
+            intentWorking.clear()
+        })
+    }
+
     val sesameChat = rememberSesameChatConversation(
         chatId = effectiveChatId,
         sessionId = liveConversation.sessionId,
         modelKey = listOf(selectedInferenceTarget.name, activeRemoteProvider.storageValue, baseUrl,
             selectedModel.orEmpty(), composerLocalModelPath.orEmpty(), genieXRoute?.compute?.name.orEmpty()).joinToString("|"),
-        createModel = { latestRemoteModelFactory() },
+        createModel = {
+            val app = context.applicationContext
+            val model = if (LayaChatTrial.intentReviewEnabled(app)) LayaChatTrial.replyModel(app) else null
+            createLayaLightingReplyModel(app, checkNotNull(model) { "Local SESAME intent review unavailable" })
+        },
         saveReply = { input, reply, metadata ->
             viewModel.insertCompletedTurn(input.chatId, input.text, reply, replySourceSummary = metadata?.encode()).toInt()
         },
@@ -6545,7 +6613,7 @@ internal fun Home(
         displayedChatReady, localInferenceAvailable, !selectedModel.isNullOrBlank() && activeRemoteProvider != RemoteProvider.CODEX)
     val canStartLocalCameraQuestion = canUseLocalLiveConversation && localSendOwner.request == null &&
         !isComposerStopActive && !isLocalRunningRaw && !isServerRunningRaw &&
-        !localImageRunState.busy && !liveConversation.remoteControl.active && !sesameChat.busy &&
+        !localImageRunState.busy && !liveConversation.remoteControl.active && !(sesameChat.busy || localDeviceBusy) &&
         !inlineRemoteState.busy && !remoteControlChatOpen && !isRemoteControlModelBusy &&
         !isRemoteControlNormalDraining && !preferredBackendManualRecreateInProgress &&
         localInferenceJob?.isCompleted != false && remoteRequestJob?.isCompleted != false &&
@@ -6797,7 +6865,7 @@ internal fun Home(
                     ListItem(
                         modifier = Modifier.testTag("link-test-compose").clickable(enabled = !hasComposerMedia &&
                             !isInferenceRunningUi && !inlineRemoteState.busy && linkPaymentDialog == null &&
-                            !deviceMotion.active && !calendarScheduling.active && !calendarReading.active && !sesameChat.busy &&
+                            !deviceMotion.active && !calendarScheduling.active && !calendarReading.active && !(sesameChat.busy || localDeviceBusy) &&
                             !webSearches.composer.busy && liveConversation.sessionId == null) {
                             attachSheetOpen = false
                             webSearchMode = false
@@ -6929,6 +6997,66 @@ internal fun Home(
         return timing
     }
 
+    fun submitLocalDeviceLiveQuestion(sessionId: Long, transcript: String, speech: LiveSpeechRequest): Boolean {
+        val command = personalDeviceCommand(context.applicationContext, transcript, voice = true) ?: return false
+        val chatId = effectiveChatId ?: return false
+        if (sessionId != liveConversation.sessionId || !canStartLocalCameraQuestion ||
+            liveConversation.turn != null || liveConversation.pendingQuestion != null ||
+            liveConversation.backgroundSearch != null || liveConversation.specificationDiscussion ||
+            webSearchMode || hasComposerMedia || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) return false
+        sesameChat.cancelClarificationForOtherDevice()
+        speech.preparedReply?.close()
+        cancelLiveCalendarRead()
+        liveConversation.remoteControl.clearResult()
+        webSearches.live.clear()
+        liveConversation.answer = null
+        liveConversation.turnError = null
+        liveConversation.interruptedQuestion = null
+        localStopRequested = false
+        val memoryReview = command.privateMemoryReview
+        val visibleTranscript = if (memoryReview) INTENT_MEMORY_HISTORY_PROMPT else transcript
+        val memory = if (memoryReview) null else liveConversation.memory.prepare(
+            LiveMemoryScope(chatId, sessionId, liveConversationModelKey),
+            transcript, emptyList(), allowImages = false,
+        )
+        memory?.let { liveConversation.memory.markRemote(it.turn) }
+        val question = LocalLiveVoiceQuestion(
+            chatId = chatId, frames = emptyList(), transcript = visibleTranscript,
+            conversationSessionId = sessionId,
+            timing = beginLiveConversationTiming(speech.timing)?.also { it.beginPhase(LiveLatencyPhase.ACTION) },
+            memoryTurn = memory?.turn,
+            server = selectedInferenceTarget == InferenceTarget.SERVER,
+            speechAddress = speech.address,
+        )
+        liveConversation.turn = question
+        liveConversation.lastQuestion = visibleTranscript
+        localDeviceBusy = true
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val reply = runLayaLocalDevice(context.applicationContext, command, layaTrial::classifyDeviceFlashlight, isCurrent = {
+                    currentRemoteChatId == chatId && liveConversation.sessionId == sessionId &&
+                        liveConversation.turn === question && !localStopRequested && remoteForeground.get() &&
+                        assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                }) ?: return@launch
+                withContext(NonCancellable) {
+                    val source = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview }
+                    viewModel.insertCompletedTurn(chatId, visibleTranscript, reply, replySourceSummary = source, promptSourceSummary = source)
+                }
+                if (liveConversation.turn === question && currentRemoteChatId == chatId && remoteForeground.get())
+                    publishLiveConversationAnswer(question, reply)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (liveConversation.turn === question) liveConversation.turnError = "機器操作の結果を履歴に保存できませんでした。"
+            } finally {
+                localDeviceBusy = false
+                finishLiveConversationTurn(question, reportMissingAnswer = false)
+            }
+        }
+        return true
+    }
+
     fun submitSesameLiveQuestion(sessionId: Long, transcript: String, speech: LiveSpeechRequest): Boolean {
         val chatId = effectiveChatId ?: return false
         if (sessionId != liveConversation.sessionId || !canStartLocalCameraQuestion ||
@@ -7026,7 +7154,7 @@ internal fun Home(
                         metadata = sesameResult.metadata,
                         onRefresh = { sesameChat.refreshResult(chatId, sesameResult.metadata) },
                         onOpenSettings = { sesameChat.openSettings(chatId) },
-                        actionsEnabled = !sesameChat.busy && liveConversation.turn == null,
+                        actionsEnabled = !(sesameChat.busy || localDeviceBusy) && liveConversation.turn == null,
                     )
                 }
             } else null
@@ -7039,6 +7167,9 @@ internal fun Home(
                     microphone = conversationAudio.microphone,
                     captureSuspended = sesameChat.captureSuspended(sessionId) || linkPaymentDialog?.sessionId == sessionId,
                     sesameClarificationPending = sesameChat.clarificationPending,
+                    onLocalDeviceQuestion = if (liveConversation.specificationDiscussion) null else { transcript, speech ->
+                        submitLocalDeviceLiveQuestion(sessionId, transcript, speech)
+                    },
                     onLinkTestQuestion = if (liveConversation.specificationDiscussion) null else { transcript, speech ->
                         submitLinkTestLiveQuestion(sessionId, transcript, speech)
                     },
@@ -7725,6 +7856,12 @@ internal fun Home(
                                     val assistantComposer = currentAssistantComposer()
                                     val sendComposer: (LocalLiveVoiceQuestion?) -> Unit =
                                         send@{ voiceQuestion ->
+                                            if (pendingIntentDraft != null) return@send
+                                            // Consume the previous observation for every attempted composer turn,
+                                            // including other routes, media, cancellation and rejected inputs.
+                                            val intentTurn = intentWorking.begin(effectiveChatId?.takeIf {
+                                                voiceQuestion == null && liveConversation.sessionId == null
+                                            }?.let { IntentWorkingScope(it) })
                                             if (displayedChatId == null || displayedChatId != effectiveChatId ||
                                                 pendingNavigateChatId != null || isCreatingChat) return@send
                                             if (localSendOwner.request != null && (!isLocalInferenceRunning || !isLocalRunningUi)) return@send
@@ -7735,7 +7872,7 @@ internal fun Home(
                                             }?.screenText
                                             cancelAssistantCapture()
                                             if (threePhaseYReview != null) return@send
-                                            if (sesameChat.busy || linkPaymentDialog != null) return@send
+                                            if ((sesameChat.busy || localDeviceBusy) || linkPaymentDialog != null) return@send
                                             if (calendarScheduling.active || calendarReading.active) return@send
                                             if (deviceMotion.active) { deviceMotion.stop(); return@send }
                                             if (webSearches.composer.busy) { webSearches.composer.cancel(); return@send }
@@ -7920,6 +8057,58 @@ internal fun Home(
                                                 draft.prepare(instruction, spaceWorkspace.status)
                                             }
                                             val plainChat = spaceSubmission == null && voiceQuestion == null && !webSearchMode && !hasComposerMedia && !assistantScreenQuestion
+                                            val localDeviceCommand = if (plainChat) personalDeviceCommand(
+                                                context.applicationContext, userPrompt, voice = sesameComposerVoiceTurn?.second == userPrompt,
+                                                working = intentWorking, turn = intentTurn,
+                                            ) else null
+                                            if (localDeviceCommand != null) {
+                                                val id = effectiveChatId ?: return@send
+                                                if (!remoteForeground.get() || !assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@send
+                                                sesameChat.cancelClarificationForOtherDevice()
+                                                val memoryReview = localDeviceCommand.privateMemoryReview
+                                                val requestText = if (memoryReview) INTENT_MEMORY_HISTORY_PROMPT else userPrompt
+                                                stopTtsWithCleanup(suppressedMessageId = currentSpeakingAssistantMessageId, armTapGuards = false)
+                                                sesameComposerVoiceTurn = null
+                                                remoteFocusManager.clearFocus()
+                                                remoteKeyboard?.hide()
+                                                prompt = ""
+                                                userPrompt = ""
+                                                placeholder = "Enter your prompt..."
+                                                toggle = false
+                                                localDeviceBusy = true
+                                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    try {
+                                                        var draft: IntentMemoryDraft? = null
+                                                        var observed: Pair<PhoneLedObservation, Long>? = null
+                                                        val reply = runLayaLocalDevice(context.applicationContext, localDeviceCommand, layaTrial::classifyDeviceFlashlight,
+                                                            onMemoryDraft = { draft = it },
+                                                            onPhoneObservation = { observed = it to SystemClock.elapsedRealtime() },
+                                                            isCurrent = {
+                                                                currentRemoteChatId == id && liveConversation.sessionId == null &&
+                                                                    remoteForeground.get() && assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                                            }) ?: return@launch
+                                                        val messageId = withContext(NonCancellable) {
+                                                            viewModel.insertCompletedTurn(id, requestText, reply,
+                                                                replySourceSummary = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview },
+                                                                promptSourceSummary = INTENT_MEMORY_HISTORY_SOURCE.takeIf { memoryReview }).toInt()
+                                                        }
+                                                        if (intentTurn != null && intentWorking.isCurrent(intentTurn) &&
+                                                            currentRemoteChatId == id && liveConversation.sessionId == null && remoteForeground.get() &&
+                                                            assistantLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                                            observed?.let { (result, at) -> intentWorking.observed(intentTurn, result, at) }
+                                                            draft?.let { pendingIntentDraft = PendingIntentDraft(intentTurn, it, SystemClock.elapsedRealtime()) }
+                                                        }
+                                                        if (currentRemoteChatId == id && remoteForeground.get()) speakRemoteResult(id, messageId, reply)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        snackbarHostState.showSnackbar("機器操作の結果を履歴に保存できませんでした。")
+                                                    } finally {
+                                                        localDeviceBusy = false
+                                                    }
+                                                }
+                                                return@send
+                                            }
                                             if (plainChat && calendarSpeech.acceptsCommand(userPrompt, null)) {
                                                 stopTtsWithCleanup(suppressedMessageId = null, armTapGuards = false)
                                                 val speech = calendarSpeech.handleCommand(userPrompt, null, currentCalendarOutput(null), calendarSpeechHeadset)
@@ -12551,7 +12740,7 @@ internal fun Home(
                                         if (webSearches.composer.ready?.owner == webSearchOwner && webSearches.composer.ready != null &&
                                             !isComposerStopActive && !isInferenceRunningUi && !inlineRemoteState.busy) sendComposer(null)
                                     }
-                                    val assistantExternalBusy = sesameChat.busy || linkPaymentDialog != null || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
+                                    val assistantExternalBusy = (sesameChat.busy || localDeviceBusy) || pendingIntentDraft != null || linkPaymentDialog != null || deviceMotion.active || calendarScheduling.active || calendarReading.active || webSearches.composer.busy || isComposerStopActive || isLocalRunningRaw || isServerRunningRaw ||
                                         inlineRemoteState.busy || remoteControlChatOpen || isRemoteControlModelBusy ||
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
@@ -12631,6 +12820,7 @@ internal fun Home(
                                                 (!webSearchMode && !hasComposerMedia && calendarSpeech.acceptsCommand(userPrompt, null)) ||
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
+                                                (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && layaLocalDeviceCommand(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 layaTrial.isLightingAvailable(userPrompt, remoteCatalog) ||
                                                 modelSendAvailable ||
@@ -12745,11 +12935,11 @@ internal fun Home(
                                     val canReviewThreePhaseY = spaceWorkspace.draft == null && threePhaseYSolveRequested && threePhaseYReview == null &&
                                         !webSearchMode && selectedAudioUriString == null && !remoteVideo.hasDraft &&
                                         !webSearches.composer.busy && !inlineRemoteState.busy && !isInferenceRunningUi &&
-                                        !isComposerStopActive && !sesameChat.busy && linkPaymentDialog == null && !deviceMotion.active &&
+                                        !isComposerStopActive && !(sesameChat.busy || localDeviceBusy) && linkPaymentDialog == null && !deviceMotion.active &&
                                         !calendarScheduling.active && !calendarReading.active && pendingWeatherQuestion == null &&
                                         !isCalendarSkillRequest(userPrompt, hasComposerMedia)
                                     IconButton(
-                                        enabled = !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
+                                        enabled = !localDeviceBusy && !localSendStarting && spaceWorkspace.draftReady && !spaceWorkspace.imageLimitExceeded &&
                                             spaceWorkspace.status != SpaceStatus.Checking &&
                                             (webSearches.composer.busy || pendingTimerQuestion == null && pendingCurrentLocationQuestion == null && pendingLayaWeatherTurn == null && (inlineRemoteState.busy || (!remoteControlChatOpen && !isRemoteControlModelBusy &&
                                             remoteCatalogLoaded && displayedChatReady &&
@@ -12759,6 +12949,7 @@ internal fun Home(
                                                 (!webSearchMode && !hasComposerMedia && calendarSpeech.acceptsCommand(userPrompt, null)) ||
                                                 (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && mcpChatIntent(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && deviceMotionRequest(userPrompt) != null) ||
+                                                (spaceWorkspace.draft == null && !webSearchMode && !hasComposerMedia && layaLocalDeviceCommand(userPrompt) != null) ||
                                                 (!webSearchMode && !hasComposerMedia && sesameChat.acceptsText(userPrompt)) ||
                                                 (!hasComposerMedia && layaTrial.isLightingAvailable(userPrompt, remoteCatalog)) || resolveChatSendAvailability(
                                                 localChatHistoryReady = localChatHistoryReady,
@@ -13704,7 +13895,7 @@ internal fun Home(
                                                             onRefresh = { sesameChat.refreshResult(message.chatId, sesameCard) },
                                                             onOpenSettings = { sesameChat.openSettings(message.chatId) },
                                                             actionsEnabled = !isInferenceRunningUi && !inlineRemoteState.busy &&
-                                                                !isRemoteControlModelBusy && !sesameChat.busy,
+                                                                !isRemoteControlModelBusy && !(sesameChat.busy || localDeviceBusy),
                                                             latestInConversation = index == messagesForList.lastIndex,
                                                         )
                                                     }

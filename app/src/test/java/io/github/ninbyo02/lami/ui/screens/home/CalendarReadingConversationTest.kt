@@ -205,4 +205,31 @@ class CalendarReadingConversationTest {
         advanceUntilIdle()
         assertFalse(controller.active)
     }
+    @Test fun compoundReadDoesNotSilentlyExecuteOnlyCalendarWhenTasksAreUnavailable() = runTest {
+        val raw = "今週の予定とLAMIの推論状態を確認して"
+        val answers = mutableListOf<String>()
+        var reads = 0
+        val controller = CalendarReadingConversation(this, GoogleCalendarReader {
+            reads++; CalendarAgenda(it, 1, emptyList())
+        }, CalendarMessagePorts({ _, _, _ -> }, { _, text -> answers += text }), { true })
+        assertTrue(controller.submit(7, raw, requireNotNull(calendarReadIntent(raw, clock))))
+        advanceUntilIdle()
+        assertEquals(0, reads)
+        assertTrue(answers.single().contains("まだ確認していません"))
+    }
+
+    @Test fun compoundReadSubmitsTheExistingTaskBridgeAndNeverCallsCalendarDirectly() = runTest {
+        val raw = "今週の予定とLAMIの推論状態を確認して"
+        val plans = mutableListOf<io.github.ninbyo02.lami.task.TaskPlan>()
+        val controller = CalendarReadingConversation(this, GoogleCalendarReader { error("No direct read") },
+            CalendarMessagePorts({ _, _, _ -> error("Task owns the raw prompt") }, { _, _ -> error("No direct result") }),
+            { true }, submitWeekTask = { _, id, plan ->
+                assertEquals(7, id); plans += plan
+            })
+        assertTrue(controller.submit(7, raw, requireNotNull(calendarReadIntent(raw, clock))))
+        advanceUntilIdle()
+        assertEquals(listOf("local.calendar.week", "local.runtime.status"), plans.single().steps.map { it.id })
+        assertEquals(raw, plans.single().calendarRequest?.prompt)
+        assertFalse(controller.active)
+    }
 }

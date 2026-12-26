@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -147,5 +149,25 @@ class ChatLiveSpeechTranscriptTest {
         transcript.commit(listOf("Hello."))
         transcript.commit(listOf("Version 1.2 costs 1,000 yen."))
         assertEquals("Hello. Version 1.2 costs 1,000 yen.", transcript.finish(null))
+    }
+    @Test fun onlyCompleteFinalAlternativesAreReviewedAndNeverReplaceRankOne() {
+        val transcript = ChatLiveSpeechTranscript()
+        val conflict = listOf("照明をつけて", "照明を消して")
+        transcript.update(conflict)
+        assertFalse(transcript.requiresFinalClarification(null))
+        assertTrue(transcript.requiresFinalClarification(conflict, floatArrayOf(0.9f, 0.1f)))
+        assertEquals(conflict.first(), transcript.finish(conflict))
+        assertFalse(transcript.requiresFinalClarification(listOf("照明をつけて", "照明を点灯して")))
+    }
+
+    @Test fun singleCommittedSegmentCanBeReviewedButNeverMixSegmentAlternatives() {
+        val transcript = ChatLiveSpeechTranscript()
+        transcript.commit(listOf("テレビをつけて", "テレビを消して"))
+        assertTrue(transcript.requiresFinalClarification(null))
+        transcript.update(listOf("今すぐ"))
+        assertFalse(transcript.requiresFinalClarification(null))
+        transcript.commit(listOf("今すぐ"))
+        assertFalse(transcript.requiresFinalClarification(null))
+        assertFalse(ChatLiveSpeechTranscript().requiresFinalClarification(null))
     }
 }

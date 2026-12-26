@@ -52,3 +52,11 @@ JVM回帰テストはアプリ4,263件（6件スキップ）と赤外線ライ�
 - 合否と全件の集計: [verification.json](../artifacts/laya-appliance-command-fix-20261210/verification.json)
 - ビルド・テスト・APKの照合: [build-verification.json](../artifacts/laya-appliance-command-fix-20261210/build-verification.json)
 - APK: [LAMI-laya-command-fix.apk](../artifacts/laya-appliance-command-fix-20261210/LAMI-laya-command-fix.apk)
+
+## 意図解決の共通化（2026-12-25）
+
+[Laya 意図理解・音声認識誤変換補正](laya_intent_resolution_ja.md) の LIR-01 は、既存分類器の精度保証や実家電の動作検証を置き換えない。新規の完全一致補正は登録された型付き直接操作で再検証し、従来の全頭・風量台補正、確認、権限、分類ゲートを保持する。
+
+### LIR-02/03 の境界（2026-12-25）
+
+Layaの分類器の前に確定ASR候補の競合を検出する。比較対象は同一発話の完全な代替候補に限定し、conflicting action/targetは再発話、二位候補を命令にしない。既存 NPU classifier は canonical を分類するのみで、LIRで回復したrouteは原文・最新catalogから再構成し、型付き操作まで一致を検証する。OFF/OBSERVE/LIGHTING、既存CPRS/Permission/Approvalを変更しない。小型LLM生成候補独自のschema・校正・実機評価は別ゲート。詳細は [LIR設計](laya_intent_resolution_ja.md)。

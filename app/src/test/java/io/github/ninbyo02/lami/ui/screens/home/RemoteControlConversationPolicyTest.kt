@@ -826,6 +826,91 @@ class RemoteControlConversationPolicyTest {
         assertEquals(RemoteControlConversationRoute.Chat, policy.route("はい", catalog, nowMs = 4000))
     }
 
+    @Test fun layaRecoveryUsesVerifiedTypedRoutesAndKeepsTheRawRequestForRevalidation() {
+        val base = schedulableLight()
+        val on = base.actions.first().copy(id = "on", semantic = RemoteControlSemantic(RemoteControlSemanticKind.COMMAND, "点灯・普段 / CH1"))
+        val light = base.copy(actions = base.actions + on)
+        val raw = "リビング照明を転倒して"
+        val policy = RemoteControlConversationPolicy()
+        assertTrue(policy.canRouteWithoutChatModel(raw, listOf(light)))
+        val route = policy.route(raw, listOf(light), nowMs = 1000) as RemoteControlConversationRoute.Operation
+        assertEquals(raw, route.originalCommand)
+        assertEquals("リビング照明を点灯して", route.userIntent)
+        assertEquals(DirectLightingButton(light.id, light.revision, on.id), route.directLightingButton)
+        assertEquals(route.directLightingButton, (policy.routeLiveRemoteControl(raw, listOf(light), 1001)
+            as RemoteControlConversationRoute.Operation).directLightingButton)
+        assertEquals(route.userIntent, layaApplianceClassifierText(raw, listOf(light)))
+        assertTrue(policy.route(raw, listOf(light), hasAttachments = true, nowMs = 1002) is RemoteControlConversationRoute.Chat)
+        for (devices in listOf(listOf(light.copy(actions = base.actions)),
+            listOf(light.copy(actions = light.actions + on.copy(id = "duplicate"))),
+            listOf(light, light.copy(id = "other", name = "別の照明")))) {
+            assertTrue(policy.route("照明を転倒して", devices, nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        }
+        val tv = catalog[2].withSonyButtons(SonyTvOperation.POWER)
+        val tvRoute = policy.route("テレビのスイッチを切って", listOf(tv), nowMs = 1000) as RemoteControlConversationRoute.Operation
+        assertEquals(RemoteTvPowerRequest.OFF, tvRoute.directTvButton?.powerRequest)
+        assertEquals("テレビをオフにして", tvRoute.userIntent)
+        assertEquals("テレビのスイッチを切って", tvRoute.originalCommand)
+        assertTrue(policy.route("テレビのスイッチを切って", listOf(catalog[2]), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("照明のスイッチを切って", listOf(tv.copy(name = "照明")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("テレビのスイッチを切って", listOf(light.copy(name = "テレビ")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        assertTrue(policy.route("ライトのスイッチを切って", listOf(light.copy(name = "ライト")), nowMs = 1000) is RemoteControlConversationRoute.Reply)
+        for (text in listOf("照明を転倒しないで", "照明を転倒して？", "照明を転倒してから消して", "『照明を転倒して』を翻訳して")) {
+            assertFalse(text, policy.route(text, listOf(light), nowMs = 1000) is RemoteControlConversationRoute.Operation)
+        }
+    }
+
+    @Test fun recoveredRouteCannotBeReplacedByDifferentModelTargetOrOperation() {
+        val base = schedulableLight()
+        val on = base.actions.first().copy(id = "on", semantic = RemoteControlSemantic(RemoteControlSemanticKind.COMMAND, "点灯・普段 / CH1"))
+        val light = base.copy(actions = base.actions + on)
+        val devices = listOf(light)
+        val raw = "電気を転倒して"
+        val route = RemoteControlConversationPolicy().route(raw, devices, nowMs = 1000) as RemoteControlConversationRoute.Operation
+        assertEquals(true, layaRecoveredRouteMatches(route, devices, 1001))
+        assertEquals("照明を点灯して", route.userIntent)
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(userIntent = "照明を消灯して"), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(directLightingButton =
+            requireNotNull(route.directLightingButton).copy(actionId = "off")), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route.copy(directLightingButton = null), devices, 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route, listOf(light.copy(revision = "changed")), 1001))
+        assertEquals(false, layaRecoveredRouteMatches(route, devices + light.copy(id = "other"), 1001))
+        val tv = catalog[2].withSonyButtons(SonyTvOperation.POWER)
+        val tvRoute = RemoteControlConversationPolicy().route("テレビをつけといて", listOf(tv), nowMs = 1000)
+            as RemoteControlConversationRoute.Operation
+        assertEquals(RemoteTvPowerRequest.ON, tvRoute.directTvButton?.powerRequest)
+        assertEquals(true, layaRecoveredRouteMatches(tvRoute, listOf(tv), 1001))
+        assertEquals(false, layaRecoveredRouteMatches(tvRoute.copy(directTvButton =
+            requireNotNull(tvRoute.directTvButton).copy(powerRequest = RemoteTvPowerRequest.OFF)), listOf(tv), 1001))
+    }
+
+    @Test fun localReviewOnlyOffersTwoVerifiedDirectionsForAnExplicitSingleDevice() {
+        val tv = catalog[2].withSonyButtons(SonyTvOperation.POWER)
+        val raw = "テレビを起動状態にして"
+        val policy = RemoteControlConversationPolicy()
+        val route = policy.route(raw, listOf(tv), nowMs = 1000) as RemoteControlConversationRoute.Reply
+        val review = requireNotNull(route.intentReview)
+        assertTrue(policy.canRouteWithoutChatModel(raw, listOf(tv)))
+        assertEquals(raw, review.original)
+        assertEquals(listOf("テレビをオンにして", "テレビをオフにして"), review.candidates.map { it.command })
+        assertTrue(review.candidates.all { it.deviceId == tv.id && it.revision == tv.revision })
+        assertEquals(review, (policy.routeLiveRemoteControl(raw, listOf(tv), 1001) as RemoteControlConversationRoute.Reply).intentReview)
+        assertEquals("C1", review.select("C1")?.key)
+        for (output in listOf("NONE", "C3", "C1 C2", "C1: ON", "{\"candidate\":\"C1\"}", "C1\nC2"))
+            assertNull(output, review.select(output))
+        assertTrue(review.clarification(review.candidates.first()).contains("改めて入力"))
+        assertFalse(policy.route("はい", listOf(tv), nowMs = 1002) is RemoteControlConversationRoute.Operation)
+        assertTrue(policy.route("テレビをオンにして", listOf(tv), nowMs = 1003) is RemoteControlConversationRoute.Operation)
+        for (text in listOf("テレビを起動状態にしないで", "テレビを起動状態にして？", "テレビを起動状態にしてから消して",
+            "テレビを3回起動状態にして", "テレビを明日オンにして", "テレビと照明を起動状態にして", "『テレビを起動状態にして』")) {
+            val rejected = policy.route(text, listOf(tv), nowMs = 1000)
+            assertNull(text, (rejected as? RemoteControlConversationRoute.Reply)?.intentReview)
+        }
+        for (devices in listOf(emptyList(), listOf(tv.copy(actions = emptyList())), listOf(tv, tv.copy(id = "other", name = "寝室テレビ"))))
+            assertNull((policy.route(raw, devices, nowMs = 1000) as? RemoteControlConversationRoute.Reply)?.intentReview)
+        assertTrue(policy.route(raw, listOf(tv), hasAttachments = true, nowMs = 1000) is RemoteControlConversationRoute.Chat)
+    }
+
     private fun schedulableLight(): RemoteControlDeviceInfo {
         val light = catalog.first()
         val off = RemoteControlActionInfo("off", "学習時の表示名", "学習時の表示名", light.revision, true, null,
