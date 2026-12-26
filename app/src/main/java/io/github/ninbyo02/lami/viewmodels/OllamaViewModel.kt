@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.skills.RetrievedReplyContext
+import io.github.ninbyo02.lami.ui.screens.home.LocalReplyContext
+import io.github.ninbyo02.lami.ui.screens.home.encode
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
@@ -102,7 +104,11 @@ data class ModelInfo(
     internal val supportsStreamingTimings: Boolean = false,
 )
 
-internal class RemoteInferenceProgress(val chatId: Int?, val progress: LiveInferenceProgress) {
+internal class RemoteInferenceProgress(
+    val chatId: Int?,
+    val progress: LiveInferenceProgress,
+    val requiresFinalValidation: Boolean = false,
+) {
     val displayText = MutableStateFlow<String?>(null)
     private val displayRate = InferenceDisplayRate()
     private var lastDisplayedAtMs: Long? = null
@@ -784,7 +790,8 @@ class OllamaViewModel(
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
             var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
-            var requestProgress = RemoteInferenceProgress(chatId, progress)
+            val requiresFinalValidation = replyContext?.requiresFinalValidation == true
+            var requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
             _remoteInferenceProgress.value = requestProgress
             if (activeRemoteProvider != RemoteProvider.OLLAMA) {
                 withContext(Dispatchers.Main.immediate) {
@@ -846,7 +853,7 @@ class OllamaViewModel(
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
-                            requestProgress = RemoteInferenceProgress(chatId, progress)
+                            requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
                             _remoteInferenceProgress.value = requestProgress
                             onLiveAnswerRetry?.invoke()
                         },
@@ -915,10 +922,11 @@ class OllamaViewModel(
                 ensureRemoteRequestGenerationActive(requestGeneration)
                 _uiState.value = UiState.Success(
                     outputText = finalText,
-                    codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
-                    codexSpeechText = streamingResult.codexSpeechText,
+                    codexReport = if (useCodex) streamingResult.codexReport?.takeUnless { requiresFinalValidation } ?: finalText else null,
+                    codexSpeechText = streamingResult.codexSpeechText?.takeUnless { requiresFinalValidation },
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
+                    localWeatherMemory = (replyContext as? LocalReplyContext)?.turnMemory()?.encode(),
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != null) {
                     scheduleUnload = {
@@ -1278,6 +1286,7 @@ class OllamaViewModel(
         liveAttempt: LiveAnswerAttempt? = null,
     ) {
         if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return
+        if (requestProgress.requiresFinalValidation) return
         requestProgress.publishText(text, SystemClock.elapsedRealtime())
         onResponseReceived(text.length)
         _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)

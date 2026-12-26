@@ -12,6 +12,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
+import okhttp3.CacheControl
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -36,6 +37,7 @@ internal data class LocalWeatherForecast(
     val sourceUrl: String = LOCAL_WEATHER_SOURCE,
     val dailyPrecipitationPercent: Int? = null,
     val issuedAt: OffsetDateTime? = null,
+    val jmaReports: Set<LocalJmaForecastReport> = emptySet(),
 ) {
     fun toPromptFacts(): String = buildString {
         val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.JAPANESE)
@@ -102,7 +104,7 @@ internal object LocalWeatherClient {
     private suspend fun forecastJmaArea(area: LocalJmaForecastArea, dayOffset: Int): LocalWeatherForecast? {
         if (dayOffset !in 0..6) return null
         val url = "https://www.jma.go.jp/bosai/forecast/data/forecast/${area.officeCode}.json".toHttpUrl()
-        val body = getBody(url, 131_072) ?: return null
+        val body = getBody(url, 131_072, revalidate = true) ?: return null
         val forecasts = runCatching { JSONArray(body) }.getOrNull() ?: return null
         return parseLocalJmaForecast(forecasts, area, LocalDate.now(JMA_TIME_ZONE).plusDays(dayOffset.toLong()))
     }
@@ -124,8 +126,10 @@ internal object LocalWeatherClient {
     private suspend fun getJson(url: HttpUrl, maxBytes: Long = 32_768): JSONObject? =
         getBody(url, maxBytes)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
-    private suspend fun getBody(url: HttpUrl, maxBytes: Long): String? = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(Request.Builder().url(url).header("Accept", "application/json").build())
+    private suspend fun getBody(url: HttpUrl, maxBytes: Long, revalidate: Boolean = false): String? = suspendCancellableCoroutine { continuation ->
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+        if (revalidate) request.cacheControl(CacheControl.FORCE_NETWORK)
+        val call = client.newCall(request.build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {

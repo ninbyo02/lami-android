@@ -35,16 +35,16 @@ internal class WebSearchTools(
         return loadSkill()
     }
 
-    suspend fun extract(snapshot: WebSearchSnapshot, skill: WebSearchSkill): WebSearchContext = coroutineScope {
-        val sources = snapshot.hits.take(WEB_SEARCH_MAX_RESULTS).mapIndexed { index, hit ->
+    suspend fun extract(snapshot: WebSearchSnapshot, skill: WebSearchSkill, question: String = snapshot.query): WebSearchContext = coroutineScope {
+        val sources = snapshot.hits.take(WEB_SEARCH_MAX_RESULTS).map { hit ->
             async {
-                if (index >= 2) WebSearchSource(hit) else try {
+                try {
                     withTimeoutOrNull(4_500) { reader.read(hit, snapshot.query) }
                         ?: WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE) }
             }
         }.awaitAll()
-        WebSearchContext(snapshot, sources, skill)
+        WebSearchContext(snapshot, sources, skill, webSearchNeedsFreshness(question) || webSearchNeedsFreshness(snapshot.query))
     }
 }

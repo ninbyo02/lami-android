@@ -417,6 +417,7 @@ private data class LocalLiveVoiceQuestion(
     val imageSearchOwner: WebSearchOwner? = null,
     val screenShared: Boolean = false,
     val screenText: String? = null,
+    val weatherRequest: LocalWeatherRequest? = null,
 ) {
     fun replyPrompt(prompt: String): String {
         val question = if (readingAfterClarification == null) prompt else liveReadingClarificationPrompt(prompt)
@@ -465,6 +466,7 @@ private class LocalLiveConversationState(private val scope: CoroutineScope) {
     var completedAddressedAnswer by mutableStateOf<LiveMemoryTurn?>(null)
     var turnError by mutableStateOf<String?>(null)
     var lastQuestion: String? = null
+    var weatherMemory: LocalWeatherTurnMemory? = null
     var interruptedQuestion: String? = null
     var interruptedAt: Long = 0
 
@@ -484,6 +486,7 @@ private class LocalLiveConversationState(private val scope: CoroutineScope) {
         summaryJob = null
         memory.clear()
         memorySummary = null
+        weatherMemory = null
     }
 
     fun cancelBackgroundSearch(search: LiveVisualSearch) {
@@ -1312,6 +1315,7 @@ internal fun Home(
     val remoteFocusManager = LocalFocusManager.current
     val remoteKeyboard = LocalSoftwareKeyboardController.current
     val webSearchBindings = LocalWebSearchHomeBindings.current
+    val weatherLookup = LocalWeatherLookupOverride.current
     val webSearches = remember(coroutineScope, webSearchBindings) {
         fun conversation() = WebSearchConversation(coroutineScope, webSearchBindings?.pageReader ?: WebSearchPageClient.shared) {
             WebSearchSkill.load(context.applicationContext)
@@ -3949,7 +3953,7 @@ internal fun Home(
                 latestInferenceStats = latestInferenceStats,
                 localSourceSummary = localSourceSummary,
                 generationTimeMs = generationTimeMs,
-            ).copy(localWeatherMemory = replyContext?.turnMemory()?.takeIf { it.awaitingPlace }?.encode()),
+            ).copy(localWeatherMemory = replyContext?.turnMemory()?.encode()),
             nowEpochMs = System.currentTimeMillis(),
         )
         result.messageId?.let { messageId -> streamingAssistantMessageId = messageId }
@@ -4504,6 +4508,7 @@ internal fun Home(
         replyContext: LocalReplyContext? = null,
         codexHtmlManifest: String? = null,
         originalResponse: String? = null,
+        localWeatherMemory: String? = null,
     ): Int? {
         val finalizedResponseForPersist = if (codexHtmlManifest != null) {
             response.trim()
@@ -4537,7 +4542,7 @@ internal fun Home(
                 imageInputCount = imageInputCount,
                 generationTimeMs = generationTimeMs,
             ).copy(
-                localWeatherMemory = replyContext?.turnMemory()?.encode(),
+                localWeatherMemory = localWeatherMemory ?: replyContext?.turnMemory()?.encode(),
                 codexHtmlManifest = codexHtmlManifest,
                 originalResponse = (originalResponse ?: response).trim()
                     .takeUnless { it == finalizedResponseForPersist },
@@ -4588,6 +4593,7 @@ internal fun Home(
         imageRunLease: LocalImageRunLease? = null,
         codexHtmlManifest: String? = null,
         originalResponse: String? = null,
+        localWeatherMemory: String? = null,
     ): Int? = streamingAssistantPersistMutex.withLock {
         if (imageRunLease != null && !imageRunLease.claimCompletion()) return@withLock null
         suspend fun persist() = finalizeStreamingAssistantMessage(
@@ -4600,6 +4606,7 @@ internal fun Home(
             replyContext = replyContext,
             codexHtmlManifest = codexHtmlManifest,
             originalResponse = originalResponse,
+            localWeatherMemory = localWeatherMemory,
         )
         val terminalMessageId = if (imageRunLease == null) persist() else imageRunLease.persistTerminal { persist() }
         releaseStreamingAssistantLifecycleOwnership(
@@ -4614,6 +4621,7 @@ internal fun Home(
         reply: String,
         speakReply: ((String, Boolean) -> Unit)? = null,
         allowReadingResume: Boolean = false,
+        weatherMemory: LocalWeatherTurnMemory? = null,
     ): Boolean {
         val sessionId = question?.conversationSessionId ?: return false
         if (sessionId != liveConversation.sessionId || liveConversation.turn !== question ||
@@ -4621,6 +4629,7 @@ internal fun Home(
         ) return false
         webSearches.live.snapshot()?.let { liveConversation.memory.rememberSearch(question.memoryTurn, it, question.frames) }
         val completedReply = liveConversation.memory.complete(question.memoryTurn, reply)
+        liveConversation.weatherMemory = weatherMemory
         liveConversation.completedAddressedAnswer = completedReply?.takeIf { question.speechAddress != LiveSpeechAddress.NONE }
         val resumable = allowReadingResume && completedReply != null
         liveConversation.refreshMemorySummary()
@@ -5391,7 +5400,8 @@ internal fun Home(
                                     }
                                 }
                             } else null
-                        liveReplyPublished = publishLiveConversationAnswer(voiceQuestion, reply, speakTail, allowReadingResume = true)
+                        liveReplyPublished = publishLiveConversationAnswer(voiceQuestion, reply, speakTail, allowReadingResume = true,
+                            weatherMemory = evidenceContext?.turnMemory())
                     }
                     if (voiceQuestion?.conversationSessionId == null && ttsEnabled && !localStopRequested &&
                         effectiveChatId == chatId && !isTtsSuppressedForAssistant(replyId)
@@ -5785,6 +5795,7 @@ internal fun Home(
                             imageInputCount = pendingAssistantImageInputCount,
                             codexHtmlManifest = success.codexHtmlManifest,
                             originalResponse = success.originalResponse,
+                            localWeatherMemory = success.localWeatherMemory,
                         )
                         if (assistantId != null) {
                             streamingSpeechState.streamingSpeechStartedForMessageId = assistantId
@@ -5800,7 +5811,8 @@ internal fun Home(
                     if (liveConversation.turn?.server == true) {
                         val question = liveConversation.turn
                         question?.timing?.mark("inference_finished")
-                        if (assistantId != null) publishLiveConversationAnswer(question, response, allowReadingResume = true)
+                        if (assistantId != null) publishLiveConversationAnswer(question, response, allowReadingResume = true,
+                            weatherMemory = decodeLocalWeatherMemory(success.localWeatherMemory))
                         finishLiveConversationTurn(question)
                     } else if (
                         streamingSpeechState.streamingSpeechLastConsumedLength > 0 ||
@@ -7105,6 +7117,10 @@ internal fun Home(
                             liveConversation.turn != null || liveConversation.pendingQuestion != null ||
                             liveConversation.specificationDiscussion || latestConversationAudio.tts?.isSpeaking?.value == true
                         ) return@prepare null
+                        if (localWeatherRequest(question) != null || liveConversation.weatherMemory?.let {
+                                localWeatherFollowupRequest(question, it, Instant.now())
+                            } != null
+                        ) return@prepare null
                         prepareLiveGenieXReply(coroutineScope, genieXClient, liveConversationVision, genieXRoute, question,
                             liveConversation.memory.previewChatContext(LiveMemoryScope(chatId, sessionId, liveConversationModelKey), question),
                             SystemClock::elapsedRealtime, voice = latestConversationAudio.tts as? LiveConversationModelTts)
@@ -7186,20 +7202,27 @@ internal fun Home(
                         liveConversation.lastQuestion = null
                         liveConversation.interruptedQuestion = null
                         liveCalendarReading.submit(chatId, transcript, intent, deferReply = true).also { accepted ->
-                            if (accepted) liveConversation.calendarTiming = beginLiveConversationTiming(speechTiming, asCurrent = false)
-                                ?.also { it.beginPhase(LiveLatencyPhase.ACTION) }
+                            if (accepted) {
+                                liveConversation.weatherMemory = null
+                                liveConversation.calendarTiming = beginLiveConversationTiming(speechTiming, asCurrent = false)
+                                    ?.also { it.beginPhase(LiveLatencyPhase.ACTION) }
+                            }
                         }
                     },
                     onQuestion = { frames, transcript, speech ->
                         val currentChatId = effectiveChatId
                         val greeting = isStandaloneLiveGreeting(transcript)
                         val followUp = speech.address == LiveSpeechAddress.FOLLOW_UP
-                        val textSearch = liveTextSearchSubject(transcript, liveConversation.visualEnabled)
+                        val weatherRequest = if (liveConversation.specificationDiscussion || liveSearchRefersToImage(transcript)) null else {
+                            liveConversation.weatherMemory?.let { localWeatherFollowupRequest(transcript, it, Instant.now()) }
+                                ?: localWeatherRequest(transcript)
+                        }
+                        val textSearch = if (weatherRequest == null) liveTextSearchSubject(transcript, liveConversation.visualEnabled) else null
                         if (currentChatId == null || liveConversation.sessionId != sessionId ||
                             !liveConversation.voiceActive(assistantLifecycle.currentState) ||
                             liveConversation.turn != null || liveConversation.pendingQuestion != null ||
                             localImageRunState.phase == LocalImageRunPhase.RELEASE_FAILED ||
-                            (liveConversation.camera.enabled && frames.isEmpty() && !greeting && !followUp && textSearch == null) || transcript.isBlank() ||
+                            (liveConversation.camera.enabled && frames.isEmpty() && !greeting && !followUp && textSearch == null && weatherRequest == null) || transcript.isBlank() ||
                             (!canStartLocalCameraQuestion && liveConversation.interruptedQuestion == null)
                         ) {
                             false
@@ -7218,8 +7241,8 @@ internal fun Home(
                             }
                             val request = if (liveConversation.specificationDiscussion) transcript else
                                 resolveLiveConversationCorrection(transcript, correctionContext, remoteCatalog)
-                            val allowImages = liveConversation.visualEnabled
-                            val screenText = liveConversation.screenSessionId?.takeIf { !greeting && textSearch == null }?.let {
+                            val allowImages = liveConversation.visualEnabled && weatherRequest == null
+                            val screenText = liveConversation.screenSessionId?.takeIf { allowImages && !greeting && textSearch == null }?.let {
                                 ScreenConversationShare.textAt(it, speech.timing.boundaryAt ?: SystemClock.elapsedRealtime())
                             }
                             val currentFrames = if (allowImages && !greeting && textSearch == null) {
@@ -7233,7 +7256,7 @@ internal fun Home(
                             if (background != null && (memory.search != null || !liveConversation.memory.ownsDeferredSearch(background.memoryTurn))) {
                                 liveConversation.cancelBackgroundSearch(webSearches.live)
                             }
-                            val clarification = if (liveConversation.specificationDiscussion) null else
+                            val clarification = if (liveConversation.specificationDiscussion || weatherRequest != null) null else
                                 unresolvedLiveAcCorrectionReply(transcript, correctionContext, request, remoteCatalog) ?: memory.clarification ?: when {
                                     liveConversation.screenSharing && memory.search?.usesImage == true && questionFrames.isEmpty() ->
                                         "画面を取得できていません。共有の状態を確認して、もう一度話してください。"
@@ -7254,9 +7277,10 @@ internal fun Home(
                             val timing = beginLiveConversationTiming(speech.timing)
                             val preparedReply = speech.preparedReply?.takeIf {
                                 !followUp && request == transcript && !allowImages && clarification == null &&
-                                    memory.search == null && memory.topicReviewReply == null
+                                    memory.search == null && memory.topicReviewReply == null && weatherRequest == null
                             }
                             if (preparedReply == null) speech.preparedReply?.close()
+                            if (weatherRequest == null) liveConversation.weatherMemory = null
                             liveConversation.pendingQuestion = LocalLiveVoiceQuestion(
                                 chatId = currentChatId,
                                 frames = questionFrames,
@@ -7265,15 +7289,16 @@ internal fun Home(
                                 timing = timing,
                                 clarification = clarification,
                                 memoryTurn = memory.turn,
-                                searchSeed = memory.search,
+                                searchSeed = memory.search.takeIf { weatherRequest == null },
                                 cameraEpoch = liveConversation.camera.epoch.takeIf { !liveConversation.screenSharing && questionFrames.isNotEmpty() },
-                                screenShared = liveConversation.screenSharing,
+                                screenShared = liveConversation.screenSharing && weatherRequest == null,
                                 screenText = screenText,
                                 server = selectedInferenceTarget == InferenceTarget.SERVER,
                                 speechAddress = speech.address,
                                 preparedReply = preparedReply,
                                 readingAfterClarification = readingAfterClarification,
-                                topicReviewReply = memory.topicReviewReply,
+                                topicReviewReply = memory.topicReviewReply.takeIf { weatherRequest == null },
+                                weatherRequest = weatherRequest,
                             )
                             true
                         }
@@ -8081,10 +8106,72 @@ internal fun Home(
                                                 return@send
                                             }
 
-                                            val requestedWebSearch = if (spaceSubmission == null && voiceQuestion == null && !assistantScreenQuestion) {
+                                            val weatherText = voiceQuestion?.transcript ?: userPrompt
+                                            val normalWeather = voiceQuestion == null && spaceSubmission == null && !assistantScreenQuestion && !hasComposerMedia
+                                            val recentTurns = if (normalWeather) allChatsOrNull.orEmpty().takeLast(2).filter { it.chatId == effectiveChatId } else emptyList()
+                                            val previousQuestion = recentTurns.firstOrNull()?.takeIf {
+                                                recentTurns.size == 2 && it.isSendbyMe && it.status == MessageStatus.COMPLETED
+                                            }
+                                            val previousReply = recentTurns.lastOrNull()?.takeIf {
+                                                !it.isSendbyMe && (it.status == MessageStatus.COMPLETED ||
+                                                    it.status == MessageStatus.FAILED && it.localWeatherMemory != null)
+                                            }
+                                            val weatherMemory = decodeLocalWeatherMemory(previousReply?.localWeatherMemory)
+                                            val contextFollowUp = if (previousQuestion != null && weatherMemory != null) {
+                                                localWeatherFollowupRequest(weatherText, weatherMemory, Instant.now())
+                                            } else null
+                                            val legacyWeatherRequest = voiceQuestion?.weatherRequest ?: contextFollowUp ?: if (normalWeather) {
+                                                localWeatherRequest(weatherText, previousQuestion?.message, previousReply?.message)
+                                            } else null
+                                            val layaWeatherMode = if (normalWeather && selectedInferenceTarget == InferenceTarget.LOCAL &&
+                                                (legacyWeatherRequest != null || webSearchSubject(weatherText, webSearchMode) == null)
+                                            ) LayaChatTrial.weatherMode(context) else LayaWeatherTrialMode.OFF
+                                            val locationFollowUp = contextFollowUp ?: if (layaWeatherMode != LayaWeatherTrialMode.OFF && weatherMemory == null) {
+                                                pendingLocalWeatherLocationRequest(weatherText, previousQuestion?.message, previousReply?.message)
+                                            } else null
+                                            val layaTurn = if (layaWeatherMode != LayaWeatherTrialMode.OFF && locationFollowUp == null) {
+                                                LayaWeatherTurn(
+                                                    chatId = effectiveChatId,
+                                                    draft = userPrompt,
+                                                    prompt = weatherText,
+                                                    previousReplyId = previousReply?.messageID,
+                                                    legacyRequest = legacyWeatherRequest,
+                                                    validatedRequest = localWeatherRequestAfterLaya(weatherText),
+                                                )
+                                            } else null
+                                            val weatherRequest = if (layaWeatherMode == LayaWeatherTrialMode.WEATHER) {
+                                                when {
+                                                    locationFollowUp != null -> locationFollowUp
+                                                    layaTurn != null && eligibleLayaWeatherRequest(layaTurn.validatedRequest) -> {
+                                                        val decision = layaWeatherDecision
+                                                        if (decision?.turn != layaTurn) {
+                                                            pendingLayaWeatherTurn = layaTurn
+                                                            return@send
+                                                        }
+                                                        confirmedLayaWeatherRequest(legacyWeatherRequest, layaTurn.validatedRequest, decision.wantsForecast)
+                                                    }
+                                                    layaTurn?.validatedRequest != null -> legacyWeatherRequest
+                                                    else -> null
+                                                }
+                                            } else legacyWeatherRequest
+                                            if (voiceQuestion == null && weatherRequest.needsWeatherLocation &&
+                                                !weatherLocationAsked && !hasWeatherLocationPermission(context) && hasWeatherNetwork(context)
+                                            ) {
+                                                val chatId = effectiveChatId ?: return@send
+                                                weatherLocationAsked = true
+                                                pendingWeatherQuestion = chatId to userPrompt
+                                                requestWeatherLocationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                                return@send
+                                            }
+                                            layaWeatherDecision = null
+                                            if (layaWeatherMode == LayaWeatherTrialMode.OBSERVE && layaTurn != null) {
+                                                coroutineScope.launch { observeLayaWeatherTurn(context, layaTurn, layaWeatherMode) }
+                                            }
+
+                                            val requestedWebSearch = if (weatherRequest == null && spaceSubmission == null && voiceQuestion == null && !assistantScreenQuestion) {
                                                 webSearchSubject(userPrompt, webSearchMode)
                                             } else null
-                                            if (voiceQuestion == null && webSearchMode && !assistantScreenQuestion && requestedWebSearch == null) {
+                                            if (weatherRequest == null && voiceQuestion == null && webSearchMode && !assistantScreenQuestion && requestedWebSearch == null) {
                                                 webSearchMode = false
                                                 coroutineScope.launch { snackbarHostState.showSnackbar("ウェブ検索は開始していません。文章は入力欄に残っています。") }
                                                 return@send
@@ -8113,14 +8200,12 @@ internal fun Home(
                                                 }
                                             } else voiceQuestion?.searchResult?.evidence
 
-                                            val layaWeatherMode = if (spaceSubmission == null && requestedWebSearch == null && voiceQuestion == null && !hasComposerMedia &&
-                                                !assistantScreenQuestion && selectedInferenceTarget == InferenceTarget.LOCAL
-                                            ) {
-                                                LayaChatTrial.weatherMode(context)
-                                            } else {
-                                                LayaWeatherTrialMode.OFF
-                                            }
-                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null && !assistantScreenQuestion) {
+                                            val replyContext = LocalReplyContext.create(
+                                                weather = weatherRequest?.let { LocalWeatherContext(context.applicationContext, it, weatherText, weatherLookup) },
+                                                webSearch = preparedWebSearch,
+                                            )
+
+                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null && weatherRequest == null && !assistantScreenQuestion) {
                                                 val applianceRoute = synchronized(remoteConversationPolicy) {
                                                     remoteConversationPolicy.route(userPrompt, remoteCatalog,
                                                         hasAttachments = hasComposerMedia, nowMs = System.currentTimeMillis())
@@ -8263,7 +8348,7 @@ internal fun Home(
                                                                     chatId = currentChatId,
                                                                     conversationId = codexConversationId(context, currentChatId) +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
-                                                                    replyContext = preparedWebSearch,
+                                                                    replyContext = replyContext,
                                                                     model = requestModel,
                                                                     attachmentUris = liveAttachments,
                                                                     context = context.applicationContext,
@@ -8393,78 +8478,6 @@ internal fun Home(
                                                     if (baseRequestPrompt.isBlank()) return@send
                                                     val requestPrompt = if (assistantScreenQuestion) assistantScreenPrompt(baseRequestPrompt, assistantScreenText, assistantScreenAttachment) else baseRequestPrompt
                                                     val requestHistoryText = spaceSubmission?.historyText ?: baseRequestPrompt
-                                                    val recentTurns = allChatsOrNull.modelChatHistory().takeLast(2)
-                                                    val previousQuestion = recentTurns.firstOrNull()
-                                                        ?.takeIf { recentTurns.size == 2 && it.isSendbyMe && it.status == MessageStatus.COMPLETED }
-                                                    val previousReply = recentTurns.lastOrNull()
-                                                        ?.takeIf {
-                                                            !it.isSendbyMe && (it.status == MessageStatus.COMPLETED ||
-                                                                (it.status == MessageStatus.FAILED && it.localWeatherMemory != null))
-                                                        }
-                                                    val weatherMemory = decodeLocalWeatherMemory(previousReply?.localWeatherMemory)
-                                                    val contextFollowUp = if (spaceSubmission == null && previousQuestion != null && weatherMemory != null) {
-                                                        localWeatherFollowupRequest(requestPrompt, weatherMemory, Instant.now())
-                                                    } else {
-                                                        null
-                                                    }
-                                                    val legacyWeatherRequest = contextFollowUp ?: if (spaceSubmission == null) {
-                                                        localWeatherRequest(requestPrompt, previousQuestion?.message, previousReply?.message)
-                                                    } else null
-                                                    val locationFollowUp = contextFollowUp ?: if (layaWeatherMode != LayaWeatherTrialMode.OFF && weatherMemory == null) {
-                                                        pendingLocalWeatherLocationRequest(requestPrompt, previousQuestion?.message, previousReply?.message)
-                                                    } else {
-                                                        null
-                                                    }
-                                                    val layaTurn = if (layaWeatherMode != LayaWeatherTrialMode.OFF && locationFollowUp == null) {
-                                                        LayaWeatherTurn(
-                                                            chatId = effectiveChatId,
-                                                            draft = requestDraft,
-                                                            prompt = requestPrompt,
-                                                            previousReplyId = previousReply?.messageID,
-                                                            legacyRequest = legacyWeatherRequest,
-                                                            validatedRequest = localWeatherRequestAfterLaya(requestPrompt),
-                                                        )
-                                                    } else {
-                                                        null
-                                                    }
-                                                    val weatherRequest = if (assistantScreenQuestion || preparedWebSearch != null) null else if (layaWeatherMode == LayaWeatherTrialMode.WEATHER) {
-                                                        if (locationFollowUp != null) {
-                                                            locationFollowUp
-                                                        } else if (layaTurn != null && eligibleLayaWeatherRequest(layaTurn.validatedRequest)) {
-                                                            val decision = layaWeatherDecision
-                                                            if (decision?.turn != layaTurn) {
-                                                                pendingLayaWeatherTurn = layaTurn
-                                                                return@send
-                                                            }
-                                                            confirmedLayaWeatherRequest(legacyWeatherRequest, layaTurn.validatedRequest, decision.wantsForecast)
-                                                        } else if (layaTurn?.validatedRequest != null) {
-                                                            legacyWeatherRequest
-                                                        } else {
-                                                            null
-                                                        }
-                                                    } else {
-                                                        legacyWeatherRequest
-                                                    }
-                                                    if (voiceQuestion == null && weatherRequest.needsWeatherLocation &&
-                                                        !weatherLocationAsked && !hasWeatherLocationPermission(context) &&
-                                                        hasWeatherNetwork(context)
-                                                    ) {
-                                                        val chatId = effectiveChatId ?: return@send
-                                                        weatherLocationAsked = true
-                                                        pendingWeatherQuestion = chatId to userPrompt
-                                                        requestWeatherLocationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                                        return@send
-                                                    }
-                                                    layaWeatherDecision = null
-                                                    if (layaWeatherMode == LayaWeatherTrialMode.OBSERVE && layaTurn != null) {
-                                                        coroutineScope.launch {
-                                                            observeLayaWeatherTurn(context, layaTurn, layaWeatherMode)
-                                                        }
-                                                    }
-                                                    val replyContext = LocalReplyContext.create(
-                                                        weather = weatherRequest?.let { LocalWeatherContext(context.applicationContext, it, requestPrompt) },
-                                                        webSearch = preparedWebSearch,
-                                                    )
                                                     val localConversationHistorySnapshot = localHistoryForInference.orEmpty()
                                                         .filter { voiceQuestion?.conversationSessionId == null && it.status == MessageStatus.COMPLETED }
                                                         .mapNotNull { message ->
@@ -9775,6 +9788,7 @@ internal fun Home(
                                                                     npuStandardRoutePreviewMessageId = assistantId
                                                                     publishLiveConversationAnswer(
                                                                         voiceQuestion, npuStandardRouteAssistantTextForPersist, allowReadingResume = true,
+                                                                        weatherMemory = replyContext?.turnMemory(),
                                                                     )
                                                                     streamingGuardEpoch += 1
                                                                     lastPersistedStreamingAssistantText =
@@ -12691,9 +12705,7 @@ internal fun Home(
                                     LaunchedEffect(weatherQuestionToResume) {
                                         weatherQuestionToResume?.let { (chatId, question) ->
                                             weatherQuestionToResume = null
-                                            if (chatId == effectiveChatId && question == userPrompt &&
-                                                selectedInferenceTarget == InferenceTarget.LOCAL
-                                            ) {
+                                            if (chatId == effectiveChatId && question == userPrompt && !hasComposerMedia) {
                                                 sendComposer(null)
                                             }
                                         }

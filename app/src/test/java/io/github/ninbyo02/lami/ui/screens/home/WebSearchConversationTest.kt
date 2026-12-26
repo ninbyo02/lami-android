@@ -41,7 +41,7 @@ class WebSearchConversationTest {
         state.searchViewReleased(id)
         advanceUntilIdle()
         assertEquals(3, lookup.await().sources.size)
-        assertEquals(2, reads)
+        assertEquals(3, reads)
         assertNull(state.ready)
         assertNull(state.pending)
         assertNull(state.takeReady(owner))
@@ -92,11 +92,11 @@ class WebSearchConversationTest {
         assertNull(state.ready)
         state.searchViewReleased(id)
         advanceUntilIdle()
-        assertEquals(2, reads)
+        assertEquals(3, reads)
         assertFalse(state.busy)
         val context = state.takeReady(owner)!!
         assertEquals(3, context.sources.size)
-        assertEquals(WebSearchBodyStatus.NOT_READ, context.sources.last().bodyStatus)
+        assertEquals(WebSearchBodyStatus.READ, context.sources.last().bodyStatus)
         assertNull(state.takeReady(owner))
     }
 
@@ -200,7 +200,7 @@ class WebSearchConversationTest {
         state.obtained(pending.id, snapshot)
         state.searchViewReleased(pending.id)
         withTimeout(5_000) { while (state.busy) delay(10) }
-        assertEquals(2, reads)
+        assertEquals(3, reads)
         assertNotNull(state.ready)
     }
 
@@ -246,8 +246,7 @@ class WebSearchConversationTest {
         state.obtained(id, snapshot)
         state.searchViewReleased(id)
         advanceUntilIdle()
-        assertEquals(listOf(WebSearchBodyStatus.UNAVAILABLE, WebSearchBodyStatus.UNAVAILABLE, WebSearchBodyStatus.NOT_READ),
-            state.takeReady(owner)!!.sources.map { it.bodyStatus })
+        assertTrue(state.takeReady(owner)!!.sources.all { it.bodyStatus == WebSearchBodyStatus.UNAVAILABLE })
     }
 
     @Test fun confirmationNeverSubmitsAnAnswerOrStartsPageFetches() = runTest {

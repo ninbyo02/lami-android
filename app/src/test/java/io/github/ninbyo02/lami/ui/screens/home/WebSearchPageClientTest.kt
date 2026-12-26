@@ -2,17 +2,32 @@ package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.skills.web.PublicWebSearchDns
 import io.github.ninbyo02.lami.skills.web.WEB_SEARCH_BODY_CHARS
+import io.github.ninbyo02.lami.skills.web.WebPageDates
+import io.github.ninbyo02.lami.skills.web.extractWebPage
 import io.github.ninbyo02.lami.skills.web.publicWebSearchUrl
 import io.github.ninbyo02.lami.skills.web.isPublicWebAddress
 import io.github.ninbyo02.lami.skills.web.webSearchPageExcerpt
 
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.time.LocalDate
 import okhttp3.Dns
 import org.junit.Assert.*
 import org.junit.Test
 
 class WebSearchPageClientTest {
+    @Test fun capturesDatesDeclaredByTheOriginalArticle() {
+        val html = """<html><head>
+            <meta property="article:published_time" content="2026-12-10T17:00:00+09:00">
+            </head><article><header><time itemprop="dateModified" datetime="2026-12-22">更新日</time></header>
+            <p>図書館の年末年始の開館時間をお知らせします。休館中は入口にある返却ポストをご利用いただけます。</p>
+            </article></html>"""
+        val excerpt = checkNotNull(extractWebPage(html, "図書館 開館時間", htmlPage = true))
+        assertEquals(WebPageDates(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 22)), excerpt.dates)
+        assertTrue(excerpt.text.contains("年末年始の開館時間"))
+        assertFalse(excerpt.text.contains("更新日"))
+    }
+
     @Test fun relevantHeadingsAndTheirValuesAreReadInsteadOfNavigationOrReturnBoxHours() {
         val html = """<html><title>図書館</title><body>
             <nav>午前6時から午後11時の別の施設</nav><main>
