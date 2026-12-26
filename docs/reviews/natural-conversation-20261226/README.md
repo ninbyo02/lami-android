@@ -30,7 +30,7 @@ p7は追加の社交4項目（おはよー、こんばんは、行ってきま�
 ## 実装
 - `NaturalConversationPolicy`: 通常サーバーチャットのsystem指示。挨拶・感謝・別れの全体一致のみ、種類を示す短い指示を選択する。返答自体の定型テンプレート、削除フィルタ、追加LLM呼び出しは導入しない。
 - 明示的systemロール、Codex、添付メディア、検索/天気等の取得文脈付きリクエストは今回の通常チャット方針で置き換えない。挨拶と依頼が混在する入力も短い挨拶に縮退させない。
-- 既存のLiveConversationおよびLiteRT-LM Conversation Policyへ共通GUIDANCEを追加。ただし今回は音声/TTS・実機CPU/GPU/NPU・モデル固有ネイティブテンプレートの品質検証ではない。
+- 既存のLiveConversationには共通GUIDANCEを追加。LiteRT-LM/NPUのローカル会話経路には同じ方針の短縮版を使用し、512トークン級の入力・履歴・出力の予算を守る。ただし今回は音声/TTS・実機CPU/GPU/NPU・モデル固有ネイティブテンプレートの品質検証ではない。
 - システム指示が追加される通常リクエストのトークン予算テストを更新し、役割・元のユーザー内容・承認済み送信先・特化リクエスト保持を検証した。
 
 ## 最終ビルド・UI検証
@@ -40,7 +40,13 @@ p7は追加の社交4項目（おはよー、こんばんは、行ってきま�
 - `git lami-device probe-install` の端末照合成功。
 - Gradle `assembleStandardDebug` / `assembleStandardDebugAndroidTest` / 関連単体テスト: BUILD SUCCESSFUL。41件すべて合格（NaturalConversationPolicy 5、LocalConversationPolicy 3、LiveConversationInference 10、OllamaViewModelConnectionFailure 23）。
 - `NaturalConversationEmulatorInstrumentedTest.realConversation`: OK (1 test)、12ターン完了。
-- 全PR CI/Lintおよび配布ビルドは未実行。実機へのインストールはしていない。作業中のディスク残量がローカルCI規定の25 GiBを下回ったため、空き容量閾値を変更して強行しない。
+- 上記の初回ビルド時点では全PR CI/Lintおよび配布ビルドは未実行。実機へのインストールはしていない。作業中のディスク残量がローカルCI規定の25 GiBを下回ったため、空き容量閾値を変更して強行しなかった。
+
+## 統合CIで発見したローカル予算の回帰（2026-12-26）
+- 空き容量回復後、PR #3054の初回統合CIではホスト検証・Rust・依存関係監査など19ステップが通過した後、Standard Debug単体テスト5312件中、NpuConversationBudgetPolicyTestの4件が失敗した。
+- 原因は、長い共通GUIDANCEをローカルのsystem指示へ追加したことで、保守的な512トークンの予算内に現在の入力・短い会話履歴・最小出力128トークンが収まらなくなったこと。
+- ローカル専用の短い指示に修正し、既存のトークン見積もり、履歴選択、出力下限、安全上の制約は変更しない。短い社交会話の履歴を残す回帰テストも追加した。リモートの実生成検証済み指示は変更しない。
+- 再検証結果はPRの公式Local CIステータスを参照すること。上記エミュレータの記録は初回ソースに対する通常サーバーチャットの検証であり、今回短縮したローカルモデルの生成品質の実測ではない。
 
 ## 証跡
 - [transcript.jsonl](transcript.jsonl): 各生成の実際のsystem/user/assistantメッセージ、モデル応答、終了理由とプロキシ内時間。最後の12レコードは実UIからのpassthrough送信。時間はプロキシ/固定モデル条件の測定であり端末ローカルTTFTではない。
