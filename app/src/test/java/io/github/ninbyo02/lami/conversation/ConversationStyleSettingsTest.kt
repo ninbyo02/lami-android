@@ -86,4 +86,3 @@ class ConversationStyleSettingsTest {
         assertEquals(default, LocalConversationPolicy.currentSystemInstruction())
     }
 }
-

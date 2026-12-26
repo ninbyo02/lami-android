@@ -200,20 +200,19 @@ private fun PresetEditor(initial: ConversationStylePreset, onDismiss: () -> Unit
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("カスタムプロンプト") },
         text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it }, label = { Text("プリセット名") }, singleLine = true)
-            OutlinedTextField(prompt, { prompt = it }, label = { Text("プロンプト（サーバー・共通）") }, minLines = 3, maxLines = 8)
+            OutlinedTextField(name, { name = it }, modifier = Modifier.testTag("conversation-style-editor-name"), label = { Text("プリセット名") }, singleLine = true)
+            OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.testTag("conversation-style-editor-prompt"), label = { Text("プロンプト（サーバー・共通）") }, minLines = 3, maxLines = 8)
             Text("${prompt.length}/4000文字", style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(localPrompt, { localPrompt = it }, label = { Text("ローカル短縮版（任意）") }, minLines = 2, maxLines = 6)
+            OutlinedTextField(localPrompt, { localPrompt = it }, modifier = Modifier.testTag("conversation-style-editor-local"), label = { Text("ローカル短縮版（任意）") }, minLines = 2, maxLines = 6)
             val effective = localPrompt.ifBlank { prompt }
             Text("${effective.length}/480文字・概算 ${NpuConversationBudgetPolicy.estimate(effective)} トークン", style = MaterialTheme.typography.bodySmall)
             Text("共通プロンプトが480文字を超える場合は短縮版が必要です。操作権限や記憶設定は変更できません。", style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
-        confirmButton = { TextButton(onClick = {
+        confirmButton = { TextButton(modifier = Modifier.testTag("conversation-style-editor-save"), onClick = {
             val preset = initial.copy(name = name.trim(), prompt = prompt.trim(), localPrompt = localPrompt.trim())
             val result = runCatching { ConversationStyleSettings(selected = preset.id, presets = listOf(preset)).validate() }
             if (result.isSuccess) onSave(preset) else error = result.exceptionOrNull()?.message ?: "入力を確認してください。"
         }) { Text("保存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } })
 }
-

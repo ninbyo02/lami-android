@@ -130,4 +130,3 @@ internal object ConversationStyleCodec {
     fun stored(raw: String?): ConversationStyleSettings =
         raw?.let { runCatching { decode(it) }.getOrNull() } ?: ConversationStyleSettings()
 }
-
