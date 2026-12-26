@@ -38,6 +38,69 @@ import org.junit.Test
 
 class LamiChatReplySpeechInstrumentedTest {
     @Test
+    fun androidReadAlongReportsPlaybackForEachQueuedSentence() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("readAlongAndroidTts") == "true")
+        val engine = AndroidTtsController(instrumentation.targetContext, requireOfflineJapanese = true)
+        val request = ChatReadAlongSpeech(listOf("一文目を読み上げます。", "続けて二文目を読み上げます。"))
+        try {
+            withTimeout(30_000) {
+                val presented = mutableListOf<Int>()
+                engine.speakReadAlong(request)
+                request.state.first { stage ->
+                    if (stage is ChatReadAlongPlayback.Reading) presented += stage.sentence
+                    stage == ChatReadAlongPlayback.Ended
+                }
+                assertEquals(listOf(0, 1), presented.distinct())
+            }
+        } finally {
+            withContext(Dispatchers.Main.immediate) { engine.shutdown() }
+        }
+    }
+
+    @Test
+    fun readAlongWaitsForPresentedAudioAndAdvancesBySentence() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val playerReady = CompletableDeferred<Unit>()
+        val permitPlayback = CompletableDeferred<Unit>()
+        val engine = LamiChatModelVoiceEngine(
+            context, LamiSupertonicNpuBundle.CPU_MODEL_ID,
+            fallback = { error("The test supplies a local voice") },
+            resolveModel = {
+                VoiceAuditionModel("fixture", "Fixture", "Fixture", null, open = {
+                    object : LamiResidentPcmSession {
+                        override suspend fun synthesize(text: String) =
+                            FloatArray(LamiPcmContract.SAMPLE_RATE / 2) { index ->
+                                if (index % 96 < 48) 0.06f else -0.06f
+                            }
+
+                        override suspend fun close() = Unit
+                    }
+                })
+            },
+            playPcm = { chunks, started ->
+                playerReady.complete(Unit)
+                permitPlayback.await()
+                playVoicePcm(chunks, started)
+            },
+        )
+        val request = ChatReadAlongSpeech(listOf("一文目です。", "二文目です。"))
+        try {
+            withTimeout(15_000) {
+                engine.speakReadAlong(request)
+                playerReady.await()
+                assertEquals(ChatReadAlongPlayback.Waiting, request.state.value)
+                permitPlayback.complete(Unit)
+                request.state.first { it == ChatReadAlongPlayback.Reading(0) }
+                request.state.first { it == ChatReadAlongPlayback.Reading(1) }
+                assertEquals(ChatReadAlongPlayback.Ended, request.state.first { it == ChatReadAlongPlayback.Ended })
+            }
+        } finally {
+            withContext(NonCancellable) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
     fun transportFragmentsAreJoinedIntoACompleteJapaneseWordBeforeSynthesis() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefix = "私たちの生活に役立つ最新の技術をわかりやすく説明するために"

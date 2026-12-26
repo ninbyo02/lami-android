@@ -60,6 +60,7 @@ import io.github.ninbyo02.lami.local.buildLocalInferenceFailureDiagnosticsText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -175,6 +176,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -244,6 +246,8 @@ import io.github.ninbyo02.lami.tts.QWEN_LAMI_REALTIME_VOICE_MODEL_ID
 import io.github.ninbyo02.lami.tts.supportsNpuStreamingSpeech
 import io.github.ninbyo02.lami.tts.usesShortChatPhrases
 import io.github.ninbyo02.lami.tts.LamiVoiceEngineFactory
+import io.github.ninbyo02.lami.tts.ChatReadAlongPlayback
+import io.github.ninbyo02.lami.tts.ChatReadAlongSpeech
 import io.github.ninbyo02.lami.tts.shouldShowSpriteMuteMask
 import io.github.ninbyo02.lami.tts.WakeReplyPreparer
 import io.github.ninbyo02.lami.tts.LocalLight5GpuStartupPreload
@@ -1595,6 +1599,7 @@ internal fun Home(
         WakeReplyPreparer(context.applicationContext, settingsPreferences, ttsController)
     }
     val isTtsSpeaking by ttsController.isSpeaking.collectAsState()
+    var readAlongRequest by remember(effectiveChatId) { mutableStateOf<ChatReadAlongRequest?>(null) }
     var keepTtsTalkingInHeader by remember(effectiveChatId) { mutableStateOf(false) }
     var selectedImageUriStrings by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
@@ -2109,9 +2114,6 @@ internal fun Home(
     }
     val fixedEmptyNewAnchorTopPaddingByChatId = remember {
         mutableStateMapOf<Int, Dp>()
-    }
-    val lastUserMessageCountByChatId = remember {
-        mutableStateMapOf<Int, Int>()
     }
     var measuredComposerTopY by remember { mutableStateOf(0f) }
     var overlayRootTopY by remember { mutableStateOf(0f) }
@@ -3825,6 +3827,7 @@ internal fun Home(
         keepIdleVoice: Boolean = false,
     ) {
         if (armTapGuards) calendarSpeech.cancel()
+        readAlongRequest = null
         suppressedTtsAssistantMessageId = suppressedMessageId
 
         if (keepIdleVoice) ttsController.stopForNewReply() else ttsController.stop()
@@ -4846,6 +4849,32 @@ internal fun Home(
                     localInferenceEngineHolder.notifyLifecycleEvent(reason = "tts-playback")
                 }
             }
+        }
+    }
+
+    LaunchedEffect(readAlongRequest) {
+        val request = readAlongRequest ?: return@LaunchedEffect
+        try {
+            val parts = withTimeoutOrNull(5_000) { request.renderedParts() }
+            val preserveLayout = chatTtsVoiceModelId.usesShortChatPhrases()
+            val sentences = withContext(Dispatchers.Default) {
+                chatReadAlongSentences(parts.orEmpty(), preserveLayout)
+            }
+            if (sentences.isEmpty()) {
+                coroutineScope.launch { snackbarHostState.showSnackbar("読み上げられる本文を表示できませんでした") }
+                return@LaunchedEffect
+            }
+            maybeReleaseHeldEngineForTtsPlayback()
+            val speech = ChatReadAlongSpeech(sentences.map(ChatReadAlongSentence::spoken))
+            request.speech = speech
+            ttsController.speakReadAlong(speech)
+            speech.state.first { stage ->
+                request.showSentence((stage as? ChatReadAlongPlayback.Reading)?.sentence?.let(sentences::getOrNull))
+                stage == ChatReadAlongPlayback.Ended
+            }
+        } finally {
+            request.speech?.let(ttsController::stopReadAlong)
+            if (readAlongRequest === request) readAlongRequest = null
         }
     }
 
@@ -13273,8 +13302,6 @@ internal fun Home(
                 val isListForCurrentChatForUi =
                     currentChatId != null &&
                         (messagesForListBase.isEmpty() || messagesForListBase.all { it.chatId == currentChatId })
-                val latestAssistantIndex = messagesForList.indexOfLast { !it.isSendbyMe }
-
                 if (!isListForCurrentChatForUi) {
                     Box(modifier = contentModifier)
                 } else {
@@ -13284,200 +13311,66 @@ internal fun Home(
                         val listState = rememberSaveable(effectiveChatId, saver = LazyListState.Saver) {
                             LazyListState(firstVisibleItemIndex = anchor)
                         }
-                        // LazyColumn tail layout:
-                        // [messages...] + [assistant_streaming_indicator?] + [composer_spacer]
                         val hasLoadingTailItem = isServerLoadingUi && messagesForList.none { message ->
                             message.messageID == streamingAssistantMessageId && !message.isSendbyMe
                         }
-
-                        val lastContentIndex = remember(messagesForList.size, hasLoadingTailItem) {
-                            val lastMessageIndex = messagesForList.lastIndex
-                            if (lastMessageIndex < 0) {
-                                -1
-                            } else {
-                                if (hasLoadingTailItem) lastMessageIndex + 1 else lastMessageIndex
-                            }
+                        val latestMessageIndex = messagesForList.lastIndex
+                        val latestMessageKey = messagesForList.lastOrNull()?.let {
+                            stableChatMessageKey(messagesForList, latestMessageIndex)
                         }
-                        val fabScrollTargetIndex = remember(lastContentIndex) {
-                            if (lastContentIndex < 0) {
-                                -1
-                            } else {
-                                // FAB押下時は composer_spacer まで送って、最新回答末尾が見える位置へ寄せる
-                                lastContentIndex + 1
-                            }
-                        }
-                        val isNearBottom by remember(listState, lastContentIndex) {
-                            derivedStateOf {
-                                val layoutInfo = listState.layoutInfo
-                                val visibleItems = layoutInfo.visibleItemsInfo
-                                val nearBottomEpsilonPx = 24
-                                if (lastContentIndex < 0) {
-                                    true
-                                } else {
-                                    val lastVisibleContentItem =
-                                        visibleItems.lastOrNull { it.index <= lastContentIndex }
-                                    lastVisibleContentItem != null &&
-                                        (lastVisibleContentItem.offset + lastVisibleContentItem.size) <=
-                                        (layoutInfo.viewportEndOffset + nearBottomEpsilonPx)
-                                }
-                            }
-                        }
-                        val shouldShowScrollToBottomFab by remember(
-                            listState,
-                            latestAssistantIndex,
-                            messagesForList.size,
-                        ) {
-                            derivedStateOf {
-                                if (messagesForList.isEmpty()) {
-                                    false
-                                } else {
-                                    val targetMessageIndex =
-                                        if (latestAssistantIndex >= 0) {
-                                            latestAssistantIndex
-                                        } else {
-                                            messagesForList.lastIndex
-                                        }
-                                    if (targetMessageIndex < 0) {
-                                        false
-                                    } else {
-                                        val layoutInfo = listState.layoutInfo
-                                        val targetMessageItem =
-                                            layoutInfo.visibleItemsInfo.lastOrNull {
-                                                it.index == targetMessageIndex
-                                            }
-                                        val nearBottomEpsilonPx = 24
-                                        if (targetMessageItem == null) {
-                                            true
-                                        } else {
-                                            val targetMessageBottom =
-                                                targetMessageItem.offset + targetMessageItem.size
-                                            targetMessageBottom >
-                                                (layoutInfo.viewportEndOffset + nearBottomEpsilonPx)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        var isNearBottomSnapshot by remember(effectiveChatId) { mutableStateOf(true) }
-                        var autoFollowEnabled by remember(effectiveChatId) { mutableStateOf(true) }
-                        var previousMessagesForScroll by remember(effectiveChatId) { mutableStateOf(messagesForList) }
-                        var previousMessageCount by remember(effectiveChatId) { mutableStateOf(-1) }
-                        var lastAppliedAnchor by remember(effectiveChatId) { mutableStateOf(anchor) }
-                        var suppressFollowOnce by remember(effectiveChatId) { mutableStateOf(false) }
-
-                        LaunchedEffect(effectiveChatId) {
-                            previousMessagesForScroll = messagesForList
-                            previousMessageCount = messagesForList.size
-                            lastAppliedAnchor = computeLatestUserAnchor(messagesForList)
-                            suppressFollowOnce = true
-                            autoFollowEnabled = true
-                        }
+                        val isStreamingReply = messagesForList.lastOrNull()?.let { latest ->
+                            !latest.isSendbyMe && (shouldShowTransientAssistantRow ||
+                                isInferenceRunningUi && (latest.messageID == streamingAssistantMessageId ||
+                                latest.status in MessageStatus.IN_FLIGHT))
+                        } == true
+                        val bottomBarHeight = maxOf(
+                            paddingValues.calculateBottomPadding(),
+                            ComposerMinHeight + ComposerBottomGapHeight + bottomDp,
+                        )
+                        val scrollFollow = rememberChatScrollFollow(
+                            listState, latestMessageKey, latestMessageIndex, isStreamingReply, bottomBarHeight,
+                            readAlong = readAlongRequest,
+                            listTopPx = measuredContentTopPx,
+                            readingTopPx = measuredTopGradientBottomPx,
+                        )
+                        var previousMessagesForScroll by remember { mutableStateOf(messagesForList) }
 
                         LaunchedEffect(listState) {
-                            snapshotFlow { listState.isScrollInProgress to isNearBottom }
-                                .collect { (isScrolling, nearBottom) ->
-                                    isNearBottomSnapshot = nearBottom
-                                    if (isScrolling && !nearBottom) {
-                                        autoFollowEnabled = false
-                                    }
-                                    if (nearBottom) {
-                                        autoFollowEnabled = true
-                                    }
-                                }
+                            listState.interactionSource.interactions.collect { interaction ->
+                                if (interaction is DragInteraction.Start) viewModel.onUserInteraction()
+                            }
                         }
 
-                        LaunchedEffect(effectiveChatId, allChatsOrNull.size) {
+                        LaunchedEffect(messagesForList) {
                             val currentChatId = effectiveChatId ?: return@LaunchedEffect
-                            val allChats = allChatsOrNull
-                            val isListForCurrentChat =
-                                allChats.isEmpty() ||
-                                    allChats.all { it.chatId == currentChatId }
-
-                            if (!isListForCurrentChat) return@LaunchedEffect
-
-                            if (allChats.isEmpty()) {
-                                lastUserMessageCountByChatId[currentChatId] = 0
-                                return@LaunchedEffect
+                            val previousMessages = previousMessagesForScroll
+                            val previousTailKey = previousMessages.lastOrNull()?.let {
+                                stableChatMessageKey(previousMessages, previousMessages.lastIndex)
+                            }
+                            val scrollDecision = resolveChatAppendScrollDecision(
+                                previousMessages = previousMessages,
+                                currentMessages = messagesForList,
+                                isNearBottom = !isStreamingReply && scrollFollow.isAtLatest(previousTailKey),
+                                autoFollowEnabled = scrollFollow.isEnabled && readAlongRequest == null,
+                            )
+                            previousMessagesForScroll = messagesForList
+                            if (scrollDecision is ChatScrollDecision.Item) {
+                                listState.scrollToItem(scrollDecision.index)
                             }
 
-                            val userCount = allChats.count { it.isSendbyMe }
-                            val previousUserCount = lastUserMessageCountByChatId[currentChatId]
-
-                            // 初回表示時は記録のみ（スクロールしない）
-                            if (previousUserCount == null) {
-                                lastUserMessageCountByChatId[currentChatId] = userCount
-                                return@LaunchedEffect
-                            }
-
-                            lastUserMessageCountByChatId[currentChatId] = userCount
-                        }
-
-                        LaunchedEffect(listState.isScrollInProgress) {
-                            if (listState.isScrollInProgress) {
-                                viewModel.onUserInteraction()
-                            }
-                        }
-
-                        LaunchedEffect(effectiveChatId, messagesForList) {
-                            try {
-                                val currentChatId = effectiveChatId ?: return@LaunchedEffect
-
-                                val scrollDecision = resolveChatAppendScrollDecision(
-                                    previousMessages = previousMessagesForScroll,
-                                    currentMessages = messagesForList,
-                                    isNearBottom = isNearBottomSnapshot,
-                                    autoFollowEnabled = autoFollowEnabled,
-                                )
-                                previousMessagesForScroll = messagesForList
-                                if (scrollDecision is ChatScrollDecision.Item) {
-                                    listState.scrollToItem(scrollDecision.index)
-                                    lastAppliedAnchor = computeLatestUserAnchor(messagesForList)
-                                    suppressFollowOnce = true
-                                }
-
-                                // 初期同期ガード
-                                if (previousMessageCount == -1) {
-                                    previousMessageCount = messagesForList.size
-                                    lastAppliedAnchor = computeLatestUserAnchor(messagesForList)
-                                    return@LaunchedEffect
-                                }
-
-                                val isListForCurrentChat =
-                                    messagesForList.isEmpty() ||
-                                        messagesForList.all { it.chatId == currentChatId }
-
-                                if (!isListForCurrentChat) return@LaunchedEffect
-                                val currentMessageCount = messagesForList.size
-                                val appended = currentMessageCount > previousMessageCount
-                                val currentAnchor = computeLatestUserAnchor(messagesForList)
-                                val followSuppressedByAnchorUpdate = currentAnchor != lastAppliedAnchor
-
-                                if (followSuppressedByAnchorUpdate) {
-                                    lastAppliedAnchor = currentAnchor
-                                    suppressFollowOnce = true
-                                }
-
-                                previousMessageCount = currentMessageCount
-
-                                if (messagesForList.isEmpty()) return@LaunchedEffect
-
-                                val storedMode = topPaddingModeMap[currentChatId]
+                            if (messagesForList.isNotEmpty() && !topPaddingModeMap.containsKey(currentChatId)) {
                                 val useNewConversationTopPadding = resolveUseNewConversationTopPadding(
-                                    storedModePresent = storedMode != null,
-                                    storedModeIsNewConversation = storedMode == TopPaddingMode.NewConversation,
+                                    storedModePresent = false,
+                                    storedModeIsNewConversation = false,
                                     persistedMessagesEmpty = messagesForListBase.isEmpty(),
                                     firstPersistedMessageIsUser = messagesForListBase.firstOrNull()?.isSendbyMe == true,
                                     pendingFirstUserVisible = pendingLocalUserMessageForRender != null,
                                 )
-                                if (storedMode == null) {
-                                    topPaddingModeMap[currentChatId] = if (useNewConversationTopPadding) {
-                                        TopPaddingMode.NewConversation
-                                    } else {
-                                        TopPaddingMode.ExistingConversation
-                                    }
+                                topPaddingModeMap[currentChatId] = if (useNewConversationTopPadding) {
+                                    TopPaddingMode.NewConversation
+                                } else {
+                                    TopPaddingMode.ExistingConversation
                                 }
-                            } finally {
-                                suppressFollowOnce = false
                             }
                         }
                         val storedMode = topPaddingModeMap[effectiveChatId]
@@ -13528,7 +13421,7 @@ internal fun Home(
                         }
                         Box(modifier = contentModifier) {
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize().testTag("chat-message-list"),
+                                modifier = Modifier.fillMaxSize().nestedScroll(scrollFollow).testTag("chat-message-list"),
                                 // 入力欄の背後まで本文を描画し、ガター領域を透明表示にする
                                 contentPadding = PaddingValues(
                                     // 新規/既存の初期判定で top padding を固定し、会話途中で切り替えないことでジャンプを防ぐ
@@ -13673,10 +13566,17 @@ internal fun Home(
                                                 if (codexHtml != null) assistantTextForRow
                                                 else sanitizeAssistantMessageForDisplay(assistantTextForRow, isStreamingMessageRow)
                                             }
+                                            val readingThisReply = readAlongRequest?.takeIf { it.messageId == message.messageID }
+                                            val canReadAlong = canShowTtsActions && !isInferenceRunningUi &&
+                                                liveConversation.sessionId == null && sesameCard == null &&
+                                                calendarReplay == null && codexHtml == null
                                             PlainAssistantMessage(
                                                 message = if (isStreamingMessageRow && assistantDisplayMessage.isBlank()) {
                                                     "生成中…"
                                                 } else assistantDisplayMessage,
+                                                onReplyBodyMeasured = latestMessageKey
+                                                    ?.takeIf { index == latestMessageIndex && scrollFollow.tracksReplyBody }
+                                                    ?.let { key -> { bottomPx -> scrollFollow.onBodyMeasured(key, bottomPx) } },
                                                 isStreaming = isStreamingMessageRow,
                                                 codexHtmlMessage = codexHtml,
                                                 codexHtmlClient = codexHtmlClient,
@@ -13691,10 +13591,18 @@ internal fun Home(
                                                     viewModel.getMessageById(message.messageID)?.let { it.originalResponse ?: it.message }
                                                 },
                                                 showMessageActions = true,
+                                                readAlong = readingThisReply,
+                                                onReadAlongClick = if (canReadAlong) {
+                                                    { parts ->
+                                                        stopTtsWithCleanup(null, armTapGuards = false, keepIdleVoice = true)
+                                                        readAlongRequest = ChatReadAlongRequest(message.messageID, parts)
+                                                    }
+                                                } else null,
                                                 calendarDetailReplay = calendarReplay?.hasDetails == true,
                                                 isReplaying =
                                                     canShowTtsActions &&
-                                                        (streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID ||
+                                                        (readingThisReply != null ||
+                                                            streamingSpeechState.stopButtonOwnerAssistantMessageId == message.messageID ||
                                                             stopUiCooldownAssistantMessageId == message.messageID),
                                                 onReplayClick = if (canShowTtsActions) {
                                                     {
@@ -13707,6 +13615,7 @@ internal fun Home(
                                                     }
 
                                                     ttsTapGuardEpoch += 1
+                                                    readAlongRequest = null
 
                                                     pendingStopUiCooldownClearJob?.cancel()
                                                     pendingStopUiCooldownClearJob = null
@@ -14950,24 +14859,20 @@ internal fun Home(
                                         if (bottomDp > 0.dp) KeyboardVisibleSentBubbleProtectionGap else 0.dp
                                     Spacer(
                                         modifier = Modifier.height(
-                                            ComposerMinHeight +
-                                                ComposerBottomGapHeight +
-                                                bottomDp +
-                                                sentBubbleProtectionGap,
+                                            bottomBarHeight + maxOf(ChatReplyComposerGap, sentBubbleProtectionGap),
                                         ),
                                     )
                                 }
                             }
 
-                            if (shouldShowScrollToBottomFab) {
+                            if (scrollFollow.showLatestButton) {
                                 SmallFloatingActionButton(
                                     onClick = {
-                                        if (fabScrollTargetIndex >= 0) {
-                                            autoFollowEnabled = true
-                                            coroutineScope.launch {
-                                                listState.animateScrollToItem(fabScrollTargetIndex)
-                                            }
-                                        }
+                                        viewModel.onUserInteraction()
+                                        val readingIndex = readAlongRequest?.let { request ->
+                                            messagesForList.indexOfFirst { it.messageID == request.messageId && !it.isSendbyMe }
+                                        } ?: -1
+                                        coroutineScope.launch { scrollFollow.scrollToLatest(readingIndex) }
                                     },
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -14975,15 +14880,12 @@ internal fun Home(
                                         // 入力欄と下部グラデーションより上のレイヤ/位置に逃がす。
                                         .padding(
                                             end = 16.dp,
-                                            bottom = ComposerMinHeight +
-                                                ComposerBottomGapHeight +
-                                                bottomDp +
-                                                scrollToBottomFabBottomPaddingExtraDp().dp,
+                                            bottom = bottomBarHeight + scrollToBottomFabBottomPaddingExtraDp().dp,
                                         )
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowDownward,
-                                        contentDescription = "最新へ"
+                                        contentDescription = if (readAlongRequest == null) "最新へ" else "読み上げ位置へ"
                                     )
                                 }
                             }

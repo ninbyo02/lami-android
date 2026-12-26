@@ -173,6 +173,29 @@ internal class LamiChatModelVoiceEngine(
         speakStream(phrases, replyMessageId = messageId, onPresentationReady = onPresentationReady)
     }
 
+    fun speakReadAlong(request: ChatReadAlongSpeech) = onMain {
+        if (closed || request.state.value == ChatReadAlongPlayback.Ended) {
+            request.finish()
+            return@onMain
+        }
+        interruptPlayback()
+        startPlayback(onCompletion = request::finish) {
+            for ((index, text) in request.sentences.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                if (request.state.value == ChatReadAlongPlayback.Ended) break
+                val speech = speechText(text)
+                if (speech.isBlank()) continue
+                playRequest(
+                    text, speech,
+                    trackStreamingPresentation = true,
+                    onFallbackPlayback = { playing -> request.onSentencePlayback(index, playing) },
+                    onAudioStarted = { request.onSentencePlayback(index, true) },
+                )
+                request.onSentencePlayback(index, false)
+            }
+        }
+    }
+
     fun speakLive(text: String, trace: LiveConversationTtsTrace?, sentenceProgress: LivePcmSentencePauses? = null) =
         speakLive(text, trace, sentenceProgress, onLocalPlaybackComplete = {})
 
@@ -413,13 +436,15 @@ internal class LamiChatModelVoiceEngine(
         following: ReceiveChannel<String>? = null,
         bufferCompleteReply: Boolean = modelId == QWEN_LAMI_VOICE_MODEL_ID,
         trackStreamingPresentation: Boolean = false,
+        onFallbackPlayback: ((Boolean) -> Unit)? = null,
         onAudioStarted: () -> Unit = {},
     ): Boolean {
         val priority = SpeechQualityRuntime.prioritize()
         val capture = if (currentCoroutineContext()[SpeechOutputAuthorization] == null) captureFactory(appContext, modelId) else null
         return try {
             withContext(capture ?: EmptyCoroutineContext) {
-                playRequestCore(text, speech, following, bufferCompleteReply, trackStreamingPresentation, onAudioStarted)
+                playRequestCore(text, speech, following, bufferCompleteReply, trackStreamingPresentation,
+                    onFallbackPlayback, onAudioStarted)
             }
         } finally {
             capture?.finish()
@@ -434,6 +459,7 @@ internal class LamiChatModelVoiceEngine(
         following: ReceiveChannel<String>? = null,
         bufferCompleteReply: Boolean = false,
         trackStreamingPresentation: Boolean = false,
+        onFallbackPlayback: ((Boolean) -> Unit)? = null,
         onAudioStarted: () -> Unit = {},
     ): Boolean {
         cancelIdleRelease()
@@ -549,6 +575,10 @@ internal class LamiChatModelVoiceEngine(
             val engine = fallbackEngine ?: fallback().also { fallbackEngine = it }
             try {
                 suspend fun playFallback(part: String) {
+                    if (authorization == null && onFallbackPlayback != null && engine is AndroidTtsController) {
+                        engine.speakReadAlongSentence(part, onFallbackPlayback)
+                        return
+                    }
                     if (authorization != null) {
                         authorization.ensureCurrent()
                         when (engine) {
