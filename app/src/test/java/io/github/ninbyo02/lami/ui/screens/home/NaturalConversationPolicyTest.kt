@@ -36,8 +36,8 @@ class NaturalConversationPolicyTest {
             assertNull(NaturalConversationPolicy.socialKind(it))
             assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS, NaturalConversationPolicy.forRemote(null, false, it))
         }
-        assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS,
-            NaturalConversationPolicy.forRemote(null, false, "こんにちは", hasMediaOrContext = true))
+        assertNull(NaturalConversationPolicy.forRemote(null, false, "こんにちは", hasMediaOrContext = true))
+        assertEquals("specific", NaturalConversationPolicy.forRemote("specific", false, "こんにちは", hasMediaOrContext = true))
         assertNull(NaturalConversationPolicy.forRemote(null, true, "こんにちは"))
         assertEquals("specific", NaturalConversationPolicy.forRemote("specific", false, "こんにちは"))
     }
