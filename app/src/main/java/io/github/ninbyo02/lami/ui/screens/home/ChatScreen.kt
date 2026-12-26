@@ -191,6 +191,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel as composeViewModel
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
@@ -1282,6 +1283,7 @@ internal fun Home(
     var threePhaseYBatchOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var liveCameraOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var groupPhotoOpen by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
+    val drinkMenuSession = composeViewModel<DrinkMenuSession>()
     var savingLiveCameraFrames by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val liveConversation = remember(effectiveChatId) { LocalLiveConversationState(coroutineScope) }
@@ -6869,6 +6871,14 @@ internal fun Home(
                             true
                         }
                     }
+                    ListItem(
+                        modifier = Modifier.testTag("drink-menu-open").clickable {
+                            attachSheetOpen = false
+                            drinkMenuSession.open()
+                        },
+                        headlineContent = { Text("飲み物メニュー") },
+                        supportingContent = { Text("写真からラミィのおすすめを表示") },
+                    )
                     ListItem(
                         modifier = Modifier.testTag("group-photo-open").clickable {
                             attachSheetOpen = false
@@ -12560,7 +12570,7 @@ internal fun Home(
                                         isRemoteControlNormalDraining || preferredBackendManualRecreateInProgress ||
                                         localInferenceJob?.isCompleted == false || remoteRequestJob?.isCompleted == false ||
                                         localInferenceEngineState == LocalInferenceEngineState.PREPARING ||
-                                        liveCameraOpen || groupPhotoOpen || savingLiveCameraFrames ||
+                                        liveCameraOpen || groupPhotoOpen || drinkMenuSession.active || savingLiveCameraFrames ||
                                         liveConversation.sessionId != null || liveConversation.turn != null ||
                                         liveConversation.pendingQuestion != null || conversationAudio.speaking ||
                                         attachSheetOpen || driveLiteVerificationOpen || expandDialogOpen ||
@@ -15417,6 +15427,8 @@ internal fun Home(
             },
         )
     }
+
+    if (drinkMenuSession.active) DrinkMenuDialog(drinkMenuSession)
 
     if (groupPhotoOpen) {
         GroupPhotoDialog(
