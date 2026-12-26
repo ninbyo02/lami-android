@@ -30,7 +30,7 @@ internal class RoutedSpeechOutput private constructor(
     }
 
     val headsetKey: String? get() = calendarHeadsetKey(device.type, device.address.orEmpty(), device.productName.toString(),
-        if (device.type in attachedHeadsetTypes) HeadsetConnectionKeys.key(context, device) else null)
+        if (isWiredSpeechOutput(device.type)) HeadsetConnectionKeys.key(context, device) else null)
 
     fun sameDevice(other: RoutedSpeechOutput): Boolean = usage == other.usage && matches(other.device)
 
@@ -52,8 +52,11 @@ internal class RoutedSpeechOutput private constructor(
     }
 }
 
-private val attachedHeadsetTypes = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
+internal fun isWiredSpeechOutput(type: Int): Boolean = when (type) {
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> true
+    else -> false
+}
 private val bluetoothAddress = Regex("(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
 
 /** Bluetooth profiles of the same explicitly designated device may differ between chat and a call. */

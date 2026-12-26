@@ -12,7 +12,14 @@ internal class LayaRuntimeCache<K, T : AutoCloseable>(
     private var resource: T? = null
     private var expiresAt = 0L
 
-    fun <R> use(key: K, retain: Boolean, isCurrent: () -> Boolean, open: () -> T, block: (T, Boolean) -> R): R {
+    fun <R> use(
+        key: K,
+        retain: Boolean,
+        isCurrent: () -> Boolean,
+        open: () -> T,
+        hold: Boolean = false,
+        block: (T, Boolean) -> R,
+    ): R {
         fun checkCurrent() { if (!isCurrent()) throw CancellationException("Laya request ended") }
         checkCurrent()
         if (!retain || this.key != key || nowMs() >= expiresAt) invalidate()
@@ -28,14 +35,15 @@ internal class LayaRuntimeCache<K, T : AutoCloseable>(
             invalidate()
             throw failure
         } finally {
-            if (retain && isCurrent() && resource === active) expiresAt = nowMs() + idleMs
-            else invalidate()
+            if (retain && isCurrent() && resource === active) {
+                expiresAt = if (hold) Long.MAX_VALUE else nowMs() + idleMs
+            } else invalidate()
         }
     }
 
     /** Returns the time to the next expiry, or null when no resource is retained. */
     fun expire(): Long? {
-        if (resource == null) return null
+        if (resource == null || expiresAt == Long.MAX_VALUE) return null
         val remaining = expiresAt - nowMs()
         if (remaining <= 0) { invalidate(); return null }
         return remaining

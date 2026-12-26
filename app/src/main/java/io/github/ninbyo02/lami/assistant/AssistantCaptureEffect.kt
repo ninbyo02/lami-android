@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.assistant
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -26,7 +27,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import io.github.ninbyo02.lami.asr.recognizeWakeCommand
+import io.github.ninbyo02.lami.tts.RoutedSpeechOutput
 import io.github.ninbyo02.lami.tts.bluetoothSpeechMediaOutput
+import io.github.ninbyo02.lami.tts.isWiredSpeechOutput
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
@@ -59,7 +62,7 @@ internal fun AssistantCaptureEffect(
     microphone: LiveConversationMicPreference = LiveConversationMicPreference.AUTO,
     canAttachScreenImage: Boolean = true,
     prepareCapture: suspend () -> Unit = {},
-    prepareWakeReply: suspend () -> FloatArray? = { null },
+    prepareWakeReply: suspend (recognizedCommand: String?) -> FloatArray? = { null },
     onTranscript: (text: String, autoSubmit: Boolean, requestId: Long, screenImage: Uri?, screenText: String?) -> Boolean,
     onFailure: (message: String) -> Unit,
 ) {
@@ -76,7 +79,7 @@ internal fun AssistantCaptureEffect(
     val latestOnTranscript by rememberUpdatedState(onTranscript)
     val latestOnFailure by rememberUpdatedState(onFailure)
     val latestPrepareCapture by rememberUpdatedState(prepareCapture)
-    val latestPrepareWakeReply by rememberUpdatedState(prepareWakeReply)
+    val latestWakeReplyPreparer by rememberUpdatedState(prepareWakeReply)
     val latestImageSupported by rememberUpdatedState(canAttachScreenImage)
     var microphoneGranted by remember(context) { mutableStateOf(hasMicrophonePermission(context)) }
     var permissionRequestId by remember { mutableStateOf<Long?>(null) }
@@ -149,6 +152,8 @@ internal fun AssistantCaptureEffect(
             latestPrepareCapture()
             if (!IntegratedAssistantRequests.isLatest(owned.id) ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            val prepareWakeReplyForRequest = latestWakeReplyPreparer
+            val latestPrepareWakeReply: suspend () -> FloatArray? = { prepareWakeReplyForRequest(owned.recognizedCommand) }
             val result = owned.recognizedCommand?.let { command ->
                 if (owned.fromWakeWord) {
                     WakeWordStandby.acquireInteractiveCommunicationRoute().use {
@@ -295,7 +300,7 @@ private suspend fun captureOnce(
     }
 }
 
-/** Clear the standby route before speaking over A2DP, then open SCO for the command. */
+/** Play before opening SCO or when the wake detector already has the command. */
 private suspend fun replyBeforeCommand(
     context: Context,
     microphone: LiveConversationMicPreference,
@@ -304,13 +309,17 @@ private suspend fun replyBeforeCommand(
     authorized: () -> Boolean,
 ): Boolean = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java) ?: return@withContext false
-    val headset = runCatching {
+    val scoHeadset = runCatching {
         selectLiveConversationOutput(audio.availableCommunicationDevices, audio.communicationDevice, microphone)
             ?.takeIf { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
     }.getOrNull()
-    val media = if (headset != null) bluetoothSpeechMediaOutput(audio, headset)
-        else bluetoothSpeechMediaOutput(audio)
-    if ((requireBluetoothMedia && media == null) || !authorized()) return@withContext false
+    val wiredMedia = if (!requireBluetoothMedia && scoHeadset == null) {
+        RoutedSpeechOutput.current(context, AudioAttributes.USAGE_MEDIA)?.device?.takeIf { isWiredSpeechOutput(it.type) }
+    } else null
+    val media = wiredMedia ?: bluetoothSpeechMediaOutput(audio, scoHeadset)
+    if ((requireBluetoothMedia && media == null) || !authorized()) {
+        return@withContext false
+    }
     val reply = prepareWakeAcknowledgement(prepareReply)
     if (!authorized()) {
         reply?.fill(0f)

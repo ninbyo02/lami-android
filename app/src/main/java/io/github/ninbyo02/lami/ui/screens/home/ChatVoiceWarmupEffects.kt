@@ -17,6 +17,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
 import io.github.ninbyo02.lami.assistant.WakeWordStandbyStatus
+import io.github.ninbyo02.lami.laya.LayaChatTrial
 import io.github.ninbyo02.lami.tts.ChatVoiceWarmupCoordinator
 import io.github.ninbyo02.lami.tts.ChatVoiceWarmupState
 import io.github.ninbyo02.lami.tts.LamiSelectedVoiceEngine
@@ -25,6 +26,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** Uses the selected engine's existing asynchronous session; never waits in the composer. */
 @Composable
@@ -56,14 +58,21 @@ internal fun ChatVoiceWarmupEffects(
     val playbackUsers by WakeWordStandby.playbackUsers.collectAsState()
     val wakeStatus by WakeWordStandby.status.collectAsState()
     var memoryLimited by remember(coordinator) { mutableStateOf(false) }
-    val prepareWakeReplies = wakeEnabled && ordinaryChat && state.resumed && !inferenceRunning && !speaking &&
-        wakeReplyPreparationAllowed && interactiveMicrophones == 0 && playbackUsers == 0 &&
-        wakeStatus != WakeWordStandbyStatus.VERIFYING && !memoryLimited
-    LaunchedEffect(wakeReplies, selectedVoice, prepareWakeReplies) {
-        if (selectedVoice == null || !prepareWakeReplies) return@LaunchedEffect
+    val wakeRepliesActive = wakeEnabled && ordinaryChat && state.resumed && !inferenceRunning && !speaking && !memoryLimited
+    val prepareWakeReplies = wakeRepliesActive && wakeReplyPreparationAllowed && interactiveMicrophones == 0 && playbackUsers == 0 &&
+        wakeStatus != WakeWordStandbyStatus.VERIFYING
+    DisposableEffect(app, wakeRepliesActive) {
+        val runtime = if (wakeRepliesActive) LayaChatTrial.retainWakeReplyRuntime(app) else null
+        onDispose { runtime?.close() }
+    }
+    LaunchedEffect(app, wakeReplies, selectedVoice, prepareWakeReplies) {
+        if (!prepareWakeReplies) return@LaunchedEffect
         // Yield startup and an incoming assistant invocation before preparing optional speech.
         delay(250)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) wakeReplies.prewarm(selectedVoice)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            launch { LayaChatTrial.prewarmWakeReplyRouter(app) }
+            if (selectedVoice != null) wakeReplies.prewarm(selectedVoice)
+        }
     }
     LaunchedEffect(coordinator, state) {
         // A queued composition effect must not undo a newer ON_STOP release.

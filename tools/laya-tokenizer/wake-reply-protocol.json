@@ -1,0 +1,14 @@
+{
+  "actions": ["acknowledge", "warm", "invite", "polite", "ready"],
+  "question": {
+    "type": "choice",
+    "instructions": "Choose a brief Japanese listening cue. For a recognized question or task, choose acknowledge. For a greeting alone, choose warm. If only called by name, choose a cue inviting the user to speak.",
+    "criteria": {
+      "acknowledge": "はい！ A complete question, command or request has been heard (天気を教えて, 照明を消して).",
+      "warm": "はーい！ Only a casual greeting with no request (おはよう, こんにちは).",
+      "invite": "どうぞ！ The user has only called and can now speak.",
+      "polite": "何でしょう？ Politely ask what the user wants when only called.",
+      "ready": "はい、どうぞ。 Let the user continue after calling the assistant's name."
+    }
+  }
+}
