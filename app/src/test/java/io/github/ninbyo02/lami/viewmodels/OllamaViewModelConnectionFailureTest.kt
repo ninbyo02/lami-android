@@ -19,6 +19,7 @@ import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.ui.screens.home.AssistantMessageLifecycleCoordinator
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.NaturalConversationPolicy
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.OllamaViewModelAssistantMessageLifecycleStore
 import io.github.ninbyo02.lami.ui.screens.home.buildFinalizedStreamingResponseForPersist
@@ -334,8 +335,9 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(window, stats.contextWindow)
                     assertEquals(40.0 / window, requireNotNull(stats.contextUsageRatio), 0.0)
                 }
-                val fallbackBudget = resolveRemoteChatTokenBudget(null, prompt).effectiveOutputTokens
-                val resolvedBudget = resolveRemoteChatTokenBudget(window, prompt).effectiveOutputTokens
+                val promptWithPolicy = NaturalConversationPolicy.REMOTE_INSTRUCTIONS + "\n\n" + prompt
+                val fallbackBudget = resolveRemoteChatTokenBudget(null, promptWithPolicy).effectiveOutputTokens
+                val resolvedBudget = resolveRemoteChatTokenBudget(window, promptWithPolicy).effectiveOutputTokens
                 assertEquals(listOf(fallbackBudget, fallbackBudget, resolvedBudget, resolvedBudget), outputBudgets.toList())
             }
         }
@@ -407,7 +409,7 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(1, showRequests.get())
                     assertEquals(2048, vm.latestInferenceStats.value?.contextWindow)
                     assertEquals(ContextWindowFetchState.AVAILABLE, vm.latestInferenceStats.value?.contextWindowFetchState)
-                    assertEquals(listOf(resolveRemoteChatTokenBudget(2048, "question").effectiveOutputTokens), outputBudgets.toList())
+                    assertEquals(listOf(resolveRemoteChatTokenBudget(2048, NaturalConversationPolicy.REMOTE_INSTRUCTIONS + "\n\nquestion").effectiveOutputTokens), outputBudgets.toList())
                 } finally {
                     finishShow.countDown()
                 }
@@ -672,7 +674,12 @@ class OllamaViewModelConnectionFailureTest {
                 },
             )
             assertEquals("Fixture reply", (vm.uiState.value as? UiState.Success)?.outputText)
-            assertEquals("Synthetic draft", requests.single().getJSONArray("messages").getJSONObject(0).getString("content"))
+            val sentMessages = requests.single().getJSONArray("messages")
+            assertEquals(2, sentMessages.length())
+            assertEquals("system", sentMessages.getJSONObject(0).getString("role"))
+            assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS, sentMessages.getJSONObject(0).getString("content"))
+            assertEquals("user", sentMessages.getJSONObject(1).getString("role"))
+            assertEquals("Synthetic draft", sentMessages.getJSONObject(1).getString("content"))
             assertTrue(otherRequests.isEmpty())
 
             vm.sendPrompt("Stale composer draft", "fixture-model", expectedBaseUrl = original.url)

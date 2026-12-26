@@ -35,6 +35,7 @@ import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.NaturalConversationPolicy
 import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerAttempt
 import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerTimeouts
 import io.github.ninbyo02.lami.ui.screens.home.generateLiveAnswer
@@ -681,7 +682,13 @@ class OllamaViewModel(
             val useCodex = codexEnabled && !isLiveConversation
             val instructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
-            } else systemInstructions
+            } else NaturalConversationPolicy.forRemote(
+                explicit = systemInstructions,
+                useCodex = useCodex,
+                prompt = prompt,
+                hasMediaOrContext = attachmentUris.isNotEmpty() || audioUri != null ||
+                    videoAttachmentUri != null || replyContext != null,
+            )
             if (model == null) {
                 onResponseReceived("Please Choose A model".length)
                 _uiState.value = UiState.Success("Please Choose A model")

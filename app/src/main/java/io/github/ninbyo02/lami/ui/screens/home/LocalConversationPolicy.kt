@@ -6,8 +6,7 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
 
 internal object LocalConversationPolicy {
-    const val SYSTEM_INSTRUCTION =
-        "あなたは端末内で動作するアシスタントです。ユーザーが別の言語を明示的に求めない限り、自然で簡潔な日本語で回答してください。"
+    const val SYSTEM_INSTRUCTION = NaturalConversationPolicy.LOCAL_INSTRUCTIONS
     const val PROMPT_TEMPLATE_OWNER = "model_metadata"
     const val PROMPT_TEMPLATE_EVALUATOR = "litert_lm_conversation_api"
     const val CONVERSATION_API_USED = true
