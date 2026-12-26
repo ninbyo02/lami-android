@@ -17,6 +17,8 @@ import io.github.ninbyo02.lami.geniex.GenieXRoute
 import io.github.ninbyo02.lami.geniex.GenieXTurn
 import kotlinx.coroutines.delay
 import java.text.Normalizer
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
+import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 
 /** A fast tool can finish between frames, so a terminal reply/error also acknowledges the turn. */
 internal suspend fun awaitLiveConversationTurnAcknowledgment(
@@ -43,6 +45,14 @@ internal const val LIVE_CONVERSATION_INSTRUCTIONS =
         "操作や検索の完了はアプリが渡した実行結果だけに基づいてください。" +
         NaturalConversationPolicy.GUIDANCE
 
+internal fun liveConversationInstructions(style: ConversationStyleSelection, local: Boolean): String =
+    if (style.id == NEUTRAL_STYLE) LIVE_CONVERSATION_INSTRUCTIONS
+    else listOfNotNull(
+        "ライブ会話の相手の発話に直接答える。挨拶やお礼に画像の説明を添えない。指示を復唱しない。",
+        style.custom?.instruction(local),
+        NaturalConversationPolicy.COMMON_GROUNDING,
+    ).joinToString("\n\n")
+
 internal const val LIVE_SPECIFICATION_INSTRUCTIONS =
     "このライブ会話ではPC作業の仕様を相談します。目的、必要な動作、制約、完了の条件を一緒に整理してください。" +
         "実装や操作を求められた発話も仕様案として扱ってください。未確定の点は重要なものから一つずつ確認してください。" +
@@ -56,11 +66,13 @@ internal fun isLiveConversationGuidanceEcho(text: String): Boolean {
 }
 
 /** Guidance belongs to the system role. The final user turn keeps the actual question and media. */
-internal fun liveConversationGenieXTurns(turns: List<GenieXTurn>): List<GenieXTurn> {
+internal fun liveConversationGenieXTurns(
+    turns: List<GenieXTurn>, instruction: String = LIVE_CONVERSATION_INSTRUCTIONS,
+): List<GenieXTurn> {
     require(turns.isNotEmpty() && turns.last().role == "user" && turns.none { it.role == "system" })
     // A standalone greeting is not a request to inspect the camera or revisit an earlier answer.
     if (isStandaloneLiveGreeting(turns.last().text)) return listOf(
-        GenieXTurn("system", LIVE_CONVERSATION_INSTRUCTIONS),
+        GenieXTurn("system", instruction),
         turns.last().copy(imagePath = null, imagePaths = emptyList(), audioPath = null),
     )
     val clean = mutableListOf<GenieXTurn>()
@@ -73,7 +85,7 @@ internal fun liveConversationGenieXTurns(turns: List<GenieXTurn>): List<GenieXTu
                 imagePath = media.imagePath, imagePaths = media.imagePaths, audioPath = turn.audioPath ?: previous.audioPath)
         } else clean += turn
     }
-    return listOf(GenieXTurn("system", LIVE_CONVERSATION_INSTRUCTIONS)) + clean.dropWhile { it.role != "user" }
+    return listOf(GenieXTurn("system", instruction)) + clean.dropWhile { it.role != "user" }
 }
 
 internal fun isStandaloneLiveGreeting(text: String): Boolean = STANDALONE_LIVE_GREETING.matches(

@@ -1089,6 +1089,9 @@ fun Settings(
                     }
                 }
             }
+            item(key = "conversation-style-settings") {
+                ConversationStyleSettingsSection(settingsPreferences)
+            }
             item(key = "live-conversation-settings") {
                 LiveConversationSettingsSection(settingsPreferences)
             }

@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
+import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -45,18 +47,23 @@ internal fun buildGenieXProductConversation(
     audioSupported: Boolean,
     ordinaryTextPrompt: String?,
     guideLiveReply: Boolean,
+    style: ConversationStyleSelection = ConversationStyleSelection.Neutral,
 ): List<GenieXTurn> {
+    val liveInstruction = liveConversationInstructions(style, local = true)
     val turns = buildGenieXConversation(
         messages, currentTurn, imageSupported, audioSupported,
-        reservedContextCharacters = if (guideLiveReply) LIVE_CONVERSATION_INSTRUCTIONS.length else 0,
+        reservedContextCharacters = if (guideLiveReply) liveInstruction.length else 0,
     )
-    if (guideLiveReply) return liveConversationGenieXTurns(turns)
+    if (guideLiveReply) return liveConversationGenieXTurns(turns, instruction = liveInstruction)
     if (ordinaryTextPrompt == null || turns.any { it.orderedImagePaths.isNotEmpty() || it.audioPath != null }) {
         return turns
     }
-    val instruction = NaturalConversationPolicy.forLocalChat(ordinaryTextPrompt)
+    val instruction = NaturalConversationPolicy.forLocalChat(ordinaryTextPrompt, style)
     // Do not push an already very long current input beyond the established budget.
-    if (currentTurn.text.length + instruction.length > GENIEX_CHAT_CONTEXT_CHARACTERS) return turns
+    if (currentTurn.text.length + instruction.length > GENIEX_CHAT_CONTEXT_CHARACTERS) {
+        require(style.id == NEUTRAL_STYLE) { "会話スタイルと入力がローカル会話の予算を超えています。" }
+        return turns
+    }
     return listOf(GenieXTurn("system", instruction)) + buildGenieXConversation(
         messages, currentTurn, imageSupported, audioSupported,
         reservedContextCharacters = instruction.length,

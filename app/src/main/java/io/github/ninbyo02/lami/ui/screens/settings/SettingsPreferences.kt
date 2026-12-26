@@ -24,6 +24,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
+import io.github.ninbyo02.lami.conversation.ConversationStyleCodec
 import io.github.ninbyo02.lami.data.SpriteSheetConfig
 import io.github.ninbyo02.lami.data.SpriteSheetSelection
 import io.github.ninbyo02.lami.data.normalize
@@ -587,6 +589,18 @@ class SettingsPreferences(private val context: Context) {
     private val pendingLemonadeAutoUnloadLastUseKey = longPreferencesKey("pending_lemonade_auto_unload_last_use")
     private val pendingLemonadeAutoUnloadIdKey = stringPreferencesKey("pending_lemonade_auto_unload_id")
     private val screenOrientationModeKey = stringPreferencesKey("screen_orientation_mode")
+    private val conversationStyleKey = stringPreferencesKey("conversation_style_v1")
+
+    internal val conversationStyleFlow: Flow<ConversationStyleSettings> = context.dataStore.data.map {
+        ConversationStyleCodec.stored(it[conversationStyleKey])
+    }.distinctUntilChanged()
+
+    internal suspend fun updateConversationStyle(transform: (ConversationStyleSettings) -> ConversationStyleSettings) {
+        context.dataStore.edit { preferences ->
+            val next = transform(ConversationStyleCodec.stored(preferences[conversationStyleKey])).validate()
+            preferences[conversationStyleKey] = ConversationStyleCodec.encode(next)
+        }
+    }
     private val developerAccessEnabledKey = booleanPreferencesKey("developer_access_enabled")
     private val devEnableNpuChatScreenRouteKey = booleanPreferencesKey("dev_enable_npu_chatscreen_route")
     private val devEnableQairt244Sm8750NpuRouteKey = booleanPreferencesKey("dev_enable_qairt244_sm8750_npu_route")

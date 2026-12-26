@@ -70,6 +70,7 @@ internal data class LiteRtLmMediaRoute(
         imageFiles: List<File>,
         audioFile: File?,
         claimRetry: ((Exception) -> Boolean)? = null,
+        systemInstruction: String = LocalConversationPolicy.SYSTEM_INSTRUCTION,
         onPartial: (String) -> Unit,
     ): LiteRtMediaReply = withContext(Dispatchers.IO) {
         val usesImages = imageFiles.isNotEmpty() || initialTurns.any { it.imageFilePaths.isNotEmpty() }
@@ -79,7 +80,7 @@ internal data class LiteRtLmMediaRoute(
         val contents = NpuImageInputPolicy.contents(
             text, imageFiles.map { it.absolutePath }, audioFile?.absolutePath, restoredTurns = initialTurns,
         )
-        val conversationConfig = LocalConversationPolicy.conversationConfig(initialTurns)
+        val conversationConfig = LocalConversationPolicy.conversationConfig(initialTurns, systemInstruction = systemInstruction)
         var failure: Exception? = null
 
         for (backend in textBackends) {
