@@ -325,6 +325,10 @@
       "module junit:junit:4.13.2",
       "module org.robolectric:robolectric:4.12.2"
     ],
+    ":geniex-engine:androidTestImplementation": [
+      "module androidx.test.ext:junit:1.3.0",
+      "module androidx.test:runner:1.7.0"
+    ],
     ":geniex-engine:api": [
       "module org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
     ],
@@ -336,6 +340,10 @@
       "module com.qualcomm.qti:geniex-android:0.10.0",
       "module org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
       "project :geniex-bridge"
+    ],
+    ":geniex-engine:testImplementation": [
+      "module junit:junit:4.13.2",
+      "module org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
     ],
     ":infrared:api": [
       "module org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
@@ -810,6 +818,7 @@
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -936,6 +945,7 @@
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -1046,6 +1056,7 @@
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -1504,6 +1515,8 @@
         ":app:trueEngineNpuProbeDebugAndroidTestRuntimeClasspath",
         ":app:trueEngineNpuProbeDebugRuntimeClasspath",
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestRuntimeClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
@@ -1511,60 +1524,6 @@
       ],
       "entries": [
         "androidx.concurrent:concurrent-futures:1.1.0"
-      ]
-    },
-    {
-      "classpaths": [
-        ":app:customBuildExperimentDebugAndroidTestCompileClasspath",
-        ":app:customBuildExperimentDebugAndroidTestRuntimeClasspath",
-        ":app:customBuildExperimentDebugUnitTestCompileClasspath",
-        ":app:customBuildExperimentDebugUnitTestRuntimeClasspath",
-        ":app:galleryAlignedNpuProbeDebugAndroidTestCompileClasspath",
-        ":app:galleryAlignedNpuProbeDebugAndroidTestRuntimeClasspath",
-        ":app:galleryAlignedNpuProbeDebugUnitTestCompileClasspath",
-        ":app:galleryAlignedNpuProbeDebugUnitTestRuntimeClasspath",
-        ":app:galleryStackExperimentDebugAndroidTestCompileClasspath",
-        ":app:galleryStackExperimentDebugAndroidTestRuntimeClasspath",
-        ":app:galleryStackExperimentDebugUnitTestCompileClasspath",
-        ":app:galleryStackExperimentDebugUnitTestRuntimeClasspath",
-        ":app:galleryStackGpuProbeDebugAndroidTestCompileClasspath",
-        ":app:galleryStackGpuProbeDebugAndroidTestRuntimeClasspath",
-        ":app:galleryStackGpuProbeDebugUnitTestCompileClasspath",
-        ":app:galleryStackGpuProbeDebugUnitTestRuntimeClasspath",
-        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestCompileClasspath",
-        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestRuntimeClasspath",
-        ":app:gpuRuntimeAlignmentProbeDebugUnitTestCompileClasspath",
-        ":app:gpuRuntimeAlignmentProbeDebugUnitTestRuntimeClasspath",
-        ":app:npuExperimentDebugAndroidTestCompileClasspath",
-        ":app:npuExperimentDebugAndroidTestRuntimeClasspath",
-        ":app:npuExperimentDebugUnitTestCompileClasspath",
-        ":app:npuExperimentDebugUnitTestRuntimeClasspath",
-        ":app:standardDebugAndroidTestCompileClasspath",
-        ":app:standardDebugAndroidTestRuntimeClasspath",
-        ":app:standardDebugUnitTestCompileClasspath",
-        ":app:standardDebugUnitTestRuntimeClasspath",
-        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestCompileClasspath",
-        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestRuntimeClasspath",
-        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestCompileClasspath",
-        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestRuntimeClasspath",
-        ":app:standardGpuNoConstraintProviderDebugAndroidTestCompileClasspath",
-        ":app:standardGpuNoConstraintProviderDebugAndroidTestRuntimeClasspath",
-        ":app:standardGpuNoConstraintProviderDebugUnitTestCompileClasspath",
-        ":app:standardGpuNoConstraintProviderDebugUnitTestRuntimeClasspath",
-        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestCompileClasspath",
-        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestRuntimeClasspath",
-        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestCompileClasspath",
-        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestRuntimeClasspath",
-        ":app:standardReleaseUnitTestCompileClasspath",
-        ":app:standardReleaseUnitTestRuntimeClasspath",
-        ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
-        ":app:trueEngineNpuProbeDebugAndroidTestRuntimeClasspath",
-        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
-        ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath"
-      ],
-      "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
       ]
     },
     {
@@ -1623,6 +1582,12 @@
         ":geniex-bridge:debugUnitTestRuntimeClasspath",
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:debugUnitTestRuntimeClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestRuntimeClasspath",
         ":infrared:debugUnitTestCompileClasspath",
         ":infrared:debugUnitTestRuntimeClasspath",
         ":infrared:releaseUnitTestCompileClasspath",
@@ -1633,6 +1598,64 @@
       "entries": [
         "junit:junit:4.13.2",
         "org.hamcrest:hamcrest-core:1.3"
+      ]
+    },
+    {
+      "classpaths": [
+        ":app:customBuildExperimentDebugAndroidTestCompileClasspath",
+        ":app:customBuildExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:customBuildExperimentDebugUnitTestCompileClasspath",
+        ":app:customBuildExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugAndroidTestCompileClasspath",
+        ":app:galleryAlignedNpuProbeDebugAndroidTestRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestCompileClasspath",
+        ":app:galleryAlignedNpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackExperimentDebugAndroidTestCompileClasspath",
+        ":app:galleryStackExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:galleryStackExperimentDebugUnitTestCompileClasspath",
+        ":app:galleryStackExperimentDebugUnitTestRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugAndroidTestCompileClasspath",
+        ":app:galleryStackGpuProbeDebugAndroidTestRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestCompileClasspath",
+        ":app:galleryStackGpuProbeDebugUnitTestRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestCompileClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestCompileClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugUnitTestRuntimeClasspath",
+        ":app:npuExperimentDebugAndroidTestCompileClasspath",
+        ":app:npuExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:npuExperimentDebugUnitTestCompileClasspath",
+        ":app:npuExperimentDebugUnitTestRuntimeClasspath",
+        ":app:standardDebugAndroidTestCompileClasspath",
+        ":app:standardDebugAndroidTestRuntimeClasspath",
+        ":app:standardDebugUnitTestCompileClasspath",
+        ":app:standardDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestCompileClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestCompileClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugAndroidTestCompileClasspath",
+        ":app:standardGpuNoConstraintProviderDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestCompileClasspath",
+        ":app:standardGpuNoConstraintProviderDebugUnitTestRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestCompileClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestCompileClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugUnitTestRuntimeClasspath",
+        ":app:standardReleaseUnitTestCompileClasspath",
+        ":app:standardReleaseUnitTestRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
+        ":app:trueEngineNpuProbeDebugAndroidTestRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
+        ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:debugUnitTestRuntimeClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestRuntimeClasspath"
+      ],
+      "entries": [
+        "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
       ]
     },
     {
@@ -1699,6 +1722,8 @@
         ":denken-keyboard:debugAndroidTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":remo-test:debugAndroidTestCompileClasspath",
         ":remo-test:debugAndroidTestRuntimeClasspath"
       ],
@@ -3334,6 +3359,8 @@
         ":denken-keyboard:debugAndroidTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestRuntimeClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
@@ -3351,11 +3378,25 @@
         ":denken-keyboard:debugAndroidTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":remo-test:debugAndroidTestCompileClasspath",
         ":remo-test:debugAndroidTestRuntimeClasspath"
       ],
       "entries": [
-        "androidx.concurrent:concurrent-futures-ktx:1.2.0",
+        "androidx.concurrent:concurrent-futures-ktx:1.2.0"
+      ]
+    },
+    {
+      "classpaths": [
+        ":denken-keyboard:debugAndroidTestCompileClasspath",
+        ":denken-keyboard:debugAndroidTestRuntimeClasspath",
+        ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestRuntimeClasspath"
+      ],
+      "entries": [
         "androidx.concurrent:concurrent-futures:1.2.0",
         "androidx.tracing:tracing:1.1.0"
       ]
@@ -3378,6 +3419,7 @@
     {
       "classpaths": [
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -3388,22 +3430,13 @@
         ":geniex-engine:releaseUnitTestRuntimeClasspath"
       ],
       "entries": [
-        "androidx.activity:activity:1.10.1",
-        "androidx.annotation:annotation-experimental:1.4.0",
-        "androidx.collection:collection:1.0.0",
-        "androidx.core:core-ktx:1.13.0",
-        "androidx.core:core-viewtree:1.0.0",
-        "androidx.core:core:1.13.0",
-        "androidx.lifecycle:lifecycle-common:2.6.2",
-        "androidx.lifecycle:lifecycle-livedata-core:2.6.2",
-        "androidx.lifecycle:lifecycle-runtime:2.6.2",
-        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2",
-        "androidx.lifecycle:lifecycle-viewmodel:2.6.2"
+        "androidx.lifecycle:lifecycle-common:2.6.2"
       ]
     },
     {
       "classpaths": [
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -3422,6 +3455,8 @@
     },
     {
       "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestRuntimeClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
@@ -3429,6 +3464,31 @@
       ],
       "entries": [
         "androidx.tracing:tracing:1.0.0"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugCompileClasspath",
+        ":geniex-engine:debugRuntimeClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:debugUnitTestRuntimeClasspath",
+        ":geniex-engine:releaseCompileClasspath",
+        ":geniex-engine:releaseRuntimeClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestRuntimeClasspath"
+      ],
+      "entries": [
+        "androidx.activity:activity:1.10.1",
+        "androidx.annotation:annotation-experimental:1.4.0",
+        "androidx.collection:collection:1.0.0",
+        "androidx.core:core-ktx:1.13.0",
+        "androidx.core:core-viewtree:1.0.0",
+        "androidx.core:core:1.13.0",
+        "androidx.lifecycle:lifecycle-livedata-core:2.6.2",
+        "androidx.lifecycle:lifecycle-runtime:2.6.2",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2",
+        "androidx.lifecycle:lifecycle-viewmodel:2.6.2"
       ]
     },
     {
@@ -3643,6 +3703,7 @@
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -3735,6 +3796,8 @@
         ":denken-keyboard:debugAndroidTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":infrared:debugAndroidTestCompileClasspath",
         ":infrared:debugAndroidTestRuntimeClasspath",
         ":infrared:debugCompileClasspath",
@@ -3839,6 +3902,7 @@
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -3947,6 +4011,7 @@
         ":geniex-bridge:releaseUnitTestCompileClasspath",
         ":geniex-bridge:releaseUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -4044,6 +4109,8 @@
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestRuntimeClasspath",
         ":geniex-engine:releaseRuntimeClasspath",
@@ -4128,6 +4195,7 @@
         ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -4449,6 +4517,8 @@
         ":geniex-bridge:debugUnitTestCompileClasspath",
         ":geniex-bridge:releaseCompileClasspath",
         ":geniex-bridge:releaseUnitTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
@@ -4527,6 +4597,8 @@
         ":geniex-bridge:debugUnitTestCompileClasspath",
         ":geniex-bridge:releaseCompileClasspath",
         ":geniex-bridge:releaseUnitTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
@@ -4597,6 +4669,8 @@
         ":geniex-bridge:debugUnitTestCompileClasspath",
         ":geniex-bridge:releaseCompileClasspath",
         ":geniex-bridge:releaseUnitTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
@@ -4870,8 +4944,6 @@
         "androidx.compose.ui:ui-test:1.6.6 -> androidx.compose.ui:ui-test:1.7.2",
         "androidx.concurrent:concurrent-futures-ktx:1.2.0 -> androidx.concurrent:concurrent-futures-ktx:1.1.0",
         "androidx.concurrent:concurrent-futures-ktx:{strictly 1.1.0} -> androidx.concurrent:concurrent-futures-ktx:1.1.0",
-        "androidx.concurrent:concurrent-futures:1.2.0 -> androidx.concurrent:concurrent-futures:1.1.0",
-        "androidx.concurrent:concurrent-futures:{strictly 1.1.0} -> androidx.concurrent:concurrent-futures:1.1.0",
         "androidx.test.ext:junit:1.1.5 -> androidx.test.ext:junit:1.3.0",
         "androidx.tracing:tracing-android:{strictly 1.3.0} -> androidx.tracing:tracing-android:1.3.0",
         "androidx.tracing:tracing:1.1.0 -> androidx.tracing:tracing:1.3.0",
@@ -4906,11 +4978,45 @@
         ":app:trueEngineNpuProbeDebugAndroidTestRuntimeClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":remo-test:debugAndroidTestCompileClasspath",
         ":remo-test:debugAndroidTestRuntimeClasspath"
       ],
       "entries": [
         "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.1 -> org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2"
+      ]
+    },
+    {
+      "classpaths": [
+        ":app:customBuildExperimentDebugAndroidTestCompileClasspath",
+        ":app:customBuildExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:galleryAlignedNpuProbeDebugAndroidTestCompileClasspath",
+        ":app:galleryAlignedNpuProbeDebugAndroidTestRuntimeClasspath",
+        ":app:galleryStackExperimentDebugAndroidTestCompileClasspath",
+        ":app:galleryStackExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:galleryStackGpuProbeDebugAndroidTestCompileClasspath",
+        ":app:galleryStackGpuProbeDebugAndroidTestRuntimeClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestCompileClasspath",
+        ":app:gpuRuntimeAlignmentProbeDebugAndroidTestRuntimeClasspath",
+        ":app:npuExperimentDebugAndroidTestCompileClasspath",
+        ":app:npuExperimentDebugAndroidTestRuntimeClasspath",
+        ":app:standardDebugAndroidTestCompileClasspath",
+        ":app:standardDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestCompileClasspath",
+        ":app:standardGpuMinimalRuntimeCandidateDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuNoConstraintProviderDebugAndroidTestCompileClasspath",
+        ":app:standardGpuNoConstraintProviderDebugAndroidTestRuntimeClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestCompileClasspath",
+        ":app:standardGpuRuntimeMinimalProbeDebugAndroidTestRuntimeClasspath",
+        ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
+        ":app:trueEngineNpuProbeDebugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath"
+      ],
+      "entries": [
+        "androidx.concurrent:concurrent-futures:1.2.0 -> androidx.concurrent:concurrent-futures:1.1.0",
+        "androidx.concurrent:concurrent-futures:{strictly 1.1.0} -> androidx.concurrent:concurrent-futures:1.1.0"
       ]
     },
     {
@@ -5263,11 +5369,21 @@
         ":app:standardGpuRuntimeMinimalProbeDebugUnitTestCompileClasspath",
         ":app:standardReleaseUnitTestCompileClasspath",
         ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
-        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath"
+        ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
+        ":denken-keyboard:debugAndroidTestCompileClasspath",
+        ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":geniex-bridge:debugUnitTestCompileClasspath",
+        ":geniex-bridge:releaseUnitTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":infrared:debugUnitTestCompileClasspath",
+        ":infrared:releaseUnitTestCompileClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath"
       ],
       "entries": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-test:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
+        "junit:junit:{strictly 4.13.2} -> junit:junit:4.13.2",
+        "org.hamcrest:hamcrest-core:{strictly 1.3} -> org.hamcrest:hamcrest-core:1.3"
       ]
     },
     {
@@ -5295,17 +5411,12 @@
         ":app:standardReleaseUnitTestCompileClasspath",
         ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
         ":app:trueEngineNpuProbeDebugUnitTestCompileClasspath",
-        ":denken-keyboard:debugAndroidTestCompileClasspath",
-        ":geniex-bridge:debugAndroidTestCompileClasspath",
-        ":geniex-bridge:debugUnitTestCompileClasspath",
-        ":geniex-bridge:releaseUnitTestCompileClasspath",
-        ":infrared:debugUnitTestCompileClasspath",
-        ":infrared:releaseUnitTestCompileClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath"
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath"
       ],
       "entries": [
-        "junit:junit:{strictly 4.13.2} -> junit:junit:4.13.2",
-        "org.hamcrest:hamcrest-core:{strictly 1.3} -> org.hamcrest:hamcrest-core:1.3"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-test:{strictly 1.10.2} -> org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
       ]
     },
     {
@@ -5353,6 +5464,7 @@
         ":app:trueEngineNpuProbeDebugAndroidTestCompileClasspath",
         ":denken-keyboard:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
         ":remo-test:debugAndroidTestCompileClasspath"
       ],
       "entries": [
@@ -5945,6 +6057,7 @@
         ":app:trueEngineNpuProbeDebugRuntimeClasspath",
         ":app:trueEngineNpuProbeDebugUnitTestRuntimeClasspath",
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -6258,13 +6371,34 @@
       "classpaths": [
         ":denken-keyboard:debugAndroidTestCompileClasspath",
         ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
         ":remo-test:debugAndroidTestCompileClasspath"
       ],
       "entries": [
-        "androidx.concurrent:concurrent-futures-ktx:{strictly 1.2.0} -> androidx.concurrent:concurrent-futures-ktx:1.2.0",
-        "androidx.concurrent:concurrent-futures:{strictly 1.2.0} -> androidx.concurrent:concurrent-futures:1.2.0",
-        "androidx.tracing:tracing:{strictly 1.1.0} -> androidx.tracing:tracing:1.1.0",
         "com.google.guava:listenablefuture:{strictly 1.0} -> com.google.guava:listenablefuture:1.0"
+      ]
+    },
+    {
+      "classpaths": [
+        ":denken-keyboard:debugAndroidTestCompileClasspath",
+        ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath"
+      ],
+      "entries": [
+        "androidx.concurrent:concurrent-futures-ktx:{strictly 1.2.0} -> androidx.concurrent:concurrent-futures-ktx:1.2.0"
+      ]
+    },
+    {
+      "classpaths": [
+        ":denken-keyboard:debugAndroidTestCompileClasspath",
+        ":geniex-bridge:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath"
+      ],
+      "entries": [
+        "androidx.concurrent:concurrent-futures:{strictly 1.2.0} -> androidx.concurrent:concurrent-futures:1.2.0",
+        "androidx.tracing:tracing:{strictly 1.1.0} -> androidx.tracing:tracing:1.1.0"
       ]
     },
     {
@@ -6293,6 +6427,75 @@
     {
       "classpaths": [
         ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath"
+      ],
+      "entries": [
+        "androidx.lifecycle:lifecycle-common:2.3.1 -> androidx.lifecycle:lifecycle-common:2.6.2",
+        "androidx.tracing:tracing:1.1.0 -> androidx.tracing:tracing:1.0.0",
+        "androidx.tracing:tracing:{strictly 1.0.0} -> androidx.tracing:tracing:1.0.0"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugCompileClasspath",
+        ":geniex-engine:debugRuntimeClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:debugUnitTestRuntimeClasspath",
+        ":geniex-engine:releaseCompileClasspath",
+        ":geniex-engine:releaseRuntimeClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":geniex-engine:releaseUnitTestRuntimeClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestRuntimeClasspath"
+      ],
+      "entries": [
+        "androidx.annotation:annotation:1.1.0 -> androidx.annotation:annotation:1.8.1"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugCompileClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:releaseCompileClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath"
+      ],
+      "entries": [
+        "androidx.lifecycle:lifecycle-common:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-common:2.6.2"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
+        ":geniex-engine:debugCompileClasspath",
+        ":geniex-engine:debugUnitTestCompileClasspath",
+        ":geniex-engine:releaseCompileClasspath",
+        ":geniex-engine:releaseUnitTestCompileClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath"
+      ],
+      "entries": [
+        "androidx.annotation:annotation-jvm:{strictly 1.8.1} -> androidx.annotation:annotation-jvm:1.8.1",
+        "androidx.annotation:annotation:{strictly 1.8.1} -> androidx.annotation:annotation:1.8.1"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
+        ":geniex-engine:debugAndroidTestRuntimeClasspath",
+        ":remo-test:debugAndroidTestCompileClasspath",
+        ":remo-test:debugAndroidTestRuntimeClasspath"
+      ],
+      "entries": [
+        "androidx.annotation:annotation:1.7.0 -> androidx.annotation:annotation:1.8.1"
+      ]
+    },
+    {
+      "classpaths": [
+        ":geniex-engine:debugAndroidTestCompileClasspath",
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugRuntimeClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
@@ -6314,24 +6517,6 @@
     },
     {
       "classpaths": [
-        ":geniex-engine:debugAndroidTestCompileClasspath",
-        ":geniex-engine:debugCompileClasspath",
-        ":geniex-engine:debugRuntimeClasspath",
-        ":geniex-engine:debugUnitTestCompileClasspath",
-        ":geniex-engine:debugUnitTestRuntimeClasspath",
-        ":geniex-engine:releaseCompileClasspath",
-        ":geniex-engine:releaseRuntimeClasspath",
-        ":geniex-engine:releaseUnitTestCompileClasspath",
-        ":geniex-engine:releaseUnitTestRuntimeClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath",
-        ":remo-test:debugAndroidTestRuntimeClasspath"
-      ],
-      "entries": [
-        "androidx.annotation:annotation:1.1.0 -> androidx.annotation:annotation:1.8.1"
-      ]
-    },
-    {
-      "classpaths": [
         ":geniex-engine:debugCompileClasspath",
         ":geniex-engine:debugUnitTestCompileClasspath",
         ":geniex-engine:releaseCompileClasspath",
@@ -6344,25 +6529,11 @@
         "androidx.core:core-ktx:{strictly 1.13.0} -> androidx.core:core-ktx:1.13.0",
         "androidx.core:core-viewtree:{strictly 1.0.0} -> androidx.core:core-viewtree:1.0.0",
         "androidx.core:core:{strictly 1.13.0} -> androidx.core:core:1.13.0",
-        "androidx.lifecycle:lifecycle-common:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-common:2.6.2",
         "androidx.lifecycle:lifecycle-livedata-core:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-livedata-core:2.6.2",
         "androidx.lifecycle:lifecycle-runtime:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-runtime:2.6.2",
         "androidx.lifecycle:lifecycle-viewmodel-savedstate:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2",
         "androidx.lifecycle:lifecycle-viewmodel:{strictly 2.6.2} -> androidx.lifecycle:lifecycle-viewmodel:2.6.2",
         "com.qualcomm.qti:geniex-android:{strictly 0.10.0} -> com.qualcomm.qti:geniex-android:0.10.0"
-      ]
-    },
-    {
-      "classpaths": [
-        ":geniex-engine:debugCompileClasspath",
-        ":geniex-engine:debugUnitTestCompileClasspath",
-        ":geniex-engine:releaseCompileClasspath",
-        ":geniex-engine:releaseUnitTestCompileClasspath",
-        ":remo-test:debugAndroidTestCompileClasspath"
-      ],
-      "entries": [
-        "androidx.annotation:annotation-jvm:{strictly 1.8.1} -> androidx.annotation:annotation-jvm:1.8.1",
-        "androidx.annotation:annotation:{strictly 1.8.1} -> androidx.annotation:annotation:1.8.1"
       ]
     },
     {
@@ -6384,15 +6555,6 @@
       ],
       "entries": [
         "org.json:json:{strictly 20180813} -> org.json:json:20180813"
-      ]
-    },
-    {
-      "classpaths": [
-        ":remo-test:debugAndroidTestCompileClasspath",
-        ":remo-test:debugAndroidTestRuntimeClasspath"
-      ],
-      "entries": [
-        "androidx.annotation:annotation:1.7.0 -> androidx.annotation:annotation:1.8.1"
       ]
     },
     {
