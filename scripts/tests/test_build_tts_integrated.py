@@ -113,7 +113,7 @@ class IntegratedBuildTests(unittest.TestCase):
         provenance = self.source / "build-provenance.txt"
         provenance.write_text(provenance.read_text().replace("litert_lm_commit=", "old_litert_lm_commit="))
         with self.assertRaisesRegex(ValueError, "Unexpected litert_lm_commit"):
-            builder.build_integrated(self.root, self.source, verify_only=True)
+            builder.build_integrated(self.root, self.source, verify_only=True, sdk_dir=self.sdk)
 
     def test_rejects_jni_without_the_sampler_patch_even_when_its_checksum_matches(self):
         name = builder.runtime_gate.KOTLIN_CONVERSATION_JNI
