@@ -502,7 +502,7 @@ internal suspend fun playVoicePcm(
     val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
     check(minimum > 0) { "端末の音声出力を初期化できませんでした" }
     val usage = if (!communicationUsage &&
-        (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || mediaDevice != null)
+        voicePcmUsesMedia(output?.type)
     ) {
         AudioAttributes.USAGE_MEDIA
     } else {
@@ -636,7 +636,7 @@ internal suspend fun playVoicePcm(
                 "bluetooth_media_speech_started wait_ms=${startedAt - mediaStartedAt} " +
                 "silent_frames=$silentFrames output_type=${mediaDevice?.type}")
         }
-        Log.i("LamiPcmPlayback", "AudioTrack started; output_type=${track.routedDevice?.type ?: output?.type} elapsed_ms=$startedAt")
+        Log.i("LamiPcmPlayback", "AudioTrack started; output_type=${track.routedDevice?.type ?: output?.type} elapsed_ms=$startedAt usage=$usage")
         var frames = primed + writeAuditionSamples(track, first, primed, onProgress, writeBlockSize, onWritten)
         while (true) {
             val received = if (onProgress == null) chunks.receiveCatching() else select<ChannelResult<FloatArray>?> {
@@ -695,6 +695,10 @@ internal suspend fun playVoicePcm(
         trace?.audioTrackReleased(if (drained) "drained" else if (playing) "interrupted" else "not_started")
     }
 }
+
+internal fun voicePcmUsesMedia(outputType: Int?): Boolean =
+    outputType == null || outputType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+        outputType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || isWiredSpeechOutput(outputType)
 
 private suspend fun writeAuditionSamples(
     track: AudioTrack, samples: FloatArray, start: Int, onProgress: (() -> Unit)?,

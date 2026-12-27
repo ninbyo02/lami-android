@@ -70,6 +70,35 @@ internal object LayaChatTrial {
         return retainRuntime(context, RETAIN_ROUTER_RUNTIME)
     }
 
+    @MainThread
+    fun retainWakeReplyRuntime(context: Context): Closeable? =
+        if (canUseWakeReply(context)) retainRuntime(context, RETAIN_WAKE_REPLY_RUNTIME) else null
+
+    suspend fun prewarmWakeReplyRouter(context: Context) {
+        withContext(Dispatchers.Main.immediate) {
+            if (!canUseWakeReply(context)) return@withContext
+            val deadline = SystemClock.elapsedRealtime() + ROUTER_TIMEOUT_MS
+            withTimeoutOrNull(ROUTER_TIMEOUT_MS) { requestDecision(context, WAKE_WORD_ONLY, PREPARE_WAKE_REPLY, deadline) }
+        }
+    }
+
+    suspend fun chooseWakeReply(context: Context, command: String?): LayaWakeReply? = withContext(Dispatchers.Main.immediate) {
+        val request = layaWakeReplyInput(command) ?: return@withContext null
+        if (!canUseWakeReply(context)) return@withContext null
+        val deadline = SystemClock.elapsedRealtime() + WAKE_REPLY_TIMEOUT_MS
+        withTimeoutOrNull(WAKE_REPLY_TIMEOUT_MS) {
+            requestDecision(context, request, CLASSIFY_WAKE_REPLY, deadline)?.let(LayaWakeReply.entries::getOrNull)
+        }
+    }
+
+    private fun canUseWakeReply(context: Context): Boolean {
+        if (mode(context) == LayaTrialMode.OFF || !hasPackagedNativeLibraries(context)) return false
+        val root = File(context.filesDir, "laya")
+        val bundle = File(root, ROUTER_BUNDLE)
+        return File(root, "tokenizer.json").isFile && File(bundle, "router.bin").isFile &&
+            File(bundle, "runtime").isDirectory
+    }
+
     private fun retainRuntime(context: Context, action: String): Closeable? {
         val app = context.applicationContext
         val connection = object : ServiceConnection {
@@ -218,6 +247,7 @@ class LayaDecisionService : Service() {
     private val weatherRunning = AtomicBoolean()
     private val pendingRequests = LayaPendingRequests()
     @Volatile private var retainRouterRuntime = false
+    @Volatile private var retainWakeReplyRuntime = false
     @Volatile private var retainWeatherRuntime = false
     @Volatile private var destroyed = false
     // Only the worker opens, executes, expires or closes these native handles.
@@ -234,7 +264,8 @@ class LayaDecisionService : Service() {
         val reply = message.replyTo
         val request = message.data.getString(REQUEST)
         val kind = message.what
-        if (destroyed || kind !in CLASSIFY..CLASSIFY_APPLIANCE || reply == null || request.isNullOrBlank() ||
+        val supported = kind in CLASSIFY..CLASSIFY_APPLIANCE || kind == CLASSIFY_WAKE_REPLY || kind == PREPARE_WAKE_REPLY
+        if (destroyed || !supported || reply == null || request.isNullOrBlank() ||
             request.length > MAX_REQUEST_LENGTH
         ) {
             return@Handler false
@@ -266,6 +297,16 @@ class LayaDecisionService : Service() {
                 val decision = runCatching {
                     when {
                         !isCurrent() -> null
+                        kind == PREPARE_WAKE_REPLY -> {
+                            if (retainWakeReplyRuntime && warmWeather == null) {
+                                useRouter(checkNotNull(routerTiming), ::isCurrent, allowColdStart = true) { 0 }
+                            } else null
+                        }
+                        kind == CLASSIFY_WAKE_REPLY -> {
+                            val logits = runModel(request, layaWakeReplyPrompt, checkNotNull(routerTiming),
+                                ::isCurrent, allowColdStart = false)
+                            selectLayaWakeReply(request, logits)?.ordinal
+                        }
                         timing != null -> {
                             closeWarmRouter("weather_route")
                             classifyWeatherRequest(request, timing)?.let { if (it) 1 else 0 }
@@ -306,6 +347,10 @@ class LayaDecisionService : Service() {
             retainRouterRuntime = LayaChatTrial.mode(this) != LayaTrialMode.OFF
             return messenger.binder.takeIf { retainRouterRuntime }
         }
+        if (intent.action == RETAIN_WAKE_REPLY_RUNTIME) {
+            retainWakeReplyRuntime = LayaChatTrial.mode(this) != LayaTrialMode.OFF
+            return messenger.binder.takeIf { retainWakeReplyRuntime }
+        }
         return messenger.binder.takeIf {
             LayaChatTrial.mode(this) != LayaTrialMode.OFF || LayaChatTrial.weatherMode(this) != LayaWeatherTrialMode.OFF
         }
@@ -318,7 +363,11 @@ class LayaDecisionService : Service() {
         }
         if (!destroyed && intent.action == RETAIN_ROUTER_RUNTIME) {
             retainRouterRuntime = false
-            worker.execute { if (!retainRouterRuntime) closeWarmRouter("conversation_stopped") }
+            worker.execute { if (!retainRouterRuntime && !retainWakeReplyRuntime) closeWarmRouter("conversation_stopped") }
+        }
+        if (!destroyed && intent.action == RETAIN_WAKE_REPLY_RUNTIME) {
+            retainWakeReplyRuntime = false
+            worker.execute { if (!retainWakeReplyRuntime) closeWarmRouter("wake_reply_stopped") }
         }
         return false
     }
@@ -334,6 +383,7 @@ class LayaDecisionService : Service() {
         destroyed = true
         retainWeatherRuntime = false
         retainRouterRuntime = false
+        retainWakeReplyRuntime = false
         pendingRequests.close()
         worker.execute {
             closeWarmWeather("service_destroyed")
@@ -438,12 +488,34 @@ class LayaDecisionService : Service() {
             "tokenizer_close_ms=${timing.tokenizerCloseMs}")
     }
 
-    private fun runModel(request: String, prompt: LayaRoutingPrompt, timing: RouterStageTimes, isCurrent: () -> Boolean): FloatArray {
+    private fun runModel(
+        request: String,
+        prompt: LayaRoutingPrompt,
+        timing: RouterStageTimes,
+        isCurrent: () -> Boolean,
+        allowColdStart: Boolean = true,
+    ): FloatArray = useRouter(timing, isCurrent, allowColdStart) { active ->
+        val tensors = measureStage({ timing.encodeMs = it }) { active.tokenizer.encode(request, prompt) }
+        if (!isCurrent()) throw CancellationException("Laya request ended")
+        timing.graphStartedAt = SystemClock.elapsedRealtime()
+        val logits = measureStage({ timing.graphMs = it }) { active.session.run(tensors) }
+        require(logits.size == prompt.markerPositions.size && logits.all(Float::isFinite))
+        logits
+    }
+
+    private fun <R> useRouter(
+        timing: RouterStageTimes,
+        isCurrent: () -> Boolean,
+        allowColdStart: Boolean,
+        block: (RouterResources) -> R,
+    ): R {
         val root = File(filesDir, "laya")
         val tokenizerFile = File(root, "tokenizer.json")
         val bundle = File(root, ROUTER_BUNDLE)
         val modelFile = File(bundle, "router.bin")
-        val retain = retainRouterRuntime && !destroyed && LayaChatTrial.mode(this) != LayaTrialMode.OFF
+        val retain = (retainRouterRuntime || retainWakeReplyRuntime) && !destroyed &&
+            LayaChatTrial.mode(this) != LayaTrialMode.OFF
+        val hold = retain && retainWakeReplyRuntime
         routerExpiry?.cancel(false)
         routerExpiry = null
         fun checkCurrent() { if (!isCurrent()) throw CancellationException("Laya request ended") }
@@ -455,6 +527,7 @@ class LayaDecisionService : Service() {
                 Triple(it.canonicalPath, it.length(), it.lastModified())
             }
             routerCache.use(stamp, retain, isCurrent, open = {
+                if (!allowColdStart) throw CancellationException("Wake reply runtime is not warmed")
                 val tokenizer = measureStage({ timing.tokenizerOpenMs = it }) { LayaTokenizer(tokenizerFile) }
                 try {
                     checkCurrent()
@@ -466,20 +539,15 @@ class LayaDecisionService : Service() {
                     tokenizer.close()
                     throw failure
                 }
-            }) { active, hit ->
+            }, hold = hold) { active, hit ->
                 timing.cache = if (!retain) "off" else if (hit) "hit" else "miss"
-                val tensors = measureStage({ timing.encodeMs = it }) { active.tokenizer.encode(request, prompt) }
-                checkCurrent()
-                timing.graphStartedAt = SystemClock.elapsedRealtime()
-                val logits = measureStage({ timing.graphMs = it }) { active.session.run(tensors) }
-                require(logits.size == LayaDecision.entries.size && logits.all(Float::isFinite))
-                logits
+                block(active)
             }
         } catch (failure: Throwable) {
             closeWarmRouter("request_failed")
             throw failure
         } finally {
-            if (!retainRouterRuntime || destroyed) closeWarmRouter("conversation_stopped")
+            if ((!retainRouterRuntime && !retainWakeReplyRuntime) || destroyed) closeWarmRouter("conversation_stopped")
             else routerCache.expire()?.let { remaining ->
                 routerExpiry = worker.schedule({ closeWarmRouter("idle") }, remaining, TimeUnit.MILLISECONDS)
             }
@@ -561,8 +629,11 @@ private const val CLASSIFY = 1
 private const val CLASSIFY_WEATHER = 2
 private const val CLASSIFY_APPLIANCE = 3
 private const val CANCEL_REQUEST = 4
+private const val CLASSIFY_WAKE_REPLY = 5
+private const val PREPARE_WAKE_REPLY = 6
 private const val RETAIN_WEATHER_RUNTIME = "io.github.ninbyo02.lami.RETAIN_WEATHER_RUNTIME"
 private const val RETAIN_ROUTER_RUNTIME = "io.github.ninbyo02.lami.RETAIN_ROUTER_RUNTIME"
+private const val RETAIN_WAKE_REPLY_RUNTIME = "io.github.ninbyo02.lami.RETAIN_WAKE_REPLY_RUNTIME"
 private const val REQUEST = "request"
 private const val REQUEST_ID = "request_id"
 private const val DEADLINE = "deadline"
@@ -574,4 +645,5 @@ private const val WEATHER_OBSERVATION_TIMEOUT_MS = 5_000L
 private const val WEATHER_TIMEOUT_MS = 2_000L
 private const val WEATHER_IDLE_SECONDS = 30L
 private const val ROUTER_TIMEOUT_MS = 12_000L
+private const val WAKE_REPLY_TIMEOUT_MS = 350L
 private const val ROUTER_IDLE_MS = 30_000L

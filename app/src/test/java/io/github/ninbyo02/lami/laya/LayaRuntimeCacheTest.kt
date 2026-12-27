@@ -66,6 +66,16 @@ class LayaRuntimeCacheTest {
         assertEquals(1, resources.first().closes)
     }
 
+    @Test fun aForegroundWakeReplyOwnerKeepsTheWarmRuntimeUntilReleased() {
+        cache.use("model1", true, { true }, ::open, hold = true) { _, hit -> assertFalse(hit) }
+        now += 60_000
+        assertNull(cache.expire())
+        cache.use("model1", true, { true }, ::open, hold = true) { _, hit -> assertTrue(hit) }
+        assertEquals(1, opens)
+        cache.invalidate()
+        assertEquals(1, resources.single().closes)
+    }
+
     @Test fun cancelledWorkDoesNotOpenAndCancellationDuringOpenClosesTheResult() {
         assertThrows(CancellationException::class.java) {
             cache.use("model", true, { false }, ::open) { _, _ -> fail("Cancelled work ran") }

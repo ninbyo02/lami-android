@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.tts
 
 import android.content.Context
 import android.util.Log
+import io.github.ninbyo02.lami.laya.LayaChatTrial
+import io.github.ninbyo02.lami.laya.LayaWakeReply
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.util.LocalModelFileVersion
@@ -22,39 +24,34 @@ internal class WakeReplyPreparer(
 ) {
     private val app = context.applicationContext
     private val cache = WakeReplyCache(app.cacheDir.resolve("wake-replies"))
-    private var lastAndroidPhrase: String? = null
 
-    suspend fun prepareNext(): FloatArray? {
+    suspend fun prepareNext(command: String?): FloatArray? {
         val modelId = preferences.ttsVoiceModelIdFlow.first()
+        val hasCommand = !command.isNullOrBlank()
+        val choice = LayaChatTrial.chooseWakeReply(app, command)
+        val fallback = if (hasCommand) LayaWakeReply.ACKNOWLEDGE else LayaWakeReply.INVITE
+        val phrase = (choice ?: fallback).phrase
+        Log.i(TAG, "wake_reply_choice source=${if (choice == null) "fallback" else "laya"} " +
+            "variant=${WAKE_REPLY_PHRASES.indexOf(phrase)} has_command=$hasCommand")
+        val samples = withTimeoutOrNull(SELECTED_VOICE_TIMEOUT_MS) { prepareSelected(modelId, phrase) }
+            ?: withContext(Dispatchers.IO) { WakeReplyReferenceVoice.read(app, phrase) } ?: return null
+        if (preferences.ttsVoiceModelIdFlow.first() == modelId) return samples
+        samples.fill(0f)
+        return null
+    }
+
+    private suspend fun prepareSelected(modelId: String, phrase: String): FloatArray? {
         // The platform voice can be changed by Android settings outside LAMI. Use its
         // current engine directly rather than persisting audio for an unknown speaker.
-        if (modelId == ANDROID_VOICE_MODEL_ID) {
-            val phrase = WAKE_REPLY_PHRASES.filter { it != lastAndroidPhrase }.random()
-            val samples = preparePhrase(modelId, phrase) ?: return null
-            lastAndroidPhrase = phrase
-            trace("wake_reply_prepared", modelId, phrase, samples)
-            return samples
-        }
-
-        val key = voiceKey(modelId)
-        val cached = key?.let { withContext(Dispatchers.IO) { cache.take(it) } }
+        val key = if (modelId == ANDROID_VOICE_MODEL_ID) null else voiceKey(modelId)
+        val cached = key?.let { withContext(Dispatchers.IO) { cache.take(it, phrase) } }
         if (cached != null) {
-            if (preferences.ttsVoiceModelIdFlow.first() != modelId) {
-                cached.samples.fill(0f)
-                return null
-            }
-            trace("wake_reply_cache_hit", modelId, cached.phrase, cached.samples)
-            return cached.samples
+            trace("wake_reply_cache_hit", modelId, phrase, cached)
+            return cached
         }
 
-        // First use or cache eviction: synthesize a short reply in the selected voice.
-        val phrase = WAKE_REPLY_PHRASES.first()
         val samples = preparePhrase(modelId, phrase) ?: return null
-        if (key != null) saveIfCurrent(modelId, key, phrase, samples, played = true)
-        if (preferences.ttsVoiceModelIdFlow.first() != modelId) {
-            samples.fill(0f)
-            return null
-        }
+        if (key != null) saveIfCurrent(modelId, key, phrase, samples)
         trace("wake_reply_prepared", modelId, phrase, samples)
         return samples
     }
@@ -63,7 +60,8 @@ internal class WakeReplyPreparer(
     suspend fun prewarm(modelId: String) {
         if (modelId == ANDROID_VOICE_MODEL_ID) return
         val key = voiceKey(modelId) ?: return
-        for (phrase in WAKE_REPLY_PHRASES) {
+        for (reply in LayaWakeReply.entries) {
+            val phrase = reply.phrase
             currentCoroutineContext().ensureActive()
             if (preferences.ttsVoiceModelIdFlow.first() != modelId) return
             if (withContext(Dispatchers.IO) { cache.contains(key, phrase) }) continue
@@ -101,11 +99,11 @@ internal class WakeReplyPreparer(
         return null
     }
 
-    private suspend fun saveIfCurrent(modelId: String, key: String, phrase: String, samples: FloatArray, played: Boolean = false): Boolean {
+    private suspend fun saveIfCurrent(modelId: String, key: String, phrase: String, samples: FloatArray): Boolean {
         if (preferences.ttsVoiceModelIdFlow.first() != modelId || voiceKey(modelId) != key) return false
         return withContext(Dispatchers.IO) {
             try {
-                cache.store(key, phrase, samples, played)
+                cache.store(key, phrase, samples)
                 true
             } catch (failure: Exception) {
                 Log.w(TAG, "wake_reply_cache_write_failed type=${failure.javaClass.simpleName}")
@@ -154,5 +152,6 @@ internal class WakeReplyPreparer(
 
     private companion object {
         const val TAG = "LamiWakeWord"
+        const val SELECTED_VOICE_TIMEOUT_MS = 950L
     }
 }
