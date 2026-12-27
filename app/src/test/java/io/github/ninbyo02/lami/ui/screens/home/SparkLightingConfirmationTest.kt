@@ -14,6 +14,11 @@ import io.github.ninbyo02.lami.infrared.RemoteControlCoordinator
 import io.github.ninbyo02.lami.infrared.RemoteControlPorts
 import io.github.ninbyo02.lami.infrared.RemoteModel
 import io.github.ninbyo02.lami.infrared.panasonicLightingSignal
+import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
+import io.github.ninbyo02.lami.skills.web.WebSearchContext
+import io.github.ninbyo02.lami.skills.web.WebSearchHit
+import io.github.ninbyo02.lami.skills.web.WebSearchSnapshot
+import io.github.ninbyo02.lami.skills.web.WebSearchSource
 import io.github.ninbyo02.remotest.RemoSignal
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,6 +48,40 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
 class SparkLightingConfirmationTest {
+    @Test fun aWebAnswerDoesNotReachTheApprovalCheckOrSendAnOperation() = runBlocking {
+        Fixture().use { fixture ->
+            val hit = WebSearchHit("図書館の案内", "https://example.org/library", "利用案内")
+            val evidence = WebSearchContext(WebSearchSnapshot("図書館", listOf(hit)),
+                listOf(WebSearchSource(hit, "貸出の前に利用者カードを確認してください。", WebSearchBodyStatus.READ)),
+                testWebSearchSkill())
+            val approvalChecks = AtomicInteger()
+            val savedApprovals = CopyOnWriteArrayList<SparkLightingApprovalTarget>()
+            val submit = {
+                assertTrue(fixture.submit(isDirectExecutionAllowed = {
+                    approvalChecks.incrementAndGet()
+                    savedApprovals.contains(it)
+                }, allowDirectExecution = savedApprovals::add))
+            }
+
+            LocalReplyContext.create(webSearch = evidence).routeUserActions(submit)
+            assertTrue(fixture.rows.isEmpty())
+            assertEquals(0, approvalChecks.get())
+            assertTrue(savedApprovals.isEmpty())
+            fixture.assertNoApplianceWork()
+
+            val directRequest: LocalReplyContext? = null
+            directRequest.routeUserActions(submit)
+            val pending = fixture.confirmation()
+            assertEquals(1, approvalChecks.get())
+            assertTrue(fixture.sent.isEmpty())
+            assertTrue(savedApprovals.isEmpty())
+            assertTrue(fixture.controller.confirmSparkLighting(CHAT, pending.id, rememberApproval = true))
+            fixture.idle()
+            assertEquals(1, fixture.sent.size)
+            assertEquals(1, savedApprovals.size)
+        }
+    }
+
     @Test fun userAndWorkingAssistantRowsAreSavedBeforeClassificationAndRejectionNeverOpensConfirmation() = runBlocking {
         Fixture().use { fixture ->
             val classifying = CompletableDeferred<Unit>()

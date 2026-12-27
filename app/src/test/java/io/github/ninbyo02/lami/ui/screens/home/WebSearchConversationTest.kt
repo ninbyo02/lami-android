@@ -289,7 +289,7 @@ class WebSearchConversationTest {
         state.searchViewReleased(id)
         advanceUntilIdle()
         assertEquals(testWebSearchSkill().version, state.ready!!.context.skill.version)
-        assertTrue(state.ready!!.context.note().contains(testWebSearchSkill().instructions))
+        assertTrue(state.ready!!.context.modelInstructions.contains(testWebSearchSkill().instructions.trimEnd()))
         state.invalidateUnless(remote.copy(destination = webSearchDestination(InferenceTarget.SERVER, null, "http://pc:18080", "strata", "model-b")))
         assertNull(state.ready)
         assertNotEquals(destination, webSearchDestination(InferenceTarget.SERVER, null, "http://other:18080", "strata", "model-a"))
