@@ -224,7 +224,13 @@ internal class PrivacyLocalAsrController(
     override suspend fun recordMeetingUtterance(): PrivacyAsrScreenState =
         whileOpen {
             try {
-                recognize(openMeetingSegmentSource())
+                val (capture, segment) = openMeetingSegmentSource()
+                val result = recognize(segment)
+                val overflowed = capture.bufferOverflowed
+                if (overflowed || result.phase == PrivacyAsrPhase.ERROR) {
+                    closeFailedMeetingCapture(capture)
+                }
+                if (overflowed) result.copy(detail = MEETING_CAPTURE_OVERFLOW_DETAIL) else result
             } catch (_: CancellationException) {
                 val context = currentCoroutineContext()
                 if (!context.isActive) {
@@ -359,34 +365,47 @@ internal class PrivacyLocalAsrController(
         )
     }
 
-    private suspend fun openMeetingSegmentSource(): AudioFrameSource = meetingCaptureOpenMutex.withLock {
-        val existing = synchronized(lifecycleMonitor) {
-            checkOpen()
-            meetingCapture?.openSegment()
-        }
-        if (existing != null) return@withLock existing
-        val microphone = WakeWordStandby.acquireInteractiveMicrophone()
-        val capture = try {
-            conversationAudio.start()
+    private suspend fun openMeetingSegmentSource(): Pair<ContinuousAudioFrameSource, AudioFrameSource> =
+        meetingCaptureOpenMutex.withLock {
+            val existing = synchronized(lifecycleMonitor) {
+                checkOpen()
+                meetingCapture?.let { it to it.openSegment() }
+            }
+            if (existing != null) return@withLock existing
+            val microphone = WakeWordStandby.acquireInteractiveMicrophone()
+            val capture = try {
+                conversationAudio.start()
+                synchronized(lifecycleMonitor) {
+                    checkOpen()
+                    ContinuousAudioFrameSource(createCaptureSource(MEETING_CAPTURE_BUFFER_FRAMES)).also {
+                        meetingCapture = it
+                        ownedCaptures[it] = microphone
+                    }
+                }
+            } catch (failure: Throwable) {
+                microphone.close()
+                throw failure
+            }
             synchronized(lifecycleMonitor) {
                 checkOpen()
-                ContinuousAudioFrameSource(createCaptureSource(MEETING_CAPTURE_BUFFER_FRAMES)).also {
-                    meetingCapture = it
-                    ownedCaptures[it] = microphone
-                }
+                capture to capture.openSegment()
             }
-        } catch (failure: Throwable) {
-            microphone.close()
-            throw failure
         }
-        synchronized(lifecycleMonitor) {
-            checkOpen()
-            capture.openSegment()
+
+    private suspend fun closeFailedMeetingCapture(capture: ContinuousAudioFrameSource) {
+        meetingCaptureOpenMutex.withLock {
+            val detached = detachMeetingCapture(capture) ?: return@withLock
+            try {
+                closeDetachedMeetingCapture(detached)
+            } finally {
+                conversationAudio.stop()
+            }
         }
     }
 
-    private fun detachMeetingCapture(): ContinuousAudioFrameSource? =
+    private fun detachMeetingCapture(expected: ContinuousAudioFrameSource? = null): ContinuousAudioFrameSource? =
         synchronized(lifecycleMonitor) {
+            if (expected != null && meetingCapture !== expected) return@synchronized null
             meetingCapture.also { meetingCapture = null }
         }
 
@@ -506,6 +525,11 @@ internal class PrivacyLocalAsrController(
 
     private companion object {
         const val DEFAULT_CAPTURE_BUFFER_FRAMES = 25
-        const val MEETING_CAPTURE_BUFFER_FRAMES = 250
+        // Retain up to 30 seconds of unread audio in memory (960,000 bytes of PCM16).
+        const val MEETING_CAPTURE_BACKLOG_SECONDS = 30
+        const val MEETING_CAPTURE_BUFFER_FRAMES = MEETING_CAPTURE_BACKLOG_SECONDS * 50
+        const val MEETING_CAPTURE_OVERFLOW_DETAIL =
+            "読み取り待ちの音声が${MEETING_CAPTURE_BACKLOG_SECONDS}秒分の上限を超えたため、" +
+                "会議録音を停止しました。未処理の音声は破棄されました。"
     }
 }
