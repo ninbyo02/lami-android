@@ -51,7 +51,6 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.liveConversationInstructions
-import io.github.ninbyo02.lami.ui.screens.home.localPromptWithDeviceTime
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
@@ -652,6 +651,7 @@ class OllamaViewModel(
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
         onLiveAnswerRetry: (() -> Unit)? = null,
+        userTextForDeviceTime: String? = prompt,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -771,12 +771,10 @@ class OllamaViewModel(
             } else {
                 emptyList()
             }
-            val supportsDeviceTimeTool = !useCodex && activeRemoteProvider == RemoteProvider.STRATA && !useLocalTranscript
-            val useDeviceTimeTool = supportsDeviceTimeTool && allowsModelTools && priorMessages.none { it.isWebSearchReply() }
-            val userPrompt = if (supportsDeviceTimeTool && !useDeviceTimeTool) {
-                localPromptWithDeviceTime(basePrompt, requestText = prompt)
-            } else basePrompt
-            val effectivePrompt = replyContext?.withUserPrompt(userPrompt) ?: userPrompt
+            val deviceTimeUserText = userTextForDeviceTime.takeIf {
+                allowsModelTools && priorMessages.none { message -> message.isWebSearchReply() }
+            }
+            val effectivePrompt = replyContext?.withUserPrompt(basePrompt) ?: basePrompt
             val preparedPrompt = when {
                 transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
                 prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
@@ -851,6 +849,7 @@ class OllamaViewModel(
                         provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
+                        userTextForDeviceTime = deviceTimeUserText,
                         base64Images = encodedImages,
                         base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
                         base64Mp4 = encodedVideo,
@@ -861,7 +860,6 @@ class OllamaViewModel(
                         requestProgress = requestProgress,
                         conversationId = conversationId,
                         codexSettings = codexSettings.takeIf { useCodex },
-                        useDeviceTimeTool = useDeviceTimeTool,
                         connectionSettings = profile.connection,
                         unloadMode = profile.unloadMode,
                         liveAttempt = attempt,
@@ -1170,6 +1168,7 @@ class OllamaViewModel(
         provider: RemoteProvider,
         model: String,
         prompt: String,
+        userTextForDeviceTime: String?,
         base64Images: List<String>,
         base64Wav: String?,
         base64Mp4: String?,
@@ -1180,7 +1179,6 @@ class OllamaViewModel(
         requestProgress: RemoteInferenceProgress,
         conversationId: String? = null,
         codexSettings: CodexExecutionSettings? = null,
-        useDeviceTimeTool: Boolean,
         connectionSettings: StrataConnectionSettings,
         unloadMode: LemonadeAutoUnloadMode,
         liveAttempt: LiveAnswerAttempt? = null,
@@ -1203,7 +1201,10 @@ class OllamaViewModel(
         }
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
-        val deviceTimeTool = if (useDeviceTimeTool) DeviceTimeTool() else null
+        val deviceTimeSharing = settingsPreferences.strataDeviceTimeSharingFlow(baseUrl)
+        val deviceTimeTool = if (transportProvider == RemoteProvider.STRATA &&
+            userTextForDeviceTime?.let(::isExplicitDeviceTimeQuestion) == true && deviceTimeSharing.first()
+        ) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
@@ -1278,6 +1279,7 @@ class OllamaViewModel(
             }
             if (deviceTimeTool == null || finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
+            if (!deviceTimeSharing.first()) break
             ensureRemoteRequestGenerationActive(requestGeneration)
             deviceTimeTool.complete(request, textBuilder.toString())
             deviceTimeSent = true

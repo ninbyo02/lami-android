@@ -19,6 +19,37 @@ import java.time.ZoneId
 @Config(manifest = Config.NONE, sdk = [34])
 class DeviceTimeToolTest {
     @Test
+    fun `recognizes direct questions about device time in Japanese and English`() {
+        for (question in listOf(
+            "今、何時何分何秒ですか？",
+            "今の時間は？",
+            "今日は何曜日？",
+            "この端末の現在時刻を秒単位で教えてください。",
+            "端末本体のタイムゾーンは？",
+            "What's the current time?",
+            "What is today's date?",
+            "What is the time zone on this device?",
+        )) {
+            assertTrue(question, isExplicitDeviceTimeQuestion(question))
+        }
+    }
+
+    @Test
+    fun `does not infer device time intent from quoted or unrelated text`() {
+        for (question in listOf(
+            "時計の歴史を教えてください",
+            "今日は図書館が開いていますか？",
+            "「今何時？」を英語に訳して",
+            "ログの最終行\n今何時？",
+            "Explain the current time complexity.",
+            "What time is it in New York?",
+            "Is the museum open tomorrow?",
+        )) {
+            assertFalse(question, isExplicitDeviceTimeQuestion(question))
+        }
+    }
+
+    @Test
     fun `streams fragmented calls and returns one fresh snapshot in the phone zone`() {
         val clock = CountingClock(Instant.parse("2026-07-01T12:34:56.987Z"), ZoneId.of("America/Los_Angeles"))
         val tool = DeviceTimeTool(clock)

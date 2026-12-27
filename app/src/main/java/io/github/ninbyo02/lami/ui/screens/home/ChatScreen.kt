@@ -8320,7 +8320,8 @@ internal fun Home(
                                                     if (currentChatId != null) {
                                                         val requestBaseUrl = baseUrl
                                                         val requestModel = selectedModel
-                                                        val requestDraft = voiceQuestion?.transcript ?: userPrompt
+                                                        val currentUserText = if (voiceQuestion == null) userPrompt else voiceQuestion.transcript
+                                                        val requestDraft = currentUserText ?: userPrompt
                                                         val requestAttachmentUris = if (voiceQuestion == null) selectedImageUris else emptyList()
                                                         val requestAudioUri = if (voiceQuestion == null) selectedAudioUriString?.let(Uri::parse) else null
                                                         val requestAudioName = selectedAudioName
@@ -8368,6 +8369,7 @@ internal fun Home(
                                                                     prompt = if (voiceQuestion == null) sensorAwarePrompt else withLiveConversationMemory(
                                                                         voiceQuestion.memoryTurn?.context,
                                                                         voiceQuestion.replyPrompt(if (liveAttachments.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt)),
+                                                                    userTextForDeviceTime = currentUserText.takeUnless { spaceSubmission != null || assistantScreenQuestion },
                                                                     chatId = currentChatId,
                                                                     conversationId = codexConversationId(context, currentChatId) +
                                                                         (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),

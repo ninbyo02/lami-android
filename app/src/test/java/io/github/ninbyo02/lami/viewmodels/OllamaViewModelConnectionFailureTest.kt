@@ -1225,6 +1225,7 @@ class OllamaViewModelConnectionFailureTest {
         try {
             settings.saveRemoteProvider(RemoteProvider.STRATA)
             settings.saveStrataConnectionSettings(StrataConnectionSettings(source.url, "fixture-key"))
+            settings.saveStrataDeviceTimeSharing(source.url, true)
             settings.saveCodexConnectionSettings(StrataConnectionSettings(bridge.url, "bridge-fixture"))
             settings.saveCodexEnabled(true)
             RetrofitClient.initialize(selectedServer(source.url))
@@ -1237,7 +1238,8 @@ class OllamaViewModelConnectionFailureTest {
             model = vm
             advanceUntilIdle()
 
-            vm.sendPrompt("図書館の案内を教えて", "fixture-model", chatId = 1, includeHistory = false, replyContext = evidence)
+            vm.sendPrompt("図書館の案内を教えて", "fixture-model", chatId = 1, includeHistory = false,
+                replyContext = evidence, userTextForDeviceTime = "今何時？")
             assertEquals("図書館の利用案内です。", sanitizeAssistantTextForTts((vm.uiState.value as UiState.Success).outputText))
             assertTrue(codexRequests.isEmpty())
             val request = directRequests.single()
@@ -1250,6 +1252,7 @@ class OllamaViewModelConnectionFailureTest {
             assertFalse(messages.getJSONObject(0).getString("content").contains(pageText))
             assertEquals("user", messages.getJSONObject(1).getString("role"))
             assertTrue(messages.getJSONObject(1).getString("content").contains(pageText))
+            assertFalse(messages.toString().contains("端末の現在日時（実測）"))
 
             vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", chatId = 1, conversationId = "fixture:1")
             assertEquals("依頼を受け付けました。", (vm.uiState.value as UiState.Success).outputText)
@@ -1261,10 +1264,12 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(1, directRequests.size)
 
             settings.saveCodexEnabled(false)
-            vm.sendPrompt("先ほどの案内を一文にまとめて", "fixture-model", chatId = 1, conversationId = "fixture:1")
+            vm.sendPrompt("今何時？", "fixture-model", chatId = 1, conversationId = "fixture:1")
             assertEquals(2, directRequests.size)
             val followUp = directRequests.last()
-            assertTrue(followUp.getJSONArray("messages").toString().contains(pageText))
+            val followUpMessages = followUp.getJSONArray("messages").toString()
+            assertTrue(followUpMessages.contains(pageText))
+            assertFalse(followUpMessages.contains("端末の現在日時（実測）"))
             assertFalse(followUp.has("tools"))
             assertEquals(1, codexRequests.size)
         } finally {
@@ -1273,6 +1278,7 @@ class OllamaViewModelConnectionFailureTest {
             bridge.close()
             settings.saveCodexConnectionSettings(previousCodex.connection)
             settings.saveCodexEnabled(previousCodex.enabled)
+            settings.saveStrataDeviceTimeSharing(source.url, false)
             settings.saveStrataConnectionSettings(previousStrata)
             settings.saveRemoteProvider(previousProvider)
             RetrofitClient.initialize(selectedServer(previousUrl))
