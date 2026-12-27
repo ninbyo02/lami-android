@@ -76,6 +76,20 @@ class BluetoothConversationRouteTest {
     }
 
     @Test
+    fun micCheckRequiresSCOAndRemainsUnavailableDuringAnotherCall() {
+        assertNull(probe.recordingRouteError())
+        audio.mode = AudioManager.MODE_IN_CALL
+        assertEquals("音楽・通話を停止してください", probe.recordingRouteError())
+        audio.mode = AudioManager.MODE_NORMAL
+
+        val ble = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BLE_HEADSET).build()
+        shadowOf(audio).setAvailableCommunicationDevices(listOf(ble))
+        assertNotNull(probe.recordingRouteError())
+        shadowOf(audio).setAvailableCommunicationDevices(emptyList())
+        assertNotNull(probe.recordingRouteError())
+    }
+
+    @Test
     fun timeout_releasesConnectionAtSixtySecondsWithoutOpeningMicrophone() {
         begin()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(59))
