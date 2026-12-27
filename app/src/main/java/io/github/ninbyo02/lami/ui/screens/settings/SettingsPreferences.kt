@@ -576,6 +576,7 @@ class SettingsPreferences(private val context: Context) {
     private val remoteProviderKey = stringPreferencesKey("remote_provider")
     private val strataBaseUrlKey = stringPreferencesKey("strata_base_url")
     private val strataApiKey = stringPreferencesKey("strata_api_key")
+    private val strataDeviceTimeSharingUrlsKey = stringSetPreferencesKey("strata_device_time_sharing_urls")
     private val openAiBaseUrlKey = stringPreferencesKey("openai_compatible_base_url")
     private val openAiApiKey = stringPreferencesKey("openai_compatible_api_key")
     private val codexBaseUrlKey = stringPreferencesKey("codex_base_url")
@@ -1040,6 +1041,12 @@ class SettingsPreferences(private val context: Context) {
             apiKey = preferences[strataApiKey].orEmpty(),
         )
     }.distinctUntilChanged()
+
+    internal fun strataDeviceTimeSharingFlow(baseUrl: String): Flow<Boolean> {
+        val url = parseConnectionUrl(baseUrl)?.toString()?.trimEnd('/') ?: return flowOf(false)
+        return context.dataStore.data.map { url in it[strataDeviceTimeSharingUrlsKey].orEmpty() }
+            .distinctUntilChanged()
+    }
 
     internal val openAiConnectionSettingsFlow: Flow<StrataConnectionSettings> = context.dataStore.data.map { preferences ->
         StrataConnectionSettings(preferences[openAiBaseUrlKey].orEmpty(), preferences[openAiApiKey].orEmpty())
@@ -1539,6 +1546,14 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[strataBaseUrlKey] = settings.baseUrl
             preferences[strataApiKey] = settings.apiKey.trim()
+        }
+    }
+
+    internal suspend fun saveStrataDeviceTimeSharing(baseUrl: String, enabled: Boolean) {
+        val url = requireNotNull(parseConnectionUrl(baseUrl)).toString().trimEnd('/')
+        context.dataStore.edit { preferences ->
+            val allowedUrls = preferences[strataDeviceTimeSharingUrlsKey].orEmpty()
+            preferences[strataDeviceTimeSharingUrlsKey] = if (enabled) allowedUrls + url else allowedUrls - url
         }
     }
 

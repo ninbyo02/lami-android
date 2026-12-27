@@ -647,6 +647,7 @@ class OllamaViewModel(
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
         onLiveAnswerRetry: (() -> Unit)? = null,
+        userTextForDeviceTime: String? = prompt,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -830,6 +831,7 @@ class OllamaViewModel(
                         provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
+                        userTextForDeviceTime = userTextForDeviceTime,
                         base64Images = encodedImages,
                         base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
                         base64Mp4 = encodedVideo,
@@ -1148,6 +1150,7 @@ class OllamaViewModel(
         provider: RemoteProvider,
         model: String,
         prompt: String,
+        userTextForDeviceTime: String?,
         base64Images: List<String>,
         base64Wav: String?,
         base64Mp4: String?,
@@ -1180,7 +1183,10 @@ class OllamaViewModel(
         }
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
-        val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
+        val deviceTimeSharing = settingsPreferences.strataDeviceTimeSharingFlow(baseUrl)
+        val deviceTimeTool = if (transportProvider == RemoteProvider.STRATA &&
+            userTextForDeviceTime?.let(::isExplicitDeviceTimeQuestion) == true && deviceTimeSharing.first()
+        ) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
@@ -1255,6 +1261,7 @@ class OllamaViewModel(
             }
             if (deviceTimeTool == null || finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
+            if (!deviceTimeSharing.first()) break
             ensureRemoteRequestGenerationActive(requestGeneration)
             deviceTimeTool.complete(request, textBuilder.toString())
             deviceTimeSent = true
