@@ -28,7 +28,7 @@ internal object NpuConversationBudgetPolicy {
         require(currentImageCount >= 0)
         val preferredReserve = requestedOutputTokens.coerceIn(128, 256)
         val minimumReserve = 128
-        var input = estimate(LocalConversationPolicy.SYSTEM_INSTRUCTION).toLong() +
+        var input = estimate(LocalConversationPolicy.currentSystemInstruction()).toLong() +
             TEMPLATE_ALLOWANCE + MESSAGE_ALLOWANCE + estimate(prompt) +
             currentImageCount.toLong() * IMAGE_TOKEN_ALLOWANCE
         var imageCount = currentImageCount.toLong()

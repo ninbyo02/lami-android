@@ -5,9 +5,29 @@ import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalWeatherRequestTest {
+    @Test
+    fun `an explicit internet lookup of a local forecast is still a weather request`() {
+        assertEquals(LocalWeatherRequest("横浜市", 1), localWeatherRequest("横浜市の明日の天気予報をネットで調べて"))
+        assertEquals(LocalWeatherRequest("横浜市", 1), localWeatherRequest("横浜市の明日の天気予報をインターネットで検索してください"))
+    }
+
+    @Test
+    fun `short rechecks preserve the previous forecast date across midnight`() {
+        val previous = LocalWeatherTurnMemory("横浜市", LocalDate.of(2026, 12, 26), ZoneId.of("Asia/Tokyo"))
+        val now = Instant.parse("2026-12-25T15:01:00Z")
+        val refresh = LocalWeatherRequest("横浜市", 0, previous.date, previousForecast = previous)
+        for (prompt in listOf("それ、最新？", "さっきの予報をもう一度確認して。", "古いデータじゃない？")) {
+            assertEquals(prompt, refresh, localWeatherFollowupRequest(prompt, previous, now))
+            assertNull(localWeatherRequest(prompt))
+        }
+        assertTrue(checkNotNull(localWeatherFollowupRequest("その予報、何時発表？", previous, now)).publicationOnly)
+        assertNull(localWeatherFollowupRequest("明日の天気予報はネットで調べないで", previous, now))
+    }
+
     @Test
     fun `recognizes locationless forecast without inventing a city`() {
         assertEquals(LocalWeatherRequest(null, 1), localWeatherRequest("明日の天気は"))

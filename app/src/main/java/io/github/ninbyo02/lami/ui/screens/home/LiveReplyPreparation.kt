@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.geniex.GenieXClient
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
 import io.github.ninbyo02.lami.geniex.GenieXReply
 import io.github.ninbyo02.lami.geniex.GenieXRoute
 import io.github.ninbyo02.lami.geniex.GenieXTurn
@@ -43,11 +44,12 @@ internal fun prepareLiveGenieXReply(
     memory: String,
     nowMs: () -> Long,
     voice: LiveConversationModelTts? = null,
+    style: ConversationStyleSelection = ConversationStyleSelection.Neutral,
 ): PreparedLiveReply? {
     if (liveTextSearchSubject(question, cameraEnabled = false) != null || localPromptWithDeviceTime(question) != question) return null
     val prompt = withLiveConversationMemory(memory, liveAudioOnlyPrompt(question))
     val userTurn = listOf(GenieXTurn("user", prompt))
-    val turns = if (liveConversationPromptGuidanceEnabled()) liveConversationGenieXTurns(userTurn) else userTurn
+    val turns = if (liveConversationPromptGuidanceEnabled()) liveConversationGenieXTurns(userTurn, liveConversationInstructions(style, local = true)) else userTurn
     val requestIds = PreparedLiveRequestIds()
     return PreparedLiveReply(scope, route, turns, nowMs,
         prepareOpening = voice?.let { selected -> { text -> selected.prepareLiveOpening(text) } },

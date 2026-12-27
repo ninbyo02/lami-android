@@ -4,12 +4,14 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.AudioTimestamp
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
 import io.github.ninbyo02.lami.assistant.WakeWordStandby
+import io.github.ninbyo02.lami.util.DebugTraceFile
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
@@ -106,6 +109,9 @@ internal class VoiceAuditionController(
 ) {
     constructor(context: Context, scope: CoroutineScope) : this(
         scope, loadModels = { withContext(Dispatchers.IO) { readVoiceAuditionModels(context.applicationContext) } },
+        playPcm = { chunks, started ->
+            playVoicePcm(chunks, started, prepareTrackBeforePcm = false, mediaContext = context.applicationContext)
+        },
     )
 
     private data class Resident(val generation: Long, val session: LamiResidentPcmSession, val preparationMs: Long)
@@ -425,9 +431,10 @@ internal suspend fun playVoicePcm(
     audioStarted: CompletableDeferred<Long>,
     output: AudioDeviceInfo? = null,
     prepareTrackBeforePcm: Boolean,
+    mediaContext: Context? = null,
 ) = playVoicePcm(
     chunks, audioStarted, output, onTrackReady = {}, onTrackDrained = {},
-    prepareTrackBeforePcm = prepareTrackBeforePcm,
+    prepareTrackBeforePcm = prepareTrackBeforePcm, onTrackProgress = null, mediaContext = mediaContext,
 )
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -453,6 +460,7 @@ internal suspend fun playVoicePcm(
     prepareTrackBeforePcm: Boolean = false,
     communicationUsage: Boolean = false,
     onTrackProgress: ((AudioTrack) -> Unit)?,
+    mediaContext: Context? = null,
     beforePlay: suspend (AudioTrack) -> Unit = {},
 ) {
     val playbackContext = currentCoroutineContext()
@@ -478,7 +486,13 @@ internal suspend fun playVoicePcm(
     }
     val presentation = playbackContext[ChatReplyAudioPresentation]
     val liveMouth = playbackContext[LiveVoicePlayback]
-    val queuedFirst = if (prepareTrackBeforePcm) {
+    val mediaDevice = when {
+        communicationUsage -> null
+        output?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> output
+        output != null -> null
+        else -> mediaContext?.getSystemService(AudioManager::class.java)?.let { bluetoothSpeechMediaOutput(it) }
+    }
+    val queuedFirst = if (prepareTrackBeforePcm || mediaDevice != null) {
         playbackContext.ensureActive()
         null
     } else {
@@ -487,7 +501,9 @@ internal suspend fun playVoicePcm(
     val rate = LamiPcmContract.SAMPLE_RATE
     val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
     check(minimum > 0) { "端末の音声出力を初期化できませんでした" }
-    val usage = if (!communicationUsage && (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) {
+    val usage = if (!communicationUsage &&
+        (output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || mediaDevice != null)
+    ) {
         AudioAttributes.USAGE_MEDIA
     } else {
         AudioAttributes.USAGE_VOICE_COMMUNICATION
@@ -504,6 +520,8 @@ internal suspend fun playVoicePcm(
     var wakePlayback: Closeable? = null
     var drained = false
     var presented = false
+    var silentFrames = 0
+    val mediaStartedAt = if (mediaDevice != null) SystemClock.elapsedRealtime() else null
     val outputOnset = if (trace?.observesPlayback == true) LivePcmOutputOnset() else null
     val mouthTimeline = liveMouth?.let {
         LivePcmMouthTimeline(rate, playbackContext[LivePcmSentencePauses], it.vowelEstimator(rate))
@@ -519,6 +537,7 @@ internal suspend fun playVoicePcm(
         if (audible >= 0) presentationFrame = offset + audible + rate / 25
     }
     val timestamp = if (presentation != null || outputOnset != null || mouthTimeline != null) AudioTimestamp() else null
+    fun speechHead() = (track.playbackHeadPosition.toUInt().toLong() - silentFrames).coerceAtLeast(0L)
     fun reportProgress() {
         if (monitorUnderruns) {
             val count = track.underrunCount
@@ -528,8 +547,9 @@ internal suspend fun playVoicePcm(
             }
         }
         if (mouthTimeline == null && outputOnset == null && (presentation == null || presented)) return
-        val frame = track.playbackHeadPosition.toUInt().toLong()
-        val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }?.framePosition
+        val frame = speechHead()
+        val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }
+            ?.let { (it.framePosition - silentFrames).coerceAtLeast(0L) }
         if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
         mouthTimeline?.let {
             val mouth = it.presented(minOf(frame, timestampFrame ?: frame), SystemClock.elapsedRealtime())
@@ -542,19 +562,17 @@ internal suspend fun playVoicePcm(
         presented = true
         presentation.onPresented()
     }
-    val onProgress: (() -> Unit)? = if (timestamp != null || onTrackProgress != null) {
+    val onProgress: (() -> Unit)? = if (timestamp != null || onTrackProgress != null || mediaDevice != null) {
         {
+            check(mediaDevice == null || track.isOnBluetoothMediaOutput(mediaDevice)) {
+                "Bluetoothのメディア出力が切断されました"
+            }
             reportProgress()
             onTrackProgress?.invoke(track)
         }
     } else null
     val writeBlockSize = if (presentation == null) 1024 else rate / 100
-    try {
-        check(track.state == AudioTrack.STATE_INITIALIZED) { "端末の音声出力を初期化できませんでした" }
-        check(output == null || track.setPreferredDevice(output)) { "選択した音声出力を使用できませんでした" }
-        playbackContext.ensureActive()
-        onTrackReady(track)
-        val initial = queuedFirst ?: chunks.receiveCatching().getOrNull() ?: return
+    suspend fun prepareSpeechStart(initial: FloatArray): FloatArray {
         val startupBuffer = playbackContext[LamiPcmStartupBuffer]
         val first = if (startupBuffer == null) initial else {
             trace?.mark("audio_startup_buffer_start")
@@ -564,26 +582,60 @@ internal suspend fun playVoicePcm(
                 nowMs = SystemClock::elapsedRealtime, onChunk = {}, firstChunk = initial)
                 .also { trace?.mark("audio_startup_buffer_end") }
         }
-        locatePresentation(first, 0L)
-        val startupReserve = presentation?.startupReserveMillis ?: 0L
-        if (startupReserve > 0L) {
+        if ((presentation?.startupReserveMillis ?: 0L) > 0L) {
             trace?.mark("audio_startup_reserve_start")
             presentation?.awaitStartupReserve()
             trace?.mark("audio_startup_reserve_end")
         }
-        beforePlay(track)
+        return first
+    }
+    try {
+        check(track.state == AudioTrack.STATE_INITIALIZED) { "端末の音声出力を初期化できませんでした" }
+        check(mediaDevice != null || output == null || track.setPreferredDevice(output)) { "選択した音声出力を使用できませんでした" }
         playbackContext.ensureActive()
+        onTrackReady(track)
+        val first = if (mediaDevice != null) {
+            coroutineScope {
+                val pendingPcm = async {
+                    chunks.receiveCatching().let { result ->
+                        result.exceptionOrNull()?.let { throw it }
+                        result.getOrNull()?.let { prepareSpeechStart(it) }
+                    }
+                }
+                wakePlayback = WakeWordStandby.acquireMediaPlayback()
+                beforePlay(track)
+                trace?.mark("bluetooth_media_route_start")
+                silentFrames = prepareBluetoothMediaPcm(track, mediaDevice,
+                    firstPcmReady = { pendingPcm.isCompleted },
+                    onPlaying = { playing = true })
+                trace?.mark("bluetooth_media_route_ready")
+                pendingPcm.await()
+            }
+        } else (queuedFirst ?: chunks.receiveCatching().getOrNull())?.let { prepareSpeechStart(it) }
+        if (first == null) return
+        locatePresentation(first, 0L)
+        if (mediaDevice == null) beforePlay(track)
+        playbackContext.ensureActive()
+        if (mediaDevice != null) onProgress?.invoke()
         val primed = track.write(first, 0, minOf(first.size, track.bufferSizeInFrames), AudioTrack.WRITE_BLOCKING)
         check(primed > 0) { "端末の音声出力を開始できませんでした" }
         onWritten?.invoke(first, 0, primed)
-        val startThreshold = track.setStartThresholdInFrames(primed)
-        playbackContext.ensureActive()
-        wakePlayback = WakeWordStandby.pauseForPlayback()
-        track.play()
-        playing = true
+        val startThreshold = if (mediaDevice == null) {
+            track.setStartThresholdInFrames(primed).also {
+                playbackContext.ensureActive()
+                wakePlayback = WakeWordStandby.pauseForPlayback()
+                track.play()
+                playing = true
+            }
+        } else 1
         val startedAt = SystemClock.elapsedRealtime()
         audioStarted.complete(startedAt)
         trace?.audioTrackStarted(startedAt)
+        if (mediaStartedAt != null && mediaContext != null) {
+            DebugTraceFile.append(mediaContext, "${System.currentTimeMillis()} [LamiPcmPlayback] " +
+                "bluetooth_media_speech_started wait_ms=${startedAt - mediaStartedAt} " +
+                "silent_frames=$silentFrames output_type=${mediaDevice?.type}")
+        }
         Log.i("LamiPcmPlayback", "AudioTrack started; output_type=${track.routedDevice?.type ?: output?.type} elapsed_ms=$startedAt")
         var frames = primed + writeAuditionSamples(track, first, primed, onProgress, writeBlockSize, onWritten)
         while (true) {
@@ -604,16 +656,17 @@ internal suspend fun playVoicePcm(
             frames += writeAuditionSamples(track, chunk, 0, onProgress, writeBlockSize, onWritten)
         }
         presentationFrame = presentationFrame?.coerceAtMost(frames.toLong())
-        // Feed the mixer 50 ms of silence after the source closes while we wait
-        // for the playback head to reach the last speech frame.
-        writeAuditionSamples(track, FloatArray(rate / 20), 0, onProgress, writeBlockSize, onWritten)
+        // Keep the media route until the last speech frames have left the Bluetooth transport.
+        val tail = if (mediaDevice == null) rate / 20 else rate * 150 / 1_000
+        writeAuditionSamples(track, FloatArray(tail), 0, onProgress, writeBlockSize, onWritten)
+        val endFrames = if (mediaDevice == null) frames else frames + tail
         // After an underrun, the remaining PCM may be shorter than the restart threshold.
-        if (startThreshold > 1 && track.playbackHeadPosition.toUInt().toLong() < frames) {
+        if (startThreshold > 1 && speechHead() < frames) {
             playbackContext.ensureActive()
             track.setStartThresholdInFrames(1)
         }
         val deadline = SystemClock.elapsedRealtime() + 2_000 + track.bufferSizeInFrames * 1_000L / rate
-        while (track.playbackHeadPosition.toUInt().toLong() < frames) {
+        while (speechHead() < endFrames) {
             check(SystemClock.elapsedRealtime() < deadline) { "音声の再生完了を確認できませんでした" }
             onProgress?.invoke()
             delay(if (presentation == null) 15 else 3)
@@ -629,7 +682,11 @@ internal suspend fun playVoicePcm(
         if (trace != null && playing && !drained) {
             runCatching { trace.audioTrackInterrupted(track.underrunCount) }
         }
-        if (playing) runCatching { track.pause() }
+        if (playing) runCatching {
+            if (mediaDevice != null && !drained) track.setVolume(0f)
+            track.pause()
+            if (mediaDevice != null && !drained) track.flush()
+        }
         try {
             track.release()
         } finally {

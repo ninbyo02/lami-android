@@ -5,6 +5,8 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.nio.charset.Charset
+import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -85,9 +87,10 @@ internal class WebSearchPageClient(
 
     override suspend fun read(hit: WebSearchHit, query: String): WebSearchSource = withContext(Dispatchers.IO) {
         val page = fetchPage(hit.url, MAX_BODY_BYTES)
-        val text = page.text?.let { webSearchPageExcerpt(it, query) }
-        if (text != null) WebSearchSource(hit, text, WebSearchBodyStatus.READ)
-        else WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
+        val body = page.text ?: return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
+        val excerpt = extractWebPage(body, query, page.html)
+            ?: return@withContext WebSearchSource(hit, bodyStatus = WebSearchBodyStatus.UNAVAILABLE)
+        WebSearchSource(hit, excerpt.text, WebSearchBodyStatus.READ, excerpt.dates, page.url)
     }
 
     suspend fun readOriginal(url: String): WebResearchRead = withContext(Dispatchers.IO) {
@@ -178,14 +181,18 @@ private fun webSearchDocument(html: String): Document? {
     val doc = Jsoup.parse(html)
     if (doc.title().lowercase(Locale.ROOT).let { it.startsWith("just a moment") || it.contains("attention required") } ||
         doc.selectFirst("#challenge-form, form[action*=anomaly.js], #cf-challenge-running") != null) return null
-    doc.select("script,style,noscript,svg,nav,header,footer,aside,form,[hidden],[aria-hidden=true],.navigation,.breadcrumb,.breadcrumbs,#menu,#header,#footer").remove()
     return doc
+}
+
+private fun Document.removePageChrome() {
+    select("script,style,noscript,svg,nav,header,footer,aside,form,[hidden],[aria-hidden=true],.navigation,.breadcrumb,.breadcrumbs,#menu,#header,#footer").remove()
 }
 
 /** Ordered text from the response body, with stable line numbers for quotation checks. */
 internal fun webResearchPageLines(body: String, html: Boolean): List<String> {
     val blocks = if (html) {
         val doc = webSearchDocument(body) ?: return emptyList()
+        doc.removePageChrome()
         val main = doc.selectFirst(".markdown-body,.article-body,article")
             ?: doc.selectFirst("main,[role=main],#main,#content") ?: doc.body()
         val children = main.select("h1,h2,h3,h4,h5,p,li,tr,blockquote,pre,dt,dd")
@@ -211,9 +218,17 @@ internal fun webResearchPageLines(body: String, html: Boolean): List<String> {
 private val researchContainingBlocks = setOf("tr", "blockquote", "pre", "dd")
 
 /** A bounded, query-relevant excerpt; a search snippet never masquerades as a fetched page. */
-internal fun webSearchPageExcerpt(html: String, query: String): String? {
+internal fun webSearchPageExcerpt(html: String, query: String): String? = extractWebPage(html, query, htmlPage = true)?.text
+
+internal data class WebPageExcerpt(val text: String, val dates: WebPageDates)
+
+internal fun extractWebPage(html: String, query: String, htmlPage: Boolean): WebPageExcerpt? {
     if (html.length > 300_000) return null
+    if (!htmlPage) return cleanWebSearchText(html, WEB_SEARCH_BODY_CHARS)
+        .takeIf { it.codePointCount(0, it.length) >= 40 }?.let { WebPageExcerpt(it, WebPageDates()) }
     val doc = webSearchDocument(html) ?: return null
+    val dates = doc.pageDates()
+    doc.removePageChrome()
     val main = doc.selectFirst(".article-body,article,main,[role=main],#main,#content") ?: doc.body()
     val blocks = main.select("h1,h2,h3,h4,p,li,tr").take(500)
         .map { it.tagName() to cleanWebSearchText(it.text(), 600) }
@@ -231,4 +246,16 @@ internal fun webSearchPageExcerpt(html: String, query: String): String? {
     }
     val text = if (selected.isEmpty()) main.text() else selected.joinToString("\n") { blocks[it].second }
     return cleanWebSearchText(text, WEB_SEARCH_BODY_CHARS).takeIf { it.codePointCount(0, it.length) >= 40 }
+        ?.let { WebPageExcerpt(it, dates) }
+}
+
+private fun Document.pageDates(): WebPageDates {
+    fun declaredDate(property: String, item: String): LocalDate? =
+        select("meta[property='$property'][content], meta[itemprop='$item'][content], time[itemprop='$item'][datetime]")
+            .mapNotNull { element ->
+                val date = element.attr(if (element.tagName() == "time") "datetime" else "content").trim()
+                runCatching { LocalDate.parse(date) }.getOrNull()
+                    ?: runCatching { OffsetDateTime.parse(date).toLocalDate() }.getOrNull()
+            }.distinct().singleOrNull()
+    return WebPageDates(declaredDate("article:published_time", "datePublished"), declaredDate("article:modified_time", "dateModified"))
 }

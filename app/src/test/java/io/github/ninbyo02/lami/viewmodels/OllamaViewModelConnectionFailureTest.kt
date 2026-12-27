@@ -19,6 +19,7 @@ import io.github.ninbyo02.lami.skills.web.WebSearchBodyStatus
 import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
 import io.github.ninbyo02.lami.ui.screens.home.AssistantMessageLifecycleCoordinator
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.NaturalConversationPolicy
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.OllamaViewModelAssistantMessageLifecycleStore
 import io.github.ninbyo02.lami.ui.screens.home.buildFinalizedStreamingResponseForPersist
@@ -334,8 +335,9 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(window, stats.contextWindow)
                     assertEquals(40.0 / window, requireNotNull(stats.contextUsageRatio), 0.0)
                 }
-                val fallbackBudget = resolveRemoteChatTokenBudget(null, prompt).effectiveOutputTokens
-                val resolvedBudget = resolveRemoteChatTokenBudget(window, prompt).effectiveOutputTokens
+                val promptWithPolicy = NaturalConversationPolicy.REMOTE_INSTRUCTIONS + "\n\n" + prompt
+                val fallbackBudget = resolveRemoteChatTokenBudget(null, promptWithPolicy).effectiveOutputTokens
+                val resolvedBudget = resolveRemoteChatTokenBudget(window, promptWithPolicy).effectiveOutputTokens
                 assertEquals(listOf(fallbackBudget, fallbackBudget, resolvedBudget, resolvedBudget), outputBudgets.toList())
             }
         }
@@ -407,7 +409,7 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(1, showRequests.get())
                     assertEquals(2048, vm.latestInferenceStats.value?.contextWindow)
                     assertEquals(ContextWindowFetchState.AVAILABLE, vm.latestInferenceStats.value?.contextWindowFetchState)
-                    assertEquals(listOf(resolveRemoteChatTokenBudget(2048, "question").effectiveOutputTokens), outputBudgets.toList())
+                    assertEquals(listOf(resolveRemoteChatTokenBudget(2048, NaturalConversationPolicy.REMOTE_INSTRUCTIONS + "\n\nquestion").effectiveOutputTokens), outputBudgets.toList())
                 } finally {
                     finishShow.countDown()
                 }
@@ -672,7 +674,12 @@ class OllamaViewModelConnectionFailureTest {
                 },
             )
             assertEquals("Fixture reply", (vm.uiState.value as? UiState.Success)?.outputText)
-            assertEquals("Synthetic draft", requests.single().getJSONArray("messages").getJSONObject(0).getString("content"))
+            val sentMessages = requests.single().getJSONArray("messages")
+            assertEquals(2, sentMessages.length())
+            assertEquals("system", sentMessages.getJSONObject(0).getString("role"))
+            assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS, sentMessages.getJSONObject(0).getString("content"))
+            assertEquals("user", sentMessages.getJSONObject(1).getString("role"))
+            assertEquals("Synthetic draft", sentMessages.getJSONObject(1).getString("content"))
             assertTrue(otherRequests.isEmpty())
 
             vm.sendPrompt("Stale composer draft", "fixture-model", expectedBaseUrl = original.url)
@@ -1192,6 +1199,93 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
+    fun `web answers bypass Codex and ignore unsolicited tool calls while ordinary Codex requests still work`() = runTest(dispatcher) {
+        val pageText = "利用者カードを返却窓口に提示してください。"
+        val skill = WebSearchSkill(AgentSkillParser.parse(File("../skills/web-search/SKILL.md").readText()))
+        val hit = WebSearchHit("図書館", "https://example.org/library", "利用案内")
+        val evidence = WebSearchContext(WebSearchSnapshot("図書館 利用案内", listOf(hit)),
+            listOf(WebSearchSource(hit, pageText, WebSearchBodyStatus.READ)), skill)
+        val directRequests = CopyOnWriteArrayList<JSONObject>()
+        val codexRequests = CopyOnWriteArrayList<JSONObject>()
+        val source = LocalStreamingChatServer { request, output ->
+            directRequests += request
+            output.write("data: {\"choices\":[{\"delta\":{\"content\":\"図書館の利用案内です。\"}}]}\n\n")
+            output.write("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture-clock\",\"type\":\"function\",\"function\":{\"name\":\"get_device_time\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+        }
+        val bridge = LocalStreamingChatServer { request, output ->
+            codexRequests += request
+            output.write("data: {\"choices\":[{\"delta\":{\"content\":\"依頼を受け付けました。\"},\"finish_reason\":\"stop\"}]}\n\n")
+        }
+        val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousStrata = settings.strataConnectionSettingsFlow.first()
+        val previousCodex = settings.codexExecutionSettingsFlow.first()
+        val previousUrl = RetrofitClient.currentBaseUrl()
+        var model: OllamaViewModel? = null
+        try {
+            settings.saveRemoteProvider(RemoteProvider.STRATA)
+            settings.saveStrataConnectionSettings(StrataConnectionSettings(source.url, "fixture-key"))
+            settings.saveStrataDeviceTimeSharing(source.url, true)
+            settings.saveCodexConnectionSettings(StrataConnectionSettings(bridge.url, "bridge-fixture"))
+            settings.saveCodexEnabled(true)
+            RetrofitClient.initialize(selectedServer(source.url))
+            val history = listOf(
+                Message(chatId = 1, message = "図書館の案内を調べて", isSendbyMe = true),
+                Message(chatId = 1, message = evidence.finalReply(pageText), isSendbyMe = false),
+            )
+            val vm = OllamaViewModel(ChatRepository(FakeMessageDao(history), FakeChatDao()),
+                ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "fixture-model", MutableStateFlow(source.url), false)
+            model = vm
+            advanceUntilIdle()
+
+            vm.sendPrompt("図書館の案内を教えて", "fixture-model", chatId = 1, includeHistory = false,
+                replyContext = evidence, userTextForDeviceTime = "今何時？")
+            assertEquals("図書館の利用案内です。", sanitizeAssistantTextForTts((vm.uiState.value as UiState.Success).outputText))
+            assertTrue(codexRequests.isEmpty())
+            val request = directRequests.single()
+            assertFalse(request.has("tools"))
+            assertFalse(request.has("tool_choice"))
+            assertFalse(request.has("strata_mcp"))
+            val messages = request.getJSONArray("messages")
+            assertEquals(2, messages.length())
+            assertEquals("system", messages.getJSONObject(0).getString("role"))
+            assertFalse(messages.getJSONObject(0).getString("content").contains(pageText))
+            assertEquals("user", messages.getJSONObject(1).getString("role"))
+            assertTrue(messages.getJSONObject(1).getString("content").contains(pageText))
+            assertFalse(messages.toString().contains("端末の現在日時（実測）"))
+
+            vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", chatId = 1, conversationId = "fixture:1")
+            assertEquals("依頼を受け付けました。", (vm.uiState.value as UiState.Success).outputText)
+            val actionRequest = codexRequests.single()
+            assertTrue(actionRequest.has("lami_codex"))
+            val actionMessages = actionRequest.getJSONArray("messages").toString()
+            assertTrue(actionMessages.contains("図書館の案内を調べて"))
+            assertFalse(actionMessages.contains(pageText))
+            assertEquals(1, directRequests.size)
+
+            settings.saveCodexEnabled(false)
+            vm.sendPrompt("今何時？", "fixture-model", chatId = 1, conversationId = "fixture:1")
+            assertEquals(2, directRequests.size)
+            val followUp = directRequests.last()
+            val followUpMessages = followUp.getJSONArray("messages").toString()
+            assertTrue(followUpMessages.contains(pageText))
+            assertFalse(followUpMessages.contains("端末の現在日時（実測）"))
+            assertFalse(followUp.has("tools"))
+            assertEquals(1, codexRequests.size)
+        } finally {
+            closeModel(model)
+            source.close()
+            bridge.close()
+            settings.saveCodexConnectionSettings(previousCodex.connection)
+            settings.saveCodexEnabled(previousCodex.enabled)
+            settings.saveStrataDeviceTimeSharing(source.url, false)
+            settings.saveStrataConnectionSettings(previousStrata)
+            settings.saveRemoteProvider(previousProvider)
+            RetrofitClient.initialize(selectedServer(previousUrl))
+        }
+    }
+
+    @Test
     fun `Strata receives shared skill evidence once and streams prose before source finalization`() = runTest(dispatcher) {
         val finish = CountDownLatch(1)
         val requests = CopyOnWriteArrayList<JSONObject>()
@@ -1235,9 +1329,14 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(1, requests.size)
             val request = requests.single()
             assertFalse("The inference server must not run a second search", request.has("strata_mcp"))
-            val sent = request.getJSONArray("messages").getJSONObject(0).getString("content")
-            assertTrue(sent.contains(skill.instructions))
-            assertTrue(sent.contains("開館時間は午前9時です。"))
+            val messages = request.getJSONArray("messages")
+            val system = messages.getJSONObject(0)
+            assertEquals("system", system.getString("role"))
+            assertTrue(system.getString("content").contains(skill.instructions.trimEnd()))
+            assertFalse(system.getString("content").contains("開館時間は午前9時です。"))
+            val user = messages.getJSONObject(messages.length() - 1)
+            assertEquals("user", user.getString("role"))
+            assertTrue(user.getString("content").contains("開館時間は午前9時です。"))
             finish.countDown()
             generation.await()
             val answer = (vm.uiState.value as UiState.Success).outputText

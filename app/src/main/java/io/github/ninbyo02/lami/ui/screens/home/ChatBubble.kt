@@ -47,12 +47,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -63,6 +66,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -739,6 +744,9 @@ internal fun PlainAssistantMessage(
     liveInferenceSummary: (@Composable () -> Unit)? = null,
     messageContent: (@Composable () -> Unit)? = null,
     calendarDetailReplay: Boolean = false,
+    onReplyBodyMeasured: ((Int) -> Unit)? = null,
+    readAlong: ChatReadAlongRequest? = null,
+    onReadAlongClick: ((List<Int>) -> Unit)? = null,
 ) {
     // 長文回答ではスクロール優先のため選択を無効化する。
     val shouldEnableAssistantTextSelection = remember(message, isStreaming) {
@@ -756,6 +764,12 @@ internal fun PlainAssistantMessage(
     }
     val segments = remember(streamingSplit.stable) {
         prepareHtmlAttachments(parseFencedCodeSegments(streamingSplit.stable))
+    }
+    val readAlongParts = remember(segments, onReadAlongClick != null) {
+        if (onReadAlongClick == null) emptyList()
+        else segments.mapIndexedNotNull { index, segment ->
+            index.takeIf { segment is Segment.Text && segment.text.isNotBlank() && segment.text != UNEXECUTED_EDIT_WARNING }
+        }
     }
     val shouldRenderUnstableAsCode = remember(streamingSplit.unstable, isStreaming) {
         isStreaming && shouldTreatAsProvisionalCode(streamingSplit.unstable)
@@ -809,42 +823,51 @@ internal fun PlainAssistantMessage(
         inline.groupBy { it.tex.orEmpty() } to belowReply
     }
 
+    val replyBodyModifier = if (onReplyBodyMeasured != null) {
+        val topPaddingPx = with(LocalDensity.current) { contentPadding.calculateTopPadding().roundToPx() }
+        Modifier.onSizeChanged { onReplyBodyMeasured(topPaddingPx + it.height) }
+    } else {
+        Modifier
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(contentPadding)
             .testTag("assistantPlainMessage")
     ) {
-        if (messageContent != null) {
-            messageContent()
-        } else {
-            MessageSegments(
-                segments = segments,
-                enableTextSelection = shouldEnableAssistantTextSelection,
-                isStreaming = isStreaming,
-                formulaChecks = formulaChecks,
-                verifyStreamingMath = canVerifyNumbers && isStreaming,
-                codexHtmlMessage = codexHtmlMessage,
-                codexHtmlClient = codexHtmlClient,
-            )
-        }
-        val unstableTail = streamingSplit.unstable
-        if (unstableTail.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            if (shouldRenderUnstableAsCode) {
-                CodeBlockCard(
-                    lang = detectProvisionalLanguage(unstableTail),
-                    code = unstableTail,
-                    isClosed = false,
-                    isStreamingCodeBlock = isStreaming,
-                    showLineNumbers = shouldShowCodeLineNumbers(isStreaming),
-                )
+        Column(modifier = replyBodyModifier.fillMaxWidth()) {
+            if (messageContent != null) {
+                messageContent()
             } else {
-                Text(
-                    text = unstableTail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                MessageSegments(
+                    segments = segments,
+                    enableTextSelection = shouldEnableAssistantTextSelection,
+                    isStreaming = isStreaming,
+                    formulaChecks = formulaChecks,
+                    verifyStreamingMath = canVerifyNumbers && isStreaming,
+                    codexHtmlMessage = codexHtmlMessage,
+                    codexHtmlClient = codexHtmlClient,
+                    readAlong = readAlong,
                 )
+            }
+            val unstableTail = streamingSplit.unstable
+            if (unstableTail.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                if (shouldRenderUnstableAsCode) {
+                    CodeBlockCard(
+                        lang = detectProvisionalLanguage(unstableTail),
+                        code = unstableTail,
+                        isClosed = false,
+                        isStreamingCodeBlock = isStreaming,
+                        showLineNumbers = shouldShowCodeLineNumbers(isStreaming),
+                    )
+                } else {
+                    Text(
+                        text = unstableTail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
         if (pythonSyntaxWarnings.isNotEmpty()) {
@@ -920,6 +943,11 @@ internal fun PlainAssistantMessage(
                         contentDescription = "全文をコピー",
                         modifier = Modifier.size(16.dp)
                     )
+                }
+                if (onReadAlongClick != null && readAlong == null && readAlongParts.isNotEmpty()) {
+                    TextButton(onClick = { onReadAlongClick(readAlongParts) }) {
+                        Text("読みながら再生", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 if (inferenceSummary != null) {
                     AssistantInferenceSummaryText(inferenceSummary, onInferenceStatsClick)
@@ -1233,6 +1261,7 @@ private fun MessageSegments(
     verifyStreamingMath: Boolean = false,
     codexHtmlMessage: CodexHtmlMessage? = null,
     codexHtmlClient: CodexHtmlClient? = null,
+    readAlong: ChatReadAlongRequest? = null,
 ) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val markdownTextStyle = bodyMedium.copy(
@@ -1264,8 +1293,25 @@ private fun MessageSegments(
                     } else if (segment.text.isNotEmpty()) {
                         val markdown = remember(segment.text) { normalizeJapaneseMarkdownEmphasis(segment.text) }
                         val textComposable: @Composable () -> Unit = {
+                            val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f).toArgb()
+                            val selected = remember(readAlong, index, highlightColor) {
+                                readAlong?.let { ChatReadAlongTextPart(it, index, highlightColor) }
+                            }
+                            val currentPart by rememberUpdatedState(selected)
+                            val lastView = remember { mutableStateOf<TextView?>(null) }
+                            val sentence = readAlong?.sentence
+                            if (selected != null) {
+                                SideEffect {
+                                    lastView.value?.let(selected::onRendered)
+                                    selected.update(sentence)
+                                }
+                                DisposableEffect(selected) {
+                                    onDispose(selected::dispose)
+                                }
+                            }
                             MarkdownText(
                                 markdown,
+                                modifier = if (selected == null) Modifier else Modifier.onGloballyPositioned(selected::onPositioned),
                                 style = markdownTextStyle,
                                 isTextSelectable = enableTextSelection,
                                 syntaxHighlightColor = inlineCodeBg,
@@ -1277,11 +1323,15 @@ private fun MessageSegments(
                                             backgroundColor = inlineCodeBg.toArgb()
                                         )
                                     }
-                                }
+                                },
+                                afterSetMarkdown = { view ->
+                                    lastView.value = view
+                                    currentPart?.onRendered(view)
+                                },
                             )
                         }
                         val formulas = remember(markdown) { findLatexMath(markdown) }
-                        if (formulas.isEmpty()) {
+                        if (formulas.isEmpty() || readAlong != null) {
                             if (isStreaming && remember(markdown) { shouldPrepareLatexMath(markdown) }) {
                                 PrepareLatexRenderer()
                             }

@@ -247,14 +247,6 @@ internal fun resolveChatAppendScrollDecision(
         }
     }
 
-    val previousKeys = previousMessages.indices.map {
-        stableChatMessageKey(previousMessages, it)
-    }
-    val currentKeys = currentMessages.indices.map {
-        stableChatMessageKey(currentMessages, it)
-    }
-    if (previousKeys == currentKeys) return ChatScrollDecision.None
-
     return if (
         currentMessages.size > previousMessages.size &&
         isNearBottom &&

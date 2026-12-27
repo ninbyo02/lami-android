@@ -152,7 +152,7 @@ internal class WebSearchConversation(
         val snapshot = current.snapshot ?: return
         reading = scope.launch {
             try {
-                val context = tools.extract(snapshot, current.skill)
+                val context = tools.extract(snapshot, current.skill, current.owner.draft)
                 if (pending?.id != id || pending?.owner != current.owner) return@launch
                 val waiter = awaiting?.takeIf { it.first == id }
                 if (waiter == null) ready = PreparedWebSearch(id, current.owner, context)

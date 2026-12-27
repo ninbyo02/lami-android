@@ -69,9 +69,9 @@ internal object NpuConversationPrefacePlanner {
     }
 
     private fun buildSystemInstruction(verifiedFacts: List<String>): String {
-        if (verifiedFacts.isEmpty()) return LocalConversationPolicy.SYSTEM_INSTRUCTION
+        if (verifiedFacts.isEmpty()) return LocalConversationPolicy.currentSystemInstruction()
         return buildString {
-            append(LocalConversationPolicy.SYSTEM_INSTRUCTION)
+            append(LocalConversationPolicy.currentSystemInstruction())
             append(" 検証済み記憶:")
             append(verifiedFacts.joinToString(separator = "、"))
             append("。")

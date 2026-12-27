@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.skills.RetrievedReplyContext
+import io.github.ninbyo02.lami.ui.screens.home.LocalReplyContext
+import io.github.ninbyo02.lami.ui.screens.home.encode
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
@@ -26,6 +28,8 @@ import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.DisplayedChatClaim
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
+import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
+import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceDisplayRate
@@ -33,6 +37,7 @@ import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.model.LiveInferenceProgress
 import io.github.ninbyo02.lami.ui.model.measuredDecodeRate
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_SPECIFICATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.NaturalConversationPolicy
 import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerAttempt
 import io.github.ninbyo02.lami.ui.screens.home.LiveAnswerTimeouts
 import io.github.ninbyo02.lami.ui.screens.home.generateLiveAnswer
@@ -43,6 +48,9 @@ import io.github.ninbyo02.lami.ui.screens.settings.PendingLemonadeAutoUnload
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
 import io.github.ninbyo02.lami.ui.screens.settings.RemoteConnectionProfile
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
+import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
+import io.github.ninbyo02.lami.ui.screens.home.liveConversationInstructions
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
@@ -102,7 +110,11 @@ data class ModelInfo(
     internal val supportsStreamingTimings: Boolean = false,
 )
 
-internal class RemoteInferenceProgress(val chatId: Int?, val progress: LiveInferenceProgress) {
+internal class RemoteInferenceProgress(
+    val chatId: Int?,
+    val progress: LiveInferenceProgress,
+    val requiresFinalValidation: Boolean = false,
+) {
     val displayText = MutableStateFlow<String?>(null)
     private val displayRate = InferenceDisplayRate()
     private var lastDisplayedAtMs: Long? = null
@@ -119,6 +131,8 @@ internal class RemoteInferenceProgress(val chatId: Int?, val progress: LiveInfer
 }
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
+private fun Message.isWebSearchReply(): Boolean = !isSendbyMe && WEB_SEARCH_SOURCE_DELIMITER in message
+
 private val modelHttpClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000)
 private val inferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 120_000)
 private val longInferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 300_000)
@@ -637,6 +651,7 @@ class OllamaViewModel(
         expectedBaseUrl: String = baseUrl.value,
         onInferenceStarting: (suspend () -> Unit)? = null,
         onLiveAnswerRetry: (() -> Unit)? = null,
+        userTextForDeviceTime: String? = prompt,
     ) {
         val job = currentCoroutineContext()[Job]
         if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
@@ -672,10 +687,22 @@ class OllamaViewModel(
             val activeRemoteProvider = profile.provider
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
-            val useCodex = codexEnabled && !isLiveConversation
-            val instructions = if (codexEnabled && isLiveConversation) {
+            val allowsModelTools = replyContext?.allowsModelTools != false
+            val useCodex = codexEnabled && !isLiveConversation && allowsModelTools
+            val style = settingsPreferences.conversationStyleFlow.first().resolveForModel(profile.conversationStyleIdentity(activeBaseUrl, model))
+            val conversationInstructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
-            } else systemInstructions
+            } else NaturalConversationPolicy.forRemote(
+                explicit = if (isLiveConversation && systemInstructions == LIVE_CONVERSATION_INSTRUCTIONS)
+                    liveConversationInstructions(style, local = false) else systemInstructions,
+                useCodex = useCodex,
+                prompt = prompt,
+                hasMediaOrContext = attachmentUris.isNotEmpty() || audioUri != null ||
+                    videoAttachmentUri != null || replyContext != null,
+                style = style,
+            )
+            val instructions = listOfNotNull(conversationInstructions, replyContext?.modelInstructions)
+                .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
             if (model == null) {
                 onResponseReceived("Please Choose A model".length)
                 _uiState.value = UiState.Success("Please Choose A model")
@@ -721,7 +748,6 @@ class OllamaViewModel(
                 )
                 else -> prompt
             }
-            val effectivePrompt = replyContext?.withPrompt(basePrompt) ?: basePrompt
             val audioFile = prepared?.audioFile
             val useLocalTranscript = audioFile != null && (useCodex ||
                 resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT)
@@ -735,11 +761,6 @@ class OllamaViewModel(
             } else {
                 null
             }
-            val preparedPrompt = when {
-                transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
-                prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
-                else -> effectivePrompt
-            }
             val effectiveContextWindow = resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
             val priorMessages = if (includeHistory) {
                 chatId?.let {
@@ -750,14 +771,31 @@ class OllamaViewModel(
             } else {
                 emptyList()
             }
+            val deviceTimeUserText = userTextForDeviceTime.takeIf {
+                allowsModelTools && priorMessages.none { message -> message.isWebSearchReply() }
+            }
+            val effectivePrompt = replyContext?.withUserPrompt(basePrompt) ?: basePrompt
+            val preparedPrompt = when {
+                transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
+                prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
+                else -> effectivePrompt
+            }
+            val modelHistory = priorMessages.map { message ->
+                val content = if (useCodex && message.isWebSearchReply()) {
+                    "この応答はウェブ検索の結果に基づくため省略しました。"
+                } else {
+                    historyTextWithoutWebSearchSources(message.message, message.isSendbyMe)
+                }
+                message.copy(message = content)
+            }
             val remoteTokenBudget = resolveRemoteChatTokenBudget(
                 contextWindow = effectiveContextWindow,
                 currentContent = instructions?.let { "$it\n\n$preparedPrompt" } ?: preparedPrompt,
                 currentImageCount = prepared?.base64Images.orEmpty().size,
-                history = priorMessages,
+                history = modelHistory,
             )
             val remoteMessages = instructions?.let { listOf(OllamaChatMessage(role = "system", content = it)) }.orEmpty() + buildRemoteChatMessages(
-                history = priorMessages.map { it.copy(message = io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) },
+                history = modelHistory,
                 currentContent = preparedPrompt,
                 currentImages = prepared?.base64Images.orEmpty(),
                 inputTokenBudget = remoteTokenBudget.inputTokenBudget,
@@ -784,7 +822,8 @@ class OllamaViewModel(
             currentCoroutineContext().ensureActive()
             ensureRemoteRequestGenerationActive(requestGeneration)
             var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
-            var requestProgress = RemoteInferenceProgress(chatId, progress)
+            val requiresFinalValidation = replyContext?.requiresFinalValidation == true
+            var requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
             _remoteInferenceProgress.value = requestProgress
             if (activeRemoteProvider != RemoteProvider.OLLAMA) {
                 withContext(Dispatchers.Main.immediate) {
@@ -810,6 +849,7 @@ class OllamaViewModel(
                         provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
+                        userTextForDeviceTime = deviceTimeUserText,
                         base64Images = encodedImages,
                         base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
                         base64Mp4 = encodedVideo,
@@ -846,7 +886,7 @@ class OllamaViewModel(
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
-                            requestProgress = RemoteInferenceProgress(chatId, progress)
+                            requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
                             _remoteInferenceProgress.value = requestProgress
                             onLiveAnswerRetry?.invoke()
                         },
@@ -915,10 +955,11 @@ class OllamaViewModel(
                 ensureRemoteRequestGenerationActive(requestGeneration)
                 _uiState.value = UiState.Success(
                     outputText = finalText,
-                    codexReport = if (useCodex) streamingResult.codexReport ?: finalText else null,
-                    codexSpeechText = streamingResult.codexSpeechText,
+                    codexReport = if (useCodex) streamingResult.codexReport?.takeUnless { requiresFinalValidation } ?: finalText else null,
+                    codexSpeechText = streamingResult.codexSpeechText?.takeUnless { requiresFinalValidation },
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
+                    localWeatherMemory = (replyContext as? LocalReplyContext)?.turnMemory()?.encode(),
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != null) {
                     scheduleUnload = {
@@ -1127,6 +1168,7 @@ class OllamaViewModel(
         provider: RemoteProvider,
         model: String,
         prompt: String,
+        userTextForDeviceTime: String?,
         base64Images: List<String>,
         base64Wav: String?,
         base64Mp4: String?,
@@ -1159,7 +1201,10 @@ class OllamaViewModel(
         }
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
-        val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
+        val deviceTimeSharing = settingsPreferences.strataDeviceTimeSharingFlow(baseUrl)
+        val deviceTimeTool = if (transportProvider == RemoteProvider.STRATA &&
+            userTextForDeviceTime?.let(::isExplicitDeviceTimeQuestion) == true && deviceTimeSharing.first()
+        ) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
@@ -1234,6 +1279,7 @@ class OllamaViewModel(
             }
             if (deviceTimeTool == null || finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
+            if (!deviceTimeSharing.first()) break
             ensureRemoteRequestGenerationActive(requestGeneration)
             deviceTimeTool.complete(request, textBuilder.toString())
             deviceTimeSent = true
@@ -1278,6 +1324,7 @@ class OllamaViewModel(
         liveAttempt: LiveAnswerAttempt? = null,
     ) {
         if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return
+        if (requestProgress.requiresFinalValidation) return
         requestProgress.publishText(text, SystemClock.elapsedRealtime())
         onResponseReceived(text.length)
         _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)

@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
+import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +33,43 @@ internal fun Message.chatAttachmentUris(): List<Uri> {
     return strings.map(Uri::parse)
 }
 
+private const val GENIEX_CHAT_CONTEXT_CHARACTERS = 3_000
+
+/**
+ * Normal product text chat uses one system-role style instruction and native model templating.
+ * Keep contextual/media and live inference on their existing routes. Reserve the instruction
+ * inside the existing text budget rather than expanding the history window.
+ */
+internal fun buildGenieXProductConversation(
+    messages: List<Message>,
+    currentTurn: GenieXTurn,
+    imageSupported: Boolean,
+    audioSupported: Boolean,
+    ordinaryTextPrompt: String?,
+    guideLiveReply: Boolean,
+    style: ConversationStyleSelection = ConversationStyleSelection.Neutral,
+): List<GenieXTurn> {
+    val liveInstruction = liveConversationInstructions(style, local = true)
+    val turns = buildGenieXConversation(
+        messages, currentTurn, imageSupported, audioSupported,
+        reservedContextCharacters = if (guideLiveReply) liveInstruction.length else 0,
+    )
+    if (guideLiveReply) return liveConversationGenieXTurns(turns, instruction = liveInstruction)
+    if (ordinaryTextPrompt == null || turns.any { it.orderedImagePaths.isNotEmpty() || it.audioPath != null }) {
+        return turns
+    }
+    val instruction = NaturalConversationPolicy.forLocalChat(ordinaryTextPrompt, style)
+    // Do not push an already very long current input beyond the established budget.
+    if (currentTurn.text.length + instruction.length > GENIEX_CHAT_CONTEXT_CHARACTERS) {
+        require(style.id == NEUTRAL_STYLE) { "会話スタイルと入力がローカル会話の予算を超えています。" }
+        return turns
+    }
+    return listOf(GenieXTurn("system", instruction)) + buildGenieXConversation(
+        messages, currentTurn, imageSupported, audioSupported,
+        reservedContextCharacters = instruction.length,
+    )
+}
+
 internal fun buildGenieXConversation(
     messages: List<Message>,
     currentTurn: GenieXTurn,
@@ -39,7 +78,7 @@ internal fun buildGenieXConversation(
     reservedContextCharacters: Int = 0,
 ): List<GenieXTurn> {
     // Budget the 4096-token window for the prompt, reply, and optional media.
-    var remainingHistoryCharacters = (3_000 - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
+    var remainingHistoryCharacters = (GENIEX_CHAT_CONTEXT_CHARACTERS - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
     var includeRecentMedia = (imageSupported || audioSupported) &&
         currentTurn.orderedImagePaths.isEmpty() && currentTurn.audioPath == null
     val history = mutableListOf<GenieXTurn>()

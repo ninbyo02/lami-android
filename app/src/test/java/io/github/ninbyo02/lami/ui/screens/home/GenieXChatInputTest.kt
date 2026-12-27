@@ -102,6 +102,55 @@ class GenieXChatInputTest {
         assertEquals(listOf(GenieXTurn("user", "First prompt\n\nSecond prompt")), turns)
     }
 
+    @Test
+    fun ordinaryProductChatUsesSystemGuidanceAndPreservesHistoryAndUserMessage() {
+        val first = Message(chatId = 1, message = "こんにちは", isSendbyMe = true)
+        val current = GenieXTurn("user", "おはよう")
+        val turns = buildGenieXProductConversation(listOf(first, reply), current, false, false, current.text, false)
+        assertEquals(listOf("system", "user", "assistant", "user"), turns.map { it.role })
+        assertEquals(NaturalConversationPolicy.forLocalChat(current.text), turns.first().text)
+        assertEquals(current, turns.last())
+        assertEquals(first.message, turns[1].text)
+        assertEquals(reply.message, turns[2].text)
+        assertEquals(turns, decodeGenieXTurns(turns.toRequestJson()))
+    }
+
+    @Test
+    fun ordinaryProductTaskDoesNotBecomeAStandaloneGreeting() {
+        val current = GenieXTurn("user", "こんにちは、二次方程式を解いて")
+        val turns = buildGenieXProductConversation(emptyList(), current, false, false, current.text, false)
+        assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, turns.first().text)
+        assertEquals(current, turns.last())
+    }
+
+    @Test
+    fun ordinaryProductGuidanceIsReservedInsideExistingHistoryBudget() {
+        val old = Message(chatId = 1, message = "a".repeat(2800), isSendbyMe = true)
+        val current = GenieXTurn("user", "今日は仕事で疲れた")
+        val turns = buildGenieXProductConversation(listOf(old, reply), current, false, false, current.text, false)
+        org.junit.Assert.assertTrue(turns.sumOf { it.text.length } <= 3000)
+        assertEquals(current, turns.last())
+        assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, turns.first().text)
+        val longTurn = GenieXTurn("user", "a".repeat(3000))
+        assertEquals(listOf(longTurn), buildGenieXProductConversation(emptyList(), longTurn, false, false, longTurn.text, false))
+    }
+
+    @Test
+    fun contextualAndLiveAndMediaProductRoutesAreNotReplaced() {
+        val current = GenieXTurn("user", "こんにちは")
+        val normal = buildGenieXConversation(emptyList(), current, false, false)
+        assertEquals(normal, buildGenieXProductConversation(emptyList(), current, false, false, null, false))
+        assertEquals(liveConversationGenieXTurns(normal),
+            buildGenieXProductConversation(emptyList(), current, false, false, null, true))
+        val image = temp.newFile("recent.jpg")
+        val history = listOf(mediaMessage(image), reply)
+        val priorMedia = buildGenieXConversation(history, current, true, false)
+        assertEquals(priorMedia, buildGenieXProductConversation(history, current, true, false, current.text, false))
+        val newMedia = current.copy(imagePath = image.absolutePath)
+        assertEquals(listOf(newMedia),
+            buildGenieXProductConversation(emptyList(), newMedia, true, false, current.text, false))
+    }
+
     private val reply = Message(chatId = 1, message = "My answer", isSendbyMe = false)
 
     private fun mediaMessage(vararg files: File) = Message(

@@ -353,10 +353,11 @@ internal suspend fun recognizeWakeCommand(
     prepareReply: suspend () -> FloatArray? = { null },
     expectedBluetoothInputType: Int? = null,
     mediaVolume: WakeReplyMediaVolume? = null,
+    acknowledgementPlayed: Boolean = false,
     canStartRecording: () -> Boolean = { true },
 ): ChatLiveSpeechResult = WakeWordStandby.withInteractiveMicrophone { coroutineScope {
     if (!canStartRecording()) return@coroutineScope ChatLiveSpeechResult.NoSpeech
-    val acknowledgement = async { prepareWakeAcknowledgement(prepareReply) }
+    val acknowledgement = if (acknowledgementPlayed) null else async { prepareWakeAcknowledgement(prepareReply) }
     val preferences = SettingsPreferences(context)
     val settings = preferences.asrListeningSettingsFlow.first().copy(
         endSilenceMillis = preferences.voiceInputSilenceSecondsFlow.first() * 1000,
@@ -368,12 +369,14 @@ internal suspend fun recognizeWakeCommand(
                 val vad = if (headset) settings.createVad() else SileroCommandVad(context)
                 val endpoint = if (headset) settings.endpointConfig() else settings.wakeEndpointConfig()
                 vad.use {
-                    val reply = acknowledgement.await()
-                    if (!canStartRecording()) {
-                        reply?.fill(0f)
-                        return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
+                    if (acknowledgement != null) {
+                        val reply = acknowledgement.await()
+                        if (!canStartRecording()) {
+                            reply?.fill(0f)
+                            return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
+                        }
+                        playWakeAcknowledgement(context, headset, reply, expectedBluetoothInputType, mediaVolume)
                     }
-                    playWakeAcknowledgement(context, headset, reply, expectedBluetoothInputType, mediaVolume)
                     if (!canStartRecording()) return@withPreparedReazonSpeech ChatLiveSpeechResult.NoSpeech
                     microphone.readUtterance(it, endpoint, onListening, onSpeechStart)
                 }
@@ -389,7 +392,7 @@ internal suspend fun recognizeWakeCommand(
             }
         }
     } finally {
-        acknowledgement.cancel()
+        acknowledgement?.cancel()
     }
 } }
 

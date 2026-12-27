@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
@@ -10,6 +11,8 @@ internal data class LocalWeatherRequest(
     val place: String?,
     val dayOffset: Int,
     val targetDate: LocalDate? = null,
+    val previousForecast: LocalWeatherTurnMemory? = null,
+    val publicationOnly: Boolean = false,
 )
 
 internal data class LocalWeatherTurnMemory(
@@ -17,6 +20,8 @@ internal data class LocalWeatherTurnMemory(
     val date: LocalDate,
     val timeZone: ZoneId,
     val awaitingPlace: Boolean = false,
+    val publicationTimes: List<OffsetDateTime> = emptyList(),
+    val checkedAt: Instant? = null,
 )
 
 /** Only call with context produced by the immediately preceding weather tool turn. */
@@ -25,6 +30,17 @@ internal fun localWeatherFollowupRequest(
     memory: LocalWeatherTurnMemory,
     now: Instant,
 ): LocalWeatherRequest? {
+    val previousPlace = memory.place
+    if (previousPlace != null && !memory.awaitingPlace) {
+        val question = prompt.trim()
+        val publicationOnly = WEATHER_PUBLICATION_FOLLOWUP.matches(question)
+        if (publicationOnly || WEATHER_REFRESH_FOLLOWUP.matches(question)) {
+            return memory.onSameDate(previousPlace, now).copy(
+                previousForecast = memory,
+                publicationOnly = publicationOnly,
+            )
+        }
+    }
     val text = forecastLookupText(prompt) ?: return null
 
     val lead = WEATHER_FOLLOWUP_LEAD.find(text)
@@ -34,7 +50,7 @@ internal fun localWeatherFollowupRequest(
         val place = forecastPlaceReply(PLACE_REPLY_ASIDE.replace(correction, "")) ?: return null
         return memory.onSameDate(place, now)
     }
-    val previousPlace = memory.place ?: return null
+    if (previousPlace == null) return null
     if (UNSUPPORTED_ENGLISH_DAY_ONLY.matches(body)) {
         return LocalWeatherRequest(previousPlace, forecastDayOffset(body))
     }
@@ -270,7 +286,7 @@ private fun parseWeatherQuestion(text: String): LocalWeatherRequest? {
 
 private fun looksLikeWeatherQuestion(text: String): Boolean =
     WEATHER_QUESTION.containsMatchIn(text) || WEATHER_SUBJECT.containsMatchIn(text) ||
-        ENGLISH_FORECAST_COMMAND.containsMatchIn(text)
+        WEATHER_SEARCH_COMMAND.containsMatchIn(text) || ENGLISH_FORECAST_COMMAND.containsMatchIn(text)
 
 private fun forecastDayOffset(text: String): Int {
     if (UNSUPPORTED_DATE.containsMatchIn(text)) return -1
@@ -344,6 +360,9 @@ private val WEATHER_QUESTION = Regex(
         """(?:^|[,.!][ \t]*)(?:(?:can|could|would) you\s+)?(?:please\s+)?""" +
         """\b(?:what|how|will|show|tell|check|look up|pull up|see (?:what|whether|if)|let me know|do i|should i|is it)\b""",
     RegexOption.IGNORE_CASE,
+)
+private val WEATHER_SEARCH_COMMAND = Regex(
+    """(?:天気(?:予報)?|降水確率|(?:最高|最低)?気温)(?:を|は)?[、\s]*(?:(?:インターネット|ネット|ウェブ)(?:検索)?で)?検索して""",
 )
 private val ENGLISH_FORECAST_COMMAND = Regex(
     """^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:get|find|fetch|retrieve)\s+(?:me\s+)?""" +
@@ -780,6 +799,20 @@ private val WEATHER_FOLLOWUP_DETAILS = Regex(
         """how (?:high|low) will (?:the temperature|it) (?:get|go|rise|drop)|""" +
         """what(?:'s| is) the (?:high|low|temperature|chance of rain)|""" +
         """what will the (?:high(?: temperature)?|low(?: temperature)?|temperature|chance of rain) be))[。.!！?？]*""",
+    RegexOption.IGNORE_CASE,
+)
+private const val PREVIOUS_WEATHER = "(?:(?:さっき|先ほど|前回)の(?:天気)?予報|その(?:天気)?予報|それ)"
+private val WEATHER_REFRESH_FOLLOWUP = Regex(
+    """^(?:$PREVIOUS_WEATHER(?:は|を|が)?[、,\s]*)?(?:今も同じ(?:ですか)?|(?:本当に)?最新(?:ですか|なの|の予報(?:ですか)?)?|""" +
+        """(?:古くない|古い(?:データ|情報|予報)?(?:じゃない|ではない))(?:ですか)?|""" +
+        """(?:もう一度|もういちど|もう一回|再度|改めて)(?:気象庁で)?(?:確認して|検索して|調べて|調べ直して|取り直して)(?:ください|もらえますか)?)[。.!！?？]*$|""" +
+        """^(?:is (?:that|it) (?:still )?(?:the latest|current|up to date)|(?:please )?(?:recheck|refresh) (?:that|the (?:weather )?forecast))[.!?]*$""",
+    RegexOption.IGNORE_CASE,
+)
+private val WEATHER_PUBLICATION_FOLLOWUP = Regex(
+    """^(?:$PREVIOUS_WEATHER(?:は|の)?[、,\s]*)?(?:(?:いつ|何時)(?:に)?発表(?:された(?:もの)?|ですか)?|""" +
+        """発表時刻(?:は|を教えて(?:ください)?)?)[。.!！?？]*$|""" +
+        """^when was (?:that|the (?:weather )?forecast|it) (?:issued|published)[.!?]*$""",
     RegexOption.IGNORE_CASE,
 )
 private val WEATHER_FOLLOWUP_PLACE_CHANGE = Regex(

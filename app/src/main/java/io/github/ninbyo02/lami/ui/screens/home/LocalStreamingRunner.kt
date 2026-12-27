@@ -7633,7 +7633,7 @@ internal suspend fun runOfficialLiteRtLmDirect(
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true, systemInstruction = LocalConversationPolicy.currentSystemInstruction(engineConfig.modelPath)))
             requestContext.ensureActive()
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
@@ -7927,7 +7927,7 @@ private fun runOfficialLiteRtLmBlocking(
 
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-start")
             failureStage = "conversation-create"
-            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true))
+            conversation = engine.createConversation(LocalConversationPolicy.conversationConfig(initialTurns, includeMediaInHistory = true, systemInstruction = LocalConversationPolicy.currentSystemInstruction(engineConfig.modelPath)))
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversation-create-success")
             safeAppendTrace(appendTrace, "UPSTREAM official-direct conversationCreated")
 
@@ -8587,7 +8587,7 @@ private fun createOfficialLiteRtLmConversation(
     safeAppendTrace(appendTrace, "UPSTREAM official-conversation configClass=$configClassName")
     return runCatching {
         val configClass = Class.forName(configClassName)
-        val config = buildOfficialLiteRtLmConversationConfig(preferredBackendDryRunSetting, initialTurns)
+        val config = buildOfficialLiteRtLmConversationConfig(preferredBackendDryRunSetting, initialTurns, (engine as? Engine)?.engineConfig?.modelPath)
         safeAppendTrace(appendTrace, "UPSTREAM official-conversation configCreated class=${config.javaClass.name}")
         val createConversationMethod = engineClass.methods.first { method ->
             method.name == "createConversation" &&
@@ -8607,6 +8607,7 @@ private fun createOfficialLiteRtLmConversation(
 private fun buildOfficialLiteRtLmConversationConfig(
     preferredBackendDryRunSetting: PreferredBackendDryRunSetting,
     initialTurns: List<LocalConversationTurn> = emptyList(),
+    modelPath: String? = null,
 ): ConversationConfig {
     val gpuGenerateProbeMode = resolveGpuGenerateProbeModeForDebug(preferredBackendDryRunSetting)
     val outputQualityExperimentOverride = resolveGpuOutputQualityExperimentOverrideForDebug(
@@ -8632,6 +8633,7 @@ private fun buildOfficialLiteRtLmConversationConfig(
     return LocalConversationPolicy.conversationConfig(
         initialTurns = initialTurns,
         samplerOverride = samplerOverride,
+        systemInstruction = LocalConversationPolicy.currentSystemInstruction(modelPath),
     )
 }
 

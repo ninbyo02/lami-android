@@ -51,7 +51,7 @@ private fun WebSearchContext.forLiveImage(): WebSearchContext = WebSearchContext
         hit = source.hit.copy(snippet = cleanWebSearchText(source.hit.snippet, LIVE_VISUAL_SOURCE_CHARS)),
         body = source.body?.let { cleanWebSearchText(it, LIVE_VISUAL_SOURCE_CHARS) },
     )
-}, skill)
+}, skill, freshnessRequested)
 
 /** Each live search owns its retrieval, speech and condition changes independently of the composer. */
 internal class LiveVisualSearch(val web: WebSearchConversation) {

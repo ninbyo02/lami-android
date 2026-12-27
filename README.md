@@ -43,6 +43,8 @@ In **Settings → ローカルモデル**, import a compatible LiteRT-LM or Geni
 
 ## Features
 
+**[Complete user-facing feature catalog (Japanese)](docs/user_feature_catalog_ja.md)** — detailed actions, setup requirements, and the distinction between implemented, experimental, and in-development features.
+
 The feature list covers the development source. Experimental features have additional runtime or device requirements. See the [verification record](#verification-status) for the configurations tested on `main`.
 
 ### Implemented / Available
@@ -55,6 +57,11 @@ The feature list covers the development source. Experimental features have addit
 | Remote models | Register inference servers and choose a model in chat. Media and tool support depend on the selected server/model and capability checks. [Server types](#remote-backends) |
 | Local-model controls | Model import/selection, backend routing, lifecycle management, inference statistics, and diagnostics. The inference runtimes below remain experimental. |
 | Agent tools and skills | Bounded tool execution, web search, device time/weather tools, and scoped home-appliance control. Bundled `web-search`, `google-calendar`, `device-motion`, and `link-test-payment` skills are loaded by the app. |
+| Daily assistance | Device time, weather, current location, timers, one-shot reminders, and supported sensors. |
+| Spaces | Create, save, revise, restore and place personal HTML/TypeScript pages; optional read-only service panels. |
+| Task Center (limited MVP) | Persistent tasks, steps and approvals for runtime checks, approval demo and the current-week calendar query. |
+| Drive Lite | Arithmetic checks, unit conversions, threshold comparisons and balanced three-phase Y circuit calculations. |
+| Drink menu | On-device OCR of photographed menus, candidate review and drink pairing suggestions. |
 | Calendar | Confirmed creation of timed single events from Japanese text or on-device Japanese OCR, and queries against calendars synchronized to the device. |
 | Link test payments | Create a JPY test spend request through the authenticated PC bridge and Link CLI, approve it in Link, and verify the test virtual card. [Setup and usage](tools/codex_bridge/README.md#linkテスト決済). |
 | Device level | Accelerometer-based tilt/stability readings, continuous level measurement, spoken guidance, and silence while holding the center. |
@@ -66,6 +73,7 @@ The feature list covers the development source. Experimental features have addit
 
 ### Experimental
 
+- Generic HTTPS MCP and Google Workspace MCP: explicit tool/argument review and one-time approval. Workspace needs dedicated OAuth configuration and real-account validation. [Setup](docs/mcp_workspace_mvp_ja.md) (Japanese).
 - SESAME / WiFi Module 2 integration (added 2026-12-14): native setup, cloud status/battery, explicit lock, and device-authenticated unlock. Open **Settings → セサミの鍵** or type **セサミ** in chat. Real-lock and device-authentication validation is pending. [Setup and behavior](docs/sesame-wifi2-integration.md).
 - LiteRT-LM local CPU/GPU inference, model-dependent image/audio/video input, held-engine reuse, and performance tuning.
 - Qualcomm NPU inference, including a gated Conversation API route with asynchronous partial responses. Automatic routing can consider an eligible configured NPU model; a compatible build, native runtime, model, and device are still required.
@@ -76,7 +84,7 @@ The feature list covers the development source. Experimental features have addit
 
 ### Planned
 
-- A general persistent task/step/approval engine and long-term memory manager. Conversation history and specific caches already exist.
+- Extend the limited persistent task/step/approval MVP to general-purpose execution, and implement a general long-term memory manager. Conversation history, specific caches and the limited task MVP already exist.
 - ADK Kotlin runtime integration.
 - Import and execution of arbitrary third-party skill packages.
 - QR-based sprite/personality sharing and a package combining character images, animations, settings, and skills.
@@ -164,7 +172,7 @@ The hosted CI debug APK is a non-NPU smoke artifact, and the normal Release pack
 - Native partial-response streaming is implemented in the gated NPU Conversation route; coverage of every runtime, model, cancellation path, and device still needs validation.
 - Android voice input requires a working on-device Japanese recognition service. Neural TTS models require separate compatible assets/runtime, and voice quality remains under evaluation.
 - Remote models, web search, Codex PC execution, and cloud calendar synchronization require their configured connections; local-first does not mean every workflow is offline.
-- Chat history, title search, and specific caches are available. General long-term memory and persistent autonomous task execution remain planned.
+- Chat history, title search, specific caches and a limited persistent task MVP are available. General long-term memory and unattended autonomous task execution remain incomplete.
 - Sprite editing is available under Debug tools. QR sharing and complete personality-package exchange are not implemented.
 - LAMI is an evolving project, not a guarantee that every experimental path is production-ready.
 
@@ -188,7 +196,7 @@ The hosted CI debug APK is a non-NPU smoke artifact, and the normal Release pack
 | Inference | Remote providers, LiteRT-LM CPU/GPU routes, gated NPU Conversation route, GenieX |
 | Tools | Bundled skills, scoped tool execution, appliance-control loop, optional PC Codex bridge |
 
-These are existing components. A general persistent task engine, long-term memory manager, and ADK integration remain separate planned work.
+Together with these components, a limited persistent task/step/approval MVP, Spaces and an experimental MCP route exist. General task execution, a long-term memory manager and ADK integration remain separate planned work.
 
 ## Architecture / Backends
 
@@ -247,7 +255,8 @@ Device reports are welcome, especially for Android local inference, LiteRT / Med
 - [ ] Extend sprite editing and character expressions
 - [x] Provide calendar registration/queries, level measurement, and HTML saving/browser execution
 - [x] Integrate the optional PC Codex bridge for selected remote services/models
-- [ ] Implement the general persistent task engine and long-term memory manager
+- [x] Implement a limited persistent task/step/approval MVP
+- [ ] Extend general-purpose task execution and complete a long-term memory manager
 - [ ] Add QR sprite/personality sharing and a complete personality package
 - [ ] Prepare contribution and release guides
 
@@ -297,6 +306,8 @@ The repository also contains the optional single-developer helper `update.sh`, w
 
 ## Documentation
 
+- [Complete user-facing feature catalog (Japanese)](docs/user_feature_catalog_ja.md): detailed actions, requirements, and availability boundaries.
+- [Persistent tasks and Task Center (Japanese)](docs/persistent_task_mvp_ja.md).
 - [PC Codex bridge](tools/codex_bridge/README.md): selected-provider/model execution, PC requirements, connection setup, and test scope.
 - [NPU release boundary](docs/npu_release_boundary.md): distribution gates and recorded validation artifacts; distinguish historical route descriptions from current source.
 - [Current NPU Conversation implementation](app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/NpuKotlinConversationProductRoute.kt): build gates, streaming, and lifecycle.
