@@ -5,7 +5,10 @@ import java.time.Clock
 import java.time.format.TextStyle
 import java.util.Locale
 
-internal fun localPromptWithDeviceTime(prompt: String, clock: Clock? = null, requestText: String = prompt): String {
+internal fun localPromptWithDeviceTime(prompt: String, clock: Clock? = null): String =
+    localPromptWithDeviceTime(prompt, clock, requestText = prompt)
+
+internal fun localPromptWithDeviceTime(prompt: String, clock: Clock? = null, requestText: String): String {
     if (dateTimeRequests.none { it.containsMatchIn(requestText) }) return prompt
 
     val now = readDeviceClock(clock)

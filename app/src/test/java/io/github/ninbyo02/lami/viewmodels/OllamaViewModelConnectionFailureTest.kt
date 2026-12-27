@@ -1251,7 +1251,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals("user", messages.getJSONObject(1).getString("role"))
             assertTrue(messages.getJSONObject(1).getString("content").contains(pageText))
 
-            vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", chatId = 1)
+            vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", chatId = 1, conversationId = "fixture:1")
             assertEquals("依頼を受け付けました。", (vm.uiState.value as UiState.Success).outputText)
             val actionRequest = codexRequests.single()
             assertTrue(actionRequest.has("lami_codex"))
@@ -1261,7 +1261,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(1, directRequests.size)
 
             settings.saveCodexEnabled(false)
-            vm.sendPrompt("先ほどの案内を一文にまとめて", "fixture-model", chatId = 1)
+            vm.sendPrompt("先ほどの案内を一文にまとめて", "fixture-model", chatId = 1, conversationId = "fixture:1")
             assertEquals(2, directRequests.size)
             val followUp = directRequests.last()
             assertTrue(followUp.getJSONArray("messages").toString().contains(pageText))
