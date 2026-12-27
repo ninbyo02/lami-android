@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
 import android.os.RemoteException
+import android.util.Log
 import io.github.ninbyo02.lamigeniexprobe.ComputeTarget
 import io.github.ninbyo02.lamigeniexprobe.GenieXResidentSession
 import io.github.ninbyo02.lamigeniexprobe.Lfm3ModelPolicy
@@ -83,8 +84,12 @@ class GenieXEngineService : Service() {
             onSuccess = { metrics -> runCatching { callback.onComplete(request.id, metrics) } },
             onFailure = { error ->
                 when (error) {
-                    is CancellationException ->
+                    is CancellationException -> {
+                        if (error.cause != null || error.suppressed.isNotEmpty()) {
+                            Log.w(TAG, "GenieX cancellation cleanup failed", error)
+                        }
                         sendError(callback, request.id, "CANCELLED", "GenieX generation was stopped.")
+                    }
                     is RemoteException -> Unit
                     is MissingModelException ->
                         sendError(callback, request.id, "MODEL_MISSING", "Import the LFM3 GGUF in LAMI GenieX Engine.")
@@ -95,6 +100,16 @@ class GenieXEngineService : Service() {
     }
 
     private class MissingModelException : Exception()
+
+    private suspend fun closeResident() {
+        try {
+            resident.close()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "Could not release the GenieX session", failure)
+        }
+    }
 
     private val binder = object : IGenieXEngine.Stub() {
         override fun getProtocolVersion(): Int {
@@ -155,7 +170,7 @@ class GenieXEngineService : Service() {
         override fun releaseEngine() {
             enforceBoundCaller()
             val idle = synchronized(requests) { active == null && !destroyed }
-            if (idle) scope.launch { resident.close() }
+            if (idle) scope.launch { closeResident() }
         }
     }
 
@@ -170,11 +185,15 @@ class GenieXEngineService : Service() {
         scope.launch {
             try {
                 request?.job?.join()
-                resident.close()
+                closeResident()
             } finally {
                 scope.cancel()
             }
         }
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "LamiGenieXEngine"
     }
 }
