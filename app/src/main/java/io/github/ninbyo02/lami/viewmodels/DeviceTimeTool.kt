@@ -6,6 +6,29 @@ import java.io.IOException
 import java.time.Clock
 import java.time.format.DateTimeFormatter
 
+/** Matches a standalone question in the user's current message. */
+internal fun isExplicitDeviceTimeQuestion(text: String): Boolean {
+    val question = text.trim().trimEnd('?', '？', '.', '。', '!', '！').trimEnd()
+    return japaneseDeviceTimeQuestion.matches(question) || englishDeviceTimeQuestion.matches(question)
+}
+
+private val japaneseDeviceTimeQuestion = Regex(
+    """(?:(?:この|私の)?(?:端末|スマホ|スマートフォン)(?:本体)?(?:の|では?)\s*)?""" +
+        """(?:(?:(?:今|いま|現在|今日|きょう|明日|あした|昨日|きのう)(?:[、はの]|って)?\s*)?""" +
+        """(?:何時(?:何分(?:何秒)?)?|何月何日|何日|何曜日|時刻|日時|日付|タイムゾーン|UTCオフセット)""" +
+        """|(?:今|いま|現在)(?:[、はの]|って)?\s*時間)""" +
+        """(?:ですか|でしょうか|は(?:何ですか)?|(?:を|か)?(?:秒まで|秒単位で)?(?:教えて|表示して)(?:ください)?)?""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val englishDeviceTimeQuestion = Regex(
+    """(?:what (?:time|date|day) is it|(?:what(?:['’]s| is)|tell me|show me) """ +
+        """(?:the |my |today['’]s )?(?:(?:current|local) )?""" +
+        """(?:date and time|time and date|time zone|timezone|UTC offset|time|date))""" +
+        """(?: (?:right )?now)?(?: on (?:my|this|the) (?:phone|device))?(?:,? please)?""",
+    RegexOption.IGNORE_CASE,
+)
+
 internal class DeviceTimeTool(private val clock: Clock? = null) {
     private val pending = sortedMapOf<Int, PendingCall>()
 
@@ -15,8 +38,7 @@ internal class DeviceTimeTool(private val clock: Clock? = null) {
             .put(
                 "description",
                 "Read the Android device's current date, time, UTC offset, and time zone. " +
-                    "Use for the device's current date or time and to resolve relative dates like today or tomorrow. " +
-                    "If web search is also needed, call this tool before searching.",
+                    "Use to answer the user's current question about the device's date, time, or time zone.",
             )
             .put(
                 "parameters",
