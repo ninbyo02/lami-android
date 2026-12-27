@@ -91,7 +91,8 @@ class WebSearchInstrumentedTest {
                 .put("needs_confirmation", state.pending?.stage == WebSearchStage.CONFIRMING)
             state.ready?.context?.let { context ->
                 output.put("skill_version", context.skill.version).put("query", context.snapshot.query)
-                    .put("grounding_prompt", context.note())
+                    .put("model_instructions", context.modelInstructions)
+                    .put("external_evidence", context.evidenceBlock())
                     .put("sources", JSONArray(context.sources.map { source ->
                         JSONObject().put("title", source.hit.title).put("url", source.hit.url)
                             .put("body_status", source.bodyStatus.name).put("body", source.body)
