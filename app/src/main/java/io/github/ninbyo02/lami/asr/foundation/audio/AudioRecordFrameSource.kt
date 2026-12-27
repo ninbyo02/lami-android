@@ -80,6 +80,9 @@ class AudioRecordFrameSource(
     private var observerStopNotified = false
     private var released = false
 
+    internal val bufferOverflowed: Boolean
+        get() = channel.failure == AudioCaptureFailure.BUFFER_OVERFLOW
+
     init {
         require(workerJoinTimeoutMillis > 0) { "workerJoinTimeoutMillis must be positive" }
         try {
@@ -199,10 +202,15 @@ class AudioRecordFrameSource(
                             safeNotify(AudioCaptureEvent.Level(measureAudioLevel(frameBuffer)))
                         }
                         completedFrameCount += 1
-                        if (channel.offerPcm16(frameBuffer) != FrameOfferResult.ACCEPTED) {
-                            return
+                        when (channel.offerPcm16(frameBuffer)) {
+                            FrameOfferResult.ACCEPTED -> frameOffset = 0
+                            FrameOfferResult.OVERFLOW -> {
+                                // Stop the microphone even if the reader is still decoding or idle.
+                                stopInput()
+                                return
+                            }
+                            FrameOfferResult.CLOSED -> return
                         }
-                        frameOffset = 0
                     }
                 }
             }
@@ -234,11 +242,29 @@ class AudioRecordFrameSource(
     override fun stop() = stopCapture(preserveFrames = false)
 
     private fun stopCapture(preserveFrames: Boolean) {
+        synchronized(monitor) { stopRequested = true }
+        val activeWorker = stopInput()
+        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
+            try {
+                activeWorker.join(workerJoinTimeoutMillis)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                channel.fail(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
+                throw AudioCaptureException(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
+            }
+            if (activeWorker.isAlive) {
+                channel.fail(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
+                throw AudioCaptureException(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
+            }
+        }
+        if (preserveFrames) channel.finish() else channel.cancel()
+    }
+
+    private fun stopInput(): Thread? {
         val activeWorker: Thread?
         val callNativeStop: Boolean
         val notifyObserverStop: Boolean
         synchronized(monitor) {
-            stopRequested = true
             activeWorker = worker
             callNativeStop = activeWorker != null && !nativeStopCalled
             notifyObserverStop = activeWorker != null && !observerStopNotified
@@ -254,20 +280,7 @@ class AudioRecordFrameSource(
             }
         }
         if (notifyObserverStop) safeNotify(AudioCaptureEvent.Stopped)
-        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
-            try {
-                activeWorker.join(workerJoinTimeoutMillis)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                channel.fail(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
-                throw AudioCaptureException(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
-            }
-            if (activeWorker.isAlive) {
-                channel.fail(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
-                throw AudioCaptureException(AudioCaptureFailure.WORKER_TERMINATION_FAILED)
-            }
-        }
-        if (preserveFrames) channel.finish() else channel.cancel()
+        return activeWorker
     }
 
     override fun close() {

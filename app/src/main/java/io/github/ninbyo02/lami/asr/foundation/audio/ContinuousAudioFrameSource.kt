@@ -7,7 +7,7 @@ package io.github.ninbyo02.lami.asr.foundation.audio
  * while the previous segment is decoded stay in its bounded handoff for the next segment.
  */
 internal class ContinuousAudioFrameSource(
-    private val delegate: AudioFrameSource,
+    private val delegate: AudioRecordFrameSource,
 ) : AutoCloseable {
     private val monitor = Any()
     private val closeMonitor = Any()
@@ -15,6 +15,9 @@ internal class ContinuousAudioFrameSource(
     private var stopped = false
     private var closed = false
     private var delegateClosed = false
+
+    val bufferOverflowed: Boolean
+        get() = delegate.bufferOverflowed
 
     fun openSegment(): AudioFrameSource = synchronized(monitor) {
         check(!closed) { "continuous audio source is closed" }
