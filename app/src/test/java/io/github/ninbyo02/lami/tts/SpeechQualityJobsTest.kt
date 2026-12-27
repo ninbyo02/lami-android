@@ -45,9 +45,10 @@ class SpeechQualityJobsTest {
 
     @Test fun retentionRemainsScheduledWhenCollectionAndAuditAreOff() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
-        SpeechQualityJobs.scheduleRetention(context)
+        val cleanup = scheduler.forNamespace(SpeechQualityJobs.RETENTION_NAMESPACE)
+        SpeechQualityJobs.scheduleRetention(context, cleanup)
         SpeechQualityJobs.stop(context)
-        val retention = scheduler.getPendingJob(SpeechQualityJobs.RETENTION)!!
+        val retention = cleanup.getPendingJob(SpeechQualityJobs.RETENTION)!!
         assertTrue(retention.isPeriodic)
         assertTrue(retention.isPersisted)
         assertFalse(retention.isRequireCharging)

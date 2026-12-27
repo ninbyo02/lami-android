@@ -28,10 +28,13 @@ import kotlinx.coroutines.withContext
 internal object SpeechQualityJobs {
     const val PERIODIC = 27_431
     const val MANUAL = 27_432
-    const val RETENTION = 27_437
+    const val RETENTION_NAMESPACE = "speech-quality-retention"
+    const val RETENTION = 1
 
-    fun scheduleRetention(context: Context) {
-        val scheduler = context.getSystemService(JobScheduler::class.java)
+    fun scheduleRetention(
+        context: Context,
+        scheduler: JobScheduler = context.getSystemService(JobScheduler::class.java).forNamespace(RETENTION_NAMESPACE),
+    ) {
         if (scheduler.getPendingJob(RETENTION) != null) return
         scheduler.schedule(JobInfo.Builder(RETENTION, ComponentName(context, SpeechQualityJobService::class.java))
             .setPeriodic(24 * 60 * 60_000L).setPersisted(true).build())
@@ -190,7 +193,7 @@ class SpeechQualityJobService : JobService() {
     @Volatile private var activeStore: SpeechQualityStore? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
-        if (parameters.jobId == SpeechQualityJobs.RETENTION) {
+        if (parameters.jobNamespace == SpeechQualityJobs.RETENTION_NAMESPACE && parameters.jobId == SpeechQualityJobs.RETENTION) {
             retentionJob = scope.launch(Dispatchers.IO) {
                 val retry = try {
                     SpeechQualityStore.production(this@SpeechQualityJobService).readWithRetention()
@@ -288,7 +291,7 @@ class SpeechQualityJobService : JobService() {
     }
 
     override fun onStopJob(parameters: JobParameters): Boolean {
-        if (parameters.jobId == SpeechQualityJobs.RETENTION) {
+        if (parameters.jobNamespace == SpeechQualityJobs.RETENTION_NAMESPACE && parameters.jobId == SpeechQualityJobs.RETENTION) {
             retentionJob?.cancel()
             return true
         }
