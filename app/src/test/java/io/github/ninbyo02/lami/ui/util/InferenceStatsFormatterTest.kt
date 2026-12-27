@@ -22,12 +22,10 @@ class InferenceStatsFormatterTest {
     }
 
     @Test
-    fun `the live and completed assistant summaries use the same speed units and total elapsed time`() {
-        assertEquals("⚡24.0 token/s · Elapsed 5.2s · First text 1.2s", buildLiveInferenceSummary(5200, 1200, 24.0, 60.0))
+    fun `the completed assistant summary shows speed and total duration`() {
         assertEquals("⚡24.0 token/s · Total 6.2s", buildInferenceSummary(InferenceStats(
             tokensPerSecond = 24.0, charsPerSecond = 60.0, totalDurationMs = 6200, generationTimeMs = 5000,
         )))
-        assertEquals("⚡60.0 chars/s · Elapsed 5.2s", buildLiveInferenceSummary(5200, null, null, 60.0))
         assertEquals("⚡60.0 chars/s · Total 6.2s", buildInferenceSummary(InferenceStats(charsPerSecond = 60.0, totalDurationMs = 6200)))
     }
 

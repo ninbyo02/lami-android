@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.util
 
+import android.content.res.Resources
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import java.text.NumberFormat
 import java.util.Locale
@@ -49,15 +51,28 @@ fun buildInferenceSummary(stats: InferenceStats): String? {
 }
 
 internal fun buildLiveInferenceSummary(
+    resources: Resources,
     elapsedMs: Long,
     firstVisibleMs: Long?,
     tokensPerSecond: Double?,
     charactersPerSecond: Double?,
 ): String = listOfNotNull(
     formatInferenceRate(tokensPerSecond, "token/s") ?: formatInferenceRate(charactersPerSecond, CHARACTER_RATE_UNIT),
-    String.format(Locale.US, "Elapsed %.1fs", elapsedMs / 1000.0),
+    formatLiveInferenceElapsedTime(resources, elapsedMs),
     firstVisibleMs?.let { String.format(Locale.US, "First text %.1fs", it / 1000.0) },
 ).joinToString(" · ")
+
+private fun formatLiveInferenceElapsedTime(resources: Resources, elapsedMs: Long): String {
+    val totalSeconds = elapsedMs / 1_000L
+    val hours = totalSeconds / 3_600L
+    val minutes = totalSeconds / 60L % 60L
+    val seconds = totalSeconds % 60L
+    return when {
+        hours > 0L -> resources.getString(R.string.chat_generation_elapsed_hours, hours, minutes, seconds)
+        minutes > 0L -> resources.getString(R.string.chat_generation_elapsed_minutes, minutes, seconds)
+        else -> resources.getString(R.string.chat_generation_elapsed_seconds, seconds)
+    }
+}
 
 private fun formatInferenceRate(rate: Double?, unit: String): String? =
     rate?.takeIf { it.isFinite() && it >= 0.0 }?.let { String.format(Locale.US, "⚡%.1f %s", it, unit) }
