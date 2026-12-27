@@ -28,6 +28,14 @@ import kotlinx.coroutines.withContext
 internal object SpeechQualityJobs {
     const val PERIODIC = 27_431
     const val MANUAL = 27_432
+    const val RETENTION = 27_437
+
+    fun scheduleRetention(context: Context) {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        if (scheduler.getPendingJob(RETENTION) != null) return
+        scheduler.schedule(JobInfo.Builder(RETENTION, ComponentName(context, SpeechQualityJobService::class.java))
+            .setPeriodic(24 * 60 * 60_000L).setPersisted(true).build())
+    }
 
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -176,11 +184,25 @@ class SpeechQualityJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + worker)
     private val running = AtomicBoolean()
     private var job: Job? = null
+    private var retentionJob: Job? = null
     @Volatile private var activeStop: AtomicBoolean? = null
     @Volatile private var activeJobKey = ""
     @Volatile private var activeStore: SpeechQualityStore? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
+        if (parameters.jobId == SpeechQualityJobs.RETENTION) {
+            retentionJob = scope.launch(Dispatchers.IO) {
+                val retry = try {
+                    SpeechQualityStore.production(this@SpeechQualityJobService).readWithRetention()
+                    false
+                } catch (failure: Exception) {
+                    android.util.Log.w("LamiSpeechQuality", "retention_deferred", failure)
+                    true
+                }
+                withContext(Dispatchers.Main.immediate) { jobFinished(parameters, retry) }
+            }
+            return true
+        }
         if (!running.compareAndSet(false, true)) return false
         val stopped = AtomicBoolean()
         activeStop = stopped
@@ -266,6 +288,10 @@ class SpeechQualityJobService : JobService() {
     }
 
     override fun onStopJob(parameters: JobParameters): Boolean {
+        if (parameters.jobId == SpeechQualityJobs.RETENTION) {
+            retentionJob?.cancel()
+            return true
+        }
         if (jobKey(parameters) != activeJobKey) return false
         val store = activeStore
         val resume = !parameters.extras.getBoolean("manual") || store?.shouldResumeUserAudit() == true || store?.hasPendingTransfers() == true

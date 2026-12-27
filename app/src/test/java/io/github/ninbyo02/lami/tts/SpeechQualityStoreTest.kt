@@ -13,11 +13,49 @@ import org.robolectric.annotation.Config
 class SpeechQualityStoreTest {
     private val fingerprint = "f".repeat(64)
     private fun store() = SpeechQualityStore(Files.createTempDirectory("speech-quality-test").toFile()).also {
-        it.update { state -> state.fingerprint = fingerprint }
+        it.setCollectionEnabled(true)
+        it.adoptFingerprint(fingerprint)
     }
     private fun task(n: Int = 0, created: Long = System.currentTimeMillis()) = SpeechQualityTask(
         speechQualityHash("case:$n"), fingerprint, "検査項目$n", "てすと", 5, true, null,
         "${speechQualityHash("case:$n")}.pcm", "context:$n", created)
+
+    @Test fun newStoreRequiresOptInAndPersistsTheChoice() {
+        val directory = Files.createTempDirectory("speech-quality-first-start").toFile()
+        val first = SpeechQualityStore(directory)
+        assertFalse(first.read().enabled)
+        assertFalse(first.enqueue(task(), FloatArray(2_500)))
+        assertTrue(first.audioDirectory.listFiles().orEmpty().isEmpty())
+
+        first.setCollectionEnabled(true)
+        val reopened = SpeechQualityStore(directory)
+        assertTrue(reopened.read().enabled)
+        first.setCollectionEnabled(false)
+        assertFalse(SpeechQualityStore(directory).enqueue(task(), FloatArray(2_500)))
+        assertFalse(reopened.read().enabled)
+    }
+
+    @Test fun pendingTextExpiresAtThirtyDaysEvenWhenCollectionIsOff() {
+        val store = store()
+        val now = System.currentTimeMillis()
+        val pending = task(created = now)
+        val fresh = task(1, created = now + 60_000)
+        assertTrue(store.enqueue(pending, FloatArray(2_500)))
+        assertTrue(store.enqueue(fresh))
+        store.setCollectionEnabled(false)
+
+        val reopened = SpeechQualityStore(store.directory)
+        val withoutAudio = reopened.readWithRetention(now + SpeechQualityPolicy.RETENTION_MS)
+        assertEquals(pending.source, withoutAudio.tasks.first().source)
+        assertNull(withoutAudio.tasks.first().pcm)
+        assertFalse(reopened.audioDirectory.resolve(pending.pcm!!).exists())
+
+        val deadline = now + SpeechQualityPolicy.TEXT_RETENTION_MS
+        assertTrue(reopened.readWithRetention(deadline - 1).tasks.any { it.id == pending.id })
+        assertFalse(reopened.readWithRetention(deadline).enabled)
+        assertEquals(fresh.id, SpeechQualityStore(store.directory).read().tasks.single().id)
+        assertFalse(store.directory.resolve("state.json").readText().contains(pending.source))
+    }
 
     @Test fun queueSurvivesRestartAndStaleOwnerCannotCommitAfterReclaim() {
         val first = store(); first.enqueue(task(), FloatArray(4_800) { .1f })
@@ -49,11 +87,12 @@ class SpeechQualityStoreTest {
     @Test fun disableModelChangeAndCorruptionFailClosed() {
         val store = store(); store.enqueue(task(), FloatArray(2_500))
         val claim = store.claim("worker")!!
-        store.update { it.enabled = false }
+        store.setCollectionEnabled(false)
         store.finish(claim, "verified", "未適用")
         assertEquals(0, store.read().checked)
         assertNull(store.claim("disabled"))
-        store.update { it.enabled = true; it.fingerprint = "new-model" }
+        store.setCollectionEnabled(true)
+        store.adoptFingerprint("new-model")
         store.finish(claim, "verified", "別モデル")
         assertEquals(0, store.read().checked)
         val stateFile = store.directory.resolve("state.json")
@@ -90,7 +129,7 @@ class SpeechQualityStoreTest {
         assertArrayEquals(pcm, audio.readBytes())
 
         stateFile.writeText(saved)
-        store.update { it.enabled = false }
+        store.setCollectionEnabled(false)
         assertEquals(ruleId, store.read().rules.single().id)
         assertEquals(item.id, store.read().tasks.single().id)
         assertArrayEquals(pcm, audio.readBytes())

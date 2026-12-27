@@ -43,6 +43,17 @@ class SpeechQualityJobsTest {
         assertEquals("{broken", file.readText())
     }
 
+    @Test fun retentionRemainsScheduledWhenCollectionAndAuditAreOff() {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        SpeechQualityJobs.scheduleRetention(context)
+        SpeechQualityJobs.stop(context)
+        val retention = scheduler.getPendingJob(SpeechQualityJobs.RETENTION)!!
+        assertTrue(retention.isPeriodic)
+        assertTrue(retention.isPersisted)
+        assertFalse(retention.isRequireCharging)
+        assertFalse(retention.isRequireDeviceIdle)
+    }
+
     @Test fun anOldIdleConstrainedReservationIsReplacedOnUpgrade() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         scheduler.schedule(JobInfo.Builder(SpeechQualityJobs.PERIODIC, ComponentName(context, SpeechQualityJobService::class.java))
@@ -125,6 +136,7 @@ class SpeechQualityJobsTest {
     private fun queuedPlayback(now: Long): Pair<SpeechQualityStore, String> {
         val store = SpeechQualityStore(java.nio.file.Files.createTempDirectory("speech-playback-priority-").toFile())
         val fp = "f".repeat(64)
+        store.setCollectionEnabled(true)
         store.adoptFingerprint(fp)
         store.addUserReading("天気", "てんき")
         store.syncUserChecks(fp, SpeechQualityUserReadings.plans(store.read()))
