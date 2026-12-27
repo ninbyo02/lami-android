@@ -28,6 +28,8 @@ import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.DisplayedChatClaim
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
+import io.github.ninbyo02.lami.tts.WEB_SEARCH_SOURCE_DELIMITER
+import io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceDisplayRate
@@ -49,6 +51,7 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import io.github.ninbyo02.lami.conversation.ConversationStyleSettings
 import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.liveConversationInstructions
+import io.github.ninbyo02.lami.ui.screens.home.localPromptWithDeviceTime
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
@@ -129,6 +132,8 @@ internal class RemoteInferenceProgress(
 }
 
 private const val DEFAULT_LEMONADE_UNLOAD_EVENT_URL = ""
+private fun Message.isWebSearchReply(): Boolean = !isSendbyMe && WEB_SEARCH_SOURCE_DELIMITER in message
+
 private val modelHttpClient = serverHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000)
 private val inferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 120_000)
 private val longInferenceHttpClient = serverHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 300_000)
@@ -682,9 +687,10 @@ class OllamaViewModel(
             val activeRemoteProvider = profile.provider
             val codexSettings = profile.codex
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
-            val useCodex = codexEnabled && !isLiveConversation
+            val allowsModelTools = replyContext?.allowsModelTools != false
+            val useCodex = codexEnabled && !isLiveConversation && allowsModelTools
             val style = settingsPreferences.conversationStyleFlow.first().resolveForModel(profile.conversationStyleIdentity(activeBaseUrl, model))
-            val instructions = if (codexEnabled && isLiveConversation) {
+            val conversationInstructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
             } else NaturalConversationPolicy.forRemote(
                 explicit = if (isLiveConversation && systemInstructions == LIVE_CONVERSATION_INSTRUCTIONS)
@@ -695,6 +701,8 @@ class OllamaViewModel(
                     videoAttachmentUri != null || replyContext != null,
                 style = style,
             )
+            val instructions = listOfNotNull(conversationInstructions, replyContext?.modelInstructions)
+                .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
             if (model == null) {
                 onResponseReceived("Please Choose A model".length)
                 _uiState.value = UiState.Success("Please Choose A model")
@@ -740,7 +748,6 @@ class OllamaViewModel(
                 )
                 else -> prompt
             }
-            val effectivePrompt = replyContext?.withPrompt(basePrompt) ?: basePrompt
             val audioFile = prepared?.audioFile
             val useLocalTranscript = audioFile != null && (useCodex ||
                 resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT)
@@ -754,11 +761,6 @@ class OllamaViewModel(
             } else {
                 null
             }
-            val preparedPrompt = when {
-                transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
-                prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
-                else -> effectivePrompt
-            }
             val effectiveContextWindow = resolveEffectiveContextWindowForRequest(modelKey, profile.connection)
             val priorMessages = if (includeHistory) {
                 chatId?.let {
@@ -769,14 +771,33 @@ class OllamaViewModel(
             } else {
                 emptyList()
             }
+            val supportsDeviceTimeTool = !useCodex && activeRemoteProvider == RemoteProvider.STRATA && !useLocalTranscript
+            val useDeviceTimeTool = supportsDeviceTimeTool && allowsModelTools && priorMessages.none { it.isWebSearchReply() }
+            val userPrompt = if (supportsDeviceTimeTool && !useDeviceTimeTool) {
+                localPromptWithDeviceTime(basePrompt, requestText = prompt)
+            } else basePrompt
+            val effectivePrompt = replyContext?.withUserPrompt(userPrompt) ?: userPrompt
+            val preparedPrompt = when {
+                transcript != null -> promptWithRemoteAudioTranscript(effectivePrompt, transcript)
+                prepared?.includesExtractedVideoAudio == true -> promptWithExtractedVideoAudio(effectivePrompt)
+                else -> effectivePrompt
+            }
+            val modelHistory = priorMessages.map { message ->
+                val content = if (useCodex && message.isWebSearchReply()) {
+                    "この応答はウェブ検索の結果に基づくため省略しました。"
+                } else {
+                    historyTextWithoutWebSearchSources(message.message, message.isSendbyMe)
+                }
+                message.copy(message = content)
+            }
             val remoteTokenBudget = resolveRemoteChatTokenBudget(
                 contextWindow = effectiveContextWindow,
                 currentContent = instructions?.let { "$it\n\n$preparedPrompt" } ?: preparedPrompt,
                 currentImageCount = prepared?.base64Images.orEmpty().size,
-                history = priorMessages,
+                history = modelHistory,
             )
             val remoteMessages = instructions?.let { listOf(OllamaChatMessage(role = "system", content = it)) }.orEmpty() + buildRemoteChatMessages(
-                history = priorMessages.map { it.copy(message = io.github.ninbyo02.lami.tts.historyTextWithoutWebSearchSources(it.message, it.isSendbyMe)) },
+                history = modelHistory,
                 currentContent = preparedPrompt,
                 currentImages = prepared?.base64Images.orEmpty(),
                 inputTokenBudget = remoteTokenBudget.inputTokenBudget,
@@ -840,6 +861,7 @@ class OllamaViewModel(
                         requestProgress = requestProgress,
                         conversationId = conversationId,
                         codexSettings = codexSettings.takeIf { useCodex },
+                        useDeviceTimeTool = useDeviceTimeTool,
                         connectionSettings = profile.connection,
                         unloadMode = profile.unloadMode,
                         liveAttempt = attempt,
@@ -1158,6 +1180,7 @@ class OllamaViewModel(
         requestProgress: RemoteInferenceProgress,
         conversationId: String? = null,
         codexSettings: CodexExecutionSettings? = null,
+        useDeviceTimeTool: Boolean,
         connectionSettings: StrataConnectionSettings,
         unloadMode: LemonadeAutoUnloadMode,
         liveAttempt: LiveAnswerAttempt? = null,
@@ -1180,7 +1203,7 @@ class OllamaViewModel(
         }
         val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
-        val deviceTimeTool = if (provider == RemoteProvider.STRATA && codexSettings == null) DeviceTimeTool() else null
+        val deviceTimeTool = if (useDeviceTimeTool) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
         val textBuilder = StringBuilder()
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }

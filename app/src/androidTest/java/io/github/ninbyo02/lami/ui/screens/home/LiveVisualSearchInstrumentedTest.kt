@@ -92,8 +92,9 @@ class LiveVisualSearchInstrumentedTest {
                         JSONObject().put("title", source.hit.title).put("url", source.hit.url)
                             .put("body_status", source.bodyStatus.name)
                     }))
-                    val answer = client.generateReplyTraced(route, listOf(GenieXTurn("user",
-                        localPromptWithDeviceTime(result.evidence.withPrompt(result.prompt)), image.path)), {}, {}).text
+                    val replyContext = LocalReplyContext.create(webSearch = result.evidence)
+                    val prompt = replyContext.withReplyContextAndDeviceTime(result.prompt)
+                    val answer = client.generateReplyTraced(route, listOf(GenieXTurn("user", prompt, image.path)), {}, {}).text
                     val candidate = LocalInferenceOutputPolicy.evaluateLocalCandidate(question, answer)
                     assertEquals("The actual chat output policy must accept the answer", LocalInferenceOutputDisposition.ACCEPT, candidate.disposition)
                     report.put("answer", result.evidence.finalReply(candidate.acceptedText))

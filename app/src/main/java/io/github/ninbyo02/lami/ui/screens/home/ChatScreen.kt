@@ -5368,7 +5368,7 @@ internal fun Home(
                             "先に依頼された画像検索の結果です。話し始めに、調べた対象を短く伝えてください。\n${lookup.prompt}"
                         } else lookup.prompt
                         val inferencePrompt = localVideoInferencePrompt(
-                            localPromptWithDeviceTime(evidenceContext.withReplyContext(searchPrompt)), videoFrames,
+                            evidenceContext.withReplyContextAndDeviceTime(searchPrompt), videoFrames,
                             hasVideoAudio = videoAudioFile != null,
                         )
                         answerMedia(inferencePrompt, lookup.question, useHistory = false)
@@ -5384,7 +5384,7 @@ internal fun Home(
                 } else {
                     timing?.beginPhase(LiveLatencyPhase.ANSWERING)
                     val inferencePrompt = localVideoInferencePrompt(
-                        localPromptWithDeviceTime(evidenceContext.withReplyContext(voiceQuestion?.searchResult?.prompt ?: text)),
+                        evidenceContext.withReplyContextAndDeviceTime(voiceQuestion?.searchResult?.prompt ?: text),
                         videoFrames, hasVideoAudio = videoAudioFile != null,
                     )
                     answerMedia(inferencePrompt, text)
@@ -7805,7 +7805,7 @@ internal fun Home(
                                             }
                                             if (remoteControlChatOpen || RemoteControlChatModelLease.busy.value) return@send
                                             viewModel.onUserInteraction()
-                                            if (voiceQuestion?.conversationSessionId != null && !voiceQuestion.transcript.isNullOrBlank() &&
+                                            if (voiceQuestion?.conversationSessionId != null && voiceQuestion.searchResult == null && !voiceQuestion.transcript.isNullOrBlank() &&
                                                 !liveConversation.specificationDiscussion
                                             ) {
                                                 val transcript = voiceQuestion.transcript.orEmpty()
@@ -8226,7 +8226,9 @@ internal fun Home(
                                                 webSearch = preparedWebSearch,
                                             )
 
-                                            if (spaceSubmission == null && voiceQuestion == null && requestedWebSearch == null && weatherRequest == null && !assistantScreenQuestion) {
+                                            if (spaceSubmission == null && voiceQuestion == null && weatherRequest == null &&
+                                                !assistantScreenQuestion
+                                            ) replyContext.routeUserActions {
                                                 val applianceRoute = synchronized(remoteConversationPolicy) {
                                                     remoteConversationPolicy.route(userPrompt, remoteCatalog,
                                                         hasAttachments = hasComposerMedia, nowMs = System.currentTimeMillis())
@@ -9085,7 +9087,7 @@ internal fun Home(
                                                                                     context = context.applicationContext,
                                                                                     chatId = npuChatId,
                                                                                     userPrompt = localVideoInferencePrompt(
-                                                                                        localPromptWithDeviceTime(replyContext.withReplyContext(prefacePlan.currentUserPrompt)),
+                                                                                        replyContext.withReplyContextAndDeviceTime(prefacePlan.currentUserPrompt),
                                                                                         localVideoFrames,
                                                                                         hasVideoAudio = preparedVideoAudioFile != null,
                                                                                     ),
@@ -9149,11 +9151,11 @@ internal fun Home(
                                                                                         mode = effectiveNpuStandardRouteMode,
                                                                                         trace = npuRealPromptTrace,
                                                                                     ).run(
-                                                                                        userPrompt = localPromptWithDeviceTime(replyContext.withReplyContext(
+                                                                                        userPrompt = replyContext.withReplyContextAndDeviceTime(
                                                                                             if (voiceQuestion?.conversationSessionId != null) voiceQuestion.replyPrompt(
                                                                                                 if (voiceQuestion.frames.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(requestPrompt) else requestPrompt,
                                                                                             ) else requestPrompt,
-                                                                                        )),
+                                                                                        ),
                                                                                         contextText = if (voiceQuestion?.conversationSessionId != null) voiceQuestion.memoryTurn?.context.orEmpty() else LocalConversationHistoryPolicy.npuContext(localConversationHistorySnapshot),
                                                                                         selectedModelFile = localBaseModelFilePath,
                                                                                         maxOutputTokens = npuStandardRouteMaxOutputTokens,
@@ -11574,7 +11576,7 @@ internal fun Home(
                                                                         heldEngine = held,
                                                                         engineHolder = localInferenceEngineHolder,
                                                                         chatId = currentChatId,
-                                                                        prompt = localPromptWithDeviceTime(replyContext.withReplyContext(requestPrompt)),
+                                                                        prompt = replyContext.withReplyContextAndDeviceTime(requestPrompt),
                                                                         localModelDisplayName = modelResolution.displayName,
                                                                         mediaPipeProbeModelPath = mediaPipeProbeModelPathForRun,
                                                                         mediaPipeProbeContext = mediaPipeProbeContext,
@@ -15814,7 +15816,7 @@ private suspend fun runLocalInferenceOnceEntry(
             onPartial(result)
         }
     }
-    val inferencePrompt = localPromptWithDeviceTime(replyContext.withReplyContext(prompt))
+    val inferencePrompt = replyContext.withReplyContextAndDeviceTime(prompt)
 
     if (officialConversationApiProbe.isAvailable) {
         officialFlowAttempted = true

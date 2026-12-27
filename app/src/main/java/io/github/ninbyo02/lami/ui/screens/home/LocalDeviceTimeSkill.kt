@@ -5,8 +5,8 @@ import java.time.Clock
 import java.time.format.TextStyle
 import java.util.Locale
 
-internal fun localPromptWithDeviceTime(prompt: String, clock: Clock? = null): String {
-    if (dateTimeRequests.none { it.containsMatchIn(prompt) }) return prompt
+internal fun localPromptWithDeviceTime(prompt: String, clock: Clock? = null, requestText: String = prompt): String {
+    if (dateTimeRequests.none { it.containsMatchIn(requestText) }) return prompt
 
     val now = readDeviceClock(clock)
     val weekday = now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.JAPAN)
