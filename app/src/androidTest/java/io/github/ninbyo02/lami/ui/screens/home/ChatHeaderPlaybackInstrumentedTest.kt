@@ -104,7 +104,7 @@ class ChatHeaderPlaybackInstrumentedTest {
         waitForSpriteDebug("resolvedStatus=Ready spriteState=READY")
     }
 
-    @Test fun codexErrorPlaysTheSelectedAnimationOnceAfterSpeech() = runBlocking {
+    @Test fun codexHeavyErrorKeepsAnimatingAndLightErrorReturnsToReadyAfterSpeech() = runBlocking {
         val preferences = SettingsPreferences(compose.activity.applicationContext)
         preferences.clearAllPreferencesForTest()
         try {
@@ -147,10 +147,15 @@ class ChatHeaderPlaybackInstrumentedTest {
             compose.runOnIdle { speech.close() }
             waitForSpriteDebug("resolvedStatus=ErrorHeavy spriteState=ERROR", advanceClock = true)
             waitForSpriteDebug("baseFrames=[2, 3, 2, 2, 2] baseIntervalMs=300", advanceClock = true)
-            compose.mainClock.advanceTimeBy(1_900)
-            assertEquals(2, currentFrame())
-            compose.mainClock.advanceTimeBy(250)
-            assertEquals(2, currentFrame())
+            compose.mainClock.advanceTimeBy(1_600)
+            val heavyFramesAfterFirstCycle = buildSet {
+                repeat(10) {
+                    compose.mainClock.advanceTimeBy(96)
+                    add(currentFrame())
+                }
+            }
+            assertEquals(setOf(2, 3), heavyFramesAfterFirstCycle)
+            compose.runOnIdle { assertEquals(LamiStatus.ERROR, status) }
 
             preferences.saveSelectedKey(SpriteState.ERROR, "ErrorLight")
             waitForSpriteDebug("baseFrames=[7, 5] baseIntervalMs=200", advanceClock = true)
