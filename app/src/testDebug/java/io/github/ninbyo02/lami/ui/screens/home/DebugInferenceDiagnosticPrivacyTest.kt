@@ -68,6 +68,33 @@ class DebugInferenceDiagnosticPrivacyTest {
     }
 
     @Test
+    fun `startup and opt-out remove legacy native conversation files`() {
+        val external = requireNotNull(context.getExternalFilesDir(null))
+        val persistentNames = listOf(
+            "qairt244_persistent_custom_jni_probe_result.txt",
+            "qairt244_persistent_custom_jni_probe_diag.txt",
+        )
+        val legacyFiles = listOf(context.filesDir, external).flatMap { root ->
+            persistentNames.map(root::resolve)
+        } + listOf(
+            context.filesDir.resolve("qairt244_short_multitoken_smoke_result.txt"),
+            context.filesDir.resolve("qairt244_native_diag.txt"),
+        )
+        val telemetry = context.filesDir.resolve("npu_kotlin_conversation_generation_telemetry.txt")
+        telemetry.writeText("language_backend=NPU")
+
+        legacyFiles.forEach { it.writeText("legacy conversation") }
+        DebugTraceFile.clearIfDisabled(context)
+        assertTrue(legacyFiles.none(File::exists))
+
+        assertTrue(DebugTraceFile.setEnabled(context, true))
+        legacyFiles.forEach { it.writeText("legacy conversation") }
+        assertTrue(DebugTraceFile.setEnabled(context, false))
+        assertTrue(legacyFiles.none(File::exists))
+        assertEquals("language_backend=NPU", telemetry.readText())
+    }
+
+    @Test
     fun `first use clears native scratch left by a previous process`() {
         val processName = Application.getProcessName() ?: context.packageName
         val scratchRoot = File(context.cacheDir, "native-inference-$processName").apply { mkdirs() }
