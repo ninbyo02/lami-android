@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import android.media.MediaFormat
 import android.net.Uri
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
@@ -86,6 +87,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.util.DataSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -565,6 +568,31 @@ class OllamaViewModelConnectionFailureTest {
 
     private fun selectedServer(address: String) = BaseUrlProvider {
         listOfNotNull(address.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) })
+    }
+
+    @Test
+    fun `a failed LM Studio probe cannot send an audio attachment without local transcription`() = runTest(dispatcher) {
+        val chatRequests = CopyOnWriteArrayList<JSONObject>()
+        LocalStreamingChatServer(management = { _, _, _ -> 503 to JSONObject() }) { request, _ ->
+            chatRequests += request
+        }.use { server ->
+            val context = RuntimeEnvironment.getApplication()
+            val audioUri = Uri.parse("file:///remote-audio-route.wav")
+            ShadowMediaExtractor.addTrack(
+                DataSource.toDataSource(context, audioUri, null),
+                MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_RAW, 16_000, 1),
+                ByteArray(320),
+            )
+            withReplyLoggingModel(server.url, RemoteProvider.OPENAI_COMPATIBLE, ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                withContext(Dispatchers.IO) {
+                    vm.sendPrompt("fixture question", "fixture-model", context = context, audioUri = audioUri, includeHistory = false)
+                }
+
+                val error = vm.uiState.value as UiState.Error
+                assertEquals("音声を送るには、設定で音声入力に対応する LiteRT-LM モデルを登録してください。", error.errorMessage)
+                assertTrue(chatRequests.isEmpty())
+            }
+        }
     }
 
     @Test
