@@ -60,23 +60,23 @@ internal object LayaChatTrial {
     @MainThread
     fun retainWeatherRuntime(context: Context): Closeable? {
         if (!canRetainWeatherRuntime(context) || !hasPackagedNativeLibraries(context)) return null
-        return retainRuntime(context, RETAIN_WEATHER_RUNTIME)
+        return retainRuntime(context, weather = true, action = RETAIN_WEATHER_RUNTIME)
     }
 
     /** Keep one binding for the foreground live conversation; never opens a graph by itself. */
     @MainThread
     fun retainRouterRuntime(context: Context): Closeable? {
         if (mode(context) == LayaTrialMode.OFF || !hasPackagedNativeLibraries(context)) return null
-        return retainRuntime(context, RETAIN_ROUTER_RUNTIME)
+        return retainRuntime(context, weather = false, action = RETAIN_ROUTER_RUNTIME)
     }
 
-    private fun retainRuntime(context: Context, action: String): Closeable? {
+    private fun retainRuntime(context: Context, weather: Boolean, action: String): Closeable? {
         val app = context.applicationContext
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
             override fun onServiceDisconnected(name: ComponentName) = Unit
         }
-        val intent = Intent(app, LayaDecisionService::class.java).setAction(action)
+        val intent = decisionServiceIntent(app, weather).setAction(action)
         if (!runCatching { app.bindService(intent, connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)) return null
         val released = AtomicBoolean()
         return Closeable {
@@ -203,14 +203,23 @@ internal object LayaChatTrial {
             }
             continuation.invokeOnCancellation { main.post { finish(null, "cancelled") } }
             bound = runCatching {
-                app.bindService(Intent(app, LayaDecisionService::class.java), connection, Context.BIND_AUTO_CREATE)
+                app.bindService(
+                    decisionServiceIntent(app, weather = kind == CLASSIFY_WEATHER), connection, Context.BIND_AUTO_CREATE,
+                )
             }.getOrDefault(false)
             if (!bound) finish(null, "bind_failed")
         }
+
+    private fun decisionServiceIntent(context: Context, weather: Boolean): Intent =
+        Intent(context, if (weather) LayaWeatherDecisionService::class.java else LayaDecisionService::class.java)
 }
 
-/** Debug-only Android component. Its process keeps the QAIRT loader separate from the chat LLM. */
-class LayaDecisionService : Service() {
+class LayaDecisionService : LayaClassifierService(weatherService = false)
+
+class LayaWeatherDecisionService : LayaClassifierService(weatherService = true)
+
+/** Each debug-only service owns its QAIRT runtime and runs native calls on one worker. */
+abstract class LayaClassifierService protected constructor(private val weatherService: Boolean) : Service() {
     private val worker = ScheduledThreadPoolExecutor(1).apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
@@ -240,6 +249,7 @@ class LayaDecisionService : Service() {
             return@Handler false
         }
         val weather = kind == CLASSIFY_WEATHER
+        if (weather != weatherService) return@Handler false
         if (weather && (LayaChatTrial.weatherMode(this) == LayaWeatherTrialMode.OFF || !weatherRunning.compareAndSet(false, true))) {
             sendResult(reply, kind, null)
             return@Handler true
@@ -266,22 +276,19 @@ class LayaDecisionService : Service() {
                 val decision = runCatching {
                     when {
                         !isCurrent() -> null
-                        timing != null -> {
-                            closeWarmRouter("weather_route")
-                            classifyWeatherRequest(request, timing)?.let { if (it) 1 else 0 }
-                        }
-                        else -> {
-                            closeWarmWeather("legacy_route")
-                            classifyRequest(request, if (kind == CLASSIFY_APPLIANCE) layaAppliancePrompt else layaRouteV2Prompt,
-                                checkNotNull(routerTiming), ::isCurrent).ordinal
-                        }
+                        timing != null -> classifyWeatherRequest(request, timing)?.let { if (it) 1 else 0 }
+                        else -> classifyRequest(
+                            request, if (kind == CLASSIFY_APPLIANCE) layaAppliancePrompt else layaRouteV2Prompt,
+                            checkNotNull(routerTiming), ::isCurrent,
+                        ).ordinal
                     }
                 }.onFailure {
                     if (it !is CancellationException) Log.w("LayaDecision", "Classification unavailable", it)
                 }.getOrNull()
                 if (timing != null) {
                     val elapsed = SystemClock.elapsedRealtime() - receivedAt
-                    Log.i("LayaDecision", "weather_intent=$decision service_elapsed_ms=$elapsed queue_ms=$queueMs $timing")
+                    Log.i("LayaDecision", "weather_intent=$decision request_id=$requestId " +
+                        "service_elapsed_ms=$elapsed queue_ms=$queueMs $timing")
                 }
                 routerTiming?.let {
                     Log.i("LayaRouterTiming", "request_id=$requestId kind=$kind queue_ms=$queueMs " +
@@ -298,16 +305,19 @@ class LayaDecisionService : Service() {
 
     override fun onBind(intent: Intent): IBinder? {
         if (destroyed) return null
-        if (intent.action == RETAIN_WEATHER_RUNTIME) {
-            retainWeatherRuntime = LayaChatTrial.canRetainWeatherRuntime(this)
-            return messenger.binder.takeIf { retainWeatherRuntime }
-        }
-        if (intent.action == RETAIN_ROUTER_RUNTIME) {
-            retainRouterRuntime = LayaChatTrial.mode(this) != LayaTrialMode.OFF
-            return messenger.binder.takeIf { retainRouterRuntime }
-        }
-        return messenger.binder.takeIf {
-            LayaChatTrial.mode(this) != LayaTrialMode.OFF || LayaChatTrial.weatherMode(this) != LayaWeatherTrialMode.OFF
+        return when (intent.action) {
+            RETAIN_WEATHER_RUNTIME -> {
+                retainWeatherRuntime = weatherService && LayaChatTrial.canRetainWeatherRuntime(this)
+                messenger.binder.takeIf { retainWeatherRuntime }
+            }
+            RETAIN_ROUTER_RUNTIME -> {
+                retainRouterRuntime = !weatherService && LayaChatTrial.mode(this) != LayaTrialMode.OFF
+                messenger.binder.takeIf { retainRouterRuntime }
+            }
+            else -> messenger.binder.takeIf {
+                if (weatherService) LayaChatTrial.weatherMode(this) != LayaWeatherTrialMode.OFF
+                else LayaChatTrial.mode(this) != LayaTrialMode.OFF
+            }
         }
     }
 
@@ -326,7 +336,7 @@ class LayaDecisionService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (!destroyed && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            worker.execute { closeWarmWeather("memory_pressure"); closeWarmRouter("memory_pressure") }
+            worker.execute { closeRuntime("memory_pressure") }
         }
     }
 
@@ -336,11 +346,14 @@ class LayaDecisionService : Service() {
         retainRouterRuntime = false
         pendingRequests.close()
         worker.execute {
-            closeWarmWeather("service_destroyed")
-            closeWarmRouter("service_destroyed")
+            closeRuntime("service_destroyed")
             worker.shutdown()
         }
         super.onDestroy()
+    }
+
+    private fun closeRuntime(reason: String) {
+        if (weatherService) closeWarmWeather(reason) else closeWarmRouter(reason)
     }
 
     private fun classifyRequest(request: String, prompt: LayaRoutingPrompt, timing: RouterStageTimes, isCurrent: () -> Boolean): LayaDecision {

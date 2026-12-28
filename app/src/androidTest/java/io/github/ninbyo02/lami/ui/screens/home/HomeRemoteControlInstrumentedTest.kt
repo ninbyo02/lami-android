@@ -2433,7 +2433,7 @@ class HomeRemoteControlInstrumentedTest {
         val publication = OffsetDateTime.now(JMA_TIME_ZONE).minusMinutes(2)
         val date = LocalDate.now(JMA_TIME_ZONE).plusDays(1)
         val searchHit = WebSearchHit("図書館の開館案内", "https://example.org/library", "旧い検索結果の説明")
-        val pageBody = "図書館の開館案内本文では午前9時に開館するとのことです。"
+        val pageBody = "図書館は午前9時に開館します。利用者カードを窓口に提示してください。"
         val searchAnswer = "案内では午前9時に開館します。"
         val bindings = WebSearchHomeBindings(
             search = { request ->
@@ -2506,7 +2506,18 @@ class HomeRemoteControlInstrumentedTest {
                 assertTrue(web.contains(searchAnswer))
                 assertTrue(web.contains("更新日"))
                 assertEquals(listOf(searchHit.url), pageReads.toList())
-                assertTrue(checkNotNull(backend.chatRequests.lastOrNull()).body.toString().contains(pageBody))
+                val request = checkNotNull(backend.chatRequests.lastOrNull()).body
+                val messages = request.getJSONArray("messages")
+                val systemMessage = messages.getJSONObject(0)
+                val userMessage = messages.getJSONObject(messages.length() - 1)
+                assertEquals("system", systemMessage.getString("role"))
+                assertFalse(systemMessage.getString("content").contains(pageBody))
+                assertEquals("user", userMessage.getString("role"))
+                assertTrue(userMessage.get("content").toString().contains(pageBody))
+                assertFalse(request.has("tools"))
+                assertTrue(fixture.cards().isEmpty())
+                assertTrue(fixture.signals.isEmpty())
+                compose.onNodeWithTag("laya-lighting-confirm").assertDoesNotExist()
                 if (live) {
                     compose.onNodeWithTag("chat-live-conversation-answer").assertTextContains("情報が最新かまでは確認できませんでした。", substring = true)
                     compose.onNodeWithTag("chat-live-conversation-end").performClick()
