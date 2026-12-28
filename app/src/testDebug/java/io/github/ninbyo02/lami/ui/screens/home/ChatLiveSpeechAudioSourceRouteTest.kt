@@ -29,23 +29,31 @@ class ChatLiveSpeechAudioSourceRouteTest {
     private val phone = port(AudioDeviceInfo.TYPE_BUILTIN_MIC, 13, input = true)
     private val feedback = ChatLiveSpeechAudioFeedback(preferredCaptureDevice = selected)
 
-    @Test fun waitsForTheSelectedScoMicrophoneBeforeAnnouncingListeningOrSendingSamples() {
-        val recorder = TestRecorder(other) { if (reads == 1) actual = selected }
-        val delivered = mutableListOf<Int>()
-        ChatLiveSpeechAudioSource.openLocal(openRecorder = { recorder }).use { source ->
-            runBlocking {
-                source.stream(feedback, onPcm = { bytes, _ ->
-                    delivered.add(bytes[0].toInt())
-                    source.endInput()
-                }) {
-                    assertEquals(2, recorder.reads)
-                    assertTrue(delivered.isEmpty())
+    @Test fun waitsForTheSelectedHeadsetMicrophoneBeforeAnnouncingListeningOrSendingSamples() {
+        val headsetTypes = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)
+        for (type in headsetTypes) {
+            val requestedMic = port(type, 11, input = true)
+            val initialMic = port(type, 12, input = true)
+            val recorder = TestRecorder(initialMic) { if (reads == 1) actual = requestedMic }
+            val delivered = mutableListOf<Int>()
+            ChatLiveSpeechAudioSource.openLocal(openRecorder = { recorder }).use { source ->
+                runBlocking {
+                    source.stream(ChatLiveSpeechAudioFeedback(preferredCaptureDevice = requestedMic),
+                        onPcm = { bytes, _ ->
+                            delivered.add(bytes[0].toInt())
+                            source.endInput()
+                        },
+                    ) {
+                        assertEquals(2, recorder.reads)
+                        assertTrue(delivered.isEmpty())
+                    }
                 }
             }
+            assertEquals(requestedMic.id, recorder.requested?.id)
+            assertEquals(listOf(2), delivered)
+            assertTrue(recorder.released)
         }
-        assertEquals(selected.id, recorder.requested?.id)
-        assertEquals(listOf(2), delivered)
-        assertTrue(recorder.released)
     }
 
     @Test fun preferenceAcceptedByAndroidIsInsufficientIfTheInputStaysOnAnotherMicrophone() {
