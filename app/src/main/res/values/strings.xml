@@ -3,9 +3,13 @@
     <string name="startup_initialization_failed">LAMI could not start. Please try again.</string>
     <string name="startup_retry">Retry</string>
     <string name="app_name" translatable="false">Lami</string>
-    <string name="chat_generation_elapsed_seconds">Elapsed %1$ds</string>
-    <string name="chat_generation_elapsed_minutes">Elapsed %1$dm %2$ds</string>
-    <string name="chat_generation_elapsed_hours">Elapsed %1$dh %2$dm %3$ds</string>
+    <string name="chat_generation_elapsed">Elapsed %1$s</string>
+    <string name="chat_generation_first_text">First text %1$s</string>
+    <string name="chat_generation_total">Total %1$s</string>
+    <string name="chat_duration_seconds">%1$ds</string>
+    <string name="chat_duration_decimal_seconds">%1$.1fs</string>
+    <string name="chat_duration_minutes">%1$dm %2$s</string>
+    <string name="chat_duration_hours">%1$dh %2$dm %3$s</string>
     <string name="screen_conversation_access_label">Lami screen access</string>
     <string name="screen_conversation_access_description">During a live screen conversation, Lami reads visible app text and button descriptions and draws a purple border around the referenced window. Reading and the border stop when screen sharing ends or the device locks.</string>
     <string name="about">About</string>

@@ -2,9 +2,13 @@
     <string name="startup_preparing">LAMIを準備中…</string>
     <string name="startup_initialization_failed">LAMIの初期化に失敗しました。再試行してください。</string>
     <string name="startup_retry">再試行</string>
-    <string name="chat_generation_elapsed_seconds">経過 %1$d秒</string>
-    <string name="chat_generation_elapsed_minutes">経過 %1$d分%2$d秒</string>
-    <string name="chat_generation_elapsed_hours">経過 %1$d時間%2$d分%3$d秒</string>
+    <string name="chat_generation_elapsed">経過 %1$s</string>
+    <string name="chat_generation_first_text">初回表示まで %1$s</string>
+    <string name="chat_generation_total">応答完了まで %1$s</string>
+    <string name="chat_duration_seconds">%1$d秒</string>
+    <string name="chat_duration_decimal_seconds">%1$.1f秒</string>
+    <string name="chat_duration_minutes">%1$d分%2$s</string>
+    <string name="chat_duration_hours">%1$d時間%2$d分%3$s</string>
     <string name="screen_conversation_access_label">ラミィの画面参照</string>
     <string name="screen_conversation_access_description">画面共有ライブ会話を開始したときに、表示中のアプリの文字やボタンの説明を読み取り、ラミィが参照している画面に紫色の枠を表示します。共有の終了や画面のロック時に文字の取得と枠の表示を終了します。</string>
     <string name="about">アプリについて</string>
