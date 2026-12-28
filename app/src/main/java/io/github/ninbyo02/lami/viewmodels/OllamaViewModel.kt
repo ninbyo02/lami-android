@@ -749,8 +749,12 @@ class OllamaViewModel(
                 else -> prompt
             }
             val audioFile = prepared?.audioFile
-            val useLocalTranscript = audioFile != null && (useCodex ||
-                resolveRemoteAudioDelivery(activeRemoteProvider, activeBaseUrl) == RemoteAudioDelivery.LOCAL_TRANSCRIPT)
+            val audioRoute = if (audioFile != null && !useCodex) {
+                resolveRemoteAudioRoute(activeRemoteProvider, activeBaseUrl, profile.connection, model)
+            } else {
+                null
+            }
+            val useLocalTranscript = audioFile != null && (useCodex || audioRoute?.transcribeLocally == true)
             val transcript = if (useLocalTranscript) {
                 transcribeRemoteAudioLocally(
                     checkNotNull(context).applicationContext,
@@ -846,7 +850,7 @@ class OllamaViewModel(
                     }
                     collectOpenAiCompatibleStreamingResponse(
                         baseUrl = activeBaseUrl,
-                        provider = if (useLocalTranscript && !useCodex) RemoteProvider.LM_STUDIO else activeRemoteProvider,
+                        provider = audioRoute?.provider ?: activeRemoteProvider,
                         model = model,
                         prompt = serverPrompt,
                         userTextForDeviceTime = deviceTimeUserText,
