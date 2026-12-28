@@ -1,8 +1,14 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
+import io.github.ninbyo02.lami.util.DebugTraceFile
 
 private val diagnosticCategory = Regex("[A-Za-z0-9_.-]{1,100}")
 private val diagnosticNumber = Regex("-?[0-9]+(?:\\.[0-9]+)?")
@@ -24,6 +30,23 @@ private val releaseDiagnosticCategories = setOf(
 )
 private val standaloneDiagnosticFlags = setOf("timeout", "fresh_crash", "fallback_used")
 
+internal fun String.inferenceDiagnosticCode(): String =
+    takeIf(diagnosticCategory::matches) ?: "unavailable"
+
+private val npuPublicReasons = setOf(
+    NpuStandardRouteS1Contract.REASON_SUCCESS,
+    NpuStandardRouteS1Contract.REASON_COMPLETED_ROUTE_KILL_SWITCH_DISABLED,
+    NpuStandardRouteS1Contract.REASON_EMPTY_AFTER_SANITIZE,
+    NpuStandardRouteS1Contract.REASON_MIXED_LANGUAGE,
+    NpuStandardRouteS1Contract.REASON_QUESTION_ECHO,
+    NpuStandardRouteS1Contract.REASON_ASSISTANT_STUB,
+    NpuStandardRouteS1Contract.REASON_RAW_ROLE_CONTAMINATION,
+    NpuStandardRouteS1Contract.REASON_MODEL_NOT_NPU_COMPATIBLE,
+)
+
+internal fun NpuStandardRouteS1Result.storedDiagnosticReason(): String =
+    reason.takeIf(npuPublicReasons::contains) ?: npuStandardRouteS1FailureKind(this)
+
 /** Release diagnostics retain structured measurements and classifications only. */
 internal fun releaseSafeInferenceDiagnosticLines(lines: List<String>): List<String> = lines.filter { line ->
     val key = line.substringBefore('=')
@@ -36,13 +59,46 @@ internal fun releaseSafeInferenceDiagnosticLines(lines: List<String>): List<Stri
     }
 }
 
+/** Only use with diagnostic formatters that encode each free-text value on a single line. */
+internal fun storedLocalInferenceDiagnosticSummary(text: String?): String? =
+    text?.let { releaseSafeInferenceDiagnosticLines(it.lines()).joinToString("\n") }
+        ?.takeIf(String::isNotBlank)
+
+/** Generate NPU row metadata without passing the assistant display text through a diagnostic parser. */
+internal fun NpuStandardRouteS1Result.storedDiagnosticSummary(): String = buildString {
+    appendLine("selected_backend=NPU")
+    appendLine("route_family=npu_standard")
+    appendLine("status=${status.inferenceDiagnosticCode()}")
+    appendLine("reason=${storedDiagnosticReason()}")
+    appendLine("failure_stage=${npuStandardRouteS1FailureStage(this@storedDiagnosticSummary).inferenceDiagnosticCode()}")
+    appendLine("quality_classification=${qualityClassification.inferenceDiagnosticCode()}")
+    appendLine("run_decode_reached=$runDecodeReached")
+    appendLine("fallback_used=$fallbackUsed")
+    appendLine("timeout=$timeout")
+    append("fresh_crash=$freshCrash")
+}
+
 internal fun allowedInferenceStatsMode(
     requested: InferenceStatsDisplayMode,
     developerDetails: Boolean = BuildConfig.DEBUG,
-): InferenceStatsDisplayMode = if (developerDetails || requested != InferenceStatsDisplayMode.DEVELOPER) {
+): InferenceStatsDisplayMode = if ((BuildConfig.DEBUG && developerDetails) || requested != InferenceStatsDisplayMode.DEVELOPER) {
     requested
 } else {
     InferenceStatsDisplayMode.DETAILED
+}
+
+internal fun copyDeveloperInferenceDiagnostics(
+    context: Context,
+    session: DebugTraceFile.Session?,
+    label: String,
+    text: () -> String,
+) {
+    if (!DebugTraceFile.isActive(session)) return
+    val clip = ClipData.newPlainText(label, text())
+    clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    DebugTraceFile.whileActive(session) {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    }
 }
 
 private fun publicModelLabel(value: String?): String? = value?.takeIf {
@@ -50,14 +106,19 @@ private fun publicModelLabel(value: String?): String? = value?.takeIf {
         !it.contains("://") && !it.contains('\n') && !it.contains('\r')
 }
 
-/** The public clipboard text is rebuilt from statistics, including for old saved traces. */
-internal fun InferenceStats.forPublicDiagnosticCopy(): InferenceStats = copy(
+internal fun InferenceStats.withPublicDiagnosticLabels(): InferenceStats = copy(
     modelName = publicModelLabel(modelName),
     model = publicModelLabel(model),
     modelLabel = publicModelLabel(modelLabel),
+    finishReason = finishReason?.takeIf {
+        it in setOf("stop", "success", "length", "content_filter", "eos", "error", "cancelled", "unknown")
+    },
+)
+
+/** The public clipboard text is rebuilt from statistics, including for old saved traces. */
+internal fun InferenceStats.forPublicDiagnosticCopy(): InferenceStats = withPublicDiagnosticLabels().copy(
     notes = null,
     localSourceSummary = null,
     deviceLabel = null,
-    finishReason = finishReason?.takeIf { it in setOf("stop", "length", "eos", "error", "cancelled", "unknown") },
     tokenCountMode = tokenCountMode?.takeIf { it in setOf("exact", "estimated", "unavailable", "unknown") },
 )

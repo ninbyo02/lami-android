@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class InferenceStatsSheetContentTest {
@@ -511,11 +513,12 @@ class InferenceStatsSheetContentTest {
         assertTrue(text.contains("[推論時間内訳]"))
         assertTrue(text.contains("[コンテキスト使用量]"))
         assertTrue(text.contains("[追加情報]"))
-        assertTrue(text.contains("[DEV診断サマリー]"))
+        assertEquals(BuildConfig.DEBUG, text.contains("[DEV診断サマリー]"))
     }
 
     @Test
     fun `buildInferenceStatsFullCopyText includes memory recovery check in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -587,6 +590,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder create close dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val diagnostics = npuPersistentHolderNativeStubDiagnostics(
             nativeCreateCalled = true,
             nativeCloseCalled = true,
@@ -642,6 +646,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes true engine holder create close dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -702,6 +707,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder run once dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -754,6 +760,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder two turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -828,6 +835,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder five turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -879,6 +887,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder ten turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),

@@ -446,6 +446,7 @@ class NpuS1RepeatedRunDiagnosticsTest {
     @Test
     fun `repeated run copy can be included in inference stats developer copy`() {
         val copy = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = io.github.ninbyo02.lami.ui.model.InferenceStats(modelName = "local-dev"),
             displayMode = io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
