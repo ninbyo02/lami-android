@@ -687,7 +687,7 @@ private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playb
             lifecycleOwner, resolvedStatus, animationsEnabled, animSpec, insertionKey,
             disableContinuousAnimations, waitingForErrorSettings, onLightErrorCycleFinished,
         ) {
-            val playErrorOnce = onLightErrorCycleFinished != null
+            val playErrorOnce = !animSpec.loop && onLightErrorCycleFinished != null
             if (waitingForErrorSettings || (disableContinuousAnimations && !playErrorOnce) || errorCycleFinished) {
                 return@LaunchedEffect
             }
@@ -707,7 +707,7 @@ private fun LamiSpritePlaybackContent(playback: LamiSpritePlayback) = with(playb
                 fun finishErrorCycle() {
                     if (!playErrorOnce) return
                     errorCycleFinished = true
-                    if (resolvedStatus == LamiSpriteStatus.ErrorLight) onLightErrorCycleFinished?.invoke()
+                    onLightErrorCycleFinished?.invoke()
                 }
 
                 if (!animationsEnabled || disableContinuousAnimations) {
@@ -953,7 +953,7 @@ fun LamiStatusSprite(
         }
     }
     val onLightErrorCycleFinished = options.onLightErrorCycleFinished.takeIf { spriteStateForAnim == SpriteState.ERROR }
-    val playErrorOnce = onLightErrorCycleFinished != null
+    val playErrorOnce = resolvedStatus == LamiSpriteStatus.ErrorLight && onLightErrorCycleFinished != null
     val fallbackAnimSpec = remember(resolvedStatus) {
         statusAnimationMap[resolvedStatus] ?: statusAnimationMap.getValue(LamiSpriteStatus.Idle)
     }
@@ -1037,7 +1037,8 @@ fun LamiStatusSprite(
     // Effect を再起動せずに最新設定を即時反映するため rememberUpdatedState を使う
     val insertionSettingsLatest = rememberUpdatedState(insertionSettings)
 
-    val useSyncMode = syncEpochMs > 0L && !playErrorOnce
+    // Chat errors start from the first frame when they become visible, including after speech.
+    val useSyncMode = syncEpochMs > 0L && onLightErrorCycleFinished == null
     val insertionCache = remember(syncEpochMs, resolvedStatus, insertionKey) {
         DeterministicInsertionCache()
     }

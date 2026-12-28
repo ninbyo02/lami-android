@@ -384,6 +384,8 @@ internal class LiveConversationTtsPlayer(
     private var nextSynthesisFailed = false
     private val mouthAnalyses = ConcurrentHashMap<String, AndroidTtsMouthAnalysis>()
     private var player: MediaPlayer? = null
+    private var mediaRoute: MediaPlayerSpeechRoute? = null
+    private var speechOutput: AudioDeviceInfo? = null
     private var progressPoll: Runnable? = null
     private var mouthTrack: LiveVoicePlayback.Track? = null
     private var readyUntilMs = 0L
@@ -467,6 +469,16 @@ internal class LiveConversationTtsPlayer(
     private fun speakInternal(text: String, trace: LiveConversationTtsTrace?, ownsTrace: Boolean) {
         if (engine == null || mutableOfflineVoiceAvailable.value == false) { trace?.finish("voice_unavailable"); return }
         cancelSpeech()
+        speechOutput = runCatching(preferredOutput).getOrElse {
+            trace?.finish("voice_unavailable")
+            publishSpeaking(false)
+            return
+        }
+        if (speechOutput == null && !allowDefaultOutput) {
+            trace?.finish("voice_unavailable")
+            publishSpeaking(false)
+            return
+        }
         pendingText = text
         pendingTrace = trace
         pendingOwnsTrace = ownsTrace
@@ -565,10 +577,10 @@ internal class LiveConversationTtsPlayer(
 
     private fun play(current: Utterance) {
         runCatching {
-            val output = preferredOutput()
-            if (output == null && !allowDefaultOutput) {
-                Log.w(TAG, "Selected TTS output is unavailable")
-                finishSpeech("voice_unavailable")
+            val currentOutput = preferredOutput()
+            val output = speechOutput ?: currentOutput?.also { speechOutput = it }
+            if (output != null && currentOutput?.let(output::matchesSpeechDevice) != true) {
+                finishSpeech("speech_output_unavailable")
                 return
             }
             val media = MediaPlayer()
@@ -585,18 +597,33 @@ internal class LiveConversationTtsPlayer(
                 finishSpeech("voice_unavailable")
                 return
             }
-            media.addOnRoutingChangedListener({ routing ->
-                if (player === media) {
-                    val actual = routing.routedDevice
-                    Log.i(TAG, "TTS output route, preferred=${output?.type} actual=${actual?.type}")
-                }
-            }, mainHandler)
             media.setOnPreparedListener { prepared ->
                 if (player === prepared) {
                     runCatching {
-                        prepared.start()
-                        current.trace?.audioTrackStarted(SystemClock.elapsedRealtime())
-                        observeOutput(prepared, current)
+                        val onSpeechStarted = {
+                            current.trace?.audioTrackStarted(SystemClock.elapsedRealtime())
+                            observeOutput(prepared, current)
+                        }
+                        if (output == null) {
+                            prepared.start()
+                            onSpeechStarted()
+                        } else {
+                            val route = MediaPlayerSpeechRoute(
+                                appContext, prepared, output, mainHandler,
+                                ensureAllowed = {
+                                    if (preferredOutput()?.let(output::matchesSpeechDevice) != true) {
+                                        throw MediaPlayerSpeechRoute.Blocked("Selected speech output changed")
+                                    }
+                                },
+                                onSpeechStarted = onSpeechStarted,
+                                onBlocked = { reason ->
+                                    Log.w(TAG, "TTS output blocked: $reason")
+                                    finishSpeech("speech_output_unavailable")
+                                },
+                            )
+                            mediaRoute = route
+                            route.start()
+                        }
                     }.onFailure { failure ->
                         Log.w(TAG, "TTS playback could not start, error=${failure.javaClass.simpleName}")
                         finishSpeech("failed")
@@ -604,7 +631,8 @@ internal class LiveConversationTtsPlayer(
                 }
             }
             media.setOnCompletionListener { completed ->
-                if (player === completed) finishSentence()
+                if (player !== completed) return@setOnCompletionListener
+                if (mediaRoute?.speechStarted == false) finishSpeech("speech_output_unavailable") else finishSentence()
             }
             media.setOnErrorListener { failed, what, extra ->
                 if (player === failed) {
@@ -664,6 +692,7 @@ internal class LiveConversationTtsPlayer(
         nextUtterance?.file?.delete()
         nextUtterance = null
         nextSynthesisFailed = false
+        speechOutput = null
         pendingSentences.clear()
         mouthTrack?.close()
         mouthTrack = null
@@ -678,6 +707,8 @@ internal class LiveConversationTtsPlayer(
         utterance?.let { mouthAnalyses.remove(it.id) }
         player = null
         utterance = null
+        mediaRoute?.close()
+        mediaRoute = null
         runCatching { media?.release() }
         runCatching { file?.delete() }
     }
