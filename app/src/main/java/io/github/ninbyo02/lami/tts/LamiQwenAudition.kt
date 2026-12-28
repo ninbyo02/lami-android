@@ -235,6 +235,18 @@ private class LamiQwenAuditionSession(
             }
             return
         }
+        if (currentCoroutineContext()[LocalSpeechPlayback] != null) {
+            // The reply player checkpoints one input at a time. Keep native codec/waveform
+            // pipelining inside each input so its PCM is complete when collect returns.
+            var openingPhrase = normalChatPlayback
+            phrases.collect { phrase ->
+                if (phrase.isNotBlank()) {
+                    streamText(phrase, openingPhrase, emit)
+                    openingPhrase = false
+                }
+            }
+            return
+        }
         runSession { runtime, checkActive ->
             if (runtime.supportsCodecPipeline) {
                 runtime.streamPipelinedSynthesis(flow {
