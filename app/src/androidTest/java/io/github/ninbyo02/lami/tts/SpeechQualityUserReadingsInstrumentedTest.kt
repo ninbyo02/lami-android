@@ -21,6 +21,7 @@ class SpeechQualityUserReadingsInstrumentedTest {
         val directory = context.filesDir.resolve("diagnostics/speech-quality-test-user-import-${System.currentTimeMillis()}")
         check(directory.mkdirs())
         val store = SpeechQualityStore(directory)
+        store.setCollectionEnabled(true)
         val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
         store.adoptFingerprint(fingerprint)
         store.update { it.supportedVoice = true }
