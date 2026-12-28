@@ -14,16 +14,61 @@ import org.robolectric.annotation.Config
 class SpeechQualityRecorderTest {
     private val fingerprint = "f".repeat(64)
     private fun store() = SpeechQualityStore(Files.createTempDirectory("speech-quality-recorder").toFile()).also {
-        it.update { state -> state.fingerprint = fingerprint }
+        it.setCollectionEnabled(true)
+        it.adoptFingerprint(fingerprint)
     }
     private fun pcm() = ChatReplyPacing.prepare("科学", listOf(FloatArray(4_800) { .1f }))
+    private fun capture(recorder: SpeechQualityRecorder, store: SpeechQualityStore) =
+        recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
+
+    @Test fun switchingOffAndDeletingInvalidatePartsFromAlreadyStartedPlayback() = runBlocking<Unit> {
+        withTimeout(15_000) {
+            val store = store()
+            SpeechQualityRecorder(store).use { recorder ->
+                recorder.flush()
+                val disabled = capture(recorder, store)
+                disabled.offer("途中の発話", "とちゅう", 5, true, pcm())
+                recorder.flush()
+                assertFalse(store.read().tasks.single().confirmed)
+                store.setCollectionEnabled(false)
+                assertTrue(store.read().tasks.isEmpty())
+                assertTrue(store.audioDirectory.listFiles().orEmpty().isEmpty())
+
+                store.setCollectionEnabled(true)
+                val deleted = capture(recorder, store)
+                deleted.offer("削除の対象", "さくじょ", 5, true, pcm())
+                recorder.flush()
+                assertEquals("削除の対象", store.read().tasks.single().source)
+                store.clearPending()
+                for (old in listOf(disabled, deleted)) {
+                    // The worker can still receive a stale part even if its caller has not observed the change.
+                    old.offer("遅れて届いた区間", "おくれ", 5, true, pcm())
+                    old.markComplete()
+                    old.playbackDrained(0)
+                    old.finish()
+                }
+                recorder.flush()
+                assertTrue(store.read().tasks.isEmpty())
+                assertTrue(store.audioDirectory.listFiles().orEmpty().isEmpty())
+
+                val fresh = capture(recorder, store)
+                fresh.offer("新しい発話", "あたらしい", 5, true, pcm())
+                fresh.markComplete()
+                fresh.playbackDrained(0)
+                fresh.finish()
+                recorder.flush()
+                assertEquals("新しい発話", store.read().tasks.single().source)
+                assertEquals(1, store.read().recorded)
+            }
+        }
+    }
 
     @Test fun allTwentyPhrasesIncludingDuplicatesAreSpoolledInOrderAndSealedOnlyAfterDrain() = runBlocking<Unit> {
         withTimeout(15_000) {
             val store = store()
             SpeechQualityRecorder(store).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), true)
+                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
                 repeat(20) { index -> capture.offer(if (index % 2 == 0) "科学" else "歴史", "科学", 5, true, pcm()) }
                 recorder.flush()
                 assertEquals(20, capture.offeredCount())
@@ -48,7 +93,7 @@ class SpeechQualityRecorderTest {
             val store = store()
             SpeechQualityRecorder(store, maxBufferedFrames = 0).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), true)
+                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
                 repeat(20) { capture.offer("科学", "科学", 5, true, pcm()) }
                 capture.markComplete(); capture.playbackDrained(0); capture.finish()
                 recorder.flush()
@@ -68,7 +113,7 @@ class SpeechQualityRecorderTest {
             val store = store()
             SpeechQualityRecorder(store).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), true)
+                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
                 repeat(5) { capture.offer("科学", "科学", 5, true, pcm()) }
                 recorder.flush()
                 capture.finish(); recorder.flush()
@@ -88,7 +133,7 @@ class SpeechQualityRecorderTest {
             assertTrue(SpeechQualityReading.eligible(source))
             SpeechQualityRecorder(store).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), true)
+                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
                 val longPcm = ChatReplyPcm.prepare(listOf(FloatArray(24_000 * 8) { .1f }))
                 capture.offer(source, source, 5, true, longPcm)
                 capture.markComplete(); capture.playbackDrained(0); capture.finish(); recorder.flush()
@@ -104,7 +149,7 @@ class SpeechQualityRecorderTest {
             val store = store()
             SpeechQualityRecorder(store).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot.EMPTY, true)
+                val capture = recorder.capture(SpeechQualitySnapshot.EMPTY, store.read().recordingGeneration)
                 capture.offer("こんにちは。", "こんにちは。", 5, true, pcm())
                 capture.markComplete(); capture.playbackDrained(0); capture.finish(); recorder.flush()
                 assertEquals(1, store.read().recorded)

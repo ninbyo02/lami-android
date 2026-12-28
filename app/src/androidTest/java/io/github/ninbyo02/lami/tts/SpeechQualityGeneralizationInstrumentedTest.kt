@@ -28,6 +28,7 @@ class SpeechQualityGeneralizationInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 // A synthetic, localized error proposes the lexical correction. Native audio,
@@ -57,7 +58,7 @@ class SpeechQualityGeneralizationInstrumentedTest {
                             .single { it.id == LamiSupertonicNpuBundle.CPU_MODEL_ID }
                         val engine = LamiChatModelVoiceEngine(context, model.id,
                             fallback = { error("Local voice is required") }, resolveModel = { model }, readAheadCompleteReply = true,
-                            captureFactory = { _, _ -> recorder.capture(snapshot, true) { done.complete(it) } },
+                            captureFactory = { _, _ -> recorder.capture(snapshot, store.read().recordingGeneration) { done.complete(it) } },
                             playPcm = { chunks, started -> playVoicePcm(chunks, started, output = null,
                                 onTrackReady = { check(it.setVolume(0f) == AudioTrack.SUCCESS) }, onTrackDrained = {}) })
                         try {

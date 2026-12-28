@@ -126,6 +126,22 @@ internal class SpeechQualityStore(val directory: File) {
 
     fun readRequired(): SpeechQualityState = locked { readLocked() }
 
+    fun readWithRetention(now: Long = System.currentTimeMillis()): SpeechQualityState = locked {
+        val state = readLocked()
+        val expiredTask = state.tasks.any {
+            SpeechQualityPolicy.textExpired(it, now) || audioExpired(it, now) && it.leaseUntil <= now
+        }
+        val expiredEvidence = state.evidence.any { evidence ->
+            SpeechQualityPolicy.textExpired(evidence.task, now) || audioExpired(evidence.task, now) &&
+                state.tasks.none { it.id == evidence.id && it.leaseUntil > now }
+        }
+        if (expiredTask || expiredEvidence) {
+            prune(state, now)
+            writeLocked(state)
+        }
+        state
+    }
+
     fun writeStudyReport(): File = locked {
         val bytes = readLocked().study.report().toString(2).toByteArray()
         val file = AtomicFile(directory.resolve("measurement-summary.json"))
@@ -148,16 +164,19 @@ internal class SpeechQualityStore(val directory: File) {
         }
     }
 
-    fun recordPart(task: SpeechQualityTask, pcm: ChatReplyPcm?) {
+    fun recordPart(task: SpeechQualityTask, pcm: ChatReplyPcm?, recordingGeneration: Long? = null) {
         val samples = pcm?.takeIf { it.size <= SpeechQualityPolicy.MAX_CLIP_FRAMES }?.qualitySamples()
         val prepared = task.copy(originalSource = task.originalSource ?: SpeechQualityOrigins.source(task.originalContext, task.source),
             originalContext = task.originalContext?.takeIf { it.length <= 512 }, expected = if (task.expected == "manual")
             SpeechQualityReading.reading(task.nativeText, strict = false) else task.expected,
             clipped = samples?.let { SpeechQualityWave.inspect(it, pitch = false).clipped > 0 } == true)
-        enqueue(prepared, samples)
+        enqueue(prepared, samples, recordingGeneration)
     }
 
-    fun finishCapture(captureId: String, valid: Boolean) = update { state ->
+    fun finishCapture(captureId: String, valid: Boolean, recordingGeneration: Long? = null) = update { state ->
+        if (!state.enabled || recordingGeneration != null && state.recordingGeneration != recordingGeneration) return@update
+        val now = System.currentTimeMillis()
+        state.tasks.removeAll { SpeechQualityPolicy.textExpired(it, now) }
         val indices = state.tasks.indices.filter { state.tasks[it].captureId == captureId && !state.tasks[it].confirmed }
         if (valid) {
             for (index in indices) {
@@ -171,13 +190,28 @@ internal class SpeechQualityStore(val directory: File) {
             val removed = indices.map { state.tasks[it] }.toSet()
             state.tasks.removeAll(removed); state.cancelled += removed.size
         }
-        prune(state)
+        prune(state, now)
     }
 
     fun discardUnfinishedCaptures() = update { state ->
-        val removed = state.tasks.filter { !it.confirmed }.toSet()
-        state.tasks.removeAll(removed); state.cancelled += removed.size
+        discardUnfinishedCaptures(state)
         prune(state)
+    }
+
+    fun setCollectionEnabled(enabled: Boolean): SpeechQualityState = update { state ->
+        if (state.enabled && !enabled) {
+            state.collectionGeneration++
+            discardUnfinishedCaptures(state)
+        }
+        state.enabled = enabled
+        prune(state)
+        state
+    }
+
+    private fun discardUnfinishedCaptures(state: SpeechQualityState) {
+        val before = state.tasks.size
+        state.tasks.removeAll { !it.confirmed }
+        state.cancelled += before - state.tasks.size
     }
 
     private fun rollbackClipped(state: SpeechQualityState, task: SpeechQualityTask) {
@@ -197,6 +231,11 @@ internal class SpeechQualityStore(val directory: File) {
     fun <T> update(block: (SpeechQualityState) -> T): T = locked {
         val state = readLocked()
         val result = block(state)
+        writeLocked(state)
+        result
+    }
+
+    private fun writeLocked(state: SpeechQualityState) {
         val output = stateFile.startWrite()
         try {
             val bytes = gson.toJson(state).toByteArray()
@@ -206,7 +245,6 @@ internal class SpeechQualityStore(val directory: File) {
         } catch (failure: Throwable) {
             stateFile.failWrite(output); throw failure
         }
-        result
     }
 
     fun <T> updateIfReadable(block: (SpeechQualityState) -> T): T? = try {
@@ -546,10 +584,14 @@ internal class SpeechQualityStore(val directory: File) {
         return true
     }
 
-    fun enqueue(incoming: SpeechQualityTask, samples: FloatArray? = null): Boolean = update { state ->
+    fun enqueue(incoming: SpeechQualityTask, samples: FloatArray? = null, recordingGeneration: Long? = null): Boolean = update { state ->
+        val now = System.currentTimeMillis()
+        if (!state.enabled || recordingGeneration != null && state.recordingGeneration != recordingGeneration ||
+            SpeechQualityPolicy.textExpired(incoming, now)) return@update false
         val task = if (incoming.fingerprint.isBlank()) incoming.copy(fingerprint = state.fingerprint,
             evidenceFingerprint = state.fingerprint.takeIf(String::isNotBlank)) else incoming
-        if (!state.enabled || state.tasks.any { it.id == task.id }) return@update false
+        if (state.tasks.size >= SpeechQualityPolicy.MAX_TASKS) prune(state, now)
+        if (state.tasks.any { it.id == task.id }) return@update false
         if (state.fingerprint != task.fingerprint || state.tasks.size >= SpeechQualityPolicy.MAX_TASKS ||
             task.source.length > 256 || task.nativeText.length > 256) {
             state.notRecorded++
@@ -568,7 +610,7 @@ internal class SpeechQualityStore(val directory: File) {
             if (retained.audioUnavailable != null) state.audioUnavailable++
             rollbackClipped(state, retained)
         }
-        prune(state)
+        prune(state, now)
         true
     }
 
@@ -596,7 +638,7 @@ internal class SpeechQualityStore(val directory: File) {
 
     private fun trimEvidence(state: SpeechQualityState, now: Long = System.currentTimeMillis()) {
         val leased = state.tasks.filter { it.evidenceId != null && it.leaseUntil > now }.map { it.evidenceId }.toSet()
-        state.evidence.removeAll { it.id !in leased && now - it.task.createdAt > SpeechQualityEvidencePolicy.TEXT_RETENTION_MS }
+        state.evidence.removeAll { SpeechQualityPolicy.textExpired(it.task, now) }
         val excess = state.evidence.groupBy { it.task.source }.values.flatMap { items ->
             items.sortedByDescending { it.task.createdAt }.drop(SpeechQualityEvidencePolicy.MAX_PER_SOURCE)
         }.map { it.id }.filter { it !in leased }.toSet()
@@ -608,7 +650,7 @@ internal class SpeechQualityStore(val directory: File) {
         state.reviewSnoozed.entries.removeAll { it.value <= now }
         while (state.reviewSnoozed.size > 128) state.reviewSnoozed.remove(state.reviewSnoozed.minBy { it.value }.key)
         val ids = state.evidence.map { it.id }.toSet()
-        state.tasks.removeAll { it.evidenceId != null && it.evidenceId !in ids && it.leaseUntil <= now }
+        state.tasks.removeAll { it.evidenceId != null && it.evidenceId !in ids }
     }
 
     fun syncEvidence() = update { state ->
@@ -624,8 +666,11 @@ internal class SpeechQualityStore(val directory: File) {
         }
     }
 
-    /** Expiring/evicting PCM never discards its pending text or marks it inspected. */
+    private fun audioExpired(task: SpeechQualityTask, now: Long) =
+        task.pcm != null && task.createdAt <= now - SpeechQualityPolicy.RETENTION_MS
+
     fun prune(state: SpeechQualityState, now: Long = System.currentTimeMillis()) {
+        state.tasks.removeAll { SpeechQualityPolicy.textExpired(it, now) }
         while (state.seen.size > 512) state.seen.remove(state.seen.minBy { it.value }.key)
         trimEvidence(state, now)
         trimReadingContexts(state)
@@ -643,7 +688,7 @@ internal class SpeechQualityStore(val directory: File) {
             val name = task.pcm ?: continue
             if (state.tasks.any { it.id == task.id && it.leaseUntil > now }) continue
             val file = audioDirectory.resolve(name)
-            val expired = now - task.createdAt > SpeechQualityPolicy.RETENTION_MS
+            val expired = audioExpired(task, now)
             if (!expired && bytes <= SpeechQualityPolicy.MAX_AUDIO_BYTES && file.isFile) continue
             bytes -= file.length(); file.delete()
             val why = if (expired) "expired" else "storage"
@@ -698,6 +743,11 @@ internal class SpeechQualityStore(val directory: File) {
         observation: SpeechQualityObservation? = null, reason: String? = null) = update { state ->
         val current = state.tasks.firstOrNull { it.id == task.id && it.owner == task.owner } ?: return@update
         if (!state.enabled || state.fingerprint != task.fingerprint) return@update
+        val now = System.currentTimeMillis()
+        if (SpeechQualityPolicy.textExpired(current, now)) {
+            prune(state, now)
+            return@update
+        }
         if (task.assessmentKey != null && task.assessmentKey != SpeechQualityEvidencePolicy.key(state, current)) {
             val index = state.tasks.indexOf(current)
             state.tasks[index] = current.copy(owner = "", leaseUntil = 0, candidate = 0)
@@ -776,8 +826,10 @@ internal class SpeechQualityStore(val directory: File) {
     }
 
     fun clearPending() = update { state ->
+        state.collectionGeneration++
         state.tasks.clear(); state.evidence.clear(); state.reviewSnoozed.clear(); state.userChecks.removeAll { it.pending }; state.userAuditRequested = false
         state.lastError = ""; prune(state)
+        state
     }
 
     companion object {
