@@ -15,7 +15,8 @@ import org.robolectric.annotation.Config
 class SpeechQualityAdaptiveTest {
     private val fingerprint = "f".repeat(64)
     private fun store() = SpeechQualityStore(Files.createTempDirectory("adaptive-pronunciation-").toFile()).also {
-        it.update { state -> state.fingerprint = fingerprint }
+        it.setCollectionEnabled(true)
+        it.adoptFingerprint(fingerprint)
     }
     private fun phones(text: String) = SpeechQualityPhones(SpeechQualityPhonemes.expected(SpeechQualityReading.canonical(text))!!, .99f, .98f)
     private fun audio(pitch: Float = 360f, frames: Int = 48_000, clipped: Int = 0, jumps: Int = 0) =
@@ -134,7 +135,7 @@ class SpeechQualityAdaptiveTest {
         store.addUserReading("短い物語", "みじかいものがたり")
         val id = speechQualityHash("conversation")
         store.enqueue(SpeechQualityTask(id, fingerprint, "物語をおはなしします。", "ものがたりをおはなしします。", 7,
-            true, null, null, "actual", 1, captureId = "reply", evidenceFingerprint = fingerprint))
+            true, null, null, "actual", System.currentTimeMillis(), captureId = "reply", evidenceFingerprint = fingerprint))
         val plans = SpeechQualityUserReadings.plans(store.read())
         val check = plans.single { it.word == "物語" }
         assertTrue(check.cases.any { it.label == "実際の発話1" })
@@ -142,7 +143,7 @@ class SpeechQualityAdaptiveTest {
         store.update { it.tasks.removeAll { task -> task.captureId == "reply" } }
         assertEquals(check.signature, SpeechQualityUserReadings.plans(store.read()).single { it.word == "物語" }.signature)
         store.enqueue(SpeechQualityTask(speechQualityHash("overlap"), fingerprint, "短い物語をおはなしします。", "", 7,
-            true, null, null, "actual-2", 2, captureId = "reply2", evidenceFingerprint = fingerprint))
+            true, null, null, "actual-2", System.currentTimeMillis(), captureId = "reply2", evidenceFingerprint = fingerprint))
         assertFalse(SpeechQualityUserReadings.plans(store.read()).single { it.word == "物語" }.cases.any { it.source.startsWith("短い物語") })
     }
 
@@ -167,7 +168,7 @@ class SpeechQualityAdaptiveTest {
         store.update { state -> state.rules[0] = state.rules[0].copy(tuning = tuning) }
         repeat(2) { n ->
             store.enqueue(SpeechQualityTask(speechQualityHash("old-$n"), fingerprint, "物語", "モノガタリ", 7, true,
-                null, null, "old", n.toLong(), appliedRule = id, voiceSeed = 42))
+                null, null, "old", System.currentTimeMillis(), appliedRule = id, voiceSeed = 42))
             store.finish(store.claim("worker")!!, "mismatch", "古い設定の音声")
         }
         assertEquals(tuning, store.read().rules.single().tuning)
