@@ -16,6 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
+internal fun AudioDeviceInfo.matchesSpeechDevice(other: AudioDeviceInfo): Boolean =
+    id == other.id && type == other.type && address == other.address
+
+internal fun AudioRouting.speechRoutedDevices(): List<AudioDeviceInfo> =
+    if (Build.VERSION.SDK_INT >= 36) routedDevices else listOfNotNull(routedDevice)
+
 /** The predicted output is used for consent; the player verifies the actual output before speech. */
 internal class RoutedSpeechOutput private constructor(
     val context: Context,
@@ -34,8 +40,7 @@ internal class RoutedSpeechOutput private constructor(
 
     fun sameDevice(other: RoutedSpeechOutput): Boolean = usage == other.usage && matches(other.device)
 
-    fun matches(candidate: AudioDeviceInfo): Boolean =
-        candidate.id == device.id && candidate.type == device.type && candidate.address == device.address
+    fun matches(candidate: AudioDeviceInfo): Boolean = device.matchesSpeechDevice(candidate)
 
     fun isCurrent(): Boolean = current(context, usage)?.let(::sameDevice) == true
 
@@ -132,8 +137,7 @@ internal class SpeechOutputAuthorization(val output: RoutedSpeechOutput, private
         }
     }
 
-    fun actualDevices(routing: AudioRouting): List<AudioDeviceInfo> =
-        if (Build.VERSION.SDK_INT >= 36) routing.routedDevices else listOfNotNull(routing.routedDevice)
+    fun actualDevices(routing: AudioRouting): List<AudioDeviceInfo> = routing.speechRoutedDevices()
 
     fun matchesActual(devices: List<AudioDeviceInfo>): Boolean =
         devices.singleOrNull()?.let(output::matches) == true
