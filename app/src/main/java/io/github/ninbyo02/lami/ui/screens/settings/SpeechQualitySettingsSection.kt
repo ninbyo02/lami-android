@@ -75,14 +75,10 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("端末内の音声改善", style = MaterialTheme.typography.titleMedium)
             Switch(checked = state.enabled, enabled = !state.readFailed, onCheckedChange = { value ->
-                changeStore {
-                    runtime.store.update { it.enabled = value }
-                    if (!value) SpeechQualityJobs.stop(context)
-                    runtime.refresh(); runtime.wake.trySend(Unit)
-                }
+                changeStore { runtime.setCollectionEnabled(value) }
             }, modifier = Modifier.testTag("speech-quality-enabled"))
         }
-        Text("通常チャットとライブ会話で再生が完了した区間を記録し、充電中にLAMIを使用していないとき、順番に無音で検査します。会話・音声入力を優先します。音声は端末内だけに最大128MB、3日間保存します。判断材料待ちの文章は最大256区間、30日間残し、読みなどの根拠が増えたときに再検査します。保存できない音声も文章を残し、再合成して点検します。",
+        Text("オンにすると通常チャットとライブ会話で再生が完了した区間を記録し、充電中にLAMIを使用していないときに無音で検査します。会話・音声入力を優先します。音声は端末内に最大128MB、最長3日間保存します。文章は検査待ちで最大8192区間、判断材料待ちで最大256区間を、記録から最長30日間保存します。音声が残っていない区間は再合成して検査します。",
             style = MaterialTheme.typography.bodySmall)
         if (!supported) Text("自動検査は Supertonic 3 Light5 を使用するときに動作します。", style = MaterialTheme.typography.bodySmall)
         Text("読み一致 ${state.checked} ／ 判定保留 ${state.deferred} ／ 検査待ち ${state.tasks.count { it.confirmed }} ／ 補正 ${rules.count { !it.pendingProof }}",
@@ -126,7 +122,7 @@ internal fun SpeechQualitySettingsSection(appliedModelId: String?, canInspect: B
             } }, enabled = !state.readFailed, modifier = Modifier.testTag("speech-quality-clear")) { Text("検査音声を削除") }
         }
         TextButton(onClick = { changeStore {
-            SpeechQualityJobs.stop(context); runtime.store.clearPending(); runtime.refresh()
+            runtime.clearPending()
         } }, enabled = !state.readFailed, modifier = Modifier.testTag("speech-quality-clear-pending")) { Text("検査待ちの文章と音声を削除") }
         if (running || state.userAuditRequested) TextButton(onClick = { changeStore {
             SpeechQualityJobs.stop(context); runtime.refresh()

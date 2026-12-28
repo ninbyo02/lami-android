@@ -105,7 +105,7 @@ class SpeechQualityStudyTest {
         val store = f.verifiedStore()
         repeat(2) { index ->
             val task = SpeechQualityTask(speechQualityHash("mismatch-$index"), f.fingerprint, "天気を調べます。", "てんきを学びます。",
-                7, true, null, null, "unit", index.toLong(), appliedRule = "parent", generalizedRuleIds = listOf("parent"))
+                7, true, null, null, "unit", System.currentTimeMillis(), appliedRule = "parent", generalizedRuleIds = listOf("parent"))
             store.enqueue(task)
             val owned = store.claim("check-$index")!!
             store.finish(owned, "mismatch", "known wrong phone")

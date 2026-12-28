@@ -43,6 +43,18 @@ class SpeechQualityJobsTest {
         assertEquals("{broken", file.readText())
     }
 
+    @Test fun retentionRemainsScheduledWhenCollectionAndAuditAreOff() {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val cleanup = scheduler.forNamespace(SpeechQualityJobs.RETENTION_NAMESPACE)
+        SpeechQualityJobs.scheduleRetention(context, cleanup)
+        SpeechQualityJobs.stop(context)
+        val retention = cleanup.getPendingJob(SpeechQualityJobs.RETENTION)!!
+        assertTrue(retention.isPeriodic)
+        assertTrue(retention.isPersisted)
+        assertFalse(retention.isRequireCharging)
+        assertFalse(retention.isRequireDeviceIdle)
+    }
+
     @Test fun anOldIdleConstrainedReservationIsReplacedOnUpgrade() {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         scheduler.schedule(JobInfo.Builder(SpeechQualityJobs.PERIODIC, ComponentName(context, SpeechQualityJobService::class.java))
@@ -82,7 +94,8 @@ class SpeechQualityJobsTest {
 
     @Test fun completeSchedulingRejectionDoesNotEraseTheSavedReadingOrResumeRequest() {
         val store = SpeechQualityStore.production(context)
-        store.update { it.fingerprint = "f".repeat(64) }
+        store.setCollectionEnabled(true)
+        store.adoptFingerprint("f".repeat(64))
         store.addUserReading("科学", "かがく"); store.requestUserAudit()
         assertThrows(IllegalStateException::class.java) {
             SpeechQualityJobs.enqueueManual(context, PersistableBundle()) { JobScheduler.RESULT_FAILURE }
@@ -93,7 +106,8 @@ class SpeechQualityJobsTest {
 
     @Test fun pausingForLiveSpeechReleasesOnlyTheOldLeaseAndRetainsCheckpoints() {
         val store = SpeechQualityStore.production(context)
-        store.update { it.fingerprint = "f".repeat(64) }
+        store.setCollectionEnabled(true)
+        store.adoptFingerprint("f".repeat(64))
         store.addUserReading("科学", "かがく"); store.requestUserAudit()
         store.syncUserChecks(store.read().fingerprint, SpeechQualityUserReadings.plans(store.read()))
         val old = store.claim("old-native-worker")!!
@@ -125,6 +139,7 @@ class SpeechQualityJobsTest {
     private fun queuedPlayback(now: Long): Pair<SpeechQualityStore, String> {
         val store = SpeechQualityStore(java.nio.file.Files.createTempDirectory("speech-playback-priority-").toFile())
         val fp = "f".repeat(64)
+        store.setCollectionEnabled(true)
         store.adoptFingerprint(fp)
         store.addUserReading("天気", "てんき")
         store.syncUserChecks(fp, SpeechQualityUserReadings.plans(store.read()))

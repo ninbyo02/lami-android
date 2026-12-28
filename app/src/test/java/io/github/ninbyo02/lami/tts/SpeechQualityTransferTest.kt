@@ -15,6 +15,7 @@ internal object SpeechQualityTransferFixtures {
         checkNotNull(SpeechQualityReading.reading(text, strict = false)), SpeechQualityReading.kana(text))!!, .99f, .98f)
     fun proposal() = checkNotNull(SpeechQualityTransfers.propose("天気", SpeechQualityProfile("てんき", 7), phones("科学")))
     fun store() = SpeechQualityStore(Files.createTempDirectory("speech-transfer-").toFile()).also {
+        it.setCollectionEnabled(true)
         it.adoptFingerprint(fingerprint)
         it.update { state -> state.rules += SpeechQualityRule("parent", fingerprint, "天気",
             LamiSupertonicJapaneseText.nativeInput("天気"), SpeechQualityProfile("てんき", 7), "auto", 1, transfer = proposal()) }
