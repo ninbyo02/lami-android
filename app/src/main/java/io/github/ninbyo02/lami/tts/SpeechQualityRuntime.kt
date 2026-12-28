@@ -34,6 +34,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** No disk, recognizer or model initialization is performed by [currentSnapshot]. */
@@ -56,8 +57,8 @@ internal object SpeechQualityRuntime {
         private val recordingFailures = AtomicInteger()
         val recorder = SpeechQualityRecorder(store, onSaved = { refresh() }, onFailure = {
             recordingFailures.incrementAndGet()
-            state.value = state.value.copy(lastError = "検査記録を保存できませんでした。記録できなかった区間があります。")
-        })
+            state.update { it.copy(lastError = "検査記録を保存できませんでした。記録できなかった区間があります。") }
+        }, isCurrent = { state.value.recordingGeneration == it })
         @Volatile var supported = false
 
         init {
@@ -79,7 +80,7 @@ internal object SpeechQualityRuntime {
                         catch (failure: Throwable) { file.failWrite(output); throw failure }
                         if (!live) SpeechQualityJobs.schedule(context)
                     }.onFailure {
-                        state.value = state.value.copy(lastError = "検査を待機しています。通常の会話は継続します。")
+                        state.update { it.copy(lastError = "検査を待機しています。通常の会話は継続します。") }
                     }
                 }
             }
@@ -96,7 +97,7 @@ internal object SpeechQualityRuntime {
         fun refresh() = synchronized(refreshLock) {
             runCatching {
                 val fingerprint = SpeechQualityFingerprint.load(context, store.directory)
-                val updated = if (fingerprint != null) store.adoptFingerprint(fingerprint) else store.readRequired()
+                val updated = if (fingerprint != null) store.adoptFingerprint(fingerprint) else store.readWithRetention()
                 val prepared = SpeechQualitySnapshot(updated.fingerprint, updated.rules)
                 nextReplySnapshot = prepared
                 state.value = if (recordingFailures.get() == 0) updated else updated.copy(
@@ -111,6 +112,17 @@ internal object SpeechQualityRuntime {
                     state.value = state.value.copy(lastError = "音声モデルの準備を待っています。")
                 }
             }
+        }
+
+        fun setCollectionEnabled(enabled: Boolean) = synchronized(refreshLock) {
+            state.value = store.setCollectionEnabled(enabled)
+            if (!enabled) SpeechQualityJobs.stop(context)
+            wake.trySend(Unit)
+        }
+
+        fun clearPending() = synchronized(refreshLock) {
+            SpeechQualityJobs.stop(context)
+            state.value = store.clearPending()
         }
 
         // Closeable keeps this app-owned lease off D8's AutoCloseable dispatcher.
@@ -128,7 +140,7 @@ internal object SpeechQualityRuntime {
 
         fun begin(modelId: String): SpeechQualityCapture? {
             if (!modelId.isSupertonicLight5Voice()) return null
-            return recorder.capture(nextReplySnapshot, state.value.enabled)
+            return recorder.capture(nextReplySnapshot, state.value.recordingGeneration)
         }
     }
 
@@ -160,6 +172,7 @@ internal class SpeechQualityCapture(
     private val collect: Boolean,
     private val onComplete: (SpeechQualityCapture) -> Unit = {},
     private val onPart: ((Part) -> Unit)? = null,
+    private val collectionAllowed: () -> Boolean = { true },
     private val onFinished: ((Boolean) -> Unit)? = null,
 ) : ThreadContextElement<SpeechQualityCapture?>, AbstractCoroutineContextElement(Key) {
     internal data class Part(val source: String, val nativeText: String, val steps: Int, val cpu: Boolean,
@@ -175,7 +188,7 @@ internal class SpeechQualityCapture(
     @Volatile private var complete = false
     @Volatile private var drained = false
     @Volatile private var underruns = -1
-    val collecting: Boolean get() = collect
+    val collecting: Boolean get() = collect && collectionAllowed()
 
     fun decision(text: String, baseline: String): SpeechQualityDecision? {
         val key = text + '\u0000' + baseline
@@ -186,14 +199,14 @@ internal class SpeechQualityCapture(
     fun cacheKey(text: String, baseline: String): String = decision(text, baseline)?.let { "$text#quality:${it.cacheSuffix}" } ?: text
 
     fun rememberSource(original: String, phrases: List<String>) {
-        if (!collect || original.length > 512 || originals.size >= 64) return
+        if (!collecting || original.length > 512 || originals.size >= 64) return
         for (phrase in phrases) if (phrase.isNotBlank() && !ChatReplyPacing.isComma(phrase))
             originals.getOrPut(phrase) { java.util.concurrent.ConcurrentLinkedQueue() }.apply { if (size < 8) add(original) }
     }
 
     @Synchronized fun offer(source: String, baseline: String, steps: Int, cpu: Boolean, pcm: ChatReplyPcm?,
         comparisonProfile: SpeechQualityProfile? = null) {
-        if (!collect || source.isBlank() || ChatReplyPacing.isComma(source)) return
+        if (!collecting || source.isBlank() || ChatReplyPacing.isComma(source)) return
         val decision = decision(source, baseline)
         val context = "$id:$offered"
         val part = Part(source, decision?.nativeText ?: baseline, decision?.steps ?: steps,
@@ -207,7 +220,7 @@ internal class SpeechQualityCapture(
     fun playbackDrained(underruns: Int) { drained = true; this.underruns = underruns }
     fun finish() {
         if (!finished.compareAndSet(false, true)) return
-        val valid = collect && complete && drained && underruns == 0
+        val valid = collecting && complete && drained && underruns == 0
         onFinished?.invoke(valid)
         if (valid && onPart == null && parts.isNotEmpty()) onComplete(this)
     }
@@ -223,16 +236,20 @@ internal class SpeechQualityCapture(
 }
 
 /** A long streaming phrase loses its PCM, not its pending text or its missing-audio count. */
-internal class SpeechQualityStreamSamples(private val limit: Int = SpeechQualityPolicy.MAX_CLIP_FRAMES) {
+internal class SpeechQualityStreamSamples(
+    private val limit: Int = SpeechQualityPolicy.MAX_CLIP_FRAMES,
+    private val capture: SpeechQualityCapture? = SpeechQualityCapture.current(),
+) {
     private val parts = mutableListOf<FloatArray>()
     private var frames = 0
     private var overflow = false
     fun add(samples: FloatArray) {
         if (overflow) return
-        if (samples.size > limit - frames) { parts.clear(); overflow = true; return }
+        if (capture?.collecting == false || samples.size > limit - frames) { parts.clear(); overflow = true; return }
         parts += samples.copyOf(); frames += samples.size
     }
-    fun finish(): ChatReplyPcm? = if (overflow || frames == 0) null else ChatReplyPcm.recorded(parts)
+    fun finish(): ChatReplyPcm? =
+        if (overflow || frames == 0 || capture?.collecting == false) null else ChatReplyPcm.recorded(parts)
 }
 
 internal object SpeechQualityFingerprint {
@@ -332,6 +349,10 @@ class SpeechQualityInitProvider : ContentProvider() {
         val app = context?.applicationContext as? Application ?: return false
         if (SpeechQualityRuntime.testRuntime()) return true
         val runtime = SpeechQualityRuntime.initialize(app)
+        runtime.scope.launch {
+            runCatching { SpeechQualityJobs.scheduleRetention(app) }
+                .onFailure { android.util.Log.w("LamiSpeechQuality", "retention_schedule_deferred", it) }
+        }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) { runtime.scope.launch { runtime.refresh() } }
         }, IntentFilter(SpeechQualityRuntime.ACTION_UPDATED), Context.RECEIVER_NOT_EXPORTED)

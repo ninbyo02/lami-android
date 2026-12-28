@@ -17,6 +17,7 @@ class SpeechQualityAdaptiveInstrumentedTest {
         val directory = context.filesDir.resolve("diagnostics/speech-quality-test-adaptive-${System.currentTimeMillis()}")
         check(directory.mkdirs())
         val store = SpeechQualityStore(directory)
+        store.setCollectionEnabled(true)
         val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
         store.adoptFingerprint(fingerprint)
         val saved = SpeechQualityStore.production(context).read().rules.filter { it.active && it.origin == "user" }.sortedBy { it.createdAt }

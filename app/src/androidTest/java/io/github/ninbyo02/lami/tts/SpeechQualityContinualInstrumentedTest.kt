@@ -54,6 +54,7 @@ class SpeechQualityContinualInstrumentedTest {
     @Test fun savedCorrectionReachesNewSentencesAndUndoRestoresWarmAudio() = runBlocking<Unit> {
         probe("transfer") { directory, report ->
             val store = SpeechQualityStore(directory)
+            store.setCollectionEnabled(true)
             val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
             store.adoptFingerprint(fingerprint)
             // Controlled wrong dictionary entry; this is not a naturally observed model error.
@@ -107,6 +108,8 @@ class SpeechQualityContinualInstrumentedTest {
             withTimeout(10_000) { while (!runtime.supported) delay(25) }
             val priority = runtime.priority()
             val store = runtime.store
+            val wasEnabled = store.readRequired().enabled
+            runtime.setCollectionEnabled(true)
             runtime.refresh()
             runtime.recorder.flush()
             val lastUnderruns = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -174,6 +177,7 @@ class SpeechQualityContinualInstrumentedTest {
             } finally {
                 engine.shutdownAndAwait()
                 readingId?.let(store::revoke)
+                runtime.setCollectionEnabled(wasEnabled)
                 preferences.setTtsVoiceModelId(oldVoice)
                 priority.close()
                 withTimeout(10_000) { while (runtime.supported != ("supertonic3" in oldVoice && "light5" in oldVoice)) delay(25) }
@@ -212,6 +216,7 @@ class SpeechQualityContinualInstrumentedTest {
                                 .put("phone_difference", SpeechQualityPhonemes.differences(reference, recognizedPhones.phones))
                             rows.put(row)
                             val store = SpeechQualityStore(directory.resolve("control-$index"))
+                            store.setCollectionEnabled(true)
                             store.adoptFingerprint(fingerprint)
                             val id = speechQualityHash("controlled-omission-$index")
                             store.enqueue(SpeechQualityTask(id, fingerprint, source, spoken, 7, true, null, "$id.pcm",
@@ -240,13 +245,14 @@ class SpeechQualityContinualInstrumentedTest {
     @Test fun aRealMidSpeechSupplyGapStillExcludesTheRecording() = runBlocking<Unit> {
         probe("real-gap") { directory, report ->
             val store = SpeechQualityStore(directory)
+            store.setCollectionEnabled(true)
             val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
             store.adoptFingerprint(fingerprint)
             val samples = FloatArray(9_600) { (.1 * kotlin.math.sin(2 * Math.PI * 440 * it / 24_000)).toFloat() }
             var underruns = -1
             SpeechQualityRecorder(store).use { recorder ->
                 recorder.flush()
-                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), true)
+                val capture = recorder.capture(SpeechQualitySnapshot(fingerprint, emptyList()), store.read().recordingGeneration)
                 capture.offer("科学", LamiSupertonicJapaneseText.nativeInput("科学"), 5, true,
                     ChatReplyPacing.prepare("科学", listOf(samples)))
                 try {

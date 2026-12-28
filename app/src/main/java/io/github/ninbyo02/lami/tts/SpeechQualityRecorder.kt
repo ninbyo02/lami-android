@@ -18,10 +18,11 @@ internal class SpeechQualityRecorder(
     private val onSaved: () -> Unit = {},
     private val onFailure: () -> Unit = {},
     private val maxBufferedFrames: Int = 2_000_000,
+    private val isCurrent: (Long) -> Boolean = { true },
 ) : AutoCloseable {
     private sealed interface Entry {
-        data class Part(val task: SpeechQualityTask, val pcm: ChatReplyPcm?) : Entry
-        data class Seal(val captureId: String, val valid: Boolean) : Entry
+        data class Part(val task: SpeechQualityTask, val pcm: ChatReplyPcm?, val generation: Long) : Entry
+        data class Seal(val captureId: String, val valid: Boolean, val generation: Long) : Entry
         data class Flush(val result: CompletableDeferred<Unit>) : Entry
     }
     private val pending = ConcurrentLinkedQueue<Entry>()
@@ -50,8 +51,8 @@ internal class SpeechQualityRecorder(
             val entry = pending.poll() ?: break
             try {
                 when (entry) {
-                    is Entry.Part -> store.recordPart(entry.task, entry.pcm)
-                    is Entry.Seal -> store.finishCapture(entry.captureId, entry.valid)
+                    is Entry.Part -> if (isCurrent(entry.generation)) store.recordPart(entry.task, entry.pcm, entry.generation)
+                    is Entry.Seal -> store.finishCapture(entry.captureId, entry.valid, entry.generation)
                     is Entry.Flush -> entry.result.complete(Unit)
                 }
             } catch (failure: Exception) {
@@ -77,10 +78,11 @@ internal class SpeechQualityRecorder(
 
     private fun submit(entry: Entry) { pending.add(entry); wake.trySend(Unit) }
 
-    fun capture(snapshot: SpeechQualitySnapshot, enabled: Boolean, onFinished: (Boolean) -> Unit = {}): SpeechQualityCapture {
+    fun capture(snapshot: SpeechQualitySnapshot, generation: Long?, onFinished: (Boolean) -> Unit = {}): SpeechQualityCapture {
+        if (generation == null) return SpeechQualityCapture(snapshot, collect = false, onFinished = onFinished)
         val sampleKind = if (SpeechQualityRuntime.testRuntime()) "test_playback" else "live_playback"
         lateinit var capture: SpeechQualityCapture
-        capture = SpeechQualityCapture(snapshot, enabled,
+        capture = SpeechQualityCapture(snapshot, collect = true,
             onPart = { part ->
                 val retained = part.pcm?.let(::reserve) == true
                 val manual = snapshot.rules.any { it.id in part.ruleIds.orEmpty().ifEmpty { listOfNotNull(part.ruleId) } && it.origin == "user" }
@@ -92,9 +94,10 @@ internal class SpeechQualityRecorder(
                     appliedRuleIds = part.ruleIds, sampleKind = sampleKind, comparisonProfile = part.comparisonProfile,
                     generalizedRuleIds = part.generalizedRuleIds, originalContext = part.originalContext,
                     audioUnavailable = if (retained) null else if (part.pcm == null || part.pcm.size > SpeechQualityPolicy.MAX_CLIP_FRAMES) "length" else "memory")
-                submit(Entry.Part(task, part.pcm.takeIf { retained }))
+                submit(Entry.Part(task, part.pcm.takeIf { retained }, generation))
             },
-            onFinished = { valid -> submit(Entry.Seal(capture.id, valid)); onFinished(valid) })
+            collectionAllowed = { isCurrent(generation) },
+            onFinished = { valid -> submit(Entry.Seal(capture.id, valid, generation)); onFinished(valid) })
         return capture
     }
 

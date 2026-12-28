@@ -29,6 +29,7 @@ class SpeechQualityEvidenceInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 val legacy = checkNotNull(InstrumentationRegistry.getArguments().getString("speechQualityLegacyFingerprint"))
@@ -111,7 +112,7 @@ class SpeechQualityEvidenceInstrumentedTest {
                         val done = CompletableDeferred<Boolean>()
                         val engine = LamiChatModelVoiceEngine(context, model.id,
                             fallback = { error("Local speech is required") }, resolveModel = { model }, readAheadCompleteReply = true,
-                            captureFactory = { _, _ -> recorder.capture(snapshot, true) { done.complete(it) } },
+                            captureFactory = { _, _ -> recorder.capture(snapshot, store.read().recordingGeneration) { done.complete(it) } },
                             playPcm = { chunks, started -> playVoicePcm(chunks, started, output = null,
                                 onTrackReady = { check(it.setVolume(0f) == AudioTrack.SUCCESS) }, onTrackDrained = {}) })
                         try {
