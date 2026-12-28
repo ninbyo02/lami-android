@@ -10,10 +10,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -104,7 +107,7 @@ class ChatHeaderPlaybackInstrumentedTest {
         waitForSpriteDebug("resolvedStatus=Ready spriteState=READY")
     }
 
-    @Test fun codexErrorPlaysTheSelectedAnimationOnceAfterSpeech() = runBlocking {
+    @Test fun codexHeavyErrorKeepsAnimatingAndLightErrorReturnsToReadyAfterSpeech() = runBlocking {
         val preferences = SettingsPreferences(compose.activity.applicationContext)
         preferences.clearAllPreferencesForTest()
         try {
@@ -118,6 +121,7 @@ class ChatHeaderPlaybackInstrumentedTest {
             val speech = requireNotNull(playback.begin(LiveVoiceOutput.ANDROID_REPLY))
             speech.present(LiveVoiceMouth.SMALL)
             var status by mutableStateOf(LamiStatus.ERROR)
+            var showSpriteDebug by mutableStateOf(true)
             val dismissLightError: () -> Unit = { status = LamiStatus.READY }
             val epoch = SystemClock.uptimeMillis()
 
@@ -136,6 +140,7 @@ class ChatHeaderPlaybackInstrumentedTest {
                             availableModels = emptyList(),
                             onSelectModel = {},
                             onNavigateSettings = {},
+                            debugOverlayEnabled = showSpriteDebug,
                             syncEpochMs = epoch,
                             onLightErrorCycleFinished = dismissLightError,
                         )
@@ -147,10 +152,20 @@ class ChatHeaderPlaybackInstrumentedTest {
             compose.runOnIdle { speech.close() }
             waitForSpriteDebug("resolvedStatus=ErrorHeavy spriteState=ERROR", advanceClock = true)
             waitForSpriteDebug("baseFrames=[2, 3, 2, 2, 2] baseIntervalMs=300", advanceClock = true)
-            compose.mainClock.advanceTimeBy(1_900)
-            assertEquals(2, currentFrame())
-            compose.mainClock.advanceTimeBy(250)
-            assertEquals(2, currentFrame())
+            compose.mainClock.advanceTimeBy(1_600)
+            compose.runOnIdle { showSpriteDebug = false }
+            compose.mainClock.advanceTimeByFrame()
+            val avatar = compose.onNodeWithContentDescription("Lami コントロールを開く")
+            val firstImage = avatar.captureToImage().asAndroidBitmap()
+            val stillAnimating = (1..10).any {
+                compose.mainClock.advanceTimeBy(96)
+                !firstImage.sameAs(avatar.captureToImage().asAndroidBitmap())
+            }
+            assertTrue("The heavy error avatar must keep changing after its first cycle", stillAnimating)
+            compose.runOnIdle {
+                assertEquals(LamiStatus.ERROR, status)
+                showSpriteDebug = true
+            }
 
             preferences.saveSelectedKey(SpriteState.ERROR, "ErrorLight")
             waitForSpriteDebug("baseFrames=[7, 5] baseIntervalMs=200", advanceClock = true)
