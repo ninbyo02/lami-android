@@ -51,14 +51,15 @@ class NaturalConversationPolicyTest {
     }
 
     @Test fun ordinaryQuestionsKeepGreetingExamplesOutOfTheSharedGuidance() {
-        for (prompt in listOf("調子はどう", "今日はどう？", "ただいま。調子はどう？")) {
+        for (prompt in listOf("調子はどう", "それの調子はどう？", "ただいま。調子はどう？")) {
             assertNull(NaturalConversationPolicy.socialKind(prompt))
             assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat(prompt))
             assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS, NaturalConversationPolicy.forRemote(null, false, prompt))
         }
         val persistent = NaturalConversationPolicy.forLocalPersistent(ConversationStyleSelection.Neutral)
         for (instruction in listOf(persistent, NaturalConversationPolicy.REMOTE_INSTRUCTIONS, LIVE_CONVERSATION_INSTRUCTIONS)) {
-            assertTrue(instruction.contains("最新の発言の意図に直接答える"))
+            assertTrue(instruction.contains("最新の発言に直接答える"))
+            assertTrue(instruction.contains("分かっていることから先に伝え"))
             assertFalse(instruction.contains("おかえり"))
             assertFalse(instruction.contains("寒いんですね"))
         }

@@ -6,14 +6,16 @@ import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
 
 /** Response style only: this does not grant execution authority or alter memory policy. */
 internal object NaturalConversationPolicy {
-    private const val ANSWER_LATEST = "会話の流れを踏まえ、最新の発言の意図に直接答える。"
+    private const val ANSWER_LATEST = "最新の発言に直接答える。"
+    private const val ANSWER_WHAT_IS_KNOWN = "分かっていることから先に伝え、分からない部分はその旨を述べる。"
 
     // All styles share factual grounding. Tools and approvals remain in the agent runtime.
     const val COMMON_GROUNDING = "操作・検索は実際の実行結果に基づく。未確認の環境・記憶は不明と答える。"
 
     const val GUIDANCE = ANSWER_LATEST +
-        "相手の言語で自然に返し、日本語では柔らかいです・ます調を使う。挨拶やお礼にはその言葉に合った返事をし、雑談は短く返す。" +
-        "質問には答えを先に伝え、依頼には指定された内容・詳しさ・形式で応じる。相談は受け止め、誤りには率直に答える。" +
+        "会話の流れから、質問が指している対象や省略された話題を読み取る。" + ANSWER_WHAT_IS_KNOWN +
+        "指定された言語・形式・詳しさに従う。指定がなければ相手の言語を使い、日本語は柔らかいです・ます調を基本にする。" +
+        "挨拶やお礼にはその言葉に合った返事をし、雑談は短く返す。相談は受け止め、誤りには率直に答える。" +
         "意図を文脈から判断できず、答えが変わるときだけ一つ確認する。求められていない助言や申し出は付け足さない。" +
         "相手の体感や体験はその人のものとして受け止め、自分の体調や体験は作らない。" +
         COMMON_GROUNDING
@@ -22,8 +24,8 @@ internal object NaturalConversationPolicy {
 
     // Keep example replies scoped to their matching social turn so they cannot steer unrelated turns.
     const val LOCAL_INSTRUCTIONS = ANSWER_LATEST +
-        "相手の言語で自然に、日本語は柔らかい丁寧語。雑談は短く、依頼は指定の内容と形式に従う。" +
-        "意図を文脈で判断できず答えが変わるときだけ確認する。不要な申し出や、自分の体調・体験の作り話はしない。" +
+        "直前の会話に質問への答えがあれば、それを短く伝える。" + ANSWER_WHAT_IS_KNOWN +
+        "雑談は自然な丁寧語で短く返す。指定の言語・形式に従う。余計な助言や聞き返しは控える。" +
         COMMON_GROUNDING
 
     private val socialKinds = listOf(
