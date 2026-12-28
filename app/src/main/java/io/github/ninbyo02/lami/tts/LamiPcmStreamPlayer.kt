@@ -33,6 +33,7 @@ internal object LamiPcmStreamPlayer {
         eosNowNs: () -> Long = System::nanoTime,
         authorization: SpeechOutputAuthorization? = null,
     ): Stats {
+        val localSpeech = currentCoroutineContext()[LocalSpeechPlayback]
         fun received(chunk: FloatArray) {
             require(chunk.isNotEmpty())
             onProgress(TtsStreamingProgress(TtsStreamEvent.PCM_CHUNK, sampleCount = chunk.size,
@@ -55,10 +56,12 @@ internal object LamiPcmStreamPlayer {
         var stoppedForEos = false
         var completed = false
         var output: LamiPcmOutputRoute? = null
+        var routeFrames = 0
+        fun playbackHead() = (track.playbackHeadPosition - routeFrames).coerceAtLeast(0)
         try {
             check(track.state == AudioTrack.STATE_INITIALIZED)
             val route = LamiPcmOutputRoute(context, track, authorization).also { output = it }
-            val routeFrames = route.prepare()
+            routeFrames = route.prepare()
             var reportedStart = false
             fun reportStarted(playbackStartedAtNs: Long) {
                 if (reportedStart) return
@@ -66,11 +69,12 @@ internal object LamiPcmStreamPlayer {
                 onStarted()
                 onProgress(TtsStreamingProgress(TtsStreamEvent.PLAYBACK_STARTED, timestampNs = playbackStartedAtNs))
             }
-            fun playbackHead() = (track.playbackHeadPosition - routeFrames).coerceAtLeast(0)
             val underrunSession = LamiPlaybackUnderrunAccounting.session(track.underrunCount)
             fun observe(phase: String, pending: Int = 0, capturedHead: Int? = null) {
-                val observer = onSnapshot ?: return
+                if (onSnapshot == null && localSpeech == null) return
                 val head = if (stoppedForEos) null else capturedHead ?: playbackHead()
+                if (head != null && submitted > 0) localSpeech?.presented(head.coerceAtMost(submitted).toLong())
+                val observer = onSnapshot ?: return
                 val rawCount = track.underrunCount
                 observer(LamiPcmPlaybackSnapshot(phase, SystemClock.elapsedRealtimeNanos(),
                     submitted, head, pending, rawCount, underrunSession.observe(rawCount)))
@@ -173,6 +177,9 @@ internal object LamiPcmStreamPlayer {
                         // Failure and cancellation discard queued speech on every output path.
                         runCatching { track.setVolume(0f) }
                         runCatching { track.pause() }
+                        if (localSpeech != null && submitted > 0) {
+                            runCatching { localSpeech.presented(playbackHead().coerceAtMost(submitted).toLong()) }
+                        }
                         runCatching { track.flush() }
                     }
                     if (track.playState != AudioTrack.PLAYSTATE_STOPPED) track.stop()
