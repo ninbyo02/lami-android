@@ -9,20 +9,16 @@ import com.geniex.sdk.bean.GenerationConfig
 import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
-import com.geniex.sdk.bean.ProfilingData
 import com.geniex.sdk.bean.SamplerConfig
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,10 +27,22 @@ import org.json.JSONObject
 /**
  * Reuses weights across turns and resets KV state before sending a full chat history.
  */
-internal class GenieXResidentSession(private val context: Context) {
+internal class GenieXResidentSession(
+    private val openEngine: suspend (File, ComputeTarget) -> Engine,
+    private val verifyModel: suspend (File, () -> Unit) -> Unit = Lfm3ModelPolicy::verify,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+) {
+    constructor(context: Context) : this(openEngine = { model, compute -> SdkEngine.open(context, model, compute) })
+
+    internal interface Engine : AutoCloseable {
+        suspend fun reset()
+        suspend fun stream(turns: List<Turn>, maxTokens: Int): Flow<LlmStreamResult>
+        suspend fun stopStream(): Result<Unit>
+    }
+
     private val mutex = Mutex()
-    private var engine: LlmWrapper? = null
-    private var engineKey: EngineKey? = null
+    private var loaded: LoadedEngine? = null
 
     internal data class Turn(val role: String, val text: String) {
         init {
@@ -81,15 +89,7 @@ internal class GenieXResidentSession(private val context: Context) {
         val compute: ComputeTarget,
     )
 
-    private fun initializeNative() {
-        val sdk = GenieXSdk.getInstance()
-        val error = AtomicReference<String?>(null)
-        sdk.init(context.applicationContext, object : GenieXSdk.InitCallback {
-            override fun onSuccess() = Unit
-            override fun onFailure(reason: String) { error.set(reason) }
-        })
-        check(error.get() == null) { "GenieX init failure: " + error.get() }
-    }
+    private data class LoadedEngine(val key: EngineKey, val engine: Engine)
 
     suspend fun generate(
         model: File,
@@ -99,25 +99,130 @@ internal class GenieXResidentSession(private val context: Context) {
         stop: Deferred<Unit>,
         onChunk: (String) -> Unit,
     ): Outcome = mutex.withLock {
-        withContext(Dispatchers.IO) {
+        withContext(dispatcher) {
             fun checkStopped() {
+                ensureActive()
                 if (stop.isCompleted) throw CancellationException("GenieX request stopped")
             }
 
             checkStopped()
             val key = EngineKey(model.canonicalPath, model.length(), model.lastModified(), compute)
-            val reused = engine != null && key == engineKey
+            val reused = loaded?.key == key
             val loadMs = if (reused) 0L else {
-                val started = SystemClock.elapsedRealtime()
-                Lfm3ModelPolicy.verify(model, ::checkStopped)
+                val started = nowMs()
+                verifyModel(model, ::checkStopped)
                 checkStopped()
-                engine?.close()
-                engine = null
-                engineKey = null
-                initializeNative()
-                engine = LlmWrapper.builder().llmCreateInput(
+                releaseEngine()
+                // Keep ownership of the handle even if cancellation races native creation.
+                withContext(NonCancellable) {
+                    loaded = LoadedEngine(key, openEngine(File(key.modelPath), compute))
+                }
+                nowMs() - started
+            }
+            val engine = checkNotNull(loaded).engine
+            var streamCompleted = false
+            try {
+                checkStopped()
+                if (reused) engine.reset()
+                val stream = engine.stream(turns, maxTokens)
+                checkStopped()
+                val start = nowMs()
+                val text = StringBuilder()
+                var first: Long? = null
+                var chunkCount = 0
+                val profile = consumeGenieXStream(stream, maxTokens, stop, engine::stopStream) { token ->
+                    if (first == null) first = nowMs() - start
+                    text.append(token)
+                    chunkCount++
+                    onChunk(token)
+                }
+                streamCompleted = true
+                checkStopped()
+                Outcome(
+                    text = text.toString(),
+                    compute = compute,
+                    modelReused = reused,
+                    loadMs = loadMs,
+                    generationMs = nowMs() - start,
+                    ttftMs = profile?.ttftMs,
+                    callbackFirstMs = first,
+                    generatedTokens = profile?.generatedTokens,
+                    decodeTps = profile?.decodingSpeed,
+                    promptTokens = profile?.promptTokens,
+                    chunkCount = chunkCount,
+                    stopReason = profile?.stopReason,
+                )
+            } catch (failure: Throwable) {
+                if (failure !is CancellationException || !streamCompleted) {
+                    try {
+                        releaseEngine()
+                    } catch (closeFailure: Throwable) {
+                        if (closeFailure === failure) throw failure
+                        if (failure is CancellationException) {
+                            throw CancellationException("GenieX cancelled and session cleanup failed", failure).apply {
+                                addSuppressed(closeFailure)
+                            }
+                        }
+                        failure.addSuppressed(closeFailure)
+                    }
+                }
+                throw failure
+            }
+        }
+    }
+
+    private fun releaseEngine() {
+        val engine = loaded?.engine ?: return
+        loaded = null
+        engine.close()
+    }
+
+    suspend fun close() = mutex.withLock {
+        withContext(dispatcher) { releaseEngine() }
+    }
+
+    private class SdkEngine(private val wrapper: LlmWrapper) : Engine {
+        override suspend fun reset() {
+            val status = wrapper.reset()
+            check(status == 0) { "GenieX session reset failed: $status" }
+        }
+
+        override suspend fun stream(turns: List<Turn>, maxTokens: Int): Flow<LlmStreamResult> {
+            val template = wrapper.applyChatTemplate(
+                turns.map { ChatMessage(role = it.role, content = it.text) }.toTypedArray(),
+                tools = null,
+                enableThinking = false,
+            ).getOrThrow()
+            val generation = GenerationConfig(
+                maxTokens = maxTokens,
+                samplerConfig = SamplerConfig(
+                    temperature = 0.1f,
+                    topK = 50,
+                    repetitionPenalty = 1.1f,
+                    chatTemplateGrammar = template.chatTemplateGrammar,
+                ),
+            )
+            return wrapper.generateStreamFlow(template.formattedText, config = generation)
+        }
+
+        override suspend fun stopStream(): Result<Unit> = wrapper.stopStream()
+
+        override fun close() {
+            val status = wrapper.destroy()
+            check(status == 0) { "GenieX session destruction failed: $status" }
+        }
+
+        companion object {
+            suspend fun open(context: Context, model: File, compute: ComputeTarget): SdkEngine {
+                val error = AtomicReference<String?>(null)
+                GenieXSdk.getInstance().init(context.applicationContext, object : GenieXSdk.InitCallback {
+                    override fun onSuccess() = Unit
+                    override fun onFailure(reason: String) { error.set(reason) }
+                })
+                check(error.get() == null) { "GenieX init failure: " + error.get() }
+                val wrapper = LlmWrapper.builder().llmCreateInput(
                     LlmCreateInput(
-                        model_path = key.modelPath,
+                        model_path = model.path,
                         config = ModelConfig(
                             nCtx = 4096,
                             nThreads = 4,
@@ -127,105 +232,10 @@ internal class GenieXResidentSession(private val context: Context) {
                         ),
                         runtime_id = "llama_cpp",
                         compute_unit = compute.value,
-                    )
-                ).build().getOrThrow()
-                engineKey = key
-                SystemClock.elapsedRealtime() - started
-            }
-            val wrapper = checkNotNull(engine)
-            try {
-                checkStopped()
-                if (reused) {
-                    val resetStatus = wrapper.reset()
-                    check(resetStatus == 0) { "GenieX session reset failed: " + resetStatus }
-                }
-                val template = wrapper.applyChatTemplate(
-                    turns.map { ChatMessage(role = it.role, content = it.text) }.toTypedArray(),
-                    tools = null,
-                    enableThinking = false,
-                ).getOrThrow()
-                checkStopped()
-                val generation = GenerationConfig(
-                    maxTokens = maxTokens,
-                    samplerConfig = SamplerConfig(
-                        temperature = 0.1f,
-                        topK = 50,
-                        repetitionPenalty = 1.1f,
-                        chatTemplateGrammar = template.chatTemplateGrammar,
                     ),
-                )
-                val start = SystemClock.elapsedRealtime()
-                val text = StringBuilder()
-                var first: Long? = null
-                var chunkCount = 0
-                var profile: ProfilingData? = null
-                var finished = false
-                coroutineScope {
-                    val generate = async {
-                        ensureActive()
-                        wrapper.generateStreamFlow(template.formattedText, config = generation).collect { item ->
-                            when (item) {
-                                is LlmStreamResult.Token -> {
-                                    if (first == null) first = SystemClock.elapsedRealtime() - start
-                                    text.append(item.text)
-                                    chunkCount++
-                                    onChunk(item.text)
-                                }
-                                is LlmStreamResult.Completed -> {
-                                    finished = true
-                                    profile = item.profile
-                                }
-                                is LlmStreamResult.Error -> throw IllegalStateException(
-                                    "GenieX streaming error: " + item.throwable
-                                )
-                            }
-                        }
-                    }
-                    val cancellation = launch {
-                        stop.await()
-                        generate.cancel()
-                        withContext(NonCancellable) {
-                            runCatching { wrapper.stopStream() }
-                        }
-                    }
-                    try {
-                        generate.await()
-                    } finally {
-                        cancellation.cancelAndJoin()
-                    }
-                }
-                checkStopped()
-                check(finished) { "The native stream stopped without a completion event" }
-                Outcome(
-                    text = text.toString(),
-                    compute = compute,
-                    modelReused = reused,
-                    loadMs = loadMs,
-                    generationMs = SystemClock.elapsedRealtime() - start,
-                    ttftMs = profile?.ttftMs,
-                    callbackFirstMs = first,
-                    generatedTokens = profile?.generatedTokens,
-                    decodeTps = profile?.decodingSpeed,
-                    promptTokens = profile?.promptTokens,
-                    chunkCount = chunkCount,
-                    stopReason = profile?.stopReason,
-                )
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                wrapper.close()
-                engine = null
-                engineKey = null
-                throw error
+                ).build().getOrThrow()
+                return SdkEngine(wrapper)
             }
-        }
-    }
-
-    suspend fun close() = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            engine?.close()
-            engine = null
-            engineKey = null
         }
     }
 }

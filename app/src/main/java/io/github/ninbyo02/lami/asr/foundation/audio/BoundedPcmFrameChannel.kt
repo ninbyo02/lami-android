@@ -46,6 +46,9 @@ class BoundedPcmFrameChannel(
     private var finished = false
     private var terminalFailure: AudioCaptureFailure? = null
 
+    internal val failure: AudioCaptureFailure?
+        get() = synchronized(monitor) { terminalFailure }
+
     init {
         require(capacityFrames > 0) { "capacityFrames must be positive" }
         slots = Array(capacityFrames) { ShortArray(FRAME_SAMPLES) }
