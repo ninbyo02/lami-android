@@ -7,22 +7,21 @@ internal class JapaneseSpeechStream(private val protectMorphology: Boolean = tru
 
     fun append(text: String, final: Boolean = false): List<String> {
         val joined = pending + text
-        pending = ""
         if (joined.isEmpty()) return emptyList()
         val dateStart = if (protectMorphology) SpeechJapaneseDateTime.pendingStart(joined) else null
         val quantityStart = if (protectMorphology) LamiSupertonicJapaneseText.pendingQuantityStart(joined) else null
         val nameStart = LamiPostalPronunciation.pendingNameCueStart(joined)
         if (final || quantityStart == null && nameStart == null && (joined.last() in "\r\n。.!！?？、，,;；（()）「」『』【】［］[]" ||
-            joined.last() in ":：" && dateStart == null)) return listOf(joined)
+            joined.last() in ":：" && dateStart == null)) return release(joined)
         val placeNames = LamiPostalPronunciation.scanIfPrepared(joined, keepPending = true)
         val contextual = LamiContextualPronunciation.scan(joined, keepPending = true)
         val learnedStart = if (protectMorphology) learned.pendingStart(joined) else null
         if (joined.last().isWhitespace() && quantityStart == null && placeNames.pendingStart == null && nameStart == null &&
             contextual.pendingStart == null && learnedStart == null)
-            return listOf(joined)
+            return release(joined)
         val wordStart = if (protectMorphology) LamiUniDicPronunciation.pendingStreamWordStart(joined) else null
         var start = listOfNotNull(dateStart, quantityStart, wordStart, learnedStart, nameStart, placeNames.pendingStart, contextual.pendingStart).minOrNull()
-            ?: return listOf(joined)
+            ?: return release(joined)
         // Numeric dates have already expanded to kana on this worker. Morphology can
         // retain only ゅうにじ while releasing にじ from the same 22時. Retain the
         // whole spoken counter (and month/day pair), including overlapping ranges.
@@ -36,6 +35,11 @@ internal class JapaneseSpeechStream(private val protectMorphology: Boolean = tru
         pending = joined.substring(start)
         val ready = joined.substring(0, start)
         return if (ready.isEmpty()) emptyList() else listOf(ready)
+    }
+
+    private fun release(text: String): List<String> {
+        pending = ""
+        return listOf(text)
     }
 
     fun finish(): List<String> = pending.takeIf(String::isNotEmpty)?.let { listOf(it) }.orEmpty().also { pending = "" }

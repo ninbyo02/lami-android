@@ -68,6 +68,8 @@ internal class ChatReplyPcm private constructor(private val samples: FloatArray,
         }
     }
 
+    fun copyFrames(start: Int, end: Int): FloatArray = samples.copyOfRange(start, end)
+
     companion object {
         /** Copies completed streaming output without applying a second pacing pass. */
         fun recorded(parts: List<FloatArray>): ChatReplyPcm {
@@ -85,7 +87,10 @@ internal class ChatReplyPcm private constructor(private val samples: FloatArray,
         private const val QUIET_GUARD = 8 * WINDOW
         private const val QUIET_FADE = WINDOW
 
-        fun prepare(parts: List<FloatArray>, trailingPauseMillis: Int = 40): ChatReplyPcm {
+        fun prepare(parts: List<FloatArray>, trailingPauseMillis: Int = 40): ChatReplyPcm =
+            prepare(parts, trailingPauseMillis) {}
+
+        fun prepare(parts: List<FloatArray>, trailingPauseMillis: Int = 40, onCut: (IntRange) -> Unit): ChatReplyPcm {
             require(trailingPauseMillis in 0..240)
             val trailingPause = LamiPcmContract.SAMPLE_RATE * trailingPauseMillis / 1_000
             val samples = FloatArray(parts.sumOf(FloatArray::size))
@@ -100,6 +105,7 @@ internal class ChatReplyPcm private constructor(private val samples: FloatArray,
             var destination = 0
             var quietStart = -1
             fun cut(start: Int, end: Int) {
+                onCut(start until end)
                 val join = destination + start - source
                 samples.copyInto(samples, destination, source, start)
                 destination = join

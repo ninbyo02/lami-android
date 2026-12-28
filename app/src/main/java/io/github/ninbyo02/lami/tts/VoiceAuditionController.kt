@@ -485,6 +485,7 @@ internal suspend fun playVoicePcm(
         return
     }
     val presentation = playbackContext[ChatReplyAudioPresentation]
+    val localSpeech = playbackContext[LocalSpeechPlayback]
     val liveMouth = playbackContext[LiveVoicePlayback]
     val mediaDevice = when {
         communicationUsage -> null
@@ -546,8 +547,9 @@ internal suspend fun playVoicePcm(
                 Log.i("LamiPcmPlayback", "AudioTrack underrun; count=$count played_frames=${track.playbackHeadPosition.toUInt()} elapsed_ms=${SystemClock.elapsedRealtime()}")
             }
         }
-        if (mouthTimeline == null && outputOnset == null && (presentation == null || presented)) return
+        if (localSpeech == null && mouthTimeline == null && outputOnset == null && (presentation == null || presented)) return
         val frame = speechHead()
+        if (audioStarted.isCompleted) localSpeech?.presented(frame)
         val timestampFrame = timestamp?.takeIf { track.getTimestamp(it) }
             ?.let { (it.framePosition - silentFrames).coerceAtLeast(0L) }
         if (outputOnset?.presented(frame, timestampFrame) == true) trace?.audioPresented(SystemClock.elapsedRealtime())
@@ -562,7 +564,7 @@ internal suspend fun playVoicePcm(
         presented = true
         presentation.onPresented()
     }
-    val onProgress: (() -> Unit)? = if (timestamp != null || onTrackProgress != null || mediaDevice != null) {
+    val onProgress: (() -> Unit)? = if (timestamp != null || onTrackProgress != null || mediaDevice != null || localSpeech != null) {
         {
             check(mediaDevice == null || track.isOnBluetoothMediaOutput(mediaDevice)) {
                 "Bluetoothのメディア出力が切断されました"
@@ -685,6 +687,7 @@ internal suspend fun playVoicePcm(
         if (playing) runCatching {
             if (mediaDevice != null && !drained) track.setVolume(0f)
             track.pause()
+            if (audioStarted.isCompleted) localSpeech?.presented(speechHead())
             if (mediaDevice != null && !drained) track.flush()
         }
         try {

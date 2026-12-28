@@ -199,7 +199,7 @@ class LamiLiveVoiceResidentInstrumentedTest {
             playPcm = { chunks, _ ->
                 assertEquals(0.25f, chunks.receive().single(), 0f)
                 firstPcmReceived.complete(Unit)
-                awaitCancellation()
+                assertTrue(chunks.receiveCatching().isClosed)
             },
         )
         val phrases = Channel<String>(capacity = 2)
