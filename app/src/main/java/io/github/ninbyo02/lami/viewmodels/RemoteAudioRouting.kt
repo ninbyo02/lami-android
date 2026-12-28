@@ -1,9 +1,9 @@
 package io.github.ninbyo02.lami.viewmodels
 
-import io.github.ninbyo02.lami.api.ServerHttpClient
-
 import android.content.Context
 import android.os.Build
+import io.github.ninbyo02.lami.api.ServerHttpClient
+import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
 import io.github.ninbyo02.lami.ui.screens.home.LiteRtLmMediaRoute
 import io.github.ninbyo02.lami.ui.screens.home.LiteRtMediaBackend
@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -31,22 +32,47 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
-internal enum class RemoteAudioDelivery { DIRECT, LOCAL_TRANSCRIPT }
+internal data class RemoteAudioRoute(val provider: RemoteProvider, val transcribeLocally: Boolean)
 
-private val lmStudioProbeClient = ServerHttpClient(OkHttpClient.Builder()
-    .callTimeout(3, TimeUnit.SECONDS)
+private const val AUDIO_MODEL_PROBE_TIMEOUT_MS = 3_000L
+private const val MAX_AUDIO_MODEL_PROBE_BYTES = 128 * 1024L
+private val audioModelProbeClient = ServerHttpClient(OkHttpClient.Builder()
+    .callTimeout(AUDIO_MODEL_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .build())
 
-internal suspend fun resolveRemoteAudioDelivery(provider: RemoteProvider, baseUrl: String): RemoteAudioDelivery =
-    when (provider) {
-        RemoteProvider.LM_STUDIO, RemoteProvider.CODEX -> RemoteAudioDelivery.LOCAL_TRANSCRIPT
-        RemoteProvider.OPENAI_COMPATIBLE -> if (probeLmStudio(baseUrl)) {
-            RemoteAudioDelivery.LOCAL_TRANSCRIPT
-        } else {
-            RemoteAudioDelivery.DIRECT
-        }
-        else -> RemoteAudioDelivery.DIRECT
+internal suspend fun resolveRemoteAudioRoute(
+    provider: RemoteProvider,
+    baseUrl: String,
+    connection: StrataConnectionSettings,
+    model: String,
+): RemoteAudioRoute {
+    if (provider != RemoteProvider.OPENAI_COMPATIBLE) {
+        return RemoteAudioRoute(provider, provider == RemoteProvider.LM_STUDIO || provider == RemoteProvider.CODEX)
     }
+    return withTimeoutOrNull(AUDIO_MODEL_PROBE_TIMEOUT_MS) {
+        probeCompatibleAudioRoute(baseUrl, connection, model)
+    } ?: RemoteAudioRoute(provider, transcribeLocally = true)
+}
+
+private suspend fun probeCompatibleAudioRoute(
+    baseUrl: String,
+    connection: StrataConnectionSettings,
+    model: String,
+): RemoteAudioRoute? {
+    val nativeUrl = lmStudioNativeModelsUrl(baseUrl) ?: return null
+    val api = RemoteProvider.OPENAI_COMPATIBLE.toOpenAiCompatibleConfig(baseUrl, connection)
+    val modelsUrl = parseConnectionUrl(api.baseUrl)?.resolve("models") ?: return null
+    val nativeModels = readAudioModelList(nativeUrl, api.defaultApiKey.takeIf { nativeUrl == modelsUrl })
+    if (nativeModels != null && isLmStudioNativeModelsResponse(nativeModels)) {
+        return RemoteAudioRoute(RemoteProvider.LM_STUDIO, transcribeLocally = true)
+    }
+
+    val compatibleModels = if (nativeUrl == modelsUrl) nativeModels else readAudioModelList(modelsUrl, api.defaultApiKey)
+    if (compatibleModels != null && confirmsLlamaCppModel(compatibleModels, model)) {
+        return RemoteAudioRoute(RemoteProvider.OPENAI_COMPATIBLE, transcribeLocally = false)
+    }
+    return null
+}
 
 internal fun lmStudioNativeModelsUrl(baseUrl: String): HttpUrl? {
     val url = parseConnectionUrl(baseUrl) ?: return null
@@ -66,28 +92,37 @@ internal fun isLmStudioNativeModelsResponse(body: String): Boolean {
     }
 }
 
-private suspend fun probeLmStudio(baseUrl: String): Boolean {
-    val url = lmStudioNativeModelsUrl(baseUrl) ?: return false
-    val request = Request.Builder().url(url).header("Accept", "application/json").build()
+private fun confirmsLlamaCppModel(body: String, modelId: String): Boolean {
+    // LM Studio also serves OpenAI-compatible model listings. Require llama.cpp metadata for the selected model.
+    val models = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return false
+    return (0 until models.length()).any { index ->
+        val model = models.optJSONObject(index) ?: return@any false
+        model.optString("id") == modelId && model.optString("object") == "model" &&
+            model.optString("owned_by") == "llamacpp" && (model.has("meta") || model.optJSONObject("architecture") != null)
+    }
+}
+
+private suspend fun readAudioModelList(url: HttpUrl, apiKey: String?): String? {
+    val request = Request.Builder().url(url).header("Accept", "application/json").bearerToken(apiKey).build()
     return suspendCancellableCoroutine { continuation ->
-        val call = lmStudioProbeClient.newCall(request)
+        val call = audioModelProbeClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                continuation.resume(false)
+                continuation.resume(null)
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val isLmStudio = response.use {
-                    if (!it.isSuccessful) return@use false
-                    val source = it.body?.source() ?: return@use false
+                val body = response.use {
+                    if (!it.isSuccessful) return@use null
+                    val source = it.body?.source() ?: return@use null
                     try {
-                        !source.request(128 * 1024L + 1L) && isLmStudioNativeModelsResponse(source.readUtf8())
+                        if (source.request(MAX_AUDIO_MODEL_PROBE_BYTES + 1)) null else source.readUtf8()
                     } catch (_: IOException) {
-                        false
+                        null
                     }
                 }
-                continuation.resume(isLmStudio)
+                continuation.resume(body)
             }
         })
     }
