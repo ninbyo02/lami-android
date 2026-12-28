@@ -53,7 +53,7 @@ internal data class SpeechQualityEvent(val at: Long, val action: String, val sou
 
 @Keep
 internal data class SpeechQualityState(
-    var version: Int = 2, var enabled: Boolean = true, var fingerprint: String = "",
+    var version: Int = 2, var enabled: Boolean = false, var fingerprint: String = "",
     var supportedVoice: Boolean = false, var dailyDay: Long = 0, var dailyCount: Int = 0,
     var checked: Int = 0, var deferred: Int = 0, var improved: Int = 0, var rollbacks: Int = 0,
     var cursor: Int = 0, var corpusFingerprint: String = "", var lastError: String = "",
@@ -72,9 +72,12 @@ internal data class SpeechQualityState(
     val evidence: MutableList<SpeechQualityEvidence> = mutableListOf(),
     val reviewSnoozed: MutableMap<String, Long> = linkedMapOf(),
     val automaticReadingContexts: MutableMap<String, List<String>> = linkedMapOf(),
+    var collectionGeneration: Long = 0,
     // Availability describes this read, independently of the persisted enabled setting.
     @Transient val readFailed: Boolean = false,
-)
+) {
+    val recordingGeneration: Long? get() = collectionGeneration.takeIf { enabled && !readFailed }
+}
 
 internal fun speechQualityHash(text: String): String = MessageDigest.getInstance("SHA-256")
     .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -260,6 +263,9 @@ internal object SpeechQualityPolicy {
     const val MAX_STATE_BYTES = 24 * 1024 * 1024
     const val DAILY_TRIALS = 512
     const val RETENTION_MS = 3 * 24 * 60 * 60 * 1000L
+    const val TEXT_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
+
+    fun textExpired(task: SpeechQualityTask, now: Long): Boolean = task.createdAt <= now - TEXT_RETENTION_MS
 
     fun candidates(task: SpeechQualityTask): List<SpeechQualityProfile> {
         val kana = task.referenceKana ?: SpeechQualityReading.kana(task.source)

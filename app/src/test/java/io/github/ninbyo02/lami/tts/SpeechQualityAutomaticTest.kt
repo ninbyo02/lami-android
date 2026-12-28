@@ -16,6 +16,7 @@ class SpeechQualityAutomaticTest {
     private val expected = SpeechQualityReading.canonical("ものがたり")
 
     private fun store(applied: Boolean = false) = SpeechQualityStore(Files.createTempDirectory("automatic-reading-").toFile()).also {
+        it.setCollectionEnabled(true)
         it.adoptFingerprint(fingerprint)
         if (applied) it.update { state -> state.rules += SpeechQualityRule("existing", fingerprint, "物語", "物語",
             SpeechQualityProfile("ものがたり", 7), "auto", 1) }

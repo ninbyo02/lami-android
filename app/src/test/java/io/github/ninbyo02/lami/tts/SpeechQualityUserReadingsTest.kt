@@ -16,7 +16,8 @@ import org.robolectric.annotation.Config
 class SpeechQualityUserReadingsTest {
     private val fingerprint = "f".repeat(64)
     private fun store() = SpeechQualityStore(Files.createTempDirectory("user-reading-check-").toFile()).also {
-        it.update { state -> state.fingerprint = fingerprint }
+        it.setCollectionEnabled(true)
+        it.adoptFingerprint(fingerprint)
     }
     private fun sync(store: SpeechQualityStore) = store.read().let { state ->
         store.syncUserChecks(state.fingerprint, SpeechQualityUserReadings.plans(state))
@@ -137,6 +138,7 @@ class SpeechQualityUserReadingsTest {
     @Test fun allLight5PlaybackRoutesApplyTheSavedReading() {
         val runtime = SpeechQualityRuntime.Runtime(RuntimeEnvironment.getApplication())
         try {
+            runtime.store.setCollectionEnabled(true)
             runtime.store.adoptFingerprint(fingerprint)
             runtime.store.addUserReading("Nature Remo", "ねいちゃーりも")
             runtime.store.addUserReading("Nature Remoが", "ねいちゃーりもが")
@@ -155,8 +157,7 @@ class SpeechQualityUserReadingsTest {
             }
             assertNull(runtime.begin(ANDROID_VOICE_MODEL_ID))
 
-            runtime.store.update { it.enabled = false }
-            runtime.refresh()
+            runtime.setCollectionEnabled(false)
             val capture = checkNotNull(runtime.begin(LamiSupertonicGpuBundle.MODEL_ID))
             assertFalse(capture.collecting)
             assertEquals("ねいちゃーりも", capture.decision("Nature Remo", "Nature Remo")?.nativeText)
@@ -276,7 +277,7 @@ class SpeechQualityUserReadingsTest {
         val store = store(); store.addUserReading("科学", "かがく")
         store.update { state -> repeat(SpeechQualityPolicy.MAX_TASKS) { n ->
             state.tasks += SpeechQualityTask(speechQualityHash("record-$n"), fingerprint, "記録", "きろく", 5,
-                true, null, null, "actual-$n", n.toLong())
+                true, null, null, "actual-$n", System.currentTimeMillis())
         } }
         store.requestUserAudit(); sync(store)
         assertEquals(1, store.read().userChecks.size)
@@ -305,7 +306,7 @@ class SpeechQualityUserReadingsTest {
         finishUser(store, store.claim("tune")!!, "improved", SpeechQualityProfile("カガク", 5))
         repeat(2) { n ->
             store.enqueue(SpeechQualityTask(speechQualityHash("mismatch$n"), fingerprint, "科学", "カガク", 5,
-                true, null, null, "actual$n", n.toLong(), appliedRule = id))
+                true, null, null, "actual$n", System.currentTimeMillis(), appliedRule = id))
             store.finish(store.claim("actual$n")!!, "mismatch", "照合不一致")
         }
         assertTrue(store.read().rules.single().active)
@@ -315,7 +316,7 @@ class SpeechQualityUserReadingsTest {
         store.requestUserAudit(force = true); sync(store)
         finishUser(store, store.claim("again")!!, "improved", SpeechQualityProfile("カガク", 5))
         store.enqueue(SpeechQualityTask(speechQualityHash("clipping"), fingerprint, "科学", "カガク", 5,
-            true, null, null, "actual-clip", 1, appliedRule = id, captureId = "clip", clipped = true))
+            true, null, null, "actual-clip", System.currentTimeMillis(), appliedRule = id, captureId = "clip", clipped = true))
         assertNull(store.read().rules.single().tuning)
         assertEquals("かがく", store.read().rules.single().profile.nativeText)
     }

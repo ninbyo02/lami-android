@@ -13,6 +13,7 @@ import org.robolectric.annotation.Config
 class SpeechQualityReadingScopeTest {
     private val fingerprint = "f".repeat(64)
     private fun store() = SpeechQualityStore(Files.createTempDirectory("reading-scope-").toFile()).also {
+        it.setCollectionEnabled(true)
         it.adoptFingerprint(fingerprint)
     }
 

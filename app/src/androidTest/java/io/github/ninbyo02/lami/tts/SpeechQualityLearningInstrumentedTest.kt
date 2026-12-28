@@ -44,6 +44,7 @@ class SpeechQualityLearningInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 val completed = CompletableDeferred<SpeechQualityCapture>()
@@ -162,6 +163,7 @@ class SpeechQualityLearningInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 val snapshot = SpeechQualitySnapshot(fingerprint, emptyList())
@@ -179,7 +181,7 @@ class SpeechQualityLearningInstrumentedTest {
                         readAheadCompleteReply = true,
                         playPcm = { chunks, started -> playVoicePcm(chunks, started, output = null,
                             onTrackReady = { check(it.setVolume(0f) == AudioTrack.SUCCESS) }, onTrackDrained = {}) },
-                        captureFactory = { _, _ -> recorder.capture(snapshot, true) { completed.complete(it) }.also(observed::set) })
+                        captureFactory = { _, _ -> recorder.capture(snapshot, store.read().recordingGeneration) { completed.complete(it) }.also(observed::set) })
                     try {
                         engine.speakForReply(-779061, text) {}
                         assertTrue("Actual AudioTrack must drain without underruns", withTimeout(90_000) { completed.await() })
@@ -231,6 +233,7 @@ class SpeechQualityLearningInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 val id = speechQualityHash("intentional-incorrect-reading")
@@ -296,6 +299,7 @@ class SpeechQualityLearningInstrumentedTest {
         try {
             withContext(Dispatchers.IO) {
                 val store = SpeechQualityStore(directory)
+                store.setCollectionEnabled(true)
                 val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
                 store.adoptFingerprint(fingerprint)
                 val cases = JSONArray()

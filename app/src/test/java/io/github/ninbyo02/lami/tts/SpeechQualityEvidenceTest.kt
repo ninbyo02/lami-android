@@ -13,7 +13,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SpeechQualityEvidenceTest {
     private val fingerprint = "f".repeat(64)
-    private fun store() = SpeechQualityStore(Files.createTempDirectory("speech-evidence-").toFile()).also { it.adoptFingerprint(fingerprint) }
+    private fun store() = SpeechQualityStore(Files.createTempDirectory("speech-evidence-").toFile()).also {
+        it.setCollectionEnabled(true)
+        it.adoptFingerprint(fingerprint)
+    }
     private fun recording(n: Int = 0, source: String = "佐藤さんです。", created: Long = System.currentTimeMillis()): SpeechQualityTask {
         val capture = speechQualityHash("capture-$n")
         val context = "$capture:0"
@@ -149,7 +152,23 @@ class SpeechQualityEvidenceTest {
             store.prune(state, now)
         }
         assertEquals(256, store.read().evidence.size)
-        store.update { store.prune(it, now + SpeechQualityEvidencePolicy.TEXT_RETENTION_MS + 1_000) }
+        store.update { store.prune(it, now + SpeechQualityPolicy.TEXT_RETENTION_MS + 1_000) }
+        assertTrue(store.read().evidence.isEmpty())
+    }
+
+    @Test fun aLeaseCannotKeepAnExpiredEvidenceRecordOrItsRecheck() {
+        val store = store()
+        val item = recording()
+        unresolved(store, item)
+        val deadline = item.createdAt + SpeechQualityPolicy.TEXT_RETENTION_MS
+        store.update {
+            it.tasks += item.copy(evidenceId = item.id, owner = "active", leaseUntil = deadline + 120_000)
+        }
+        val expired = store.readWithRetention(deadline)
+        assertTrue(expired.tasks.isEmpty())
+        assertTrue(expired.evidence.isEmpty())
+        assertTrue(store.audioDirectory.listFiles().orEmpty().isEmpty())
+        store.finish(item.copy(owner = "active", evidenceId = item.id), "uncertain", "")
         assertTrue(store.read().evidence.isEmpty())
     }
 

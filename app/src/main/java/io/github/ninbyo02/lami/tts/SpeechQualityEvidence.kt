@@ -20,7 +20,6 @@ internal data class SpeechQualityReview(
 internal object SpeechQualityEvidencePolicy {
     const val MAX_ITEMS = 256
     const val MAX_PER_SOURCE = 3
-    const val TEXT_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
     const val SNOOZE_MS = 7L * 24 * 60 * 60 * 1000
     val reasons = setOf("expected_unknown", "transcript_unknown", "phone_uncertain", "phone_unsupported",
         "recognizer_disagreement", "candidate_exhausted", "old_generation", "audio_error", "manual_uncertain")
@@ -84,7 +83,9 @@ internal object SpeechQualityEvidencePolicy {
 
     fun reviews(state: SpeechQualityState, now: Long = System.currentTimeMillis()): List<SpeechQualityReview> {
         data class Occurrence(val evidence: SpeechQualityEvidence, val word: String, val reading: String?)
-        val occurrences = state.evidence.filter { it.outcome == "uncertain" && it.reason == "expected_unknown" }
+        val occurrences = state.evidence.filter {
+            it.outcome == "uncertain" && it.reason == "expected_unknown" && !SpeechQualityPolicy.textExpired(it.task, now)
+        }
             .filter { reference(state, it.task) == null }.flatMap { item ->
                 reviewWords(item).map { (word, reading) -> Occurrence(item, word, reading) }
             }.distinctBy { it.evidence.id to it.word }
@@ -105,7 +106,8 @@ internal object SpeechQualityEvidencePolicy {
     /** Resolve a displayed confirmation against its original retained record, even if another
      * confirmation meanwhile changed the queue or already supplied a competing reading. */
     fun reviewFromEvidence(state: SpeechQualityState, id: String, evidenceId: String): SpeechQualityReview? {
-        val item = state.evidence.firstOrNull { it.id == evidenceId } ?: return null
+        val now = System.currentTimeMillis()
+        val item = state.evidence.firstOrNull { it.id == evidenceId && !SpeechQualityPolicy.textExpired(it.task, now) } ?: return null
         val (word, reading) = reviewWords(item).firstOrNull { speechQualityHash("reading-review:${it.first}") == id } ?: return null
         return SpeechQualityReview(id, word, item.task.originalSource ?: item.task.source, item.task.source,
             listOfNotNull(reading), 1, item.id)

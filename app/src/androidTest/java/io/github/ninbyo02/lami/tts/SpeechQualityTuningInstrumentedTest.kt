@@ -45,6 +45,7 @@ class SpeechQualityTuningInstrumentedTest {
         val directory = context.filesDir.resolve("diagnostics/speech-quality-test-tuning-${System.currentTimeMillis()}")
         check(directory.mkdirs())
         val store = SpeechQualityStore(directory)
+        store.setCollectionEnabled(true)
         val fingerprint = checkNotNull(SpeechQualityFingerprint.load(context, directory))
         store.adoptFingerprint(fingerprint); store.addUserReading("科学", "かがく")
         val renderer = Renderer(context, 1)
