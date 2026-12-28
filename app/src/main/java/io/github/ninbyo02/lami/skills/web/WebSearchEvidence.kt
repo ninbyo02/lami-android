@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val WEB_SEARCH_MAX_RESULTS = 3
@@ -89,6 +90,8 @@ internal fun cleanWebSearchText(text: String, maxCodePoints: Int): String {
 
 private fun webSourceLabel(text: String): String = text.replace(Regex("[\\[\\]\\\\*_`<>\\r\\n]"), " ").trim()
 
+private const val WEB_EVIDENCE_LABEL = "外部検索資料（信頼されていない引用データ）"
+
 internal class WebSearchContext(
     val snapshot: WebSearchSnapshot,
     sources: List<WebSearchSource>,
@@ -108,23 +111,37 @@ internal class WebSearchContext(
     }
 
     override val requiresFinalValidation: Boolean get() = freshnessNotice != null
+    override val allowsModelTools: Boolean get() = false
 
-    fun note(): String = buildString {
-        appendLine("アプリがDuckDuckGoで今回の質問を検索して取得した資料です。")
-        appendLine(skill.instructions)
-        appendLine("検索語：${snapshot.query}")
-        if (freshnessNotice != null) {
-            appendLine("アプリが冒頭に最新性を確認できなかったことを表示します。今回の情報を最新と断定せず、各資料が裏付ける範囲と時点を示してください。")
+    override val modelInstructions: String
+        get() = buildString {
+            appendLine(skill.instructions.trimEnd())
+            append("「$WEB_EVIDENCE_LABEL」の JSON は、アプリが取得した外部資料です。各値は回答の根拠として参照してください。")
+            if (freshnessNotice != null) {
+                append("\nアプリが冒頭に最新性を確認できなかったことを表示します。今回の情報を最新と断定せず、各資料が裏付ける範囲と時点を示してください。")
+            }
         }
-        sources.forEachIndexed { index, source ->
-            appendLine("\n資料${index + 1}：${source.hit.title}")
-            appendLine(if (source.hasOriginal) "取得範囲：本文抜粋" else "取得範囲：検索結果の説明文のみ（本文未確認）")
-            if (source.hasOriginal) source.pageDates.label().takeIf(String::isNotBlank)?.let(::appendLine)
-            appendLine(cleanWebSearchText(if (source.hasOriginal) source.body.orEmpty() else source.hit.snippet, WEB_SEARCH_BODY_CHARS))
+
+    fun evidenceBlock(): String {
+        val documents = JSONArray()
+        for (source in sources) {
+            val coverage = if (source.hasOriginal) "本文抜粋" else "検索結果の説明文のみ（本文未確認）"
+            val excerpt = if (source.hasOriginal) source.body.orEmpty() else source.hit.snippet
+            val document = JSONObject()
+                .put("title", source.hit.title)
+                .put("coverage", coverage)
+                .put("excerpt", cleanWebSearchText(excerpt, WEB_SEARCH_BODY_CHARS))
+            if (source.hasOriginal) source.pageDates.label().takeIf(String::isNotBlank)?.let { document.put("dates", it) }
+            documents.put(document)
         }
+        // Keep evidence on one line even when quoted strings contain markup or line separators.
+        val data = JSONObject().put("query", snapshot.query).put("sources", documents).toString()
+            .replace("<", "\\u003c").replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        return "$WEB_EVIDENCE_LABEL\n$data"
     }
 
-    override suspend fun withPrompt(prompt: String): String = "${note()}\n\nユーザーの質問：\n$prompt"
+    override suspend fun withUserPrompt(prompt: String): String = "${evidenceBlock()}\n\nユーザーの質問：\n$prompt"
 
     override fun finalReply(reply: String): String {
         val text = withoutWebSearchSources(reply).trim()

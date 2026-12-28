@@ -9,8 +9,13 @@ internal class LocalReplyContext private constructor(
     val webSearch: WebSearchContext?,
 ) : RetrievedReplyContext {
     override val requiresFinalValidation: Boolean get() = weather != null || webSearch?.requiresFinalValidation == true
-    suspend fun note(): String = listOfNotNull(weather?.note(), webSearch?.note()).joinToString("\n\n")
-    override suspend fun withPrompt(prompt: String): String = "${note()}\n\nユーザーの質問：\n$prompt"
+    override val modelInstructions: String? get() = webSearch?.modelInstructions
+    override val allowsModelTools: Boolean get() = webSearch?.allowsModelTools ?: true
+
+    override suspend fun withUserPrompt(prompt: String): String {
+        val evidence = listOfNotNull(weather?.note(), webSearch?.evidenceBlock()).joinToString("\n\n")
+        return "$evidence\n\nユーザーの質問：\n$prompt"
+    }
     override fun finalReply(reply: String): String {
         val grounded = weather?.finalReply(reply) ?: reply
         return webSearch?.finalReply(grounded) ?: grounded
@@ -25,8 +30,17 @@ internal class LocalReplyContext private constructor(
     }
 }
 
-internal suspend fun LocalReplyContext?.withReplyContext(prompt: String): String =
-    this?.withPrompt(prompt) ?: prompt
+internal suspend fun LocalReplyContext?.withReplyContext(prompt: String): String = this?.withPrompt(prompt) ?: prompt
+
+internal suspend fun LocalReplyContext?.withReplyContextAndDeviceTime(prompt: String): String {
+    val modelPrompt = withReplyContext(prompt)
+    val timeRequest = if (this?.webSearch != null) prompt else modelPrompt
+    return localPromptWithDeviceTime(modelPrompt, requestText = timeRequest)
+}
+
+internal inline fun LocalReplyContext?.routeUserActions(route: () -> Unit) {
+    if (this?.allowsModelTools != false) route()
+}
 
 internal fun LocalReplyContext?.finalReplyWithContext(reply: String): String = this?.finalReply(reply) ?: reply
 internal fun LocalReplyContext?.partialReplyWithContext(reply: String): String = this?.partialReply(reply) ?: reply

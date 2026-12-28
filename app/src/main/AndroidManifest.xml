@@ -51,6 +51,9 @@
             <process android:process=":laya_htp">
                 <deny-permission android:name="android.permission.INTERNET" />
             </process>
+            <process android:process=":laya_weather_htp">
+                <deny-permission android:name="android.permission.INTERNET" />
+            </process>
             <process android:process=":kokoro_audition">
                 <deny-permission android:name="android.permission.INTERNET" />
             </process>

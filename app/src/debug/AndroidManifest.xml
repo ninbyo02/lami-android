@@ -17,6 +17,10 @@
             android:exported="false"
             android:process=":laya_htp" />
         <service
+            android:name=".laya.LayaWeatherDecisionService"
+            android:exported="false"
+            android:process=":laya_weather_htp" />
+        <service
             android:name=".tts.LamiQwenBenchmarkTtsService"
             android:enabled="false"
             android:exported="true"

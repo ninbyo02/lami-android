@@ -161,6 +161,26 @@ internal fun ServerSettingsScreen(navController: NavController, hasActiveRemoteR
                         )
                     }
                 }
+                if (activeUrl.isNotBlank() && activeProfile?.provider == RemoteProvider.STRATA) {
+                    val strataUrl = activeUrl
+                    item(key = "strata-device-time:$strataUrl") {
+                        val sharing by remember(preferences, strataUrl) {
+                            preferences.strataDeviceTimeSharingFlow(strataUrl)
+                        }.collectAsState(initial = null)
+                        OutlinedCard {
+                            SettingsToggleRowItem(
+                                headline = "Strata に端末の日時を共有",
+                                supporting = "日時を直接尋ねたとき、この接続先へ端末の時刻とタイムゾーンを送信",
+                                leadingIcon = null,
+                                checked = sharing == true,
+                                enabled = !busy && sharing != null,
+                                onCheckedChange = { value ->
+                                    operate { preferences.saveStrataDeviceTimeSharing(strataUrl, value) }
+                                },
+                            )
+                        }
+                    }
+                }
                 if (notice.isNotBlank()) item { Text(notice) }
                 items(groups, key = { it.host.id }) { group ->
                     var developmentStatus by remember(group.host.codexUrl, group.host.codexKey) {

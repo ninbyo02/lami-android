@@ -9,15 +9,21 @@ import io.github.ninbyo02.lami.asr.foundation.asr.VerifiedModel
 import io.github.ninbyo02.lami.asr.foundation.audio.AudioCaptureInput
 import io.github.ninbyo02.lami.asr.foundation.audio.Pcm16Frame
 import io.github.ninbyo02.lami.asr.foundation.testing.fixtureVerifiedModel
+import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptOrigin
+import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptRevision
+import io.github.ninbyo02.lami.asr.foundation.transcript.TranscriptTiming
+import io.github.ninbyo02.lami.asr.foundation.vad.VadEndpointConfig
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -205,6 +211,135 @@ class PrivacyLocalAsrControllerCloseTest {
     }
 
     @Test
+    fun `meeting recording keeps six seconds of audio captured during decoding`() = runBlocking {
+        assertMeetingBacklogRetained(duringDecode = true)
+    }
+
+    @Test
+    fun `meeting recording keeps six seconds of audio between segments`() = runBlocking {
+        assertMeetingBacklogRetained(duringDecode = false)
+    }
+
+    private suspend fun assertMeetingBacklogRetained(duringDecode: Boolean) = coroutineScope {
+        val decoding = NativeCall()
+        val backlogFrames = 300 // 20 ms per frame.
+        val decodedSamples = mutableListOf<Int>()
+        val engine = Engine { index ->
+            if (index == 1) {
+                Session { if (duringDecode) decoding.pause() }
+            } else {
+                Session(acceptFrame = { frame ->
+                    decodedSamples += frame.copySamples().first().toInt()
+                    if (decodedSamples.size == backlogFrames) listOf(AsrEvent.Endpoint("sample")) else emptyList()
+                })
+            }
+        }
+        val input = CaptureInput(
+            speechFrames = VadEndpointConfig().minimumSpeechFrames,
+            queuedSpeechFrames = backlogFrames,
+        )
+        var acquisitions = 0
+        val controller = controller(engine) {
+            acquisitions++
+            input
+        }
+        try {
+            assertEquals(PrivacyAsrPhase.READY, controller.prepare().phase)
+            val first = async { controller.recordMeetingUtterance() }
+            if (duringDecode) {
+                withTimeout(5_000) { decoding.entered.await() }
+            } else {
+                assertEquals(PrivacyAsrPhase.FINAL, withTimeout(5_000) { first.await() }.phase)
+                controller.releaseReview()
+            }
+
+            input.allowQueuedSpeech()
+            input.awaitQueuedSpeechOrCaptureExit()
+            decoding.resume()
+            if (duringDecode) {
+                assertEquals(PrivacyAsrPhase.FINAL, withTimeout(5_000) { first.await() }.phase)
+                controller.releaseReview()
+            }
+
+            val next = withTimeout(5_000) { controller.recordMeetingUtterance() }
+            assertEquals(next.detail, PrivacyAsrPhase.FINAL, next.phase)
+            assertEquals((backlogFrames downTo 1).map { 2_000 + it }, decodedSamples)
+            assertEquals(1, acquisitions)
+            assertEquals(1, input.startCount)
+            assertEquals(0, input.stopCount)
+        } finally {
+            decoding.resume()
+            controller.close()
+        }
+        assertEquals(1, input.stopCount)
+        assertEquals(1, input.releaseCount)
+    }
+
+    @Test
+    fun `meeting overflow during decoding stops capture and preserves the completed transcript`() = runBlocking {
+        val decoding = NativeCall()
+        val input = CaptureInput(speechFrames = VadEndpointConfig().minimumSpeechFrames, queuedSpeechFrames = 1_501)
+        val replacement = CaptureInput()
+        val inputs = ArrayDeque(listOf(input, replacement))
+        val engine = Engine { index -> Session { if (index == 1) decoding.pause() } }
+        val controller = controller(engine) { inputs.removeFirst() }
+        try {
+            assertEquals(PrivacyAsrPhase.READY, controller.prepare().phase)
+            val recording = async { controller.recordMeetingUtterance() }
+            withTimeout(5_000) { decoding.entered.await() }
+            input.allowQueuedSpeech()
+            input.awaitQueuedSpeechOrCaptureExit()
+            assertEquals(1, input.stopCount)
+            assertFalse(recording.isCompleted)
+
+            decoding.resume()
+            val completed = withTimeout(5_000) { recording.await() }
+            assertEquals(PrivacyAsrPhase.FINAL, completed.phase)
+            assertEquals("sample", completed.transcript?.text)
+            assertTrue(completed.detail.contains("未処理の音声は破棄されました"))
+            assertEquals(1, input.releaseCount)
+
+            controller.releaseReview()
+            assertEquals(PrivacyAsrPhase.FINAL, withTimeout(5_000) { controller.recordMeetingUtterance() }.phase)
+        } finally {
+            decoding.resume()
+            controller.close()
+        }
+        assertEquals(1, replacement.startCount)
+        assertEquals(1, replacement.releaseCount)
+        assertEquals(1, input.stopCount)
+    }
+
+    @Test
+    fun `meeting overflow between segments reports lost audio and permits recording after prepare`() = runBlocking {
+        val input = CaptureInput(speechFrames = VadEndpointConfig().minimumSpeechFrames, queuedSpeechFrames = 1_501)
+        val replacement = CaptureInput()
+        val inputs = ArrayDeque(listOf(input, replacement))
+        val controller = controller(Engine { Session() }) { inputs.removeFirst() }
+        try {
+            assertEquals(PrivacyAsrPhase.READY, controller.prepare().phase)
+            assertEquals(PrivacyAsrPhase.FINAL, withTimeout(5_000) { controller.recordMeetingUtterance() }.phase)
+            controller.releaseReview()
+
+            input.allowQueuedSpeech()
+            input.awaitQueuedSpeechOrCaptureExit()
+            assertEquals(1, input.stopCount)
+            val interrupted = withTimeout(5_000) { controller.recordMeetingUtterance() }
+            assertEquals(PrivacyAsrPhase.ERROR, interrupted.phase)
+            assertTrue(interrupted.detail.contains("30秒分の上限"))
+            assertEquals(1, input.releaseCount)
+
+            assertEquals(PrivacyAsrPhase.READY, controller.prepare().phase)
+            assertEquals(PrivacyAsrPhase.FINAL, withTimeout(5_000) { controller.recordMeetingUtterance() }.phase)
+        } finally {
+            controller.close()
+        }
+        assertEquals(1, replacement.startCount)
+        assertEquals(1, replacement.releaseCount)
+        assertEquals(1, input.stopCount)
+    }
+
+    @Test
     fun `closing again retries a failed meeting microphone release and keeps the engine closed`() = runBlocking {
         val session = Session()
         val engine = Engine { session }
@@ -294,15 +429,24 @@ class PrivacyLocalAsrControllerCloseTest {
         }
     }
 
-    private class Session(private val finishing: suspend () -> Unit = {}) : AsrSession {
+    private class Session(
+        private val acceptFrame: (Pcm16Frame) -> List<AsrEvent> = { listOf(AsrEvent.Endpoint("sample")) },
+        private val finishing: suspend () -> Unit = {},
+    ) : AsrSession {
         @Volatile var closeCount = 0
             private set
 
-        override suspend fun accept(frame: Pcm16Frame) = listOf(AsrEvent.Endpoint("sample"))
+        override suspend fun accept(frame: Pcm16Frame) = acceptFrame(frame)
 
         override suspend fun finish(): AsrResult {
             finishing()
-            return AsrResult("sample")
+            val transcript = TranscriptRevision.final(
+                text = "sample",
+                timing = TranscriptTiming(0, 20),
+                confidence = null,
+                origin = TranscriptOrigin("test-engine", "test-model", "1"),
+            )
+            return AsrResult(transcript.text, transcript)
         }
 
         override fun cancel() = Unit
@@ -315,8 +459,11 @@ class PrivacyLocalAsrControllerCloseTest {
     private class CaptureInput(
         private var speechFrames: Int = 16,
         private val releaseFailures: Int = 0,
+        private var queuedSpeechFrames: Int = 0,
     ) : AudioCaptureInput {
         private val stopped = CountDownLatch(1)
+        private val queuedSpeechAllowed = CountDownLatch(1)
+        private val captureWorker = CompletableDeferred<Thread>()
         val waitingForAudio = CompletableDeferred<Unit>()
         override val isInitialized = true
         var startCount = 0
@@ -335,9 +482,17 @@ class PrivacyLocalAsrControllerCloseTest {
         }
 
         override fun read(target: ShortArray, offset: Int, length: Int): Int {
+            if (!captureWorker.isCompleted) captureWorker.complete(Thread.currentThread())
             if (speechFrames > 0) {
                 speechFrames--
                 target.fill(2_000, offset, offset + 320)
+                return 320
+            }
+            if (queuedSpeechFrames > 0) {
+                check(queuedSpeechAllowed.await(10, TimeUnit.SECONDS)) { "queued speech was never enabled" }
+                if (stopped.count == 0L) return -1
+                target.fill((2_000 + queuedSpeechFrames).toShort(), offset, offset + 320)
+                queuedSpeechFrames--
                 return 320
             }
             waitingForAudio.complete(Unit)
@@ -345,9 +500,19 @@ class PrivacyLocalAsrControllerCloseTest {
             return -1
         }
 
+        fun allowQueuedSpeech() {
+            queuedSpeechAllowed.countDown()
+        }
+
+        suspend fun awaitQueuedSpeechOrCaptureExit() = withTimeout(5_000) {
+            val worker = captureWorker.await()
+            while (!waitingForAudio.isCompleted && worker.isAlive) delay(1)
+        }
+
         override fun stop() {
             stopCount++
             stopped.countDown()
+            queuedSpeechAllowed.countDown()
         }
 
         override fun release() {
