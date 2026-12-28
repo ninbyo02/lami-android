@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -47,6 +48,20 @@ class NaturalConversationPolicyTest {
         assertTrue(NaturalConversationPolicy.forLocalChat("こんにちは").contains("天気や予定は付け足さない"))
         assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat("今日は寒いね"))
         assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat("おやすみ、明日の予定を教えて"))
+    }
+
+    @Test fun ordinaryQuestionsKeepGreetingExamplesOutOfTheSharedGuidance() {
+        for (prompt in listOf("調子はどう", "今日はどう？", "ただいま。調子はどう？")) {
+            assertNull(NaturalConversationPolicy.socialKind(prompt))
+            assertEquals(NaturalConversationPolicy.LOCAL_INSTRUCTIONS, NaturalConversationPolicy.forLocalChat(prompt))
+            assertEquals(NaturalConversationPolicy.REMOTE_INSTRUCTIONS, NaturalConversationPolicy.forRemote(null, false, prompt))
+        }
+        val persistent = NaturalConversationPolicy.forLocalPersistent(ConversationStyleSelection.Neutral)
+        for (instruction in listOf(persistent, NaturalConversationPolicy.REMOTE_INSTRUCTIONS, LIVE_CONVERSATION_INSTRUCTIONS)) {
+            assertTrue(instruction.contains("最新の発言の意図に直接答える"))
+            assertFalse(instruction.contains("おかえり"))
+            assertFalse(instruction.contains("寒いんですね"))
+        }
     }
 
     @Test fun greetingWithTaskOrMediaIsNotReduced() {

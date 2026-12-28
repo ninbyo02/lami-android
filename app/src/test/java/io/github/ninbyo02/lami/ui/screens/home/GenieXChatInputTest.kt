@@ -116,6 +116,21 @@ class GenieXChatInputTest {
     }
 
     @Test
+    fun questionAfterGreetingGetsOrdinaryGuidanceAndKeepsTheGreetingInHistory() {
+        val greeting = Message(chatId = 1, message = "ただいま", isSendbyMe = true)
+        val welcome = reply.copy(message = "おかえりなさい")
+        val current = GenieXTurn("user", "調子はどう")
+        val turns = buildGenieXProductConversation(listOf(greeting, welcome), current, false, false, current.text, false)
+
+        assertEquals(listOf(
+            GenieXTurn("system", NaturalConversationPolicy.LOCAL_INSTRUCTIONS),
+            GenieXTurn("user", greeting.message),
+            GenieXTurn("assistant", welcome.message),
+            current,
+        ), turns)
+    }
+
+    @Test
     fun ordinaryProductTaskDoesNotBecomeAStandaloneGreeting() {
         val current = GenieXTurn("user", "こんにちは、二次方程式を解いて")
         val turns = buildGenieXProductConversation(emptyList(), current, false, false, current.text, false)
