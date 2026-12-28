@@ -28,6 +28,7 @@ import androidx.navigation.NavBackStackEntry
 import io.github.ninbyo02.lami.asr.recognizeWakeCommand
 import io.github.ninbyo02.lami.tts.bluetoothSpeechMediaOutput
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveConversationAudioRoute
+import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechAudioFeedback
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechRecognizer
 import io.github.ninbyo02.lami.ui.screens.home.ChatLiveSpeechResult
 import io.github.ninbyo02.lami.ui.screens.home.selectLiveConversationOutput
@@ -280,6 +281,7 @@ private suspend fun captureOnce(
                     ChatLiveSpeechRecognizer.recognize(
                         context = context,
                         canStartRecording = authorized,
+                        audioFeedback = ChatLiveSpeechAudioFeedback(preferredCaptureDevice = routeStatus.preferredCaptureDevice),
                         onListening = onListening,
                         onSpeechStart = onSpeechStart,
                         onSpeechEnd = onSpeechEnd,

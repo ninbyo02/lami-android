@@ -309,13 +309,16 @@ internal fun ChatLiveConversationControls(
     }
     var capturePhase by remember { mutableStateOf(LiveSpeechCapturePhase.WAITING) }
     var captureNotice by remember { mutableStateOf<String?>(null) }
-    var recognitionError by remember { mutableStateOf<String?>(null) }
+    var recognitionError by remember(audioRoute, routeStatus?.canListen, routeStatus?.preferredCaptureDevice?.id) {
+        mutableStateOf<String?>(null)
+    }
     var lastQuestion by remember { mutableStateOf<String?>(null) }
     var recognitionRestart by remember { mutableStateOf(0) }
     var awaitingTurn by remember { mutableStateOf(false) }
     val mayListen = audioActive && !config.captureSuspended && (recognitionOverride != null || haasPreference != null) &&
         routeStatus?.canListen == true && !speakerReplyActive && !speakerReplySettling &&
         recognitionError == null
+    var microphoneStarted by remember(audioRoute, routeStatus?.preferredCaptureDevice?.id, mayListen) { mutableStateOf(false) }
     val followUpMode = requireAddress && followUpEnabled
     val followUp = remember(followUpMode, mayListen, audioRoute, routeStatus?.label, backchannels, recognizer, recognitionRestart) {
         if (followUpMode && mayListen) LiveConversationFollowUp(SystemClock::elapsedRealtime, config.completedAddressedAnswer) else null
@@ -364,6 +367,7 @@ internal fun ChatLiveConversationControls(
                 var calendarConfirmationAtSpeechStart: CalendarSpeechConfirmation? = null
                 var utteranceStarted = false
                 var interruptedReading = false
+                microphoneStarted = false
                 capturePhase = LiveSpeechCapturePhase.WAITING
                 captureNotice = null
                 visualSearch?.speechInProgress = false
@@ -403,6 +407,7 @@ internal fun ChatLiveConversationControls(
                     requireAddress = { latestRequireAddress },
                     clock = SystemClock::elapsedRealtime,
                     status = { phase ->
+                        microphoneStarted = true
                         // One microphone session may span many button presses before
                         // the user starts talking. Own the image generation at speech
                         // onset, not at recognizer creation.
@@ -666,6 +671,7 @@ internal fun ChatLiveConversationControls(
             config.camera?.error ?: "カメラを準備中…（声でオフにできます）"
         speakerReplySettling -> "マイクを準備中…"
         routeStatus?.canListen != true -> routeStatus?.error ?: "マイクを準備中…"
+        mayListen && !microphoneStarted && captureNotice == null -> "マイクを準備中…"
         else -> captureNotice ?: if (repeatAfterSpeechFailure && capturePhase == LiveSpeechCapturePhase.WAITING) {
             "先ほどの発話をもう一度お願いします。"
         } else capturePhase.label
@@ -681,7 +687,7 @@ internal fun ChatLiveConversationControls(
         turnFailed = config.turnError != null,
         cameraPreparing = config.camera?.enabled != false && !cameraReady,
         cameraFailed = config.screenSessionId == null && config.camera?.enabled != false && !cameraReady && config.camera?.error != null,
-        routeReady = routeStatus?.canListen == true,
+        routeReady = routeStatus?.canListen == true && microphoneStarted,
         routeFailed = routeStatus?.canListen == false && routeStatus.error != null,
         capture = capturePhase,
     )
