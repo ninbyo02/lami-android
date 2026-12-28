@@ -59,7 +59,8 @@ class NaturalConversationPolicyTest {
         val persistent = NaturalConversationPolicy.forLocalPersistent(ConversationStyleSelection.Neutral)
         for (instruction in listOf(persistent, NaturalConversationPolicy.REMOTE_INSTRUCTIONS, LIVE_CONVERSATION_INSTRUCTIONS)) {
             assertTrue(instruction.contains("最新の発言に直接答える"))
-            assertTrue(instruction.contains("分かっていることから先に伝え"))
+            assertTrue(instruction.contains("会話"))
+            assertTrue(instruction.contains(NaturalConversationPolicy.COMMON_GROUNDING))
             assertFalse(instruction.contains("おかえり"))
             assertFalse(instruction.contains("寒いんですね"))
         }

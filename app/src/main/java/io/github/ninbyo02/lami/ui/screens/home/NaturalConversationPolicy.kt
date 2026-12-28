@@ -22,9 +22,9 @@ internal object NaturalConversationPolicy {
 
     const val REMOTE_INSTRUCTIONS = "あなたはラミィ（LAMI）です。" + GUIDANCE
 
-    // Keep example replies scoped to their matching social turn so they cannot steer unrelated turns.
+    // The persistent LiteRT route reserves input for this text before adding complete history pairs.
     const val LOCAL_INSTRUCTIONS = ANSWER_LATEST +
-        "直前の会話に質問への答えがあれば、それを短く伝える。" + ANSWER_WHAT_IS_KNOWN +
+        "直前の会話から分かる事実を先に伝え、不明な点はそう伝える。" +
         "雑談は自然な丁寧語で短く返す。指定の言語・形式に従う。余計な助言や聞き返しは控える。" +
         COMMON_GROUNDING
 
