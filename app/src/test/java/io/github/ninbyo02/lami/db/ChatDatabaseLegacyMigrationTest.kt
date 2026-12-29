@@ -192,7 +192,7 @@ class ChatDatabaseLegacyMigrationTest {
 
     private fun assertPreserved(before: Map<String, List<List<Any?>>>, database: ChatDatabase) {
         val db = database.openHelper.writableDatabase
-        assertEquals(20, db.version)
+        assertEquals(21, db.version)
         before.forEach { (sql, expected) -> assertEquals(sql, expected, db.query(sql).use { it.values() }) }
         db.query("SELECT name FROM sqlite_master WHERE name IN ('agent_task','task_step','task_attempt','task_approval','task_event')")
             .use { assertEquals(5, it.count) }
@@ -200,7 +200,8 @@ class ChatDatabaseLegacyMigrationTest {
 
     private inline fun withMigratedDatabase(assertions: (ChatDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, ChatDatabase::class.java, DATABASE)
-            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19, ChatDatabase.MIGRATION_19_20)
+            .addMigrations(MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19,
+                ChatDatabase.MIGRATION_19_20, ChatDatabase.MIGRATION_20_21)
             .allowMainThreadQueries().build()
         try {
             assertions(database)

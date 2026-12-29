@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.codex.CodexHtmlArtifact
 import io.github.ninbyo02.lami.codex.CodexHtmlClient
 import io.github.ninbyo02.lami.codex.CodexHtmlMessage
@@ -276,6 +277,7 @@ class HtmlCodeDownloadInstrumentedTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settings = SettingsPreferences(context)
         val originalConnection = runBlocking { settings.legacyServerSettings().codex.connection }
+        val conversation = CodexConversation("cc57af0a-7307-4bcb-9e8c-ac1f9c943a7d")
         val artifact = CodexHtmlArtifact(
             id = UUID.randomUUID().toString().replace("-", ""),
             path = "games/codex-${System.nanoTime()}.html",
@@ -319,7 +321,7 @@ class HtmlCodeDownloadInstrumentedTest {
                             else -> JSONObject()
                         }
                         val allowed = headers["authorization"] == "Bearer fixture-key" &&
-                            headers["x-lami-conversation"] == "fixture:chat"
+                            headers["x-lami-conversation"] == conversation.id && "x-lami-legacy-chat-key" !in headers
                         val bytes = result.toString().toByteArray(Charsets.UTF_8)
                         val status = if (allowed) "200 OK" else "401 Unauthorized"
                         val output = it.getOutputStream()
@@ -331,7 +333,7 @@ class HtmlCodeDownloadInstrumentedTest {
             }
             try {
                 runBlocking { settings.saveCodexConnectionSettings(StrataConnectionSettings(bridgeUrl, "fixture-key")) }
-                val client = CodexHtmlClient(settings, "fixture:chat")
+                val client = CodexHtmlClient(settings) { conversation }
                 val completeMessage = "ダウンロード用HTML（PCの保存ファイル）: ${artifact.path}\n\n```html\n$second\n```"
                 composeTestRule.setContent {
                     MaterialTheme {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.skills.payment.LinkTestCommand
 import io.github.ninbyo02.lami.skills.payment.LinkTestPaymentClient
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
@@ -42,6 +43,7 @@ class LinkTestPaymentInstrumentedTest {
         val failure = AtomicReference<Throwable?>()
         val report = AtomicReference<String?>()
         var requestId: String? = null
+        val conversation = CodexConversation(UUID.randomUUID().toString())
         ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
             val url = "http://127.0.0.1:${server.localPort}/v1/"
             val worker = thread(isDaemon = true) {
@@ -54,7 +56,8 @@ class LinkTestPaymentInstrumentedTest {
                             val headers = generateSequence { input.readLine()?.takeIf(String::isNotEmpty) }
                                 .associate { line -> line.substringBefore(':').lowercase() to line.substringAfter(':').trim() }
                             check(headers["authorization"] == "Bearer link-fixture-key")
-                            check(headers["x-lami-conversation"] == "link-fixture-chat")
+                            check(headers["x-lami-conversation"] == conversation.id)
+                            check("x-lami-legacy-chat-key" !in headers)
                             val body = CharArray(headers.getValue("content-length").toInt())
                             for (index in body.indices) body[index] = input.read().toChar()
                             val request = JSONObject(String(body))
@@ -93,7 +96,7 @@ class LinkTestPaymentInstrumentedTest {
             }
             try {
                 runBlocking { settings.saveCodexConnectionSettings(StrataConnectionSettings(url, "link-fixture-key")) }
-                val client = LinkTestPaymentClient(settings, url, "link-fixture-chat")
+                val client = LinkTestPaymentClient(settings, url) { conversation }
                 compose.setContent {
                     MaterialTheme {
                         LinkTestPaymentDialog(LinkTestCommand(100, false), client, { report.set(it) }, {})
@@ -131,7 +134,8 @@ class LinkTestPaymentInstrumentedTest {
         val report = AtomicReference<String?>()
         try {
             settings.saveCodexConnectionSettings(StrataConnectionSettings(url, config.getString("testKey")))
-            val client = LinkTestPaymentClient(settings, url, config.getString("conversation"))
+            val conversation = CodexConversation(UUID.randomUUID().toString()) { config.getString("conversation") }
+            val client = LinkTestPaymentClient(settings, url) { conversation }
             val confirmed = client.status(config.getString("requestId"))
             assertEquals(100, confirmed.amount)
             assertEquals("approved", confirmed.status)

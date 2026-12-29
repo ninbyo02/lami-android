@@ -1,5 +1,9 @@
 package io.github.ninbyo02.lami.viewmodels
 
+import io.github.ninbyo02.lami.codex.CodexConversation
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,6 +35,48 @@ class CodexExecutionSettingsTest {
             assertEquals("pc-fixture", endpoint.defaultApiKey)
             assertEquals("phone:chat1", request.getString("user"))
             assertFalse(request.toString().contains("pc-fixture"))
+        }
+    }
+
+    @Test
+    fun legacyRequestSendsTheOpaqueIdAndExistingLookupKeysWithoutTheAndroidId() = runBlocking {
+        val legacyAndroidId = "a1b2c3d4e5f60718"
+        val conversation = CodexConversation("cc57af0a-7307-4bcb-9e8c-ac1f9c943a7d") { "lami:$legacyAndroidId:7" }
+        val preflight = AtomicReference<String>()
+        val authorization = AtomicReference<String>()
+        val oldBridge = AtomicBoolean(false)
+        LocalStreamingChatServer(management = { line, headers, body ->
+            check(line.startsWith("POST /v1/conversation-migration "))
+            preflight.set(body)
+            authorization.set(Regex("(?im)^Authorization: *([^\r\n]+)").find(headers)?.groupValues?.get(1))
+            val suffix = """, "strata", "http://127.0.0.1:18080/v1", "\u30e2\u30c7\u30eb\ud83d\ude42"]"""
+            val result = JSONObject().put("session_key_suffix", suffix)
+                .put("session_key_scope", "fixture-scope")
+            if (oldBridge.get()) 404 to JSONObject() else 200 to result
+        }).use { server ->
+            val settings = CodexExecutionSettings(true, StrataConnectionSettings(server.url, "fixture-key"))
+            val provider = RemoteProvider.STRATA
+            val source = provider.toOpenAiCompatibleConfig("http://127.0.0.1:18080/v1")
+            val request = buildOpenAiCompatibleChatRequest("モデル🙂", "作業して")
+            val endpoint = prepareCodexRequest(request, provider, source, settings, conversation.id)
+            attachLegacyCodexKeys(request, endpoint, conversation, "")
+            assertEquals("Bearer fixture-key", authorization.get())
+            assertEquals(setOf("model", "lami_codex"), JSONObject(preflight.get()).keys().asSequence().toSet())
+            assertEquals(conversation.id, request.getString("user"))
+            assertFalse(preflight.get().contains(legacyAndroidId))
+            assertFalse(request.toString().contains(legacyAndroidId))
+            val route = request.getJSONObject("lami_codex")
+            assertEquals("646e5b73484cf846d7ccd100ea39b5de89fde0f39984fe9b373435f072245884", route.getString("legacy_chat_key"))
+            assertEquals("a37921b4f40e55ff0104f6f49b9046ddf2e8fc3aa7a1d57b6d8beb316e277315", route.getString("legacy_session_key"))
+            assertEquals("fixture-scope", route.getString("legacy_session_scope"))
+
+            oldBridge.set(true)
+            val olderRequest = buildOpenAiCompatibleChatRequest("モデル🙂", "作業して")
+            prepareCodexRequest(olderRequest, provider, source, settings, conversation.id)
+            attachLegacyCodexKeys(olderRequest, endpoint, conversation, "")
+            assertEquals(conversation.id, olderRequest.getString("user"))
+            assertFalse(olderRequest.toString().contains(legacyAndroidId))
+            assertFalse(olderRequest.getJSONObject("lami_codex").has("legacy_session_key"))
         }
     }
 
