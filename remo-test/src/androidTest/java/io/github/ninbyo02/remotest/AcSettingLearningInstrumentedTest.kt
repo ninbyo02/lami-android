@@ -94,9 +94,7 @@ class AcSettingLearningInstrumentedTest {
         }
         assertTrue(f.session().isComplete)
         val temperatureSession = f.session()
-        onMain { spinner(activity, "ac-learning-mode").setSelection(1) }
-        instrumentation.waitForIdleSync()
-        waitUntil("スイング学習へ切り替わりません。") { f.sessions.load(f.ac.id, AcLearningMode.SWING) != null }
+        selectLearningMode(activity, f, AcLearningMode.SWING)
         repeat(2) { index ->
             acquire(activity, f, temperatureSignal(54), AcLearningMode.SWING)
             if (index == 0) assertTrue("モードを切り替えると直前と同じ応答の注意が消えました。",
@@ -139,7 +137,9 @@ class AcSettingLearningInstrumentedTest {
             choice.setSelection(0)
         }
         instrumentation.waitForIdleSync()
-        waitUntil("個別の取り直し対象へ移動しません。") { f.session().currentStepId == firstStep.id }
+        waitUntil("個別の取り直し対象へ移動しません。") {
+            f.session().currentStepId == firstStep.id && onMain { control(activity, "ac-learning-receive").isEnabled }
+        }
         val retake = temperatureSignal(57)
         acquire(activity, f, retake)
         assertEquals(beforeRetake.captures.size + 1, f.session().captures.size)
@@ -325,7 +325,10 @@ class AcSettingLearningInstrumentedTest {
             assertFalse(label(activity, "ac-learning-status").contains("スイング"))
         }
         selectTimer(activity, f, AcLearningMode.TIMER_ON, 390)
-        onMain { assertTrue(label(activity, "ac-learning-status").contains("6.5時間")) }
+        onMain {
+            assertTrue(label(activity, "ac-learning-status").contains("6.5時間"))
+            assertTrue(spinner(activity, "ac-learning-step").selectedItem.toString().contains("6.5時間"))
+        }
         screenshot(activity, "ac-learning-timer-on.png", reveal = "ac-learning-condition")
         val originalId = f.session(AcLearningMode.TIMER_ON, timerMinutes = 390).id
         acquire(activity, f, temperatureSignal(56), AcLearningMode.TIMER_ON, timerMinutes = 390)
@@ -550,7 +553,7 @@ class AcSettingLearningInstrumentedTest {
     }
 
     private fun storageLock(): Any =
-        AcSettingLearningStore::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(null)
+        checkNotNull(AcSettingLearningStore::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(null))
 
     private fun runMainWithTimeout(action: () -> Unit) {
         val task = FutureTask(Runnable { action() }, Unit)
