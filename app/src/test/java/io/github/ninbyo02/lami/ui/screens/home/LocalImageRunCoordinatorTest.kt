@@ -26,8 +26,9 @@ class LocalImageRunCoordinatorTest {
         assertTrue(finalizer.contains("imageRunLease.persistTerminal { persist() }"))
         assertTrue(source.contains("imageRunLease.bindAssistantMessage(assistantId)"))
         assertTrue(source.contains("catch (failure: LocalImagePersistenceException)"))
-        val npuFailure = source.substringAfter("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
-            .substringBefore("suspend fun runExceptionFallback")
+        val npuFailure = source
+            .substringAfter("suspend fun handleNpuGenerationFailure() {", missingDelimiterValue = "")
+            .substringBefore("suspend fun runExceptionFallback", missingDelimiterValue = "")
         assertTrue(npuFailure.contains("exception is LocalImageReleaseException"))
         assertTrue(npuFailure.contains("return"))
     }
