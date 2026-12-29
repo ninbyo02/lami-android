@@ -148,3 +148,14 @@ class LinkTestPaymentTest(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 thread.join()
+
+    def test_opaque_conversation_keeps_the_existing_test_request_without_creating_another(self):
+        old = server.conversation_key("lami:a1b2c3d4e5f60718:7")
+        new = server.conversation_key("lami-chat-v2:cc57af0a-7307-4bcb-9e8c-ac1f9c943a7d")
+        create = {"action": "create", "request_id": self.key, "amount": 100, "card_id": "card_1"}
+        receipt = self.link.dispatch(old, create)
+        with self.assertRaises(BridgeError):
+            self.link.dispatch(new, {"action": "status", "request_id": self.key})
+        self.assertEqual(receipt, self.link.dispatch(new, {"action": "setup"}, legacy_conversation=old)["latest"])
+        self.assertEqual(receipt, self.link.dispatch(new, create, legacy_conversation=old))
+        self.assertEqual(1, sum(call[:2] == ("spend-request", "create") for call in self.link.calls))
