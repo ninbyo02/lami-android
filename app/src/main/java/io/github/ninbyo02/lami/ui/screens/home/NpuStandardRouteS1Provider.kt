@@ -245,7 +245,7 @@ internal fun buildNpuStandardRouteS1DevTraceText(
     }
     lines += "fresh_crash=${result.freshCrash}"
     return appendNpuS1ShortOutputTelemetryForDev(
-        text = lines.joinToString("\n"),
+        text = inferenceDiagnosticOutputLines(lines, includeDeveloperDetails = true).joinToString("\n"),
         input = input,
         result = result,
     )
@@ -489,7 +489,7 @@ internal fun buildNpuStandardRouteS1CompactDiagnosticCopyText(
         "supported_abis=${result.nativeDiagnostics.supportedAbis}",
             ),
         )
-    }.joinToString("\n")
+    }.let { inferenceDiagnosticOutputLines(it, includeDeveloperDetails = true) }.joinToString("\n")
 }
 
 private fun npuS1InferenceBackendSelectionForResidentPolicy(
@@ -564,7 +564,7 @@ internal fun buildNpuStandardRouteS1FailureDetailsDiagnosticCopyText(
         add("native_stage_history=${result.nativeDiagnostics.nativeStageHistory}")
         add("fallback=${transientFallback ?: result.fallbackUsed}")
         addAll(extractNpuStandardRouteS1FailureHistoryLines(appHistoryText))
-    }.joinToString("\n")
+    }.let { inferenceDiagnosticOutputLines(it, includeDeveloperDetails = true) }.joinToString("\n")
 }
 
 internal fun buildNpuStandardRouteS1FullDumpDiagnosticCopyText(
@@ -707,7 +707,7 @@ internal fun buildNpuStandardRouteS1FullDumpDiagnosticCopyText(
             "fresh_crash=${result.freshCrash}",
                 ),
             )
-        }.joinToString("\n")
+        }.let { inferenceDiagnosticOutputLines(it, includeDeveloperDetails = true) }.joinToString("\n")
     },
     input = input,
     result = result,

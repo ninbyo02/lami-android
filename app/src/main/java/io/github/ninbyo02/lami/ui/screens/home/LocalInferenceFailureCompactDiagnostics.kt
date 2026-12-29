@@ -564,7 +564,7 @@ internal fun buildLocalInferenceFailureCompactDiagnosticsText(
                 input.gpuPrefillProbeDiagnostics.filterKeys { key -> key in GPU_PREFILL_PROBE_DIAGNOSTIC_KEYS },
             )
         ).let(::mergeLocalDiagnosticLines)
-        .let { lines -> if (includeDeveloperDetails) lines else releaseSafeInferenceDiagnosticLines(lines) }
+        .let { inferenceDiagnosticOutputLines(it, includeDeveloperDetails) }
         .joinToString("\n")
 }
 

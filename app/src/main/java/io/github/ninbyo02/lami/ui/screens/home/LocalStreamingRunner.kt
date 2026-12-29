@@ -8248,7 +8248,7 @@ internal fun buildLiteRtEngineConfig(
             "UPSTREAM preferred-backend npu-request result=${backendPolicy.preferredBackendApplyResult} applied=${backendPolicy.appliedPreferredBackend} error=${backendPolicy.error ?: "none"} recommended=GPU",
         )
     }
-    return EngineConfig(
+    return createLiteRtLmEngineConfig(
         modelPath = modelPath,
         backend = backend,
         visionBackend = visionBackend,
