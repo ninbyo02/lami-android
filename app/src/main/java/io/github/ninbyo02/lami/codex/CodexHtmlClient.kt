@@ -1,7 +1,5 @@
 package io.github.ninbyo02.lami.codex
 
-import android.content.Context
-import android.provider.Settings
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -9,9 +7,6 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-
-internal fun codexConversationId(context: Context, chatId: Int?): String =
-    "lami:${Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)}:$chatId"
 
 internal data class CodexHtmlVersion(val number: Long, val createdAt: Long, val restoredFrom: Long?)
 internal data class CodexHtmlSource(val version: Long, val source: String)
@@ -24,7 +19,7 @@ internal data class CodexHtmlFile(
 
 internal class CodexHtmlClient(
     private val settings: SettingsPreferences,
-    private val conversation: String,
+    private val conversation: suspend () -> CodexConversation?,
 ) {
     suspend fun history(bridgeUrl: String, artifact: CodexHtmlArtifact): List<CodexHtmlVersion> {
         val versions = request(bridgeUrl, artifact).getJSONArray("versions")
@@ -63,6 +58,7 @@ internal class CodexHtmlClient(
     ): JSONObject = withContext(Dispatchers.IO) {
         val config = settings.codexConnectionForBridge(bridgeUrl)
             ?: throw IOException("このHTMLを作ったPCの接続先と接続キーを登録してください。")
+        val identity = conversation() ?: throw IOException("このチャットが見つかりません。")
         val endpoint = URL("${config.baseUrl}html-artifacts/${artifact.id}$suffix")
         val connection = endpoint.openConnection() as HttpURLConnection
         try {
@@ -70,7 +66,8 @@ internal class CodexHtmlClient(
             connection.connectTimeout = 5_000
             connection.readTimeout = 15_000
             connection.setRequestProperty("Authorization", "Bearer ${config.defaultApiKey}")
-            connection.setRequestProperty("X-LAMI-Conversation", conversation)
+            connection.setRequestProperty(CODEX_CONVERSATION_HEADER, identity.id)
+            identity.legacyChatKey?.let { connection.setRequestProperty(CODEX_LEGACY_CHAT_KEY_HEADER, it) }
             if (payload != null) {
                 connection.requestMethod = "POST"
                 connection.doOutput = true

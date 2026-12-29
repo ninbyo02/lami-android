@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -87,6 +88,45 @@ class BridgeTest(unittest.TestCase):
         self.assertNotIn("thread/resume", methods[2])
         self.assertEqual("selected-qwen-model", FakeRpc.instances[0].model)
         self.assertEqual("lami_local_strata", FakeRpc.instances[0].source.provider_id)
+
+    @patch.object(server, "Rpc", FakeRpc)
+    def test_legacy_conversation_resumes_under_the_opaque_id(self):
+        legacy_user = "lami:a1b2c3d4e5f60718:7"
+        opaque = "lami-chat-v2:cc57af0a-7307-4bcb-9e8c-ac1f9c943a7d"
+        model = "モデル🙂"
+        request = self.payload(model=model)
+        preflight = {"model": model, "lami_codex": request["lami_codex"]}
+        with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            httpd.bridge = self.bridge
+            worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            worker.start()
+            try:
+                for headers, status in (({}, 401), ({"Authorization": "Bearer " + self.config["token"]}, 200)):
+                    with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=6)) as client:
+                        client.request("POST", server.CONVERSATION_MIGRATION_PATH, json.dumps(preflight), headers)
+                        response = client.getresponse()
+                        migration = json.loads(response.read())
+                        self.assertEqual(status, response.status)
+            finally:
+                httpd.shutdown()
+                worker.join()
+
+        old_storage_input = json.dumps(["local-v1", legacy_user, "strata", "http://127.0.0.1:18080/v1", model])
+        self.assertEqual(old_storage_input, json.dumps(["local-v1", legacy_user])[:-1] + migration["session_key_suffix"])
+        self.bridge.run({**request, "user": legacy_user}, lambda text: None, lambda: None)
+        route = dict(request["lami_codex"], legacy_session_key=hashlib.sha256(old_storage_input.encode()).hexdigest(),
+                     legacy_session_scope=migration["session_key_scope"])
+        migrated_request = {**request, "user": opaque, "lami_codex": route}
+        self.assertNotIn(legacy_user, json.dumps(migrated_request))
+        wrong_scope = dict(route, legacy_session_scope="another source")
+        with self.assertRaisesRegex(server.BridgeError, "推論接続先"):
+            self.bridge.run({**migrated_request, "lami_codex": wrong_scope}, lambda text: None, lambda: None)
+        self.bridge.run(migrated_request, lambda text: None, lambda: None)
+        self.bridge.run({**request, "user": opaque}, lambda text: None, lambda: None)
+        methods = [[method for method, _ in rpc.calls] for rpc in FakeRpc.instances]
+        self.assertIn("thread/start", methods[0])
+        self.assertIn("thread/resume", methods[1])
+        self.assertIn("thread/resume", methods[2])
 
     @patch.object(server, "Rpc", FakeRpc)
     def test_resuming_sends_current_instructions_and_new_request_without_replaying_history(self):
@@ -571,8 +611,10 @@ print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}),
             worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             worker.start()
 
-            def request(method, path, payload=None, chat="phone:versions"):
+            def request(method, path, payload=None, chat="phone:versions", legacy_chat=None):
                 headers = {"Authorization": "Bearer " + self.config["token"], "X-LAMI-Conversation": chat}
+                if legacy_chat is not None:
+                    headers[server.LEGACY_CHAT_KEY_HEADER] = legacy_chat
                 with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=6)) as client:
                     client.request(method, path, None if payload is None else json.dumps(payload), headers)
                     response = client.getresponse()
@@ -603,7 +645,12 @@ print(json.dumps({'id': request['id'], 'result': {'userAgent': 'fixture/1.0'}}),
                 self.assertEqual((200, {"version": 1, "source": original.decode()}), request("GET", api + "/1"))
                 self.assertEqual(409, request("POST", api + "/restore", {"version": 1, "expected_version": 1})[0])
                 self.assertEqual(broken, game.read_bytes())
-                self.assertEqual((200, {"version": 3}), request("POST", api + "/restore", {"version": 1, "expected_version": 2}))
+                opaque = "lami-chat-v2:cc57af0a-7307-4bcb-9e8c-ac1f9c943a7d"
+                legacy = server.conversation_key("phone:versions")
+                self.assertEqual(404, request("GET", api, chat=opaque)[0])
+                self.assertEqual([2, 1], [row["version"] for row in request("GET", api, chat=opaque, legacy_chat=legacy)[1]["versions"]])
+                self.assertEqual((200, {"version": 3}), request(
+                    "POST", api + "/restore", {"version": 1, "expected_version": 2}, chat=opaque, legacy_chat=legacy))
                 self.assertEqual(original, game.read_bytes())
                 self.assertEqual([game], list(workspace.glob("*.html")))
                 self.assertEqual(1, request("GET", api)[1]["versions"][0]["restored_from"])

@@ -227,6 +227,7 @@ class ChatDeletionTest {
             .addMigrations(
                 ChatDatabase.MIGRATION_15_16, MIGRATION_16_17, ChatDatabase.MIGRATION_17_18, ChatDatabase.MIGRATION_18_19,
                 ChatDatabase.MIGRATION_19_20,
+                ChatDatabase.MIGRATION_20_21,
             ).build()
 
     private fun openInMemory() =
