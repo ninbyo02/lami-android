@@ -46,7 +46,8 @@ class AcSettingLearningActivity : Activity() {
     private val devices by lazy { InfraredRemoteStore(preferences) }
     private val learningPreferences by lazy { getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, MODE_PRIVATE) }
     private val diagnostics by lazy { RemoDiagnostics(this) }
-    private val worker = Executors.newSingleThreadExecutor()
+    private val receiveWorker = Executors.newSingleThreadExecutor()
+    private val storageWorker = Executors.newSingleThreadExecutor()
     private val deviceId by lazy { intent.getStringExtra(EXTRA_DEVICE_ID).orEmpty() }
     private var target: IrRemoteDevice? = null
     private var sessionView: SessionView? = null
@@ -560,7 +561,7 @@ class AcSettingLearningActivity : Activity() {
         lastReceiveDetails = "今回の取得条件：${expected.currentStep.label}\n接続先：${client.endpoint}\n受信を待っています。"
         showStatus("前回の取得資料を読み込んでいます。")
         updateControls()
-        future = worker.submit {
+        future = receiveWorker.submit {
             var targetData = preferences.getString(InfraredRemoteStore.STORAGE_KEY, null)
             val previousSignal = try {
                 requireTarget(expectedTarget)
@@ -706,7 +707,7 @@ class AcSettingLearningActivity : Activity() {
         if (!waiting) return
         generation++; cancellation?.set(true); future?.cancel(true)
         endpoint?.let { address ->
-            worker.execute { runCatching { diagnostics.recordReceiveFailure(address, InterruptedException(message)) } }
+            receiveWorker.execute { runCatching { diagnostics.recordReceiveFailure(address, InterruptedException(message)) } }
         }
         endpoint = null; cancellation = null; future = null; waiting = false
         lastReceiveDetails = message + "\n新しい資料は追加していません。"
@@ -785,12 +786,15 @@ class AcSettingLearningActivity : Activity() {
         val expectedTarget = target
         message?.let { showStatus(it) }
         updateControls()
-        worker.execute {
+        storageWorker.execute {
             val checkActive = {
                 if (!active.get() || !resumed) throw CancellationException()
                 if (!isTargetSelected()) throw TargetChangedException()
             }
-            val current = runCatching { checkActive(); requireTarget(expectedTarget) }
+            val current = runCatching {
+                checkActive()
+                requireTarget(expectedTarget)
+            }
             val result = current.mapCatching { device ->
                 val samples = AcSettingLearningStore(learningPreferences) {
                     checkActive()
@@ -833,7 +837,7 @@ class AcSettingLearningActivity : Activity() {
     private fun refreshTarget() {
         val expected = target
         val shown = sessionView
-        worker.execute {
+        storageWorker.execute {
             val result = runCatching {
                 val current = requireTarget(expected)
                 current to swingRegistrationStatus(shown?.session, current)
@@ -893,7 +897,8 @@ class AcSettingLearningActivity : Activity() {
         cancelStorage()
         cancelReception()
         preferences.unregisterOnSharedPreferenceChangeListener(targetListener)
-        worker.shutdown()
+        receiveWorker.shutdown()
+        storageWorker.shutdown()
         super.onDestroy()
     }
 
