@@ -1,34 +1,50 @@
 package io.github.ninbyo02.lami
 
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.os.SystemClock
+import androidx.annotation.MainThread
 import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.home.NpuConversationLifecycle
 import io.github.ninbyo02.lami.ui.screens.home.NpuKotlinConversationProductRoute
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal class HeldEngineLifecycleBridge(
     private val holder: LocalInferenceEngineHolder,
+    private val processScope: CoroutineScope,
     private val npuLifecycle: NpuConversationLifecycle = NpuKotlinConversationProductRoute,
 ) {
+    private val startedOwners = mutableSetOf<Any>()
     private var pendingBackgroundJob: Job? = null
+    private val npuVisibilityMutex = Mutex()
 
-    fun onStart(scope: CoroutineScope) {
+    @MainThread
+    fun onStart(owner: Any) {
+        if (!startedOwners.add(owner) || startedOwners.size != 1) return
         pendingBackgroundJob?.cancel()
         pendingBackgroundJob = null
         val nowElapsedMs = SystemClock.elapsedRealtime()
-        scope.launch { holder.notifyAppForegrounded(nowElapsedMs = nowElapsedMs) }
-        scope.launch { npuLifecycle.notifyAppForegrounded(nowElapsedMs = nowElapsedMs) }
+        processScope.launch { holder.notifyAppForegrounded(nowElapsedMs = nowElapsedMs) }
+        processScope.launch {
+            npuVisibilityMutex.withLock { npuLifecycle.notifyAppForegrounded(nowElapsedMs = nowElapsedMs) }
+        }
     }
 
-    fun onStop(scope: CoroutineScope) {
+    @MainThread
+    fun onStop(owner: Any) {
+        if (!startedOwners.remove(owner) || startedOwners.isNotEmpty()) return
         val nowElapsedMs = SystemClock.elapsedRealtime()
-        scope.launch { npuLifecycle.notifyAppBackgrounded(nowElapsedMs = nowElapsedMs) }
-        pendingBackgroundJob?.cancel()
-        pendingBackgroundJob = scope.launch {
+        processScope.launch {
+            npuVisibilityMutex.withLock { npuLifecycle.notifyAppBackgrounded(nowElapsedMs = nowElapsedMs) }
+        }
+        pendingBackgroundJob = processScope.launch {
             delay(GPU_HELD_ENGINE_ONSTOP_GRACE_MS)
             holder.notifyAppBackgrounded(nowElapsedMs = SystemClock.elapsedRealtime())
             pendingBackgroundJob = null
@@ -55,8 +71,17 @@ internal class HeldEngineLifecycleBridge(
             level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
     }
 
-    private companion object {
-        const val LOW_MEMORY_REASON = "low-memory"
-        const val GPU_HELD_ENGINE_ONSTOP_GRACE_MS = 3_000L
+    companion object {
+        private const val LOW_MEMORY_REASON = "low-memory"
+        private const val GPU_HELD_ENGINE_ONSTOP_GRACE_MS = 3_000L
+        private var instance: HeldEngineLifecycleBridge? = null
+
+        @MainThread
+        fun getInstance(appContext: Context): HeldEngineLifecycleBridge = instance
+            ?: HeldEngineLifecycleBridge(
+                holder = LocalInferenceEngineHolder.getInstance(appContext),
+                // The notification and the holder both need to outlive the stopping Activity.
+                processScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            ).also { instance = it }
     }
 }
