@@ -68,26 +68,26 @@ class HtmlRevisions:
                 attachments[path] = {"id": artifact, "path": path, "version": version}
         return attachments
 
-    def saved(self, chat, paths):
+    def saved(self, chat, paths, *, legacy_chat=None):
         """Find the most recent confirmed source for attachments to failed edits."""
         result = {}
         with closing(self._connect()) as db:
             for path in sorted(paths):
                 artifact = db.execute("""
                     SELECT a.id FROM html_artifacts a JOIN html_artifact_chats c ON c.artifact = a.id
-                    WHERE a.workspace = ? AND a.path = ? AND c.chat = ?
-                """, (str(self.workspace), path, chat)).fetchone()
+                    WHERE a.workspace = ? AND a.path = ? AND c.chat IN (?, ?)
+                """, (str(self.workspace), path, chat, legacy_chat)).fetchone()
                 if artifact:
                     row = self._version(db, artifact["id"], "latest")
                     result[path] = ({"id": artifact["id"], "path": path, "version": row["version"]},
                                     (row["digest"], row["contents"].decode("utf-8-sig")))
         return result
 
-    def _artifact(self, db, chat, artifact):
+    def _artifact(self, db, chat, artifact, legacy_chat):
         row = db.execute("""
             SELECT a.path FROM html_artifacts a JOIN html_artifact_chats c ON c.artifact = a.id
-            WHERE a.workspace = ? AND a.id = ? AND c.chat = ?
-        """, (str(self.workspace), artifact, chat)).fetchone()
+            WHERE a.workspace = ? AND a.id = ? AND c.chat IN (?, ?)
+        """, (str(self.workspace), artifact, chat, legacy_chat)).fetchone()
         if not row:
             raise HtmlRevisionError(404, "このチャットのHTML履歴が見つかりません。")
         return row["path"]
@@ -109,9 +109,9 @@ class HtmlRevisions:
                    (artifact, version - HISTORY_LIMIT))
         return version
 
-    def read(self, chat, artifact, version=None):
+    def read(self, chat, artifact, version=None, *, legacy_chat=None):
         with closing(self._connect()) as db:
-            self._artifact(db, chat, artifact)
+            self._artifact(db, chat, artifact, legacy_chat)
             if version is None:
                 rows = db.execute("""
                     SELECT version, created_at, restored_from FROM html_revisions
@@ -123,10 +123,10 @@ class HtmlRevisions:
                 raise HtmlRevisionError(404, "指定された版は履歴に残っていません。")
             return {"version": row["version"], "source": row["contents"].decode("utf-8")}
 
-    def restore(self, chat, artifact, version, expected_version):
+    def restore(self, chat, artifact, version, expected_version, *, legacy_chat=None):
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            name = self._artifact(db, chat, artifact)
+            name = self._artifact(db, chat, artifact, legacy_chat)
             latest = self._version(db, artifact, "latest")
             if latest["version"] != expected_version:
                 raise HtmlRevisionError(409, "新しい版が保存されました。履歴を開き直してください。")

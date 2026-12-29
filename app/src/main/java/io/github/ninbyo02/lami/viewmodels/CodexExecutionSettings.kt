@@ -3,11 +3,16 @@ package io.github.ninbyo02.lami.viewmodels
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
 import io.github.ninbyo02.lami.api.ssh.SshTunnels
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.util.validateUrlFormat
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 private val bridgeHealthClient = serverHttpClient(connectTimeoutMs = 2_000, readTimeoutMs = 3_000)
@@ -38,6 +43,34 @@ internal fun prepareCodexRequest(
     return RemoteProvider.CODEX.toOpenAiCompatibleConfig(settings.connection.baseUrl, settings.connection).also {
         check(!it.defaultApiKey.isNullOrBlank()) { "CodexのPC接続キーが接続先と一致しません。" }
     }
+}
+
+internal suspend fun attachLegacyCodexKeys(
+    request: JSONObject,
+    config: OpenAiCompatibleConfig,
+    conversation: CodexConversation,
+    threadSuffix: String,
+) {
+    val legacyChatKey = conversation.legacyChatKey ?: return
+    val route = request.getJSONObject("lami_codex")
+    val lookup = JSONObject().put("model", request.getString("model")).put("lami_codex", route)
+    val requestBody = lookup.toString().toRequestBody("application/json".toMediaType())
+    val preflight = Request.Builder().url(config.baseUrl + "conversation-migration")
+        .bearerToken(config.defaultApiKey).post(requestBody).build()
+    val migration = runInterruptible(Dispatchers.IO) {
+        bridgeHealthClient.newCall(preflight).execute().use { response ->
+            if (response.code == 404) return@use null
+            if (!response.isSuccessful) {
+                throw IOException("PCのCodex会話履歴を確認できませんでした（HTTP ${response.code}）。")
+            }
+            val body = response.body?.source() ?: throw IOException("PCのCodex会話履歴の応答が空です。")
+            if (body.request(16_385)) throw IOException("PCのCodex会話履歴の応答が大きすぎます。")
+            JSONObject(body.readUtf8())
+        }
+    } ?: return // Older bridges can still use the opaque ID for the new thread.
+    route.put("legacy_chat_key", legacyChatKey)
+    route.put("legacy_session_key", conversation.legacySessionKey(threadSuffix, migration.getString("session_key_suffix")))
+    route.put("legacy_session_scope", migration.getString("session_key_scope"))
 }
 
 internal suspend fun validateCodexPcConnection(

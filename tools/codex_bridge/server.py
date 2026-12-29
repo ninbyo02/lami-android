@@ -35,6 +35,11 @@ from link_test_payment import LinkTestPayments
 
 MAX_BODY = 8 * 1024 * 1024
 HTML_ARTIFACT_PATH = re.compile(r"/v1/html-artifacts/([0-9a-f]{32})(?:/(latest|[1-9][0-9]{0,15}|restore))?")
+OPAQUE_CONVERSATION = re.compile(
+    r"(lami-chat-v2:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?::live:(?:null|-?[0-9]+):-?[0-9]+)?"
+)
+LEGACY_CHAT_KEY_HEADER = "X-LAMI-Legacy-Chat-Key"
+CONVERSATION_MIGRATION_PATH = "/v1/conversation-migration"
 CLIENT_INFO = {"clientInfo": {"name": "lami_pc_bridge", "version": "0.1.0"}}
 BASE_INSTRUCTIONS = (
     "You are Codex, a coding agent running on the user's PC. The selected local model "
@@ -74,6 +79,19 @@ RETRY_TOOL_CALL = (
     "Do not assume the script was applied. Do not repeat XML tool markup or transcribe the "
     "whole HTML. Save the complete HTML file, validate it, then give the filename and result."
 )
+
+
+def bridge_chat_key(user, *legacy_keys):
+    opaque = OPAQUE_CONVERSATION.fullmatch(user) if user else None
+    for key in legacy_keys:
+        if key is not None and (opaque is None or not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key)):
+            raise BridgeError("旧会話の照合キーが不正です。")
+    return conversation_key(opaque[1] if opaque else user) if user else None
+
+
+def legacy_session_suffix(source, model):
+    # Match the original JSON serialization, including model names outside ASCII.
+    return ", " + json.dumps([source.name, source.base_url, model])[1:]
 
 
 def input_items(messages, *, resumed=False):
@@ -304,7 +322,14 @@ class Bridge:
         if user is not None and (not isinstance(user, str) or not 1 <= len(user) <= 256):
             raise BridgeError("会話IDが不正です。")
         key = hashlib.sha256(json.dumps(["local-v1", user, source.name, source.base_url, model]).encode()).hexdigest() if user else None
-        html_chat = conversation_key(user) if user else None
+        selection = payload["lami_codex"]
+        legacy_chat = selection.get("legacy_chat_key")
+        legacy_session = selection.get("legacy_session_key")
+        html_chat = bridge_chat_key(user, legacy_chat, legacy_session)
+        if legacy_session is not None and selection.get("legacy_session_scope") != conversation_key(
+            legacy_session_suffix(source, model)
+        ):
+            raise BridgeError("PCの推論接続先が変わりました。再送してください。")
         workspace = self.html_revisions.workspace
         before = html_snapshot(workspace, complete_only=False)
         deadline = ExecutionBudget(self.config)
@@ -327,6 +352,9 @@ class Bridge:
             thread = None
             if key:
                 with sqlite3.connect(self.db) as db:
+                    if legacy_session is not None:
+                        db.execute("INSERT OR IGNORE INTO sessions SELECT ?, thread FROM sessions WHERE conversation=?",
+                                   (key, legacy_session))
                     row = db.execute("SELECT thread FROM sessions WHERE conversation=?", (key,)).fetchone()
                     if row:
                         thread = row[0]
@@ -484,7 +512,7 @@ class Bridge:
                         managed = {name: (digest, data.decode("utf-8-sig")) for name, (digest, data) in verified.items()}
                     referenced = {name for name in after if name in answer or Path(name).name in answer}
                     for name, (ref, source) in self.html_revisions.saved(
-                        html_chat, (referenced | rejected_names) - refs.keys(),
+                        html_chat, (referenced | rejected_names) - refs.keys(), legacy_chat=legacy_chat,
                     ).items():
                         refs[name], managed[name] = ref, source
                 attachment = html_downloads(workspace, before, answer, incomplete=incomplete,
@@ -536,11 +564,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def html_conversation(self):
+    def conversation_keys(self):
         user = self.headers.get("X-LAMI-Conversation", "")
         if not 1 <= len(user) <= 256:
-            raise HtmlRevisionError(400, "会話IDが不正です。")
-        return conversation_key(user)
+            raise BridgeError("会話IDが不正です。")
+        legacy = self.headers.get(LEGACY_CHAT_KEY_HEADER)
+        return bridge_chat_key(user, legacy), legacy
 
     def do_GET(self):
         if not self.authorized():
@@ -567,7 +596,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_html_revision(self, artifact, version):
         try:
-            result = self.server.bridge.html_revisions.read(self.html_conversation(), artifact, version)
+            chat, legacy = self.conversation_keys()
+            result = self.server.bridge.html_revisions.read(chat, artifact, version, legacy_chat=legacy)
+        except BridgeError as error:
+            self.json_response(400, {"error": {"message": str(error)}})
         except HtmlRevisionError as error:
             self.json_response(error.status, {"error": {"message": str(error)}})
         except sqlite3.Error:
@@ -580,15 +612,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         release = self.path == "/v1/model-release"
         link_test = self.path == "/v1/link-test-payment"
+        migration = self.path == CONVERSATION_MIGRATION_PATH
         html_request = HTML_ARTIFACT_PATH.fullmatch(self.path)
         restore = html_request and html_request[2] == "restore"
-        if not release and not restore and not link_test and self.path != "/v1/chat/completions":
+        if not release and not restore and not link_test and not migration and self.path != "/v1/chat/completions":
             self.json_response(404, {"error": {"message": "Not found"}})
             return
         try:
             self.connection.settimeout(20)
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= (4096 if release or restore or link_test else MAX_BODY) or self.headers.get("Transfer-Encoding"):
+            if not 0 < length <= (4096 if release or restore or link_test or migration else MAX_BODY) or self.headers.get("Transfer-Encoding"):
                 raise BridgeError("依頼が空か、添付ファイルが大きすぎます。")
             raw = self.rfile.read(length)
             if len(raw) != length:
@@ -603,6 +636,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.handle_link_test(payload)
             if restore:
                 return self.restore_html_revision(html_request[1], payload)
+            if migration:
+                source = resolve_source(self.server.bridge.config, payload)
+                suffix = legacy_session_suffix(source, payload["model"])
+                return self.json_response(200, {
+                    "session_key_suffix": suffix, "session_key_scope": conversation_key(suffix),
+                }, no_store=True)
             input_items(payload.get("messages"))
             resolve_source(self.server.bridge.config, payload)
             if payload.get("tools"):
@@ -686,11 +725,9 @@ class Handler(BaseHTTPRequestHandler):
         if service is None:
             self.json_response(503, {"error": {"message": "PCでLink CLIのテスト決済連携を設定してください。"}})
             return
-        user = self.headers.get("X-LAMI-Conversation", "")
-        if not 1 <= len(user) <= 256:
-            raise BridgeError("会話IDが不正です。")
+        chat, legacy = self.conversation_keys()
         try:
-            self.json_response(200, service.dispatch(conversation_key(user), payload), no_store=True)
+            self.json_response(200, service.dispatch(chat, payload, legacy_conversation=legacy), no_store=True)
         except (sqlite3.Error, OSError, TypeError, KeyError, AttributeError, ValueError):
             self.json_response(502, {"error": {"message": "Linkテスト決済の状態を確認できませんでした。"}})
 
@@ -699,10 +736,11 @@ class Handler(BaseHTTPRequestHandler):
         version, expected = payload.get("version"), payload.get("expected_version")
         if any(type(value) is not int or not 1 <= value < 10**16 for value in (version, expected)):
             raise BridgeError("HTMLの版番号が不正です。")
+        chat, legacy = self.conversation_keys()
         if not bridge.lock.acquire(blocking=False):
             return self.json_response(409, {"error": {"message": "PCのCodexが実行中です。完了後に復元してください。"}})
         try:
-            result = bridge.html_revisions.restore(self.html_conversation(), artifact, version, expected)
+            result = bridge.html_revisions.restore(chat, artifact, version, expected, legacy_chat=legacy)
         except HtmlRevisionError as error:
             self.json_response(error.status, {"error": {"message": str(error)}})
         except (OSError, sqlite3.Error):
