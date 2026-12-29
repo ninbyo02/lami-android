@@ -6,8 +6,18 @@ import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
 
 private val diagnosticCategory = Regex("[A-Za-z0-9_.-]{1,100}")
 private val diagnosticNumber = Regex("-?[0-9]+(?:\\.[0-9]+)?")
-private val diagnosticMetric = Regex("[a-z0-9_]+_(?:length|count|ms|ns|bytes|tokens|chars|ratio|percent|pid)")
+private val diagnosticMetric = Regex("[a-z0-9_]+_(?:length|count|ms|ns|bytes|mb|tokens|chars|ratio|percent|pid)")
 private val diagnosticFlag = Regex("[a-z0-9_]+_(?:exists|enabled|requested|started|finished|used|reused|closed|ignored|detected|suspected|available|blocked|present|invalidated|acquired|created|configured)")
+private val diagnosticPath = Regex(
+    """(?:^|[\s"'()=:;,\[{])(?:/[\p{L}\p{N}._~/-]|[A-Za-z]:[/\\]|\\{2}|\.\.?[/\\])|(?:file|content):[/\\]""",
+    RegexOption.IGNORE_CASE,
+)
+private val privateInferenceDiagnosticKey = Regex(
+    "(?:.*_)?(?:model_path|library_path|artifact_path|cache_dir|native_library_dir|" +
+        "(?:exception|cause|error)_message(?:_raw|_sanitized)?|stack_trace|abort_message|backtrace_head)",
+)
+private val emptyDiagnosticValues = setOf("-", "none", "null", "unknown", "unavailable")
+private val throwableType = Regex("""(?:[A-Za-z_$][\w$]*\.)+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:Exception|Error|Throwable)""")
 private val releaseDiagnosticCategories = setOf(
     "stage", "status", "reason", "failure_stage", "selected_backend", "requested_backend",
     "effective_backend", "route_family", "backend_evidence", "preferred_backend",
@@ -23,6 +33,47 @@ private val releaseDiagnosticCategories = setOf(
     "gpu_recommended_next_config_variant", "normal_chat_engine_config_style",
 )
 private val standaloneDiagnosticFlags = setOf("timeout", "fresh_crash", "fallback_used")
+
+internal fun containsDiagnosticPath(value: String): Boolean = diagnosticPath.containsMatchIn(value)
+
+internal fun developerInferenceDiagnosticValue(key: String, value: String): String = when {
+    value in emptyDiagnosticValues -> value
+    key.endsWith("exception_chain") || key.endsWith("exception_cause_chain") ->
+        value.split(" -> ").map { it.substringBefore(':').trim() }.filter(throwableType::matches)
+            .joinToString(" -> ").ifBlank { "unavailable" }
+    key == "held_engine_snapshot_before_destroy" ->
+        value.split(';').joinToString(";") { field ->
+            if (field.startsWith("model_path=") || containsDiagnosticPath(field)) {
+                "${field.substringBefore('=')}=unavailable"
+            } else {
+                field
+            }
+        }
+    key.matches(privateInferenceDiagnosticKey) || containsDiagnosticPath(value) -> "unavailable"
+    key.endsWith("model_file") && ('/' in value || '\\' in value) -> "unavailable"
+    else -> value
+}
+
+internal fun developerInferenceDiagnosticText(text: String): String = text.lineSequence().mapNotNull { line ->
+    val separator = line.indexOf('=')
+    if (separator > 0) {
+        val key = line.substring(0, separator).substringAfterLast(": ").trim()
+        line.substring(0, separator + 1) + developerInferenceDiagnosticValue(key, line.substring(separator + 1))
+    } else {
+        line.takeUnless(::containsDiagnosticPath)
+    }
+}.joinToString("\n")
+
+/** Drop paths and exception text before emitting diagnostics, including in developer mode. */
+internal fun inferenceDiagnosticOutputLines(lines: List<String>, includeDeveloperDetails: Boolean): List<String> =
+    if (includeDeveloperDetails) {
+        lines.map { line ->
+            val key = line.substringBefore('=')
+            if ('=' in line) "$key=${developerInferenceDiagnosticValue(key, line.substringAfter('='))}" else line
+        }
+    } else {
+        releaseSafeInferenceDiagnosticLines(lines)
+    }
 
 /** Release diagnostics retain structured measurements and classifications only. */
 internal fun releaseSafeInferenceDiagnosticLines(lines: List<String>): List<String> = lines.filter { line ->
@@ -45,19 +96,25 @@ internal fun allowedInferenceStatsMode(
     InferenceStatsDisplayMode.DETAILED
 }
 
-private fun publicModelLabel(value: String?): String? = value?.takeIf {
-    it.isNotBlank() && !it.startsWith('/') && !it.contains('\\') &&
-        !it.contains("://") && !it.contains('\n') && !it.contains('\r')
+internal fun diagnosticModelLabel(value: String?): String? = value?.takeIf {
+    it.isNotBlank() && '/' !in it && '\\' !in it && it.none(Char::isISOControl)
 }
+
+internal fun diagnosticModelName(stats: InferenceStats): String? =
+    diagnosticModelLabel(stats.modelName) ?: diagnosticModelLabel(stats.model) ?: diagnosticModelLabel(stats.modelLabel)
 
 /** The public clipboard text is rebuilt from statistics, including for old saved traces. */
 internal fun InferenceStats.forPublicDiagnosticCopy(): InferenceStats = copy(
-    modelName = publicModelLabel(modelName),
-    model = publicModelLabel(model),
-    modelLabel = publicModelLabel(modelLabel),
+    modelName = diagnosticModelLabel(modelName),
+    model = diagnosticModelLabel(model),
+    modelLabel = diagnosticModelLabel(modelLabel),
     notes = null,
     localSourceSummary = null,
     deviceLabel = null,
-    finishReason = finishReason?.takeIf { it in setOf("stop", "length", "eos", "error", "cancelled", "unknown") },
-    tokenCountMode = tokenCountMode?.takeIf { it in setOf("exact", "estimated", "unavailable", "unknown") },
+    finishReason = finishReason?.takeIf {
+        it in setOf("stop", "length", "eos", "error", "cancelled", "unknown", NpuStandardRouteS1Contract.FALLBACK_SAFE_GREETING)
+    },
+    tokenCountMode = tokenCountMode?.takeIf {
+        it in setOf("exact", "estimated", "unavailable", "unknown", "native_reported", "estimated_code_points")
+    },
 )

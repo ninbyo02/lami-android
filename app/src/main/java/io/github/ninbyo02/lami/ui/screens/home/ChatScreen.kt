@@ -306,7 +306,6 @@ import io.github.ninbyo02.lami.ui.util.formatGenerationDuration
 import io.github.ninbyo02.lami.ui.util.formatTimeToFirstToken
 import io.github.ninbyo02.lami.ui.util.formatImageInputCount
 import io.github.ninbyo02.lami.ui.util.formatModelLoadDuration
-import io.github.ninbyo02.lami.ui.util.formatModelName
 import io.github.ninbyo02.lami.ui.util.formatPromptEvalDuration
 import io.github.ninbyo02.lami.ui.util.formatTokenPerSec
 import io.github.ninbyo02.lami.ui.util.formatTotalTokens
@@ -19880,7 +19879,7 @@ private fun InferenceStatsSheetContent(
     }
     fun copyDevDiagnosticText(text: String, label: String) {
         if (!BuildConfig.DEBUG) return
-        clipboardManager.setText(AnnotatedString(text))
+        clipboardManager.setText(AnnotatedString(developerInferenceDiagnosticText(text)))
         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
     }
 
@@ -20358,7 +20357,7 @@ internal fun InferenceModelInfoRow(
     onCopyGpuInternalSurfaceKeys: (() -> Unit)? = null,
     onCopyNpuDiagnosticKeys: (() -> Unit)? = null,
 ) {
-    val modelName = formatModelName(stats)
+    val modelName = diagnosticModelName(stats)
     InferenceStatsSection(title = "モデル情報") {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -20902,7 +20901,7 @@ internal fun buildInferenceStatsFullCopyText(
         appendLine("推論統計")
         appendLine()
         appendLine("[モデル情報]")
-        appendLine("使用モデル: ${formatModelName(copyStats) ?: "—"}")
+        appendLine("使用モデル: ${diagnosticModelName(copyStats) ?: "—"}")
         appendLine()
 
         copySections.forEachIndexed { index, section ->
@@ -21008,7 +21007,7 @@ internal fun buildInferenceStatsFullCopyText(
             appendLine(formatNpuS1PersistentCustomJniDiagnosticsForDev(npuS1PersistentCustomJniState))
         }
 
-    }.trimEnd()
+    }.let(::developerInferenceDiagnosticText).trimEnd()
 }
 
 @Composable
