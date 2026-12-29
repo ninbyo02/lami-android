@@ -20,6 +20,7 @@ import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.dao.ChatLatestMessage
 import io.github.ninbyo02.lami.db.entity.Chat
@@ -531,6 +532,9 @@ class OllamaViewModel(
 
     internal suspend fun awaitChatDeletion(chatId: Int) = chatRepository.awaitChatDeletion(chatId)
 
+    internal suspend fun codexConversation(chatId: Int, context: Context?): CodexConversation? =
+        chatRepository.getOrCreateCodexConversation(chatId)?.let { CodexConversation.from(it, context) }
+
     internal fun releaseDisplayedChat(owner: Any) = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
         // Compose can dispose a screen while the Activity's ViewModel is being cleared.
         withContext(NonCancellable) {
@@ -642,7 +646,7 @@ class OllamaViewModel(
         includeVideoAudio: Boolean = false,
         replyContext: RetrievedReplyContext? = null,
         chatId: Int? = null,
-        conversationId: String? = null,
+        codexThreadSuffix: String = "",
         onAttachmentPrepared: ((List<String>?) -> Unit)? = null,
         onRequestPrepared: (suspend (List<String>?) -> Unit)? = null,
         includeHistory: Boolean = true,
@@ -689,6 +693,7 @@ class OllamaViewModel(
             val codexEnabled = codexSettings.isActive(activeRemoteProvider)
             val allowsModelTools = replyContext?.allowsModelTools != false
             val useCodex = codexEnabled && !isLiveConversation && allowsModelTools
+            val codexConversation = if (useCodex && chatId != null) codexConversation(chatId, context) else null
             val style = settingsPreferences.conversationStyleFlow.first().resolveForModel(profile.conversationStyleIdentity(activeBaseUrl, model))
             val conversationInstructions = if (codexEnabled && isLiveConversation) {
                 listOfNotNull(systemInstructions, LIVE_SPECIFICATION_INSTRUCTIONS).joinToString("\n\n")
@@ -862,7 +867,8 @@ class OllamaViewModel(
                         maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
                         requestGeneration = requestGeneration,
                         requestProgress = requestProgress,
-                        conversationId = conversationId,
+                        codexConversation = codexConversation,
+                        codexThreadSuffix = codexThreadSuffix,
                         codexSettings = codexSettings.takeIf { useCodex },
                         connectionSettings = profile.connection,
                         unloadMode = profile.unloadMode,
@@ -1181,7 +1187,8 @@ class OllamaViewModel(
         maxOutputTokens: Int,
         requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
-        conversationId: String? = null,
+        codexConversation: CodexConversation? = null,
+        codexThreadSuffix: String = "",
         codexSettings: CodexExecutionSettings? = null,
         connectionSettings: StrataConnectionSettings,
         unloadMode: LemonadeAutoUnloadMode,
@@ -1203,7 +1210,14 @@ class OllamaViewModel(
         ) {
             request.put("timings_per_token", true)
         }
-        val config = codexSettings?.let { prepareCodexRequest(request, provider, sourceConfig, it, conversationId) } ?: sourceConfig
+        val config = if (codexSettings == null) {
+            sourceConfig
+        } else {
+            val conversationId = codexConversation?.id?.plus(codexThreadSuffix)
+            prepareCodexRequest(request, provider, sourceConfig, codexSettings, conversationId).also {
+                if (codexConversation != null) attachLegacyCodexKeys(request, it, codexConversation, codexThreadSuffix)
+            }
+        }
         val transportProvider = if (codexSettings != null) RemoteProvider.CODEX else provider
         val deviceTimeSharing = settingsPreferences.strataDeviceTimeSharingFlow(baseUrl)
         val deviceTimeTool = if (transportProvider == RemoteProvider.STRATA &&

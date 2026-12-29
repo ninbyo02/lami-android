@@ -3,14 +3,20 @@ package io.github.ninbyo02.lami.db
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.provider.Settings
 import androidx.room.Room
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -82,6 +88,37 @@ class ChatDatabaseMigrationTo20Test {
     @Test fun `v18 database preserves existing task records`() = runBlocking {
         val before = createLegacyDatabase(18)
         withMigratedDatabase { migrated -> assertPreserved(before, migrated) }
+    }
+
+    @Test fun `v20 chat gets a persistent opaque identity and only legacy chats have a compatibility key`() = runBlocking {
+        val before = createLegacyDatabase(20)
+        val androidId = "a1b2c3d4e5f60718"
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, androidId)
+        val savedIdentity = withMigratedDatabase { migrated ->
+            assertPreserved(before, migrated)
+            val identities = migrated.codexConversationDao()
+            val old = requireNotNull(identities.getOrCreate(7))
+            assertTrue(old.hasLegacyId)
+            assertEquals(old.token, UUID.fromString(old.token).toString())
+            val legacy = CodexConversation.from(old, context)
+            assertFalse(legacy.id.contains(androidId))
+            assertEquals("646e5b73484cf846d7ccd100ea39b5de89fde0f39984fe9b373435f072245884", legacy.legacyChatKey)
+            val newChatId = migrated.chatDao().insertChat(Chat(title = "New chat")).toInt()
+            val first = async { identities.getOrCreate(newChatId) }
+            val second = async { identities.getOrCreate(newChatId) }
+            val fresh = requireNotNull(first.await())
+            assertEquals(fresh, second.await())
+            assertFalse(fresh.hasLegacyId)
+            assertNotEquals(old.token, fresh.token)
+            assertNull(CodexConversation.from(fresh, context).legacyChatKey)
+            old
+        }
+        withMigratedDatabase { reopened ->
+            val identities = reopened.codexConversationDao()
+            assertEquals(savedIdentity, identities.getOrCreate(7))
+            reopened.chatDao().deleteChat(requireNotNull(reopened.chatDao().getChatById(7)))
+            assertNull(identities.getOrCreate(7))
+        }
     }
 
     private fun createLegacyDatabase(
@@ -181,23 +218,24 @@ class ChatDatabaseMigrationTo20Test {
 
     private fun assertPreserved(before: Map<String, List<List<String?>>>, migrated: ChatDatabase) {
         val db = migrated.openHelper.writableDatabase
-        assertEquals(20, db.version)
+        assertEquals(21, db.version)
         before.forEach { (sql, expected) -> assertEquals(sql, expected, db.query(sql).use { it.rows() }) }
         db.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
-    private inline fun withMigratedDatabase(assertions: (ChatDatabase) -> Unit) {
+    private inline fun <T> withMigratedDatabase(assertions: (ChatDatabase) -> T): T {
         val database = Room.databaseBuilder(context, ChatDatabase::class.java, DATABASE)
             .addMigrations(
                 MIGRATION_16_17,
                 ChatDatabase.MIGRATION_17_18,
                 ChatDatabase.MIGRATION_18_19,
                 ChatDatabase.MIGRATION_19_20,
+                ChatDatabase.MIGRATION_20_21,
             )
             .allowMainThreadQueries()
             .build()
         try {
-            assertions(database)
+            return assertions(database)
         } finally {
             database.close()
         }
