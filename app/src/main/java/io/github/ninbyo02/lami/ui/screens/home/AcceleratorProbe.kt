@@ -2064,15 +2064,13 @@ internal object AcceleratorProbe {
     private fun probeEngineInitializeModelFile(modelPath: String): EngineInitializeModelFileProbe {
         val file = File(modelPath)
         val parent = file.parentFile
-        val parentList = runCatching {
-            parent?.list().orEmpty()
-        }.getOrDefault(emptyList())
+        val parentListCount = runCatching { parent?.list()?.size ?: 0 }.getOrDefault(0)
         return EngineInitializeModelFileProbe(
             exists = runCatching { file.isFile }.getOrDefault(false),
             length = runCatching { if (file.isFile) file.length() else 0L }.getOrDefault(0L),
             canRead = runCatching { file.canRead() }.getOrDefault(false),
             parentExists = runCatching { parent?.isDirectory == true }.getOrDefault(false),
-            parentListCount = parentList.size,
+            parentListCount = parentListCount,
         )
     }
 
