@@ -182,7 +182,7 @@ class ToshibaAcAuxInstrumentedTest {
         assertEquals(listOf(toshibaAcDirectionSignal(ToshibaAcDirection.TOP),
             toshibaAcDirectionSignal(ToshibaAcDirection.HIGH)), f.sender.signals.toList())
         assertEquals(latest, f.auxiliary.get(f.device.id))
-        onMain { assertTrue(label(activity, "ac-aux-last-sent").contains(checkNotNull(latest.lastSentLabel))) }
+        onMain { assertEquals(latest.lastSentLabel, label(activity, "ac-aux-last-sent").substringAfter('\n')) }
         f.assertUnrelatedPreserved()
     }
 
