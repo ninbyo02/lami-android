@@ -108,6 +108,7 @@ import io.github.ninbyo02.lami.ui.common.TopFadeOverlay
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteMode
 import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRoutePreferences
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
+import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.util.PORT_ERROR_MESSAGE
 import io.github.ninbyo02.lami.util.validateUrlFormat
 import io.github.ninbyo02.lami.viewmodels.RemoteProvider
@@ -212,6 +213,7 @@ fun Settings(
     val snackbarHostState = LocalAppSnackbarHostState.current
     val settingsPreferences = remember { SettingsPreferences(context) }
     val settingsData by settingsPreferences.settingsData.collectAsState(initial = SettingsData())
+    val diagnosticSession by DebugTraceFile.session.collectAsState()
     val savedLamiAvatarSizeDp by settingsPreferences.chatLamiAvatarSizeDpFlow
         .collectAsState(initial = initialChatLamiAvatarSizeDp)
     val localRouting by settingsPreferences.localModelRoutingSettingsFlow.collectAsState(initial = LocalModelRoutingSettings())
@@ -657,12 +659,18 @@ fun Settings(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "シンプル / 詳細 / 開発者向け から表示量を選べます",
+                            text = "推論統計に表示する項目を選べます",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val currentMode = settingsData.inferenceStatsDisplayMode
-                        InferenceStatsDisplayMode.entries.forEach { mode ->
+                        val developerDiagnosticsEnabled = settingsData.developerAccessEnabled &&
+                            DebugTraceFile.isActive(diagnosticSession)
+                        val currentMode = if (!developerDiagnosticsEnabled &&
+                            settingsData.inferenceStatsDisplayMode == InferenceStatsDisplayMode.DEVELOPER
+                        ) InferenceStatsDisplayMode.DETAILED else settingsData.inferenceStatsDisplayMode
+                        InferenceStatsDisplayMode.entries.filter { mode ->
+                            mode != InferenceStatsDisplayMode.DEVELOPER || developerDiagnosticsEnabled
+                        }.forEach { mode ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -802,6 +810,7 @@ fun Settings(
                         }
                     }
                     if (settingsData.developerAccessEnabled) {
+                        var diagnosticCaptureChanging by remember { mutableStateOf(false) }
                         Spacer(modifier = Modifier.height(2.dp))
                         Card {
                             Column(
@@ -814,10 +823,31 @@ fun Settings(
                                     text = "チャットDEV診断",
                                     style = MaterialTheme.typography.titleMedium,
                                 )
-                                Text(
-                                    text = "通常チャットではDEV診断を表示せず、推論統計カードとタップ詳細を優先します。NPU/GPUの詳細調査はこの開発者向け設定とコピー機能から確認します。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ListItem(
+                                    headlineContent = { Text("会話を含む診断を有効にする") },
+                                    supportingContent = {
+                                        Text("入力や応答が端末内の診断ログに含まれることがあります。オフにするとログを削除します。アプリのプロセスを再起動するとオフになります。")
+                                    },
+                                    trailingContent = {
+                                        Switch(
+                                            checked = DebugTraceFile.isActive(diagnosticSession),
+                                            enabled = !diagnosticCaptureChanging,
+                                            onCheckedChange = { enabled ->
+                                                diagnosticCaptureChanging = true
+                                                scope.launch {
+                                                    try {
+                                                        val changed = withContext(Dispatchers.IO) {
+                                                            DebugTraceFile.setEnabled(context.applicationContext, enabled)
+                                                        }
+                                                        if (!changed) snackbarHostState.showSnackbar("診断ファイルを消去できませんでした")
+                                                    } finally {
+                                                        diagnosticCaptureChanging = false
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("conversationDiagnosticsCapture"),
+                                        )
+                                    },
                                 )
                             }
                         }

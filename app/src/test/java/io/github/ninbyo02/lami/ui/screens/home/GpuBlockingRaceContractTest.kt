@@ -421,11 +421,10 @@ class GpuBlockingRaceContractTest {
             "src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt",
         ).readText()
         val cancellationCatchBlock = source
-            .substringBefore("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
-            .substringAfterLast("} catch (exception: CancellationException) {")
-        val npuExceptionBlock = source
-            .substringAfter("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
-            .substringBefore("} finally {")
+            .substringBefore("suspend fun handleNpuGenerationFailure() {", missingDelimiterValue = "")
+            .substringAfterLast("} catch (exception: CancellationException) {", missingDelimiterValue = "")
+            .substringBefore("} catch (exception: Exception) {", missingDelimiterValue = "")
+        val npuExceptionBlock = npuGenerationFailureBlock(source)
 
         assertTrue(
             "A thrown NPU execution failure must enter the shared cancellation-safe fallback helper.",
@@ -700,9 +699,7 @@ class GpuBlockingRaceContractTest {
         val qualityFailureBlock = source
             .substringAfter("if (shouldFallbackNpuFailure)")
             .substringBefore("var npuStandardRouteUiAppendExecuted")
-        val exceptionFailureBlock = source
-            .substringAfter("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
-            .substringBefore("} finally {")
+        val exceptionFailureBlock = npuGenerationFailureBlock(source)
 
         listOf(qualityFailureBlock, exceptionFailureBlock).forEach { fallbackBlock ->
             assertTrue(
@@ -979,9 +976,7 @@ class GpuBlockingRaceContractTest {
         val source = File(
             "src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt",
         ).readText()
-        val exceptionBlock = source
-            .substringAfter("Log.e(\"ChatScreen\", \"NPU standard route execution failed\", exception)")
-            .substringBefore("} finally {")
+        val exceptionBlock = npuGenerationFailureBlock(source)
 
         assertTrue(exceptionBlock.contains("val exceptionFallbackAssistantId ="))
         assertTrue(exceptionBlock.contains("scheduleNpuFallbackTokenizerStatsUpdate("))
@@ -990,6 +985,10 @@ class GpuBlockingRaceContractTest {
         assertTrue(exceptionBlock.contains("response = exceptionFallbackResponse"))
         assertTrue(exceptionBlock.contains("successfulBackend = exceptionFallbackChain.successfulBackend"))
     }
+
+    private fun npuGenerationFailureBlock(source: String): String = source
+        .substringAfter("suspend fun handleNpuGenerationFailure() {", missingDelimiterValue = "")
+        .substringBefore("} finally {", missingDelimiterValue = "")
 
     private fun successfulFallbackTrace(backend: String, model: String): LocalInferenceTrace =
         LocalInferenceTrace(

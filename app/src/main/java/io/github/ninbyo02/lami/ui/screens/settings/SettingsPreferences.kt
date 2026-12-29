@@ -50,6 +50,8 @@ import io.github.ninbyo02.lami.viewmodels.CodexExecutionSettings
 import io.github.ninbyo02.lami.viewmodels.OpenAiCompatibleConfig
 import io.github.ninbyo02.lami.viewmodels.parseConnectionUrl
 import io.github.ninbyo02.lami.viewmodels.resolveErrorKey
+import io.github.ninbyo02.lami.util.DebugTraceFile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.random.Random
@@ -1651,6 +1654,9 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun saveDeveloperAccessEnabled(enabled: Boolean) {
+        if (!enabled) withContext(Dispatchers.IO) {
+            DebugTraceFile.setEnabled(context.applicationContext, false)
+        }
         context.dataStore.edit { preferences ->
             preferences[developerAccessEnabledKey] = BuildConfig.DEBUG && enabled
         }

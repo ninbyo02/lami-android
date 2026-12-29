@@ -17,11 +17,18 @@ Current NPU status:
 - R6 native token streaming remains future work; current Phase 7B streaming is
   pseudo streaming over safe finalized text.
 
+## Conversation diagnostics
+
+In a Debug or experimental build, enable `会話を含む診断を有効にする` under `チャットDEV診断` before collecting a trace. This is a process-local setting and starts off each time the app process starts. The current and rotated files under `files/debug` and the optional hidden-route display dump are removed on disable. A new capture starts with empty files.
+
+`推論統計をコピー` exports public statistics in every display mode. The separate `会話を含むDEV診断をコピー` action is available in developer display while capture is enabled. Native results used by normal chat and the custom JNI probe in the stats sheet are read from temporary app-cache files. NPU runtime history keeps routing evidence and counters.
+
 ## Button Inventory
 
 | UI label / Display name | Implementation file | Call target / runner | Purpose | Current need | Reason | Related existing tests | Future alternative |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `推論統計をコピー` | `app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt` | `buildInferenceStatsFullCopyText(...)` | Copy full inference stats, including DEV sections when developer display is active. | KEEP_PRIMARY | Primary evidence capture for CPU/GPU/NPU runs; low risk and backend-neutral. | `InferenceStatsSheetContentTest`, `NpuS1RepeatedRunDiagnosticsTest`, `NpuStandardRouteS1ProviderTest` | Keep; add a route-specific export bundle only if artifacts become too large. |
+| `推論統計をコピー` | `app/src/main/java/io/github/ninbyo02/lami/ui/screens/home/ChatScreen.kt` | `buildInferenceStatsFullCopyText(..., includeDeveloperDetails = false)` | Copy public inference statistics. | KEEP_PRIMARY | Backend-neutral measurements for CPU, GPU, and NPU. | `DebugInferenceDiagnosticPrivacyTest`, `ReleaseInferenceDiagnosticPrivacyTest` | |
+| `会話を含むDEV診断をコピー` | `ChatScreen.kt` | `copyDeveloperInferenceDiagnostics(...)` | Copy the current developer details and probe results when capture is enabled. | KEEP_ADVANCED | Collect the input or output context needed for a diagnostic run. | `DebugInferenceDiagnosticPrivacyTest`, `InferenceStatsSheetContentTest` | |
 | `GPU診断キーをコピー` | `ChatScreen.kt`, `GpuDiagnosticCopyText.kt` | `buildGpuDiagnosticKeysCopyText(...)` | Copy GPU classification keys. | KEEP_ADVANCED | GPU promotion is blocked, but retaining the copy path helps compare future upstream/runtime changes. | `InferenceStatsSheetContentTest` | Move under Advanced diagnostics when DEV screen is folded into Primary/Advanced groups. |
 | `GPU内部surfaceキーをコピー` | `ChatScreen.kt`, `GpuInternalSurfaceProbeDiagnostics.kt`, `GpuDiagnosticCopyText.kt` | `buildGpuInternalSurfaceKeysCopyText(...)` | Copy GPU internal executor/surface evidence. | KEEP_ADVANCED | Useful only for GPU root-cause follow-up; not primary NPU health evidence. | `GpuInternalSurfaceProbeDiagnosticsTest`, `InferenceStatsSheetContentTest` | Keep advanced; hide from primary NPU diagnostics. |
 | `NPU診断キーをコピー` | `ChatScreen.kt`, `NpuDiagnosticCopyText.kt` | `buildNpuDiagnosticKeysCopyText(...)` | Copy NPU standard-route gate, backend, quality, delivery, rollout, and kill-switch keys. | KEEP_PRIMARY | Main one-shot NPU evidence path. Captures `status`, `fallback`, `fresh_crash`, `timeout`, backend evidence, quality, delivery, and Phase 8 diagnostics. | `InferenceStatsSheetContentTest`, `NpuStandardRouteS1ProviderTest` | Keep as the one-shot diagnostic copy action; document expected artifact naming. |
