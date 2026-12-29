@@ -455,7 +455,7 @@ internal fun buildInferenceDetailSections(
             },
         localTraceForDev?.localFailureDiagnosticsText
             ?.takeIf { displayMode == InferenceStatsDisplayMode.DEVELOPER && it.isNotBlank() }
-            ?.let { inferenceDiagnosticOutputLines(it.lines(), includeDeveloperDetails = true).joinToString("\n") }
+            ?.let(::developerInferenceDiagnosticText)
             ?.takeIf { it.isNotBlank() }
             ?.let { diagnostics ->
                 InferenceStatsSectionUi(
@@ -533,10 +533,10 @@ private fun buildInferenceDevSectionItems(
     devCloseLifecycleText?.takeIf { it.isNotBlank() }?.let {
         add(InferenceStatItemUi(label = "Close Lifecycle", value = it))
     }
-    devDebugText?.let { inferenceDiagnosticOutputLines(it.lines(), includeDeveloperDetails = true).joinToString("\n") }
+    devDebugText?.let(::developerInferenceDiagnosticText)
         ?.takeIf { it.isNotBlank() }?.let {
-        add(InferenceStatItemUi(label = "Failure / Debug", value = it))
-    }
+            add(InferenceStatItemUi(label = "Failure / Debug", value = it))
+        }
     trace
         ?.memorySnapshots
         ?.takeIf { it.isNotEmpty() }
@@ -647,8 +647,10 @@ private fun buildInferenceSupplementSection(
     title = "補足",
     items = buildList {
         add(InferenceStatItemUi(label = "画像入力", value = formatImageInputCount(stats) ?: "—"))
-        if (trace != null && !stats.notes.isNullOrBlank()) {
-            add(InferenceStatItemUi(label = "注記", value = stats.notes))
+        if (trace != null) {
+            stats.notes?.let(::developerInferenceDiagnosticText)?.takeIf { it.isNotBlank() }?.let {
+                add(InferenceStatItemUi(label = "注記", value = it))
+            }
         }
     },
 )
@@ -762,7 +764,7 @@ private fun buildInferenceDetailItems(
                 ),
             )
         }
-        localSourceSummaryText?.let {
+        localSourceSummaryText?.let(::developerInferenceDiagnosticText)?.takeIf { it.isNotBlank() }?.let {
             add(InferenceStatItemUi(label = "採用元", value = it))
         }
         if (isLocalBackendStats) {
@@ -1823,7 +1825,9 @@ private fun buildAcceleratorProbeDevItems(
         add(InferenceStatItemUi(label = "Held destroy reason", value = trace?.heldEngineDestroyReason ?: "unknown"))
         add(InferenceStatItemUi(label = "Held last owner", value = trace?.heldEngineLastOwner ?: "unknown"))
         add(InferenceStatItemUi(label = "Held last failure stage", value = trace?.heldEngineLastFailureStage ?: "unknown"))
-        add(InferenceStatItemUi(label = "Held snapshot before destroy", value = trace?.heldEngineSnapshotBeforeDestroy ?: "unknown"))
+        add(InferenceStatItemUi(label = "Held snapshot before destroy", value = developerInferenceDiagnosticValue(
+            "held_engine_snapshot_before_destroy", trace?.heldEngineSnapshotBeforeDestroy ?: "unknown",
+        )))
         add(InferenceStatItemUi(label = "Held lifecycle history", value = trace?.heldEngineLifecycleHistory ?: "unknown"))
         add(InferenceStatItemUi(label = "Held last create source", value = trace?.lastHeldEngineCreateSource ?: "unknown"))
         add(InferenceStatItemUi(label = "Held last create reason", value = trace?.lastHeldEngineCreateReason ?: "unknown"))
@@ -2002,7 +2006,7 @@ private fun resolveDevSummaryExecutionPath(
 ): String {
     val source = trace?.selectedAssistantResponseSource?.trim()?.takeIf { it.isNotBlank() }
     if (source != null) return source
-    val localSourceSummary = stats.localSourceSummary?.trim()?.takeIf { it.isNotBlank() }
+    val localSourceSummary = stats.localSourceSummary?.let(::developerInferenceDiagnosticText)?.trim()?.takeIf { it.isNotBlank() }
     if (localSourceSummary != null) return localSourceSummary
     return "unknown"
 }
@@ -2011,8 +2015,8 @@ private fun resolveDevSummaryModelName(
     stats: InferenceStats,
     trace: LocalInferenceTrace?,
 ): String {
-    return stats.modelName?.trim()?.takeIf { it.isNotBlank() }
-        ?: trace?.localModelDisplayName?.trim()?.takeIf { it.isNotBlank() }
+    return diagnosticModelName(stats)?.trim()
+        ?: diagnosticModelLabel(trace?.localModelDisplayName)?.trim()
         ?: "—"
 }
 

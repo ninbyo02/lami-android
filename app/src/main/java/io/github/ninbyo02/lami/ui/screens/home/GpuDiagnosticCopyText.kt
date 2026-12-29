@@ -113,8 +113,8 @@ internal fun buildDiagnosticKeyCopyText(
     keys.forEach { key ->
         append(key)
         append('=')
-        val value = diagnostics[key]?.takeUnless { isPrivateInferenceDiagnosticValue(key, it) }
-        appendLine(value?.sanitizeDiagnosticCopyValue() ?: "unavailable")
+        val value = diagnostics[key]?.sanitizeDiagnosticCopyValue() ?: "unavailable"
+        appendLine(developerInferenceDiagnosticValue(key, value))
     }
 }.trimEnd()
 

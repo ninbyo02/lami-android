@@ -44,6 +44,16 @@ class InferenceDiagnosticPrivacyTest {
         assertFalse(text.contains("PRIVATE_2949"))
         assertTrue(text.contains("420 ms"))
 
+        val developerFull = buildInferenceStatsFullCopyText(
+            stats, InferenceStatsDisplayMode.DEVELOPER, emptyList(),
+            listOf(InferenceStatsSectionUi("diagnostics", listOf(
+                InferenceStatItemUi("Failure", "native_error_message=PRIVATE_2949_EXCEPTION\nelapsed_ms=48"),
+            ))),
+            includeDeveloperDetails = true,
+        )
+        assertFalse(developerFull.contains("PRIVATE_2949"))
+        assertTrue(developerFull.contains("elapsed_ms=48"))
+
         val developer = buildDiagnosticKeyCopyText(
             "NPU diagnostics", listOf("native_error_message", "selected_model_path", "decode_ms"),
             mapOf(

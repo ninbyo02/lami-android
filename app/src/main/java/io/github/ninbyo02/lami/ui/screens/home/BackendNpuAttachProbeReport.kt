@@ -207,7 +207,7 @@ internal object BackendNpuAttachProbeReportFormatter {
             "last_stage" to snapshot.engineInitializeDryRunLastStage.orDash(),
             "diagnostic_file_enabled" to snapshot.engineInitializeDryRunDiagnosticFileEnabled.asUnknown(),
             "safety_policy" to "dev-only explicit opt-in; no production ChatScreen wiring; no fallback change; no QAIRT/QNN setting change; no always-on System.loadLibrary",
-        )
+        ).map { (key, value) -> key to developerInferenceDiagnosticValue(key, value) }
     }
 
     private fun escapeMarkdownCell(value: String): String =
