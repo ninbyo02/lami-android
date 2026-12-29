@@ -8,8 +8,10 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.ninbyo02.lami.db.dao.ChatAttachmentDeletionDao
 import io.github.ninbyo02.lami.db.dao.ChatDao
+import io.github.ninbyo02.lami.db.dao.CodexConversationDao
 import io.github.ninbyo02.lami.db.dao.MessageDao
 import io.github.ninbyo02.lami.db.entity.Chat
+import io.github.ninbyo02.lami.db.entity.CodexConversationRecord
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.PendingChatAttachmentDeletion
 import io.github.ninbyo02.lami.db.entity.TitleSource
@@ -20,6 +22,7 @@ import io.github.ninbyo02.lami.task.TaskDao
 import io.github.ninbyo02.lami.task.TaskEvent
 import io.github.ninbyo02.lami.task.TaskProject
 import io.github.ninbyo02.lami.task.TaskStep
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 @Database(
     entities = [
         Chat::class,
+        CodexConversationRecord::class,
         Message::class,
         PendingChatAttachmentDeletion::class,
         TaskProject::class,
@@ -38,12 +42,13 @@ import kotlinx.coroutines.sync.Mutex
         TaskApproval::class,
         TaskEvent::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun chatDao(): ChatDao
+    abstract fun codexConversationDao(): CodexConversationDao
     abstract fun attachmentDeletionDao(): ChatAttachmentDeletionDao
     abstract fun taskDao(): TaskDao
 
@@ -305,6 +310,28 @@ abstract class ChatDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE codex_conversation (
+                        chatId INTEGER NOT NULL PRIMARY KEY,
+                        token TEXT NOT NULL,
+                        hasLegacyId INTEGER NOT NULL,
+                        FOREIGN KEY(chatId) REFERENCES user_table(chatId) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.compileStatement("INSERT INTO codex_conversation VALUES (?, ?, 1)").use { insert ->
+                    db.query("SELECT chatId FROM user_table").use { chats ->
+                        while (chats.moveToNext()) {
+                            insert.bindLong(1, chats.getLong(0))
+                            insert.bindString(2, UUID.randomUUID().toString())
+                            insert.executeInsert()
+                        }
+                    }
+                }
+            }
+        }
+
         private fun ensureTaskProjects(db: SupportSQLiteDatabase) {
             db.execSQL("CREATE TABLE IF NOT EXISTS task_project (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
             if (!hasColumn(db, "agent_task", "projectId")) {
@@ -342,6 +369,7 @@ abstract class ChatDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
+                        MIGRATION_20_21,
                     )
                     .build()
                 INSTANCE = db

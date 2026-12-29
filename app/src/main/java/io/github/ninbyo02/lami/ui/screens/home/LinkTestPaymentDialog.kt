@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import android.content.Context
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -33,7 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.ninbyo02.lami.codex.codexConversationId
+import io.github.ninbyo02.lami.codex.CodexConversation
 import io.github.ninbyo02.lami.skills.BundledAgentSkills
 import io.github.ninbyo02.lami.skills.payment.LinkTestCard
 import io.github.ninbyo02.lami.skills.payment.LinkTestCommand
@@ -70,12 +72,13 @@ internal fun linkTestDialogRequest(
 internal fun LinkTestChatDialog(
     request: LinkTestDialogRequest,
     settings: SettingsPreferences,
+    conversation: suspend (Int, Context) -> CodexConversation?,
     onReport: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val client = remember(request, settings) {
-        request.bridgeUrl?.let { LinkTestPaymentClient(settings, it, codexConversationId(context, request.chatId)) }
+    val client = remember(request, settings, conversation, context) {
+        request.bridgeUrl?.let { LinkTestPaymentClient(settings, it) { conversation(request.chatId, context) } }
     }
     LinkTestPaymentDialog(request.command, client, onReport, onDismiss)
 }
