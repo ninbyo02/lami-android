@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.ui.model.InferenceDisplayRate
@@ -63,7 +64,15 @@ internal fun LiveInferenceIndicator(progress: LiveInferenceProgress, streamingTe
         }
     }
 
-    AssistantInferenceSummaryText(buildLiveInferenceSummary(elapsedMs, firstVisibleMs, tokensPerSecond, charactersPerSecond))
+    AssistantInferenceSummaryText(
+        buildLiveInferenceSummary(
+            LocalContext.current.resources,
+            elapsedMs,
+            firstVisibleMs,
+            tokensPerSecond,
+            charactersPerSecond,
+        ),
+    )
 }
 
 @Composable
