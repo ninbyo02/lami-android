@@ -1,8 +1,10 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,7 +54,7 @@ class InferenceDiagnosticPrivacyTest {
             includeDeveloperDetails = true,
         )
         assertFalse(developerFull.contains("PRIVATE_2949"))
-        assertTrue(developerFull.contains("elapsed_ms=48"))
+        assertEquals(BuildConfig.DEBUG, developerFull.contains("elapsed_ms=48"))
 
         val developer = buildDiagnosticKeyCopyText(
             "NPU diagnostics", listOf("native_error_message", "selected_model_path", "decode_ms"),
