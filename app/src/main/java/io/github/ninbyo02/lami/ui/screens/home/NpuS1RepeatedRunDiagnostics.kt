@@ -669,6 +669,7 @@ internal object NpuS1LogcatDiagnostics {
         memorySnapshot: MemorySnapshot? = null,
         promptLength: Int? = null,
         effectiveMaxOutputTokens: Int? = null,
+        includeExceptionDetails: Boolean = true,
     ) {
         logHelperCalledOnce("adapter_failure")
         if (!helperEnabledOrWarn("adapter_failure")) return
@@ -682,7 +683,6 @@ internal object NpuS1LogcatDiagnostics {
                     "run_count_requested=${context?.runCountRequested?.toString() ?: "unavailable"}",
                     "reason=$reason",
                     "exception_class=${throwable.javaClass.name}",
-                    "message=${throwable.message ?: "unavailable"}",
                     "prompt_length=${promptLength ?: context?.promptLength ?: "unavailable"}",
                     "effective_max_output_tokens=${effectiveMaxOutputTokens ?: context?.effectiveMaxOutputTokens ?: "unavailable"}",
                     "requested_max_output_tokens=${context?.requestedMaxOutputTokens?.toString() ?: "unavailable"}",
@@ -690,8 +690,10 @@ internal object NpuS1LogcatDiagnostics {
                     "memory_native_heap_pss_mb=${formatNullableLong(memorySnapshot?.nativeHeapPssMb)}",
                     "system_available_memory_mb=${formatNullableLong(memorySnapshot?.availableSystemMemoryMb)}",
                     "low_memory=${memorySnapshot?.lowMemory?.toString() ?: "unavailable"}",
+                ).plus(
+                    if (includeExceptionDetails) listOf("message=${throwable.message ?: "unavailable"}") else emptyList(),
                 ).joinToString(" "),
-                throwable,
+                throwable.takeIf { includeExceptionDetails },
             )
         }
     }

@@ -67,6 +67,8 @@ import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationService
 import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationShare
+import io.github.ninbyo02.lami.ui.screens.home.NpuStandardRouteS1AppHistory
+import io.github.ninbyo02.lami.ui.screens.home.prepareNativeInferenceScratch
 import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
@@ -86,6 +88,7 @@ import io.github.ninbyo02.lami.ui.startup.StartupBackendSplash
 import io.github.ninbyo02.lami.ui.startup.StartupPreparationSplash
 import io.github.ninbyo02.lami.ui.startup.loadStartupCheckPlan
 import io.github.ninbyo02.lami.ui.theme.OllamaTheme
+import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
 import kotlinx.coroutines.CancellationException
@@ -114,6 +117,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch(Dispatchers.IO) {
+            DebugTraceFile.clearIfDisabled(applicationContext)
+            NpuStandardRouteS1AppHistory.clearLegacyConversationFields(applicationContext)
+            runCatching { prepareNativeInferenceScratch(applicationContext) }
+        }
         navigationRequests = MainActivityNavigation(
             initialRoutePending = savedInstanceState == null || savedInstanceState.getBoolean(STARTUP_ROUTE_PENDING),
             launcherChatPending = savedInstanceState?.getBoolean(LAUNCHER_CHAT_PENDING) == true,

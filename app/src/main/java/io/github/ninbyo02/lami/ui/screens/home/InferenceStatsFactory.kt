@@ -135,7 +135,7 @@ internal object InferenceStatsFactory {
             tokensPerSecond = tokensPerSecond,
             tokenCountMode = tokenCountMode,
             completionTokens = outputTokens,
-            finishReason = result.reason.takeIf { it.isNotBlank() } ?: "stop",
+            finishReason = result.storedDiagnosticReason().takeUnless { it == "unavailable" } ?: "error",
             generationTimeMs = generationTimeMs,
             decodeDurationMs = timing.decodeMs,
             totalDurationMs = timing.totalMs,
@@ -156,7 +156,7 @@ internal object InferenceStatsFactory {
         appendLine("fallback_display_source=deterministic_safe_greeting")
         appendLine("inference_metrics_source=rejected_npu_attempt")
         appendLine("npu_attempt_status=${result.status}")
-        appendLine("npu_attempt_reason=${result.reason}")
+        appendLine("npu_attempt_reason=${result.storedDiagnosticReason()}")
         appendLine("npu_attempt_quality_candidate_status=${result.outputQualityCandidateStatus}")
         append("npu_attempt_quality_candidate_reason=${result.outputQualityCandidateReason}")
     }.trim()
