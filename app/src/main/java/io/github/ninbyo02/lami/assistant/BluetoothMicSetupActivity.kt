@@ -189,16 +189,16 @@ class BluetoothMicSetupActivity : Activity() {
         }
         setContentView(ScrollView(this).apply { addView(layout) })
         updatePairing()
-        updateControls()
     }
 
     private fun updateControls() {
         val connected = probe.isConversationActive
         val ready = sessionReady && !probeBusy
-        conversation.isEnabled = ready && !connected
-        record.isEnabled = ready
-        preconnect.isEnabled = ready && !connected
-        repeatRecord.isEnabled = ready && !connected
+        val canRecord = ready && probe.recordingRouteError() == null
+        conversation.isEnabled = canRecord && !connected
+        record.isEnabled = canRecord
+        preconnect.isEnabled = canRecord && !connected
+        repeatRecord.isEnabled = canRecord && !connected
         play.isEnabled = ready && sampleAvailable
         play.text = if (connected) "通話接続で再生" else "録音を再生"
         adjustVolume.isEnabled = ready
@@ -211,13 +211,23 @@ class BluetoothMicSetupActivity : Activity() {
 
     private fun updatePairing() {
         val connection = PioneerBluetoothConnection.read(this)
-        connectionStatus.text = listOfNotNull(connection.pairing.label, connection.connectionLabel, connection.guidance).joinToString("\n")
+        val routeError = if (sessionReady && !probeBusy && connection.mediaConnected && connection.microphoneConnected) {
+            probe.recordingRouteError()
+        } else null
+        connectionStatus.text = listOfNotNull(connection.pairing.label, connection.connectionLabel, connection.guidance, routeError)
+            .joinToString("\n")
         pairingButton.text = connection.settingsAction
         permissionButton.visibility = if (connection.pairing == PioneerPairingState.PERMISSION_REQUIRED) View.VISIBLE else View.GONE
+        updateControls()
     }
 
     private fun startRecording(repetitions: Int = 1) {
         if (!sessionReady) return
+        probe.recordingRouteError()?.let {
+            status.text = it
+            updatePairing()
+            return
+        }
         val cut = if (io.github.ninbyo02.lami.BuildConfig.DEBUG) BluetoothMicLeadIn.parse(cutMilliseconds.text.toString()) else 0
         if (cut == null) {
             cutMilliseconds.error = "0〜${BluetoothMicLeadIn.MAX_MS}の整数を入力してください"

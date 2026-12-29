@@ -37,9 +37,11 @@ internal class ChatLiveConversationAudioRoute private constructor(
 
     private var requestedDevice: AudioDeviceInfo? = null
     private var ownsCommunicationMode = false
+    private var blockedByAudioMode = false
     private var closed = false
     private var deviceCallbackRegistered = false
     private var routeListenerRegistered = false
+    private var modeListenerRegistered = false
     private val routeTimeout = Runnable {
         if (!closed && requestedDevice != null) {
             releaseRequest()
@@ -47,6 +49,11 @@ internal class ChatLiveConversationAudioRoute private constructor(
         }
     }
     private val routeListener = AudioManager.OnCommunicationDeviceChangedListener { refreshSelectedRoute() }
+    private val modeListener = AudioManager.OnModeChangedListener {
+        val mode = runCatching { audio?.mode }.getOrNull() ?: return@OnModeChangedListener
+        val blocked = !mayUseMicrophone(mode)
+        if (blockedByAudioMode != blocked) updateRequest()
+    }
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = updateRequest()
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = updateRequest()
@@ -59,13 +66,15 @@ internal class ChatLiveConversationAudioRoute private constructor(
             } else {
                 audio.addOnCommunicationDeviceChangedListener(context.mainExecutor, routeListener)
                 routeListenerRegistered = true
+                audio.addOnModeChangedListener(context.mainExecutor, modeListener)
+                modeListenerRegistered = true
                 audio.registerAudioDeviceCallback(deviceCallback, handler)
                 deviceCallbackRegistered = true
                 updateRequest()
             }
         } catch (failure: RuntimeException) {
             Log.w(TAG, "Unable to watch the audio route", failure)
-            publishFailure("この端末の音声経路を取得できませんでした。")
+            publishUnavailable("この端末の音声経路を取得できませんでした。")
         }
     }
 
@@ -73,12 +82,18 @@ internal class ChatLiveConversationAudioRoute private constructor(
         val manager = audio ?: return
         if (closed) return
         try {
+            blockedByAudioMode = !mayUseMicrophone(manager.mode)
+            if (blockedByAudioMode) {
+                releaseRequest()
+                publishUnavailable("通話が終わってからマイクを利用できます。")
+                return
+            }
             val devices = manager.availableCommunicationDevices
             val target = selectLiveConversationOutput(devices, manager.communicationDevice, preference)
             if (target == null) {
                 releaseRequest()
                 when (preference) {
-                    LiveConversationMicPreference.AUTO -> publishDefault()
+                    LiveConversationMicPreference.AUTO -> publishPhoneMicrophone(manager)
                     LiveConversationMicPreference.HEADSET -> publishFailure("マイク付きヘッドセットを接続してください。")
                     LiveConversationMicPreference.PHONE -> publishFailure("端末の音声経路を選択できませんでした。")
                 }
@@ -89,20 +104,13 @@ internal class ChatLiveConversationAudioRoute private constructor(
                 // A communication-device request can switch the vendor microphone
                 // processing to call mode even when the selected input is the phone.
                 releaseRequest()
-                val microphone = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-                if (microphone == null) {
-                    publishFailure("端末のマイクを選択できませんでした。")
-                } else {
-                    mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true,
-                        preferredCaptureDevice = microphone)
-                }
+                publishPhoneMicrophone(manager)
                 return
             }
             if (target.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && devices.none { it.isHeadset }) {
                 // Built-in ASR needs no communication device. The TTS player routes its own output.
                 releaseRequest()
-                mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true)
+                publishPhoneMicrophone(manager)
                 return
             }
             if (requestedDevice?.id == target.id) {
@@ -111,8 +119,8 @@ internal class ChatLiveConversationAudioRoute private constructor(
             }
             releaseRequest()
             if (manageCommunicationMode && manager.mode == AudioManager.MODE_NORMAL) {
-                manager.mode = AudioManager.MODE_IN_COMMUNICATION
                 ownsCommunicationMode = true
+                manager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
             if (!manager.setCommunicationDevice(target)) {
                 releaseRequest()
@@ -129,35 +137,66 @@ internal class ChatLiveConversationAudioRoute private constructor(
     }
 
     private fun refreshSelectedRoute() {
-        if (closed) return
+        val manager = audio ?: return
         val target = requestedDevice ?: return
-        handler.removeCallbacks(routeTimeout)
-        val current = runCatching { audio?.communicationDevice }.getOrNull()
-        if (current?.id == target.id) {
-            mutableStatus.value = ChatLiveConversationAudioRouteStatus(routeName(target), true,
-                headset = target.isHeadset, bluetoothInputType = target.bluetoothInputType)
-        } else {
+        if (closed) return
+        try {
+            if (!mayUseMicrophone(manager.mode)) {
+                updateRequest()
+                return
+            }
+            val outputs = manager.availableCommunicationDevices
+            if (outputs.none { it.id == target.id }) {
+                updateRequest()
+                return
+            }
+            val microphone = if (manager.communicationDevice?.id == target.id) {
+                selectLiveConversationInput(target, outputs,
+                    manager.getDevices(AudioManager.GET_DEVICES_INPUTS).asList())
+            } else null
+            if (microphone != null) {
+                handler.removeCallbacks(routeTimeout)
+                val label = if (target.isHeadset) routeName(target) else microphoneName(microphone)
+                mutableStatus.value = ChatLiveConversationAudioRouteStatus(label, true,
+                    headset = target.isHeadset, bluetoothInputType = target.bluetoothInputType,
+                    preferredCaptureDevice = microphone)
+                return
+            }
             mutableStatus.value = ChatLiveConversationAudioRouteStatus("${routeName(target)} に接続中", false)
-            handler.postDelayed(routeTimeout, ROUTE_TIMEOUT_MS)
+            if (!handler.hasCallbacks(routeTimeout)) handler.postDelayed(routeTimeout, ROUTE_TIMEOUT_MS)
+        } catch (failure: RuntimeException) {
+            Log.w(TAG, "Unable to confirm the audio input", failure)
+            releaseRequest()
+            publishFailure("マイクの音声経路を確認できませんでした。")
         }
     }
 
-    private fun publishDefault() {
-        mutableStatus.value = ChatLiveConversationAudioRouteStatus(defaultRouteLabel(), true,
-            headset = runCatching { audio?.communicationDevice?.isHeadset == true }.getOrDefault(false))
+    private fun mayUseMicrophone(mode: Int): Boolean = mode == AudioManager.MODE_NORMAL ||
+        (mode == AudioManager.MODE_IN_COMMUNICATION && ownsCommunicationMode)
+
+    private fun publishPhoneMicrophone(manager: AudioManager, warning: String? = null) {
+        val microphone = runCatching { manager.getDevices(AudioManager.GET_DEVICES_INPUTS).asList().builtInMicrophone() }
+            .getOrNull()
+        if (microphone == null) {
+            publishUnavailable("端末のマイクを選択できませんでした。")
+        } else {
+            mutableStatus.value = ChatLiveConversationAudioRouteStatus(microphoneName(microphone), true,
+                error = warning, preferredCaptureDevice = microphone)
+        }
     }
 
     private fun publishFailure(message: String) {
-        mutableStatus.value = if (preference == LiveConversationMicPreference.AUTO) {
-            ChatLiveConversationAudioRouteStatus(defaultRouteLabel(), true, message)
+        val manager = audio
+        if (preference == LiveConversationMicPreference.AUTO && manager != null &&
+            runCatching { mayUseMicrophone(manager.mode) }.getOrDefault(false)) {
+            publishPhoneMicrophone(manager, message)
         } else {
-            ChatLiveConversationAudioRouteStatus(preference.displayName, false, message)
+            publishUnavailable(message)
         }
     }
 
-    private fun defaultRouteLabel(): String {
-        val current = runCatching { audio?.communicationDevice }.getOrNull()
-        return "自動（${current?.let(::routeName) ?: "Android"}）"
+    private fun publishUnavailable(message: String) {
+        mutableStatus.value = ChatLiveConversationAudioRouteStatus(preference.displayName, false, message)
     }
 
     private fun releaseRequest() {
@@ -182,6 +221,10 @@ internal class ChatLiveConversationAudioRoute private constructor(
             runCatching { audio?.removeOnCommunicationDeviceChangedListener(routeListener) }
                 .onFailure { Log.w(TAG, "Unable to remove the communication route listener", it) }
         }
+        if (modeListenerRegistered) {
+            runCatching { audio?.removeOnModeChangedListener(modeListener) }
+                .onFailure { Log.w(TAG, "Unable to remove the audio mode listener", it) }
+        }
         if (deviceCallbackRegistered) {
             runCatching { audio?.unregisterAudioDeviceCallback(deviceCallback) }
                 .onFailure { Log.w(TAG, "Unable to unregister the audio device callback", it) }
@@ -202,6 +245,34 @@ internal class ChatLiveConversationAudioRoute private constructor(
             ChatLiveConversationAudioRoute(context, preference, manageCommunicationMode, useVoiceRecognitionOnPhone)
     }
 }
+
+private fun selectLiveConversationInput(
+    output: AudioDeviceInfo,
+    outputs: List<AudioDeviceInfo>,
+    inputs: List<AudioDeviceInfo>,
+): AudioDeviceInfo? {
+    if (output.isPhone) return inputs.builtInMicrophone()
+    val inputsOfSameType = inputs.filter { it.type == output.type }
+    val address = output.routingAddress()
+    if (address != null) {
+        inputsOfSameType.singleOrNull { address.equals(it.routingAddress(), ignoreCase = true) }?.let { return it }
+    }
+    // Some devices expose anonymous ports. Infer a pair only if each side has a single candidate.
+    return inputsOfSameType.singleOrNull()?.takeIf {
+        outputs.count { candidate -> candidate.type == output.type } == 1 &&
+            (address == null || it.routingAddress() == null)
+    }
+}
+
+private fun AudioDeviceInfo.routingAddress(): String? = address.orEmpty().trim().takeUnless {
+    it.isEmpty() || it == "00:00:00:00:00:00" || it == "02:00:00:00:00:00"
+}
+
+private fun List<AudioDeviceInfo>.builtInMicrophone(): AudioDeviceInfo? =
+    firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+
+private fun microphoneName(device: AudioDeviceInfo): String =
+    if (device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC) "端末のマイク" else routeName(device)
 
 internal fun selectLiveConversationOutput(
     devices: List<AudioDeviceInfo>,

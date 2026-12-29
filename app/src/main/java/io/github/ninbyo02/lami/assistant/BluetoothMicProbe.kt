@@ -101,6 +101,19 @@ internal class BluetoothMicProbe(
 
     fun beginConversation() = preconnect(conversation = true)
 
+    fun recordingRouteError(): String? {
+        return runCatching {
+            val mode = if (primedModeOwned) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
+            check(acceptsCaptureMode(mode, audio.mode, audio.isMusicActive)) { "音楽・通話を停止してください" }
+            check(!audio.isMicrophoneMute) { "マイクがミュートされています" }
+            val media = checkNotNull(pioneerOutput()) { "Pioneerが接続されていません" }
+            val target = checkNotNull(PioneerBluetoothConnection.communicationOutput(audio, media)) {
+                "Bluetooth通話用の接続がありません。接続設定を確認してください"
+            }
+            check(primedTarget?.id?.let { it == target.id } != false) { "Bluetooth通話用の接続先が変わりました" }
+        }.exceptionOrNull()?.let { it.message ?: "音声経路を確認できませんでした" }
+    }
+
     private fun startConversationHold(target: AudioDeviceInfo) {
         // Silent call output keeps Android's communication client active without recording.
         val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()

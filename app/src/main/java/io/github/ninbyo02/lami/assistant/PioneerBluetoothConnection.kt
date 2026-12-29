@@ -27,7 +27,7 @@ internal data class PioneerBluetoothStatus(
     val microphoneConnected: Boolean = false,
 ) {
     val connectionLabel: String
-        get() = "音声出力 ${if (mediaConnected) "接続済み" else "未接続"} / マイク ${if (microphoneConnected) "接続済み" else "未接続"}"
+        get() = "音声出力 ${if (mediaConnected) "接続済み" else "未接続"} / 通話音声 ${if (microphoneConnected) "接続済み" else "未接続"}"
 
     val settingsAction: String
         get() = when {

@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import android.media.AudioDeviceInfo
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
@@ -15,6 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowTextToSpeech
 
@@ -22,6 +24,32 @@ import org.robolectric.shadows.ShadowTextToSpeech
 @Config(sdk = [34], manifest = Config.NONE, shadows = [ControlledTextToSpeechShadow::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class LiveConversationTtsPlayerTest {
+    @Test fun `losing the selected output during synthesis does not fall back to the default`() {
+        ShadowTextToSpeech.addVoice(Voice("offline-ja", Locale.JAPAN, 300, 200, false, emptySet()))
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(400, 0) }
+        var output: AudioDeviceInfo? = AudioDeviceInfoBuilder.newBuilder()
+            .setType(AudioDeviceInfo.TYPE_WIRED_HEADSET).build()
+        val voice = LiveConversationTtsPlayer(RuntimeEnvironment.getApplication(), preferredOutput = { output })
+        val engine = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()) as ControlledTextToSpeechShadow
+        val main = shadowOf(Looper.getMainLooper())
+        try {
+            engine.onInitListener.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            voice.speak("最初の文です。次の文です。")
+            val first = engine.fileRequests.single()
+
+            output = null
+            engine.utteranceProgressListener.onDone(first.id)
+            main.idle()
+
+            assertFalse(voice.isSpeaking.value)
+            assertEquals(1, engine.fileRequests.size)
+            assertFalse(first.file.exists())
+        } finally {
+            voice.shutdown()
+        }
+    }
+
     @Test fun `prefetched sentences keep the reply busy while the avatar rests`() {
         ShadowTextToSpeech.addVoice(Voice("offline-ja", Locale.JAPAN, 300, 200, false, emptySet()))
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(400, 0) }
