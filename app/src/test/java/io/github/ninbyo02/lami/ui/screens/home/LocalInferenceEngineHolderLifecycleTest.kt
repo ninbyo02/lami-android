@@ -1,6 +1,11 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.HeldEngineLifecycleBridge
 import io.github.ninbyo02.lami.ui.screens.settings.PreferredBackendDryRunSetting
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +19,90 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
 class LocalInferenceEngineHolderLifecycleTest {
+    @Test
+    fun `last stopped owner releases the process-held engine once after the grace period`() = runTest {
+        val holder = LocalInferenceEngineHolder(RuntimeEnvironment.getApplication())
+        val npu = RecordingNpuLifecycle()
+        val bridge = HeldEngineLifecycleBridge(holder, this, npu)
+        val owner = Any()
+        var closeCount = 0
+        holder.setHeldForTest(createHeldEngineForTest { closeCount += 1 })
+
+        bridge.onStart(owner)
+        bridge.onStart(owner)
+        bridge.onStop(owner)
+        bridge.onStop(owner)
+        advanceTimeBy(2_999L)
+
+        assertEquals(listOf("foreground", "background"), npu.events)
+        assertTrue(holder.getDevDiagnosticSnapshot().appInForeground)
+        assertEquals(0, closeCount)
+
+        advanceTimeBy(1L)
+        runCurrent()
+
+        assertFalse(holder.getDevDiagnosticSnapshot().appInForeground)
+        assertNull(holder.getDevDiagnosticSnapshot().heldEngineHash)
+        assertEquals(1, closeCount)
+    }
+
+    @Test
+    fun `replacement owner cancels pending release and NPU receives visibility events in order`() = runTest {
+        val holder = LocalInferenceEngineHolder(RuntimeEnvironment.getApplication())
+        val backgroundDelivered = CompletableDeferred<Unit>()
+        val npu = RecordingNpuLifecycle(backgroundDelivered)
+        val bridge = HeldEngineLifecycleBridge(holder, this, npu)
+        val oldOwner = Any()
+        val replacement = Any()
+        var closeCount = 0
+        holder.setHeldForTest(createHeldEngineForTest { closeCount += 1 })
+
+        bridge.onStart(oldOwner)
+        bridge.onStop(oldOwner)
+        advanceTimeBy(2_999L)
+        bridge.onStart(replacement)
+        bridge.onStop(oldOwner)
+        advanceTimeBy(3_000L)
+
+        assertEquals(listOf("foreground"), npu.events)
+        assertTrue(holder.getDevDiagnosticSnapshot().appInForeground)
+        assertEquals(0, closeCount)
+
+        backgroundDelivered.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("foreground", "background", "foreground"), npu.events)
+    }
+
+    @Test
+    fun `stopping an old owner does not release the engine while another owner is visible`() = runTest {
+        val holder = LocalInferenceEngineHolder(RuntimeEnvironment.getApplication())
+        val npu = RecordingNpuLifecycle()
+        val bridge = HeldEngineLifecycleBridge(holder, this, npu)
+        val oldOwner = Any()
+        val replacement = Any()
+        var closeCount = 0
+        holder.setHeldForTest(createHeldEngineForTest { closeCount += 1 })
+
+        bridge.onStart(oldOwner)
+        bridge.onStart(replacement)
+        bridge.onStop(oldOwner)
+        advanceTimeBy(3_001L)
+
+        assertEquals(listOf("foreground"), npu.events)
+        assertTrue(holder.getDevDiagnosticSnapshot().appInForeground)
+        assertEquals(0, closeCount)
+
+        bridge.onStop(replacement)
+        advanceTimeBy(3_001L)
+
+        assertEquals(listOf("foreground", "background"), npu.events)
+        assertFalse(holder.getDevDiagnosticSnapshot().appInForeground)
+        assertEquals(1, closeCount)
+    }
+
     @Test
     fun `background releases held engine`() = runTest {
         val holder = LocalInferenceEngineHolder(RuntimeEnvironment.getApplication())
@@ -250,6 +338,23 @@ class LocalInferenceEngineHolderLifecycleTest {
         field.isAccessible = true
         val conversations = field.get(this) as MutableMap<Int, Any>
         conversations[chatId] = heldConversation
+    }
+
+    private class RecordingNpuLifecycle(
+        private val readyToHandleBackground: CompletableDeferred<Unit>? = null,
+    ) : NpuConversationLifecycle {
+        val events = mutableListOf<String>()
+
+        override suspend fun notifyAppForegrounded(nowElapsedMs: Long) {
+            events += "foreground"
+        }
+
+        override suspend fun notifyAppBackgrounded(nowElapsedMs: Long) {
+            readyToHandleBackground?.await()
+            events += "background"
+        }
+
+        override suspend fun notifyLowMemory() = Unit
     }
 
     private class CloseRecordingConversation(
