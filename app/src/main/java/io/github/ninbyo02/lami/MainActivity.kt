@@ -67,7 +67,6 @@ import io.github.ninbyo02.lami.navigation.SettingsRoute
 import io.github.ninbyo02.lami.ui.screens.home.Home
 import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationService
 import io.github.ninbyo02.lami.ui.screens.home.ScreenConversationShare
-import io.github.ninbyo02.lami.ui.screens.home.LocalInferenceEngineHolder
 import io.github.ninbyo02.lami.ui.screens.settings.About
 import io.github.ninbyo02.lami.ui.screens.settings.ScreenOrientationMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsData
@@ -106,11 +105,11 @@ class MainActivity : ComponentActivity() {
     private var startupState by mutableStateOf<StartupState>(StartupState.Preparing)
     private val readyTaskRuntime get() = (startupState as? StartupState.Ready)?.startup?.taskRuntime
     private lateinit var navigationRequests: MainActivityNavigation
-    private val taskVisibilityOwner = Any()
+    private val visibilityOwner = Any()
     private var screenConversationId: Long? = null
     internal val light5GpuStartupPreload = LamiLight5GpuStartupPreload()
     private val heldEngineLifecycleBridge by lazy {
-        HeldEngineLifecycleBridge(holder = LocalInferenceEngineHolder.getInstance(applicationContext))
+        HeldEngineLifecycleBridge.getInstance(applicationContext)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +152,7 @@ class MainActivity : ComponentActivity() {
             }
             if (state is StartupState.Ready) {
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    state.startup.taskRuntime.onVisible(taskVisibilityOwner)
+                    state.startup.taskRuntime.onVisible(visibilityOwner)
                 }
                 startupState = state
                 startBackgroundInitialization(state.startup)
@@ -409,8 +408,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        readyTaskRuntime?.onVisible(taskVisibilityOwner)
-        heldEngineLifecycleBridge.onStart(scope = lifecycleScope)
+        readyTaskRuntime?.onVisible(visibilityOwner)
+        heldEngineLifecycleBridge.onStart(owner = visibilityOwner)
     }
 
     internal fun startScreenConversation(consent: Intent, borderColor: Int, textAccessRequested: Boolean): Long? =
@@ -450,17 +449,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         screenConversationId?.let { ScreenConversationShare.stop(applicationContext, it) }
-        readyTaskRuntime?.onHidden(taskVisibilityOwner)
+        readyTaskRuntime?.onHidden(visibilityOwner)
         if (!isChangingConfigurations) {
             IntegratedAssistantRequests.cancelLatest()
         }
-        heldEngineLifecycleBridge.onStop(scope = lifecycleScope)
+        heldEngineLifecycleBridge.onStop(owner = visibilityOwner)
         super.onStop()
     }
 
     override fun onDestroy() {
         screenConversationId?.let { ScreenConversationShare.stop(applicationContext, it) }
-        readyTaskRuntime?.onHidden(taskVisibilityOwner)
+        readyTaskRuntime?.onHidden(visibilityOwner)
         super.onDestroy()
     }
 
