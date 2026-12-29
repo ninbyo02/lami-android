@@ -4,6 +4,9 @@ import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.IOException
 import io.github.ninbyo02.lami.api.bearerToken
 import io.github.ninbyo02.lami.api.serverHttpClient
+import io.github.ninbyo02.lami.codex.CODEX_CONVERSATION_HEADER
+import io.github.ninbyo02.lami.codex.CODEX_LEGACY_CHAT_KEY_HEADER
+import io.github.ninbyo02.lami.codex.CodexConversation
 import java.net.URI
 import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +97,7 @@ internal fun linkTestApprovalUrl(value: String?): String? {
 internal class LinkTestPaymentClient(
     private val settings: SettingsPreferences,
     private val bridgeUrl: String,
-    private val conversation: String,
+    private val conversation: suspend () -> CodexConversation?,
 ) {
     suspend fun setup(): LinkTestSetup {
         val result = request(JSONObject().put("action", "setup"))
@@ -135,10 +138,12 @@ internal class LinkTestPaymentClient(
     private suspend fun request(payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val config = settings.codexConnectionForBridge(bridgeUrl)
             ?: throw IOException("設定のサーバー設定でPC接続先と接続キーを登録してください。")
+        val identity = conversation() ?: throw IOException("このチャットが見つかりません。")
         val request = Request.Builder()
             .url("${config.baseUrl}link-test-payment")
             .bearerToken(config.defaultApiKey)
-            .header("X-LAMI-Conversation", conversation)
+            .header(CODEX_CONVERSATION_HEADER, identity.id)
+            .apply { identity.legacyChatKey?.let { header(CODEX_LEGACY_CHAT_KEY_HEADER, it) } }
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         linkTestHttpClient.newCall(request).execute().use { response ->

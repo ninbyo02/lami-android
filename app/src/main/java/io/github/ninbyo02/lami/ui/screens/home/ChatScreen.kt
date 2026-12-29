@@ -224,7 +224,6 @@ import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.codex.CodexHtmlClient
 import io.github.ninbyo02.lami.codex.CodexHtmlMessage
-import io.github.ninbyo02.lami.codex.codexConversationId
 import io.github.ninbyo02.lami.db.entity.Chat
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.MessageStatus
@@ -8371,8 +8370,9 @@ internal fun Home(
                                                                         voiceQuestion.replyPrompt(if (liveAttachments.isEmpty() && !voiceQuestion.screenShared) liveAudioOnlyPrompt(voiceQuestion.searchResult?.prompt ?: requestPrompt) else requestPrompt)),
                                                                     userTextForDeviceTime = currentUserText.takeUnless { spaceSubmission != null || assistantScreenQuestion },
                                                                     chatId = currentChatId,
-                                                                    conversationId = codexConversationId(context, currentChatId) +
-                                                                        (voiceQuestion?.let { ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}" } ?: ""),
+                                                                    codexThreadSuffix = voiceQuestion?.let {
+                                                                        ":live:${it.conversationSessionId}:${liveConversation.camera.epoch}"
+                                                                    }.orEmpty(),
                                                                     replyContext = replyContext,
                                                                     model = requestModel,
                                                                     attachmentUris = liveAttachments,
@@ -13595,8 +13595,10 @@ internal fun Home(
                                                 CodexHtmlMessage.decode(message.codexHtmlManifest)
                                             }.takeUnless { isStreamingMessageRow }
                                             val codexHtmlClient = if (codexHtml != null) {
-                                                remember(settingsPreferences, message.chatId) {
-                                                    CodexHtmlClient(settingsPreferences, codexConversationId(context, message.chatId))
+                                                remember(settingsPreferences, viewModel, message.chatId) {
+                                                    CodexHtmlClient(settingsPreferences) {
+                                                        viewModel.codexConversation(message.chatId, context)
+                                                    }
                                                 }
                                             } else null
                                             val assistantDisplayMessage = remember(assistantTextForRow, isStreamingMessageRow, codexHtml) {
@@ -15389,6 +15391,7 @@ internal fun Home(
         LinkTestChatDialog(
             request = request,
             settings = settingsPreferences,
+            conversation = viewModel::codexConversation,
             onReport = { result ->
                 coroutineScope.launch {
                     try {

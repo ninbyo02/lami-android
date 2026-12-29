@@ -104,17 +104,17 @@ class LinkTestPayments:
             pass
         raise BridgeError("テスト要求IDが不正です。")
 
-    def lookup(self, conversation, request_id=None):
+    def lookup(self, conversation, request_id=None, *, legacy_conversation=None):
         with closing(self.connect()) as db:
             if request_id is None:
-                row = db.execute("SELECT * FROM link_test_requests WHERE conversation=? ORDER BY rowid DESC LIMIT 1",
-                                 (conversation,)).fetchone()
+                row = db.execute("SELECT * FROM link_test_requests WHERE conversation IN (?, ?) ORDER BY rowid DESC LIMIT 1",
+                                 (conversation, legacy_conversation)).fetchone()
             else:
-                row = db.execute("SELECT * FROM link_test_requests WHERE conversation=? AND request_id=?",
-                                 (conversation, request_id)).fetchone()
+                row = db.execute("SELECT * FROM link_test_requests WHERE conversation IN (?, ?) AND request_id=?",
+                                 (conversation, legacy_conversation, request_id)).fetchone()
         return row
 
-    def dispatch(self, conversation, payload):
+    def dispatch(self, conversation, payload, *, legacy_conversation=None):
         action = payload.get("action")
         fields = {"setup": {"action"}, "status": {"action", "request_id"},
                   "cancel": {"action", "request_id"}, "create": {"action", "request_id", "amount", "card_id"}}
@@ -126,13 +126,14 @@ class LinkTestPayments:
                 account = self.one(self.cli("user-info", "retrieve"))
                 country = (account.get("address") or {}).get("country")
                 country = country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
-                latest = self.lookup(conversation)
+                latest = self.lookup(conversation, legacy_conversation=legacy_conversation)
                 return {"test_mode": True, "country": country, "cards": self.cards(),
                         "latest": self.status(latest) if latest is not None else None}
             key = self.request_key(payload["request_id"])
-            row = self.lookup(conversation, key)
+            row = self.lookup(conversation, key, legacy_conversation=legacy_conversation)
             if action == "create":
-                return self.create(conversation, key, payload["amount"], payload["card_id"], row)
+                return self.create(conversation, key, payload["amount"], payload["card_id"], row,
+                                   legacy_conversation=legacy_conversation)
             if row is None:
                 raise BridgeError("このチャットのテスト要求が見つかりません。")
             if action == "cancel":
@@ -143,7 +144,7 @@ class LinkTestPayments:
                     raise BridgeError("Linkの取り消し結果を確認できませんでした。")
             return self.status(row)
 
-    def create(self, conversation, key, amount, card_id, row):
+    def create(self, conversation, key, amount, card_id, row, *, legacy_conversation=None):
         if type(amount) is not int or not 1 <= amount <= MAX_YEN or not isinstance(card_id, str) or not METHOD_ID.fullmatch(card_id):
             raise BridgeError("テストする日本円の金額と登録カードを確認してください。")
         if row is not None:
@@ -152,7 +153,7 @@ class LinkTestPayments:
             if row["link_id"] is not None:
                 return self.status(row)
         else:
-            latest = self.lookup(conversation)
+            latest = self.lookup(conversation, legacy_conversation=legacy_conversation)
             if latest is not None:
                 previous = self.status(latest)
                 if previous["status"] in WAITING or (previous["status"] == "approved" and not previous["credential_verified"]):
@@ -191,7 +192,7 @@ class LinkTestPayments:
             pass
         with closing(self.connect()) as db, db:
             db.execute("UPDATE link_test_requests SET link_id=?, deadline=? WHERE request_id=?", (link_id, deadline, key))
-        return self.status(self.lookup(conversation, key), value)
+        return self.status(self.lookup(conversation, key, legacy_conversation=legacy_conversation), value)
 
     @staticmethod
     def check_amount(value, amount, link_id):
