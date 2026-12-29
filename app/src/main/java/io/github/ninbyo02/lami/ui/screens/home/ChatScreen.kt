@@ -306,7 +306,6 @@ import io.github.ninbyo02.lami.ui.util.formatGenerationDuration
 import io.github.ninbyo02.lami.ui.util.formatTimeToFirstToken
 import io.github.ninbyo02.lami.ui.util.formatImageInputCount
 import io.github.ninbyo02.lami.ui.util.formatModelLoadDuration
-import io.github.ninbyo02.lami.ui.util.formatModelName
 import io.github.ninbyo02.lami.ui.util.formatPromptEvalDuration
 import io.github.ninbyo02.lami.ui.util.formatTokenPerSec
 import io.github.ninbyo02.lami.ui.util.formatTotalTokens
@@ -10448,7 +10447,11 @@ internal fun Home(
                                                                 requireCurrentLocalSend(localSendRequest)
                                                                 npuRealtimeSpeech.cancel("generation_failed")
                                                                 Log.e("ChatScreen", "NPU standard route execution failed: type=${exception.javaClass.simpleName}")
-                                                                appendLocalReflectionTrace(context.applicationContext, exception.toString(), diagnosticSession)
+                                                                appendLocalReflectionTrace(
+                                                                    context.applicationContext,
+                                                                    "failure_exception_class=${exception.javaClass.name}",
+                                                                    diagnosticSession,
+                                                                )
                                                                 if (exception is LocalImageReleaseException) {
                                                                     withContext(NonCancellable) {
                                                                         cancelStreamingAssistantLifecycleSerialized(streamingAssistantMessageId)
@@ -12567,7 +12570,11 @@ internal fun Home(
                                                             realLocalPartialChunkCount = 0
                                                             isLocalInferenceRunning = false
                                                             Log.e("ChatScreen", "LOCAL inference execution failed: type=${exception.javaClass.simpleName}")
-                                                            appendLocalReflectionTrace(context.applicationContext, exception.toString(), diagnosticSession)
+                                                            appendLocalReflectionTrace(
+                                                                context.applicationContext,
+                                                                "failure_exception_class=${exception.javaClass.name}",
+                                                                diagnosticSession,
+                                                            )
                                                             requireCurrentLocalSend(localSendRequest)
                                                             if (!localStopRequested) {
                                                                 val failureText = replyContext?.knownFailureReply() ?: "ローカル推論の応答取得に失敗しました"
@@ -20409,7 +20416,7 @@ internal fun InferenceModelInfoRow(
     onCopyGpuInternalSurfaceKeys: (() -> Unit)? = null,
     onCopyNpuDiagnosticKeys: (() -> Unit)? = null,
 ) {
-    val modelName = formatModelName(stats)
+    val modelName = diagnosticModelName(stats)
     InferenceStatsSection(title = "モデル情報") {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -20956,7 +20963,7 @@ internal fun buildInferenceStatsFullCopyText(
         appendLine("推論統計")
         appendLine()
         appendLine("[モデル情報]")
-        appendLine("使用モデル: ${formatModelName(copyStats) ?: "—"}")
+        appendLine("使用モデル: ${diagnosticModelName(copyStats) ?: "—"}")
         appendLine()
 
         copySections.forEachIndexed { index, section ->
@@ -21062,7 +21069,7 @@ internal fun buildInferenceStatsFullCopyText(
             appendLine(formatNpuS1PersistentCustomJniDiagnosticsForDev(npuS1PersistentCustomJniState))
         }
 
-    }.trimEnd()
+    }.let(::developerInferenceDiagnosticText).trimEnd()
 }
 
 @Composable

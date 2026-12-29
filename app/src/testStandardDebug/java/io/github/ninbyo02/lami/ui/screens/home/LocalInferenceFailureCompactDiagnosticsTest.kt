@@ -305,7 +305,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             "edge_gallery_like,gpu_sampler_only_minimal,gpu_no_sampling_acceleration,gpu_disable_topk_gpu_sampler_candidate,gpu_cache_dir_null,gpu_cache_dir_app_files,gpu_max_tokens_32,gpu_max_tokens_4096,gpu_cache_dir_app_files_no_sampler,gpu_cache_dir_null_no_sampler,gpu_text_only_null_modalities",
         )
         textFields.assertValue("gpu_cache_dir_mode", "gallery_like_null_for_app_model_path")
-        textFields.assertValue("gpu_engine_config_model_path", "/models/gemma-4-E2B-it.litertlm")
+        textFields.assertValue("gpu_engine_config_model_path", "unavailable")
         textFields.assertValue("gpu_engine_config_model_path_tail", "gemma-4-E2B-it.litertlm")
         textFields.assertValue("gpu_engine_config_cache_dir", "null")
         textFields.assertValue("gpu_engine_config_backend", "GPU")
@@ -1121,7 +1121,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         val routeDiagnosticsFields = DiagnosticFields.parse(routeDiagnostics)
         routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
         routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "true")
-        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", nativeDir.resolve("liblitertlm_jni.so").absolutePath)
+        routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", "unavailable")
         routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
         routeDiagnosticsFields.assertValue("gpu_native_prefill_preinvoke_native_hook_result", "unavailable:UnsatisfiedLinkError")
         routeDiagnosticsFields.assertValue("qairt244_gpu_prefill_preinvoke_kotlin_bridge_call_result", "failure")
@@ -1132,7 +1132,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         val compactFields = DiagnosticFields.parse(compact)
         compactFields.assertValue("gpu_native_prefill_preinvoke_marker_expected", "qairt244_gpu_prefill_preinvoke_v1")
         compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_present", "true")
-        compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", nativeDir.resolve("liblitertlm_jni.so").absolutePath)
+        compactFields.assertValue("gpu_native_prefill_preinvoke_artifact_marker_source", "unavailable")
         compactFields.assertValue("gpu_native_prefill_preinvoke_native_hook_present", "false")
         compactFields.assertValue("gpu_native_prefill_preinvoke_native_hook_result", "unavailable:UnsatisfiedLinkError")
         assertQairt244GpuNativeMarkerBridgeFieldsPresent(compact)
@@ -1877,6 +1877,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             "holder_hash=7;engine_hash=123;backend=GPU;model_path=/models/gemma-4-E2B-it.litertlm;" +
                 "initialize_state=see_gpu_engine_initialize_finished;conversation_state=see_gpu_conversation_create_finished;" +
                 "generate_state=see_gpu_generate_started"
+        val safeSnapshot = snapshotBeforeDestroy.replace("/models/gemma-4-E2B-it.litertlm", "unavailable")
         val routeContext = buildLocalRouteDiagnosticContext(
             selectedModelName = "gemma-4-E2B-it",
             selectedModelFile = "/models/gemma-4-E2B-it.litertlm",
@@ -1936,14 +1937,14 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         routeDiagnosticsFields.assertValue("held_engine_destroy_reason", "gpu_watchdog_timeout_holder_clear")
         routeDiagnosticsFields.assertValue("held_engine_last_owner", "ChatScreen.gpuExperimentalWatchdog")
         routeDiagnosticsFields.assertValue("held_engine_last_failure_stage", "gpu_watchdog_timeout")
-        routeDiagnosticsFields.assertValue("held_engine_snapshot_before_destroy", snapshotBeforeDestroy)
+        routeDiagnosticsFields.assertValue("held_engine_snapshot_before_destroy", safeSnapshot)
         val compactFields = DiagnosticFields.parse(compact)
         compactFields.assertValue("holder_invalidated", "true")
         compactFields.assertValue("holder_closed", "true")
         compactFields.assertValue("holder_timeout_cleanup", "true")
         compactFields.assertValue("held_engine_destroy_reason", "gpu_watchdog_timeout_holder_clear")
         compactFields.assertValue("held_engine_lifecycle_history", lifecycleHistory)
-        compactFields.assertValue("held_engine_snapshot_before_destroy", snapshotBeforeDestroy)
+        compactFields.assertValue("held_engine_snapshot_before_destroy", safeSnapshot)
         compactFields.assertValue("gpu_alignment_holder_cleared", "true")
         compactFields.assertValue("gpu_alignment_holder_clear_reason", "gpu_watchdog_timeout_holder_clear")
         compactFields.assertValue("gpu_alignment_holder_reuse_block_reason", "timeout_cleanup")
@@ -2315,21 +2316,21 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         textFields.assertValue("failure_exception_class", "java.lang.reflect.InvocationTargetException")
         textFields.assertValue("failure_exception_message", "none")
         textFields.assertValue("failure_cause_class", "java.lang.IllegalStateException")
-        textFields.assertValue("failure_cause_message", "engine create failed")
+        textFields.assertValue("failure_cause_message", "unavailable")
         textFields.assertValue("failure_root_cause_class", "java.lang.IllegalArgumentException")
-        textFields.assertValue("failure_root_cause_message", "backend enum mismatch")
+        textFields.assertValue("failure_root_cause_message", "unavailable")
         textFields.assertValue("reflection_target_exception_class", "java.lang.IllegalStateException")
-        textFields.assertValue("reflection_target_exception_message", "engine create failed")
+        textFields.assertValue("reflection_target_exception_message", "unavailable")
         textFields.assertValue("reflection_target_exception_root_cause_class", "java.lang.IllegalArgumentException")
-        textFields.assertValue("reflection_target_exception_root_cause_message", "backend enum mismatch")
+        textFields.assertValue("reflection_target_exception_root_cause_message", "unavailable")
         textFields.assertValue(
             "exception_chain",
-            "java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:engine create failed -> java.lang.IllegalArgumentException:backend enum mismatch",
+            "java.lang.reflect.InvocationTargetException -> java.lang.IllegalStateException -> java.lang.IllegalArgumentException",
         )
     }
 
     @Test
-    fun `null exception messages are rendered as none in chain`() {
+    fun `exception chain retains just the exception types`() {
         val root = IllegalStateException()
         val wrapper = InvocationTargetException(root)
         val text = buildFailureText(
@@ -2344,7 +2345,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         textFields.assertValue("failure_cause_message", "none")
         textFields.assertValue("failure_root_cause_message", "none")
         textFields.assertValue("reflection_target_exception_message", "none")
-        textFields.assertValue("exception_chain", "java.lang.reflect.InvocationTargetException:none -> java.lang.IllegalStateException:none")
+        textFields.assertValue("exception_chain", "java.lang.reflect.InvocationTargetException -> java.lang.IllegalStateException")
     }
 
     @Test
@@ -2608,7 +2609,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
         val textFields = DiagnosticFields.parse(text)
         textFields.assertValue("failure_stage", "engine-create")
         textFields.assertValue("failure_cause_class", "java.lang.IllegalStateException")
-        textFields.assertValue("failure_cause_message", "Previous invocation still processing. Wait for done=true.")
+        textFields.assertValue("failure_cause_message", "unavailable")
         textFields.assertValue("lite_rt_lm_previous_invocation_still_processing", "true")
         textFields.assertValue("generate_concurrency_violation_suspected", "true")
         textFields.assertValue("guard_recommendation", "reset_gpu_engine_or_force_cpu")
@@ -3490,7 +3491,7 @@ class LocalInferenceFailureCompactDiagnosticsTest {
             fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_string", "unavailable")
             fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_available", "false")
             fields.assertNonBlank("qairt244_gpu_prefill_preinvoke_native_marker_exception_class")
-            fields.assertNonBlank("qairt244_gpu_prefill_preinvoke_native_marker_exception_message")
+            fields.assertValue("qairt244_gpu_prefill_preinvoke_native_marker_exception_message", "unavailable")
         }
     }
 

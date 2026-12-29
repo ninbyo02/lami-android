@@ -117,21 +117,24 @@ class DebugInferenceDiagnosticPrivacyTest {
 
         assertTrue(DebugTraceFile.setEnabled(context, true))
         val session = requireNotNull(DebugTraceFile.session.value)
-        copyDeveloperInferenceDiagnostics(context, session, "diagnostics") { "opted-in output" }
-        assertEquals("opted-in output", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        val sanitizedOutput = "opted-in output\nmodel_path=unavailable\nfailure_exception_message=unavailable"
+        copyDeveloperInferenceDiagnostics(context, session, "diagnostics") {
+            "opted-in output\nmodel_path=/data/local/private-model\nfailure_exception_message=private detail"
+        }
+        assertEquals(sanitizedOutput, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
 
         copyDeveloperInferenceDiagnostics(context, session, "diagnostics") {
             assertTrue(DebugTraceFile.setEnabled(context, false))
             "disabled while preparing the copy"
         }
-        assertEquals("opted-in output", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(sanitizedOutput, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
         assertTrue(DebugTraceFile.setEnabled(context, true))
         copyDeveloperInferenceDiagnostics(context, session, "diagnostics") {
             error("A revoked session should not build a clipboard payload")
         }
-        assertEquals("opted-in output", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(sanitizedOutput, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 
     @Test

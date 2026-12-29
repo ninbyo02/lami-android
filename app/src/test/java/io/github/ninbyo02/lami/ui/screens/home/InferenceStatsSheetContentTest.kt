@@ -1363,7 +1363,6 @@ class InferenceStatsSheetContentTest {
                 nnapiDevices = emptyList(),
                 probeSource = "test",
                 externalQairtStageStatus = "present",
-                externalQairtStagePath = "/data/local/tmp/qairt",
                 externalQairtQnnNetRunStatus = "available",
                 externalQairtQnnPlatformValidatorStatus = "available",
                 externalQairtQnnSdkVersion = "v2.46.0.260424121129",
@@ -1376,7 +1375,7 @@ class InferenceStatsSheetContentTest {
 
         val externalQairtSection = sections.first { it.title == "DEV診断: External QAIRT" }
         assertEquals("passed", externalQairtSection.items.first { it.label == "External QAIRT stage" }.value)
-        assertEquals("/data/local/tmp/qairt", externalQairtSection.items.first { it.label == "QAIRT stage path" }.value)
+        assertTrue(externalQairtSection.items.none { "/data/" in it.value })
         assertEquals("available", externalQairtSection.items.first { it.label == "qnn-net-run" }.value)
         assertEquals("available", externalQairtSection.items.first { it.label == "qnn-platform-validator" }.value)
         assertEquals("v2.46.0.260424121129", externalQairtSection.items.first { it.label == "QNN SDK version" }.value)
