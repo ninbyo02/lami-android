@@ -76,12 +76,12 @@ internal object AcceleratorProbe {
             probeName = "accelerator_probe",
             modelPath = engineInitializeDryRunModelPath,
             backendRequested = "NPU",
-            detail = "force_refresh=$forceRefresh engine_initialize_dry_run_opt_in=$engineInitializeDryRunOptIn engine_config_variant=${engineConfigVariant ?: "unavailable"}",
+            detail = "force_refresh=$forceRefresh engine_initialize_dry_run_opt_in=$engineInitializeDryRunOptIn engine_config_variant=${resolveEngineConfigProbeVariant(engineConfigVariant, null).name}",
         )
         try {
             if (!forceRefresh && !engineInitializeDryRunOptIn) {
                 cachedSnapshot?.let { snapshot ->
-                    if (context == null || snapshot.npuNativeLibraryDir != null) {
+                    if (context == null || snapshot.npuNativeLibraryDirConfigured == true) {
                         NpuEngineLogcatDiagnostics.i(
                             event = "accelerator_probe_capture_snapshot_end",
                             route = "AcceleratorProbe.captureSnapshot",
@@ -153,7 +153,7 @@ internal object AcceleratorProbe {
             probeName = "accelerator_probe",
             modelPath = engineInitializeDryRunModelPath,
             backendRequested = "NPU",
-            detail = "engine_initialize_dry_run_opt_in=$engineInitializeDryRunOptIn engine_config_variant=${engineConfigVariant ?: "unavailable"}",
+            detail = "engine_initialize_dry_run_opt_in=$engineInitializeDryRunOptIn engine_config_variant=${resolveEngineConfigProbeVariant(engineConfigVariant, null).name}",
         )
         // NPU/QNN/NNAPI はここでは安全な候補検出のみを行う。実適用は LocalStreamingRunner 側で行う。
         // この probe は EngineConfig/Engine を生成せず、診断情報のみ提供する。
@@ -247,13 +247,13 @@ internal object AcceleratorProbe {
                 requirements = npuRequirementsProbeResult,
                 packagedLibraries = npuPackagedLibraryProbeResult,
             ),
-            npuNativeLibraryDir = npuPackagedLibraryProbeResult.nativeLibraryDir,
+            npuNativeLibraryDirConfigured = !npuPackagedLibraryProbeResult.nativeLibraryDir.isNullOrBlank(),
             npuPackagedLibraryCandidates = npuPackagedLibraryProbeResult.libraryCandidates,
             npuNativeLibraryDirExists = npuPackagedLibraryProbeResult.nativeLibraryDirExists,
             npuDispatchApiCandidates = npuPackagedLibraryProbeResult.dispatchApiCandidates,
             npuDispatchApiExactMatch = npuPackagedLibraryProbeResult.dispatchApiExactMatch,
             npuDispatchApiSelectedCandidate = npuPackagedLibraryProbeResult.dispatchApiSelectedCandidate,
-            npuDispatchApiSearchDir = npuPackagedLibraryProbeResult.dispatchApiSearchDir,
+            npuDispatchApiSearchDirConfigured = !npuPackagedLibraryProbeResult.dispatchApiSearchDir.isNullOrBlank(),
             npuDispatchApiSearchError = npuPackagedLibraryProbeResult.dispatchApiSearchError,
             npuQnnRuntimeCandidates = npuPackagedLibraryProbeResult.qnnRuntimeCandidates,
             npuHtpSkelStubCandidates = npuPackagedLibraryProbeResult.htpSkelStubCandidates,
@@ -276,12 +276,10 @@ internal object AcceleratorProbe {
             qnnDelegateProbeClassFound = qnnDelegateProbeResult?.qnnClassFound,
             qnnDelegateProbeCreated = qnnDelegateProbeResult?.qnnDelegateCreated,
             qnnDelegateProbeHtpBackendRequested = qnnDelegateProbeResult?.htpBackendRequested,
-            qnnDelegateProbeNativeLibraryDir = qnnDelegateProbeResult?.nativeLibraryDir,
+            qnnDelegateProbeNativeLibraryDirConfigured = qnnDelegateProbeResult?.nativeLibraryDirConfigured,
             qnnDelegateProbeErrorClass = qnnDelegateProbeResult?.errorClass,
-            qnnDelegateProbeErrorMessage = qnnDelegateProbeResult?.errorMessage,
             npuProbeHint = delegateApiProbeResult.npuProbeHint,
             npuProbeError = delegateApiProbeResult.npuProbeError,
-            externalQairtStagePath = externalQairtStageProbeResult.stagePath,
             externalQairtStageStatus = externalQairtStageProbeResult.stageStatus,
             externalQairtQnnNetRunStatus = externalQairtStageProbeResult.qnnNetRunStatus,
             externalQairtQnnPlatformValidatorStatus = externalQairtStageProbeResult.qnnPlatformValidatorStatus,
@@ -292,11 +290,11 @@ internal object AcceleratorProbe {
             externalQairtNote = externalQairtStageProbeResult.note,
             currentFlavor = dispatchRuntimeCompatibility.currentFlavor,
             applicationId = dispatchRuntimeCompatibility.applicationId,
-            dispatchNativeLibraryDir = dispatchRuntimeCompatibility.nativeLibraryDir,
+            dispatchNativeLibraryDirConfigured = !dispatchRuntimeCompatibility.nativeLibraryDir.isNullOrBlank(),
             dispatchNativeLibraryDirExists = dispatchRuntimeCompatibility.nativeLibraryDirExists,
             dispatchRuntimePresentInFlavor = dispatchRuntimeCompatibility.dispatchRuntimePresent,
             dispatchRuntimeSource = dispatchRuntimeCompatibility.dispatchRuntimeSource,
-            dispatchRuntimeFilePath = dispatchRuntimeCompatibility.dispatchRuntimeFilePath,
+            dispatchRuntimeFilePresent = !dispatchRuntimeCompatibility.dispatchRuntimeFilePath.isNullOrBlank(),
             dispatchRuntimeFileLength = dispatchRuntimeCompatibility.dispatchRuntimeFileLength,
             liteRtBuildId = dispatchRuntimeCompatibility.liteRtBuildId,
             liteRtLmJniBuildId = dispatchRuntimeCompatibility.liteRtLmJniBuildId,
@@ -329,12 +327,11 @@ internal object AcceleratorProbe {
             runtimeAlignmentProbeDiagnostics = runtimeAlignmentProbeDiagnostics,
             backendNpuInstantiateProbeEnabled = backendNpuInstantiateProbeResult.enabled,
             backendNpuInstantiateProbeSkipReason = backendNpuInstantiateProbeResult.skipReason,
-            backendNpuInstantiateNativeLibraryDirArgument = backendNpuInstantiateProbeResult.nativeLibraryDirArgument,
+            backendNpuInstantiateNativeLibraryDirArgumentSet = !backendNpuInstantiateProbeResult.nativeLibraryDirArgument.isNullOrBlank(),
             backendNpuInstantiateConstructor = backendNpuInstantiateProbeResult.constructor,
             backendNpuInstantiateResult = backendNpuInstantiateProbeResult.result,
             backendNpuInstantiateObjectClass = backendNpuInstantiateProbeResult.objectClass,
             backendNpuInstantiateExceptionClass = backendNpuInstantiateProbeResult.exceptionClass,
-            backendNpuInstantiateExceptionMessage = backendNpuInstantiateProbeResult.exceptionMessage,
             backendNpuInstantiateRootCause = backendNpuInstantiateProbeResult.rootCause,
             backendNpuInstantiateCauseChain = backendNpuInstantiateProbeResult.causeChain,
             backendNpuInstantiateWarning = backendNpuInstantiateProbeResult.warning,
@@ -348,7 +345,6 @@ internal object AcceleratorProbe {
             backendNpuAttachDryRunBuildInvoked = backendNpuAttachDryRunProbeResult.buildInvoked,
             backendNpuAttachDryRunBuildResult = backendNpuAttachDryRunProbeResult.buildResult,
             backendNpuAttachDryRunExceptionClass = backendNpuAttachDryRunProbeResult.exceptionClass,
-            backendNpuAttachDryRunExceptionMessage = backendNpuAttachDryRunProbeResult.exceptionMessage,
             backendNpuAttachDryRunRootCause = backendNpuAttachDryRunProbeResult.rootCause,
             backendNpuAttachDryRunCauseChain = backendNpuAttachDryRunProbeResult.causeChain,
             backendNpuAttachDryRunWarning = backendNpuAttachDryRunProbeResult.warning,
@@ -376,7 +372,6 @@ internal object AcceleratorProbe {
             engineConfigNpuDryBuildCreatedObjectClass = engineConfigNpuDryBuildProbeResult.createdObjectClass,
             engineConfigNpuDryBuildBackendGetterResultClass = engineConfigNpuDryBuildProbeResult.backendGetterResultClass,
             engineConfigNpuDryBuildExceptionClass = engineConfigNpuDryBuildProbeResult.exceptionClass,
-            engineConfigNpuDryBuildExceptionMessage = engineConfigNpuDryBuildProbeResult.exceptionMessage,
             engineConfigNpuDryBuildRootCause = engineConfigNpuDryBuildProbeResult.rootCause,
             engineConfigNpuDryBuildCauseChain = engineConfigNpuDryBuildProbeResult.causeChain,
             engineConfigNpuDryBuildWarning = engineConfigNpuDryBuildProbeResult.warning,
@@ -397,15 +392,14 @@ internal object AcceleratorProbe {
             engineInitializeDryRunRunId = engineInitializeDryRunProbeResult.runId,
             engineInitializeDryRunSkipReason = engineInitializeDryRunProbeResult.skipReason,
             engineInitializeDryRunExplicitOptIn = engineInitializeDryRunProbeResult.explicitOptIn,
-            engineInitializeDryRunModelPath = engineInitializeDryRunProbeResult.modelPath,
+            engineInitializeDryRunModelPathConfigured = !engineInitializeDryRunProbeResult.modelPath.isNullOrBlank(),
             engineInitializeDryRunModelKind = engineInitializeDryRunProbeResult.modelKind,
             engineInitializeDryRunModelFileExists = engineInitializeDryRunProbeResult.modelFileExists,
             engineInitializeDryRunModelFileLength = engineInitializeDryRunProbeResult.modelFileLength,
             engineInitializeDryRunModelFileCanRead = engineInitializeDryRunProbeResult.modelFileCanRead,
             engineInitializeDryRunModelFileParentExists = engineInitializeDryRunProbeResult.modelFileParentExists,
             engineInitializeDryRunModelFileParentListCount = engineInitializeDryRunProbeResult.modelFileParentListCount,
-            engineInitializeDryRunModelFileParentListSample = engineInitializeDryRunProbeResult.modelFileParentListSample,
-            engineInitializeDryRunNativeLibraryDir = engineInitializeDryRunProbeResult.nativeLibraryDir,
+            engineInitializeDryRunNativeLibraryDirConfigured = !engineInitializeDryRunProbeResult.nativeLibraryDir.isNullOrBlank(),
             engineInitializeDryRunBackendNpuObjectClass = engineInitializeDryRunProbeResult.backendNpuObjectClass,
             engineInitializeDryRunEngineConfigObjectClass = engineInitializeDryRunProbeResult.engineConfigObjectClass,
             engineInitializeDryRunSelectedEngineConstructorOrFactory = engineInitializeDryRunProbeResult.selectedEngineConstructorOrFactory,
@@ -418,7 +412,6 @@ internal object AcceleratorProbe {
             engineInitializeDryRunInitializeResult = engineInitializeDryRunProbeResult.initializeResult,
             engineInitializeDryRunElapsedMs = engineInitializeDryRunProbeResult.elapsedMs,
             engineInitializeDryRunExceptionClass = engineInitializeDryRunProbeResult.exceptionClass,
-            engineInitializeDryRunExceptionMessage = engineInitializeDryRunProbeResult.exceptionMessage,
             engineInitializeDryRunRootCause = engineInitializeDryRunProbeResult.rootCause,
             engineInitializeDryRunCauseChain = engineInitializeDryRunProbeResult.causeChain,
             engineInitializeDryRunUnsatisfiedLinkErrorDetected = engineInitializeDryRunProbeResult.unsatisfiedLinkErrorDetected,
@@ -434,7 +427,7 @@ internal object AcceleratorProbe {
             engineInitializeDryRunDiagnosticFilesClearedBeforeRun = engineInitializeDryRunProbeResult.diagnosticFilesClearedBeforeRun,
             engineInitializeDryRunCloseInvoked = engineInitializeDryRunProbeResult.closeInvoked,
             engineInitializeDryRunCloseResult = engineInitializeDryRunProbeResult.closeResult,
-            engineInitializeDryRunDiagnosticFilePath = engineInitializeDryRunProbeResult.diagnosticFilePath,
+            engineInitializeDryRunDiagnosticFileEnabled = !engineInitializeDryRunProbeResult.diagnosticFilePath.isNullOrBlank(),
             engineInitializeDryRunWarning = engineInitializeDryRunProbeResult.warning,
         )
         NpuEngineLogcatDiagnostics.i(
@@ -742,7 +735,7 @@ internal object AcceleratorProbe {
                 liteRtLmJniBuildId = dispatchRuntimeCompatibility.liteRtLmJniBuildId,
                 liteRtBuildId = dispatchRuntimeCompatibility.liteRtBuildId,
                 dispatchRuntimeBuildId = dispatchRuntimeCompatibility.dispatchRuntimeBuildId,
-                note = "probe-error:${throwable.javaClass.simpleName}:${throwable.message.orEmpty().take(160)}",
+                note = "probe-error:${throwable.javaClass.simpleName}",
             )
         }
     }
@@ -894,11 +887,8 @@ internal object AcceleratorProbe {
                 constructor = "Backend.NPU(String)",
                 result = "failed",
                 exceptionClass = throwable.javaClass.name,
-                exceptionMessage = throwable.message?.take(240),
-                rootCause = "${unwrapped.javaClass.name}:${unwrapped.message.orEmpty().take(240)}",
-                causeChain = chain.joinToString(" -> ") { cause ->
-                    "${cause.javaClass.simpleName}:${cause.message.orEmpty().take(120)}"
-                }.ifBlank { throwable.javaClass.simpleName },
+                rootCause = unwrapped.javaClass.name,
+                causeChain = chain.joinToString(" -> ") { it.javaClass.simpleName },
                 warning = warning,
             )
         }
@@ -1004,11 +994,8 @@ internal object AcceleratorProbe {
                 buildInvoked = "no",
                 buildResult = "skipped",
                 exceptionClass = throwable.javaClass.name,
-                exceptionMessage = throwable.message?.take(240),
-                rootCause = "${unwrapped.javaClass.name}:${unwrapped.message.orEmpty().take(240)}",
-                causeChain = chain.joinToString(" -> ") { cause ->
-                    "${cause.javaClass.simpleName}:${cause.message.orEmpty().take(120)}"
-                }.ifBlank { throwable.javaClass.simpleName },
+                rootCause = unwrapped.javaClass.name,
+                causeChain = chain.joinToString(" -> ") { it.javaClass.simpleName },
                 warning = warning,
             )
         }
@@ -1141,7 +1128,7 @@ internal object AcceleratorProbe {
             LiteRtLmNpuApiInventoryProbeResult(
                 enabled = true,
                 skipReason = "error-${throwable.javaClass.simpleName}",
-                classInventory = listOf("error: ${throwable.javaClass.name}:${throwable.message.orEmpty().take(160)}"),
+                classInventory = listOf("error: ${throwable.javaClass.name}"),
             )
         }
     }
@@ -1230,11 +1217,8 @@ internal object AcceleratorProbe {
                 maxNumImages = variant.maxNumImages,
                 result = "failed",
                 exceptionClass = throwable.javaClass.name,
-                exceptionMessage = throwable.message?.take(240),
-                rootCause = "${unwrapped.javaClass.name}:${unwrapped.message.orEmpty().take(240)}",
-                causeChain = chain.joinToString(" -> ") { cause ->
-                    "${cause.javaClass.simpleName}:${cause.message.orEmpty().take(120)}"
-                }.ifBlank { throwable.javaClass.simpleName },
+                rootCause = unwrapped.javaClass.name,
+                causeChain = chain.joinToString(" -> ") { it.javaClass.simpleName },
                 warning = warning,
             )
         }
@@ -1339,14 +1323,16 @@ internal object AcceleratorProbe {
         val hardResolvedNativeLibraryDir = packagedLibraries.nativeLibraryDir?.takeIf { it.isNotBlank() }
         val nativeLibraryDir = applicationInfoNativeLibraryDir ?: contextApplicationInfoNativeLibraryDir ?: hardResolvedNativeLibraryDir
         val nativeLibraryDirVariant = when {
+            nativeLibraryDir == null -> null
             nativeLibraryDir == applicationInfoNativeLibraryDir -> "applicationInfo.nativeLibraryDir"
             nativeLibraryDir == contextApplicationInfoNativeLibraryDir -> "context.applicationInfo.nativeLibraryDir"
             nativeLibraryDir == hardResolvedNativeLibraryDir -> "hard-resolved-nativeLibraryDir"
             else -> null
         }
-        val diagnosticFile = context?.filesDir?.resolve(ENGINE_INITIALIZE_DRY_RUN_FILE_NAME)
-        val lastStageFile = context?.filesDir?.resolve(ENGINE_INITIALIZE_LAST_STAGE_FILE_NAME)
-        val crashMarkerFile = context?.filesDir?.resolve(ENGINE_INITIALIZE_CRASH_MARKER_FILE_NAME)
+        val diagnosticsDir = context?.filesDir?.takeIf { BuildConfig.DEBUG && explicitOptIn }
+        val diagnosticFile = diagnosticsDir?.resolve(ENGINE_INITIALIZE_DRY_RUN_FILE_NAME)
+        val lastStageFile = diagnosticsDir?.resolve(ENGINE_INITIALIZE_LAST_STAGE_FILE_NAME)
+        val crashMarkerFile = diagnosticsDir?.resolve(ENGINE_INITIALIZE_CRASH_MARKER_FILE_NAME)
         val warning = "initialize-only; no Conversation; no generateResponse; not wired to app inference"
         val requestedModelPathTrimmed = requestedModelPath?.trim()?.takeIf { it.isNotBlank() }
         val engineConfigVariant = resolveEngineConfigProbeVariant(requestedEngineConfigVariant, context)
@@ -1361,13 +1347,13 @@ internal object AcceleratorProbe {
             modelPath == null -> null
             engineConfigVariant.useDataDataModelPath -> "gallery-like-data-data-path"
             engineConfigVariant.useCanonicalModelPath -> "gallery-like-canonical-path"
-            modelPath.startsWith("/data/user/0/") -> "/data/user/0"
-            modelPath.startsWith("/data/data/") -> "/data/data"
+            modelPath.startsWith("/data/user/0/") -> "user-data"
+            modelPath.startsWith("/data/data/") -> "app-data"
             modelCanonicalPath != null && modelCanonicalPath != modelPath -> "canonical-differs"
             else -> "as-requested"
         }
-        val runId = requestedRunId?.trim()?.takeIf { it.isNotBlank() }
-            ?: "${System.currentTimeMillis()}-${modelPath?.hashCode() ?: 0}"
+        val runId = requestedRunId?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
+            ?: System.currentTimeMillis().toString()
         val modelFileProbe = modelPath?.let(::probeEngineInitializeModelFile)
         var lastStage = "not-started"
         var constructorInvoked = "no"
@@ -1417,7 +1403,7 @@ internal object AcceleratorProbe {
                     crashMarkerFile = crashMarkerFile,
                     runId = runId,
                     lastStage = message,
-                    modelPath = modelPath ?: "-",
+                    modelPathConfigured = modelPath != null,
                     pid = android.os.Process.myPid(),
                     completed = false,
                 )
@@ -1425,12 +1411,11 @@ internal object AcceleratorProbe {
         }
 
         if (explicitOptIn) {
-            stage("started explicitOptIn=true modelPath=${modelPath ?: "-"}", reset = true)
-            stage("modelPath requested value=${requestedModelPathTrimmed ?: "-"}")
-            stage("modelPath effective value=${modelPath ?: "-"}")
-            stage("modelPath variant=${modelPathVariant ?: "-"} canonical=${modelCanonicalPath ?: "-"}")
-            stage("nativeLibraryDir variant=${nativeLibraryDirVariant ?: "-"} applicationInfo=${applicationInfoNativeLibraryDir ?: "-"} contextApplicationInfo=${contextApplicationInfoNativeLibraryDir ?: "-"} hardResolved=${hardResolvedNativeLibraryDir ?: "-"}")
-            stage("engineConfig variant=${engineConfigVariant.name} cacheDir=${engineConfigVariant.cacheDir ?: "null"} maxNumTokens=${engineConfigVariant.maxNumTokens?.toString() ?: "null"} maxNumImages=${engineConfigVariant.maxNumImages?.toString() ?: "null"}")
+            stage("started explicitOptIn=true modelPathConfigured=${modelPath != null}", reset = true)
+            stage("modelPath requested=${requestedModelPathTrimmed != null}")
+            stage("modelPath variant=${modelPathVariant ?: "-"} canonicalResolved=${modelCanonicalPath != null}")
+            stage("nativeLibraryDir variant=${nativeLibraryDirVariant ?: "-"} applicationInfoConfigured=${applicationInfoNativeLibraryDir != null} contextApplicationInfoConfigured=${contextApplicationInfoNativeLibraryDir != null} hardResolvedConfigured=${hardResolvedNativeLibraryDir != null}")
+            stage("engineConfig variant=${engineConfigVariant.name} cacheDirConfigured=${engineConfigVariant.cacheDir != null} maxNumTokens=${engineConfigVariant.maxNumTokens?.toString() ?: "null"} maxNumImages=${engineConfigVariant.maxNumImages?.toString() ?: "null"}")
             if (modelPath != null) {
                 stage("model file exists check start")
                 stage("model file exists ${modelFileProbe?.exists ?: false}")
@@ -1438,7 +1423,6 @@ internal object AcceleratorProbe {
                 stage("model file canRead ${modelFileProbe?.canRead ?: false}")
                 stage("model file parent exists ${modelFileProbe?.parentExists ?: false}")
                 stage("model file parent list count ${modelFileProbe?.parentListCount ?: 0}")
-                stage("model file parent list sample ${modelFileProbe?.parentListSample.orEmpty().joinToString(",").ifBlank { "-" }}")
                 stage("dispatch present check ${dispatchRuntimeCompatibility.dispatchRuntimePresent == true}")
             }
         }
@@ -1460,7 +1444,7 @@ internal object AcceleratorProbe {
             else -> null
         }
         if (skipReason != null) {
-            stage("skipped reason=$skipReason explicitOptIn=$explicitOptIn modelPath=${modelPath ?: "-"}", reset = !explicitOptIn)
+            stage("skipped reason=$skipReason explicitOptIn=$explicitOptIn modelPathConfigured=${modelPath != null}", reset = !explicitOptIn)
             return resultBase.copy(
                 enabled = false,
                 skipReason = skipReason,
@@ -1588,7 +1572,7 @@ internal object AcceleratorProbe {
                 crashMarkerFile = crashMarkerFile,
                 runId = runId,
                 lastStage = lastStage,
-                modelPath = resolvedModelPath,
+                modelPathConfigured = true,
                 pid = android.os.Process.myPid(),
                 completed = true,
             )
@@ -1618,7 +1602,7 @@ internal object AcceleratorProbe {
             val text = (listOf(throwable, unwrapped) + chain)
                 .joinToString(" ") { "${it.javaClass.name} ${it.message.orEmpty()}" }
             val failedResult = classifyEngineInitializeFailure(text)
-            stage("failed exception captured class=${throwable.javaClass.name} root=${unwrapped.javaClass.name}:${unwrapped.message.orEmpty().take(240)}")
+            stage("failed exception captured class=${throwable.javaClass.name} root=${unwrapped.javaClass.name}")
             createEngineInitializeDryRunFailureResult(
                 resultBase = resultBase,
                 context = context,
@@ -1708,11 +1692,8 @@ internal object AcceleratorProbe {
             initializeResult = failedResult,
             elapsedMs = SystemClock.elapsedRealtime() - startMs,
             exceptionClass = throwable.javaClass.name,
-            exceptionMessage = throwable.message?.take(240),
-            rootCause = "${unwrapped.javaClass.name}:${unwrapped.message.orEmpty().take(240)}",
-            causeChain = chain.joinToString(" -> ") { cause ->
-                "${cause.javaClass.simpleName}:${cause.message.orEmpty().take(120)}"
-            }.ifBlank { throwable.javaClass.simpleName },
+            rootCause = unwrapped.javaClass.name,
+            causeChain = chain.joinToString(" -> ") { it.javaClass.simpleName },
             unsatisfiedLinkErrorDetected = failureText.contains("UnsatisfiedLinkError", ignoreCase = true),
             noUsableDispatchRuntimeDetected = failureText.contains("No usable Dispatch runtime", ignoreCase = true),
             failedToInitializeDispatchApiDetected = failureText.contains("Failed to initialize Dispatch API", ignoreCase = true),
@@ -1757,7 +1738,6 @@ internal object AcceleratorProbe {
         modelFileCanRead = modelFileProbe?.canRead,
         modelFileParentExists = modelFileProbe?.parentExists,
         modelFileParentListCount = modelFileProbe?.parentListCount,
-        modelFileParentListSample = modelFileProbe?.parentListSample.orEmpty(),
         nativeLibraryDir = nativeLibraryDir,
         nativeLibraryDirVariant = nativeLibraryDirVariant,
         applicationInfoNativeLibraryDir = applicationInfoNativeLibraryDir,
@@ -2028,7 +2008,7 @@ internal object AcceleratorProbe {
             writeEngineInitializeDryRunStage(diagnosticFile, lastStageFile, runId, "Engine.close returned")
             EngineInitializeCloseResult(invoked = "yes", result = "success")
         }.getOrElse { throwable ->
-            writeEngineInitializeDryRunStage(diagnosticFile, lastStageFile, runId, "Engine.close failed class=${throwable.javaClass.name}:${throwable.message.orEmpty().take(160)}")
+            writeEngineInitializeDryRunStage(diagnosticFile, lastStageFile, runId, "Engine.close failed class=${throwable.javaClass.name}")
             EngineInitializeCloseResult(invoked = "yes", result = "failed-${throwable.javaClass.simpleName}")
         }
     }
@@ -2058,7 +2038,7 @@ internal object AcceleratorProbe {
         crashMarkerFile: File?,
         runId: String,
         lastStage: String,
-        modelPath: String,
+        modelPathConfigured: Boolean,
         pid: Int,
         completed: Boolean,
     ) {
@@ -2068,7 +2048,7 @@ internal object AcceleratorProbe {
                 append(System.currentTimeMillis())
                 append(" runId=").append(runId)
                 append(" lastStage=").append(lastStage)
-                append(" modelPath=").append(modelPath)
+                append(" modelPathConfigured=").append(modelPathConfigured)
                 append(" pid=").append(pid)
                 append(" completed=").append(completed)
                 append('\n')
@@ -2085,7 +2065,7 @@ internal object AcceleratorProbe {
         val file = File(modelPath)
         val parent = file.parentFile
         val parentList = runCatching {
-            parent?.list()?.sorted().orEmpty()
+            parent?.list().orEmpty()
         }.getOrDefault(emptyList())
         return EngineInitializeModelFileProbe(
             exists = runCatching { file.isFile }.getOrDefault(false),
@@ -2093,7 +2073,6 @@ internal object AcceleratorProbe {
             canRead = runCatching { file.canRead() }.getOrDefault(false),
             parentExists = runCatching { parent?.isDirectory == true }.getOrDefault(false),
             parentListCount = parentList.size,
-            parentListSample = parentList.take(12),
         )
     }
 
@@ -2229,7 +2208,7 @@ internal object AcceleratorProbe {
                 npuObject -> "Backend.NPU"
                 is String -> when {
                     value == modelPath -> "model-path"
-                    role == "cacheDir-or-extraString" -> "cacheDir=$value"
+                    role == "cacheDir-or-extraString" -> "configured"
                     else -> "string"
                 }
                 is Int -> when (role) {
@@ -2422,7 +2401,6 @@ internal object AcceleratorProbe {
                 bin.exists() && bin.canRead()
             }.getOrElse { throw it }
             ExternalQairtStageProbeResult(
-                stagePath = EXTERNAL_QAIRT_STAGE_PATH,
                 stageStatus = if (stagePresent) "present" else "missing",
                 qnnNetRunStatus = if (qnnNetRunAvailable) "available" else "unavailable",
                 qnnPlatformValidatorStatus = if (qnnPlatformValidatorAvailable) "available" else "unavailable",
@@ -2435,7 +2413,6 @@ internal object AcceleratorProbe {
         }.getOrElse { throwable ->
             val reason = throwable.javaClass.simpleName
             ExternalQairtStageProbeResult(
-                stagePath = EXTERNAL_QAIRT_STAGE_PATH,
                 stageStatus = "unknown",
                 qnnNetRunStatus = "unknown",
                 qnnPlatformValidatorStatus = "unknown",
@@ -2463,7 +2440,7 @@ internal object AcceleratorProbe {
                 LOG_TAG,
                 "dispatchCompatibility flavor=${snapshot.currentFlavor ?: "unknown"} " +
                     "applicationId=${snapshot.applicationId ?: "unknown"} " +
-                    "nativeLibraryDir=${snapshot.dispatchNativeLibraryDir ?: "unknown"} " +
+                    "nativeLibraryDirConfigured=${snapshot.dispatchNativeLibraryDirConfigured ?: "unknown"} " +
                     "present=${snapshot.dispatchRuntimePresentInFlavor ?: false} " +
                     "buildId=${snapshot.dispatchRuntimeBuildId ?: "unknown"} " +
                     "sha256Match=${snapshot.dispatchRuntimeExpectedSha256Match ?: false} " +
@@ -2883,7 +2860,7 @@ internal object AcceleratorProbe {
             PackagedNpuLibraryProbeResult(
                 vendorRuntimeLibraryStatus = "error-${throwable.javaClass.simpleName}",
                 dispatchLibraryStatus = "unknown-error",
-                dispatchApiSearchError = "${throwable.javaClass.simpleName}:${throwable.message.orEmpty().take(120)}",
+                dispatchApiSearchError = "${throwable.javaClass.simpleName}",
             )
         }
     }
@@ -3281,7 +3258,6 @@ internal object AcceleratorProbe {
     )
 
     private data class ExternalQairtStageProbeResult(
-        val stagePath: String = EXTERNAL_QAIRT_STAGE_PATH,
         val stageStatus: String = "unknown",
         val qnnNetRunStatus: String = "unknown",
         val qnnPlatformValidatorStatus: String = "unknown",
@@ -3345,7 +3321,6 @@ internal object AcceleratorProbe {
         val result: String = "skipped",
         val objectClass: String? = null,
         val exceptionClass: String? = null,
-        val exceptionMessage: String? = null,
         val rootCause: String? = null,
         val causeChain: String? = null,
         val warning: String = "instantiate-only; object not passed to engine; no inference",
@@ -3362,7 +3337,6 @@ internal object AcceleratorProbe {
         val buildInvoked: String = "no",
         val buildResult: String = "skipped",
         val exceptionClass: String? = null,
-        val exceptionMessage: String? = null,
         val rootCause: String? = null,
         val causeChain: String? = null,
         val warning: String = "attach-dry-run only; no Engine; no Conversation; no inference",
@@ -3400,7 +3374,6 @@ internal object AcceleratorProbe {
         val createdObjectClass: String? = null,
         val backendGetterResultClass: String? = null,
         val exceptionClass: String? = null,
-        val exceptionMessage: String? = null,
         val rootCause: String? = null,
         val causeChain: String? = null,
         val warning: String = "config-only; not passed to Engine; no inference",
@@ -3431,7 +3404,6 @@ internal object AcceleratorProbe {
         val modelFileCanRead: Boolean? = null,
         val modelFileParentExists: Boolean? = null,
         val modelFileParentListCount: Int? = null,
-        val modelFileParentListSample: List<String> = emptyList(),
         val nativeLibraryDir: String? = null,
         val nativeLibraryDirVariant: String? = null,
         val applicationInfoNativeLibraryDir: String? = null,
@@ -3453,7 +3425,6 @@ internal object AcceleratorProbe {
         val initializeResult: String = "skipped",
         val elapsedMs: Long? = null,
         val exceptionClass: String? = null,
-        val exceptionMessage: String? = null,
         val rootCause: String? = null,
         val causeChain: String? = null,
         val unsatisfiedLinkErrorDetected: Boolean? = null,
@@ -3498,7 +3469,6 @@ internal object AcceleratorProbe {
         val canRead: Boolean,
         val parentExists: Boolean,
         val parentListCount: Int,
-        val parentListSample: List<String>,
     )
 
     private data class BackendNpuConnectionCandidateProbeResult(

@@ -324,7 +324,6 @@ internal fun buildInferenceDetailSections(
                         add(InferenceStatItemUi(label = "External QNN GPU", value = formatExternalQairtPassStatus(probe.externalQairtGpuBackendStatus)))
                         add(InferenceStatItemUi(label = "QNN DSP core", value = probe.externalQairtDspCore))
                         add(InferenceStatItemUi(label = "External QNN DSP/HTP", value = formatExternalQairtPassStatus(probe.externalQairtDspBackendStatus)))
-                        add(InferenceStatItemUi(label = "QAIRT stage path", value = probe.externalQairtStagePath))
                         probe.externalQairtNote?.takeIf { it.isNotBlank() }?.let {
                             add(InferenceStatItemUi(label = "QAIRT stage note", value = it))
                         }
@@ -456,6 +455,8 @@ internal fun buildInferenceDetailSections(
             },
         localTraceForDev?.localFailureDiagnosticsText
             ?.takeIf { displayMode == InferenceStatsDisplayMode.DEVELOPER && it.isNotBlank() }
+            ?.let { inferenceDiagnosticOutputLines(it.lines(), includeDeveloperDetails = true).joinToString("\n") }
+            ?.takeIf { it.isNotBlank() }
             ?.let { diagnostics ->
                 InferenceStatsSectionUi(
                     title = "DEV診断: Qualcomm Model Failure",
@@ -532,7 +533,8 @@ private fun buildInferenceDevSectionItems(
     devCloseLifecycleText?.takeIf { it.isNotBlank() }?.let {
         add(InferenceStatItemUi(label = "Close Lifecycle", value = it))
     }
-    devDebugText?.takeIf { it.isNotBlank() }?.let {
+    devDebugText?.let { inferenceDiagnosticOutputLines(it.lines(), includeDeveloperDetails = true).joinToString("\n") }
+        ?.takeIf { it.isNotBlank() }?.let {
         add(InferenceStatItemUi(label = "Failure / Debug", value = it))
     }
     trace
@@ -1765,7 +1767,7 @@ private fun buildAcceleratorProbeDevItems(
         add(InferenceStatItemUi(label = "LiteRT-LM NPU runtime libs", value = probe.npuRuntimeLibraryRequirement?.ifBlank { "unknown" } ?: "unknown"))
         add(InferenceStatItemUi(label = "LiteRT-LM NPU dispatch lib", value = probe.npuDispatchLibraryRequirement?.ifBlank { "unknown" } ?: "unknown"))
         add(InferenceStatItemUi(label = "LiteRT-LM NPU CLI proof", value = probe.npuCliProofRequirement?.ifBlank { "unknown" } ?: "unknown"))
-        add(InferenceStatItemUi(label = "LiteRT-LM NPU nativeLibraryDir", value = probe.npuNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown"))
+        add(InferenceStatItemUi(label = "LiteRT-LM NPU nativeLibraryDir configured", value = probe.npuNativeLibraryDirConfigured?.toString() ?: "unknown"))
         add(InferenceStatItemUi(label = "LiteRT-LM NPU packaged libs", value = probe.npuPackagedLibraryCandidates.takeIf { it.isNotEmpty() }?.take(10)?.joinToString(", ") ?: "none/unknown"))
         add(InferenceStatItemUi(label = "LiteRT-LM NPU runtime lib status", value = probe.npuVendorRuntimeLibraryStatus?.ifBlank { "unknown" } ?: "unknown"))
         add(InferenceStatItemUi(label = "LiteRT-LM NPU dispatch lib status", value = probe.npuDispatchLibraryStatus?.ifBlank { "unknown" } ?: "unknown"))
@@ -2036,7 +2038,6 @@ private fun hasExternalQairtDiagnostics(probe: AcceleratorProbeSnapshot): Boolea
         probe.externalQairtGpuBackendStatus,
         probe.externalQairtDspCore,
         probe.externalQairtDspBackendStatus,
-        probe.externalQairtStagePath,
         probe.externalQairtNote,
     ).any { !it.isNullOrBlank() && it != "unknown" }
 }
@@ -2047,16 +2048,11 @@ private fun hasQnnDelegateProbeDiagnostics(probe: AcceleratorProbeSnapshot): Boo
         probe.qnnDelegateProbeCreated != null ||
         probe.qnnDelegateProbeHtpBackendRequested != null ||
         probe.qnnDelegateProbeSocHints.isNotEmpty() ||
-        !probe.qnnDelegateProbeNativeLibraryDir.isNullOrBlank() ||
-        !probe.qnnDelegateProbeErrorClass.isNullOrBlank() ||
-        !probe.qnnDelegateProbeErrorMessage.isNullOrBlank()
+        probe.qnnDelegateProbeNativeLibraryDirConfigured != null ||
+        !probe.qnnDelegateProbeErrorClass.isNullOrBlank()
 }
 
 private fun buildQnnDelegateProbeItems(probe: AcceleratorProbeSnapshot): List<InferenceStatItemUi> {
-    val errorText = listOfNotNull(
-        probe.qnnDelegateProbeErrorClass?.takeIf { it.isNotBlank() },
-        probe.qnnDelegateProbeErrorMessage?.takeIf { it.isNotBlank() },
-    ).joinToString(": ").ifBlank { "—" }
     return listOf(
         InferenceStatItemUi(
             label = "SoC判定",
@@ -2091,8 +2087,8 @@ private fun buildQnnDelegateProbeItems(probe: AcceleratorProbeSnapshot): List<In
             },
         ),
         InferenceStatItemUi(
-            label = "nativeLibraryDir",
-            value = probe.qnnDelegateProbeNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown",
+            label = "nativeLibraryDir configured",
+            value = probe.qnnDelegateProbeNativeLibraryDirConfigured?.toString() ?: "unknown",
         ),
         InferenceStatItemUi(
             label = "QNN class probe note",
@@ -2102,7 +2098,7 @@ private fun buildQnnDelegateProbeItems(probe: AcceleratorProbeSnapshot): List<In
                 "TFLite QnnDelegate class probe is separate from LiteRT-LM Backend.NPU readiness."
             },
         ),
-        InferenceStatItemUi(label = "error", value = errorText),
+        InferenceStatItemUi(label = "error class", value = probe.qnnDelegateProbeErrorClass?.ifBlank { "—" } ?: "—"),
     )
 }
 
@@ -2132,7 +2128,7 @@ private fun buildLiteRtLmNpuReadinessItems(
         InferenceStatItemUi(label = "Backend.NPU available", value = (probe.backendNpuClassCandidates.isNotEmpty() || probe.npuConstructorAvailable).toString()),
         InferenceStatItemUi(label = "Backend.NPU(String)", value = if (probe.npuStringConstructorAvailable) "available" else "missing"),
         InferenceStatItemUi(label = "Backend.NPU(String) available", value = probe.npuStringConstructorAvailable.toString()),
-        InferenceStatItemUi(label = "nativeLibraryDir", value = probe.npuNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "nativeLibraryDir configured", value = probe.npuNativeLibraryDirConfigured?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "nativeLibraryDir exists", value = probe.npuNativeLibraryDirExists?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "nativeLibraryDir status", value = formatNativeLibraryDirStatus(probe)),
         InferenceStatItemUi(label = "dispatch API candidates", value = probe.npuDispatchApiCandidates.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "none"),
@@ -2140,7 +2136,7 @@ private fun buildLiteRtLmNpuReadinessItems(
         InferenceStatItemUi(label = "dispatch API status", value = dispatchStatus),
         InferenceStatItemUi(label = "dispatch API detail status", value = dispatchDetailStatus),
         InferenceStatItemUi(label = "dispatch API selected candidate", value = probe.npuDispatchApiSelectedCandidate?.ifBlank { "none" } ?: "none"),
-        InferenceStatItemUi(label = "dispatch API search dir", value = probe.npuDispatchApiSearchDir?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "dispatch API search dir configured", value = probe.npuDispatchApiSearchDirConfigured?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "dispatch API search error", value = probe.npuDispatchApiSearchError?.ifBlank { "none" } ?: "none"),
         InferenceStatItemUi(label = "dispatch API .so", value = dispatchStatus),
         InferenceStatItemUi(label = "QNN runtime libs", value = if (probe.npuQnnRuntimeCandidates.isNotEmpty()) "found" else "missing"),
@@ -2162,11 +2158,11 @@ private fun buildDispatchRuntimeCompatibilityItems(
     return listOf(
         InferenceStatItemUi(label = "current flavor", value = probe.currentFlavor?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "applicationId", value = probe.applicationId?.ifBlank { "unknown" } ?: "unknown"),
-        InferenceStatItemUi(label = "nativeLibraryDir", value = probe.dispatchNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "nativeLibraryDir configured", value = probe.dispatchNativeLibraryDirConfigured?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "nativeLibraryDir exists", value = probe.dispatchNativeLibraryDirExists?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "dispatch runtime present in flavor", value = probe.dispatchRuntimePresentInFlavor?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "dispatch runtime present in nativeLibraryDir", value = probe.dispatchRuntimePresentInFlavor?.toString() ?: "unknown"),
-        InferenceStatItemUi(label = "dispatch runtime file path", value = probe.dispatchRuntimeFilePath?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "dispatch runtime file present", value = probe.dispatchRuntimeFilePresent?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "dispatch runtime file length", value = probe.dispatchRuntimeFileLength?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "dispatch runtime source", value = probe.dispatchRuntimeSource?.ifBlank { "none" } ?: "none"),
         InferenceStatItemUi(label = "LiteRT build id", value = probe.liteRtBuildId?.ifBlank { "unknown" } ?: "unknown"),
@@ -2228,7 +2224,7 @@ private fun buildGalleryStackGpuProbeItems(
         InferenceStatItemUi(label = "liblitertlm_jni.so sha256", value = diagnostics?.libLiteRtLmJniSha256?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "libs manifest present", value = diagnostics?.libsManifestPresent?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "expected model", value = diagnostics?.edgeGalleryModelExpected?.ifBlank { "unknown" } ?: "unknown"),
-        InferenceStatItemUi(label = "model path", value = diagnostics?.modelPath?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "model path configured", value = (!diagnostics?.modelPath.isNullOrBlank()).toString()),
         InferenceStatItemUi(label = "model exists", value = diagnostics?.modelExists ?: "unknown"),
         InferenceStatItemUi(label = "model size bytes", value = diagnostics?.modelSizeBytes ?: "unknown"),
         InferenceStatItemUi(label = "model sha256", value = diagnostics?.modelSha256IfAvailable?.ifBlank { "unknown" } ?: "unknown"),
@@ -2272,7 +2268,7 @@ private fun buildCustomBuildStackCompatibilityItems(
     return listOf(
         InferenceStatItemUi(label = "current flavor", value = probe.currentFlavor?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "applicationId", value = probe.applicationId?.ifBlank { "unknown" } ?: "unknown"),
-        InferenceStatItemUi(label = "nativeLibraryDir", value = probe.dispatchNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "nativeLibraryDir configured", value = probe.dispatchNativeLibraryDirConfigured?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "custom stack present", value = probe.customStackExpectedBuildIdMatch?.toString() ?: "false"),
         InferenceStatItemUi(label = "liblitertlm_jni.so build id", value = probe.liteRtLmJniBuildId?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "libLiteRt.so build id", value = probe.liteRtBuildId?.ifBlank { "unknown" } ?: "unknown"),
@@ -2293,12 +2289,11 @@ private fun buildBackendNpuInstantiateProbeItems(
     return listOf(
         InferenceStatItemUi(label = "enabled", value = probe.backendNpuInstantiateProbeEnabled?.toString() ?: "false"),
         InferenceStatItemUi(label = "reason if skipped", value = probe.backendNpuInstantiateProbeSkipReason?.ifBlank { "none" } ?: "none"),
-        InferenceStatItemUi(label = "nativeLibraryDir argument", value = probe.backendNpuInstantiateNativeLibraryDirArgument?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "nativeLibraryDir argument set", value = probe.backendNpuInstantiateNativeLibraryDirArgumentSet?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "constructor", value = probe.backendNpuInstantiateConstructor?.ifBlank { "Backend.NPU(String)" } ?: "Backend.NPU(String)"),
         InferenceStatItemUi(label = "instantiate result", value = probe.backendNpuInstantiateResult?.ifBlank { "skipped" } ?: "skipped"),
         InferenceStatItemUi(label = "object class", value = probe.backendNpuInstantiateObjectClass?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "exception class", value = probe.backendNpuInstantiateExceptionClass?.ifBlank { "—" } ?: "—"),
-        InferenceStatItemUi(label = "exception message", value = probe.backendNpuInstantiateExceptionMessage?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "root cause", value = probe.backendNpuInstantiateRootCause?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "cause chain", value = probe.backendNpuInstantiateCauseChain?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "warning", value = probe.backendNpuInstantiateWarning?.ifBlank { "instantiate-only; object not passed to engine; no inference" } ?: "instantiate-only; object not passed to engine; no inference"),
@@ -2319,7 +2314,6 @@ private fun buildBackendNpuAttachDryRunProbeItems(
         InferenceStatItemUi(label = "build invoked", value = probe.backendNpuAttachDryRunBuildInvoked?.ifBlank { "no" } ?: "no"),
         InferenceStatItemUi(label = "build result", value = probe.backendNpuAttachDryRunBuildResult?.ifBlank { "skipped" } ?: "skipped"),
         InferenceStatItemUi(label = "exception class", value = probe.backendNpuAttachDryRunExceptionClass?.ifBlank { "—" } ?: "—"),
-        InferenceStatItemUi(label = "exception message", value = probe.backendNpuAttachDryRunExceptionMessage?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "root cause", value = probe.backendNpuAttachDryRunRootCause?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "cause chain", value = probe.backendNpuAttachDryRunCauseChain?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "warning", value = probe.backendNpuAttachDryRunWarning?.ifBlank { "attach-dry-run only; no Engine; no Conversation; no inference" } ?: "attach-dry-run only; no Engine; no Conversation; no inference"),
@@ -2361,7 +2355,6 @@ private fun buildEngineConfigNpuDryBuildProbeItems(
         InferenceStatItemUi(label = "created object class", value = probe.engineConfigNpuDryBuildCreatedObjectClass?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "backend getter result class", value = probe.engineConfigNpuDryBuildBackendGetterResultClass?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "exception class", value = probe.engineConfigNpuDryBuildExceptionClass?.ifBlank { "—" } ?: "—"),
-        InferenceStatItemUi(label = "exception message", value = probe.engineConfigNpuDryBuildExceptionMessage?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "root cause", value = probe.engineConfigNpuDryBuildRootCause?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "cause chain", value = probe.engineConfigNpuDryBuildCauseChain?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "warning", value = probe.engineConfigNpuDryBuildWarning?.ifBlank { "config-only; not passed to Engine; no inference" } ?: "config-only; not passed to Engine; no inference"),
@@ -2403,15 +2396,14 @@ private fun buildEngineInitializeDryRunProbeItems(
         InferenceStatItemUi(label = "runId", value = probe.engineInitializeDryRunRunId?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "skipped reason", value = probe.engineInitializeDryRunSkipReason?.ifBlank { "none" } ?: "none"),
         InferenceStatItemUi(label = "explicit opt-in", value = probe.engineInitializeDryRunExplicitOptIn?.toString() ?: "false"),
-        InferenceStatItemUi(label = "model path", value = probe.engineInitializeDryRunModelPath?.ifBlank { "—" } ?: "—"),
+        InferenceStatItemUi(label = "model path configured", value = probe.engineInitializeDryRunModelPathConfigured?.toString() ?: "—"),
         InferenceStatItemUi(label = "model kind", value = probe.engineInitializeDryRunModelKind?.ifBlank { "unknown" } ?: "unknown"),
         InferenceStatItemUi(label = "model file exists", value = probe.engineInitializeDryRunModelFileExists?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "model file length", value = probe.engineInitializeDryRunModelFileLength?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "model file canRead", value = probe.engineInitializeDryRunModelFileCanRead?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "model parent exists", value = probe.engineInitializeDryRunModelFileParentExists?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "model parent list count", value = probe.engineInitializeDryRunModelFileParentListCount?.toString() ?: "unknown"),
-        InferenceStatItemUi(label = "model parent list sample", value = probe.engineInitializeDryRunModelFileParentListSample.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "none/unknown"),
-        InferenceStatItemUi(label = "nativeLibraryDir", value = probe.engineInitializeDryRunNativeLibraryDir?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "nativeLibraryDir configured", value = probe.engineInitializeDryRunNativeLibraryDirConfigured?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "Backend.NPU object class", value = probe.engineInitializeDryRunBackendNpuObjectClass?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "EngineConfig object class", value = probe.engineInitializeDryRunEngineConfigObjectClass?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "selected Engine constructor/factory", value = probe.engineInitializeDryRunSelectedEngineConstructorOrFactory?.ifBlank { "—" } ?: "—"),
@@ -2424,7 +2416,6 @@ private fun buildEngineInitializeDryRunProbeItems(
         InferenceStatItemUi(label = "initialize result", value = probe.engineInitializeDryRunInitializeResult?.ifBlank { "skipped" } ?: "skipped"),
         InferenceStatItemUi(label = "elapsed ms", value = probe.engineInitializeDryRunElapsedMs?.toString() ?: "—"),
         InferenceStatItemUi(label = "exception class", value = probe.engineInitializeDryRunExceptionClass?.ifBlank { "—" } ?: "—"),
-        InferenceStatItemUi(label = "exception message", value = probe.engineInitializeDryRunExceptionMessage?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "root cause", value = probe.engineInitializeDryRunRootCause?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "cause chain", value = probe.engineInitializeDryRunCauseChain?.ifBlank { "—" } ?: "—"),
         InferenceStatItemUi(label = "UnsatisfiedLinkError detected", value = probe.engineInitializeDryRunUnsatisfiedLinkErrorDetected?.toString() ?: "false"),
@@ -2440,7 +2431,7 @@ private fun buildEngineInitializeDryRunProbeItems(
         InferenceStatItemUi(label = "diagnostic files cleared before run", value = probe.engineInitializeDryRunDiagnosticFilesClearedBeforeRun?.toString() ?: "false"),
         InferenceStatItemUi(label = "close invoked", value = probe.engineInitializeDryRunCloseInvoked?.ifBlank { "no" } ?: "no"),
         InferenceStatItemUi(label = "close result", value = probe.engineInitializeDryRunCloseResult?.ifBlank { "skipped" } ?: "skipped"),
-        InferenceStatItemUi(label = "diagnostic file", value = probe.engineInitializeDryRunDiagnosticFilePath?.ifBlank { "unknown" } ?: "unknown"),
+        InferenceStatItemUi(label = "diagnostic file enabled", value = probe.engineInitializeDryRunDiagnosticFileEnabled?.toString() ?: "unknown"),
         InferenceStatItemUi(label = "warning", value = probe.engineInitializeDryRunWarning?.ifBlank { "initialize-only; no Conversation; no generateResponse; not wired to app inference" } ?: "initialize-only; no Conversation; no generateResponse; not wired to app inference"),
     )
 }
@@ -2522,7 +2513,7 @@ private fun computeLiteRtLmNpuReadiness(
         dispatchStatus == "missing" -> "gpu-ok-npu-blocked-dispatch-missing"
         dispatchDetailStatus == "unknown-error" -> "npu-unknown"
         !probe.npuStringConstructorAvailable -> "npu-unknown"
-        probe.npuNativeLibraryDir.isNullOrBlank() || probe.npuNativeLibraryDirExists == false -> "npu-unknown"
+        probe.npuNativeLibraryDirConfigured != true || probe.npuNativeLibraryDirExists == false -> "npu-unknown"
         !runtimeReady -> "npu-unknown"
         !htpSkelStubReady -> "npu-unknown"
         modelCompatibilityHint != "qualcomm-soc-specific-candidate" -> "npu-unknown"
@@ -2541,7 +2532,7 @@ private fun formatLiteRtLmNpuSelectedPath(readiness: String): String {
 
 private fun formatNativeLibraryDirStatus(probe: AcceleratorProbeSnapshot): String {
     return when {
-        probe.npuNativeLibraryDir.isNullOrBlank() -> "missing"
+        probe.npuNativeLibraryDirConfigured != true -> "missing"
         probe.npuNativeLibraryDirExists == true -> "exists"
         probe.npuNativeLibraryDirExists == false -> "missing"
         else -> "unknown"

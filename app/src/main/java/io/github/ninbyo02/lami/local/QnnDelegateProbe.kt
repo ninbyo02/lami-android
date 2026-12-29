@@ -12,10 +12,18 @@ data class QnnDelegateProbeResult(
     val qnnClassFound: Boolean,
     val qnnDelegateCreated: Boolean,
     val htpBackendRequested: Boolean,
-    val nativeLibraryDir: String?,
+    val nativeLibraryDirConfigured: Boolean,
     val errorClass: String?,
-    val errorMessage: String?,
-)
+) {
+    internal fun logLines(): List<String> = listOf(
+        "QNN probe: socHints=${socHints.joinToString(";").take(360)}",
+        "QNN probe: classFound=$qnnClassFound",
+        "QNN probe: delegateCreated=$qnnDelegateCreated",
+        "QNN probe: htpBackendRequested=$htpBackendRequested",
+        "QNN probe: nativeLibraryDirConfigured=$nativeLibraryDirConfigured",
+        "QNN probe: error=${errorClass ?: "none"}",
+    )
+}
 
 internal data class QnnDeviceBuildInfo(
     val hardware: String?,
@@ -29,7 +37,7 @@ internal data class QnnDeviceBuildInfo(
 
 object QnnDelegateProbe {
     private const val LOG_TAG = "QnnDelegateProbe"
-    private const val MAX_ERROR_TEXT = 220
+    private val buildHintValue = Regex("[\\p{L}\\p{N} ._()+-]{1,100}")
 
     private val qnnDelegateClassCandidates = listOf(
         "com.qualcomm.qti.qnn.QnnDelegate",
@@ -41,12 +49,21 @@ object QnnDelegateProbe {
 
     fun probe(context: Context): QnnDelegateProbeResult {
         val appContext = context.applicationContext ?: context
-        val nativeLibraryDir = appContext.applicationInfo?.nativeLibraryDir?.takeIf { it.isNotBlank() }
-        val socHints = collectSocHints(readBuildInfo())
-        val isSm8750Likely = isSm8750LikelyFromHints(socHints)
-        val delegateClassResult = findFirstClass(qnnDelegateClassCandidates)
+        val result = probe(appContext.applicationInfo?.nativeLibraryDir, readBuildInfo()) { Class.forName(it) }
+        result.logLines().forEach { Log.d(LOG_TAG, it) }
+        return result
+    }
 
-        val result = when {
+    internal fun probe(
+        nativeLibraryDir: String?,
+        buildInfo: QnnDeviceBuildInfo,
+        loadClass: (String) -> Class<*>,
+    ): QnnDelegateProbeResult {
+        val socHints = collectSocHints(buildInfo)
+        val isSm8750Likely = isSm8750LikelyFromHints(socHints)
+        val delegateClassResult = findFirstClass(loadClass)
+
+        return when {
             delegateClassResult.clazz == null -> {
                 QnnDelegateProbeResult(
                     isSm8750Likely = isSm8750Likely,
@@ -54,10 +71,8 @@ object QnnDelegateProbe {
                     qnnClassFound = false,
                     qnnDelegateCreated = false,
                     htpBackendRequested = false,
-                    nativeLibraryDir = nativeLibraryDir,
+                    nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
                     errorClass = delegateClassResult.errorClass ?: "ClassNotFoundException",
-                    errorMessage = delegateClassResult.errorMessage
-                        ?: "No QNN delegate class found",
                 )
             }
             !isSm8750Likely -> {
@@ -67,9 +82,8 @@ object QnnDelegateProbe {
                     qnnClassFound = true,
                     qnnDelegateCreated = false,
                     htpBackendRequested = false,
-                    nativeLibraryDir = nativeLibraryDir,
+                    nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
                     errorClass = "SkippedNonSm8750",
-                    errorMessage = "QNN delegate creation skipped because SM8750 was not detected",
                 )
             }
             else -> {
@@ -81,9 +95,6 @@ object QnnDelegateProbe {
                 )
             }
         }
-
-        logResult(result)
-        return result
     }
 
     internal fun collectSocHints(buildInfo: QnnDeviceBuildInfo): List<String> {
@@ -97,7 +108,7 @@ object QnnDelegateProbe {
             "SOC_MANUFACTURER" to buildInfo.socManufacturer,
         ).mapNotNull { (label, value) ->
             value?.trim()
-                ?.takeIf { it.isNotBlank() }
+                ?.takeIf(buildHintValue::matches)
                 ?.let { "$label=$it" }
         }
     }
@@ -149,9 +160,8 @@ object QnnDelegateProbe {
                 qnnClassFound = true,
                 qnnDelegateCreated = true,
                 htpBackendRequested = htpBackendRequested,
-                nativeLibraryDir = nativeLibraryDir,
+                nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
                 errorClass = null,
-                errorMessage = null,
             )
         }.getOrElse { throwable ->
             val root = rootCause(throwable)
@@ -161,9 +171,8 @@ object QnnDelegateProbe {
                 qnnClassFound = true,
                 qnnDelegateCreated = false,
                 htpBackendRequested = htpBackendRequested,
-                nativeLibraryDir = nativeLibraryDir,
+                nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
                 errorClass = root.javaClass.simpleName,
-                errorMessage = sanitizeErrorMessage(root.message),
             )
         }
     }
@@ -302,22 +311,17 @@ object QnnDelegateProbe {
         }
     }
 
-    private fun findFirstClass(classNames: List<String>): ClassProbeResult {
+    private fun findFirstClass(loadClass: (String) -> Class<*>): ClassProbeResult {
         var lastErrorClass: String? = null
-        var lastErrorMessage: String? = null
-        classNames.forEach { className ->
-            val clazz = runCatching { Class.forName(className) }.getOrElse { throwable ->
+        qnnDelegateClassCandidates.forEach { className ->
+            val clazz = runCatching { loadClass(className) }.getOrElse { throwable ->
                 val root = rootCause(throwable)
                 lastErrorClass = root.javaClass.simpleName
-                lastErrorMessage = sanitizeErrorMessage(root.message ?: className)
                 return@forEach
             }
             return ClassProbeResult(clazz = clazz)
         }
-        return ClassProbeResult(
-            errorClass = lastErrorClass,
-            errorMessage = lastErrorMessage,
-        )
+        return ClassProbeResult(errorClass = lastErrorClass)
     }
 
     private fun rootCause(throwable: Throwable): Throwable {
@@ -327,27 +331,8 @@ object QnnDelegateProbe {
         }
     }
 
-    private fun sanitizeErrorMessage(message: String?): String? {
-        return message
-            ?.replace(Regex("\\s+"), " ")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?.take(MAX_ERROR_TEXT)
-    }
-
-    private fun logResult(result: QnnDelegateProbeResult) {
-        Log.d(LOG_TAG, "QNN probe: socHints=${result.socHints.joinToString(";").take(360)}")
-        Log.d(LOG_TAG, "QNN probe: classFound=${result.qnnClassFound}")
-        Log.d(LOG_TAG, "QNN probe: delegateCreated=${result.qnnDelegateCreated}")
-        Log.d(
-            LOG_TAG,
-            "QNN probe: error=${listOfNotNull(result.errorClass, result.errorMessage).joinToString(":").ifBlank { "none" }}",
-        )
-    }
-
     private data class ClassProbeResult(
         val clazz: Class<*>? = null,
         val errorClass: String? = null,
-        val errorMessage: String? = null,
     )
 }
