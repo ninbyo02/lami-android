@@ -1416,7 +1416,7 @@ internal fun buildLocalRouteDiagnosticTrace(
             buildGpuPrefillProbeDiagnosticLines(flags.gpuPrefillProbeDiagnostics)
         ).let(::mergeLocalDiagnosticLines)
         .filterNot { it.substringBefore('=') in localRouteConversationTextFields }
-        .let { lines -> if (includeDeveloperDetails) lines else releaseSafeInferenceDiagnosticLines(lines) }
+        .let { inferenceDiagnosticOutputLines(it, includeDeveloperDetails) }
         .joinToString(" ")
 }
 
