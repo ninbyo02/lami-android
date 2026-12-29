@@ -774,7 +774,10 @@ internal fun PlainAssistantMessage(
     val shouldRenderUnstableAsCode = remember(streamingSplit.unstable, isStreaming) {
         isStreaming && shouldTreatAsProvisionalCode(streamingSplit.unstable)
     }
-    val inferenceSummary = remember(inferenceStats) { inferenceStats?.let(::buildInferenceSummary) }
+    val resources = LocalContext.current.resources
+    val inferenceSummary = remember(resources, inferenceStats) {
+        inferenceStats?.let { buildInferenceSummary(resources, it) }
+    }
     val lifecycleLabel = remember(lifecycleStatus) { assistantLifecycleLabel(lifecycleStatus) }
     val timestampText = remember(createdAtEpochMs) { formatMessageTimestamp(createdAtEpochMs) }
     val pythonSyntaxWarnings = remember(message, isStreaming) {

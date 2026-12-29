@@ -1,8 +1,11 @@
 package io.github.ninbyo02.lami.ui.util
 
+import android.content.res.Resources
+import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToLong
 
 private const val CHARACTER_RATE_UNIT = "chars/s"
 
@@ -42,22 +45,52 @@ fun formatGenerationTime(stats: InferenceStats): String? {
     return String.format(Locale.US, "%.1fs", seconds)
 }
 
-fun buildInferenceSummary(stats: InferenceStats): String? {
+fun buildInferenceSummary(resources: Resources, stats: InferenceStats): String? {
     val rate = formatTokenPerSec(stats) ?: formatInferenceRate(stats.charsPerSecond, CHARACTER_RATE_UNIT)
-    val duration = resolveInferenceSeconds(stats)?.let { String.format(Locale.US, "Total %.1fs", it) }
+    val duration = resolveInferenceSeconds(stats)?.let { seconds ->
+        resources.getString(
+            R.string.chat_generation_total,
+            formatChatDuration(resources, (seconds * 10).roundToLong(), showFraction = true),
+        )
+    }
     return listOfNotNull(rate, duration).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 internal fun buildLiveInferenceSummary(
+    resources: Resources,
     elapsedMs: Long,
     firstVisibleMs: Long?,
     tokensPerSecond: Double?,
     charactersPerSecond: Double?,
 ): String = listOfNotNull(
     formatInferenceRate(tokensPerSecond, "token/s") ?: formatInferenceRate(charactersPerSecond, CHARACTER_RATE_UNIT),
-    String.format(Locale.US, "Elapsed %.1fs", elapsedMs / 1000.0),
-    firstVisibleMs?.let { String.format(Locale.US, "First text %.1fs", it / 1000.0) },
+    resources.getString(
+        R.string.chat_generation_elapsed,
+        formatChatDuration(resources, elapsedMs / 100L, showFraction = false),
+    ),
+    firstVisibleMs?.let {
+        resources.getString(
+            R.string.chat_generation_first_text,
+            formatChatDuration(resources, (it / 100.0).roundToLong(), showFraction = true),
+        )
+    },
 ).joinToString(" · ")
+
+private fun formatChatDuration(resources: Resources, totalTenths: Long, showFraction: Boolean): String {
+    val totalSeconds = totalTenths / 10L
+    val hours = totalSeconds / 3_600L
+    val minutes = totalSeconds / 60L % 60L
+    val seconds = if (showFraction) {
+        resources.getString(R.string.chat_duration_decimal_seconds, totalTenths % 600L / 10.0)
+    } else {
+        resources.getString(R.string.chat_duration_seconds, totalSeconds % 60L)
+    }
+    return when {
+        hours > 0L -> resources.getString(R.string.chat_duration_hours, hours, minutes, seconds)
+        minutes > 0L -> resources.getString(R.string.chat_duration_minutes, minutes, seconds)
+        else -> seconds
+    }
+}
 
 private fun formatInferenceRate(rate: Double?, unit: String): String? =
     rate?.takeIf { it.isFinite() && it >= 0.0 }?.let { String.format(Locale.US, "⚡%.1f %s", it, unit) }
