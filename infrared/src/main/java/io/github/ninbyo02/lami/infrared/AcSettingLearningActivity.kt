@@ -34,6 +34,7 @@ import io.github.ninbyo02.remotest.RemoSignalReceiver
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,17 +44,18 @@ class AcSettingLearningActivity : Activity() {
     private val ui by lazy { RemoteUiStyle(this) }
     private val preferences by lazy { getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, MODE_PRIVATE) }
     private val devices by lazy { InfraredRemoteStore(preferences) }
-    private val samples by lazy { AcSettingLearningStore(this) }
+    private val learningPreferences by lazy { getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, MODE_PRIVATE) }
     private val diagnostics by lazy { RemoDiagnostics(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private val deviceId by lazy { intent.getStringExtra(EXTRA_DEVICE_ID).orEmpty() }
     private var target: IrRemoteDevice? = null
-    private var session: AcSettingLearningSession? = null
+    private var sessionView: SessionView? = null
+    private val session get() = sessionView?.session
     private var mode = AcLearningMode.TEMPERATURE
     private var selectedTimerMinutes: Int? = null
-    private var readable = true
+    private var readable = false
     private var rendering = false
-    private var renderedSteps = emptyList<String>()
+    private var renderedSteps = emptyList<AcLearningStep>()
     private var shownCaptureId: String? = null
     private var lastReceiveDetails: String? = null
     private var swingPlanEligible = false
@@ -62,6 +64,7 @@ class AcSettingLearningActivity : Activity() {
     private var cancellation: AtomicBoolean? = null
     private var future: Future<*>? = null
     private var endpoint: String? = null
+    private var storageRequest: AtomicBoolean? = null
     @Volatile private var resumed = false
     // The production limit is 20 seconds; native tests can shorten their loopback timeout.
     private var receiveTimeoutMillis = 20_000L
@@ -70,6 +73,7 @@ class AcSettingLearningActivity : Activity() {
     private lateinit var timerChoice: Spinner
     private lateinit var timerLabel: TextView
     private lateinit var stepChoice: Spinner
+    private lateinit var targetLabel: TextView
     private lateinit var pressedChoice: Spinner
     private lateinit var pressedLabel: TextView
     private lateinit var host: EditText
@@ -97,14 +101,11 @@ class AcSettingLearningActivity : Activity() {
     private lateinit var connectionToggle: Button
 
     private val targetListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "selected_device_id" || key == InfraredRemoteStore.STORAGE_KEY) {
+        if (key == null || key == SELECTION_KEY || key == InfraredRemoteStore.STORAGE_KEY) {
             runOnUiThread {
-                if (!validTarget()) {
-                    cancelReception("対象の機器が変わったため、取得を取り消しました。")
-                    finish()
-                } else if (::registerSwing.isInitialized) {
-                    renderSwingRegistration()
-                    updateControls()
+                if (!isFinishing && !isDestroyed) {
+                    if (!isTargetSelected()) finishForTargetChange()
+                    else if (resumed) refreshTarget()
                 }
             }
         }
@@ -114,8 +115,7 @@ class AcSettingLearningActivity : Activity() {
         RemoteUiStyle.prepare(this)
         super.onCreate(savedInstanceState)
         RemoteUiStyle.applyWindow(this)
-        target = readTarget()
-        if (target == null) { finish(); return }
+        if (!isTargetSelected()) { finish(); return }
         mode = savedInstanceState?.getString("mode")?.let { name ->
             runCatching { AcLearningMode.valueOf(name) }.getOrNull()
         } ?: AcLearningMode.TEMPERATURE
@@ -129,11 +129,12 @@ class AcSettingLearningActivity : Activity() {
             tag = "ac-setting-learning-screen"
             setBackgroundColor(ui.colors.background)
             addView(ui.topBar("エアコンの設定を学習") { finish() }, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(text("対象 · ${target!!.name}", 13, true).apply {
+            targetLabel = text("対象の機器を確認しています。", 13, true).apply {
                 tag = "ac-learning-device"
                 setTextColor(ui.colors.onSurfaceVariant)
                 setPadding(dp(20), dp(2), dp(20), dp(8))
-            }, LinearLayout.LayoutParams(-1, -2))
+            }
+            addView(targetLabel, LinearLayout.LayoutParams(-1, -2))
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val stages = LinearLayout(this).apply {
@@ -270,7 +271,7 @@ class AcSettingLearningActivity : Activity() {
             setLines(3); ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(4), dp(2), dp(4), dp(8))
             setOnClickListener {
-                if (!waiting) AlertDialog.Builder(this@AcSettingLearningActivity).setTitle("学習の状況")
+                if (!waiting && storageRequest == null) AlertDialog.Builder(this@AcSettingLearningActivity).setTitle("学習の状況")
                     .setMessage(text).setPositiveButton("閉じる", null).show()
             }
         }
@@ -285,37 +286,62 @@ class AcSettingLearningActivity : Activity() {
         applyInsets(screen)
         modeChoice.onItemSelectedListener = selectionListener {
             val next = (modeChoice.selectedItem as? ModeItem)?.mode ?: return@selectionListener
-            if (!rendering && next != mode) {
-                cancelReception(); mode = next; selectedTimerMinutes = null; renderedSteps = emptyList()
-                renderSwingRegistration(); loadSession(); showSelectedCondition()
+            if (canSelectCondition() && next != mode) {
+                mode = next
+                selectedTimerMinutes = null
+                sessionView = null
+                renderSwingRegistration(null)
+                loadSession(conditionChanged = true)
             }
         }
         timerChoice.onItemSelectedListener = selectionListener {
-            if (rendering || !isTimerMode(mode)) return@selectionListener
+            if (!canSelectCondition() || !isTimerMode(mode)) return@selectionListener
             val next = (timerChoice.selectedItem as? TimerItem)?.minutes ?: return@selectionListener
             if (next != selectedTimerMinutes) {
-                cancelReception(); selectedTimerMinutes = next; renderedSteps = emptyList(); loadSession(); showSelectedCondition()
+                selectedTimerMinutes = next
+                loadSession(conditionChanged = true)
             }
         }
         stepChoice.onItemSelectedListener = selectionListener {
-            if (rendering) return@selectionListener
+            if (!canSelectCondition() || !readable) return@selectionListener
             val next = (stepChoice.selectedItem as? StepItem)?.step ?: return@selectionListener
             val current = session ?: return@selectionListener
             if (next.id != current.currentStepId) {
-                cancelReception()
-                runCatching { samples.selectStep(current, next.id) }.fold({ session = it; renderSession(); showSelectedCondition() }, ::storageFailure)
+                updateSession(operation = { samples, _ -> samples.selectStep(current, next.id) }) {
+                    showSelectedCondition()
+                }
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(targetListener)
-        loadSession()
+        updateControls()
     }
 
-    private fun loadSession() {
-        if (!validTarget()) { finish(); return }
-        runCatching { samples.loadOrCreate(deviceId, target!!.remoteModelId, mode,
-            if (isTimerMode(mode)) selectedTimerMinutes else null) }.fold({
-            session = it; selectedTimerMinutes = it.timerMinutes; readable = true; renderSession()
-        }, ::storageFailure)
+    private fun canSelectCondition(): Boolean =
+        !rendering && resumed && validTarget() && !waiting && storageRequest == null
+
+    private fun loadSession(conditionChanged: Boolean = false) {
+        val requestedMode = mode
+        val minutes = selectedTimerMinutes.takeIf { isTimerMode(requestedMode) }
+        updateSession("収集資料を読み込んでいます。", { samples, device ->
+            samples.loadOrCreate(device.id, device.remoteModelId, requestedMode, minutes)
+        }) {
+            if (conditionChanged) showSelectedCondition()
+            else showStatus("元リモコンを案内の条件に合わせてから取得してください。")
+        }
+    }
+
+    private fun updateSession(
+        message: String = "収集資料を保存しています。",
+        operation: (AcSettingLearningStore, IrRemoteDevice) -> AcSettingLearningSession,
+        onResult: (SessionView) -> Unit,
+    ) {
+        runStorage(message, operation = { samples, device, _ -> buildSessionView(operation(samples, device), device) }) { view ->
+            sessionView = view
+            selectedTimerMinutes = view.session.timerMinutes
+            readable = true
+            renderSession(view)
+            onResult(view)
+        }
     }
 
     private fun showSelectedCondition() {
@@ -325,60 +351,69 @@ class AcSettingLearningActivity : Activity() {
         showStatus("${stepChoiceLabel(current.currentStep)}を選びました。元のリモコンを案内に合わせてから取得してください。")
     }
 
-    private fun renderSession() {
-        val current = session ?: return
+    private fun renderSession(view: SessionView) {
+        val current = view.session
+        val steps = current.steps
         rendering = true
         val timerVisible = isTimerMode(mode)
         timerGroup.visibility = if (timerVisible) View.VISIBLE else View.GONE
         timerLabel.visibility = if (timerVisible) View.VISIBLE else View.GONE
         timerChoice.visibility = if (timerVisible) View.VISIBLE else View.GONE
         if (timerVisible) timerChoice.setSelection(AC_LEARNING_TIMER_MINUTES.indexOf(current.timerMinutes ?: DEFAULT_AC_LEARNING_TIMER_MINUTES).coerceAtLeast(0))
-        if (renderedSteps != current.steps.map { it.id }) {
-            stepChoice.adapter = adapter(current.steps.map(::StepItem))
-            renderedSteps = current.steps.map { it.id }
+        if (renderedSteps != steps) {
+            stepChoice.adapter = adapter(steps.map(::StepItem))
+            renderedSteps = steps
         }
-        stepChoice.setSelection(current.steps.indexOfFirst { it.id == current.currentStepId }.coerceAtLeast(0))
+        stepChoice.setSelection(steps.indexOfFirst { it.id == current.currentStepId }.coerceAtLeast(0))
         rendering = false
         val step = current.currentStep
-        progress.text = "収集済み ${current.acceptedCaptureIds.size} / ${current.steps.size}件" +
+        progress.text = "収集済み ${current.acceptedCaptureIds.size} / ${steps.size}件" +
             if (current.isComplete) "\n資料の収集完了・送信対応は未確認です。" else "\n確認してから次の条件へ進みます。"
         condition.text = stepConditionLabel(step)
         instructions.text = stepInstructions(step)
         pressedChoice.visibility = if (mode == AcLearningMode.TEMPERATURE) View.VISIBLE else View.GONE
         pressedLabel.text = if (mode == AcLearningMode.TEMPERATURE) "最後に押したボタン" else "最後に押したボタン：${step.pressedButton}"
-        val capture = current.captureForStep(step.id)
+        val capture = view.capture
+        val quality = view.quality
         if (shownCaptureId != capture?.id) { sameSignal.isChecked = false; shownCaptureId = capture?.id }
-        sameSignal.visibility = if (capture?.quality?.sameAsPreviousResponse == true) View.VISIBLE else View.GONE
+        sameSignal.visibility = if (quality?.sameAsPreviousResponse == true) View.VISIBLE else View.GONE
         diagnosis.text = if (capture == null) "まだ取得していません。元リモコンの表示を確認してください。" else buildString {
             when {
-                capture.quality.blockers.isNotEmpty() -> append("取り直しが必要です。\n").append(capture.quality.blockers.joinToString("\n"))
+                quality != null && quality.blockers.isNotEmpty() -> append("取り直しが必要です。\n").append(quality.blockers.joinToString("\n"))
                 capture.confirmed -> append("収集済みの資料です。取り直しても、以前の記録は残ります。")
-                capture.quality.sameAsPreviousResponse -> append("前回と同じ信号です。古いデータが残っている可能性があります。元リモコンの表示と押したボタンを確認してください。")
+                quality?.sameAsPreviousResponse == true -> append("前回と同じ信号です。古いデータが残っている可能性があります。元リモコンの表示と押したボタンを確認してください。")
                 else -> append("信号を記録しました。元リモコンの表示が指定条件と合っているか確認してください。")
             }
             append("\n最後に押したボタン：").append(capture.pressedButton)
-            if (capture.quality.warnings.isNotEmpty() && !capture.quality.sameAsPreviousResponse) append("\n注意があります。「詳しい診断」を確認してください。")
+            if (quality != null && quality.warnings.isNotEmpty() && !quality.sameAsPreviousResponse) append("\n注意があります。「詳しい診断」を確認してください。")
         }
-        diagnosis.setTextColor(if (capture?.quality?.blockers?.isNotEmpty() == true) ui.colors.error else ui.colors.onSurface)
+        diagnosis.setTextColor(if (quality?.blockers?.isNotEmpty() == true) ui.colors.error else ui.colors.onSurface)
         diagnosis.contentDescription = diagnosis.text
-        showRecognizedCondition(capture, step)
+        showRecognizedCondition(capture, view.decoded, step)
         historyButton.text = "取得履歴を表示（${current.captures.size}件）"
-        history.text = current.captures.takeLast(12).asReversed().joinToString("\n") { sample ->
+        history.text = view.history
+        renderSwingRegistration(view.swing)
+    }
+
+    private fun buildSessionView(current: AcSettingLearningSession, device: IrRemoteDevice): SessionView {
+        val capture = current.captureForStep(current.currentStepId)
+        val quality = capture?.quality
+        val decoded = capture?.let { runCatching { identifyToshibaAcState(it.signal) }.getOrNull() }
+        val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val recent = current.captures.takeLast(12).asReversed().joinToString("\n") { sample ->
             val label = sample.condition?.label ?: current.steps.singleOrNull { it.id == sample.stepId }?.label.orEmpty()
-            SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(sample.receivedAtEpochMillis)) +
+            clock.format(Date(sample.receivedAtEpochMillis)) +
                 "  " + label + " · 押下：" + sample.pressedButton + " · " + when {
                     sample.quality.blockers.isNotEmpty() -> "再取得が必要"
                     sample.confirmed -> "確認済み"
                     else -> "確認前"
                 }
         }.ifEmpty { "まだ取得履歴はありません。" }
-        renderSwingRegistration()
-        updateControls()
+        return SessionView(current, capture, quality, decoded, recent, swingRegistrationStatus(current, device))
     }
 
     /** Uses only the existing exact-profile identifier; unfamiliar captured timings stay unknown. */
-    private fun showRecognizedCondition(capture: AcLearningCapture?, step: AcLearningStep) {
-        val decoded = capture?.let { runCatching { identifyToshibaAcState(it.signal) }.getOrNull() }
+    private fun showRecognizedCondition(capture: AcLearningCapture?, decoded: ToshibaAcState?, step: AcLearningStep) {
         if (decoded == null) {
             recognizedCondition.visibility = if (capture == null) View.GONE else View.VISIBLE
             recognizedCondition.text = if (capture == null) "" else "信号内の設定は判別できません。指定条件は元リモコンの表示で確認してください。"
@@ -404,29 +439,33 @@ class AcSettingLearningActivity : Activity() {
         recognizedCondition.visibility = View.VISIBLE
     }
 
-    private fun renderSwingRegistration() {
-        if (!::registerSwing.isInitialized) return
-        swingPlanEligible = false
-        val current = session
-        val device = readTarget()
-        val visible = mode == AcLearningMode.SWING && device?.remoteModelId == RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id
+    private fun renderSwingRegistration(info: SwingRegistrationStatus?) {
+        swingPlanEligible = info?.eligible == true
+        val visible = mode == AcLearningMode.SWING && target?.remoteModelId == RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id
         registerSwing.visibility = if (visible) View.VISIBLE else View.GONE
         swingRegistrationInfo.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible || current == null || device == null) return
+        swingRegistrationInfo.text = info?.description.orEmpty()
+    }
+
+    private fun swingRegistrationStatus(current: AcSettingLearningSession?, device: IrRemoteDevice): SwingRegistrationStatus? {
+        if (current?.mode != AcLearningMode.SWING || device.remoteModelId != RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id) return null
         val checkedPlan = if (current.isComplete) runCatching { planAcCollectedSwingRegistration(device, current) } else null
-        swingPlanEligible = checkedPlan?.isSuccess == true
         val bound = boundToshibaAcSwingAction(device)
         val representative = current.steps.mapNotNull { current.acceptedCaptureForStep(it.id) }
             .maxByOrNull { it.receivedAtEpochMillis }
         val alreadyRegistered = bound != null && representative != null && bound.signal == representative.signal &&
             bound.playbackMode == IrPlaybackMode.ORIGINAL && bound.transmitFrequencyKhz == null
-        swingRegistrationInfo.text = when {
-            current.isComplete && !swingPlanEligible -> "この資料は操作への登録条件を満たしません。\n" + checkedPlan?.exceptionOrNull()?.message.orEmpty()
-            alreadyRegistered -> "収集した信号を操作へ登録済みです。\n割り当て：「${bound!!.name}」"
+        val eligible = checkedPlan?.isSuccess == true
+        val description = when {
+            current.isComplete && !eligible -> "この資料は操作への登録条件を満たしません。\n" + checkedPlan?.exceptionOrNull()?.message.orEmpty()
+            alreadyRegistered -> registeredSwingDescription(bound!!.name)
             current.isComplete -> "確認済みの2件から、操作画面のスイングへ登録できます。家電の反応は未確認です。"
             else -> "スイングを2回取得して確認すると、操作への登録を選べます。"
         }
+        return SwingRegistrationStatus(eligible, description)
     }
+
+    private fun registeredSwingDescription(name: String) = "収集した信号を操作へ登録済みです。\n割り当て：「$name」"
 
     private fun stepConditionLabel(step: AcLearningStep): String = when (step.mode) {
         AcLearningMode.TEMPERATURE, AcLearningMode.SWING -> step.label
@@ -446,14 +485,18 @@ class AcSettingLearningActivity : Activity() {
     }
 
     private fun prepareSwingRegistration() {
-        if (waiting || !readable || !resumed || !validTarget() || mode != AcLearningMode.SWING) return
+        if (!canSelectCondition() || !readable || mode != AcLearningMode.SWING) return
         val shown = session ?: return
-        try {
-            val current = requireNotNull(readTarget()) { "登録先の機器を確認してください。" }
-            val collected = samples.load(deviceId, AcLearningMode.SWING)
-            require(collected == shown) { "収集資料が更新されました。画面を開き直して確認してください。" }
-            val plan = planAcCollectedSwingRegistration(current, shown)
-            phonePlaybackSignal(plan.action, swingCapabilities())
+        val capabilities = swingCapabilities
+        runStorage(onFailure = { showStatus(it.message ?: "スイングの登録条件を確認できませんでした。", true) },
+            operation = { samples, current, _ ->
+                samples.withCurrentSession(shown) {
+                    val plan = planAcCollectedSwingRegistration(current, shown)
+                    phonePlaybackSignal(plan.action, capabilities())
+                    current to plan
+                }
+            },
+        ) { (current, plan) ->
             val bound = boundToshibaAcSwingAction(current)
             val message = buildString {
                 append("登録先：「").append(current.name).append("」")
@@ -469,8 +512,6 @@ class AcSettingLearningActivity : Activity() {
             AlertDialog.Builder(this).setTitle("スイングを操作に登録").setMessage(message)
                 .setNegativeButton("キャンセル", null)
                 .setPositiveButton("登録") { _, _ -> commitSwingRegistration(current, shown, plan) }.show()
-        } catch (error: Exception) {
-            showStatus(error.message ?: "スイングの登録条件を確認できませんでした。", true)
         }
     }
 
@@ -479,37 +520,33 @@ class AcSettingLearningActivity : Activity() {
         preparedSession: AcSettingLearningSession,
         plan: AcCollectedSwingRegistrationPlan,
     ) {
-        try {
-            require(!waiting && readable && resumed && mode == AcLearningMode.SWING && validTarget()) {
-                "画面か対象が変わったため、登録しませんでした。"
-            }
-            val before = devices.load()
-            require(before.singleOrNull { it.id == deviceId } == preparedDevice &&
-                samples.load(deviceId, AcLearningMode.SWING) == preparedSession && session == preparedSession) {
-                "機器か収集資料が更新されました。内容を確認して登録し直してください。"
-            }
-            phonePlaybackSignal(plan.action, swingCapabilities())
-            val updated = before.map { if (it.id == deviceId) plan.device else it }
-            require(samples.load(deviceId, AcLearningMode.SWING) == preparedSession && validTarget()) {
-                "保存前に登録内容が変わったため、登録しませんでした。"
-            }
-            devices.save(updated, expected = before)
-            renderSwingRegistration()
-            updateControls()
+        if (!canSelectCondition() || !readable || mode != AcLearningMode.SWING ||
+            session?.id != preparedSession.id || session?.revision != preparedSession.revision) return
+        val capabilities = swingCapabilities
+        runStorage("登録内容を保存しています。",
+            onFailure = { showStatus(it.message ?: "スイングを登録できませんでした。", true) },
+            operation = { samples, _, checkActive ->
+                samples.withCurrentSession(preparedSession) {
+                    val before = devices.load()
+                    require(before.singleOrNull { it.id == deviceId } == preparedDevice) {
+                        "機器が更新されました。内容を確認して登録し直してください。"
+                    }
+                    phonePlaybackSignal(plan.action, capabilities())
+                    val updated = before.map { if (it.id == deviceId) plan.device else it }
+                    devices.save(updated, expected = before, beforeCommit = checkActive)
+                }
+            },
+        ) {
+            updateTarget(plan.device)
+            renderSwingRegistration(SwingRegistrationStatus(true, registeredSwingDescription(plan.action.name)))
             showStatus("操作画面のスイングに「${plan.action.name}」を登録しました。登録しただけで、送信はしていません。")
-        } catch (error: Exception) {
-            showStatus(error.message ?: "スイングを登録できませんでした。", true)
         }
     }
 
     private fun startReception() {
-        if (waiting || !resumed || !hasWindowFocus() || !readable || !validTarget()) return
+        if (!canSelectCondition() || !hasWindowFocus() || !readable) return
         val expected = session ?: return
-        // The Remo buffer is shared by collection modes. Compare against the latest sample for
-        // this device, including after a mode switch or Activity restart, without claiming freshness.
-        val previousSignal = try {
-            samples.loadAll(deviceId).flatMap { it.captures }.maxByOrNull { it.receivedAtEpochMillis }?.signal
-        } catch (error: Exception) { storageFailure(error); return }
+        val expectedTarget = target ?: return
         var response: RemoHttpResponse? = null
         var recovery: String? = null
         val client = try { RemoLocalClient(host.text.toString()) { received ->
@@ -521,13 +558,36 @@ class AcSettingLearningActivity : Activity() {
         val stopped = AtomicBoolean(false)
         cancellation = stopped; endpoint = client.endpoint; waiting = true
         lastReceiveDetails = "今回の取得条件：${expected.currentStep.label}\n接続先：${client.endpoint}\n受信を待っています。"
-        runCatching { diagnostics.recordReceiveAttempt(client.endpoint) }
-        showStatus("受信待ちです。$waitingInstruction")
+        showStatus("前回の取得資料を読み込んでいます。")
         updateControls()
         future = worker.submit {
+            var targetData = preferences.getString(InfraredRemoteStore.STORAGE_KEY, null)
+            val previousSignal = try {
+                requireTarget(expectedTarget)
+                // Compare with this device's most recent buffer, including other modes.
+                AcSettingLearningStore(learningPreferences).loadAll(deviceId).asSequence()
+                    .flatMap { it.captures.asSequence() }.maxByOrNull { it.receivedAtEpochMillis }?.signal
+            } catch (error: Exception) {
+                finishReception(request) {
+                    if (error is TargetChangedException) finishForTargetChange() else storageFailure(error)
+                }
+                return@submit
+            }
+            if (stopped.get() || !resumed) return@submit
+            runCatching { diagnostics.recordReceiveAttempt(client.endpoint) }
             val result = runCatching {
                 RemoSignalReceiver.awaitSignal(receive = { client.receive() }, timeoutMillis = receiveTimeoutMillis,
-                    isCancelled = { stopped.get() || !resumed || !validTarget() },
+                    isCancelled = {
+                        val cancelled = stopped.get() || !resumed
+                        if (!cancelled) {
+                            val latest = preferences.getString(InfraredRemoteStore.STORAGE_KEY, null)
+                            if (latest != targetData || !isTargetSelected()) {
+                                requireTarget(expectedTarget)
+                                targetData = latest
+                            }
+                        }
+                        cancelled
+                    },
                     onWaiting = { elapsed -> runOnUiThread {
                         if (request == generation && waiting) {
                             val remaining = ((receiveTimeoutMillis - elapsed).coerceAtLeast(0) + 999) / 1000
@@ -537,58 +597,75 @@ class AcSettingLearningActivity : Activity() {
                         recovery = if (error.kind == RemoErrorKind.INVALID_RESPONSE) "Remoに接続済み・信号を再確認中" else "通信を再確認中"
                     })
             }
-            runOnUiThread {
-                if (request != generation || !waiting || isFinishing || isDestroyed) return@runOnUiThread
-                waiting = false; cancellation = null; future = null; endpoint = null
-                if (!validTarget() || !resumed) { finish(); return@runOnUiThread }
+            if (stopped.get() || !resumed) return@submit
+            result.fold({ signal ->
+                runCatching { diagnostics.recordReceiveResult(client.endpoint, signal, response) }
+            }, { error ->
+                if (error !is TargetChangedException) {
+                    runCatching { diagnostics.recordReceiveFailure(client.endpoint, error, response) }
+                    if (error is RemoException && error.kind == RemoErrorKind.INVALID_RESPONSE)
+                        runCatching { diagnostics.recordFailure(error) }
+                }
+            })
+            finishReception(request) {
                 result.fold({ signal ->
-                    runCatching { diagnostics.recordReceiveResult(client.endpoint, signal, response) }
                     if (signal == null) {
                         lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
                             "待機時間内に信号を確認できませんでした。")
                         showStatus("信号を確認できませんでした。元のリモコンを短く押して、もう一度取得してください。", true)
-                        updateControls()
                     } else {
                         lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
                             "${signal.frequencyKhz} kHz・${signal.pulseCount}区間を取得しました。資料の保存を確認しています。")
-                        runCatching { samples.saveDraft(expected, signal, client.endpoint, pressed, previousSignal) }.fold({
-                            lastReceiveDetails = null; session = it; renderSession()
-                            val captured = it.captureForStep(expected.currentStepId)
-                            showStatus(if (captured?.quality?.blockers?.isNotEmpty() == true)
+                        updateSession(operation = { samples, _ ->
+                            samples.saveDraft(expected, signal, client.endpoint, pressed, previousSignal)
+                        }) { view ->
+                            lastReceiveDetails = null
+                            val blocked = view.quality?.blockers?.isNotEmpty() == true
+                            showStatus(if (blocked)
                                 "取得内容を記録しましたが、確認済みにはできません。取り直してください。"
                                 else "取得内容を記録しました。表示と診断を確認してから、次へ進んでください。",
-                                captured?.quality?.blockers?.isNotEmpty() == true)
-                        }, ::storageFailure)
+                                blocked)
+                        }
                     }
                 }, { error ->
+                    if (error is TargetChangedException) { finishForTargetChange(); return@finishReception }
                     lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
                         "今回の取得は完了していません。以前の資料はそのまま残っています。\n\n${error.message.orEmpty()}", error)
-                    runCatching { diagnostics.recordReceiveFailure(client.endpoint, error, response) }
-                    if (error is RemoException && error.kind == RemoErrorKind.INVALID_RESPONSE)
-                        runCatching { diagnostics.recordFailure(error) }
                     showStatus(error.message ?: "受信データを取得できませんでした。", true)
-                    updateControls()
                 })
             }
         }
     }
 
+    private fun finishReception(request: Long, onResult: () -> Unit) = runOnUiThread {
+        if (request != generation || !waiting || !resumed || isFinishing || isDestroyed) return@runOnUiThread
+        waiting = false
+        cancellation = null
+        future = null
+        endpoint = null
+        if (!validTarget()) { finishForTargetChange(); return@runOnUiThread }
+        onResult()
+        updateControls()
+    }
+
     private fun confirmCapture() {
-        if (waiting || !readable || !resumed || !validTarget()) return
-        val current = session ?: return
-        val capture = current.captureForStep(current.currentStepId) ?: return
-        if (capture.confirmed || !capture.quality.canConfirm ||
-            (capture.quality.sameAsPreviousResponse && !sameSignal.isChecked)) return
-        runCatching { samples.confirm(current, capture.id, sameSignal.isChecked) }.fold({
-            session = it; renderSession()
-            showStatus(if (it.isComplete) "資料の収集が完了しました。送信対応や家電の動作は未確認です。"
-                else "次は${stepChoiceLabel(it.currentStep)}です。元リモコンを設定して「この状態を取得」を押してください。")
-        }, ::storageFailure)
+        if (!canSelectCondition() || !readable) return
+        val view = sessionView ?: return
+        val capture = view.capture ?: return
+        val quality = view.quality ?: return
+        val acknowledged = sameSignal.isChecked
+        if (capture.confirmed || !quality.canConfirm || (quality.sameAsPreviousResponse && !acknowledged)) return
+        updateSession(operation = { samples, _ -> samples.confirm(view.session, capture.id, acknowledged) }) { saved ->
+            showStatus(if (saved.session.isComplete) "資料の収集が完了しました。送信対応や家電の動作は未確認です。"
+                else "次は${stepChoiceLabel(saved.session.currentStep)}です。元リモコンを設定して「この状態を取得」を押してください。")
+        }
     }
 
     private fun showCaptureDetails() {
+        if (waiting || storageRequest != null) return
         val current = session
-        val capture = current?.captureForStep(current.currentStepId)
+        val capture = sessionView?.capture
+        val quality = sessionView?.quality
         val capturedDetails = capture?.let {
             buildString {
                 append(it.condition?.label ?: current?.steps?.singleOrNull { step -> step.id == it.stepId }?.label ?: "記録済みの資料")
@@ -599,8 +676,8 @@ class AcSettingLearningActivity : Activity() {
                 append("\n取得日時：").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it.receivedAtEpochMillis)))
                 append("\n接続先：").append(it.endpoint)
                 append("\n信号：").append(it.signal.frequencyKhz).append(" kHz / ").append(it.signal.pulseCount).append("区間")
-                if (it.quality.blockers.isNotEmpty()) append("\n\n取り直しが必要：\n").append(it.quality.blockers.joinToString("\n"))
-                if (it.quality.warnings.isNotEmpty()) append("\n\n確認事項：\n").append(it.quality.warnings.joinToString("\n"))
+                if (quality != null && quality.blockers.isNotEmpty()) append("\n\n取り直しが必要：\n").append(quality.blockers.joinToString("\n"))
+                if (quality != null && quality.warnings.isNotEmpty()) append("\n\n確認事項：\n").append(quality.warnings.joinToString("\n"))
                 append("\n\n取得した周波数と波形は、そのまま資料に残しています。Remoのバッファには古い信号が残る場合があります。")
             }
         } ?: "この条件はまだ取得していません。"
@@ -628,7 +705,9 @@ class AcSettingLearningActivity : Activity() {
     private fun cancelReception(message: String = "取得を取り消しました。記録済みの資料は残っています。") {
         if (!waiting) return
         generation++; cancellation?.set(true); future?.cancel(true)
-        endpoint?.let { runCatching { diagnostics.recordReceiveFailure(it, InterruptedException(message)) } }
+        endpoint?.let { address ->
+            worker.execute { runCatching { diagnostics.recordReceiveFailure(address, InterruptedException(message)) } }
+        }
         endpoint = null; cancellation = null; future = null; waiting = false
         lastReceiveDetails = message + "\n新しい資料は追加していません。"
         showStatus(message); updateControls()
@@ -643,24 +722,27 @@ class AcSettingLearningActivity : Activity() {
 
     private fun updateControls() {
         if (!::receive.isInitialized) return
-        val enabled = !waiting && readable && resumed && validTarget()
-        modeChoice.isEnabled = !waiting
-        timerChoice.isEnabled = !waiting
+        val idle = !waiting && storageRequest == null
+        val canSelect = idle && resumed && validTarget()
+        val enabled = canSelect && readable
+        modeChoice.isEnabled = canSelect
+        timerChoice.isEnabled = canSelect
         stepChoice.isEnabled = enabled
         pressedChoice.isEnabled = enabled
-        host.isEnabled = !waiting
+        host.isEnabled = idle
         receive.isEnabled = enabled
         cancel.isEnabled = waiting
-        val capture = session?.let { it.captureForStep(it.currentStepId) }
-        confirm.isEnabled = enabled && capture != null && !capture.confirmed && capture.quality.canConfirm &&
-            (!capture.quality.sameAsPreviousResponse || sameSignal.isChecked)
-        sameSignal.isEnabled = enabled && capture?.quality?.sameAsPreviousResponse == true
-        details.isEnabled = !waiting && (capture != null || lastReceiveDetails != null)
-        historyButton.isEnabled = !waiting && session != null
+        val capture = sessionView?.capture
+        val quality = sessionView?.quality
+        confirm.isEnabled = enabled && capture != null && !capture.confirmed && quality?.canConfirm == true &&
+            (!quality.sameAsPreviousResponse || sameSignal.isChecked)
+        sameSignal.isEnabled = enabled && quality?.sameAsPreviousResponse == true
+        details.isEnabled = idle && (capture != null || lastReceiveDetails != null)
+        historyButton.isEnabled = idle && session != null
         registerSwing.isEnabled = enabled && swingPlanEligible
-        connectionToggle.isEnabled = !waiting
+        connectionToggle.isEnabled = idle
         val unconfirmed = capture != null && !capture.confirmed
-        val reviewable = unconfirmed && capture?.quality?.canConfirm == true
+        val reviewable = unconfirmed && quality?.canConfirm == true
         receive.visibility = if (waiting) View.GONE else View.VISIBLE
         confirm.visibility = if (!waiting && reviewable) View.VISIBLE else View.GONE
         cancel.visibility = if (waiting) View.VISIBLE else View.GONE
@@ -690,25 +772,113 @@ class AcSettingLearningActivity : Activity() {
         connectionToggle.contentDescription = connectionToggle.text
     }
 
-    private fun readTarget(): IrRemoteDevice? = runCatching {
-        if (deviceId.isBlank() || preferences.getString("selected_device_id", null) != deviceId) null
-        else devices.load().singleOrNull { it.id == deviceId && it.category == "エアコン" }
-    }.getOrNull()
+    private fun <T> runStorage(
+        message: String? = null,
+        onFailure: (Throwable) -> Unit = ::storageFailure,
+        operation: (AcSettingLearningStore, IrRemoteDevice, () -> Unit) -> T,
+        onResult: (T) -> Unit,
+    ) {
+        if (!resumed || isFinishing || isDestroyed) return
+        cancelStorage()
+        val active = AtomicBoolean(true)
+        storageRequest = active
+        val expectedTarget = target
+        message?.let { showStatus(it) }
+        updateControls()
+        worker.execute {
+            val checkActive = {
+                if (!active.get() || !resumed) throw CancellationException()
+                if (!isTargetSelected()) throw TargetChangedException()
+            }
+            val current = runCatching { checkActive(); requireTarget(expectedTarget) }
+            val result = current.mapCatching { device ->
+                val samples = AcSettingLearningStore(learningPreferences) {
+                    checkActive()
+                    requireTarget(device)
+                    checkActive()
+                }
+                operation(samples, device, checkActive)
+            }
+            runOnUiThread {
+                if (storageRequest !== active || !resumed || isFinishing || isDestroyed) return@runOnUiThread
+                storageRequest = null
+                if (!isTargetSelected()) { finishForTargetChange(); return@runOnUiThread }
+                current.getOrNull()?.let(::updateTarget)
+                result.fold(onResult) { error ->
+                    if (error is TargetChangedException) finishForTargetChange() else onFailure(error)
+                }
+                updateControls()
+            }
+        }
+    }
 
-    private fun validTarget(): Boolean {
-        val original = target ?: return false
-        val current = readTarget() ?: return false
-        return !isFinishing && !isDestroyed && current.remoteModelId == original.remoteModelId
+    private fun cancelStorage() {
+        // Never interrupt a commit or its rollback. The worker checks ownership before writing.
+        storageRequest?.set(false)
+        storageRequest = null
+    }
+
+    private fun isTargetSelected() = deviceId.isNotBlank() && preferences.getString(SELECTION_KEY, null) == deviceId
+
+    private fun validTarget() = target != null && !isFinishing && !isDestroyed && isTargetSelected()
+
+    private fun requireTarget(expected: IrRemoteDevice?): IrRemoteDevice {
+        if (!isTargetSelected()) throw TargetChangedException()
+        val current = runCatching { devices.load().singleOrNull { it.id == deviceId && it.category == "エアコン" } }
+            .getOrNull() ?: throw TargetChangedException()
+        if (expected != null && current.remoteModelId != expected.remoteModelId) throw TargetChangedException()
+        return current
+    }
+
+    private fun refreshTarget() {
+        val expected = target
+        val shown = sessionView
+        worker.execute {
+            val result = runCatching {
+                val current = requireTarget(expected)
+                current to swingRegistrationStatus(shown?.session, current)
+            }.getOrNull()
+            runOnUiThread {
+                if (!resumed || isFinishing || isDestroyed) return@runOnUiThread
+                val displayed = target
+                if (result == null || !isTargetSelected() ||
+                    (displayed != null && displayed.remoteModelId != result.first.remoteModelId)) {
+                    finishForTargetChange()
+                } else {
+                    updateTarget(result.first)
+                    if (sessionView === shown) renderSwingRegistration(result.second)
+                    updateControls()
+                }
+            }
+        }
+    }
+
+    private fun updateTarget(device: IrRemoteDevice) {
+        target = device
+        targetLabel.text = "対象 · ${device.name}"
+    }
+
+    private fun finishForTargetChange() {
+        cancelReception("対象の機器が変わったため、取得を取り消しました。")
+        finish()
+    }
+
+    override fun finish() {
+        cancelStorage()
+        cancelReception("画面を離れたため、取得を取り消しました。")
+        super.finish()
     }
 
     override fun onResume() {
-        super.onResume(); resumed = true
-        if (!validTarget()) { finish(); return }
-        if (::receive.isInitialized) loadSession()
+        super.onResume()
+        resumed = true
+        if (::receive.isInitialized && !isFinishing) loadSession()
     }
 
     override fun onPause() {
-        resumed = false; cancelReception("画面を離れたため、取得を取り消しました。")
+        resumed = false
+        cancelStorage()
+        cancelReception("画面を離れたため、取得を取り消しました。")
         super.onPause()
     }
 
@@ -720,9 +890,10 @@ class AcSettingLearningActivity : Activity() {
     override fun onStop() { cancelReception(); super.onStop() }
 
     override fun onDestroy() {
+        cancelStorage()
         cancelReception()
         preferences.unregisterOnSharedPreferenceChangeListener(targetListener)
-        worker.shutdownNow()
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -798,8 +969,20 @@ class AcSettingLearningActivity : Activity() {
     }
     private data class TimerItem(val minutes: Int) { override fun toString() = timerTimeLabel(minutes) }
     private data class StepItem(val step: AcLearningStep) { override fun toString() = stepChoiceLabel(step) }
+    private data class SessionView(
+        val session: AcSettingLearningSession,
+        val capture: AcLearningCapture?,
+        val quality: AcLearningQuality?,
+        val decoded: ToshibaAcState?,
+        val history: String,
+        val swing: SwingRegistrationStatus?,
+    )
+    private data class SwingRegistrationStatus(val eligible: Boolean, val description: String)
+    private class TargetChangedException : IllegalStateException()
+
     companion object {
         private const val EXTRA_DEVICE_ID = "io.github.ninbyo02.lami.infrared.AC_SETTING_LEARNING_DEVICE_ID"
+        private const val SELECTION_KEY = "selected_device_id"
         private val PRESSED_BUTTONS = listOf("温度▲", "温度▼", "冷房", "不明（温度ボタン）")
         private fun stepChoiceLabel(step: AcLearningStep): String = when (step.mode) {
             AcLearningMode.TEMPERATURE -> "冷房 ${step.temperatureLabel}（${step.repeatIndex}回目）"

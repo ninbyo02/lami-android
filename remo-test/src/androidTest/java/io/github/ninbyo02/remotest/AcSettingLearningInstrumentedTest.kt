@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Debug
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.AtomicFile
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import io.github.ninbyo02.lami.infrared.AcLearningCapture
 import io.github.ninbyo02.lami.infrared.AcLearningMode
 import io.github.ninbyo02.lami.infrared.AcLearningPrerequisite
 import io.github.ninbyo02.lami.infrared.AC_LEARNING_TIMER_MINUTES
@@ -36,6 +40,7 @@ import io.github.ninbyo02.lami.infrared.RemoteModel
 import io.github.ninbyo02.lami.infrared.ToshibaAcState
 import io.github.ninbyo02.lami.infrared.ToshibaAcStateStore
 import io.github.ninbyo02.lami.infrared.appendToshibaAcActions
+import io.github.ninbyo02.lami.infrared.newAcSettingLearningSession
 import io.github.ninbyo02.lami.infrared.toshibaAcSignal
 import java.io.File
 import java.io.IOException
@@ -47,6 +52,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -451,6 +457,136 @@ class AcSettingLearningInstrumentedTest {
         f.assertProtected()
     }
 
+    @Test
+    fun nearCapacityCollectionKeepsEarlierWaveformsAndMeasuresMainDispatch() = withFixture { f ->
+        val session = f.sessions.loadOrCreate(f.ac.id, f.ac.remoteModelId, AcLearningMode.TEMPERATURE)
+        val draft = f.sessions.saveDraft(session, temperatureSignal(52), "http://127.0.0.1:1/messages", "温度▲")
+        val archive = newAcSettingLearningSession(f.second.id, f.second.remoteModelId, AcLearningMode.TEMPERATURE)
+        // Long raw intervals are valid retained data even when capture quality blocks confirmation.
+        val signal = RemoSignal("us", 38, List(AcSettingLearningJson.MAX_INTERVALS_PER_CAPTURE) { Int.MAX_VALUE - it })
+        val history = archive.copy(revision = 23, captures = List(23) {
+            AcLearningCapture(UUID.randomUUID().toString(), archive.currentStepId, signal, "http://127.0.0.1:1/messages",
+                archive.createdAtEpochMillis, "温度▲", condition = archive.currentStep.conditionSnapshot)
+        })
+        val nearLimit = AcSettingLearningJson.encode(readSessions(f.context) + history)
+        val bytes = nearLimit.toByteArray(Charsets.UTF_8).size
+        assertTrue("The fixture must be within 2% of the storage limit", bytes >= AcSettingLearningJson.MAX_JSON_BYTES * 98 / 100)
+        val preferences = f.context.getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        assertTrue(preferences.edit().putString(AcSettingLearningStore.STORAGE_KEY, nearLimit).commit())
+
+        val activity = measureMain("open", bytes) { f.openDirect() }
+        measureMain("confirm", bytes) {
+            onMain { assertTrue(control(activity, "ac-learning-confirm").performClick()) }
+            waitUntil("確認済みの次の条件が表示されません。") { onMain {
+                control(activity, "ac-learning-receive").isEnabled && label(activity, "ac-learning-status").startsWith("次は")
+            } }
+        }
+        assertEquals(draft.captures.single().id, f.session().acceptedCaptureIds[draft.currentStepId])
+        measureMain("step", bytes) {
+            onMain { spinner(activity, "ac-learning-step").setSelection(3) }
+            waitUntil("次巡の条件が表示されません。") { onMain { label(activity, "ac-learning-status").contains("2回目") } }
+        }
+        measureMain("mode", bytes) {
+            onMain { spinner(activity, "ac-learning-mode").setSelection(AcLearningMode.TIMER_ON.ordinal) }
+            waitUntil("入タイマーが表示されません。") { onMain { label(activity, "ac-learning-status").contains("入タイマー") } }
+        }
+        measureMain("timer", bytes) {
+            onMain { spinner(activity, "ac-learning-timer").setSelection(AC_LEARNING_TIMER_MINUTES.indexOf(90)) }
+            waitUntil("変更後のタイマー時間が表示されません。") { onMain { label(activity, "ac-learning-status").contains("1.5時間") } }
+        }
+        val received = temperatureSignal(53)
+        f.server.enqueue(Response(received.toJson()))
+        measureMain("receive-and-save", bytes) {
+            onMain { assertTrue(control(activity, "ac-learning-receive").performClick()) }
+            f.server.nextGet()
+            waitUntil("受信した資料が表示されません。") { onMain { control(activity, "ac-learning-confirm").isEnabled } }
+        }
+        assertEquals(received, f.session(AcLearningMode.TIMER_ON, timerMinutes = 90).captures.single().signal)
+        assertEquals(history, f.session(deviceId = f.second.id))
+        f.assertProtected()
+    }
+
+    @Test
+    fun blockedStorageLeavesMainResponsiveAndRejectsAnOlderConfirmation() = withFixture { f ->
+        var activity = f.openDirect()
+        acquire(activity, f, temperatureSignal(52))
+        val draft = f.session()
+        val newer = synchronized(storageLock()) {
+            runMainWithTimeout {
+                control(activity, "ac-learning-confirm").performClick()
+                assertFalse(control(activity, "ac-learning-receive").isEnabled)
+            }
+            // The competing writer already owns the lock and commits first.
+            f.sessions.selectStep(draft, draft.steps[3].id)
+        }
+        waitUntil("古い確認を拒否した理由が表示されません。") { onMain {
+            label(activity, "ac-learning-status").contains("別の画面で変更されました")
+        } }
+        assertEquals(newer, f.session())
+        activity = f.recreate(activity)
+        onMain { assertEquals(3, spinner(activity, "ac-learning-step").selectedItemPosition) }
+        assertEquals(newer, f.session())
+    }
+
+    @Test
+    fun changingTheTargetWhileConfirmationWaitsLeavesTheOldDraftUnconfirmed() = withFixture { f ->
+        val activity = f.openDirect()
+        acquire(activity, f, temperatureSignal(52))
+        val draft = f.session()
+        synchronized(storageLock()) {
+            runMainWithTimeout {
+                control(activity, "ac-learning-confirm").performClick()
+                val preferences = f.context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+                assertTrue(preferences.edit().putString(SELECTION_KEY, f.second.id).commit())
+                assertTrue(activity.isFinishing)
+            }
+        }
+        assertEquals(draft, f.session())
+        f.finishLearning()
+        val reopened = f.openDirect()
+        onMain { assertTrue(control(reopened, "ac-learning-confirm").isEnabled) }
+        confirm(reopened, f)
+        assertTrue(f.session().captures.single().confirmed)
+    }
+
+    private fun storageLock(): Any =
+        AcSettingLearningStore::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(null)
+
+    private fun runMainWithTimeout(action: () -> Unit) {
+        val task = FutureTask(Runnable { action() }, Unit)
+        assertTrue(Handler(Looper.getMainLooper()).post(task))
+        task.get(3, TimeUnit.SECONDS)
+    }
+
+    private fun <T> measureMain(operation: String, bytes: Int, action: () -> T): T {
+        val looper = Looper.getMainLooper()
+        var wallStart = 0L
+        var cpuStart = 0L
+        var wallMax = 0L
+        var cpuMax = 0L
+        onMain {
+            looper.setMessageLogging { line ->
+                if (line.startsWith(">>>>>")) {
+                    wallStart = SystemClock.elapsedRealtimeNanos()
+                    cpuStart = Debug.threadCpuTimeNanos()
+                } else if (wallStart != 0L) {
+                    wallMax = maxOf(wallMax, SystemClock.elapsedRealtimeNanos() - wallStart)
+                    cpuMax = maxOf(cpuMax, Debug.threadCpuTimeNanos() - cpuStart)
+                    wallStart = 0
+                }
+            }
+        }
+        try {
+            return action()
+        } finally {
+            onMain {
+                looper.setMessageLogging(null)
+                Log.i("AcLearning2957", String.format(Locale.ROOT, "%s bytes=%d maxMainWallMs=%.2f maxMainCpuMs=%.2f",
+                    operation, bytes, wallMax / 1_000_000.0, cpuMax / 1_000_000.0))
+            }
+        }
+    }
+
     private inner class Fixture(val context: Context, val server: LoopbackServer, val baseline: List<IrRemoteDevice>, val ac: IrRemoteDevice, val second: IrRemoteDevice) {
         val irStore = InfraredRemoteStore(context.getSharedPreferences(InfraredRemoteStore.PREFERENCES_NAME, Context.MODE_PRIVATE))
         val sessions = AcSettingLearningStore(context)
@@ -496,7 +632,9 @@ class AcSettingLearningInstrumentedTest {
         private fun prepare(activity: AcSettingLearningActivity): AcSettingLearningActivity {
             learning = activity
             instrumentation.waitForIdleSync()
-            waitUntil("学習画面を表示できません。") { onMain { activity.hasWindowFocus() && control(activity, "ac-learning-receive").width > 0 } }
+            waitUntil("学習画面を表示できません。") { onMain {
+                activity.hasWindowFocus() && control(activity, "ac-learning-receive").let { it.width > 0 && it.isEnabled }
+            } }
             onMain { tagged<EditText>(activity, "ac-learning-host").setText(server.host) }
             return activity
         }
@@ -603,19 +741,26 @@ class AcSettingLearningInstrumentedTest {
             assertTrue("確認して次へ進めません。", control(activity, "ac-learning-confirm").isEnabled)
             control(activity, "ac-learning-confirm").performClick()
         }
-        waitUntil("確認した下書きを採用しません。") { f.session(mode, deviceId, timerMinutes).acceptedCaptureIds[capture.stepId] == capture.id }
+        waitUntil("確認した下書きを採用しません。") {
+            onMain { control(activity, "ac-learning-receive").isEnabled } &&
+                f.session(mode, deviceId, timerMinutes).acceptedCaptureIds[capture.stepId] == capture.id
+        }
     }
     private fun selectLearningMode(activity: Activity, f: Fixture, mode: AcLearningMode) {
         onMain { spinner(activity, "ac-learning-mode").setSelection(mode.ordinal) }
         instrumentation.waitForIdleSync()
-        waitUntil("収集モードを切り替えられません。") { f.sessions.load(f.ac.id, mode) != null }
+        waitUntil("収集モードを切り替えられません。") {
+            onMain { control(activity, "ac-learning-receive").isEnabled } && f.sessions.load(f.ac.id, mode) != null
+        }
     }
     private fun selectTimer(activity: Activity, f: Fixture, mode: AcLearningMode, minutes: Int) {
         val index = AC_LEARNING_TIMER_MINUTES.indexOf(minutes)
         assertTrue("許可されていない時間をfixtureに指定しました。", index >= 0)
         onMain { spinner(activity, "ac-learning-timer").setSelection(index) }
         instrumentation.waitForIdleSync()
-        waitUntil("指定時間の独立した収集資料へ切り替わりません。") { f.sessions.load(f.ac.id, mode, minutes) != null }
+        waitUntil("指定時間の独立した収集資料へ切り替わりません。") {
+            onMain { control(activity, "ac-learning-receive").isEnabled } && f.sessions.load(f.ac.id, mode, minutes) != null
+        }
     }
     private fun temperatureSignal(halfDegrees: Int): RemoSignal {
         val base = toshibaAcSignal(ToshibaAcState(power = true, temperatureC = 26))

@@ -6,7 +6,11 @@ import io.github.ninbyo02.remotest.RemoSignal
 import java.io.IOException
 
 /** Isolated analysis storage; it never writes IrRemoteDevice, actions, or desired AC settings. */
-class AcSettingLearningStore(private val preferences: SharedPreferences) {
+class AcSettingLearningStore internal constructor(
+    private val preferences: SharedPreferences,
+    private val beforeCommit: () -> Unit,
+) {
+    constructor(preferences: SharedPreferences) : this(preferences, {})
     constructor(context: Context) : this(context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE))
 
     fun load(deviceId: String, mode: AcLearningMode, timerMinutes: Int? = null): AcSettingLearningSession? = synchronized(lock) {
@@ -50,6 +54,12 @@ class AcSettingLearningStore(private val preferences: SharedPreferences) {
     fun confirm(expectedSession: AcSettingLearningSession, captureId: String, acknowledgeSameSignal: Boolean = false): AcSettingLearningSession =
         update(expectedSession) { confirmAcLearningCapture(it, captureId, acknowledgeSameSignal) }
 
+    /** Keep a reviewed capture current while it is registered with the device. */
+    internal fun <T> withCurrentSession(expected: AcSettingLearningSession, action: () -> T): T = synchronized(lock) {
+        requireCurrentSession(decode(readRaw()), expected)
+        action()
+    }
+
     /** Used only for an explicitly removed device (including fixture-only test cleanup). */
     fun removeDeviceSessions(deviceId: String) = synchronized(lock) {
         require(deviceId.isNotBlank())
@@ -62,12 +72,16 @@ class AcSettingLearningStore(private val preferences: SharedPreferences) {
     private fun update(expected: AcSettingLearningSession, transform: (AcSettingLearningSession) -> AcSettingLearningSession): AcSettingLearningSession = synchronized(lock) {
         val before = readRaw()
         val sessions = decode(before)
+        val updated = transform(requireCurrentSession(sessions, expected))
+        write(before, sessions.map { if (it.id == updated.id) updated else it })
+        updated
+    }
+
+    private fun requireCurrentSession(sessions: List<AcSettingLearningSession>, expected: AcSettingLearningSession): AcSettingLearningSession {
         val current = sessions.singleOrNull { it.id == expected.id }
             ?: throw IOException("収集データが見つかりません。元のデータは保持されています。")
         if (current != expected) throw IOException("収集データが別の画面で変更されました。読み直してから操作してください。元のデータは保持されています。")
-        val updated = transform(current)
-        write(before, sessions.map { if (it.id == updated.id) updated else it })
-        updated
+        return current
     }
 
     private fun readRaw(): String? = try { preferences.getString(STORAGE_KEY, null) } catch (error: ClassCastException) {
@@ -86,6 +100,7 @@ class AcSettingLearningStore(private val preferences: SharedPreferences) {
 
     private fun write(before: String?, sessions: List<AcSettingLearningSession>) {
         val encoded = AcSettingLearningJson.encode(sessions)
+        beforeCommit()
         if (readRaw() != before) throw IOException("保存前に収集データが変更されました。読み直してから操作してください。")
         val saved = try { preferences.edit().putString(STORAGE_KEY, encoded).commit() } catch (error: RuntimeException) {
             restore(before)
