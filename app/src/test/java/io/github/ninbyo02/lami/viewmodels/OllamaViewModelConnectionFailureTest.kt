@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.viewmodels
 
 import android.media.MediaFormat
 import android.net.Uri
+import android.provider.Settings
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
@@ -769,7 +770,7 @@ class OllamaViewModelConnectionFailureTest {
                 }
             }
             vm.sendPrompt(liveAudioOnlyPrompt("設定に検索欄を追加して"), modelName,
-                chatId = 1, conversationId = "fixture:live:1:2", includeHistory = false,
+                chatId = 1, codexThreadSuffix = ":live:1:2", includeHistory = false,
                 systemInstructions = LIVE_CONVERSATION_INSTRUCTIONS, isLiveConversation = true)
             assertEquals("どの画面に表示しますか？", (vm.uiState.value as? UiState.Success)?.outputText)
             val request = requests.single()
@@ -784,7 +785,7 @@ class OllamaViewModelConnectionFailureTest {
             assertFalse(messages.toString().contains("以前の画像")); assertFalse(messages.toString().contains("old-camera-image"))
             assertTrue(messages.getJSONObject(1).toString().contains("画像は添付されていません"))
 
-            vm.sendPrompt("設定画面の上部に検索欄を実装してください。", modelName, chatId = 1, conversationId = "fixture:1")
+            vm.sendPrompt("設定画面の上部に検索欄を実装してください。", modelName, attachmentUris = emptyList(), chatId = 1)
             assertEquals("依頼を受け付けました。", (vm.uiState.value as? UiState.Success)?.outputText)
             assertEquals(1, requests.size)
             assertEquals("openai_compatible", codexRequests.single().getJSONObject("lami_codex").getString("provider"))
@@ -816,31 +817,41 @@ class OllamaViewModelConnectionFailureTest {
         val previousProvider = settings.remoteProviderFlow.first()
         val previousCodex = settings.codexExecutionSettingsFlow.first()
         settings.saveRemoteProvider(RemoteProvider.STRATA)
+        val context = RuntimeEnvironment.getApplication()
+        val database = Room.inMemoryDatabaseBuilder(context, ChatDatabase::class.java).build()
+        val androidId = "a1b2c3d4e5f60718"
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, androidId)
         var vm: OllamaViewModel? = null
         try {
             settings.saveCodexConnectionSettings(StrataConnectionSettings(server.url, "fixture-codex"))
             settings.saveCodexEnabled(true)
             RetrofitClient.initialize(selectedServer(server.url))
-            val model = OllamaViewModel(ChatRepository(FakeMessageDao(), FakeChatDao()),
+            val repository = ChatRepository(database)
+            val chatId = repository.newChat(Chat(title = "Codex HTML"))
+            val model = OllamaViewModel(repository,
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "selected-qwen-model", MutableStateFlow(server.url), false)
             vm = model
             advanceUntilIdle()
-            model.sendPrompt("HTMLを書いて", "selected-qwen-model", conversationId = "fixture-phone:403")
+            model.sendPrompt("HTMLを書いて", "selected-qwen-model", attachmentUris = emptyList(), context = context, chatId = chatId)
             assertEquals(chunks.joinToString(""), (model.uiState.value as UiState.Success).outputText)
-            assertEquals("fixture-phone:403", requests.single().getString("user"))
+            val persisted = requireNotNull(database.codexConversationDao().find(chatId))
+            assertEquals("lami-chat-v2:${persisted.token}", requests.single().getString("user"))
+            assertFalse(requests.single().toString().contains(androidId))
             assertEquals("selected-qwen-model", requests.single().getString("model"))
             assertEquals("strata", requests.single().getJSONObject("lami_codex").getString("provider"))
             assertFalse(requests.single().has("tools"))
             val selectedBeforeToggle = model.selectedModel.value
             settings.saveCodexEnabled(false)
-            model.sendPrompt("HTMLを書いて", "selected-qwen-model", conversationId = "fixture-phone:403")
+            model.sendPrompt("HTMLを書いて", "selected-qwen-model", attachmentUris = emptyList(), context = context, chatId = chatId)
             assertEquals(chunks.joinToString(""), (model.uiState.value as UiState.Success).outputText)
             assertEquals(RemoteProvider.STRATA, settings.remoteProviderFlow.first())
             assertEquals(selectedBeforeToggle, model.selectedModel.value)
             assertEquals("selected-qwen-model", requests.last().getString("model"))
             assertFalse(requests.last().has("lami_codex"))
+            assertFalse(requests.last().has("user"))
         } finally {
             closeModel(vm)
+            database.close()
             server.close()
             settings.saveCodexConnectionSettings(previousCodex.connection)
             settings.saveCodexEnabled(previousCodex.enabled)
@@ -878,7 +889,7 @@ class OllamaViewModelConnectionFailureTest {
                 ModelPreferenceRepository(FakeModelPreferenceDao()), settings, "gpt-oss:20b", MutableStateFlow(source.url), false)
             vm = model
             advanceUntilIdle()
-            model.sendPrompt("PCで作業", "gpt-oss:20b", conversationId = "phone:ollama")
+            model.sendPrompt("PCで作業", "gpt-oss:20b", attachmentUris = emptyList())
             assertEquals("codex reply", (model.uiState.value as UiState.Success).outputText)
             assertEquals("gpt-oss:20b", codexRequests.single().getString("model"))
             assertEquals("ollama", codexRequests.single().getJSONObject("lami_codex").getString("provider"))
@@ -893,7 +904,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(1, codexRequests.size)
 
             settings.saveCodexEnabled(false)
-            model.sendPrompt("通常の会話", "gpt-oss:20b", conversationId = "phone:ollama")
+            model.sendPrompt("通常の会話", "gpt-oss:20b", attachmentUris = emptyList())
             assertEquals("native reply", (model.uiState.value as UiState.Success).outputText)
             assertEquals(2, nativeRequests.size)
             val nativeRequest = nativeRequests.last()
@@ -1205,7 +1216,7 @@ class OllamaViewModelConnectionFailureTest {
             var saved = 0
             var started = 0
             var retried = 0
-            vm.sendPrompt("今日のニュースは？", "fixture-model", chatId = 1, conversationId = "live:1",
+            vm.sendPrompt("今日のニュースは？", "fixture-model", chatId = 1,
                 includeHistory = false, isLiveConversation = true, onRequestPrepared = { saved++ },
                 onInferenceStarting = { started++ }, onLiveAnswerRetry = { retried++ })
             assertTrue(vm.uiState.value is UiState.Error)
@@ -1213,7 +1224,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(listOf(1, 1, 1), listOf(saved, started, retried))
             assertFalse(vm.hasActiveRemoteRequest())
 
-            vm.sendPrompt("次のニュースは？", "fixture-model", chatId = 1, conversationId = "live:1",
+            vm.sendPrompt("次のニュースは？", "fixture-model", chatId = 1,
                 includeHistory = false, isLiveConversation = true)
             assertEquals("次の回答です。", (vm.uiState.value as UiState.Success).outputText)
             assertEquals(listOf("今日のニュースは？", "今日のニュースは？", "次のニュースは？"), requests)
@@ -1282,7 +1293,7 @@ class OllamaViewModelConnectionFailureTest {
             assertTrue(messages.getJSONObject(1).getString("content").contains(pageText))
             assertFalse(messages.toString().contains("端末の現在日時（実測）"))
 
-            vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", chatId = 1, conversationId = "fixture:1")
+            vm.sendPrompt("設定画面に検索欄を追加して", "fixture-model", attachmentUris = emptyList(), chatId = 1)
             assertEquals("依頼を受け付けました。", (vm.uiState.value as UiState.Success).outputText)
             val actionRequest = codexRequests.single()
             assertTrue(actionRequest.has("lami_codex"))
@@ -1292,7 +1303,7 @@ class OllamaViewModelConnectionFailureTest {
             assertEquals(1, directRequests.size)
 
             settings.saveCodexEnabled(false)
-            vm.sendPrompt("今何時？", "fixture-model", chatId = 1, conversationId = "fixture:1")
+            vm.sendPrompt("今何時？", "fixture-model", attachmentUris = emptyList(), chatId = 1)
             assertEquals(2, directRequests.size)
             val followUp = directRequests.last()
             val followUpMessages = followUp.getJSONArray("messages").toString()

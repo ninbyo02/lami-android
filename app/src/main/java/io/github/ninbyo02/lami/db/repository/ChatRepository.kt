@@ -81,6 +81,9 @@ class ChatRepository private constructor(
         chatDao.insertChat(chat).toInt()
     }
 
+    internal suspend fun getOrCreateCodexConversation(chatId: Int) =
+        database?.codexConversationDao()?.getOrCreate(chatId)
+
     internal suspend fun createDisplayedChat(chat: Chat, owner: Any): DisplayedChatClaim = displayedChats.mutex.withLock {
         val chatId = chatDao.insertChat(chat).toInt()
         DisplayedChatClaim(chatId, displayedChats.owners.put(owner, chatId))
