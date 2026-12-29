@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.npu
 
 import android.content.Context
 import io.github.ninbyo02.lami.ui.screens.home.NpuDiagnosticPromptValidator
+import io.github.ninbyo02.lami.ui.screens.home.prepareNativeInferenceScratch
+import io.github.ninbyo02.lami.ui.screens.home.withNativeInferenceScratch
 import io.github.ninbyo02.lami.ui.screens.settings.HiddenQairt244PromptTemplateMode
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
 import java.io.File
@@ -118,7 +120,15 @@ object DevOnlyNpuChatScreenBlockedBranch {
         val templateMode = runBlocking {
             SettingsPreferences(appContext).hiddenQairt244PromptTemplateModeFlow.first()
         }
-        return runForChatScreen(context = appContext, prompt = prompt, templateMode = templateMode.storageValue)
+        return withNativeInferenceScratch(prepareNativeInferenceScratch(appContext)) { directory ->
+            runForChatScreen(
+                context = appContext,
+                prompt = prompt,
+                templateMode = templateMode.storageValue,
+                maxOutputTokens = DevOnlyNpuRouteAdapter.DEFAULT_MAX_OUTPUT_TOKENS,
+                artifactDirectory = directory,
+            )
+        }
     }
 
     @JvmStatic
@@ -141,6 +151,7 @@ object DevOnlyNpuChatScreenBlockedBranch {
         allowMaxOutputTokensCompare: Boolean = false,
         unsafeDevBypassPromptLengthGate: Boolean = false,
         terminalTraceRunId: String? = null,
+        artifactDirectory: File = context.applicationContext.filesDir,
     ): String {
         val baselineMaxOutputTokens = DevOnlyNpuRouteAdapter.DEFAULT_MAX_OUTPUT_TOKENS
         val compareLimit = DevOnlyNpuRouteAdapter.QAIRT244_MAX_OUTPUT_TOKENS_COMPARE_LIMIT
@@ -218,6 +229,7 @@ object DevOnlyNpuChatScreenBlockedBranch {
                 allowMaxOutputTokensCompare = allowMaxOutputTokensCompare,
                 unsafeDevBypassPromptLengthGate = unsafeDevBypassPromptLengthGate,
                 terminalTraceRunId = terminalTraceRunId,
+                artifactDirectory = artifactDirectory,
             )
         } finally {
             chatScreenRunInProgress.set(false)
@@ -233,6 +245,7 @@ object DevOnlyNpuChatScreenBlockedBranch {
         allowMaxOutputTokensCompare: Boolean,
         unsafeDevBypassPromptLengthGate: Boolean,
         terminalTraceRunId: String?,
+        artifactDirectory: File,
     ): String {
         val appContext = context.applicationContext
         val rawValidation = if (io.github.ninbyo02.lami.BuildConfig.CUSTOM_BUILD_EXPERIMENT) {
@@ -251,7 +264,7 @@ object DevOnlyNpuChatScreenBlockedBranch {
             promptTemplate = promptTemplateForGate,
             requested = unsafeDevBypassPromptLengthGate,
         )
-        File(appContext.filesDir, "qairt244_chat_screen_real_npu_once_guard.txt").delete()
+        File(artifactDirectory, "qairt244_chat_screen_real_npu_once_guard.txt").delete()
         val result = runBlocking {
             DevOnlyNpuRoutePlanner(
                 adapter = Qairt244DevOnlyNpuRouteAdapter(
@@ -264,6 +277,7 @@ object DevOnlyNpuChatScreenBlockedBranch {
                     },
                     unsafeDevBypassPromptLengthGate = unsafeDevBypassPromptLengthGate,
                     terminalTraceRunId = terminalTraceRunId,
+                    artifactDirectory = artifactDirectory,
                 ),
             ).runIfAllowed(
                 gateInput = DevOnlyNpuRouteGateInput(
@@ -288,8 +302,8 @@ object DevOnlyNpuChatScreenBlockedBranch {
                 timeoutMs = DevOnlyNpuRouteAdapter.DEFAULT_TIMEOUT_MS,
             )
         }
-        val modelResolution = readKeyValueFile(File(appContext.filesDir, "qairt244_chat_screen_model_path_resolution.txt"))
-        val nativeResult = readKeyValueFile(File(appContext.filesDir, "qairt244_short_multitoken_smoke_result.txt"))
+        val modelResolution = readKeyValueFile(File(artifactDirectory, "qairt244_chat_screen_model_path_resolution.txt"))
+        val nativeResult = readKeyValueFile(File(artifactDirectory, "qairt244_short_multitoken_smoke_result.txt"))
         val resolvedModelBasename = modelResolution["resolved_model_basename"].orEmpty()
             .ifBlank { modelResolution["resolved_model_path"]?.substringAfterLast('/').orEmpty() }
         val requiredSm8750ModelPath = modelResolution["required_sm8750_model_path"].orEmpty()

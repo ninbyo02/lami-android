@@ -174,6 +174,7 @@ internal fun buildInferenceDetailSections(
     measuredTokenSnapshotSummary: String? = null,
     acceleratorProbeSnapshot: AcceleratorProbeSnapshot? = null,
     preferredBackendDryRunSetting: PreferredBackendDryRunSetting = PreferredBackendDryRunSetting.DEFAULT,
+    includeDiagnosticSource: Boolean = true,
 ): List<InferenceStatsSectionUi> {
     if (displayMode == InferenceStatsDisplayMode.SIMPLE) return emptyList()
     val hasRealGenerationDuration = stats.generationDurationNs?.let { it > 0L } == true
@@ -271,7 +272,7 @@ internal fun buildInferenceDetailSections(
         preferredBackendDryRunSetting = preferredBackendDryRunSetting,
         acceleratorProbeSnapshot = acceleratorProbeSnapshot,
     )
-    val devQairt244Sm8750NpuSection = buildDevQairt244Sm8750NpuSection(stats)
+    val devQairt244Sm8750NpuSection = if (includeDiagnosticSource) buildDevQairt244Sm8750NpuSection(stats) else null
 
     val detailedItems = buildInferenceDetailItems(
         InferenceDetailItemsInput(
@@ -285,7 +286,7 @@ internal fun buildInferenceDetailSections(
             backendTokensPerSecondText = backendTokensPerSecondText,
             perceivedTokensPerSecondText = perceivedTokensPerSecondText,
             ollamaThinkingStats = ollamaThinkingStats,
-            localSourceSummaryText = localSourceSummaryText,
+            localSourceSummaryText = localSourceSummaryText.takeIf { includeDiagnosticSource },
             residentPolicySummaryText = residentPolicySummary.oneLine,
             residentRoutingDryRunText =
                 "選択予定: ${residentRoutingDryRunDecision.selectedBackend.name} / ${residentRoutingDryRunDecision.reason}",

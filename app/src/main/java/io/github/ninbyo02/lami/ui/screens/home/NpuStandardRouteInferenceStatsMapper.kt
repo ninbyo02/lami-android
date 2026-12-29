@@ -32,7 +32,7 @@ internal fun NpuStandardRouteS1Result.toSharedInferenceStats(
         decodeDurationMs = timing.nativeDecodeMs ?: timing.decodeMs,
         promptEvalDurationNs = timing.prefillMs?.times(1_000_000L),
         totalDurationMs = totalDurationMs,
-        finishReason = reason,
+        finishReason = storedDiagnosticReason().takeUnless { it == "unavailable" } ?: "error",
         localSourceSummary = buildString {
             append("route_family=npu_standard; backend=NPU")
             if (npuBackendEvidence.isNotBlank()) {

@@ -89,6 +89,7 @@ class NpuTrueEngine {
     @Test
     fun `ChatScreen developer full copy renders standardDebug blocked true engine summary`() {
         val text = buildInferenceStatsFullCopyText(
+            includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
             displayMode = InferenceStatsDisplayMode.DEVELOPER,
             sections = emptyList(),
