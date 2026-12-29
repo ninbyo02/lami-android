@@ -4,7 +4,6 @@ import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
 import io.github.ninbyo02.lami.local.LocalLiteRtContexts
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelImport
@@ -92,7 +91,7 @@ internal data class LiteRtLmMediaRoute(
             try {
                 val cacheDir = context.cacheDir.resolve("litertlm_media").apply { mkdirs() }
                 val decodeMetrics = Engine(
-                    EngineConfig(
+                    createLiteRtLmEngineConfig(
                         modelPath = modelPath,
                         backend = backend.engineBackend(context.applicationInfo.nativeLibraryDir),
                         visionBackend = visionBackend,
