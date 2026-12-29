@@ -5,12 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.AtomicFile
-import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -582,11 +582,12 @@ class AcSettingLearningInstrumentedTest {
         try {
             return action()
         } finally {
-            onMain {
+            val measurement = onMain {
                 looper.setMessageLogging(null)
-                Log.i("AcLearning2957", String.format(Locale.ROOT, "%s bytes=%d maxMainWallMs=%.2f maxMainCpuMs=%.2f",
-                    operation, bytes, wallMax / 1_000_000.0, cpuMax / 1_000_000.0))
+                String.format(Locale.ROOT, "%s bytes=%d maxMainWallMs=%.2f maxMainCpuMs=%.2f",
+                    operation, bytes, wallMax / 1_000_000.0, cpuMax / 1_000_000.0)
             }
+            instrumentation.sendStatus(2, Bundle().apply { putString("AcLearning2957", measurement) })
         }
     }
 
