@@ -33,12 +33,13 @@ class Qairt244DevOnlyNpuRouteAdapter(
     private val maxOutputTokenRangeLimit: Int = DevOnlyNpuRouteAdapter.DEFAULT_MAX_OUTPUT_TOKENS,
     private val unsafeDevBypassPromptLengthGate: Boolean = false,
     private val terminalTraceRunId: String? = null,
+    private val artifactDirectory: File = context.applicationContext.filesDir,
 ) : DevOnlyNpuRouteAdapter {
     private val appContext = context.applicationContext
-    private val resultFile: File = appContext.filesDir.resolve(RESULT_FILE_NAME)
-    private val nativeDiagFile: File = appContext.filesDir.resolve(NATIVE_DIAG_FILE_NAME)
-    private val modelResolutionFile: File = appContext.filesDir.resolve(MODEL_RESOLUTION_FILE_NAME)
-    private val runGuardFile: File = appContext.filesDir.resolve(RUN_GUARD_FILE_NAME)
+    private val resultFile: File = artifactDirectory.resolve(RESULT_FILE_NAME)
+    private val nativeDiagFile: File = artifactDirectory.resolve(NATIVE_DIAG_FILE_NAME)
+    private val modelResolutionFile: File = artifactDirectory.resolve(MODEL_RESOLUTION_FILE_NAME)
+    private val runGuardFile: File = artifactDirectory.resolve(RUN_GUARD_FILE_NAME)
 
     override suspend fun runOnce(
         prompt: String,
@@ -336,6 +337,7 @@ class Qairt244DevOnlyNpuRouteAdapter(
                         maxOutputTokens = maxOutputTokens,
                         promptValidationMode = finalInputValidation.promptValidationMode,
                         unsafeDevBypassPromptLengthGate = unsafeDevBypassPromptLengthGate,
+                        artifactDirectory = artifactDirectory,
                     )
                     nativeCallFinishedAtElapsedRealtimeMs = SystemClock.elapsedRealtime()
                     nativeCallReturned = true

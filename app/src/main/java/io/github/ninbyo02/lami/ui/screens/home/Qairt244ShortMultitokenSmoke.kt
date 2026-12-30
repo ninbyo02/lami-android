@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.ui.screens.home
 import android.content.Context
 import com.google.gson.Gson
 import io.github.ninbyo02.lami.BuildConfig
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -177,6 +178,7 @@ internal class Qairt244ShortMultitokenSmoke private constructor() {
             maxOutputTokens: Int,
             promptValidationMode: String = NpuDiagnosticPromptValidator.ASCII_DIAGNOSTIC_MODE,
             unsafeDevBypassPromptLengthGate: Boolean = false,
+            artifactDirectory: File? = null,
         ): String {
             check(BuildConfig.DEBUG && BuildConfig.CURRENT_FLAVOR in allowedDebugFlavors) {
                 "editable prompt smoke is debug hidden-experimental only; currentFlavor=${BuildConfig.CURRENT_FLAVOR}"
@@ -208,8 +210,9 @@ internal class Qairt244ShortMultitokenSmoke private constructor() {
             }
 
             val appContext = context.applicationContext
-            val resultFile = appContext.filesDir.resolve(RESULT_FILE_NAME)
-            val diagFile = appContext.filesDir.resolve(NATIVE_DIAG_FILE_NAME)
+            val directory = artifactDirectory ?: appContext.filesDir
+            val resultFile = directory.resolve(RESULT_FILE_NAME)
+            val diagFile = directory.resolve(NATIVE_DIAG_FILE_NAME)
             resultFile.delete()
             diagFile.delete()
             val resultPath = resultFile.absolutePath
@@ -327,6 +330,7 @@ internal class Qairt244ShortMultitokenSmoke private constructor() {
             nativeProbeMode: String,
             promptValidationMode: String = NpuDiagnosticPromptValidator.ASCII_DIAGNOSTIC_MODE,
             unsafeDevBypassPromptLengthGate: Boolean = false,
+            artifactDirectory: File? = null,
         ): Qairt244PersistentProbeResult {
             check(
                 standardRouteRuntimeAllowed() ||
@@ -378,7 +382,7 @@ internal class Qairt244ShortMultitokenSmoke private constructor() {
             }
 
             val appContext = context.applicationContext
-            val diagnosticsDir = if (!BuildConfig.DEBUG && BuildConfig.STANDARD_NPU_RUNTIME_ENABLED) {
+            val diagnosticsDir = artifactDirectory ?: if (!BuildConfig.DEBUG && BuildConfig.STANDARD_NPU_RUNTIME_ENABLED) {
                 appContext.getExternalFilesDir(null) ?: appContext.filesDir
             } else {
                 appContext.filesDir

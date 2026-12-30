@@ -98,18 +98,21 @@ internal class NpuS1PersistentCustomJniDevProbe(
         }
 
         val runId = "npu_s1_persistent_custom_jni_${SystemClock.elapsedRealtime()}"
-        val nativeResult = Qairt244ShortMultitokenSmoke.runPersistentProbe(
-            context = appContext,
-            modelPath = modelPath,
-            runId = runId,
-            prompt = qualityPromptProfile.prompt,
-            maxOutputTokens = NpuStandardRouteS1Contract.MAX_OUTPUT_TOKENS,
-            runCount = qualityPromptProfile.runCount,
-            holderKey = holderKey.stableText(),
-            nativeProbeMode = mode.wireValue,
-            promptValidationMode = qualityPromptProfile.promptValidationMode,
-            unsafeDevBypassPromptLengthGate = qualityPromptProfile.unsafeDevBypassPromptLengthGate,
-        )
+        val nativeResult = withNativeInferenceScratch(prepareNativeInferenceScratch(appContext)) { directory ->
+            Qairt244ShortMultitokenSmoke.runPersistentProbe(
+                context = appContext,
+                modelPath = modelPath,
+                runId = runId,
+                prompt = qualityPromptProfile.prompt,
+                maxOutputTokens = NpuStandardRouteS1Contract.MAX_OUTPUT_TOKENS,
+                runCount = qualityPromptProfile.runCount,
+                holderKey = holderKey.stableText(),
+                nativeProbeMode = mode.wireValue,
+                promptValidationMode = qualityPromptProfile.promptValidationMode,
+                unsafeDevBypassPromptLengthGate = qualityPromptProfile.unsafeDevBypassPromptLengthGate,
+                artifactDirectory = directory,
+            )
+        }
         val parsedState = parsePersistentCustomJniProbeResult(
             result = nativeResult,
             fallbackState = state,

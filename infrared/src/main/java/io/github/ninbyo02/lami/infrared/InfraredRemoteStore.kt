@@ -53,6 +53,13 @@ class InfraredRemoteStore(private val preferences: SharedPreferences) {
         devices: List<IrRemoteDevice>,
         expected: List<IrRemoteDevice>?,
         newPreferenceStrings: Map<String, String> = emptyMap(),
+    ) = save(devices, expected, newPreferenceStrings) {}
+
+    internal fun save(
+        devices: List<IrRemoteDevice>,
+        expected: List<IrRemoteDevice>?,
+        newPreferenceStrings: Map<String, String> = emptyMap(),
+        beforeCommit: () -> Unit,
     ) = synchronized(preferences) {
         require(STORAGE_KEY !in newPreferenceStrings)
         val rawBefore = readRaw()
@@ -67,6 +74,7 @@ class InfraredRemoteStore(private val preferences: SharedPreferences) {
         if (rawBefore == null || current != devices) changes[STORAGE_KEY] = encoded
         if (changes.isEmpty()) return@synchronized
 
+        beforeCommit()
         try {
             commit(changes)
         } catch (error: Exception) {

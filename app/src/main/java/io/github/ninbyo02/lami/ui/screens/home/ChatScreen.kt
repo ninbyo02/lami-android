@@ -1539,6 +1539,8 @@ internal fun Home(
     val developerAccessEnabled by settingsPreferences.developerAccessEnabledFlow.collectAsState(
         initial = false,
     )
+    val activeDiagnosticSession by DebugTraceFile.session.collectAsState()
+    val diagnosticSession = activeDiagnosticSession.takeIf { developerAccessEnabled }
     val ttsEnabled by settingsPreferences.ttsEnabledFlow.collectAsState(
         initial = true,
     )
@@ -1921,26 +1923,26 @@ internal fun Home(
     }
     var pendingLocalUserMessageText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var lastLocalSendTapElapsedMs by remember(effectiveChatId) { mutableStateOf<Long?>(null) }
-    var lastLocalSendPromptForTrace by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var devDebugText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var devHeldStateText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var devCloseLifecycleText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
+    var lastLocalSendPromptForTrace by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var devDebugText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var devHeldStateText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var devCloseLifecycleText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
     var npuStandardRoutePreviewMessageId by remember(effectiveChatId) { mutableStateOf<Int?>(null) }
     var npuStandardRouteS1DisplayText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var npuStandardRoutePhaseUiAppendText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var npuStandardRouteS1DevTraceText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var npuStandardRouteS1DevInputText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var npuStandardRouteS1DevOutputText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var npuStandardRouteS1DevCompactCopyText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var npuStandardRouteS1DevFullDumpCopyText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
+    var npuStandardRouteS1DevTraceText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var npuStandardRouteS1DevInputText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var npuStandardRouteS1DevOutputText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var npuStandardRouteS1DevCompactCopyText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var npuStandardRouteS1DevFullDumpCopyText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
     var npuStandardRouteS1FallbackText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var npuStandardRouteS4PseudoStreamingText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
     var npuStandardRouteS4PseudoStreamingActive by remember(effectiveChatId) { mutableStateOf(false) }
     var npuStandardRouteStreamingSentenceTtsBlocked by remember(effectiveChatId) { mutableStateOf(false) }
     var npuStandardRouteDevDiagnosticsExpanded by rememberSaveable(effectiveChatId) { mutableStateOf(false) }
     var suppressNpuStandardRouteDevDiagnosticsUntilReplyDisplayed by remember(effectiveChatId) { mutableStateOf(false) }
-    var devWhitespaceTraceText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
-    var devRunnerWhitespaceTraceText by remember(effectiveChatId) { mutableStateOf<String?>(null) }
+    var devWhitespaceTraceText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
+    var devRunnerWhitespaceTraceText by remember(effectiveChatId, diagnosticSession) { mutableStateOf<String?>(null) }
     val safetyGuardBlockedConversations = remember { mutableStateMapOf<Int, SafetyGuardConversationBlock>() }
     val streamingResponseText = localStreamingResponseText ?: remoteStreamingResponseText
     var streamingResponseTextForRender by remember(effectiveChatId) { mutableStateOf<String?>(null) }
@@ -2141,69 +2143,72 @@ internal fun Home(
     var ttsTapGuardEpoch by remember(effectiveChatId) { mutableStateOf(0L) }
     var streamingGuardEpoch by remember(effectiveChatId) { mutableStateOf(0L) }
     var selectedInferenceStats by remember { mutableStateOf<InferenceStats?>(null) }
-    var selectedLocalTraceForDevSheet by remember { mutableStateOf<LocalInferenceTrace?>(null) }
-    var selectedAssistantMessageTextForStatsSheet by remember { mutableStateOf<String?>(null) }
-    var selectedPromptMessageTextForStatsSheet by remember { mutableStateOf<String?>(null) }
+    var selectedLocalTraceForDevSheet by remember(diagnosticSession) { mutableStateOf<LocalInferenceTrace?>(null) }
+    var selectedAssistantMessageTextForStatsSheet by remember(diagnosticSession) { mutableStateOf<String?>(null) }
+    var selectedPromptMessageTextForStatsSheet by remember(diagnosticSession) { mutableStateOf<String?>(null) }
     val immediateInferenceStatsByMessageId = remember(effectiveChatId) {
         mutableStateMapOf<Int, InferenceStats>()
     }
-    var latestLocalTraceForDev by remember { mutableStateOf<LocalInferenceTrace?>(null) }
+    var latestLocalTraceForDev by remember(diagnosticSession) { mutableStateOf<LocalInferenceTrace?>(null) }
+    fun updateLocalTraceForDev(snapshot: () -> LocalInferenceTrace?) {
+        if (DebugTraceFile.isActive(diagnosticSession)) latestLocalTraceForDev = snapshot()
+    }
     var showInferenceStatsSheet by remember { mutableStateOf(false) }
     var preferredBackendManualRecreateInProgress by remember { mutableStateOf(false) }
     var preferredBackendManualRecreateResult by remember { mutableStateOf("none") }
     var preferredBackendManualRecreateReason by remember { mutableStateOf("user-requested") }
-    var memoryRecoveryCheckState by remember(effectiveChatId) { mutableStateOf(MemoryRecoveryCheckState()) }
+    var memoryRecoveryCheckState by remember(effectiveChatId, diagnosticSession) { mutableStateOf(MemoryRecoveryCheckState()) }
     var memoryRecoveryCheckJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
     var memoryRecoveryCheckRunId by remember(effectiveChatId) { mutableStateOf(0L) }
-    var npuS1RepeatedRunState by remember(effectiveChatId) { mutableStateOf(NpuS1RepeatedRunState()) }
+    var npuS1RepeatedRunState by remember(effectiveChatId, diagnosticSession) { mutableStateOf(NpuS1RepeatedRunState()) }
     var npuS1RepeatedRunJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
     var npuS1RepeatedRunMode by rememberSaveable(effectiveChatId) { mutableStateOf(NPU_S1_REPEATED_RUN_SAFE_MODE) }
-    var npuS1RepeatedRunPrompt by rememberSaveable(effectiveChatId) { mutableStateOf(NPU_S1_REPEATED_RUN_DEFAULT_PROMPT) }
+    var npuS1RepeatedRunPrompt by remember(effectiveChatId, diagnosticSession) { mutableStateOf(NPU_S1_REPEATED_RUN_DEFAULT_PROMPT) }
     var npuS1RepeatedRunCount by rememberSaveable(effectiveChatId) { mutableStateOf(NPU_S1_REPEATED_RUN_SAFE_COUNT) }
     var npuS1RepeatedRunWaitMs by rememberSaveable(effectiveChatId) { mutableStateOf(NPU_S1_REPEATED_RUN_SAFE_WAIT_MS) }
-    var npuLongGenerationState by remember(effectiveChatId) { mutableStateOf(NpuLongGenerationState()) }
+    var npuLongGenerationState by remember(effectiveChatId, diagnosticSession) { mutableStateOf(NpuLongGenerationState()) }
     var npuLongGenerationJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuNonStreamingRepeatedStabilityState by remember(effectiveChatId) {
+    var npuNonStreamingRepeatedStabilityState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuNonStreamingRepeatedStabilityState())
     }
     var npuNonStreamingRepeatedStabilityJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuS1PersistentEngineState by remember(effectiveChatId) {
+    var npuS1PersistentEngineState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuS1PersistentEngineProbeState())
     }
     var npuS1PersistentEngineJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuPersistentHolderCreateCloseState by remember(effectiveChatId) {
+    var npuPersistentHolderCreateCloseState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuPersistentHolderCreateCloseProbeState())
     }
     var npuPersistentHolderCreateCloseJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuTrueEngineHolderCreateCloseState by remember(effectiveChatId) {
+    var npuTrueEngineHolderCreateCloseState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuTrueEngineHolderCreateCloseProbeState())
     }
     var npuTrueEngineHolderCreateCloseJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuTrueEngineEntrypointState by remember(effectiveChatId) {
+    var npuTrueEngineEntrypointState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuTrueEngineEntrypointProbeState())
     }
     var npuTrueEngineEntrypointJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuTrueEngineModelAssetsState by remember(effectiveChatId) {
+    var npuTrueEngineModelAssetsState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuTrueEngineModelAssetsProbeState())
     }
     var npuTrueEngineModelAssetsJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuPersistentHolderRunOnceState by remember(effectiveChatId) {
+    var npuPersistentHolderRunOnceState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuPersistentHolderRunOnceProbeState())
     }
     var npuPersistentHolderRunOnceJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuPersistentHolderTwoTurnState by remember(effectiveChatId) {
+    var npuPersistentHolderTwoTurnState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuPersistentHolderTwoTurnProbeState())
     }
     var npuPersistentHolderTwoTurnJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuPersistentHolderFiveTurnState by remember(effectiveChatId) {
+    var npuPersistentHolderFiveTurnState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuPersistentHolderFiveTurnProbeState())
     }
     var npuPersistentHolderFiveTurnJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuPersistentHolderTenTurnState by remember(effectiveChatId) {
+    var npuPersistentHolderTenTurnState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuPersistentHolderTenTurnProbeState())
     }
     var npuPersistentHolderTenTurnJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
-    var npuS1PersistentCustomJniState by remember(effectiveChatId) {
+    var npuS1PersistentCustomJniState by remember(effectiveChatId, diagnosticSession) {
         mutableStateOf(NpuS1PersistentCustomJniProbeState())
     }
     var npuS1PersistentCustomJniJob by remember(effectiveChatId) { mutableStateOf<Job?>(null) }
@@ -2300,6 +2305,7 @@ internal fun Home(
     }
 
     fun startMemoryRecoveryCheck() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         if (isInferenceRunningUi) {
             coroutineScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
@@ -2371,6 +2377,7 @@ internal fun Home(
     }
 
     fun startNpuS1RepeatedRun() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val requestedRunCount = npuS1RepeatedRunCount
         val promptForRun = npuS1RepeatedRunPrompt
         val runMode = npuS1RepeatedRunMode
@@ -2837,6 +2844,7 @@ internal fun Home(
     }
 
     fun startNpuLongGenerationTest() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val promptForRun = NPU_LONG_GENERATION_DEFAULT_PROMPT
         val tokenPlan = NPU_LONG_GENERATION_TOKEN_PLAN
         val selectedBackendDiagnostics = npuS1BackendDiagnosticsForPreferredSetting(
@@ -2977,6 +2985,7 @@ internal fun Home(
     }
 
     fun startNpuNonStreamingRepeatedStabilityTest() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3108,6 +3117,7 @@ internal fun Home(
     }
 
     fun startNpuS1PersistentEngineProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3183,6 +3193,7 @@ internal fun Home(
     }
 
     fun startNpuPersistentHolderCreateCloseProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3242,6 +3253,7 @@ internal fun Home(
     }
 
     fun startNpuTrueEngineEntrypointProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3303,6 +3315,7 @@ internal fun Home(
 
 
     fun startNpuTrueEngineModelAssetsProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3364,6 +3377,7 @@ internal fun Home(
     }
 
     fun startNpuTrueEngineHolderCreateCloseProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3425,6 +3439,7 @@ internal fun Home(
     }
 
     fun startNpuPersistentHolderRunOnceProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3484,6 +3499,7 @@ internal fun Home(
     }
 
     fun startNpuPersistentHolderTwoTurnProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3542,6 +3558,7 @@ internal fun Home(
     }
 
     fun startNpuPersistentHolderFiveTurnProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3600,6 +3617,7 @@ internal fun Home(
     }
 
     fun startNpuPersistentHolderTenTurnProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuS1RepeatedRunJob?.isActive == true ||
             npuLongGenerationJob?.isActive == true ||
             npuNonStreamingRepeatedStabilityJob?.isActive == true ||
@@ -3657,7 +3675,28 @@ internal fun Home(
         }
     }
 
+    LaunchedEffect(diagnosticSession) {
+        if (DebugTraceFile.isActive(diagnosticSession)) return@LaunchedEffect
+        listOfNotNull(
+            memoryRecoveryCheckJob,
+            npuS1RepeatedRunJob,
+            npuLongGenerationJob,
+            npuNonStreamingRepeatedStabilityJob,
+            npuS1PersistentEngineJob,
+            npuPersistentHolderCreateCloseJob,
+            npuTrueEngineEntrypointJob,
+            npuTrueEngineModelAssetsJob,
+            npuTrueEngineHolderCreateCloseJob,
+            npuPersistentHolderRunOnceJob,
+            npuPersistentHolderTwoTurnJob,
+            npuPersistentHolderFiveTurnJob,
+            npuPersistentHolderTenTurnJob,
+            npuS1PersistentCustomJniJob,
+        ).forEach { it.cancel() }
+    }
+
     fun startNpuS1PersistentCustomJniProbe() {
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
         val blockedByOtherDevDiagnostics = npuPersistentHolderRunOnceJob?.isActive == true ||
             npuPersistentHolderTwoTurnJob?.isActive == true ||
             npuPersistentHolderFiveTurnJob?.isActive == true ||
@@ -3710,10 +3749,12 @@ internal fun Home(
                     qualityPromptProfile = selectedQualityPromptProfile,
                     onUpdate = { state ->
                         coroutineScope.launch {
-                            npuS1PersistentCustomJniState = state
+                            if (DebugTraceFile.isActive(diagnosticSession)) npuS1PersistentCustomJniState = state
                         }
                     },
-                    isCancelled = { npuS1PersistentCustomJniJob?.isActive != true },
+                    isCancelled = {
+                        npuS1PersistentCustomJniJob?.isActive != true || !DebugTraceFile.isActive(diagnosticSession)
+                    },
                 )
             } catch (exception: CancellationException) {
                 npuS1PersistentCustomJniState = npuS1PersistentCustomJniState.copy(
@@ -3805,6 +3846,10 @@ internal fun Home(
         if (!BuildConfig.DEBUG) return
         Log.i("ChatScreen", message)
         appendLocalReflectionTrace(context, message)
+    }
+
+    fun copyChatDeveloperDiagnostics(text: AnnotatedString) {
+        copyDeveloperInferenceDiagnostics(context, diagnosticSession, "チャットDEV診断") { text.text }
     }
 
     fun debugLocalUiTrace(label: String, extra: String = "") {
@@ -4186,7 +4231,7 @@ internal fun Home(
             val result = finalizeStreamingAssistantFailure(
                 chatId = request.chatId,
                 response = response,
-                localSourceSummary = trace.localFailureDiagnosticsText,
+                localSourceSummary = storedLocalInferenceDiagnosticSummary(trace.localFailureDiagnosticsText),
                 generationTimeMs = elapsedMs,
                 existingMessageId = messageId,
             )
@@ -4198,7 +4243,7 @@ internal fun Home(
             releaseStreamingAssistantLifecycleOwnership(result.messageId, reason = "gpu-timeout")
         }
         if (persisted && isCurrentLocalSend(request) && runGuardEpoch == streamingGuardEpoch && !localStopRequested) {
-            latestLocalTraceForDev = trace
+            updateLocalTraceForDev { trace }
             assistantGenerationSessionController.inferenceProgress?.complete(SystemClock.elapsedRealtime())
             resetStreamingSpeechState()
             resetStreamingAssistantPlaceholderId(reason = "gpu-timeout")
@@ -4316,24 +4361,26 @@ internal fun Home(
                     context = context.applicationContext,
                     message = cleanupDiagnosticsText,
                 )
-                latestLocalTraceForDev = latestLocalTraceForDev?.copy(
-                    localFailureDiagnosticsText = diagnosticsText + "\n" + cleanupDiagnosticsText,
-                    holderInstanceHash = holderSnapshotAfterTimeoutCleanup.holderInstanceHash,
-                    heldEngineHash = holderSnapshotAfterTimeoutCleanup.heldEngineHash,
-                    holderLastAcquireAction = holderSnapshotAfterTimeoutCleanup.lastAcquireAction,
-                    holderLastLifecycleEventReason = holderSnapshotAfterTimeoutCleanup.lastLifecycleEventReason,
-                    holderLastLifecycleDecisionAction = holderSnapshotAfterTimeoutCleanup.lastLifecycleDecisionAction,
-                    heldEngineRecreateRequestCount = holderSnapshotAfterTimeoutCleanup.recreateRequestCount,
-                    holderLastRecreateResult = holderSnapshotAfterTimeoutCleanup.lastRecreateResult,
-                    holderLastRecreateReason = holderSnapshotAfterTimeoutCleanup.lastRecreateReason,
-                    holderHasHeldEngineBeforeRecreate = holderSnapshotAfterTimeoutCleanup.hasHeldEngineBeforeRecreate,
-                    holderHasHeldEngineAfterRecreate = holderSnapshotAfterTimeoutCleanup.hasHeldEngineAfterRecreate,
-                    heldEngineLifecycleHistory = holderSnapshotAfterTimeoutCleanup.heldEngineLifecycleHistory,
-                    heldEngineDestroyReason = holderSnapshotAfterTimeoutCleanup.heldEngineDestroyReason,
-                    heldEngineLastOwner = holderSnapshotAfterTimeoutCleanup.heldEngineLastOwner,
-                    heldEngineLastFailureStage = holderSnapshotAfterTimeoutCleanup.heldEngineLastFailureStage,
-                    heldEngineSnapshotBeforeDestroy = holderSnapshotAfterTimeoutCleanup.heldEngineSnapshotBeforeDestroy,
-                )
+                updateLocalTraceForDev {
+                    latestLocalTraceForDev?.copy(
+                        localFailureDiagnosticsText = diagnosticsText + "\n" + cleanupDiagnosticsText,
+                        holderInstanceHash = holderSnapshotAfterTimeoutCleanup.holderInstanceHash,
+                        heldEngineHash = holderSnapshotAfterTimeoutCleanup.heldEngineHash,
+                        holderLastAcquireAction = holderSnapshotAfterTimeoutCleanup.lastAcquireAction,
+                        holderLastLifecycleEventReason = holderSnapshotAfterTimeoutCleanup.lastLifecycleEventReason,
+                        holderLastLifecycleDecisionAction = holderSnapshotAfterTimeoutCleanup.lastLifecycleDecisionAction,
+                        heldEngineRecreateRequestCount = holderSnapshotAfterTimeoutCleanup.recreateRequestCount,
+                        holderLastRecreateResult = holderSnapshotAfterTimeoutCleanup.lastRecreateResult,
+                        holderLastRecreateReason = holderSnapshotAfterTimeoutCleanup.lastRecreateReason,
+                        holderHasHeldEngineBeforeRecreate = holderSnapshotAfterTimeoutCleanup.hasHeldEngineBeforeRecreate,
+                        holderHasHeldEngineAfterRecreate = holderSnapshotAfterTimeoutCleanup.hasHeldEngineAfterRecreate,
+                        heldEngineLifecycleHistory = holderSnapshotAfterTimeoutCleanup.heldEngineLifecycleHistory,
+                        heldEngineDestroyReason = holderSnapshotAfterTimeoutCleanup.heldEngineDestroyReason,
+                        heldEngineLastOwner = holderSnapshotAfterTimeoutCleanup.heldEngineLastOwner,
+                        heldEngineLastFailureStage = holderSnapshotAfterTimeoutCleanup.heldEngineLastFailureStage,
+                        heldEngineSnapshotBeforeDestroy = holderSnapshotAfterTimeoutCleanup.heldEngineSnapshotBeforeDestroy,
+                    )
+                }
             }
         }
     }
@@ -8544,7 +8591,7 @@ internal fun Home(
                                                     }
                                                     val localSendTapElapsedMs = SystemClock.elapsedRealtime()
                                                     lastLocalSendTapElapsedMs = localSendTapElapsedMs
-                                                    lastLocalSendPromptForTrace = requestPrompt
+                                                    lastLocalSendPromptForTrace = requestPrompt.takeIf { DebugTraceFile.isActive(diagnosticSession) }
                                                     debugLocalUiTrace(
                                                         label = "SEND_TAP",
                                                         extra = "t=$localSendTapElapsedMs promptLength=${requestPrompt.length} chatId=$effectiveChatId",
@@ -8880,81 +8927,47 @@ internal fun Home(
                                                                 }
                                                             }
                                                             fun updateNpuDeveloperText(s1Result: NpuStandardRouteS1Result, transientFallback: String?) {
-                                                                npuStandardRouteS1DevTraceText = if (
-                                                                    BuildConfig.DEBUG &&
-                                                                    developerAccessEnabled
-                                                                ) {
-                                                                    buildNpuStandardRouteS1DevTraceText(
-                                                                        input = requestPrompt,
-                                                                        result = s1Result,
-                                                                        maxOutputTokens = npuStandardRouteMaxOutputTokens,
-                                                                        transientFallback = transientFallback,
-                                                                        preferredBackendSetting = preferredBackendDryRunSetting,
-                                                                        npuStandardRouteMode = effectiveNpuStandardRouteMode,
-                                                                        npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
-                                                                    )
-                                                                } else {
-                                                                    null
-                                                                }
-                                                                npuStandardRouteS1DevInputText = if (
-                                                                    BuildConfig.DEBUG &&
-                                                                    developerAccessEnabled
-                                                                ) {
-                                                                    requestPrompt
-                                                                } else {
-                                                                    null
-                                                                }
-                                                                npuStandardRouteS1DevOutputText = if (
-                                                                    BuildConfig.DEBUG &&
-                                                                    developerAccessEnabled
-                                                                ) {
-                                                                    s1Result.actualDisplayText
-                                                                } else {
-                                                                    null
-                                                                }
-                                                                npuStandardRouteS1DevCompactCopyText = if (
-                                                                    BuildConfig.DEBUG &&
-                                                                    developerAccessEnabled
-                                                                ) {
-                                                                    buildNpuStandardRouteS1CompactExplicitCopyText(
-                                                                        input = requestPrompt,
-                                                                        result = s1Result,
-                                                                        maxOutputTokens = npuStandardRouteMaxOutputTokens,
-                                                                        transientFallback = transientFallback,
-                                                                        appHistoryText = NpuStandardRouteS1AppHistory.formatForDev(context.applicationContext),
-                                                                        residentRuntimeEvidence = NpuStandardRouteS1AppHistory.runtimeEvidence(
-                                                                            context = context.applicationContext,
-                                                                            currentNpuModelPath = s1Result.selectedModelFile,
-                                                                        ),
-                                                                        preferredBackendSetting = preferredBackendDryRunSetting,
-                                                                        npuStandardRouteMode = effectiveNpuStandardRouteMode,
-                                                                        npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
-                                                                    )
-                                                                } else {
-                                                                    null
-                                                                }
-                                                                npuStandardRouteS1DevFullDumpCopyText = if (
-                                                                    BuildConfig.DEBUG &&
-                                                                    developerAccessEnabled
-                                                                ) {
-                                                                    buildNpuStandardRouteS1FullDumpExplicitCopyText(
-                                                                        input = requestPrompt,
-                                                                        result = s1Result,
-                                                                        maxOutputTokens = npuStandardRouteMaxOutputTokens,
-                                                                        transientFallback = transientFallback,
-                                                                        preferredBackendSetting = preferredBackendDryRunSetting,
-                                                                        npuStandardRouteMode = effectiveNpuStandardRouteMode,
-                                                                        npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
-                                                                    )
-                                                                } else {
-                                                                    null
-                                                                }
+                                                                if (!DebugTraceFile.isActive(diagnosticSession)) return
+                                                                npuStandardRouteS1DevTraceText = buildNpuStandardRouteS1DevTraceText(
+                                                                    input = requestPrompt,
+                                                                    result = s1Result,
+                                                                    maxOutputTokens = npuStandardRouteMaxOutputTokens,
+                                                                    transientFallback = transientFallback,
+                                                                    preferredBackendSetting = preferredBackendDryRunSetting,
+                                                                    npuStandardRouteMode = effectiveNpuStandardRouteMode,
+                                                                    npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
+                                                                )
+                                                                npuStandardRouteS1DevInputText = requestPrompt
+                                                                npuStandardRouteS1DevOutputText = s1Result.actualDisplayText
+                                                                npuStandardRouteS1DevCompactCopyText = buildNpuStandardRouteS1CompactExplicitCopyText(
+                                                                    input = requestPrompt,
+                                                                    result = s1Result,
+                                                                    maxOutputTokens = npuStandardRouteMaxOutputTokens,
+                                                                    transientFallback = transientFallback,
+                                                                    appHistoryText = NpuStandardRouteS1AppHistory.formatForDev(context.applicationContext),
+                                                                    residentRuntimeEvidence = NpuStandardRouteS1AppHistory.runtimeEvidence(
+                                                                        context = context.applicationContext,
+                                                                        currentNpuModelPath = s1Result.selectedModelFile,
+                                                                    ),
+                                                                    preferredBackendSetting = preferredBackendDryRunSetting,
+                                                                    npuStandardRouteMode = effectiveNpuStandardRouteMode,
+                                                                    npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
+                                                                )
+                                                                npuStandardRouteS1DevFullDumpCopyText = buildNpuStandardRouteS1FullDumpExplicitCopyText(
+                                                                    input = requestPrompt,
+                                                                    result = s1Result,
+                                                                    maxOutputTokens = npuStandardRouteMaxOutputTokens,
+                                                                    transientFallback = transientFallback,
+                                                                    preferredBackendSetting = preferredBackendDryRunSetting,
+                                                                    npuStandardRouteMode = effectiveNpuStandardRouteMode,
+                                                                    npuStandardRouteSelectionSource = npuStandardRouteSelectionSource,
+                                                                )
                                                             }
                                                             try {
                                                                 recordNpuS1MemorySnapshot(MEMORY_STAGE_BEFORE_GENERATE)
                                                                 recordNpuS1MemorySnapshot(MEMORY_STAGE_AFTER_PROMPT_BUILD)
                                                                 val npuRealPromptTrace: (String) -> Unit = { message ->
-                                                                    logStreamTrace(message)
+                                                                    appendLocalReflectionTrace(context.applicationContext, message, diagnosticSession)
                                                                 }
                                                                 var acceptNpuProductPartial = true
                                                                 val immediateNpuRun = runNpuInferenceAfterImmediateUserMessage(
@@ -9071,7 +9084,6 @@ internal fun Home(
                                                                         } else {
                                                                             NpuStandardRouteS1AppHistory.recordStarted(
                                                                                 context = context.applicationContext,
-                                                                                prompt = requestPrompt,
                                                                                 selectedModelFile = localBaseModelFilePath,
                                                                             )
                                                                             val prefacePlan = NpuConversationPrefacePlanner.plan(
@@ -9282,6 +9294,7 @@ internal fun Home(
                                                             s1Result.displayText
                                                         }
                                                         val mediaInputDiagnostics = buildMediaInputDiagnostics(preparedVideoAudioFile != null)
+                                                        val storedNpuDiagnostics = s1Result.storedDiagnosticSummary() + mediaInputDiagnostics
                                                         val s1DisplayTextForDev = appendNpuS1MemoryDiagnostics(s1RouteDisplayText + mediaInputDiagnostics)
                                                         val npuOutputDecision = LocalInferenceOutputPolicy.evaluateNpu(
                                                             userPrompt = requestPrompt,
@@ -9317,7 +9330,7 @@ internal fun Home(
                                                                 val safeGreetingSourceSummary =
                                                                     InferenceStatsFactory.safeGreetingSourceSummary(
                                                                         result = s1Result,
-                                                                        existingSummary = s1DisplayTextForDev,
+                                                                        existingSummary = storedNpuDiagnostics,
                                                                     )
                                                                 val safeGreetingInferenceStats =
                                                                     InferenceStatsFactory.safeGreetingFallback(
@@ -9336,7 +9349,7 @@ internal fun Home(
                                                                 finalizeStreamingAssistantFailureSerialized(
                                                                     chatId = currentChatId,
                                                                     response = npuFailureAssistantText,
-                                                                    localSourceSummary = s1DisplayTextForDev,
+                                                                    localSourceSummary = storedNpuDiagnostics,
                                                                     replyContext = replyContext,
                                                                 )
                                                             }
@@ -9430,7 +9443,7 @@ internal fun Home(
                                                             val fallbackLocalFailureReason = buildNpuStandardRouteFallbackLocalFailureReason(
                                                                 localFailureDiagnosticsText = finalFallbackResult.trace.localFailureDiagnosticsText,
                                                             )
-                                                            val fallbackDiagnostics = buildString {
+                                                            val fallbackDiagnostics = if (DebugTraceFile.isActive(diagnosticSession)) buildString {
                                                                 appendLine("npu_standard_route_fallback_used=true")
                                                                 appendLine("npu_standard_route_fallback_backend=$finalFallbackBackend")
                                                                 appendLine("npu_standard_route_fallback_order=NPU,GPU,CPU")
@@ -9445,18 +9458,17 @@ internal fun Home(
                                                                 finalFallbackResult.trace.localFailureDiagnosticsText
                                                                     ?.takeIf { it.isNotBlank() }
                                                                     ?.let { appendLine(it) }
-                                                            }.trimEnd()
+                                                            }.trimEnd() else null
                                                             suppressNpuStandardRouteDevDiagnosticsUntilReplyDisplayed = false
                                                             npuStandardRouteS1DisplayText = null
-                                                            npuStandardRouteS1DevTraceText =
-                                                                npuStandardRouteS1DevTraceText?.let { "$it\n$fallbackDiagnostics" }
-                                                                    ?: fallbackDiagnostics
-                                                            npuStandardRouteS1DevCompactCopyText =
-                                                                npuStandardRouteS1DevCompactCopyText?.let { "$it\n$fallbackDiagnostics" }
-                                                                    ?: fallbackDiagnostics
-                                                            npuStandardRouteS1DevFullDumpCopyText =
-                                                                npuStandardRouteS1DevFullDumpCopyText?.let { "$it\n$fallbackDiagnostics" }
-                                                                    ?: fallbackDiagnostics
+                                                            if (fallbackDiagnostics != null) {
+                                                                npuStandardRouteS1DevTraceText =
+                                                                    listOfNotNull(npuStandardRouteS1DevTraceText, fallbackDiagnostics).joinToString("\n")
+                                                                npuStandardRouteS1DevCompactCopyText =
+                                                                    listOfNotNull(npuStandardRouteS1DevCompactCopyText, fallbackDiagnostics).joinToString("\n")
+                                                                npuStandardRouteS1DevFullDumpCopyText =
+                                                                    listOfNotNull(npuStandardRouteS1DevFullDumpCopyText, fallbackDiagnostics).joinToString("\n")
+                                                            }
                                                             if (finalFallbackResponse.isNotBlank()) {
                                                                 val fallbackPersistence = requireNotNull(
                                                                     buildSuccessfulNpuFallbackInferencePersistence(
@@ -9505,7 +9517,12 @@ internal fun Home(
                                                                 finalizeStreamingAssistantFailureSerialized(
                                                                     chatId = currentChatId,
                                                                     response = replyContext?.knownFailureReply() ?: fallbackFailureMessage,
-                                                                    localSourceSummary = fallbackDiagnostics,
+                                                                    localSourceSummary = buildString {
+                                                                        appendLine(storedNpuDiagnostics)
+                                                                        appendLine("npu_standard_route_fallback_used=true")
+                                                                        appendLine("npu_standard_route_fallback_backend=$finalFallbackBackend")
+                                                                        append("npu_standard_route_fallback_state=${finalFallbackResult.state}")
+                                                                    },
                                                                     replyContext = replyContext,
                                                                 )
                                                                 localStreamingResponseText = null
@@ -10273,7 +10290,14 @@ internal fun Home(
                                                                                         expectedChatId = resolvedChatId,
                                                                                         expectedMessage = assistantTextForPersist,
                                                                                         patch = PostTerminalAssistantMetadataPatch(
-                                                                                            localSourceSummary = s5SavedDisplayTextWithMemory,
+                                                                                            localSourceSummary = s5SavedResult.s5TtsDiagnostics?.let { diagnostics ->
+                                                                                                buildString {
+                                                                                                    appendLine(storedNpuDiagnostics)
+                                                                                                    appendLine("s5_tts_started=${diagnostics.started}")
+                                                                                                    appendLine("s5_tts_completed=${diagnostics.completed}")
+                                                                                                    append("s5_tts_text_length=${diagnostics.textLength}")
+                                                                                                }
+                                                                                            },
                                                                                         ),
                                                                                     )
                                                                                 }
@@ -10422,7 +10446,12 @@ internal fun Home(
             suspend fun handleNpuGenerationFailure() {
                                                                 requireCurrentLocalSend(localSendRequest)
                                                                 npuRealtimeSpeech.cancel("generation_failed")
-                                                                Log.e("ChatScreen", "NPU standard route execution failed", exception)
+                                                                Log.e("ChatScreen", "NPU standard route execution failed: type=${exception.javaClass.simpleName}")
+                                                                appendLocalReflectionTrace(
+                                                                    context.applicationContext,
+                                                                    "failure_exception_class=${exception.javaClass.name}",
+                                                                    diagnosticSession,
+                                                                )
                                                                 if (exception is LocalImageReleaseException) {
                                                                     withContext(NonCancellable) {
                                                                         cancelStreamingAssistantLifecycleSerialized(streamingAssistantMessageId)
@@ -10432,7 +10461,6 @@ internal fun Home(
 
                                                                 NpuStandardRouteS1AppHistory.recordException(
                                                                     context = context.applicationContext,
-                                                                    prompt = requestPrompt,
                                                                     throwable = exception,
                                                                 )
                                                                 if (requestHasMediaContext) {
@@ -10784,6 +10812,7 @@ internal fun Home(
                                                                         result = devResult,
                                                                         displayedAssistantText = assistantText,
                                                                         assistantMessageId = assistantId,
+                                                                        session = diagnosticSession,
                                                                     )
                                                                 }
                                                                 cleanupDevQairt244NpuUiState(reason = if (safetyGuardBlock != null) {
@@ -10821,7 +10850,7 @@ internal fun Home(
                                                                             createAssistantMessage(
                                                                                 chatId = resolvedChatId,
                                                                                 response = "実験的NPU route failed: ${exception.javaClass.simpleName}",
-                                                                                localSourceSummary = devDebugText,
+                                                                                localSourceSummary = "selected_route=qairt244_sm8750_hidden_npu\nfailure_stage=ui_exception",
                                                                             )
                                                                         )
                                                                     }
@@ -12042,7 +12071,7 @@ internal fun Home(
                                                                 "ChatScreen",
                                                                 "LOCAL stats inventory: generationTimeMs=$localGenerationTimeMs, responseChars=$inventoryResponseChars, state=$inventoryState, timedOut=$timedOut, responseBlank=${runResultWithUiTrace?.response.isNullOrBlank()}, streamingCandidate=${runResultWithUiTrace?.trace?.streamingCandidateDetected}, createPath=${runResultWithUiTrace?.trace?.createMethodSignature != null}, optionsBuildPath=${runResultWithUiTrace?.trace?.optionsBuildPath}, generateMethod=${runResultWithUiTrace?.trace?.generateMethodSignature}",
                                                             )
-                                                            latestLocalTraceForDev = runResultWithUiTrace?.trace
+                                                            updateLocalTraceForDev { runResultWithUiTrace?.trace }
                                                             logLocalStatsInventoryClassification(runResult = runResultWithUiTrace)
                                                             val initialState = runResultWithUiTrace?.state
                                                             val initialResponse = runResultWithUiTrace?.response.orEmpty()
@@ -12148,6 +12177,7 @@ internal fun Home(
                                                                     var localSourceSummary =
                                                                         resolvedTrace?.localFailureDiagnosticsText
                                                                             ?.takeIf { isGpuCallbackStreamingDiagnosticsText(it) }
+                                                                            ?.let(::storedLocalInferenceDiagnosticSummary)
                                                                             ?: resolvedTrace?.selectedAssistantResponseSource
                                                                             ?.takeIf { it.isNotBlank() }
                                                                             ?: rawSourceSummary
@@ -12165,14 +12195,17 @@ internal fun Home(
                                                                     )
                                                                     if (localStopRequested) {
                                                                         Log.i("ChatScreen", "LOCAL stop requested: suppress assistant apply before stream")
-                                                                        latestLocalTraceForDev = resolvedTrace?.copy(
-                                                                            memorySnapshots = resolvedTrace.memorySnapshots.withMemorySnapshot(
-                                                                                captureLocalMemorySnapshot(
-                                                                                    context = context.applicationContext,
-                                                                                    stage = MEMORY_STAGE_AFTER_CANCEL,
+                                                                        updateLocalTraceForDev {
+                                                                            val cancelledTrace = resolvedTrace ?: return@updateLocalTraceForDev null
+                                                                            cancelledTrace.copy(
+                                                                                memorySnapshots = cancelledTrace.memorySnapshots.withMemorySnapshot(
+                                                                                    captureLocalMemorySnapshot(
+                                                                                        context = context.applicationContext,
+                                                                                        stage = MEMORY_STAGE_AFTER_CANCEL,
+                                                                                    ),
                                                                                 ),
-                                                                            ),
-                                                                        )
+                                                                            )
+                                                                        }
                                                                         localStreamingResponseText = null
                                                                         showDelayedLocalRespondingPlaceholder = false
                                                                         resetStreamingSpeechState()
@@ -12224,7 +12257,7 @@ internal fun Home(
                                                                             realPartialChunkCount = realLocalPartialChunkCount,
                                                                         )
                                                                         ?.withStreamingUiMetrics(localStreamingUiMetricsForDev.snapshot())
-                                                                    latestLocalTraceForDev = resolvedTrace
+                                                                    updateLocalTraceForDev { resolvedTrace }
                                                                     localStats = if (resolvedTrace != null) {
                                                                         statsBuildStartedAtElapsedMs = SystemClock.elapsedRealtime()
                                                                         InferenceStatsFactory.fromLocalTrace(
@@ -12251,19 +12284,23 @@ internal fun Home(
                                                                     localSourceSummary =
                                                                         resolvedTrace?.localFailureDiagnosticsText
                                                                             ?.takeIf { isGpuCallbackStreamingDiagnosticsText(it) }
+                                                                            ?.let(::storedLocalInferenceDiagnosticSummary)
                                                                             ?: resolvedTrace?.selectedAssistantResponseSource
                                                                             ?.takeIf { it.isNotBlank() }
                                                                             ?: rawSourceSummary
                                                                     if (localStopRequested) {
                                                                         Log.i("ChatScreen", "LOCAL stop requested: suppress assistant apply before insert")
-                                                                        latestLocalTraceForDev = resolvedTrace?.copy(
-                                                                            memorySnapshots = resolvedTrace.memorySnapshots.withMemorySnapshot(
-                                                                                captureLocalMemorySnapshot(
-                                                                                    context = context.applicationContext,
-                                                                                    stage = MEMORY_STAGE_AFTER_CANCEL,
+                                                                        updateLocalTraceForDev {
+                                                                            val cancelledTrace = resolvedTrace ?: return@updateLocalTraceForDev null
+                                                                            cancelledTrace.copy(
+                                                                                memorySnapshots = cancelledTrace.memorySnapshots.withMemorySnapshot(
+                                                                                    captureLocalMemorySnapshot(
+                                                                                        context = context.applicationContext,
+                                                                                        stage = MEMORY_STAGE_AFTER_CANCEL,
+                                                                                    ),
                                                                                 ),
-                                                                            ),
-                                                                        )
+                                                                            )
+                                                                        }
                                                                         localStreamingResponseText = null
                                                                         showDelayedLocalRespondingPlaceholder = false
                                                                         resetStreamingSpeechState()
@@ -12281,9 +12318,10 @@ internal fun Home(
                                                                         replyContext = replyContext,
                                                                     )
                                                                     bottomSheetUpdateFinishedAtElapsedMs = SystemClock.elapsedRealtime()
-                                                                    latestLocalTraceForDev = resolvedTrace
-                                                                        ?.withStreamingUiMetrics(localStreamingUiMetricsForDev.snapshot())
-                                                                        ?: latestLocalTraceForDev
+                                                                    updateLocalTraceForDev {
+                                                                        resolvedTrace?.withStreamingUiMetrics(localStreamingUiMetricsForDev.snapshot())
+                                                                            ?: latestLocalTraceForDev
+                                                                    }
                                                                     if (assistantId != null) {
                                                                         streamingSpeechState.streamingSpeechStartedForMessageId = assistantId
                                                                     }
@@ -12390,37 +12428,43 @@ internal fun Home(
                                                                 resolvedState == LocalInferenceEngineState.READY -> "local_response_blank"
                                                                 else -> "local_inference_failure"
                                                             }
-                                                            val localFailureCompactText = buildLocalInferenceFailureCompactDiagnosticsText(
-                                                                buildLocalInferenceFailureCompactInputFromTrace(
-                                                                    inputPrompt = requestPrompt,
-                                                                    preferredBackendSetting = preferredBackendDryRunSetting,
-                                                                    npuStandardRouteMode = effectiveNpuStandardRouteMode,
-                                                                    trace = runResultWithUiTrace?.trace,
-                                                                    status = localFailureStatus,
-                                                                    reason = localFailureReason,
-                                                                    failureStage = when {
-                                                                        rawCallbackProbeSucceeded -> "gpu_raw_callback_probe_success"
-                                                                        recheckedTimedOut -> "timeout"
-                                                                        else -> null
-                                                                    },
-                                                                    routeContext = localRouteDiagnosticContext,
-                                                                    timeout = !rawCallbackProbeSucceeded &&
-                                                                        (recheckedTimedOut || timeoutFailureRunResult != null),
-                                                                    modelName = selectedLocalModelDisplayName ?: selectedModel,
-                                                                    modelFile = mediaPipeProbeModelPathForRun ?: selectedLocalModelFilePath,
-                                                                    ttsRequested = rawCallbackProbeRunResult == null &&
-                                                                        (ttsEnabled || effectiveStreamingSentenceTtsEnabled),
-                                                                    dbRequested = false,
-                                                                    markdownRequested = rawCallbackProbeRunResult == null,
-                                                                    streamingRequested = rawCallbackProbeRunResult == null,
-                                                                    processPid = runCatching { android.os.Process.myPid().toString() }
-                                                                        .getOrDefault("unavailable"),
-                                                                ),
+                                                            val failureDiagnosticInput = buildLocalInferenceFailureCompactInputFromTrace(
+                                                                inputPrompt = requestPrompt,
+                                                                preferredBackendSetting = preferredBackendDryRunSetting,
+                                                                npuStandardRouteMode = effectiveNpuStandardRouteMode,
+                                                                trace = runResultWithUiTrace?.trace,
+                                                                status = localFailureStatus,
+                                                                reason = localFailureReason,
+                                                                failureStage = when {
+                                                                    rawCallbackProbeSucceeded -> "gpu_raw_callback_probe_success"
+                                                                    recheckedTimedOut -> "timeout"
+                                                                    else -> null
+                                                                },
+                                                                routeContext = localRouteDiagnosticContext,
+                                                                timeout = !rawCallbackProbeSucceeded &&
+                                                                    (recheckedTimedOut || timeoutFailureRunResult != null),
+                                                                modelName = selectedLocalModelDisplayName ?: selectedModel,
+                                                                modelFile = mediaPipeProbeModelPathForRun ?: selectedLocalModelFilePath,
+                                                                ttsRequested = rawCallbackProbeRunResult == null &&
+                                                                    (ttsEnabled || effectiveStreamingSentenceTtsEnabled),
+                                                                dbRequested = false,
+                                                                markdownRequested = rawCallbackProbeRunResult == null,
+                                                                streamingRequested = rawCallbackProbeRunResult == null,
+                                                                processPid = runCatching { android.os.Process.myPid().toString() }
+                                                                    .getOrDefault("unavailable"),
                                                             )
-                                                            devDebugText = localFailureCompactText
-                                                            latestLocalTraceForDev = runResultWithUiTrace?.trace?.copy(
-                                                                localFailureDiagnosticsText = localFailureCompactText,
-                                                            ) ?: latestLocalTraceForDev
+                                                            val localFailureCompactText = buildLocalInferenceFailureCompactDiagnosticsText(
+                                                                failureDiagnosticInput,
+                                                                includeDeveloperDetails = false,
+                                                            )
+                                                            devDebugText = if (DebugTraceFile.isActive(diagnosticSession)) {
+                                                                buildLocalInferenceFailureCompactDiagnosticsText(failureDiagnosticInput)
+                                                            } else null
+                                                            if (DebugTraceFile.isActive(diagnosticSession)) {
+                                                                latestLocalTraceForDev = runResultWithUiTrace?.trace?.copy(
+                                                                    localFailureDiagnosticsText = devDebugText,
+                                                                ) ?: latestLocalTraceForDev
+                                                            }
                                                             if (!localStopRequested) {
                                                                 val failureAssistantText = replyContext?.knownFailureReply() ?: timeoutFailureRunResult?.response
                                                                     ?.takeIf { it.isNotBlank() }
@@ -12487,30 +12531,34 @@ internal fun Home(
                                                             requireCurrentLocalSend(localSendRequest)
                                                             val localGenerationTimeMs =
                                                                 (SystemClock.elapsedRealtime() - localRunStartedAtMs).coerceAtLeast(0L)
-                                                            val localFailureCompactText = buildLocalInferenceFailureCompactDiagnosticsText(
-                                                                buildLocalInferenceFailureCompactInputFromTrace(
-                                                                    inputPrompt = requestPrompt,
-                                                                    preferredBackendSetting = preferredBackendDryRunSetting,
-                                                                    npuStandardRouteMode = effectiveNpuStandardRouteMode,
-                                                                    trace = null,
-                                                                    reason = "local_inference_exception",
-                                                                    failureStage = "ui_exception",
-                                                                    exceptionClass = exception.javaClass.name,
-                                                                    exceptionMessage = exception.message ?: "none",
-                                                                    throwable = exception,
-                                                                    routeContext = localRouteDiagnosticContext,
-                                                                    timeout = false,
-                                                                    modelName = selectedLocalModelDisplayName ?: selectedModel,
-                                                                    modelFile = selectedLocalModelFilePath,
-                                                                    ttsRequested = ttsEnabled || effectiveStreamingSentenceTtsEnabled,
-                                                                    dbRequested = false,
-                                                                    markdownRequested = true,
-                                                                    streamingRequested = true,
-                                                                    processPid = runCatching { android.os.Process.myPid().toString() }
-                                                                        .getOrDefault("unavailable"),
-                                                                ),
+                                                            val failureDiagnosticInput = buildLocalInferenceFailureCompactInputFromTrace(
+                                                                inputPrompt = requestPrompt,
+                                                                preferredBackendSetting = preferredBackendDryRunSetting,
+                                                                npuStandardRouteMode = effectiveNpuStandardRouteMode,
+                                                                trace = null,
+                                                                reason = "local_inference_exception",
+                                                                failureStage = "ui_exception",
+                                                                exceptionClass = exception.javaClass.name,
+                                                                exceptionMessage = exception.message ?: "none",
+                                                                throwable = exception,
+                                                                routeContext = localRouteDiagnosticContext,
+                                                                timeout = false,
+                                                                modelName = selectedLocalModelDisplayName ?: selectedModel,
+                                                                modelFile = selectedLocalModelFilePath,
+                                                                ttsRequested = ttsEnabled || effectiveStreamingSentenceTtsEnabled,
+                                                                dbRequested = false,
+                                                                markdownRequested = true,
+                                                                streamingRequested = true,
+                                                                processPid = runCatching { android.os.Process.myPid().toString() }
+                                                                    .getOrDefault("unavailable"),
                                                             )
-                                                            devDebugText = localFailureCompactText
+                                                            val localFailureCompactText = buildLocalInferenceFailureCompactDiagnosticsText(
+                                                                failureDiagnosticInput,
+                                                                includeDeveloperDetails = false,
+                                                            )
+                                                            devDebugText = if (DebugTraceFile.isActive(diagnosticSession)) {
+                                                                buildLocalInferenceFailureCompactDiagnosticsText(failureDiagnosticInput)
+                                                            } else null
                                                             localStreamingResponseText = null
                                                             showDelayedLocalRespondingPlaceholder = false
                                                             resetStreamingSpeechState()
@@ -12521,10 +12569,11 @@ internal fun Home(
                                                             didReceiveRealLocalPartial = false
                                                             realLocalPartialChunkCount = 0
                                                             isLocalInferenceRunning = false
-                                                            Log.e(
-                                                                "ChatScreen",
-                                                                "LOCAL inference execution failed",
-                                                                exception,
+                                                            Log.e("ChatScreen", "LOCAL inference execution failed: type=${exception.javaClass.simpleName}")
+                                                            appendLocalReflectionTrace(
+                                                                context.applicationContext,
+                                                                "failure_exception_class=${exception.javaClass.name}",
+                                                                diagnosticSession,
                                                             )
                                                             requireCurrentLocalSend(localSendRequest)
                                                             if (!localStopRequested) {
@@ -13709,12 +13758,12 @@ internal fun Home(
                                                     statsClick@{
                                                         if (inlineRemoteState.busy || RemoteControlChatModelLease.busy.value) return@statsClick
                                                         selectedInferenceStats = it
-                                                        selectedLocalTraceForDevSheet = latestLocalTraceForDev
-                                                        selectedAssistantMessageTextForStatsSheet = message.message
-                                                        selectedPromptMessageTextForStatsSheet =
-                                                            messagesForList.getOrNull(index - 1)
-                                                                ?.takeIf { it.isSendbyMe }
-                                                                ?.message
+                                                        if (DebugTraceFile.isActive(diagnosticSession)) {
+                                                            selectedLocalTraceForDevSheet = latestLocalTraceForDev
+                                                            selectedAssistantMessageTextForStatsSheet = message.message
+                                                            selectedPromptMessageTextForStatsSheet = messagesForList
+                                                                .getOrNull(index - 1)?.takeIf { it.isSendbyMe }?.message
+                                                        }
                                                         showInferenceStatsSheet = true
                                                     }
                                                 },
@@ -13819,7 +13868,7 @@ internal fun Home(
                                             routeText = s1Text,
                                             routeTitle = "NPU STANDARD ROUTE S1",
                                             onCopyRoute = {
-                                                clipboardManager.setText(AnnotatedString(s1Text))
+                                                copyChatDeveloperDiagnostics(AnnotatedString(s1Text))
                                                 coroutineScope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
@@ -13837,17 +13886,17 @@ internal fun Home(
                                                 null
                                             },
                                             onCopyInput = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(npuStandardRouteS1DevInputText.orEmpty()),
                                                 )
                                             },
                                             onCopyOutput = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(npuStandardRouteS1DevOutputText.orEmpty()),
                                                 )
                                             },
                                             onCopyCompact = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         npuStandardRouteS1DevCompactCopyText
                                                             ?: s1DevTraceText.orEmpty(),
@@ -13855,14 +13904,14 @@ internal fun Home(
                                                 )
                                             },
                                             onCopyRepeatedSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuS1RepeatedRunSummaryCopyText(npuS1RepeatedRunState),
                                                     ),
                                                 )
                                             },
                                             onCopyStabilitySummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuBetaStabilitySummaryCopyText(npuS1RepeatedRunState),
                                                     ),
@@ -13876,7 +13925,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyStabilityFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuBetaStabilityFullDumpCopyText(npuS1RepeatedRunState),
                                                     ),
@@ -13890,7 +13939,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         npuStandardRouteS1DevFullDumpCopyText
                                                             ?: s1DevTraceText.orEmpty(),
@@ -13924,7 +13973,7 @@ internal fun Home(
                                             onNpuLongGenerationStart = ::startNpuLongGenerationTest,
                                             onNpuLongGenerationCancel = ::cancelNpuLongGenerationTest,
                                             onCopyLongSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuLongGenerationSummaryCopyText(npuLongGenerationState),
                                                     ),
@@ -13938,7 +13987,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyLongFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuLongGenerationFullDumpCopyText(npuLongGenerationState),
                                                     ),
@@ -13965,7 +14014,7 @@ internal fun Home(
                                             onNpuNonStreamingRepeatedStabilityCancel =
                                                 ::cancelNpuNonStreamingRepeatedStabilityTest,
                                             onCopyNonStreamingRepeatedStabilitySummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuNonStreamingRepeatedStabilitySummaryCopyText(
                                                             npuNonStreamingRepeatedStabilityState,
@@ -13981,7 +14030,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyNonStreamingRepeatedStabilityFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuNonStreamingRepeatedStabilityFullDumpCopyText(
                                                             npuNonStreamingRepeatedStabilityState,
@@ -14026,7 +14075,7 @@ internal fun Home(
                                             onNpuPersistentHolderCreateCloseStart =
                                                 ::startNpuPersistentHolderCreateCloseProbe,
                                             onCopyHolderCreateCloseSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderCreateCloseSummaryForCopy(
                                                             npuPersistentHolderCreateCloseState,
@@ -14042,7 +14091,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyHolderCreateCloseFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderCreateCloseFullDumpForCopy(
                                                             npuPersistentHolderCreateCloseState,
@@ -14077,7 +14126,7 @@ internal fun Home(
                                             onNpuTrueEngineEntrypointStart =
                                                 ::startNpuTrueEngineEntrypointProbe,
                                             onCopyTrueEngineEntrypointSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointSummaryForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -14093,7 +14142,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineEntrypointFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointFullDumpForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -14127,7 +14176,7 @@ internal fun Home(
                                             onNpuTrueEngineModelAssetsStart =
                                                 ::startNpuTrueEngineModelAssetsProbe,
                                             onCopyTrueEngineModelAssetsSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsSummaryForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -14143,7 +14192,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineModelAssetsFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsFullDumpForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -14175,7 +14224,7 @@ internal fun Home(
                                             onNpuTrueEngineHolderCreateCloseStart =
                                                 ::startNpuTrueEngineHolderCreateCloseProbe,
                                             onCopyTrueEngineHolderSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineHolderCreateCloseSummaryForCopy(
                                                             npuTrueEngineHolderCreateCloseState,
@@ -14191,7 +14240,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineHolderFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineHolderCreateCloseFullDumpForCopy(
                                                             npuTrueEngineHolderCreateCloseState,
@@ -14223,7 +14272,7 @@ internal fun Home(
                                             onNpuPersistentHolderRunOnceStart =
                                                 ::startNpuPersistentHolderRunOnceProbe,
                                             onCopyHolderRunOnceSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderRunOnceSummaryForCopy(
                                                             npuPersistentHolderRunOnceState,
@@ -14239,7 +14288,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyHolderRunOnceFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderRunOnceFullDumpForCopy(
                                                             npuPersistentHolderRunOnceState,
@@ -14271,7 +14320,7 @@ internal fun Home(
                                             onNpuPersistentHolderTwoTurnStart =
                                                 ::startNpuPersistentHolderTwoTurnProbe,
                                             onCopyHolderTwoTurnSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderTwoTurnSummaryForCopy(
                                                             npuPersistentHolderTwoTurnState,
@@ -14287,7 +14336,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyHolderTwoTurnFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderTwoTurnFullDumpForCopy(
                                                             npuPersistentHolderTwoTurnState,
@@ -14319,7 +14368,7 @@ internal fun Home(
                                             onNpuPersistentHolderFiveTurnStart =
                                                 ::startNpuPersistentHolderFiveTurnProbe,
                                             onCopyHolderFiveTurnSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderFiveTurnSummaryForCopy(
                                                             npuPersistentHolderFiveTurnState,
@@ -14335,7 +14384,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyHolderFiveTurnFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderFiveTurnFullDumpForCopy(
                                                             npuPersistentHolderFiveTurnState,
@@ -14367,7 +14416,7 @@ internal fun Home(
                                             onNpuPersistentHolderTenTurnStart =
                                                 ::startNpuPersistentHolderTenTurnProbe,
                                             onCopyHolderTenTurnSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderTenTurnSummaryForCopy(
                                                             npuPersistentHolderTenTurnState,
@@ -14383,7 +14432,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyHolderTenTurnFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuPersistentHolderTenTurnFullDumpForCopy(
                                                             npuPersistentHolderTenTurnState,
@@ -14399,7 +14448,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyPersistentSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuPersistentEngineSummaryCopyText(npuS1PersistentEngineState),
                                                     ),
@@ -14413,7 +14462,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyPersistentFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuPersistentEngineFullDumpCopyText(npuS1PersistentEngineState),
                                                     ),
@@ -14449,7 +14498,7 @@ internal fun Home(
                                             },
                                             onCopyS4 = s4Text?.let {
                                                 {
-                                                    clipboardManager.setText(AnnotatedString(it))
+                                                    copyChatDeveloperDiagnostics(AnnotatedString(it))
                                                     coroutineScope.launch {
                                                         snackbarHostState.currentSnackbarData?.dismiss()
                                                         snackbarHostState.showSnackbar(
@@ -14473,7 +14522,7 @@ internal fun Home(
                                             isStreaming = npuStandardRouteS4PseudoStreamingActive,
                                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 10.dp),
                                         )
-                                        if (!npuStandardRouteS4PseudoStreamingActive && developerAccessEnabled) {
+                                        if (!npuStandardRouteS4PseudoStreamingActive && DebugTraceFile.isActive(diagnosticSession)) {
                                             NpuStandardRouteDevDiagnosticsBlock(
                                             expanded = npuStandardRouteDevDiagnosticsExpanded,
                                             preferredBackendSetting = preferredBackendDryRunSetting,
@@ -14489,7 +14538,7 @@ internal fun Home(
                                                 "NPU STANDARD ROUTE S4-A FINAL"
                                             },
                                             onCopyS4 = {
-                                                clipboardManager.setText(AnnotatedString(s4Text))
+                                                copyChatDeveloperDiagnostics(AnnotatedString(s4Text))
                                                 coroutineScope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
@@ -14518,7 +14567,7 @@ internal fun Home(
                                             onNpuS1RepeatedRunStart = ::startNpuS1RepeatedRun,
                                             onNpuS1RepeatedRunCancel = ::cancelNpuS1RepeatedRun,
                                             onCopyStabilitySummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuBetaStabilitySummaryCopyText(npuS1RepeatedRunState),
                                                     ),
@@ -14532,7 +14581,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyStabilityFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuBetaStabilityFullDumpCopyText(npuS1RepeatedRunState),
                                                     ),
@@ -14553,7 +14602,7 @@ internal fun Home(
                                             onNpuLongGenerationStart = ::startNpuLongGenerationTest,
                                             onNpuLongGenerationCancel = ::cancelNpuLongGenerationTest,
                                             onCopyLongSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuLongGenerationSummaryCopyText(npuLongGenerationState),
                                                     ),
@@ -14567,7 +14616,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyLongFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuLongGenerationFullDumpCopyText(npuLongGenerationState),
                                                     ),
@@ -14594,7 +14643,7 @@ internal fun Home(
                                             onNpuNonStreamingRepeatedStabilityCancel =
                                                 ::cancelNpuNonStreamingRepeatedStabilityTest,
                                             onCopyNonStreamingRepeatedStabilitySummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuNonStreamingRepeatedStabilitySummaryCopyText(
                                                             npuNonStreamingRepeatedStabilityState,
@@ -14610,7 +14659,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyNonStreamingRepeatedStabilityFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuNonStreamingRepeatedStabilityFullDumpCopyText(
                                                             npuNonStreamingRepeatedStabilityState,
@@ -14636,7 +14685,7 @@ internal fun Home(
                                             onNpuS1PersistentEngineStart = ::startNpuS1PersistentEngineProbe,
                                             onNpuS1PersistentEngineCancel = ::cancelNpuS1PersistentEngineProbe,
                                             onCopyPersistentSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuPersistentEngineSummaryCopyText(npuS1PersistentEngineState),
                                                     ),
@@ -14650,7 +14699,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyPersistentFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         buildNpuPersistentEngineFullDumpCopyText(npuS1PersistentEngineState),
                                                     ),
@@ -14716,7 +14765,7 @@ internal fun Home(
                                             onNpuTrueEngineEntrypointStart =
                                                 ::startNpuTrueEngineEntrypointProbe,
                                             onCopyTrueEngineEntrypointSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointSummaryForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -14732,7 +14781,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineEntrypointFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointFullDumpForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -14766,7 +14815,7 @@ internal fun Home(
                                             onNpuTrueEngineModelAssetsStart =
                                                 ::startNpuTrueEngineModelAssetsProbe,
                                             onCopyTrueEngineModelAssetsSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsSummaryForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -14782,7 +14831,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineModelAssetsFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsFullDumpForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -14814,7 +14863,7 @@ internal fun Home(
                                             onNpuTrueEngineHolderCreateCloseStart =
                                                 ::startNpuTrueEngineHolderCreateCloseProbe,
                                             onCopyTrueEngineHolderSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineHolderCreateCloseSummaryForCopy(
                                                             npuTrueEngineHolderCreateCloseState,
@@ -14830,7 +14879,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineHolderFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineHolderCreateCloseFullDumpForCopy(
                                                             npuTrueEngineHolderCreateCloseState,
@@ -14854,7 +14903,7 @@ internal fun Home(
                                         CopyableDebugBlock(
                                             text = whitespaceTraceText,
                                             onCopy = {
-                                                clipboardManager.setText(AnnotatedString(whitespaceTraceText))
+                                                copyChatDeveloperDiagnostics(AnnotatedString(whitespaceTraceText))
                                                 coroutineScope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
@@ -14872,7 +14921,7 @@ internal fun Home(
                                         CopyableDebugBlock(
                                             text = runnerWhitespaceTraceText,
                                             onCopy = {
-                                                clipboardManager.setText(AnnotatedString(runnerWhitespaceTraceText))
+                                                copyChatDeveloperDiagnostics(AnnotatedString(runnerWhitespaceTraceText))
                                                 coroutineScope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
@@ -15052,6 +15101,7 @@ internal fun Home(
                 InferenceStatsSheetContent(
                     stats = it,
                     initialDisplayMode = savedInferenceStatsDisplayMode,
+                    diagnosticSession = diagnosticSession,
                     onDisplayModeChange = { mode ->
                         coroutineScope.launch {
                             settingsPreferences.saveInferenceStatsDisplayMode(mode)
@@ -15159,7 +15209,7 @@ internal fun Home(
                                             onNpuTrueEngineEntrypointStart =
                                                 ::startNpuTrueEngineEntrypointProbe,
                                             onCopyTrueEngineEntrypointSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointSummaryForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -15175,7 +15225,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineEntrypointFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineEntrypointFullDumpForCopy(
                                                             npuTrueEngineEntrypointState,
@@ -15209,7 +15259,7 @@ internal fun Home(
                                             onNpuTrueEngineModelAssetsStart =
                                                 ::startNpuTrueEngineModelAssetsProbe,
                                             onCopyTrueEngineModelAssetsSummary = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsSummaryForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -15225,7 +15275,7 @@ internal fun Home(
                                                 }
                                             },
                                             onCopyTrueEngineModelAssetsFullDump = {
-                                                clipboardManager.setText(
+                                                copyChatDeveloperDiagnostics(
                                                     AnnotatedString(
                                                         formatNpuTrueEngineModelAssetsFullDumpForCopy(
                                                             npuTrueEngineModelAssetsState,
@@ -15357,20 +15407,22 @@ internal fun Home(
                             val recreateSnapshot = localInferenceEngineHolder.getDevDiagnosticSnapshot()
                             preferredBackendManualRecreateInProgress = false
                             preferredBackendManualRecreateResult = if (succeeded) "success" else "failed"
-                            latestLocalTraceForDev = (latestLocalTraceForDev ?: LocalInferenceTrace()).copy(
-                                holderInstanceHash = recreateSnapshot.holderInstanceHash,
-                                heldEngineHash = recreateSnapshot.heldEngineHash,
-                                heldEngineRecreateRequestCount = recreateSnapshot.recreateRequestCount,
-                                holderLastRecreateResult = recreateSnapshot.lastRecreateResult,
-                                holderLastRecreateReason = recreateSnapshot.lastRecreateReason,
-                                holderHasHeldEngineBeforeRecreate = recreateSnapshot.hasHeldEngineBeforeRecreate,
-                                holderHasHeldEngineAfterRecreate = recreateSnapshot.hasHeldEngineAfterRecreate,
-                                lastHeldEngineCreateReason = recreateSnapshot.lastHeldEngineCreateReason,
-                                lastHeldEngineCreateSource = recreateSnapshot.lastHeldEngineCreateSource,
-                                lastHeldEngineCreateAtElapsedMs = recreateSnapshot.lastHeldEngineCreateAtElapsedMs,
-                                lastHeldEngineCreateRequestedPreferredBackend = recreateSnapshot.lastHeldEngineCreateRequestedPreferredBackend,
-                                lastHeldEngineCreateStackHint = recreateSnapshot.lastHeldEngineCreateStackHint,
-                            )
+                            updateLocalTraceForDev {
+                                (latestLocalTraceForDev ?: LocalInferenceTrace()).copy(
+                                    holderInstanceHash = recreateSnapshot.holderInstanceHash,
+                                    heldEngineHash = recreateSnapshot.heldEngineHash,
+                                    heldEngineRecreateRequestCount = recreateSnapshot.recreateRequestCount,
+                                    holderLastRecreateResult = recreateSnapshot.lastRecreateResult,
+                                    holderLastRecreateReason = recreateSnapshot.lastRecreateReason,
+                                    holderHasHeldEngineBeforeRecreate = recreateSnapshot.hasHeldEngineBeforeRecreate,
+                                    holderHasHeldEngineAfterRecreate = recreateSnapshot.hasHeldEngineAfterRecreate,
+                                    lastHeldEngineCreateReason = recreateSnapshot.lastHeldEngineCreateReason,
+                                    lastHeldEngineCreateSource = recreateSnapshot.lastHeldEngineCreateSource,
+                                    lastHeldEngineCreateAtElapsedMs = recreateSnapshot.lastHeldEngineCreateAtElapsedMs,
+                                    lastHeldEngineCreateRequestedPreferredBackend = recreateSnapshot.lastHeldEngineCreateRequestedPreferredBackend,
+                                    lastHeldEngineCreateStackHint = recreateSnapshot.lastHeldEngineCreateStackHint,
+                                )
+                            }
                             snackbarHostState.showSnackbar(
                                 if (succeeded) {
                                     "次回推論でローカルエンジンを再作成します"
@@ -18189,8 +18241,13 @@ private fun localReflectionTraceLine(message: String): String {
     return "$timestamp [LOCAL_REFLECTION] $message"
 }
 
-private fun appendLocalReflectionTrace(context: Context, message: String) {
-    DebugTraceFile.append(context, localReflectionTraceLine(message))
+private fun appendLocalReflectionTrace(
+    context: Context,
+    message: String,
+    session: DebugTraceFile.Session? = DebugTraceFile.session.value,
+) {
+    if (!DebugTraceFile.isActive(session)) return
+    DebugTraceFile.append(context, localReflectionTraceLine(message), session)
 }
 
 private fun LocalInferenceTrace.merge(probe: LocalInferenceTrace): LocalInferenceTrace {
@@ -19687,6 +19744,7 @@ private fun NpuS1PersistentCustomJniDevSection(
 private fun InferenceStatsSheetContent(
     stats: InferenceStats,
     initialDisplayMode: InferenceStatsDisplayMode,
+    diagnosticSession: DebugTraceFile.Session?,
     onDisplayModeChange: (InferenceStatsDisplayMode) -> Unit,
     localTraceForDev: LocalInferenceTrace? = null,
     assistantText: String? = null,
@@ -19794,10 +19852,12 @@ private fun InferenceStatsSheetContent(
     onNpuS1PersistentCustomJniCancel: () -> Unit = {},
 ) {
     var storedDisplayMode by rememberSaveable { mutableStateOf(initialDisplayMode) }
-    val selectedDisplayMode = allowedInferenceStatsMode(storedDisplayMode)
-    var devDiagnosticsAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(initialDisplayMode) {
-        storedDisplayMode = allowedInferenceStatsMode(initialDisplayMode)
+    val developerDetailsEnabled = DebugTraceFile.isActive(diagnosticSession)
+    val selectedDisplayMode = allowedInferenceStatsMode(storedDisplayMode, developerDetailsEnabled)
+    val showingDeveloperDetails = selectedDisplayMode == InferenceStatsDisplayMode.DEVELOPER
+    var devDiagnosticsAdvancedExpanded by remember(diagnosticSession) { mutableStateOf(false) }
+    LaunchedEffect(initialDisplayMode, developerDetailsEnabled) {
+        storedDisplayMode = allowedInferenceStatsMode(initialDisplayMode, developerDetailsEnabled)
     }
     val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
@@ -19805,81 +19865,69 @@ private fun InferenceStatsSheetContent(
     val sheetContentPadding = 14.dp
     val sectionSpacing = 12.dp
 
+    val visibleStats = if (showingDeveloperDetails) stats else stats.withPublicDiagnosticLabels()
+    val visibleTrace = localTraceForDev.takeIf { showingDeveloperDetails }
     val sections = buildInferenceSummarySections(
-        stats = stats,
+        stats = visibleStats,
         displayMode = selectedDisplayMode,
-        localTraceForDev = localTraceForDev,
-        assistantText = assistantText,
-        promptText = promptText,
+        localTraceForDev = visibleTrace,
+        assistantText = assistantText.takeIf { showingDeveloperDetails },
+        promptText = promptText.takeIf { showingDeveloperDetails },
     )
-    val acceleratorProbeSnapshot = if (BuildConfig.DEBUG && selectedDisplayMode == InferenceStatsDisplayMode.DEVELOPER) {
+    val acceleratorProbeSnapshot = if (showingDeveloperDetails) {
         remember(context) { AcceleratorProbe.captureSnapshot(context = context.applicationContext) }
     } else {
         null
     }
-    val measuredTokenSnapshotSummary = if (BuildConfig.DEBUG && DEV_UI_DEBUG_MODE) {
+    val measuredTokenSnapshotSummary = if (showingDeveloperDetails && DEV_UI_DEBUG_MODE) {
         buildMeasuredTokenSnapshotSummary(localTraceForDev)
     } else {
         null
     }
     val detailSections = buildInferenceDetailSections(
-        stats = stats,
+        stats = visibleStats,
         displayMode = selectedDisplayMode,
-        localTraceForDev = localTraceForDev,
-        assistantText = assistantText,
-        promptText = promptText,
-        devHeldStateText = devHeldStateText,
-        devCloseLifecycleText = devCloseLifecycleText,
-        devDebugText = devDebugText,
+        localTraceForDev = visibleTrace,
+        assistantText = assistantText.takeIf { showingDeveloperDetails },
+        promptText = promptText.takeIf { showingDeveloperDetails },
+        devHeldStateText = devHeldStateText.takeIf { showingDeveloperDetails },
+        devCloseLifecycleText = devCloseLifecycleText.takeIf { showingDeveloperDetails },
+        devDebugText = devDebugText.takeIf { showingDeveloperDetails },
         measuredTokenSnapshotSummary = measuredTokenSnapshotSummary,
         acceleratorProbeSnapshot = acceleratorProbeSnapshot,
         preferredBackendDryRunSetting = preferredBackendDryRunSetting,
+        includeDiagnosticSource = showingDeveloperDetails,
     )
-    val copyGpuDiagnosticKeysAction: (() -> Unit)? = if (BuildConfig.DEBUG) {
+    val copyGpuDiagnosticKeysAction: (() -> Unit)? = if (showingDeveloperDetails) {
         {
-            clipboardManager.setText(
-                AnnotatedString(
-                    buildGpuDiagnosticKeysCopyText(
-                        stats = stats,
-                        trace = localTraceForDev,
-                    ),
-                ),
-            )
+            copyDeveloperInferenceDiagnostics(context, diagnosticSession, GPU_DIAGNOSTIC_COPY_BUTTON_LABEL) {
+                buildGpuDiagnosticKeysCopyText(stats = stats, trace = visibleTrace)
+            }
         }
     } else {
         null
     }
-    val copyGpuInternalSurfaceKeysAction: (() -> Unit)? = if (BuildConfig.DEBUG) {
+    val copyGpuInternalSurfaceKeysAction: (() -> Unit)? = if (showingDeveloperDetails) {
         {
-            clipboardManager.setText(
-                AnnotatedString(
-                    buildGpuInternalSurfaceKeysCopyText(
-                        stats = stats,
-                        trace = localTraceForDev,
-                    ),
-                ),
-            )
+            copyDeveloperInferenceDiagnostics(context, diagnosticSession, GPU_INTERNAL_SURFACE_COPY_BUTTON_LABEL) {
+                buildGpuInternalSurfaceKeysCopyText(stats = stats, trace = visibleTrace)
+            }
         }
     } else {
         null
     }
-    val copyNpuDiagnosticKeysAction: (() -> Unit)? = if (BuildConfig.DEBUG) {
+    val copyNpuDiagnosticKeysAction: (() -> Unit)? = if (showingDeveloperDetails) {
         {
-            clipboardManager.setText(
-                AnnotatedString(
-                    buildNpuDiagnosticKeysCopyText(
-                        stats = stats,
-                        trace = localTraceForDev,
-                    ),
-                ),
-            )
+            copyDeveloperInferenceDiagnostics(context, diagnosticSession, NPU_DIAGNOSTIC_COPY_BUTTON_LABEL) {
+                buildNpuDiagnosticKeysCopyText(stats = stats, trace = visibleTrace)
+            }
         }
     } else {
         null
     }
     fun copyDevDiagnosticText(text: String, label: String) {
-        if (!BuildConfig.DEBUG) return
-        clipboardManager.setText(AnnotatedString(developerInferenceDiagnosticText(text)))
+        if (!DebugTraceFile.isActive(diagnosticSession)) return
+        copyDeveloperInferenceDiagnostics(context, diagnosticSession, label) { text }
         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
     }
 
@@ -19912,41 +19960,27 @@ private fun InferenceStatsSheetContent(
                 )
                 InferenceStatsModeSelector(
                     selectedMode = selectedDisplayMode,
+                    developerDetailsEnabled = developerDetailsEnabled,
                     onModeSelected = { mode ->
-                        storedDisplayMode = allowedInferenceStatsMode(mode)
+                        storedDisplayMode = allowedInferenceStatsMode(mode, DebugTraceFile.isActive(diagnosticSession))
                         onDisplayModeChange(storedDisplayMode)
                     },
                 )
             }
 
             InferenceModelInfoRow(
-                stats = stats,
+                stats = visibleStats,
                 inferenceTarget = resolveInferenceTargetForStats(
                     stats = stats,
                     localTraceForDev = localTraceForDev,
                 ),
                 onCopyInferenceStats = {
                     clipboardManager.setText(
-                        AnnotatedString(
-                            buildInferenceStatsFullCopyText(
-                                stats = stats,
-                                displayMode = selectedDisplayMode,
-                                sections = sections,
-                                detailSections = detailSections,
-                                memoryRecoveryCheckState = memoryRecoveryCheckState,
-                                npuS1RepeatedRunState = npuS1RepeatedRunState,
-                                npuNonStreamingRepeatedStabilityState =
-                                    npuNonStreamingRepeatedStabilityState,
-                                npuS1PersistentEngineState = npuS1PersistentEngineState,
-                                npuPersistentHolderCreateCloseState = npuPersistentHolderCreateCloseState,
-                                npuTrueEngineHolderCreateCloseState = npuTrueEngineHolderCreateCloseState,
-                                npuPersistentHolderRunOnceState = npuPersistentHolderRunOnceState,
-                                npuPersistentHolderTwoTurnState = npuPersistentHolderTwoTurnState,
-                                npuPersistentHolderFiveTurnState = npuPersistentHolderFiveTurnState,
-                                npuPersistentHolderTenTurnState = npuPersistentHolderTenTurnState,
-                                npuS1PersistentCustomJniState = npuS1PersistentCustomJniState,
-                            ),
-                        ),
+                        AnnotatedString(buildInferenceStatsFullCopyText(
+                            stats = stats,
+                            displayMode = selectedDisplayMode,
+                            includeDeveloperDetails = false,
+                        )),
                     )
                 },
             )
@@ -19990,7 +20024,32 @@ private fun InferenceStatsSheetContent(
                     }
                 }
             }
-            if (selectedDisplayMode == InferenceStatsDisplayMode.DEVELOPER) {
+            if (showingDeveloperDetails) {
+                TextButton(onClick = {
+                    copyDeveloperInferenceDiagnostics(context, diagnosticSession, "会話を含むDEV診断") {
+                        buildInferenceStatsFullCopyText(
+                            stats = stats,
+                            displayMode = selectedDisplayMode,
+                            sections = sections,
+                            detailSections = detailSections,
+                            memoryRecoveryCheckState = memoryRecoveryCheckState,
+                            npuS1RepeatedRunState = npuS1RepeatedRunState,
+                            npuNonStreamingRepeatedStabilityState =
+                                npuNonStreamingRepeatedStabilityState,
+                            npuS1PersistentEngineState = npuS1PersistentEngineState,
+                            npuPersistentHolderCreateCloseState = npuPersistentHolderCreateCloseState,
+                            npuTrueEngineHolderCreateCloseState = npuTrueEngineHolderCreateCloseState,
+                            npuPersistentHolderRunOnceState = npuPersistentHolderRunOnceState,
+                            npuPersistentHolderTwoTurnState = npuPersistentHolderTwoTurnState,
+                            npuPersistentHolderFiveTurnState = npuPersistentHolderFiveTurnState,
+                            npuPersistentHolderTenTurnState = npuPersistentHolderTenTurnState,
+                            npuS1PersistentCustomJniState = npuS1PersistentCustomJniState,
+                            includeDeveloperDetails = true,
+                        )
+                    }
+                }) {
+                    Text("会話を含むDEV診断をコピー")
+                }
                 NpuBetaDevPrimaryIntroSection(
                     onCopyNpuDiagnosticKeys = copyNpuDiagnosticKeysAction,
                 )
@@ -20878,8 +20937,8 @@ private fun resolveInferenceTargetForStats(
 internal fun buildInferenceStatsFullCopyText(
     stats: InferenceStats,
     displayMode: InferenceStatsDisplayMode,
-    sections: List<InferenceStatsSectionUi>,
-    detailSections: List<InferenceStatsSectionUi>,
+    sections: List<InferenceStatsSectionUi> = emptyList(),
+    detailSections: List<InferenceStatsSectionUi> = emptyList(),
     memoryRecoveryCheckState: MemoryRecoveryCheckState? = null,
     npuS1RepeatedRunState: NpuS1RepeatedRunState? = null,
     npuNonStreamingRepeatedStabilityState: NpuNonStreamingRepeatedStabilityState? = null,
@@ -20891,12 +20950,15 @@ internal fun buildInferenceStatsFullCopyText(
     npuPersistentHolderFiveTurnState: NpuPersistentHolderFiveTurnProbeState? = null,
     npuPersistentHolderTenTurnState: NpuPersistentHolderTenTurnProbeState? = null,
     npuS1PersistentCustomJniState: NpuS1PersistentCustomJniProbeState? = null,
-    includeDeveloperDetails: Boolean = BuildConfig.DEBUG,
+    includeDeveloperDetails: Boolean = false,
 ): String {
-    val copyStats = if (includeDeveloperDetails) stats else stats.forPublicDiagnosticCopy()
-    val copyMode = allowedInferenceStatsMode(displayMode, includeDeveloperDetails)
-    val copySections = if (includeDeveloperDetails) sections else buildInferenceSummarySections(copyStats, copyMode)
-    val copyDetails = if (includeDeveloperDetails) detailSections else buildInferenceDetailSections(copyStats, copyMode)
+    val developerCopy = BuildConfig.DEBUG && includeDeveloperDetails
+    val copyStats = if (developerCopy) stats else stats.forPublicDiagnosticCopy()
+    val copyMode = allowedInferenceStatsMode(displayMode, developerCopy)
+    val copySections = if (developerCopy) sections else buildInferenceSummarySections(copyStats, copyMode)
+    val copyDetails = if (developerCopy) detailSections else buildInferenceDetailSections(
+        copyStats, copyMode, includeDiagnosticSource = false,
+    )
     return buildString {
         appendLine("推論統計")
         appendLine()
@@ -21013,6 +21075,7 @@ internal fun buildInferenceStatsFullCopyText(
 @Composable
 internal fun InferenceStatsModeSelector(
     selectedMode: InferenceStatsDisplayMode,
+    developerDetailsEnabled: Boolean,
     onModeSelected: (InferenceStatsDisplayMode) -> Unit,
 ) {
     val modeButtons = listOf(
@@ -21031,7 +21094,7 @@ internal fun InferenceStatsModeSelector(
             Icons.Outlined.Code,
             "開発者表示",
         ),
-    ).filter { (mode, _, _) -> allowedInferenceStatsMode(mode) == mode }
+    ).filter { (mode, _, _) -> allowedInferenceStatsMode(mode, developerDetailsEnabled) == mode }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -21639,9 +21702,8 @@ private fun buildNpuExceptionFallbackSummary(
     appendLine("npu_standard_route_fallback_reason=${exception.javaClass.simpleName}")
     appendLine("npu_standard_route_fallback_order=NPU,GPU,CPU")
     appendLine("npu_standard_route_fallback_path=NPU,${fallback.diagnosticPath}")
-    appendLine("npu_standard_route_fallback_failures=${fallback.failureDiagnostics.joinToString(" | ")}")
+    appendLine("npu_standard_route_fallback_failure_count=${fallback.failureDiagnostics.size}")
     appendLine("npu_standard_route_fallback_response_length=$responseLength")
-    fallback.result?.trace?.localFailureDiagnosticsText?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
 }.trimEnd()
 
 internal fun buildNpuStandardRouteFallbackFailureMessage(
@@ -22192,12 +22254,8 @@ internal data class DevQairt244Sm8750NpuChatScreenResult(
 
     fun toLocalSourceSummary(): String = listOf(
         "selected_route=$selectedRoute",
-        "raw_user_prompt=$rawUserPrompt",
-        "normalized_prompt=$normalizedPrompt",
-        "final_model_input=$finalModelInput",
         "final_model_input_length=$finalModelInputLength",
         "conversation_history_count=$conversationHistoryCount",
-        "system_prompt_used=${systemPromptUsed.ifBlank { "none" }}",
         "chat_template_used=${chatTemplateUsed.ifBlank { "none" }}",
         "template_mode=${templateMode.ifBlank { "raw" }}",
         "template_prefix_length=$templatePrefixLength",
@@ -22221,25 +22279,18 @@ internal data class DevQairt244Sm8750NpuChatScreenResult(
         "stop_reason=$stopReason",
         "finish_reason=$finishReason",
         "route_type=$routeType",
-        "raw_native_output=${rawNativeOutput}",
         "raw_native_output_length=$rawNativeOutputLength",
-        "adapter_output=${adapterOutput}",
         "adapter_output_length=$adapterOutputLength",
-        "displayed_assistant_text=${displayedAssistantText.ifBlank { assistantMessage }}",
         "displayed_assistant_text_length=${displayedAssistantText.ifBlank { assistantMessage }.length}",
         "output_token_count=${outputTokenCount.ifBlank { "unknown" }}",
         "eos_detected=${eosDetected.ifBlank { "unknown" }}",
         "output_contains_replacement_chars=${outputContainsReplacementChars.ifBlank { "unknown" }}",
         "replacement_char_count=${replacementCharCount.ifBlank { "unknown" }}",
         "output_contains_control_chars=${outputContainsControlChars.ifBlank { "unknown" }}",
-        "output_unicode_summary=${outputUnicodeSummary.ifBlank { "unknown" }}",
         "quality_classification=${qualityClassification.ifBlank { "unknown" }}",
-        "output_first_200_chars=$outputFirst200Chars",
-        "output_last_200_chars=$outputLast200Chars",
         "markdown_mode=${markdownMode.ifBlank { "non_streaming_direct_insert" }}",
         "repair_applied=$repairApplied",
         "normal_ui_route_connected=false",
-        "artifact_path=$artifactPath",
     ).joinToString("\n")
 
     companion object {
@@ -22328,7 +22379,8 @@ private fun writeDevQairt244Sm8750DisplayDiagnostics(
     result: DevQairt244Sm8750NpuChatScreenResult,
     displayedAssistantText: String,
     assistantMessageId: Int,
-) {
+    session: DebugTraceFile.Session?,
+) = DebugTraceFile.whileActive(session) {
     runCatching {
         File(context.filesDir, "qairt244_standard_hidden_display_diagnostics.txt").writeText(
             listOf(

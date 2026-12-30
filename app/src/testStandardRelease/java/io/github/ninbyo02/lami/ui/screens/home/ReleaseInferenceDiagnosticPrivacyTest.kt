@@ -40,12 +40,15 @@ class ReleaseInferenceDiagnosticPrivacyTest {
         val oldSections = listOf(InferenceStatsSectionUi("diagnostics", listOf(InferenceStatItemUi("raw", marker))))
         val mode = InferenceStatsDisplayMode.DEVELOPER
         assertEquals(InferenceStatsDisplayMode.DETAILED, allowedInferenceStatsMode(mode))
+        assertEquals(InferenceStatsDisplayMode.DETAILED, allowedInferenceStatsMode(mode, developerDetails = true))
         val copy = buildInferenceStatsFullCopyText(
             stats = InferenceStats(modelName = path, notes = marker, localSourceSummary = "input_prompt=$marker",
                 inputTokens = 11, outputTokens = 7),
             displayMode = mode,
             sections = oldSections,
             detailSections = oldSections,
+            npuS1PersistentCustomJniState = NpuS1PersistentCustomJniProbeState(finalPromptTailPreview = marker),
+            includeDeveloperDetails = true,
         )
         assertTrue(copy.contains("推論統計"))
         assertFalse(copy.contains(marker))

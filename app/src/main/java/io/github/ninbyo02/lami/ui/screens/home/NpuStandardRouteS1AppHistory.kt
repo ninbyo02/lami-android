@@ -13,28 +13,49 @@ internal object NpuStandardRouteS1AppHistory {
     private const val KEY_LAST_SUCCESS_FINISHED_AT = "last_successful_npu_s1_request_finished_at_elapsed_realtime_ms"
     private const val KEY_LAST_ENGINE_CREATE_FAILURE_AT = "last_engine_create_failure_at_elapsed_realtime_ms"
 
+    @Synchronized
+    fun clearLegacyConversationFields(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val legacyKeys = listOf(
+            "last_npu_s1_prompt",
+            "last_npu_s1_final_prompt_tail",
+            "last_successful_npu_s1_prompt",
+            "last_failed_npu_s1_prompt",
+            "last_npu_s1_exception_message",
+        )
+        val presentKeys = legacyKeys.filter(prefs::contains)
+        if (presentKeys.isEmpty()) return
+        val editor = prefs.edit()
+        presentKeys.forEach { editor.remove(it) }
+        val reason = when (prefs.getString("last_npu_s1_status", null)) {
+            "success" -> "success"
+            "running" -> "running"
+            "exception" -> "kotlin_exception"
+            else -> "unavailable"
+        }
+        editor.putString("last_npu_s1_reason", reason).apply()
+    }
+
+    @Synchronized
     fun recordStarted(
         context: Context,
-        prompt: String,
         selectedModelFile: String?,
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val previousSuccessCount = prefs.getInt(KEY_SUCCESSFUL_REQUEST_COUNT, 0)
         prefs.edit()
             .putLong("last_npu_s1_request_started_at_elapsed_realtime_ms", SystemClock.elapsedRealtime())
-            .putString("last_npu_s1_prompt", prompt)
-            .putString("last_npu_s1_final_prompt_tail", NpuStandardRouteS1Contract.finalPromptTail(prompt))
             .putString("last_npu_s1_prompt_profile", NpuStandardRouteS1Contract.PROMPT_WRAPPER_USED)
             .putString("last_npu_s1_model_path", selectedModelFile.orEmpty().ifBlank { "unknown" })
             .putString("last_npu_s1_stage", "request_started")
             .putString("last_npu_s1_status", "running")
             .putString("last_npu_s1_reason", "running")
             .putString("last_npu_s1_exception_class", "unavailable")
-            .putString("last_npu_s1_exception_message", "unavailable")
             .putInt("last_npu_s1_previous_successful_request_count", previousSuccessCount)
             .apply()
     }
 
+    @Synchronized
     fun recordFinished(
         context: Context,
         result: NpuStandardRouteS1Result,
@@ -58,9 +79,8 @@ internal object NpuStandardRouteS1AppHistory {
             .putLong("last_npu_s1_request_finished_at_elapsed_realtime_ms", finishedAt)
             .putString("last_npu_s1_stage", npuStandardRouteS1FailureStage(result))
             .putString("last_npu_s1_status", result.status)
-            .putString("last_npu_s1_reason", result.reason)
+            .putString("last_npu_s1_reason", result.storedDiagnosticReason())
             .putString("last_npu_s1_exception_class", npuStandardRouteS1FailureExceptionClass(result))
-            .putString("last_npu_s1_exception_message", npuStandardRouteS1FailureExceptionMessage(result))
             .putString("npu_s1_failure_kind", npuStandardRouteS1FailureKind(result))
             .putString("npu_s1_failure_layer", npuStandardRouteS1FailureLayer(result))
             .putString("npu_s1_failure_recovery_hint", npuStandardRouteS1FailureRecoveryHint(result))
@@ -78,10 +98,7 @@ internal object NpuStandardRouteS1AppHistory {
             editor.putString("last_npu_s1_model_path", result.selectedModelFile)
         }
         if (result.successCriteriaMet) {
-            editor.putString("last_successful_npu_s1_prompt", result.inputPrompt)
-                .putLong(KEY_LAST_SUCCESS_FINISHED_AT, finishedAt)
-        } else {
-            editor.putString("last_failed_npu_s1_prompt", result.inputPrompt)
+            editor.putLong(KEY_LAST_SUCCESS_FINISHED_AT, finishedAt)
         }
         if (!result.successCriteriaMet) {
             editor.putInt("failure_after_successful_npu_s1_request_count", successCount)
@@ -99,9 +116,9 @@ internal object NpuStandardRouteS1AppHistory {
         editor.apply()
     }
 
+    @Synchronized
     fun recordException(
         context: Context,
-        prompt: String,
         throwable: Throwable,
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -116,13 +133,10 @@ internal object NpuStandardRouteS1AppHistory {
         }
         val editor = prefs.edit()
             .putLong("last_npu_s1_request_finished_at_elapsed_realtime_ms", finishedAt)
-            .putString("last_npu_s1_prompt", prompt)
-            .putString("last_failed_npu_s1_prompt", prompt)
             .putString("last_npu_s1_stage", "kotlin_exception")
             .putString("last_npu_s1_status", "exception")
-            .putString("last_npu_s1_reason", throwable.message.orEmpty().ifBlank { throwable.javaClass.simpleName })
+            .putString("last_npu_s1_reason", "kotlin_exception")
             .putString("last_npu_s1_exception_class", throwable.javaClass.simpleName)
-            .putString("last_npu_s1_exception_message", throwable.message.orEmpty().ifBlank { "unavailable" })
             .putString(
                 "npu_s1_failure_kind",
                 if (engineCreateFailed) NPU_STANDARD_ROUTE_S1_FAILURE_KIND_ENGINE_CREATE_FAILED else "unavailable",
@@ -181,15 +195,12 @@ internal object NpuStandardRouteS1AppHistory {
             "[DEV診断: NPU S1 normal chat app history]",
             "last_npu_s1_request_started_at_elapsed_realtime_ms=${prefs.getLong("last_npu_s1_request_started_at_elapsed_realtime_ms", -1L).toUnavailableIfNegative()}",
             "last_npu_s1_request_finished_at_elapsed_realtime_ms=${prefs.getLong("last_npu_s1_request_finished_at_elapsed_realtime_ms", -1L).toUnavailableIfNegative()}",
-            "last_npu_s1_prompt=${prefs.copyValue("last_npu_s1_prompt")}",
-            "last_npu_s1_final_prompt_tail=${prefs.copyValue("last_npu_s1_final_prompt_tail")}",
             "last_npu_s1_prompt_profile=${prefs.getString("last_npu_s1_prompt_profile", "unavailable")}",
             "last_npu_s1_model_path=${prefs.copyValue("last_npu_s1_model_path")}",
             "last_npu_s1_stage=${prefs.getString("last_npu_s1_stage", "unavailable")}",
             "last_npu_s1_status=${prefs.getString("last_npu_s1_status", "unavailable")}",
-            "last_npu_s1_reason=${prefs.getString("last_npu_s1_reason", "unavailable")}",
+            "last_npu_s1_reason=${prefs.getString("last_npu_s1_reason", "").orEmpty().inferenceDiagnosticCode()}",
             "last_npu_s1_exception_class=${prefs.getString("last_npu_s1_exception_class", "unavailable")}",
-            "last_npu_s1_exception_message=${prefs.copyValue("last_npu_s1_exception_message")}",
             "npu_s1_failure_kind=${prefs.getString("npu_s1_failure_kind", "unavailable")}",
             "npu_s1_failure_layer=${prefs.getString("npu_s1_failure_layer", "unavailable")}",
             "npu_s1_failure_recovery_hint=${prefs.getString("npu_s1_failure_recovery_hint", "unavailable")}",
@@ -202,8 +213,6 @@ internal object NpuStandardRouteS1AppHistory {
             "last_npu_s1_native_decode_started=${prefs.getString("last_npu_s1_native_decode_started", "unavailable")}",
             "last_npu_s1_native_decode_finished=${prefs.getString("last_npu_s1_native_decode_finished", "unavailable")}",
             "last_npu_s1_success_criteria_met=${prefs.getString("last_npu_s1_success_criteria_met", "unavailable")}",
-            "last_successful_npu_s1_prompt=${prefs.copyValue("last_successful_npu_s1_prompt")}",
-            "last_failed_npu_s1_prompt=${prefs.copyValue("last_failed_npu_s1_prompt")}",
             "last_npu_s1_previous_successful_request_count=${prefs.getInt("last_npu_s1_previous_successful_request_count", 0)}",
             "successful_npu_s1_request_count=${prefs.getInt(KEY_SUCCESSFUL_REQUEST_COUNT, 0)}",
             "engine_create_failure_count=${prefs.getInt(KEY_ENGINE_CREATE_FAILURE_COUNT, 0)}",
