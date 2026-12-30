@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.Spinner
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -66,8 +67,8 @@ class AcCollectedSwingRegistrationInstrumentedTest {
             instrumentation.waitForIdleSync()
             assertEquals("確認前に操作を登録しました。", before, f.store.load())
             assertTrue(observed.isEmpty())
-            dialogButton("登録").let { onMain { it.performClick() } }
-            waitUntil("登録した学習信号をスイングへ割り当てません。") { f.current().acSwingActionId != null }
+            clickDialogButton("登録")
+            waitForRegistration(activity)
             instrumentation.waitForIdleSync()
             val registered = f.current()
             val action = registered.actions.single { it.id == registered.acSwingActionId }
@@ -84,8 +85,8 @@ class AcCollectedSwingRegistrationInstrumentedTest {
             assertEquals(otherPreferences, f.preferences.all - InfraredRemoteStore.STORAGE_KEY)
             onMain { assertFalse("自身の登録で画面を閉じました。", activity.isFinishing); button(activity, REGISTER_TAG).performClick() }
             instrumentation.waitForIdleSync()
-            onMain { dialogButton("登録").performClick() }
-            instrumentation.waitForIdleSync()
+            clickDialogButton("登録")
+            waitForRegistration(activity)
             assertEquals("再登録で同じ信号を増やしました。", registered, f.current())
             assertEquals("同一登録の再試行で不要な保存をしました。", 1, observed.size)
             assertEquals(rawCollection, f.collectionPreferences.all)
@@ -112,15 +113,17 @@ class AcCollectedSwingRegistrationInstrumentedTest {
         val before = f.store.load()
         onMain { button(activity, REGISTER_TAG).performClick() }
         instrumentation.waitForIdleSync()
-        onMain { dialogButton("キャンセル").performClick() }
+        clickDialogButton("キャンセル")
         instrumentation.waitForIdleSync()
         assertEquals(before, f.store.load())
         onMain { button(activity, REGISTER_TAG).performClick() }
-        instrumentation.waitForIdleSync()
+        waitUntil("登録確認が表示されません。") { onMain { dialogButton("登録") != null } }
         val source = f.session()
         val changed = f.sessions.selectStep(source, source.steps.first().id)
-        onMain { dialogButton("登録").performClick() }
-        instrumentation.waitForIdleSync()
+        clickDialogButton("登録")
+        waitUntil("変更された収集資料を拒否しません。") { onMain {
+            tagged<TextView>(activity, "ac-learning-status").text.contains("別の画面で変更されました")
+        } }
         assertEquals("確認中に変わった収集資料を使って保存しました。", before, f.store.load())
         assertEquals(changed, f.session())
         assertNull(f.current().acSwingActionId)
@@ -136,13 +139,13 @@ class AcCollectedSwingRegistrationInstrumentedTest {
             f.seedSwing()
             val activity = f.openLearning()
             onMain { button(activity, REGISTER_TAG).performClick() }
-            instrumentation.waitForIdleSync()
+            waitUntil("登録確認が表示されません。") { onMain { dialogButton("登録") != null } }
             val before = f.store.load()
             val changed = other.copy(name = "別画面から変更した機器")
             f.store.save(before.map { if (it.id == changed.id) changed else it }, expected = before)
 
-            onMain { dialogButton("登録").performClick() }
-            waitUntil("スイングの登録が完了しません。") { f.current().acSwingActionId != null }
+            clickDialogButton("登録")
+            waitForRegistration(activity)
             assertEquals(changed, f.store.load().single { it.id == changed.id })
             assertEquals(0, f.infraredCalls.get())
         } finally {
@@ -205,6 +208,9 @@ class AcCollectedSwingRegistrationInstrumentedTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as AcSettingLearningActivity
             active = activity
             instrumentation.waitForIdleSync()
+            waitUntil("学習資料の読み込みが完了しません。") { onMain {
+                activity.hasWindowFocus() && button(activity, "ac-learning-receive").isEnabled
+            } }
             onMain {
                 simulatedCapabilities?.let { capabilities ->
                     val readCapabilities: () -> PhoneIrCapabilities = { capabilities }
@@ -214,7 +220,9 @@ class AcCollectedSwingRegistrationInstrumentedTest {
                 tagged<Spinner>(activity, "ac-learning-mode").setSelection(1)
             }
             instrumentation.waitForIdleSync()
-            waitUntil("収集したスイングの登録ボタンが表示されません。") { onMain { button(activity, REGISTER_TAG).isShown && activity.hasWindowFocus() } }
+            waitUntil("収集したスイングの登録ボタンが表示されません。") { onMain {
+                button(activity, REGISTER_TAG).isShown && button(activity, "ac-learning-receive").isEnabled
+            } }
             return activity
         }
         fun openOperation(): InfraredRemotesActivity {
@@ -312,8 +320,14 @@ class AcCollectedSwingRegistrationInstrumentedTest {
     }
     private fun allSessions(context: Context): List<AcSettingLearningSession> = context.getSharedPreferences(AcSettingLearningStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
         .getString(AcSettingLearningStore.STORAGE_KEY, null)?.let(AcSettingLearningJson::decode) ?: emptyList()
-    private fun dialogButton(text: String) = onMain { WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<Button>()
-        .single { it.text.toString() == text && it.isShown && it.id in setOf(android.R.id.button1, android.R.id.button2, android.R.id.button3) } }
+    private fun dialogButton(text: String) = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<Button>()
+        .singleOrNull { it.text.toString() == text && it.isShown && it.id in setOf(android.R.id.button1, android.R.id.button2, android.R.id.button3) }
+    private fun clickDialogButton(text: String) = waitUntil("「$text」ボタンが表示されません。") {
+        onMain { dialogButton(text)?.performClick() == true }
+    }
+    private fun waitForRegistration(activity: Activity) = waitUntil("スイングの登録が完了しません。") {
+        onMain { tagged<TextView>(activity, "ac-learning-status").text.contains("を登録しました。") }
+    }
     private fun button(activity: Activity, tag: String) = tagged<Button>(activity, tag)
     @Suppress("UNCHECKED_CAST")
     private fun <T : View> tagged(activity: Activity, tag: String) = views(activity.window.decorView).single { it.tag == tag } as T
