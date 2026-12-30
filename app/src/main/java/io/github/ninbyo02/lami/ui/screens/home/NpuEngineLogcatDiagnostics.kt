@@ -59,24 +59,12 @@ internal object NpuEngineLogcatDiagnostics {
         memorySnapshot: MemorySnapshot? = null,
         detail: String = "",
     ) {
-        if (!npuEngineDiagnosticsEnabled()) return
-        runCatching {
-            Log.e(
-                NPU_ENGINE_LOGCAT_TAG,
-                buildMessage(
-                    event = event,
-                    route = route,
-                    probeName = probeName,
-                    modelPath = modelPath,
-                    modelFileSizeBytes = modelFileSizeBytes,
-                    backendRequested = backendRequested,
-                    maxOutputTokens = maxOutputTokens,
-                    memorySnapshot = memorySnapshot,
-                    detail = detail,
-                ),
-                throwable,
-            )
-        }
+        log(
+            priority = Log.ERROR, event = event, route = route, probeName = probeName, modelPath = modelPath,
+            modelFileSizeBytes = modelFileSizeBytes, backendRequested = backendRequested,
+            maxOutputTokens = maxOutputTokens, memorySnapshot = memorySnapshot, detail = detail,
+            throwable = throwable,
+        )
     }
 
     private fun log(
@@ -90,6 +78,7 @@ internal object NpuEngineLogcatDiagnostics {
         maxOutputTokens: Int?,
         memorySnapshot: MemorySnapshot?,
         detail: String,
+        throwable: Throwable? = null,
     ) {
         if (!npuEngineDiagnosticsEnabled()) return
         runCatching {
@@ -106,12 +95,13 @@ internal object NpuEngineLogcatDiagnostics {
                     maxOutputTokens = maxOutputTokens,
                     memorySnapshot = memorySnapshot,
                     detail = detail,
+                    throwable = throwable,
                 ),
             )
         }
     }
 
-    private fun buildMessage(
+    internal fun buildMessage(
         event: String,
         route: String,
         probeName: String,
@@ -121,8 +111,8 @@ internal object NpuEngineLogcatDiagnostics {
         maxOutputTokens: Int?,
         memorySnapshot: MemorySnapshot?,
         detail: String,
+        throwable: Throwable? = null,
     ): String {
-        val modelBasename = modelPath?.substringAfterLast('/')?.ifBlank { "unavailable" } ?: "unavailable"
         val size = modelFileSizeBytes ?: modelPath?.let { path ->
             runCatching { File(path).takeIf { it.isFile }?.length() }.getOrNull()
         }
@@ -134,7 +124,7 @@ internal object NpuEngineLogcatDiagnostics {
             "process_name=${processName()}",
             "route=${route.ifBlank { "unavailable" }}",
             "probe_name=${probeName.ifBlank { "unavailable" }}",
-            "model_basename=$modelBasename",
+            "model_path_configured=${!modelPath.isNullOrBlank()}",
             "model_file_size_bytes=${size?.toString() ?: "unavailable"}",
             "backend_requested=${backendRequested ?: "unavailable"}",
             "max_output_tokens=${maxOutputTokens?.toString() ?: "unavailable"}",
@@ -144,8 +134,10 @@ internal object NpuEngineLogcatDiagnostics {
             "dalvik_heap_pss_mb=${formatNullableLong(memorySnapshot?.dalvikHeapPssMb)}",
             "system_available_memory_mb=${formatNullableLong(memorySnapshot?.availableSystemMemoryMb)}",
             "low_memory=${memorySnapshot?.lowMemory?.toString() ?: "unavailable"}",
-            detail.takeIf { it.isNotBlank() } ?: "detail=none",
-        ).joinToString(" ")
+            throwable?.let { "exception_class=${it.javaClass.name}" },
+            throwable?.let { "root_exception_class=${throwableCauseChain(it).last().javaClass.name}" },
+            detail.takeIf { it.isNotBlank() && !containsDiagnosticPath(it) } ?: "detail=none",
+        ).filterNotNull().joinToString(" ")
     }
 
     private fun processName(): String =

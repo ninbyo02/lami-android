@@ -153,10 +153,11 @@ class NormalChatGpuDiagnosticsTest {
         compactFields.assertValue("normal_chat_engine_create_stage", "engine-create")
         compactFields.assertValue("normal_chat_held_engine_reused", "false")
         compactFields.assertValue("normal_chat_selected_model_slot", "generic_fallback")
-        compactFields.assertValue("normal_chat_model_path", "/models/gemma.litertlm")
+        compactFields.assertValue("normal_chat_model_path", "unavailable")
         compactFields.assertValue("normal_chat_requested_preferred_backend", "GPU")
         compactFields.assertValue("normal_chat_applied_preferred_backend", "GPU")
         compactFields.assertValue("normal_chat_exception_class", "java.lang.IllegalStateException")
-        compactFields.assertValue("normal_chat_exception_cause_chain", "java.lang.IllegalStateException:create failed")
+        compactFields.assertValue("normal_chat_exception_message", "unavailable")
+        compactFields.assertValue("normal_chat_exception_cause_chain", "java.lang.IllegalStateException")
     }
 }

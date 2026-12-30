@@ -591,7 +591,12 @@ android {
             it.systemProperty("robolectric.conscryptMode", "OFF")
         }
     }
+    // The npuExperiment flavor compiles its factory against LiteRT-LM 0.10.0.
+    val liteRtLm011Flavors = productFlavors.names - "npuExperiment"
     sourceSets {
+        liteRtLm011Flavors.forEach { flavor ->
+            maybeCreate(flavor).java.srcDir("src/liteRtLm011/java")
+        }
         maybeCreate("standardDebug")
         maybeCreate("standardRelease").apply {
             if (standardNpuRuntimeEnabled.get()) {

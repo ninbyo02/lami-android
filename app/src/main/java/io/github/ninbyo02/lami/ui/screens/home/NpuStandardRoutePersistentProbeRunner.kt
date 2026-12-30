@@ -62,28 +62,31 @@ internal object NpuStandardRoutePersistentProbeRunner {
         )
         val modelBeforeLoad = Qairt244ModelPathResolver.snapshotBeforeLoad(modelPath)
         val startedAt = SystemClock.elapsedRealtime()
-        val nativeResult = Qairt244ShortMultitokenSmoke.runPersistentProbe(
-            context = appContext,
-            modelPath = modelPath,
-            runId = "standard_route_reuse_once_${startedAt}",
-            prompt = finalPrompt,
-            maxOutputTokens = request.maxOutputTokens,
-            runCount = 1,
-            holderKey = listOf(
-                HOLDER_KEY_PREFIX,
-                appContext.packageName,
-                modelPath,
-                appContext.applicationInfo.nativeLibraryDir,
-                appContext.cacheDir.absolutePath,
-                request.maxOutputTokens.toString(),
-                modelBeforeLoad?.size?.toString().orEmpty(),
-                modelBeforeLoad?.lastModified?.toString().orEmpty(),
-                modelBeforeLoad?.fileKey?.toString().orEmpty(),
-            ).joinToString(separator = "|"),
-            nativeProbeMode = NATIVE_PROBE_MODE_STANDARD_ROUTE_REUSE_ONCE,
-            promptValidationMode = NpuDiagnosticPromptValidator.UTF8_HIDDEN_TEMPLATE_EXPERIMENT_MODE,
-            unsafeDevBypassPromptLengthGate = false,
-        )
+        val nativeResult = withNativeInferenceScratch(prepareNativeInferenceScratch(appContext)) { directory ->
+            Qairt244ShortMultitokenSmoke.runPersistentProbe(
+                context = appContext,
+                modelPath = modelPath,
+                runId = "standard_route_reuse_once_${startedAt}",
+                prompt = finalPrompt,
+                maxOutputTokens = request.maxOutputTokens,
+                runCount = 1,
+                holderKey = listOf(
+                    HOLDER_KEY_PREFIX,
+                    appContext.packageName,
+                    modelPath,
+                    appContext.applicationInfo.nativeLibraryDir,
+                    appContext.cacheDir.absolutePath,
+                    request.maxOutputTokens.toString(),
+                    modelBeforeLoad?.size?.toString().orEmpty(),
+                    modelBeforeLoad?.lastModified?.toString().orEmpty(),
+                    modelBeforeLoad?.fileKey?.toString().orEmpty(),
+                ).joinToString(separator = "|"),
+                nativeProbeMode = NATIVE_PROBE_MODE_STANDARD_ROUTE_REUSE_ONCE,
+                promptValidationMode = NpuDiagnosticPromptValidator.UTF8_HIDDEN_TEMPLATE_EXPERIMENT_MODE,
+                unsafeDevBypassPromptLengthGate = false,
+                artifactDirectory = directory,
+            )
+        }
         val values = parseKeyValues(nativeResult.resultText)
         val rawOutput = unflatten(values["raw_output"].orEmpty())
         val sanitizer = LocalInferenceResponseSanitizer.sanitize(

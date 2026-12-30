@@ -6,6 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.util.concurrent.CancellationException
 
 class AcSettingLearningStoreTest {
     private val signal = RemoSignal("us", 38, listOf(4500, 4500, 550, 1600, 550))
@@ -52,6 +53,22 @@ class AcSettingLearningStoreTest {
         assertEquals(before, prefs.stored)
         assertEquals(initial, store.load("device-a", AcLearningMode.SWING))
         assertEquals(3, prefs.commits) // start + failed update + rollback
+    }
+
+    @Test fun invalidatedScreenCannotStartACommit() {
+        val prefs = FakePreferences()
+        val store = AcSettingLearningStore(prefs.preferences)
+        val session = store.loadOrCreate("device-a", null, AcLearningMode.SWING)
+        val draft = store.saveDraft(session, signal, endpoint, "スイング")
+        val before = prefs.stored
+        val commits = prefs.commits
+        val invalidated = AcSettingLearningStore(prefs.preferences) { throw CancellationException() }
+
+        assertThrows(CancellationException::class.java) { invalidated.confirm(draft, draft.captures.single().id) }
+        assertThrows(CancellationException::class.java) { invalidated.loadOrCreate("device-b", null, AcLearningMode.SWING) }
+
+        assertEquals(commits, prefs.commits)
+        assertEquals(before, prefs.stored)
     }
 
     @Test fun failedFirstCommitRemovesOnlyTheAttemptedDocument() {

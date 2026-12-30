@@ -14,7 +14,7 @@ class NpuExperimentProbeActivity : Activity() {
             probeName = "galleryprobe",
             modelPath = intent?.getStringExtra("model_path"),
             backendRequested = "NPU",
-            detail = "run_backend_npu_attach_probe=${intent?.getBooleanExtra("run_backend_npu_attach_probe", false) == true} run_engine_initialize_dry_run=${intent?.getBooleanExtra("run_engine_initialize_dry_run", false) == true} run_id=${intent?.getStringExtra("run_id") ?: "unavailable"}",
+            detail = "run_backend_npu_attach_probe=${intent?.getBooleanExtra("run_backend_npu_attach_probe", false) == true} run_engine_initialize_dry_run=${intent?.getBooleanExtra("run_engine_initialize_dry_run", false) == true}",
         )
         if (intent?.getBooleanExtra("run_backend_npu_attach_probe", false) == true) {
             NpuExperimentProbeLogger.runBackendNpuAttachProbe(
@@ -99,9 +99,8 @@ internal object NpuExperimentProbeLogger {
             engineConfigVariant = normalizedVariant,
             engineInitializeDiagnosticFilesClearedBeforeRun = engineInitializeDiagnosticFilesClearedBeforeRun,
         )
-        val applicationInfoNativeLibraryDir = context.applicationInfo?.nativeLibraryDir?.takeIf { it.isNotBlank() }
-        val hardResolvedNativeLibraryDir = snapshot.dispatchNativeLibraryDir?.takeIf { it.isNotBlank() }
-        val selectedNativeLibraryDir = applicationInfoNativeLibraryDir ?: hardResolvedNativeLibraryDir
+        val applicationInfoNativeLibraryDirConfigured = !context.applicationInfo?.nativeLibraryDir.isNullOrBlank()
+        val nativeLibraryDirConfigured = snapshot.dispatchNativeLibraryDirConfigured == true
         val trimmedModelPath = modelPath?.trim()?.takeIf { it.isNotBlank() }
         val request = BackendNpuAttachProbeReportRequest(
             runId = normalizedRunId,
@@ -109,19 +108,18 @@ internal object NpuExperimentProbeLogger {
             engineInitializeOptIn = runEngineInitializeDryRun,
             processAliveAfterProbe = "alive-inside-app-before-script-pidof",
             engineConfigVariant = normalizedVariant,
-            engineConfigCacheDir = engineConfigCacheDirForVariant(normalizedVariant, context),
+            engineConfigCacheDirConfigured = isEngineConfigCacheDirConfigured(normalizedVariant),
             engineConfigMaxNumTokens = engineConfigMaxNumTokensForVariant(normalizedVariant),
             engineConfigMaxNumImages = engineConfigMaxNumImagesForVariant(normalizedVariant),
-            modelCanonicalPath = trimmedModelPath?.let { runCatching { java.io.File(it).canonicalPath }.getOrNull() }.orDashForProbe(),
+            modelCanonicalPathResolved = trimmedModelPath?.let { runCatching { java.io.File(it).canonicalPath }.isSuccess } == true,
             modelPathVariant = modelPathVariantForProbe(trimmedModelPath, normalizedVariant),
             nativeLibraryDirVariant = when {
-                selectedNativeLibraryDir == applicationInfoNativeLibraryDir -> "applicationInfo.nativeLibraryDir"
-                selectedNativeLibraryDir == hardResolvedNativeLibraryDir -> "hard-resolved-nativeLibraryDir"
+                applicationInfoNativeLibraryDirConfigured -> "applicationInfo.nativeLibraryDir"
+                nativeLibraryDirConfigured -> "hard-resolved-nativeLibraryDir"
                 else -> "-"
             },
-            applicationInfoNativeLibraryDir = applicationInfoNativeLibraryDir.orDashForProbe(),
-            contextApplicationInfoNativeLibraryDir = applicationInfoNativeLibraryDir.orDashForProbe(),
-            hardResolvedNativeLibraryDir = hardResolvedNativeLibraryDir.orDashForProbe(),
+            applicationInfoNativeLibraryDirConfigured = applicationInfoNativeLibraryDirConfigured,
+            hardResolvedNativeLibraryDirConfigured = nativeLibraryDirConfigured,
         )
         val txt = BackendNpuAttachProbeReportFormatter.formatText(snapshot, request)
         val md = BackendNpuAttachProbeReportFormatter.formatMarkdown(snapshot, request)
@@ -133,7 +131,7 @@ internal object NpuExperimentProbeLogger {
         context.filesDir.resolve(BACKEND_NPU_ATTACH_PROBE_LATEST_MD).writeText(md)
         Log.i(
             LOG_TAG,
-            "Backend.NPU attach probe written runId=$normalizedRunId phase=$normalizedPhase txt=${txtFile.absolutePath} md=${mdFile.absolutePath}",
+            "Backend.NPU attach probe written runId=$normalizedRunId phase=$normalizedPhase report_written=true",
         )
         NpuEngineLogcatDiagnostics.i(
             event = "backend_npu_attach_probe_end",
@@ -142,7 +140,7 @@ internal object NpuExperimentProbeLogger {
             modelPath = modelPath,
             backendRequested = "NPU",
             maxOutputTokens = request.engineConfigMaxNumTokens.toIntOrNull(),
-            detail = "run_id=$normalizedRunId phase=$normalizedPhase txt=${txtFile.absolutePath} md=${mdFile.absolutePath}",
+            detail = "run_id=$normalizedRunId phase=$normalizedPhase report_written=true",
         )
         } catch (throwable: Throwable) {
             NpuEngineLogcatDiagnostics.e(
@@ -179,7 +177,7 @@ internal object NpuExperimentProbeLogger {
             )
             runMethod.invoke(null, context.applicationContext, runId) as String
         }.getOrElse { throwable ->
-            "qairt244_app_jni_smoke_v1 kotlin failure class=${throwable.javaClass.name} message=${throwable.message ?: "-"}"
+            "qairt244_app_jni_smoke_v1 kotlin failure class=${throwable.javaClass.name}"
         }
         Log.e("QAIRT244_SMOKE", result)
         outputFile.writeText(result + "\n")
@@ -206,7 +204,7 @@ internal object NpuExperimentProbeLogger {
             )
             runMethod.invoke(null, context.applicationContext, modelPath, runId) as String
         }.getOrElse { throwable ->
-            "qairt244_lower_level_single_token_smoke_v1 kotlin failure class=${throwable.javaClass.name} message=${throwable.message ?: "-"}"
+            "qairt244_lower_level_single_token_smoke_v1 kotlin failure class=${throwable.javaClass.name}"
         }
         outputFile.appendText("kotlin_result=$result\n")
     }
@@ -230,10 +228,10 @@ internal object NpuExperimentProbeLogger {
             "Dispatch Runtime Compatibility: " +
                 "current flavor=${snapshot.currentFlavor ?: "unknown"}; " +
                 "applicationId=${snapshot.applicationId ?: "unknown"}; " +
-                "nativeLibraryDir=${snapshot.dispatchNativeLibraryDir ?: "unknown"}; " +
+                "nativeLibraryDirConfigured=${snapshot.dispatchNativeLibraryDirConfigured ?: "unknown"}; " +
                 "nativeLibraryDir exists=${snapshot.dispatchNativeLibraryDirExists ?: "unknown"}; " +
                 "dispatch runtime present in nativeLibraryDir=${snapshot.dispatchRuntimePresentInFlavor ?: "unknown"}; " +
-                "dispatch runtime file path=${snapshot.dispatchRuntimeFilePath ?: "unknown"}; " +
+                "dispatch runtime file present=${snapshot.dispatchRuntimeFilePresent ?: "unknown"}; " +
                 "dispatch runtime file length=${snapshot.dispatchRuntimeFileLength ?: "unknown"}; " +
                 "dispatch runtime sha256=${snapshot.dispatchRuntimeSha256 ?: "unknown"}; " +
                 "expected sha256 match=${snapshot.dispatchRuntimeExpectedSha256Match ?: "unknown"}; " +
@@ -256,7 +254,7 @@ internal object NpuExperimentProbeLogger {
             "Gallery Stack Runtime Compatibility: " +
                 "current flavor=${snapshot.currentFlavor ?: "unknown"}; " +
                 "applicationId=${snapshot.applicationId ?: "unknown"}; " +
-                "nativeLibraryDir=${snapshot.dispatchNativeLibraryDir ?: "unknown"}; " +
+                "nativeLibraryDirConfigured=${snapshot.dispatchNativeLibraryDirConfigured ?: "unknown"}; " +
                 "Gallery stack present=${snapshot.galleryStackExpectedBuildIdMatch ?: false}; " +
                 "liblitertlm_jni.so build id=${snapshot.liteRtLmJniBuildId ?: "unknown"}; " +
                 "libLiteRt.so build id=${snapshot.liteRtBuildId ?: "unknown"}; " +
@@ -286,7 +284,7 @@ internal object NpuExperimentProbeLogger {
             "Custom Build Stack Compatibility: " +
                 "current flavor=${snapshot.currentFlavor ?: "unknown"}; " +
                 "applicationId=${snapshot.applicationId ?: "unknown"}; " +
-                "nativeLibraryDir=${snapshot.dispatchNativeLibraryDir ?: "unknown"}; " +
+                "nativeLibraryDirConfigured=${snapshot.dispatchNativeLibraryDirConfigured ?: "unknown"}; " +
                 "custom stack present=${snapshot.customStackExpectedBuildIdMatch ?: false}; " +
                 "liblitertlm_jni.so build id=${snapshot.liteRtLmJniBuildId ?: "unknown"}; " +
                 "libLiteRt.so build id=${snapshot.liteRtBuildId ?: "unknown"}; " +
@@ -303,11 +301,10 @@ internal object NpuExperimentProbeLogger {
                 "enabled=${snapshot.backendNpuInstantiateProbeEnabled ?: "unknown"}; " +
                 "reason if skipped=${snapshot.backendNpuInstantiateProbeSkipReason ?: "none"}; " +
                 "constructor=${snapshot.backendNpuInstantiateConstructor ?: "Backend.NPU(String)"}; " +
-                "nativeLibraryDir argument=${snapshot.backendNpuInstantiateNativeLibraryDirArgument ?: "unknown"}; " +
+                "nativeLibraryDir argument set=${snapshot.backendNpuInstantiateNativeLibraryDirArgumentSet ?: "unknown"}; " +
                 "instantiate result=${snapshot.backendNpuInstantiateResult ?: "unknown"}; " +
                 "object class=${snapshot.backendNpuInstantiateObjectClass ?: "-"}; " +
                 "exception class=${snapshot.backendNpuInstantiateExceptionClass ?: "-"}; " +
-                "exception message=${snapshot.backendNpuInstantiateExceptionMessage ?: "-"}; " +
                 "root cause=${snapshot.backendNpuInstantiateRootCause ?: "-"}; " +
                 "cause chain=${snapshot.backendNpuInstantiateCauseChain ?: "-"}; " +
                 "warning=${snapshot.backendNpuInstantiateWarning ?: "instantiate-only; object not passed to engine; no inference"}"
@@ -323,7 +320,6 @@ internal object NpuExperimentProbeLogger {
                 "build invoked=${snapshot.backendNpuAttachDryRunBuildInvoked ?: "no"}; " +
                 "build result=${snapshot.backendNpuAttachDryRunBuildResult ?: "skipped"}; " +
                 "exception class=${snapshot.backendNpuAttachDryRunExceptionClass ?: "-"}; " +
-                "exception message=${snapshot.backendNpuAttachDryRunExceptionMessage ?: "-"}; " +
                 "root cause=${snapshot.backendNpuAttachDryRunRootCause ?: "-"}; " +
                 "cause chain=${snapshot.backendNpuAttachDryRunCauseChain ?: "-"}; " +
                 "warning=${snapshot.backendNpuAttachDryRunWarning ?: "attach-dry-run only; no Engine; no Conversation; no inference"}; " +
@@ -350,7 +346,6 @@ internal object NpuExperimentProbeLogger {
                 "created object class=${snapshot.engineConfigNpuDryBuildCreatedObjectClass ?: "-"}; " +
                 "backend getter result class=${snapshot.engineConfigNpuDryBuildBackendGetterResultClass ?: "-"}; " +
                 "exception class=${snapshot.engineConfigNpuDryBuildExceptionClass ?: "-"}; " +
-                "exception message=${snapshot.engineConfigNpuDryBuildExceptionMessage ?: "-"}; " +
                 "root cause=${snapshot.engineConfigNpuDryBuildRootCause ?: "-"}; " +
                 "cause chain=${snapshot.engineConfigNpuDryBuildCauseChain ?: "-"}; " +
                 "warning=${snapshot.engineConfigNpuDryBuildWarning ?: "config-only; not passed to Engine; no inference"}"
@@ -377,15 +372,14 @@ internal object NpuExperimentProbeLogger {
                 "runId=${snapshot.engineInitializeDryRunRunId ?: "-"}; " +
                 "skipped reason=${snapshot.engineInitializeDryRunSkipReason ?: "none"}; " +
                 "explicit opt-in=${snapshot.engineInitializeDryRunExplicitOptIn ?: false}; " +
-                "model path=${snapshot.engineInitializeDryRunModelPath ?: "-"}; " +
+                "model path configured=${snapshot.engineInitializeDryRunModelPathConfigured ?: "-"}; " +
                 "model kind=${snapshot.engineInitializeDryRunModelKind ?: "unknown"}; " +
                 "model file exists=${snapshot.engineInitializeDryRunModelFileExists ?: "unknown"}; " +
                 "model file length=${snapshot.engineInitializeDryRunModelFileLength ?: "unknown"}; " +
                 "model file canRead=${snapshot.engineInitializeDryRunModelFileCanRead ?: "unknown"}; " +
                 "model parent exists=${snapshot.engineInitializeDryRunModelFileParentExists ?: "unknown"}; " +
                 "model parent list count=${snapshot.engineInitializeDryRunModelFileParentListCount ?: "unknown"}; " +
-                "model parent list sample=${snapshot.engineInitializeDryRunModelFileParentListSample.takeIf { it.isNotEmpty() }?.joinToString(",") ?: "-"}; " +
-                "nativeLibraryDir=${snapshot.engineInitializeDryRunNativeLibraryDir ?: "unknown"}; " +
+                "nativeLibraryDirConfigured=${snapshot.engineInitializeDryRunNativeLibraryDirConfigured ?: "unknown"}; " +
                 "Backend.NPU object class=${snapshot.engineInitializeDryRunBackendNpuObjectClass ?: "-"}; " +
                 "EngineConfig object class=${snapshot.engineInitializeDryRunEngineConfigObjectClass ?: "-"}; " +
                 "selected Engine constructor/factory=${snapshot.engineInitializeDryRunSelectedEngineConstructorOrFactory ?: "-"}; " +
@@ -398,7 +392,6 @@ internal object NpuExperimentProbeLogger {
                 "initialize result=${snapshot.engineInitializeDryRunInitializeResult ?: "skipped"}; " +
                 "elapsed ms=${snapshot.engineInitializeDryRunElapsedMs ?: "-"}; " +
                 "exception class=${snapshot.engineInitializeDryRunExceptionClass ?: "-"}; " +
-                "exception message=${snapshot.engineInitializeDryRunExceptionMessage ?: "-"}; " +
                 "root cause=${snapshot.engineInitializeDryRunRootCause ?: "-"}; " +
                 "cause chain=${snapshot.engineInitializeDryRunCauseChain ?: "-"}; " +
                 "UnsatisfiedLinkError detected=${snapshot.engineInitializeDryRunUnsatisfiedLinkErrorDetected ?: false}; " +
@@ -414,7 +407,7 @@ internal object NpuExperimentProbeLogger {
                 "diagnostic files cleared before run=${snapshot.engineInitializeDryRunDiagnosticFilesClearedBeforeRun ?: false}; " +
                 "close invoked=${snapshot.engineInitializeDryRunCloseInvoked ?: "no"}; " +
                 "close result=${snapshot.engineInitializeDryRunCloseResult ?: "skipped"}; " +
-                "diagnostic file=${snapshot.engineInitializeDryRunDiagnosticFilePath ?: "unknown"}; " +
+                "diagnostic file enabled=${snapshot.engineInitializeDryRunDiagnosticFileEnabled ?: "unknown"}; " +
                 "warning=${snapshot.engineInitializeDryRunWarning ?: "initialize-only; no Conversation; no generateResponse; not wired to app inference"}"
         val safetyLine =
             "NPU safety status: " +
@@ -431,7 +424,7 @@ internal object NpuExperimentProbeLogger {
                 listOf(dispatchLine, runtimeVersionLine, galleryStackLine, galleryJavaNativeApiLine, customBuildStackLine, instantiateLine, attachDryRunLine, apiInventoryLine, engineConfigDryBuildLine, connectionCandidateLine, engineApiInventoryLine, engineInitializeDryRunLine, safetyLine).joinToString(separator = "\n", postfix = "\n"),
             )
         }.onFailure { throwable ->
-            Log.e(LOG_TAG, "Failed to write probe result: ${throwable.javaClass.simpleName}: ${throwable.message}")
+            Log.e(LOG_TAG, "Failed to write probe result: ${throwable.javaClass.simpleName}")
         }
     }
 
@@ -470,16 +463,10 @@ internal object NpuExperimentProbeLogger {
             else -> "default"
         }
 
-    private fun engineConfigCacheDirForVariant(
-        variant: String,
-        context: android.content.Context,
-    ): String =
-        when (variant) {
-            "cache-files" -> context.filesDir.resolve("backend_npu_attach_probe_cache").absolutePath
-            "cache-cache" -> context.cacheDir.absolutePath
-            "gallery-like-cache", "gallery-like-all" -> context.cacheDir.absolutePath
-            else -> "null"
-        }
+    private fun isEngineConfigCacheDirConfigured(variant: String): Boolean = when (variant) {
+        "cache-files", "cache-cache", "gallery-like-cache", "gallery-like-all" -> true
+        else -> false
+    }
 
     private fun engineConfigMaxNumTokensForVariant(variant: String): String =
         when (variant) {
@@ -500,15 +487,13 @@ internal object NpuExperimentProbeLogger {
             modelPath == null -> "-"
             engineConfigVariant == "gallery-like-data-data-path" -> "gallery-like-data-data-path"
             engineConfigVariant == "gallery-like-canonical-path" -> "gallery-like-canonical-path"
-            modelPath.startsWith("/data/user/0/") -> "/data/user/0"
-            modelPath.startsWith("/data/data/") -> "/data/data"
+            modelPath.startsWith("/data/user/0/") -> "user-data"
+            modelPath.startsWith("/data/data/") -> "app-data"
             else -> "as-requested"
         }
 
-    private fun String?.orDashForProbe(): String = this?.takeIf { it.isNotBlank() } ?: "-"
-
     private fun sanitizeProbeRunId(value: String): String =
-        value.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifBlank {
+        value.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) } ?: run {
             System.currentTimeMillis().toString()
         }
 

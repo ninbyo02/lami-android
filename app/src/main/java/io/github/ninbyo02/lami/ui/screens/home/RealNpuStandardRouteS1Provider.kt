@@ -161,7 +161,7 @@ internal class RealNpuStandardRouteS1Provider(
                 probeName = "npu_s1_provider",
                 backendRequested = "NPU",
                 maxOutputTokens = rawResult.effectiveMaxOutputTokens,
-                detail = "status=${rawResult.status} reason=${rawResult.reason} " +
+                detail = "status=${rawResult.status.inferenceDiagnosticCode()} route_stage=$providerStage " +
                     "requested_max_output_tokens=${rawResult.requestedMaxOutputTokens} " +
                     "effective_max_output_tokens=${rawResult.effectiveMaxOutputTokens} " +
                     "max_output_tokens_clamped=${maxOutputTokensClamped} " +
@@ -182,8 +182,11 @@ internal class RealNpuStandardRouteS1Provider(
                     ?.takeIf { it.isNotBlank() }
                     ?: REASON_NATIVE_REQUEST_FAILED
             }
+            val diagnosticReason =
+                if (nativeLinkDiagnostics.detected) NPU_STANDARD_ROUTE_NATIVE_LINK_FAILURE_REASON else REASON_NATIVE_REQUEST_FAILED
+            trace("NPU adapter failure type=${throwable.javaClass.name} reason=${npuStandardRouteS1EscapeCopyValue(reason)}")
             NpuS1LogcatDiagnostics.logAdapterFailure(
-                reason = reason,
+                reason = diagnosticReason,
                 throwable = throwable,
                 memorySnapshot = resolveApplicationContext()?.let { appContext ->
                     captureLocalMemorySnapshot(
@@ -193,22 +196,21 @@ internal class RealNpuStandardRouteS1Provider(
                 },
                 promptLength = userPrompt.length,
                 effectiveMaxOutputTokens = effectiveMaxOutputTokens,
+                includeExceptionDetails = false,
             )
-            NpuEngineLogcatDiagnostics.e(
+            NpuEngineLogcatDiagnostics.w(
                 event = "s1_adapter_failure",
                 route = "RealNpuStandardRouteS1Provider.invoke",
-                throwable = throwable,
                 probeName = "npu_s1_provider",
                 backendRequested = "NPU",
                 maxOutputTokens = effectiveMaxOutputTokens,
                 memorySnapshot = resolveApplicationContext()?.let { appContext ->
                     captureLocalMemorySnapshot(appContext, "s1_provider_failure")
                 },
-                detail = "prompt_length=${userPrompt.length} reason=$reason " +
+                detail = "prompt_length=${userPrompt.length} reason=$diagnosticReason exception_class=${throwable.javaClass.name} " +
                     "requested_max_output_tokens=${maxOutputTokensResolution.requestedMaxOutputTokens} " +
-                    "effective_max_output_tokens=${effectiveMaxOutputTokens} " +
-                    "max_output_tokens_clamped=${maxOutputTokensClamped} " +
-                    npuNativeLinkFailureDiagnosticsLines(nativeLinkDiagnostics).joinToString(" "),
+                    "effective_max_output_tokens=$effectiveMaxOutputTokens " +
+                    "max_output_tokens_clamped=$maxOutputTokensClamped",
             )
             RealNpuStandardRouteS1ResultMapper.failure(
                 reason = reason,

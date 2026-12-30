@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class InferenceStatsSheetContentTest {
@@ -511,11 +513,12 @@ class InferenceStatsSheetContentTest {
         assertTrue(text.contains("[推論時間内訳]"))
         assertTrue(text.contains("[コンテキスト使用量]"))
         assertTrue(text.contains("[追加情報]"))
-        assertTrue(text.contains("[DEV診断サマリー]"))
+        assertEquals(BuildConfig.DEBUG, text.contains("[DEV診断サマリー]"))
     }
 
     @Test
     fun `buildInferenceStatsFullCopyText includes memory recovery check in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -587,6 +590,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder create close dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val diagnostics = npuPersistentHolderNativeStubDiagnostics(
             nativeCreateCalled = true,
             nativeCloseCalled = true,
@@ -642,6 +646,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes true engine holder create close dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -702,6 +707,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder run once dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -754,6 +760,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder two turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -828,6 +835,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder five turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -879,6 +887,7 @@ class InferenceStatsSheetContentTest {
 
     @Test
     fun `buildInferenceStatsFullCopyText includes holder ten turn dump in developer copy`() {
+        assumeTrue(BuildConfig.DEBUG)
         val text = buildInferenceStatsFullCopyText(
             includeDeveloperDetails = true,
             stats = InferenceStats(modelName = "local-dev"),
@@ -1354,7 +1363,6 @@ class InferenceStatsSheetContentTest {
                 nnapiDevices = emptyList(),
                 probeSource = "test",
                 externalQairtStageStatus = "present",
-                externalQairtStagePath = "/data/local/tmp/qairt",
                 externalQairtQnnNetRunStatus = "available",
                 externalQairtQnnPlatformValidatorStatus = "available",
                 externalQairtQnnSdkVersion = "v2.46.0.260424121129",
@@ -1367,7 +1375,7 @@ class InferenceStatsSheetContentTest {
 
         val externalQairtSection = sections.first { it.title == "DEV診断: External QAIRT" }
         assertEquals("passed", externalQairtSection.items.first { it.label == "External QAIRT stage" }.value)
-        assertEquals("/data/local/tmp/qairt", externalQairtSection.items.first { it.label == "QAIRT stage path" }.value)
+        assertTrue(externalQairtSection.items.none { "/data/" in it.value })
         assertEquals("available", externalQairtSection.items.first { it.label == "qnn-net-run" }.value)
         assertEquals("available", externalQairtSection.items.first { it.label == "qnn-platform-validator" }.value)
         assertEquals("v2.46.0.260424121129", externalQairtSection.items.first { it.label == "QNN SDK version" }.value)

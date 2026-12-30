@@ -8,7 +8,6 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.litert.LiteRtLmModelCapabilities
@@ -209,7 +208,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
                         .apply { mkdirs() }
                     val startedAt = SystemClock.elapsedRealtime()
                     val activeEngine = Engine(
-                        EngineConfig(
+                        createLiteRtLmEngineConfig(
                             modelPath = modelPath,
                             backend = Backend.NPU(context.applicationInfo.nativeLibraryDir),
                             visionBackend = imageExecutor?.engineBackend(),
@@ -442,7 +441,7 @@ internal object NpuKotlinConversationProductRoute : NpuConversationLifecycle {
             var candidate: Engine? = null
             try {
                 candidate = Engine(
-                    EngineConfig(
+                    createLiteRtLmEngineConfig(
                         modelPath = modelPath,
                         backend = Backend.NPU(context.applicationInfo.nativeLibraryDir),
                         visionBackend = if (visionEnabled) Backend.CPU() else null,
