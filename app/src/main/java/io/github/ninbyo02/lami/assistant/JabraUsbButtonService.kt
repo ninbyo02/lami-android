@@ -28,7 +28,7 @@ class JabraUsbButtonService : Service() {
     @Volatile private var running = false
     @Volatile private var requests = emptyList<UsbRequest>()
     private var worker: Thread? = null
-    private val diagnostics = ArrayDeque<String>()
+    private val diagnostics by lazy { ButtonDiagnosticLog.forFile(this, "jabra-usb-buttons.txt") }
     private val policy = JabraAssistKeyPolicy()
     private val centerPolicy = JabraUsbCenterPolicy()
     private var lastCenterLaunchAtMs = -1L
@@ -119,10 +119,10 @@ class JabraUsbButtonService : Service() {
                     val bytes = ByteArray(buffer.position())
                     buffer.flip()
                     buffer.get(bytes)
-                    // Re-arm before any file/media calls; retain the 2-ms release pulse.
+                    // Re-arm promptly to retain the 2-ms release pulse.
                     buffer.clear()
                     check(checkNotNull(completed).queue(buffer)) { "USB requeue failed" }
-                    record("report=" + bytes.joinToString("") { "%02x".format(it.toInt() and 255) })
+                    record("report=${bytes.toHexString()}")
                     // Call controls remain with the system outside this media-only prototype.
                     check(audio.mode == AudioManager.MODE_NORMAL) { "Call mode: restoring system HID" }
                     check(AssistantSystemSettings.isSelected(this)) { "Default assistant changed: restoring system HID" }
@@ -245,17 +245,11 @@ class JabraUsbButtonService : Service() {
         record("Forward key=$code down=$down")
     }
 
-    @Synchronized private fun record(value: String) {
-        if (diagnostics.size == 64) diagnostics.removeFirst()
-        diagnostics.addLast("${SystemClock.elapsedRealtime()} $value")
-        openFileOutput("jabra-usb-buttons.txt", MODE_PRIVATE).bufferedWriter().use { writer ->
-            diagnostics.forEach { writer.appendLine(it) }
-        }
-    }
+    private fun record(value: String) = diagnostics.record(value)
 
-    @Synchronized override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+    override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
         writer.println("JabraUsb running=$running")
-        diagnostics.forEach(writer::println)
+        diagnostics.snapshot().forEach(writer::println)
         worker?.let { thread ->
             writer.println("Reader state=${thread.state}")
             thread.stackTrace.take(12).forEach { writer.println("  $it") }
