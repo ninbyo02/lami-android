@@ -128,15 +128,26 @@ internal class AndroidGoogleCalendarStore(
                 ?: throw IllegalArgumentException("保存先が利用できません。Googleカレンダーを選び直してください。")
             // Check before every attempt, including retries after an uncertain provider response.
             val duplicateSelection = "${Events.CALENDAR_ID}=? AND ${Events.TITLE}=? AND ${Events.DTSTART}=? AND ${Events.DTEND}=?" +
-                " AND COALESCE(${Events.EVENT_LOCATION}, '')=? AND ${Events.DELETED}=0" +
+                " AND ${Events.EVENT_TIMEZONE}=? AND COALESCE(${Events.EVENT_LOCATION}, '')=?" +
+                " AND COALESCE(${Events.DESCRIPTION}, '')=? AND ${Events.DELETED}=0" +
                 " AND (${Events.STATUS} IS NULL OR ${Events.STATUS}!=${Events.STATUS_CANCELED})"
-            val duplicate = requireNotNull(resolver.query(Events.CONTENT_URI, arrayOf(Events._ID), duplicateSelection,
-                arrayOf(calendarId.toString(), event.title, event.startMillis.toString(), event.endMillis.toString(), event.location), null)) {
+            val duplicateArgs = arrayOf(
+                calendarId.toString(),
+                event.title,
+                event.startMillis.toString(),
+                event.endMillis.toString(),
+                event.timeZone,
+                event.location,
+                event.description,
+            )
+            val duplicate = requireNotNull(
+                resolver.query(Events.CONTENT_URI, arrayOf(Events._ID), duplicateSelection, duplicateArgs, null)
+            ) {
                 "重複する予定を確認できませんでした。登録は開始していません。"
             }.use { if (it.moveToFirst()) ContentUris.withAppendedId(Events.CONTENT_URI, it.getLong(0)) else null }
             if (duplicate != null) {
                 val existing = readEvent(duplicate, calendarId)
-                check(existing.title == event.title && existing.startMillis == event.startMillis && existing.endMillis == event.endMillis && existing.location == event.location) {
+                check(existing == event) {
                     "既存の予定を確認できませんでした。カレンダーを確認してから再試行してください。"
                 }
                 return@withLock receipt(duplicate, calendar, existing, alreadyExists = true)

@@ -13,6 +13,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
+import io.github.ninbyo02.lami.ui.screens.home.calendarSavedMessage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -73,6 +74,41 @@ class AndroidGoogleCalendarStoreTest {
         assertFalse(store.save(2, event).alreadyExists)
         assertFalse(store.save(1, event.copy(location = "別の場所")).alreadyExists)
         assertEquals(3, provider.inserts)
+    }
+
+    @Test fun memoAndTimeZoneDistinguishEventsAndOnlyExactRetriesReportAlreadyRegistered() = runBlocking {
+        val events = listOf(
+            event,
+            event.copy(description = "受付: 20階\nDoctor's note"),
+            event.copy(timeZone = "UTC"),
+        )
+        val saved = events.map { store.save(1, it) }
+
+        assertEquals(3, saved.map { it.uri }.distinct().size)
+        for ((expected, receipt) in events.zip(saved)) {
+            assertEquals(expected, receipt.event)
+            assertFalse(receipt.alreadyExists)
+            assertTrue(calendarSavedMessage(receipt).startsWith("端末のGoogleカレンダーに予定を保存しました。"))
+
+            val retry = store.save(1, expected)
+            assertEquals(expected, retry.event)
+            assertEquals(receipt.uri, retry.uri)
+            assertTrue(retry.alreadyExists)
+            assertTrue(calendarSavedMessage(retry).startsWith("同じ予定が保存先のGoogleカレンダーに登録されています。"))
+        }
+        assertEquals(3, provider.inserts)
+    }
+
+    @Test fun emptyMemoAndLocationMatchOlderRowsStoredAsNull() = runBlocking {
+        val withoutDetails = event.copy(description = "", location = "")
+        val saved = store.save(1, withoutDetails)
+        provider.db.execSQL("UPDATE events SET ${Events.DESCRIPTION}=NULL, ${Events.EVENT_LOCATION}=NULL")
+
+        val retry = store.save(1, withoutDetails)
+        assertTrue(retry.alreadyExists)
+        assertEquals(saved.uri, retry.uri)
+        assertEquals(withoutDetails, retry.event)
+        assertEquals(1, provider.inserts)
     }
 
     @Test fun verifiedSavesAndRetriesRefreshObserversAndRequestAnImmediateSyncOnlyForTheirAccount() = runBlocking {
