@@ -24,6 +24,9 @@ data class IntegratedAssistantRequestState(
 ) {
     val isBusy: Boolean get() = pending != null || active != null
     val isCapturing: Boolean get() = active != null
+
+    internal fun isCaptureDestination(destinationId: String?): Boolean =
+        destinationId != null && captureDestinationId == destinationId
 }
 
 /**
@@ -45,8 +48,9 @@ object IntegratedAssistantRequests {
     fun cancelLatest(): Boolean = queue.cancelLatest()
 
     internal fun cancelIfInFlight(id: Long): Boolean = queue.cancelIfInFlight(id)
+    internal fun cancelForDestination(id: Long, destinationId: String?): Boolean = queue.cancelForDestination(id, destinationId)
     internal fun markDestinationReady(id: Long, destinationId: String): Boolean = queue.markDestinationReady(id, destinationId)
-    internal fun claim(id: Long, destinationId: String? = null): IntegratedAssistantRequest? = queue.claim(id, destinationId)
+    internal fun claim(id: Long, destinationId: String?): IntegratedAssistantRequest? = queue.claim(id, destinationId)
     internal fun updateStatus(id: Long, status: String) = queue.updateStatus(id, status)
     internal fun finish(id: Long): Boolean = queue.finish(id)
 }
@@ -77,9 +81,9 @@ internal class IntegratedAssistantRequestQueue {
     }
 
     @Synchronized
-    fun claim(id: Long, destinationId: String? = null): IntegratedAssistantRequest? {
+    fun claim(id: Long, destinationId: String?): IntegratedAssistantRequest? {
         val current = mutableState.value
-        if (current.captureDestinationId != destinationId) return null
+        if (!current.isCaptureDestination(destinationId)) return null
         val request = current.pending?.takeIf { it.id == id } ?: return null
         mutableState.value = current.copy(
             pending = null,
@@ -119,6 +123,13 @@ internal class IntegratedAssistantRequestQueue {
 
     @Synchronized
     fun cancelLatest(): Boolean = cancel(mutableState.value.latestId)
+
+    /** Screen effects can cancel only the request assigned to their navigation entry. */
+    @Synchronized
+    fun cancelForDestination(id: Long, destinationId: String?): Boolean {
+        if (!mutableState.value.isCaptureDestination(destinationId)) return false
+        return cancelIfInFlight(id)
+    }
 
     /** Disposal after normal completion must leave the transcript eligible for submission. */
     @Synchronized
