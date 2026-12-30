@@ -45,7 +45,7 @@ class BluetoothAssistStandbyService : Service() {
     private var disconnectedAt: Long? = null
     private val policy = BluetoothAssistKeyPolicy()
     private val audioPolicy = BluetoothStandbyAudioPolicy(SystemClock::elapsedRealtime)
-    private val diagnostics = ArrayDeque<String>()
+    private val diagnostics by lazy { ButtonDiagnosticLog.forFile(this, "bluetooth-assist-buttons.txt") }
     private var playbackRegistered = false
     private val playbackMonitor = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
@@ -290,17 +290,11 @@ class BluetoothAssistStandbyService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
-    private fun record(value: String) {
-        if (diagnostics.size == 64) diagnostics.removeFirst()
-        diagnostics.addLast("${SystemClock.elapsedRealtime()} $value")
-        openFileOutput("bluetooth-assist-buttons.txt", MODE_PRIVATE).bufferedWriter().use { writer ->
-            diagnostics.forEach(writer::appendLine)
-        }
-    }
+    private fun record(value: String) = diagnostics.record(value)
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
         writer.println("BluetoothStandby armed=$armed remainingMs=${window?.remaining(SystemClock.elapsedRealtime())}")
-        diagnostics.forEach(writer::println)
+        diagnostics.snapshot().forEach(writer::println)
     }
 
     override fun onDestroy() {
