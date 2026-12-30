@@ -176,12 +176,13 @@ class RemoteUiInstrumentedTest {
         onMain { visibleClick(activity, "remote-learning-details") }
         instrumentation.waitForIdleSync()
         onMain {
-            val text = popupTexts()
+            val close = popupButton("閉じる")
+            val text = close.rootView.findViewById<TextView>(android.R.id.message).text.toString()
             assertTrue("HTTP404を診断に表示しません。", text.replace(" ", "").contains("HTTP404"))
             assertFalse("元の応答が診断に表示されています。", text.contains("not a Remo endpoint"))
             assertFalse("接続先が診断に表示されています。", text.contains(f.server.host))
             assertFalse("Serverヘッダが診断に表示されています。", text.contains("NativeUi/404"))
-            popupButton("閉じる").performClick()
+            close.performClick()
         }
         val latestFile = File(f.context.cacheDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
         val expired = JSONObject(latestFile.readText())
@@ -190,8 +191,9 @@ class RemoteUiInstrumentedTest {
         onMain { visibleClick(activity, "remote-learning-details") }
         instrumentation.waitForIdleSync()
         onMain {
-            assertTrue(popupTexts().contains("表示できる受信診断がありません。"))
-            popupButton("閉じる").performClick()
+            val close = popupButton("閉じる")
+            assertEquals("表示できる受信診断がありません。", close.rootView.findViewById<TextView>(android.R.id.message).text.toString())
+            close.performClick()
         }
         assertFalse("期限切れの受信診断が残っています。", latestFile.exists())
         assertNull("不明な404を自動で再取得しました。", f.server.requests.poll(500, TimeUnit.MILLISECONDS))
