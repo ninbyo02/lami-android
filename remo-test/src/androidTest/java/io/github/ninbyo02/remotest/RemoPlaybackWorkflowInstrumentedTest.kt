@@ -3,7 +3,6 @@ package io.github.ninbyo02.remotest
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.util.AtomicFile
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -13,7 +12,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -22,7 +20,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -122,8 +119,6 @@ class RemoPlaybackWorkflowInstrumentedTest {
         val hadMode = preferences.contains("short_press_playback")
         val originalMode = preferences.getBoolean("short_press_playback", true)
         val originalSignals = store.load()
-        val diagnosticFile = File(target.filesDir, "remo-last-http-response.json")
-        val originalDiagnostic = diagnosticFile.takeIf { it.isFile }?.readBytes()
         val fixture = SavedRemoSignal(UUID.randomUUID().toString(), "再生テスト ${UUID.randomUUID()}", capturedSignal())
 
         LoopbackServer().use { server ->
@@ -188,26 +183,6 @@ class RemoPlaybackWorkflowInstrumentedTest {
                             else editor.remove("short_press_playback")
                         }
                         check(editor.commit()) { "テストで変更した接続先・送信モードを復元できませんでした。" }
-                    },
-                    {
-                        // A unique Server header identifies this fixture's diagnostic write.
-                        // Leave a concurrent response from another source untouched.
-                        if (diagnosticFile.isFile && JSONObject(diagnosticFile.readText())
-                                .optString("server") == server.marker) {
-                            val atomic = AtomicFile(diagnosticFile)
-                            if (originalDiagnostic == null) {
-                                atomic.delete()
-                            } else {
-                                val output = atomic.startWrite()
-                                try {
-                                    output.write(originalDiagnostic)
-                                    atomic.finishWrite(output)
-                                } catch (error: Throwable) {
-                                    atomic.failWrite(output)
-                                    throw error
-                                }
-                            }
-                        }
                     },
                 )
                 var cleanupFailure: Throwable? = null
