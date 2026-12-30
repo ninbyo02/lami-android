@@ -149,10 +149,14 @@ internal fun calendarAppointmentDraft(prompt: String, recognizedText: String = "
     val date = dates.distinct().singleOrNull()?.takeUnless { invalidDate }
     if (date == null) notes += if (dates.distinct().size > 1) "日付の候補が複数あります。開始日・終了日を指定してください。" else "日付を読み取れませんでした。入力してください。"
 
-    val ranges = timeRange.findAll(text).map { parseTime(it.groupValues[1]) to parseTime(it.groupValues[2]) }.toList()
-    val times = ranges.distinct().singleOrNull()?.takeIf { it.first != null && it.second != null }
-    val singleTime = if (ranges.isEmpty()) timeToken.findAll(text).mapNotNull { parseTime(it.value) }.distinct().singleOrNull() else null
-    if (times == null) notes += if (ranges.distinct().size > 1) "時間帯の候補が複数あります。開始・終了時刻を指定してください。" else "開始・終了時刻を確認して入力してください。終了時刻は自動で補いません。"
+    val ranges = timeRange.findAll(text)
+        .map { parseTime(it.groupValues[1]) to parseTime(it.groupValues[2]) }
+        .distinct().toList()
+    val times = ranges.singleOrNull()?.takeIf { it.first != null && it.second != null }
+    val singleTime = if (ranges.isEmpty()) {
+        timeToken.findAll(text).map { parseTime(it.value) }.distinct().singleOrNull()
+    } else null
+    if (times == null) notes += if (ranges.size > 1) "時間帯の候補が複数あります。開始・終了時刻を指定してください。" else "開始・終了時刻を確認して入力してください。終了時刻は自動で補いません。"
 
     fun field(labels: String): String? = Regex("(?<![\\p{L}\\p{N}])(?:$labels)\\s*[:：]\\s*([^\\n]+)").find(text)?.groupValues?.get(1)
         ?.trim()?.take(1000)?.takeIf { it.isNotBlank() }
@@ -185,7 +189,9 @@ internal fun calendarAppointmentDraft(prompt: String, recognizedText: String = "
         facilityLocationDerived = explicitLocation == null && facility.candidates.isNotEmpty())
 }
 
-private const val TIME_SOURCE = "(?:(?:午前|午後)\\s*)?[0-9]{1,2}\\s*(?::\\s*[0-9]{2}|時(?:\\s*[0-9]{1,2}\\s*分?)?(?:\\s*半)?)"
+// Read whole digit runs so parseTime can reject malformed standalone times and range endpoints.
+private const val TIME_SOURCE =
+    "(?<![0-9])(?:(?:午前|午後)\\s*)?[0-9]++\\s*(?::\\s*[0-9]++|時(?:\\s*[0-9]++\\s*分?)?(?:\\s*半)?)(?![0-9])"
 private val timeToken = Regex(TIME_SOURCE)
 private val timeRange = Regex("($TIME_SOURCE)\\s*(?:[~〜～‐−－–—-]|から|至|(?i:to))\\s*($TIME_SOURCE)")
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
