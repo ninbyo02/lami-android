@@ -142,7 +142,7 @@ class GoogleCalendarProviderInstrumentedTest {
         } finally { sandbox.close() }
     }
 
-    @Test fun aVerifiedSavePublishesTheEventAndDayViewAndRequestsImmediateAccountSync() = runBlocking {
+    @Test fun aVerifiedSavePublishesTheEventAndDayViewWithoutManualSyncForAnUnsharedAccount() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("calendarProviderSandbox") == "true")
         assumeTrue(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -159,17 +159,12 @@ class GoogleCalendarProviderInstrumentedTest {
         resolver.registerContentObserver(Instances.CONTENT_URI, false, observer)
         try {
             var syncRequests = 0
-            val store = AndroidGoogleCalendarStore(context) { selected, authority, extras ->
-                // This disposable account is not shared through AccountManager.
-                assertNull(selected)
-                assertEquals(CalendarContract.AUTHORITY, authority)
-                assertTrue(extras.getBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL))
-                assertTrue(extras.getBoolean(android.content.ContentResolver.SYNC_EXTRAS_EXPEDITED))
+            val store = AndroidGoogleCalendarStore(context) { _, _, _ ->
                 syncRequests++
             }
             val event = CalendarAppointmentDraft("表示更新テスト", "2026-12-19", "08:45", "2026-12-19", "09:30", "Asia/Tokyo").event()
             val saved = store.save(sandbox.id, event)
-            assertTrue(saved.syncRequested)
+            assertFalse(saved.syncRequested)
             assertTrue("Both event details and day views must be notified", refreshed.await(5, TimeUnit.SECONDS))
             val day = CalendarQuery(LocalDate.parse("2026-12-19"), LocalDate.parse("2026-12-20"), ZoneId.of("Asia/Tokyo"))
             val immediate = store.read(day).entries.single { it.calendar.id == sandbox.id }
@@ -178,7 +173,8 @@ class GoogleCalendarProviderInstrumentedTest {
             val retry = store.save(sandbox.id, event)
             assertEquals(saved.uri, retry.uri)
             assertTrue(retry.alreadyExists)
-            assertEquals(2, syncRequests)
+            assertFalse(retry.syncRequested)
+            assertEquals(0, syncRequests)
             assertEquals(1, store.read(day).entries.count { it.calendar.id == sandbox.id })
         } finally {
             resolver.unregisterContentObserver(observer)
