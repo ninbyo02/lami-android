@@ -22,7 +22,11 @@ import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
 import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.IrRemoteAction
 import io.github.ninbyo02.lami.infrared.IrRemoteDevice
+import io.github.ninbyo02.lami.infrared.NatureCloudAcFixedButton
 import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
+import io.github.ninbyo02.lami.infrared.RemoteControlApi
+import io.github.ninbyo02.lami.infrared.RemoteControlPorts
+import io.github.ninbyo02.lami.infrared.RemoteControlResult
 import io.github.ninbyo02.lami.infrared.RemoteModel
 import io.github.ninbyo02.lami.infrared.ToshibaAcAuxSavedState
 import io.github.ninbyo02.lami.infrared.ToshibaAcAuxStateStore
@@ -36,6 +40,7 @@ import io.github.ninbyo02.lami.infrared.ToshibaAcTimerSelection
 import io.github.ninbyo02.lami.infrared.appendToshibaAcActions
 import io.github.ninbyo02.lami.infrared.bindToshibaAcSwing
 import io.github.ninbyo02.lami.infrared.boundToshibaAcSwingAction
+import io.github.ninbyo02.lami.infrared.newRemoteControlRequestId
 import io.github.ninbyo02.lami.infrared.toshibaAcDirectionSignal
 import io.github.ninbyo02.lami.infrared.toshibaAcSignal
 import io.github.ninbyo02.lami.infrared.toshibaAcTimerSignal
@@ -43,6 +48,8 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -148,6 +155,75 @@ class ToshibaAcAuxInstrumentedTest {
     }
 
     @Test
+    fun delayedUiCompletionKeepsTheLaterApiDirectionInHistory() = withFixture { f ->
+        val timerSelection = ToshibaAcTimerSelection(onMinutes = 60)
+        f.auxiliary.save(f.device.id, ToshibaAcAuxSavedState(timerSelection))
+        val activity = f.open()
+        val api = f.api()
+        val revision = api.catalog().devices.single { it.id == f.device.id }.revision
+        val worker = Executors.newSingleThreadExecutor()
+        val latest = ToshibaAcAuxSavedState(timerSelection, ToshibaAcDirection.HIGH, "風向：${ToshibaAcDirection.HIGH.label}")
+        try {
+            onMain {
+                assertTrue(key(activity, "DIRECTION").performClick())
+                // Keep the UI callback queued while the first worker finishes and the API sends.
+                val request = InfraredRemotesActivity::class.java.getDeclaredField("requestFuture")
+                    .apply { isAccessible = true }.get(activity) as Future<*>
+                request.get(3, TimeUnit.SECONDS)
+                val result = worker.submit<RemoteControlResult> {
+                    api.sendAcFixedButton(f.device.id, NatureCloudAcFixedButton.TILT, newRemoteControlRequestId(), revision)
+                }.get(3, TimeUnit.SECONDS)
+                assertTrue(result.message, result.ok && result.emitted)
+                assertNull(result.historyWarning)
+                assertEquals(latest, f.auxiliary.get(f.device.id))
+            }
+        } finally { worker.shutdownNow() }
+        instrumentation.waitForIdleSync()
+        assertEquals(listOf(toshibaAcDirectionSignal(ToshibaAcDirection.TOP),
+            toshibaAcDirectionSignal(ToshibaAcDirection.HIGH)), f.sender.signals.toList())
+        assertEquals(latest, f.auxiliary.get(f.device.id))
+        onMain { assertEquals(latest.lastSentLabel, label(activity, "ac-aux-last-sent").substringAfter('\n')) }
+        f.assertUnrelatedPreserved()
+    }
+
+    @Test
+    fun timerSelectionKeepsTheLatestHistoryWhileTheApiIsSending() = withFixture { f ->
+        val activity = f.open()
+        val api = f.api()
+        val revision = api.catalog().devices.single { it.id == f.device.id }.revision
+        val worker = Executors.newSingleThreadExecutor()
+        val gate = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        f.sender.gate.set(gate)
+        f.sender.entered.set(entered)
+        try {
+            val request = worker.submit<RemoteControlResult> {
+                api.sendAcFixedButton(f.device.id, NatureCloudAcFixedButton.TILT, newRemoteControlRequestId(), revision)
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            onMain { assertTrue(key(activity, "TIMER_ON").performClick()) }
+            assertEquals(ToshibaAcAuxSavedState(), f.auxiliary.get(f.device.id))
+            gate.countDown()
+            val result = request.get(3, TimeUnit.SECONDS)
+            assertTrue(result.message, result.ok && result.emitted)
+            assertNull(result.historyWarning)
+        } finally {
+            gate.countDown()
+            worker.shutdownNow()
+        }
+        val sent = ToshibaAcAuxSavedState(direction = ToshibaAcDirection.TOP,
+            lastSentLabel = "風向：${ToshibaAcDirection.TOP.label}")
+        assertEquals(sent, f.auxiliary.get(f.device.id))
+        onMain {
+            key(activity, "TIMER_ON").performClick() // Refresh the stale display.
+            key(activity, "TIMER_ON").performClick()
+        }
+        assertEquals(sent.copy(timerSelection = ToshibaAcTimerSelection(onMinutes = 30)), f.auxiliary.get(f.device.id))
+        assertEquals(listOf(toshibaAcDirectionSignal(ToshibaAcDirection.TOP)), f.sender.signals.toList())
+        f.assertUnrelatedPreserved()
+    }
+
+    @Test
     fun cancellationSendsOneNormalStateOnlyWhileRunningAndStoppedOffOnlyCannotTransmit() = withFixture { f ->
         f.auxiliary.save(f.device.id, ToshibaAcAuxSavedState(ToshibaAcTimerSelection(60, 120)))
         var activity = f.open()
@@ -207,17 +283,21 @@ class ToshibaAcAuxInstrumentedTest {
         assertEquals(beforeAux, f.auxiliary.get(f.device.id))
         assertEquals(ToshibaAcAuxSavedState(), f.auxiliary.get(f.second.id))
         select(activity, f.device)
+        val secondHistory = ToshibaAcAuxSavedState(direction = ToshibaAcDirection.LOW,
+            lastSentLabel = "風向：${ToshibaAcDirection.LOW.label}")
+        f.auxiliary.save(f.second.id, secondHistory)
         val gate = CountDownLatch(1)
         val entered = CountDownLatch(1)
         f.sender.gate.set(gate); f.sender.entered.set(entered)
         onMain { key(activity, "TIMER_SEND").performClick() }
         assertTrue(entered.await(2, TimeUnit.SECONDS))
-        select(activity, f.light)
+        select(activity, f.second)
         gate.countDown()
         waitUntil("対象変更前に開始した模擬送信が終了しません。") { f.sender.active.get() == 0 }
         instrumentation.waitForIdleSync()
         assertEquals("対象変更後に元の機器の履歴を書きました。", beforeAux, f.auxiliary.get(f.device.id))
         assertEquals(beforeMain, f.states.get(f.device.id))
+        assertEquals(secondHistory, f.auxiliary.get(f.second.id))
         assertEquals(1, f.sender.calls.get())
         f.sender.gate.set(null); f.sender.entered.set(null)
         f.finish()
@@ -256,6 +336,15 @@ class ToshibaAcAuxInstrumentedTest {
         val states = ToshibaAcStateStore(context)
         val auxiliary = ToshibaAcAuxStateStore(context)
         val sender = FakeSender()
+        fun api() = RemoteControlApi(RemoteControlPorts(
+            loadDevices = store::load,
+            capabilities = PhoneInfraredSender(context)::capabilities,
+            transmit = sender::send,
+            loadAcState = states::get,
+            saveAcState = states::save,
+            loadAcAuxState = auxiliary::get,
+            saveAcAuxState = auxiliary::save,
+        ))
         private var activity: InfraredRemotesActivity? = null
         private fun callback(created: (InfraredRemotesActivity) -> Unit = {}) = ActivityLifecycleCallback { next, stage ->
             if (next is InfraredRemotesActivity && stage == Stage.CREATED) {
