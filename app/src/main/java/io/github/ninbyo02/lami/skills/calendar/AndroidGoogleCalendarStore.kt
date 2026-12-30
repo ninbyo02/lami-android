@@ -43,7 +43,7 @@ internal fun hasCalendarReadPermission(context: Context): Boolean =
 /** Writes through the device's Google sync adapter; this does not assert cloud sync completion. */
 internal class AndroidGoogleCalendarStore(
     context: Context,
-    private val requestSync: (Account?, String, Bundle) -> Unit = ContentResolver::requestSync,
+    private val requestSync: (Account, String, Bundle) -> Unit = ContentResolver::requestSync,
 ) : GoogleCalendarStore, GoogleCalendarReader {
     private val app = context.applicationContext
     private val resolver: ContentResolver get() = app.contentResolver
@@ -191,13 +191,13 @@ internal class AndroidGoogleCalendarStore(
     }
 }
 
-/** Request immediate calendar sync without changing settings or requiring account-sharing permission. */
+/** Refresh calendar views and request immediate sync only for the selected, visible account. */
 @Suppress("DEPRECATION")
 internal fun refreshGoogleCalendar(
     context: Context,
     eventUri: Uri,
     calendar: GoogleCalendar,
-    requestSync: (Account?, String, Bundle) -> Unit = ContentResolver::requestSync,
+    requestSync: (Account, String, Bundle) -> Unit = ContentResolver::requestSync,
 ): Boolean {
     val resolver = context.contentResolver
     // Some calendar views observe the table URI rather than descendants of the
@@ -206,13 +206,11 @@ internal fun refreshGoogleCalendar(
         try { resolver.notifyChange(uri, null, false) } catch (_: RuntimeException) { /* The event is already saved. */ }
     }
     if (calendar.account.isBlank()) return false
-    // Calendar permission exposes the save destination, but need not make its
-    // account visible to AccountManager. Android silently drops an account-scoped
-    // request in that case. A null account is the public calendar-wide sync API.
-    val visible = try {
-        AccountManager.get(context).getAccountsByType("com.google").any { it.name == calendar.account }
-    } catch (_: SecurityException) { false }
-    val account = if (visible) Account(calendar.account, "com.google") else null
+    // A writable calendar can have an account that is hidden from this app.
+    // In that case, leave cloud sync to the device's normal sync settings.
+    val account = try {
+        AccountManager.get(context).getAccountsByType("com.google").firstOrNull { it.name == calendar.account }
+    } catch (_: SecurityException) { null } ?: return false
     return try {
         requestSync(account, CalendarContract.AUTHORITY, Bundle().apply {
             putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
