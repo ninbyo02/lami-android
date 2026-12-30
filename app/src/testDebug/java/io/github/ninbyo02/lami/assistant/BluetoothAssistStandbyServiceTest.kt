@@ -35,7 +35,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [BluetoothConversationRouteTest.CallTrackShadow::class,
-    BluetoothAssistStandbyServiceTest.StandbySessionShadow::class])
+    BluetoothAssistStandbyServiceTest.StandbySessionShadow::class, BlockingButtonDiagnosticWriteShadow::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class BluetoothAssistStandbyServiceTest {
     // The framework session is a binder-backed object; capture the callback the service installs.
@@ -101,6 +101,17 @@ class BluetoothAssistStandbyServiceTest {
     @Test
     fun virtualKeyShortPressOnlyOpensConfirmation() {
         assertConfirmationOnly(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    }
+
+    @Test
+    fun mediaKeyOpensConfirmationWhileDiagnosticWriteIsBlocked() {
+        BlockingButtonDiagnosticWriteShadow.block("bluetooth-assist-buttons.txt").use { write ->
+            callback.onPlay()
+            write.awaitStart()
+
+            assertConfirmationOnly(KeyCharacterMap.VIRTUAL_KEYBOARD)
+            write.assertBlocked()
+        }
     }
 
     @Test
