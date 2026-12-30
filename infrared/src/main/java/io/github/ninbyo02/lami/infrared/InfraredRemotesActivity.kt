@@ -1355,13 +1355,24 @@ open class InfraredRemotesActivity : Activity() {
         return base to auxiliary
     }
 
+    private fun saveToshibaAuxSelection(
+        device: IrRemoteDevice,
+        update: (ToshibaAcAuxSavedState) -> ToshibaAcAuxSavedState,
+    ): Pair<ToshibaAcSavedState, ToshibaAcAuxSavedState> {
+        val (base, updated) = withManualControl {
+            val (base, auxiliary) = currentToshibaAuxSettings(device)
+            val updated = update(auxiliary)
+            toshibaAcAuxStates.save(device.id, updated)
+            base to updated
+        }
+        showToshibaAcAux(device.id, updated)
+        return base to updated
+    }
+
     private fun editToshibaAcTimers(device: IrRemoteDevice, selection: ToshibaAcTimerSelection) {
         if (!canRequestToshibaAux(device)) return
         try {
-            val (_, latest) = currentToshibaAuxSettings(device)
-            val updated = latest.copy(timerSelection = selection)
-            toshibaAcAuxStates.save(device.id, updated)
-            showToshibaAcAux(device.id, updated)
+            saveToshibaAuxSelection(device) { it.copy(timerSelection = selection) }
             report("予約する時間を選択しました。「選んだ予約を送信」で本体へ送ります。")
         } catch (error: Exception) { report(error.message.orEmpty(), true) }
     }
@@ -1371,11 +1382,8 @@ open class InfraredRemotesActivity : Activity() {
         val snapshot = operationSnapshot() ?: return
         if (!verifyToshibaAcRoute(operationApi(device), device, snapshot, displayedCloudLink = false)) return
         try {
-            val (base, auxiliary) = currentToshibaAuxSettings(device)
-            val updated = auxiliary.copy(direction = direction)
             val signal = toshibaAcDirectionSignal(direction)
-            toshibaAcAuxStates.save(device.id, updated)
-            showToshibaAcAux(device.id, updated)
+            val (base, updated) = saveToshibaAuxSelection(device) { it.copy(direction = direction) }
             sendToshibaAux(device, base, updated, signal, "風向：${direction.label}", cancelTimers = false)
         } catch (error: Exception) { report(error.message.orEmpty(), true) }
     }
@@ -1414,28 +1422,34 @@ open class InfraredRemotesActivity : Activity() {
                     toshibaAcStates.get(device.id) != base || toshibaAcAuxStates.get(device.id) != auxiliary)
                     throw IOException("対象・設定・画面が変わったため、補助操作を送信しませんでした。")
                 transmitUsingSnapshot(signal, snapshot)
+                // Commit the history before the API can send the next operation.
+                runCatching { saveToshibaAuxHistory(device, base, auxiliary, label, cancelTimers) }.isSuccess
             }
-        }) {
-            var historySaved = true
-            if (currentToshibaAcTarget(device)) {
-                runCatching {
-                    val latest = toshibaAcAuxStates.get(device.id)
-                    val updated = latest.copy(
-                        timerSelection = if (cancelTimers && latest.timerSelection == auxiliary.timerSelection)
-                            ToshibaAcTimerSelection() else latest.timerSelection,
-                        lastSentLabel = label,
-                    )
-                    toshibaAcAuxStates.save(device.id, updated)
-                    showToshibaAcAux(device.id, updated)
-                    if (cancelTimers) {
-                        val current = toshibaAcStates.get(device.id)
-                        toshibaAcStates.save(device.id, current.copy(lastSent = base.desired))
-                        showToshibaAcState(device.id, current.copy(lastSent = base.desired))
-                    }
-                }.onFailure { historySaved = false }
-            }
+        }) { historySaved ->
+            if (currentToshibaAcTarget(device)) refreshToshibaAcState(device)
             report(if (historySaved) "補助操作の送信処理が完了しました。本体の反応・予約表示を確認してください。"
                 else "送信処理は完了しましたが、履歴を保存できませんでした。", !historySaved)
+        }
+    }
+
+    private fun saveToshibaAuxHistory(
+        device: IrRemoteDevice,
+        base: ToshibaAcSavedState,
+        auxiliary: ToshibaAcAuxSavedState,
+        label: String,
+        cancelTimers: Boolean,
+    ) {
+        // Share the device store's monitor so removal cannot race the target check and save.
+        synchronized(preferences) {
+            if (!currentToshibaAcTarget(device)) return
+            val latest = toshibaAcAuxStates.get(device.id)
+            val timerSelection = if (cancelTimers && latest.timerSelection == auxiliary.timerSelection)
+                ToshibaAcTimerSelection() else latest.timerSelection
+            toshibaAcAuxStates.save(device.id, latest.copy(timerSelection = timerSelection, lastSentLabel = label))
+            if (cancelTimers) {
+                val current = toshibaAcStates.get(device.id)
+                toshibaAcStates.save(device.id, current.copy(lastSent = base.desired))
+            }
         }
     }
 
@@ -1663,11 +1677,14 @@ open class InfraredRemotesActivity : Activity() {
         }
     }
 
-    private fun <T> withManualTransmission(work: () -> T): T {
+    private fun <T> withManualTransmission(work: () -> T): T =
+        withManualControl { synchronized(transmitLock, work) }
+
+    private fun <T> withManualControl(work: () -> T): T {
         val owner = Any()
         if (!controlCoordinator.tryBeginExclusiveSession(owner))
             throw IOException("別のリモコン操作が進行中です。操作が終わってからお試しください。")
-        try { return synchronized(transmitLock) { work() } }
+        try { return work() }
         finally { controlCoordinator.endExclusiveSession(owner) }
     }
 
