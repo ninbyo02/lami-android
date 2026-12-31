@@ -669,7 +669,7 @@ class OllamaViewModel(
                 // a write that was already in progress when the old job was cancelled.
                 withContext(NonCancellable) {
                     settingsPreferences.clearPendingLemonadeAutoUnloadIf {
-                        remoteRequests.isActive(requestGeneration)
+                        remoteRequests.currentGeneration == requestGeneration
                     }
                 }
             }
