@@ -116,8 +116,17 @@ class StrataDeviceTimeSharingTest {
                 val toolName = request.getJSONArray("tools").getJSONObject(0)
                     .getJSONObject("function").getString("name")
                 val call = JSONObject().put("index", 0).put("id", "time_request").put("type", "function")
-                    .put("function", JSONObject().put("name", toolName).put("arguments", "{}"))
-                output.writeChunk(JSONObject().put("tool_calls", JSONArray().put(call)), finishReason = "tool_calls")
+                    .put("function", JSONObject().put("name", toolName).put("arguments", "{"))
+                output.writeChunk(
+                    JSONObject().put("content", "確認します。").put("tool_calls", JSONArray().put(call)),
+                    finishReason = null,
+                )
+                val finalFragment = JSONObject().put("index", 0)
+                    .put("function", JSONObject().put("arguments", "}"))
+                output.writeChunk(
+                    JSONObject().put("tool_calls", JSONArray().put(finalFragment)),
+                    finishReason = "tool_calls",
+                )
             } else {
                 output.writeChunk(JSONObject().put("content", "端末時刻を確認しました。"))
             }
@@ -126,12 +135,16 @@ class StrataDeviceTimeSharingTest {
                 settings.saveStrataDeviceTimeSharing("${server.url}/", true)
                 val before = Instant.now().truncatedTo(ChronoUnit.SECONDS)
                 vm.sendPrompt("今何時？", "fixture-model", includeHistory = false)
-                assertEquals("端末時刻を確認しました。", (vm.uiState.value as UiState.Success).outputText)
+                assertEquals("確認します。\n\n端末時刻を確認しました。", (vm.uiState.value as UiState.Success).outputText)
 
                 assertEquals(2, requests.size)
                 assertTrue(requests[0].has("tools"))
                 assertFalse(requests[1].has("tools"))
                 val messages = requests[1].getJSONArray("messages")
+                val assistant = messages.getJSONObject(messages.length() - 2)
+                assertEquals("確認します。", assistant.getString("content"))
+                val function = assistant.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function")
+                assertEquals("{}", function.getString("arguments"))
                 val result = messages.getJSONObject(messages.length() - 1)
                 assertEquals("tool", result.getString("role"))
                 assertEquals("time_request", result.getString("tool_call_id"))
@@ -181,7 +194,7 @@ class StrataDeviceTimeSharingTest {
         listOfNotNull(url.takeIf(String::isNotBlank)?.let { BaseUrl(url = it, isActive = true) })
     }
 
-    private fun BufferedWriter.writeChunk(delta: JSONObject, finishReason: String = "stop") {
+    private fun BufferedWriter.writeChunk(delta: JSONObject, finishReason: String? = "stop") {
         val choice = JSONObject().put("delta", delta).put("finish_reason", finishReason)
         write("data: ${JSONObject().put("choices", JSONArray().put(choice))}\n\n")
     }
