@@ -64,7 +64,7 @@ internal class SherpaOfflineAsrEngine(
     }
 }
 
-private class OfflineSessionResources(
+internal class OfflineSessionResources(
     val fingerprint: String,
     val pcm: ShortArray,
     val recognizer: SherpaOfflineRecognizer,
@@ -79,7 +79,7 @@ private class OfflineSessionResources(
     }
 }
 
-private class SherpaOfflineAsrSession(
+internal class SherpaOfflineAsrSession(
     resources: OfflineSessionResources,
     private val modelId: String,
     private val modelVersion: String,
@@ -115,11 +115,11 @@ private class SherpaOfflineAsrSession(
         check(sampleCount > 0) { "offline ASR session has no speech" }
         terminal = true
         val acceptedSampleCount = sampleCount
-        val samples = FloatArray(acceptedSampleCount)
-        for (index in 0 until acceptedSampleCount) {
-            samples[index] = active.pcm[index] / PCM_SCALE
+        val samples = try {
+            FloatArray(acceptedSampleCount) { index -> active.pcm[index] / PCM_SCALE }
+        } finally {
+            zeroizePcm(active.pcm)
         }
-        zeroizePcm(active.pcm)
 
         val text = try {
             active.recognizer.transcribe(samples).trim()
