@@ -29,6 +29,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,6 +38,49 @@ import org.junit.Test
 
 /** Explicit on-device replay of the production realtime voice; no LLM is simulated. */
 class LamiQwenRealtimeInstrumentedTest {
+    @Test
+    fun retainsRealtimeAttemptDataOnlyAfterOptIn(): Unit = runBlocking {
+        assumeTrue("Pass -e qwenRealtimePrivacy true",
+            InstrumentationRegistry.getArguments().getString("qwenRealtimePrivacy") == "true")
+        assumeTrue("Requires an arm64 Android device", "arm64-v8a" in Build.SUPPORTED_ABIS)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val model = withContext(Dispatchers.IO) { qwenAuditionModels(context).single { it.id == VOICE_ID } }
+        assertNull(model.unavailableReason, model.unavailableReason)
+        val session = model.open()
+        val diagnostics = session as LamiQwenRealtimeDiagnostics
+        fun attempt() = diagnostics.realtimeDiagnostics(includeAttempt = true)
+        suspend fun speak() {
+            var samples = 0
+            withTimeout(180_000L) { session.stream(SHORT_TEXT) { samples += it.size } }
+            assertTrue("Realtime synthesis must emit PCM", samples > 0)
+        }
+        try {
+            speak()
+            assertFalse(attempt().has("last_attempt_token_ids"))
+            assertFalse(attempt().has("recent_attempt_timings"))
+
+            diagnostics.setAttemptDiagnosticsEnabled(true)
+            assertEquals("not_started", attempt().getString("last_attempt_status"))
+            assertEquals(0, attempt().getJSONArray("last_attempt_token_ids").length())
+            assertEquals(0, attempt().getJSONArray("recent_attempt_timings").length())
+            speak()
+            assertFalse(diagnostics.realtimeDiagnostics().has("last_attempt_token_ids"))
+            val recorded = attempt()
+            assertTrue(recorded.getJSONArray("last_attempt_token_ids").length() > 0)
+            assertTrue(recorded.getJSONArray("last_attempt_codes").length() > 0)
+            assertTrue(recorded.getJSONArray("recent_attempt_timings").length() > 0)
+
+            diagnostics.setAttemptDiagnosticsEnabled(false)
+            assertFalse(attempt().has("last_attempt_token_ids"))
+            diagnostics.setAttemptDiagnosticsEnabled(true)
+            assertEquals("not_started", attempt().getString("last_attempt_status"))
+            assertEquals(0, attempt().getJSONArray("recent_attempt_timings").length())
+        } finally {
+            withContext(NonCancellable) { session.close() }
+        }
+        assertFalse(attempt().has("last_attempt_token_ids"))
+    }
+
     @Test
     @Suppress("DEPRECATION")
     fun measuresRealtimeVoiceGenerationAndPlayback(): Unit = runBlocking<Unit> {
@@ -194,6 +238,7 @@ class LamiQwenRealtimeInstrumentedTest {
         audible: Boolean,
         stopAfterFirst: Boolean = false,
     ): Observation = withTimeout(180_000) {
+        diagnostics.setAttemptDiagnosticsEnabled(true)
         val before = diagnostics.realtimeDiagnostics()
         val anchorNs = SystemClock.elapsedRealtimeNanos()
         val anchorMs = SystemClock.elapsedRealtime()
