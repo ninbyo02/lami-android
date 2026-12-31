@@ -36,7 +36,6 @@ import org.json.JSONObject
 
 private const val SUPERTONIC_SAMPLE_RATE = 44_100
 private const val SUPERTONIC_THREADS = 4
-private const val SUPERTONIC_TAIL_FRAMES = 32
 internal const val SUPERTONIC_LIVE_CPU_MAX_CODE_POINTS = 16
 private const val DURATION = "duration_predictor.int8.onnx"
 private const val TEXT_ENCODER = "text_encoder.int8.onnx"
@@ -105,8 +104,7 @@ internal fun supertonicAuditionModels(
     require(threads in 1..8)
     require(generationStepsOverride == null || generationStepsOverride in 5..10)
     require(generationSeedOverride == null || generationSeedOverride in listOf(42, 17, 73))
-    require(vocoderFrames == null || vocoderFrames in 0..256)
-    require(vocoderTailFrames == null || vocoderTailFrames == 0 || (vocoderTailFrames in 1..256 && vocoderFrames != 0))
+    LamiSupertonicVocoderWindowPolicy.validate(vocoderFrames, vocoderTailFrames)
     check(((vocoderTailFrames ?: 0) == 0 && !profileStages) || LamiSupertonicStreamingRuntime.diagnosticsAvailable) {
         "The Supertonic profiling runtime is required for stage timing and separate tail windows"
     }
@@ -151,7 +149,7 @@ internal fun supertonicAuditionModels(
             vocoderTailFrames != null -> vocoderTailFrames.takeIf { it > 0 }
             vocoderFrames == null && (profile.folder == "light5" || sarahGpuBundle != null) &&
                 Build.SOC_MODEL.equals("SM8750", ignoreCase = true) && LamiSupertonicStreamingRuntime.diagnosticsAvailable ->
-                SUPERTONIC_TAIL_FRAMES
+                LamiSupertonicVocoderWindowPolicy.ADAPTIVE_TAIL_FRAMES
             else -> null
         }
         fun open(npuBundle: LamiSupertonicNpuBundle? = null, gpuBundle: LamiSupertonicGpuBundle? = null) = LamiSupertonicAuditionSession(
@@ -395,8 +393,14 @@ private class LamiSupertonicAuditionSession(
                             val prosody = prosodyForText(text)
                             val synthesisStarted = SystemClock.elapsedRealtime()
                             val warm = active.generateWithConfigAndCallback(
-                                nativeText(text), config(vocoderFrames = vocoderFrames ?: 8, useNpu = false, speed = prosody.speed,
-                                    denoiseSteps = prosody.denoiseSteps), LamiNativePcmCallback {},
+                                nativeText(text),
+                                config(
+                                    vocoderFrames = vocoderFrames ?: LamiSupertonicVocoderWindowPolicy.SHORT_CHUNK_FRAMES,
+                                    useNpu = false,
+                                    speed = prosody.speed,
+                                    denoiseSteps = prosody.denoiseSteps,
+                                ),
+                                LamiNativePcmCallback {},
                             )
                             checkCurrent(request)
                             check(warm.sampleRate == SUPERTONIC_SAMPLE_RATE && warm.samples.isNotEmpty())
@@ -551,7 +555,6 @@ private class LamiSupertonicAuditionSession(
             extra["lami_vocoder_chunk_frames"] = vocoderFrames.toString()
             extra["lami_vocoder_left_context"] = "24"
             vocoderTailFrames?.let { tail ->
-                require(tail >= vocoderFrames)
                 extra["lami_vocoder_tail_frames"] = tail.toString()
             }
         }
@@ -801,7 +804,7 @@ private class LamiSupertonicAuditionSession(
                     checkCurrent(request)
                     if (requireWarmGpu && !gpuReady) throw CancellationException("Warm GPU voice is no longer available")
                     val spoken = nativeText(text)
-                    val frames = vocoderFrames ?: if (spoken.codePointCount(0, spoken.length) >= 40) 16 else 8
+                    val frames = LamiSupertonicVocoderWindowPolicy.select(spoken, vocoderFrames)
                     val callback = LamiNativePcmCallback { chunk ->
                         if (chunk.isNotEmpty() && generation.get() == request) {
                             nativeSamples += chunk.size
