@@ -5,6 +5,8 @@
 実装の参照点: HEAD 254f0e3887a37fbb564bc81cdabbd355aa87cebdと未コミット変更を含むソース  
 位置付け: 調査結果と設計提案
 
+追記（2026-12-31）: この調査時点の提案・観測を保持したまま、通常会話への記憶の利用条件（成熟段階とapproval/lifecycle/validity/qualityの独立、承認済みGrowing、検索前のscope/Disclosure、忘却の派生文脈への伝播、persona/styleとNGL/LEEの分離）は最新版の[Conversation Manager / Memory Manager連携契約](conversation_memory_contract_ja.md)を適用する。§8の検索案も同契約で適格性・予算・実providerを検証する。自動注入の解禁や過去の実装状況の更新ではない。
+
 LAMIに適しているのは、Memory Managerの内部に、出典付きの知識を編纂して必要な範囲だけ読み出す仕組みを加える構成である。NFDが定める知識の成長・承認・権限の管理に、LLM Wikiの継続的な編纂を接続する。AndroidのRoomを正本として維持し、Wikiは閲覧・検索・説明・交換のための表現として生成する。
 
 優先する要素は、原資料への追跡、知識候補と承認済み知識の区別、変更箇所だけの再編纂、日本語の全文検索、段階的な読み込み、誤記憶の訂正と忘却である。既存製品の実行基盤をそのままAndroidに持ち込むより、これらの仕組みを既存の責務境界へ実装する方が適合する。
