@@ -64,6 +64,26 @@ class CalendarAppointmentTest {
         assertEquals("", calendarAppointmentDraft("2026-12-19 25:00〜26:00をカレンダーに登録して", clock = clock).startTime)
     }
 
+    @Test fun malformedTimesStayBlankEvenWhenAValidTimeAlsoAppears() {
+        for (time in listOf("123:45", "１３：００９", "123時45分", "午後1時 009分", "13:009 または 13:00")) {
+            val draft = calendarAppointmentDraft("2026-12-19 $time をカレンダーに登録して", clock = clock)
+            assertEquals(time, "", draft.startTime)
+            assertEquals(time, "", draft.endTime)
+            assertTrue(time, draft.notes.any { it.contains("開始・終了時刻を確認して入力") })
+            invalid(draft)
+        }
+    }
+
+    @Test fun malformedRangeEndpointsRequireBothTimesToBeEntered() {
+        for (range in listOf("123:45〜23:59", "12:00〜13:009", "12:00〜13:9", "123時45分から23時59分", "12時から13時 009分")) {
+            val draft = calendarAppointmentDraft("カレンダーに追加して", "日時: 2026-12-19 $range", clock)
+            assertEquals(range, "", draft.startTime)
+            assertEquals(range, "", draft.endTime)
+            assertTrue(range, draft.notes.any { it.contains("開始・終了時刻を確認して入力") })
+            invalid(draft)
+        }
+    }
+
     @Test fun fullWidthDatesSpokenTimesRelativeDatesAndYearRolloverUseTheDeviceClock() {
         val draft = calendarAppointmentDraft("明日午後１時３０分から午後２時３０分の「面談」を予定に入れて", clock = clock)
         assertEquals("2026-12-05", draft.startDate)
